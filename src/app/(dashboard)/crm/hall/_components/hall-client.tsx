@@ -118,8 +118,9 @@ export function HallClient({
   // Поэтому (`createUrlQueue`, `src/lib/hall/action-gate.ts`):
   // - действий в полёте нет — пишем сразу, в том же обработчике;
   // - есть — запись ждёт их конца. Ожидающая запись сбрасывается при уходе со
-  //   страницы, «Назад», переходе снаружи, клике по ссылке и закрытии вкладки:
-  //   она не должна совпасть с переходом (RESTORE отбросил бы и его).
+  //   страницы, «Назад», переходе снаружи, клике по ссылке внутри приложения,
+  //   переходе из палитры (`app:navigate`) и `pagehide`: она не должна совпасть
+  //   с переходом (RESTORE отбросил бы и его).
   const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam));
   const lastWritten = useRef<string | null>(null);
   const [urlQueue] = useState(() =>
@@ -131,17 +132,26 @@ export function HallClient({
   );
   useEffect(() => {
     const drop = () => urlQueue.cancel();
+    // Клик, после которого Next перейдёт по ссылке внутри приложения.
     const onClick = (e: MouseEvent) => {
-      if (!urlQueue.pending()) return;
-      const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
-      if (link) drop();
+      if (!urlQueue.pending() || e.defaultPrevented || e.button !== 0) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      // Только якорь на этой же странице — не переход.
+      if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return;
+      drop();
     };
     window.addEventListener("popstate", drop);
-    window.addEventListener("beforeunload", drop);
+    window.addEventListener("pagehide", drop);
+    window.addEventListener("app:navigate", drop);
     document.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("popstate", drop);
-      window.removeEventListener("beforeunload", drop);
+      window.removeEventListener("pagehide", drop);
+      window.removeEventListener("app:navigate", drop);
       document.removeEventListener("click", onClick, true);
       drop();
     };

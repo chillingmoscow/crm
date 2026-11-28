@@ -7,8 +7,13 @@ import { createClient } from "@/lib/supabase/client";
 import type { HallDay } from "./map";
 import { businessDate } from "./time";
 
-/** Опрос, пока живой канал не подключён или упал. */
+/** Опрос, пока живой канал не подключён, упал или последнее чтение не удалось. */
 const POLL_MS = 20_000;
+/**
+ * Опрос и при живом канале: канал несёт только брони, а столы и залы
+ * («не используется сегодня», новый стол) меняются в карточке заведения.
+ */
+const SLOW_POLL_MS = 60_000;
 /** Пачку событий одной команды (бронь + её столы) перечитываем одним запросом. */
 const DEBOUNCE_MS = 250;
 
@@ -20,7 +25,10 @@ export type HallDayState = {
   /** Рабочая дата «сегодня» по часам сервера — для кнопки «Сегодня». */
   today: string;
   loading: boolean;
-  /** Последнее обновление не удалось: на экране данные на `updatedAt`. */
+  /**
+   * Последнее чтение не удалось: на экране данные на `updatedAt` — если
+   * `day.businessDate` отличается от выбранного дня, это прежний день.
+   */
   stale: boolean;
   updatedAt: number;
   /** Перечитать день сейчас. Ошибку не бросает — ставит `stale`. */
@@ -63,7 +71,9 @@ function sameDay(a: HallDay, b: HallDay): boolean {
  * - Другие устройства: подписка Supabase Realtime на брони заведения (RLS
  *   режет чужие строки); на событие — только `loadHallDay`, без записи в базу
  *   (урок `kb_threads_realtime_writeback_loop`). Пока канал не подключён или
- *   упал — опрос раз в 20 с на видимой вкладке. После подключения и при
+ *   упал, и пока последнее чтение не удалось — опрос раз в 20 с на видимой
+ *   вкладке; при живом канале — раз в минуту (столы и залы в канал не
+ *   входят). После подключения и при
  *   возврате на вкладку день тихо перечитывается: так не теряются изменения
  *   между ответом сервера и подпиской.
  * - Смена `date` загружает другой день; ответ на устаревший запрос
@@ -75,6 +85,11 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const [nowMin, setNowMin] = useState(initial.nowMin);
   const [today, setToday] = useState(() => businessDate(initial.now, initial.timezone, initial.dayStartHour));
   const [stale, setStale] = useState(false);
+  // День, который не удалось загрузить: экран перестаёт «грузиться» и показывает
+  // ошибку с повтором, а не висит приглушённым.
+  const [failedDate, setFailedDate] = useState<string | null>(null);
+  const staleRef = useRef(false);
+  staleRef.current = stale;
   const [updatedAt, setUpdatedAt] = useState(() => Date.parse(initial.now));
   const clock = useRef<Clock>(clockOf(initial, Date.parse(initial.now)));
   // Без выбранной даты экран идёт за «сегодня»: утром, на смене рабочего дня, сам откроет новый.
@@ -101,11 +116,14 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       clock.current = clockOf(next, Date.now());
       setDay((prev) => (sameDay(prev, next) ? prev : next));
       setStale(false);
+      setFailedDate(null);
       setUpdatedAt(Date.now());
       const c = clock.current;
       setNowMin(minuteAt(c, c.at));
     } catch {
-      if (id === seq.current) setStale(true);
+      if (id !== seq.current) return;
+      setStale(true);
+      setFailedDate(wanted);
     }
   }, []);
 
@@ -139,7 +157,13 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   }, [refresh]);
 
   // Часы: проверяем раз в секунду, состояние меняется только на смене минуты.
-  // Клиентское время отсчитываем от момента гидратации: до неё «сейчас» = ответ сервера.
+  // Отсчёт от серверного «сейчас» начинается с гидратации, поэтому отстаёт на
+  // время рендера, сети и гидратации (обычно 1–3 с) — при минутной точности
+  // это не видно. Сразу после подключения канала (SUBSCRIBED) день
+  // перечитывается и часы переставляются по свежему ответу (ошибка — только
+  // задержка ответа действия); без канала то же делает опрос через 20 с.
+  // Отметку времени ответа страницы не берём: при переходе внутри приложения
+  // навигационная запись браузера относится к первой загрузке, а не к этой.
   useEffect(() => {
     clock.current = { ...clock.current, at: Date.now() };
   }, []);
@@ -150,9 +174,10 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   }, [tick]);
 
   // Другой день — загрузить. Прежний день остаётся на экране до ответа.
+  // Ушли с дня, который не открылся, обратно на показанный — перечитать, чтобы снять ошибку.
   useEffect(() => {
-    if (wanted !== day.businessDate) void refresh();
-  }, [wanted, day.businessDate, refresh]);
+    if (wanted !== day.businessDate || (failedDate !== null && failedDate !== wanted)) void refresh();
+  }, [wanted, day.businessDate, failedDate, refresh]);
 
   // Сервер прислал свежую разметку (router.refresh, переход с тем же днём) — принять её.
   useEffect(() => {
@@ -164,8 +189,10 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const supabase = useMemo(() => createClient(), []);
   useEffect(() => {
     let live = false;
+    let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = () => {
+      if (disposed) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void refresh(), DEBOUNCE_MS);
     };
@@ -177,6 +204,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         schedule,
       )
       .subscribe((status) => {
+        if (disposed) return;
         if (status === "SUBSCRIBED") {
           live = true;
           schedule();
@@ -184,22 +212,28 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
           live = false;
         }
       });
+    const visible = () => document.visibilityState === "visible";
     const poll = window.setInterval(() => {
-      if (!live && document.visibilityState === "visible") void refresh();
+      if ((!live || staleRef.current) && visible()) void refresh();
     }, POLL_MS);
+    const slowPoll = window.setInterval(() => {
+      if (live && !staleRef.current && visible()) void refresh();
+    }, SLOW_POLL_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") schedule();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      disposed = true;
       if (timer) clearTimeout(timer);
       window.clearInterval(poll);
+      window.clearInterval(slowPoll);
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
   }, [supabase, venueId, refresh]);
 
-  const loading = wanted !== day.businessDate;
+  const loading = wanted !== day.businessDate && failedDate !== wanted;
   return useMemo(
     () => ({ day, nowMin, today, loading, stale, updatedAt, refresh, apply }),
     [day, nowMin, today, loading, stale, updatedAt, refresh, apply],

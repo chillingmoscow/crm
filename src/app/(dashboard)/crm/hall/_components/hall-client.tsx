@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { HallDay } from "@/lib/hall/map";
+import { formatDayMonth } from "@/lib/format/date";
 import { hallScope } from "@/lib/hall/overview";
 import { useHallDay } from "@/lib/hall/use-hall-day";
 import { validDate } from "@/lib/sales/time";
@@ -136,25 +137,27 @@ export function HallClient({
       <Breadcrumbs items={[{ label: "Гости" }, { label: "Зал" }]} />
       <PageFrame>
         <HallHeader />
+        {live.stale && (
+          // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
+          <div
+            role="status"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            <span>
+              {day.businessDate !== (date ?? today)
+                ? `Не удалось открыть этот день. На экране — ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
+                : `Не удалось обновить зал. Показано на ${new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}.`}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
+              Повторить
+            </Button>
+          </div>
+        )}
         <div
           aria-busy={live.loading || undefined}
           // Пока грузится другой день, прежний приглушён.
           className={cn("mt-4 transition-opacity duration-150", live.loading && "pointer-events-none opacity-60")}
         >
-          {live.stale && (
-            <div
-              role="status"
-              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
-            >
-              <span>
-                Не удалось обновить зал. Показано на{" "}
-                {new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}.
-              </span>
-              <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
-                Повторить
-              </Button>
-            </div>
-          )}
           {noTables ? (
             <EmptyState
               className="mt-2"

@@ -4,7 +4,7 @@ import { useMemo, type ReactNode } from "react";
 import { AnimatedNumber } from "@/components/shared/animated-money";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { countRu, pluralRu } from "@/lib/format/plural";
-import { hallOverview, type HourBar } from "@/lib/hall/overview";
+import { hallOverview, type HallOverview as HallOverviewData, type HourBar } from "@/lib/hall/overview";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
@@ -24,7 +24,7 @@ function Unit({ children }: { children: ReactNode }) {
  * раскрытии; фоновое обновление их не перезапускает.
  */
 export function HallOverview() {
-  const { scope, nowMin, day } = useHall();
+  const { scope, nowMin, day, isToday } = useHall();
   const o = useMemo(
     () => hallOverview(scope.tables, scope.reservations, nowMin, day.dayStartHour),
     [scope, nowMin, day.dayStartHour],
@@ -32,61 +32,92 @@ export function HallOverview() {
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <MetricStrip label="Зал сейчас">
-        <Metric
-          label="В зале сейчас"
-          value={
-            <>
-              <AnimatedNumber value={o.guestsNow} />
-              <Unit>{pluralRu(o.guestsNow, "гость", "гостя", "гостей")}</Unit>
-            </>
-          }
-          hint={`за ${o.busyTables} ${pluralRu(o.busyTables, "столом", "столами", "столами")} из ${o.liveTables}`}
-        />
-        <Metric
-          label="Загрузка"
-          value={<AnimatedNumber value={o.loadNow === null ? null : percent(o.loadNow)} format={formatPercent} />}
-          hint={o.peak ? `пик в ${formatClock(o.peak.atMin)}: ${percent(o.peak.share)} %` : "дальше броней нет"}
-        />
-        <Metric
-          label="Ждём сегодня"
-          value={
-            <>
-              <AnimatedNumber value={o.waiting.count} />
-              <Unit>{pluralRu(o.waiting.count, "бронь", "брони", "броней")}</Unit>
-            </>
-          }
-          hint={
-            <>
-              {countRu(o.waiting.guests, "гость", "гостя", "гостей")}
-              {o.waiting.late > 0 && (
-                <>
-                  {" · "}
-                  <span className="text-amber-700 dark:text-amber-400">
-                    {o.waiting.late} {pluralRu(o.waiting.late, "опаздывает", "опаздывают", "опаздывают")}
-                  </span>
-                </>
-              )}
-            </>
-          }
-        />
-        <Metric
-          label="Оборачиваемость"
-          value={
-            <>
-              <AnimatedNumber value={o.turnover} digits={1} format={formatTurnover} />
-              <Unit>посадки на стол</Unit>
-            </>
-          }
-          hint={
-            o.avgSeatMin === null
-              ? "броней пока нет"
-              : `в среднем ${formatDuration(Math.round(o.avgSeatMin))} за столом`
-          }
-        />
-      </MetricStrip>
+      {isToday ? <TodayMetrics o={o} /> : <DayMetrics o={o} />}
       <HourlyLoad bars={o.bars} />
     </div>
+  );
+}
+
+/** Другой день: «сейчас» к нему не относится — пик, брони дня и оборачиваемость. */
+function DayMetrics({ o }: { o: HallOverviewData }) {
+  return (
+    <MetricStrip label="Зал за день">
+      <Metric
+        label="Пик загрузки"
+        value={<AnimatedNumber value={o.peak ? percent(o.peak.share) : 0} format={formatPercent} />}
+        hint={o.peak ? `в ${formatClock(o.peak.atMin)}` : "броней нет"}
+      />
+      <Metric
+        label="Броней на день"
+        value={<AnimatedNumber value={o.dayTotal.count} />}
+        hint={countRu(o.dayTotal.guests, "гость", "гостя", "гостей")}
+      />
+      <TurnoverMetric o={o} />
+    </MetricStrip>
+  );
+}
+
+function TurnoverMetric({ o }: { o: HallOverviewData }) {
+  return (
+    <Metric
+      label="Оборачиваемость"
+      value={
+        <>
+          <AnimatedNumber value={o.turnover} digits={1} format={formatTurnover} />
+          <Unit>посадки на стол</Unit>
+        </>
+      }
+      hint={
+        o.avgSeatMin === null
+          ? "броней пока нет"
+          : `в среднем ${formatDuration(Math.round(o.avgSeatMin))} за столом`
+      }
+    />
+  );
+}
+
+function TodayMetrics({ o }: { o: HallOverviewData }) {
+  return (
+    <MetricStrip label="Зал сейчас">
+      <Metric
+        label="В зале сейчас"
+        value={
+          <>
+            <AnimatedNumber value={o.guestsNow} />
+            <Unit>{pluralRu(o.guestsNow, "гость", "гостя", "гостей")}</Unit>
+          </>
+        }
+        hint={`за ${o.busyTables} ${pluralRu(o.busyTables, "столом", "столами", "столами")} из ${o.liveTables}`}
+      />
+      <Metric
+        label="Загрузка"
+        value={<AnimatedNumber value={o.loadNow === null ? null : percent(o.loadNow)} format={formatPercent} />}
+        hint={o.peak ? `пик в ${formatClock(o.peak.atMin)}: ${percent(o.peak.share)} %` : "дальше броней нет"}
+      />
+      <Metric
+        label="Ждём сегодня"
+        value={
+          <>
+            <AnimatedNumber value={o.waiting.count} />
+            <Unit>{pluralRu(o.waiting.count, "бронь", "брони", "броней")}</Unit>
+          </>
+        }
+        hint={
+          <>
+            {countRu(o.waiting.guests, "гость", "гостя", "гостей")}
+            {o.waiting.late > 0 && (
+              <>
+                {" · "}
+                <span className="text-amber-700 dark:text-amber-400">
+                  {o.waiting.late} {pluralRu(o.waiting.late, "опаздывает", "опаздывают", "опаздывают")}
+                </span>
+              </>
+            )}
+          </>
+        }
+      />
+      <TurnoverMetric o={o} />
+    </MetricStrip>
   );
 }
 
@@ -124,7 +155,7 @@ function HourlyLoad({ bars }: { bars: HourBar[] }) {
             <div className="flex w-full flex-1 items-end">
               <i
                 className={cn(
-                  "chart-bar-grow-y block w-full rounded-b-[1px] rounded-t-[3px] transition-[height,background-color] duration-500 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                  "chart-bar-grow-y block w-full rounded-b-[1px] rounded-t-[3px] transition-[height,background-color] duration-500 ease-[var(--ease-soft)]",
                   PHASE_BAR[b.phase],
                 )}
                 style={{ height: `${Math.max(4, b.share * 100)}%`, animationDelay: `${i * 40}ms` }}

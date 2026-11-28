@@ -11,6 +11,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
+import { countRu } from "@/lib/format/plural";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
 import { addDays } from "@/lib/sales/time";
 import { cn } from "@/lib/utils";
@@ -103,7 +104,13 @@ function HallsMenu() {
   const current = halls.find((h) => h.id === hall.hallId)?.name ?? "все";
   const options = [{ id: null, name: "Все залы" }, ...halls].map((h) => {
     const scope = hallScope(tables, reservations, h.id);
-    return { ...h, ...hallOccupancy(scope.tables, scope.reservations) };
+    if (hall.isToday) {
+      const { busy, total } = hallOccupancy(scope.tables, scope.reservations);
+      return { ...h, count: `занято ${busy} из ${total}` };
+    }
+    // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.
+    const booked = scope.reservations.filter((r) => r.state !== "cancelled" && r.state !== "no_show").length;
+    return { ...h, count: countRu(booked, "бронь", "брони", "броней") };
   });
   const label = `Залы: ${current}`;
 
@@ -127,7 +134,7 @@ function HallsMenu() {
               <span
                 aria-hidden
                 className={cn(
-                  "absolute right-1 top-1 size-2 rounded-full bg-brand ring-2 ring-background transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                  "absolute right-1 top-1 size-2 rounded-full bg-brand ring-2 ring-background transition-transform duration-300 ease-[var(--ease-soft)]",
                   hall.hallId ? "scale-100" : "scale-0",
                 )}
               />
@@ -155,7 +162,7 @@ function HallsMenu() {
             >
               <span className={cn("min-w-0 truncate", selected && "font-medium")}>{o.name}</span>
               <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
-                занято {o.busy} из {o.total}
+                {o.count}
                 <Check className={cn("size-3.5 text-foreground", !selected && "invisible")} />
               </span>
             </button>

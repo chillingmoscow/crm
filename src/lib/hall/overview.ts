@@ -28,6 +28,8 @@ export type HallOverview = {
   /** Пик загрузки по броням впереди (шаг 30 мин); броней нет — null. */
   peak: { atMin: number; share: number } | null;
   waiting: { count: number; guests: number; late: number };
+  /** Брони дня без отмен и неявок — для другого дня, где «сейчас» не имеет смысла. */
+  dayTotal: { count: number; guests: number };
   /** Броней дня на стол; нет столов — null. */
   turnover: number | null;
   /** Среднее время за столом, мин; броней нет — null. */
@@ -158,6 +160,7 @@ export function hallOverview(
       guests: booked.reduce((sum, r) => sum + r.partySize, 0),
       late: booked.filter((r) => LATE.has(reservationStatus(r, nowMin, false).status)).length,
     },
+    dayTotal: { count: counted.length, guests: counted.reduce((sum, r) => sum + r.partySize, 0) },
     turnover: live.length ? counted.length / live.length : null,
     avgSeatMin: seatMinutes.length ? seatMinutes.reduce((a, b) => a + b, 0) / seatMinutes.length : null,
     bars,

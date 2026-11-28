@@ -73,6 +73,7 @@ test("overview metrics", () => {
   assert.equal(o.loadNow, 0.25);
   assert.deepEqual(o.waiting, { count: 2, guests: 6, late: 1 });
   assert.equal(o.turnover, 1); // 4 брони без отмены на 4 стола
+  assert.deepEqual(o.dayTotal, { count: 4, guests: 11 });
   assert.equal(o.avgSeatMin, (150 + 120 + 120 + 145) / 4);
   // пик впереди: 20:30 (1230) — заняты t1, t2, t3
   assert.deepEqual(o.peak, { atMin: 1230, share: 0.75 });

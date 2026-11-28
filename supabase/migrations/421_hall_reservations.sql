@@ -679,7 +679,14 @@ grant execute on function public.venue_tables_reorder(uuid,uuid[]) to authentica
 
 -- Живое обновление «Зала»: экран подписан на брони своего заведения (RLS режет чужие)
 -- и по событию только перечитывает день — обратной записи из обработчика нет.
-alter publication supabase_realtime add table public.reservations, public.reservation_tables;
+-- Повторный прогон не падает: таблица добавляется, только если её ещё нет в публикации.
+do $$declare t text;begin
+ foreach t in array array['reservations','reservation_tables'] loop
+  if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename=t) then
+   execute format('alter publication supabase_realtime add table public.%I',t);
+  end if;
+ end loop;
+end $$;
 
 -- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;t text;begin

@@ -31,3 +31,15 @@ test("firstPhoneKey splits space-joined groups", () => {
   assert.equal(firstPhoneKey("стол 5 8 916 482-42-18"), "9164824218");
   assert.equal(firstPhoneKey("891648242181234"), null);
 });
+test("firstPhoneKey does not build keys from dates, times, amounts", () => {
+  for (const t of [
+    "чек 4 850 ₽ 12 03 2026 18 30", "12 03 2026 18 30", "брони 12 03 2026 1830",
+    "15 03 2026 19 00 6 чел", "1 2 3 4 5 6 7 8 9 0", "12 3456 7890", "стол 12 15 человек 2025",
+  ]) assert.equal(firstPhoneKey(t), null, t);
+});
+test("firstPhoneKey accepts a standalone number among other numbers", () => {
+  assert.equal(firstPhoneKey("89164824218 (основной) 2 9031234567"), "9164824218");
+  assert.equal(firstPhoneKey("+7 (916) 482-42-18"), "9164824218");
+  assert.equal(firstPhoneKey("916 482 42 18"), "9164824218");
+  assert.equal(firstPhoneKey("+7(916)482-42-18"), "9164824218");
+});

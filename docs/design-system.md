@@ -238,6 +238,7 @@ Lucide (`lucide-react`). Штрих 1.5px. Размеры:
 - ❌ Без `ProfileSection`, карточек `rounded border p-*` и фона вокруг групп полей. `ProfileSection` — для страниц профиля, не для панелей.
 - Подсказка к полю — одна строка `text-xs text-muted-foreground` под полем; предупреждение — тем же размером, цветом amber/destructive.
 - Подвал: слева удаление (иконка-кнопка `ghost` красная, `mr-auto`), справа «Отмена» (`outline`) и одна главная кнопка (`default`). Главная кнопка называет действие: «Создать черновик», «Сохранить», а не «ОК».
+- Форма в несколько шагов (мастер, эталон — «Новая бронь» в «Зале»): шаги — строка под заголовком (`EditDrawer headerBottom`), номер шага, у пройденного — галочка, пройденные кликабельны; подзаголовок копит выбранное. В подвале «Назад» (`ghost`, слева) и «Продолжить»; последняя кнопка называет действие («Забронировать стол 3»). Новый шаг входит справа (`.motion-step-in`).
 
 **Б. Просмотр** — карточка сущности (смена, назначение кандидата, день продаж).
 - Шапка: название сущности; статус — `DrawerStatus` в `titleAccessory` рядом с названием; подзаголовок — ключевые факты одной строкой («Среда, 18 ноября · 14:00–00:00 · 10 ч»).
@@ -565,6 +566,7 @@ import { Button } from "@/components/ui/button";
 | `<select>` | `<OptionSelect>` (`src/components/ui/option-select.tsx`) — тот же контракт строкового значения, `""` = «не выбрано»; для длинных списков с поиском — `Combobox` (`src/components/finance/combobox.tsx`) |
 | `type="date"` | `<DatePicker>` (`src/components/ui/date-picker.tsx`) |
 | `type="time"` | `<TimePicker>` (`src/components/ui/time-picker.tsx`) |
+| Время или длительность, которые чаще набирают, чем выбирают («2310», «2,5») | `<TimeCombobox>` (`src/components/shared/time-combobox.tsx`): варианты + свободный ввод через `parse`, стрелки и Enter, приглушённый текст справа в поле (`suffix`) |
 | `type="month"` | `<MonthPicker>` (`src/components/shared/month-picker.tsx`) |
 
 ### Radix-обёртки: id из `useId` не отдаём в SSR-разметку

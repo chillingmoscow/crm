@@ -26,6 +26,17 @@ export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> 
   }, "Не удалось загрузить зал");
 }
 
+/** Сколько броней в каждый день месяца (`month` — любой день месяца) — точки в календаре новой брони. */
+export async function loadHallMonth(month: string): Promise<ActionResult<{ date: string; count: number }[]>> {
+  return actionResult(async () => {
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте месяц").parse(month);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_hall_month_load", { p_venue: venueId, p_month: day });
+    if (error) throw new Error(error.message);
+    return z.array(z.object({ date: z.string(), count: z.number() })).parse(data ?? []);
+  }, "Не удалось загрузить календарь броней");
+}
+
 export async function searchGuests(query: string): Promise<ActionResult<GuestHit[]>> {
   return actionResult(async () => {
     const q = z.string().max(100, "Запрос слишком длинный").parse(query).trim();

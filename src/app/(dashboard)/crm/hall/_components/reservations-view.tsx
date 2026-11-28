@@ -51,7 +51,8 @@ const MIN_SIZE: Record<string, number> = {
 
 const ACTIONS_SIZE = 120;
 
-const CHANNEL: Record<Channel, { label: string; icon: ReactNode }> = {
+/** Откуда бронь: подпись и значок (список, «Новая бронь»). */
+export const CHANNEL: Record<Channel, { label: string; icon: ReactNode }> = {
   call: { label: "Звонок", icon: <Phone /> },
   telegram: { label: "Telegram", icon: <Send /> },
   whatsapp: { label: "WhatsApp", icon: <MessageCircle /> },

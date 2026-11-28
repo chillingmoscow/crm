@@ -40,6 +40,10 @@ interface EditDrawerProps {
   className?: string;
   /** Focus the panel instead of auto-highlighting the first control. */
   focusContentOnOpen?: boolean;
+  /** Под заголовком в шапке: шаги мастера («Гость → Когда → Стол → Детали»). */
+  headerBottom?: React.ReactNode;
+  /** Esc: `preventDefault()` оставляет панель открытой (Esc закрыл раскрытый список внутри). */
+  onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }
 
 export function EditDrawer({
@@ -53,6 +57,8 @@ export function EditDrawer({
   footer,
   className,
   focusContentOnOpen = true,
+  headerBottom,
+  onEscapeKeyDown,
 }: EditDrawerProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -62,6 +68,7 @@ export function EditDrawer({
           tabIndex={-1}
           {...(!description ? { "aria-describedby": undefined } : {})}
           onOpenAutoFocus={focusContentOnOpen ? focusOverlayContent : undefined}
+          onEscapeKeyDown={onEscapeKeyDown}
           className={cn(
             // Выезд справа — .motion-sheet (globals.css, docs/motion.md).
             "fixed inset-y-0 right-0 z-50 h-full bg-background shadow-lg outline-none motion-sheet",
@@ -70,27 +77,30 @@ export function EditDrawer({
           )}
         >
           {/* Header — bordered bottom, padding [20,24] */}
-          <div className="flex items-start justify-between gap-2 px-6 py-5 border-b border-border">
-            <div className="flex flex-col gap-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <SheetTitle className="text-[18px] font-semibold tracking-tight leading-tight">{title}</SheetTitle>
-                {titleAccessory}
+          <div className="px-6 py-5 border-b border-border">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-col gap-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <SheetTitle className="text-[18px] font-semibold tracking-tight leading-tight">{title}</SheetTitle>
+                  {titleAccessory}
+                </div>
+                {description && (
+                  <SheetDescription className="text-[13px] text-muted-foreground leading-relaxed">
+                    {description}
+                  </SheetDescription>
+                )}
               </div>
-              {description && (
-                <SheetDescription className="text-[13px] text-muted-foreground leading-relaxed">
-                  {description}
-                </SheetDescription>
-              )}
+              <div className="flex shrink-0 items-center gap-1">
+                {headerActions}
+                <SheetClose
+                  className="touch-target flex items-center justify-center size-8 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shrink-0"
+                  aria-label="Закрыть"
+                >
+                  <X className="w-[18px] h-[18px]" />
+                </SheetClose>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {headerActions}
-              <SheetClose
-                className="touch-target flex items-center justify-center size-8 rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors shrink-0"
-                aria-label="Закрыть"
-              >
-                <X className="w-[18px] h-[18px]" />
-              </SheetClose>
-            </div>
+            {headerBottom && <div className="mt-4">{headerBottom}</div>}
           </div>
 
           {/* Body — padding 24, vertical gap 20, scrollable */}

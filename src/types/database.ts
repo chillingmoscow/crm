@@ -4354,6 +4354,7 @@ export type Database = {
         Returns: Json
       }
       crm_hall_day: { Args: { p_date: string; p_venue: string }; Returns: Json }
+      crm_hall_month_load: { Args: { p_month: string; p_venue: string }; Returns: Json }
       crm_reservation_command: {
         Args: {
           p_action: string

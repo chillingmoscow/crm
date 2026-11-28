@@ -11,7 +11,18 @@ export type HallGuest = {
   prefs: string[];
   mixes: null;
 };
-export type GuestHit = HallGuest & { group: string | null; discount: number | null };
+export type GuestHit = HallGuest & {
+  group: string | null;
+  discount: number | null;
+  /** Телефон записан (сам номер — только с правом на подробности). */
+  hasPhone: boolean;
+  /** Когда гость ознакомлен с правилами заведения; null — ещё нет. */
+  rulesAckAt: string | null;
+  /** Номера машин гостя (с правом на подробности). */
+  cars: string[];
+  /** Любимые столы заведения: от двух визитов, чаще — первыми. */
+  favTableIds: string[];
+};
 export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
 export type Hookah = { prepare: boolean; mix: string | null };
 
@@ -88,6 +99,10 @@ export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | nu
     ...base,
     group: str(g.group),
     discount: typeof g.discount === "number" ? g.discount : null,
+    hasPhone: g.hasPhone === true || base.phone !== null,
+    rulesAckAt: str(g.rulesAckAt),
+    cars: canSeeDetails ? strs(g.cars) : [],
+    favTableIds: strs(g.favTables),
   };
 }
 

@@ -84,3 +84,21 @@ export function formatDuration(min: number): string {
   if (h) return `${h} ч`;
   return `${m} мин`;
 }
+
+/**
+ * Момент `min` минут рабочей даты (`toDayMinutes` наоборот) в ISO со
+ * смещением UTC: «2026-11-28» + 1390 в Москве → «2026-11-28T20:10:00.000Z».
+ * После полуночи (min ≥ 1440) — следующий календарный день.
+ */
+export function dayMinutesToIso(businessDateStr: string, min: number, timezone: string): string {
+  const [y, m, d] = businessDateStr.split("-").map(Number);
+  // Местное «настенное» время как будто в UTC; потом вычитаем смещение пояса.
+  const wall = Date.UTC(y, m - 1, d, 0, Math.round(min));
+  const offsetAt = (ts: number) => {
+    const p = localParts(new Date(ts).toISOString(), timezone);
+    return Date.UTC(p.y, p.m - 1, p.d, p.h, p.min) - Math.floor(ts / 60_000) * 60_000;
+  };
+  let ts = wall - offsetAt(wall);
+  ts = wall - offsetAt(ts); // второй проход — на случай перевода часов между догадками
+  return new Date(ts).toISOString();
+}

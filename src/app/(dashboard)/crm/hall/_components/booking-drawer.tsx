@@ -1,0 +1,470 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronLeft } from "lucide-react";
+import { toast } from "sonner";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
+import { formatRub } from "@/components/shared/money";
+import { Button } from "@/components/ui/button";
+import { EditDrawer } from "@/components/ui/edit-drawer";
+import { errorText } from "@/lib/actions/error-text";
+import { unwrapAction } from "@/lib/actions/result";
+import { countRu } from "@/lib/format/plural";
+import {
+  channelForContact, contactValid, dayLabel, DEFAULT_DURATION_MIN, defaultSelection, guestInput, keepSelection,
+  rankTables, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
+} from "@/lib/hall/booking";
+import { depositFor } from "@/lib/hall/deposit";
+import type { HallDay } from "@/lib/hall/map";
+import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
+import type { HallTable } from "@/lib/hall/types";
+import { cn } from "@/lib/utils";
+import { loadHallDay, reservationCommand, searchGuests } from "../actions";
+import { BookingStepDetails, depositAmountValue, needsPhone, type BookingChannel, type DetailsValue } from "./booking-step-details";
+import { BookingStepGuest } from "./booking-step-guest";
+import { BookingStepTables } from "./booking-step-tables";
+import { BookingStepWhen, type WhenValue } from "./booking-step-when";
+import { useHall, type BookingPrefill } from "./hall-context";
+import { firstName } from "./table-card";
+
+type Step = 1 | 2 | 3 | 4;
+const STEPS = ["Гость", "Когда", "Стол", "Детали"] as const;
+
+type Created = {
+  id: string;
+  revision: number;
+  tables: HallTable[];
+  date: string;
+  startMin: number;
+  durationMin: number;
+  partySize: number;
+  channel: BookingChannel;
+};
+
+const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.name : g?.name.trim() ?? "");
+const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
+
+/**
+ * «Новая бронь» — боковая панель в четыре шага, в порядке телефонного
+ * звонка: «Гость → Когда → Стол → Детали». Пройденные шаги кликабельны до
+ * создания брони; подзаголовок копит выбранное. Бронь создаётся на шаге
+ * «Стол» (`reservationCommand("create")`) и сразу видна на экране; «Детали»
+ * дописывают её (`details`, `deposit`) или пропускаются.
+ *
+ * Ключ запроса — один на попытку пользователя: повтор после ошибки сети с
+ * теми же данными уходит с тем же ключом, и база не создаст вторую бронь.
+ * Ошибка базы (стол заняли из другой вкладки) показывается в шаге, введённое
+ * не теряется.
+ */
+export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefill: BookingPrefill; onClose: () => void }) {
+  const hall = useHall();
+  const { day, today } = hall;
+  const screenDate = day.businessDate;
+  // «Сейчас» в минутах сегодняшнего рабочего дня (на экране может быть другой день).
+  const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
+
+  const [step, setStep] = useState<Step>(prefill.guestId ? 2 : 1);
+  const [guest, setGuest] = useState<BookingGuest | null>(null);
+  const [when, setWhen] = useState<WhenValue>(() => {
+    const date = hall.isPast ? today : screenDate;
+    const start = prefill.startMin;
+    const ok = start !== undefined && !hall.isPast && startAllowed(start, date === today ? nowToday : null);
+    return { date, startMin: ok ? start : null, durationMin: DEFAULT_DURATION_MIN, partySize: 2, console: false, vip: false };
+  });
+  const [tableIds, setTableIds] = useState<string[]>(prefill.tableIds ?? []);
+  const [created, setCreated] = useState<Created | null>(null);
+  const [details, setDetails] = useState<DetailsValue | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const top = useRef<HTMLDivElement>(null);
+
+  // Бронь из карточки гостя: найти его по id и сразу перейти к «Когда».
+  // Действие, запущенное в тот же кадр, что и чистка адреса после ссылки
+  // (`?create=reservation&guest=`), Next иногда не возвращает. Поэтому первый запрос —
+  // через 300 мс, ожидание до 4 с и повтор; не нашли — шаг «Гость».
+  useEffect(() => {
+    const id = prefill.guestId;
+    if (!id) return;
+    let live = true;
+    const attempt = async (n: number): Promise<void> => {
+      const res = await Promise.race([
+        searchGuests(id).catch(() => null),
+        new Promise<"timeout">((resolve) => window.setTimeout(() => resolve("timeout"), 4000)),
+      ]);
+      if (!live) return;
+      if (res === "timeout" && n < 3) return attempt(n + 1);
+      const hit = res && res !== "timeout" && res.ok ? res.data.find((g) => g.id === id) : undefined;
+      // Пока искали, гостя могли выбрать руками — его не трогаем.
+      if (hit) setGuest((g) => g ?? { kind: "existing", guest: hit });
+      else setStep((st) => (st === 2 ? 1 : st));
+    };
+    const timer = window.setTimeout(() => void attempt(1), 300);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [prefill.guestId]);
+
+  // Другой день: столы и брони читаем при входе на шаг «Стол».
+  const [other, setOther] = useState<{ date: string; day: HallDay } | null>(null);
+  const [otherError, setOtherError] = useState<string | null>(null);
+  const otherSeq = useRef(0);
+  const loadOther = useCallback(async (date: string) => {
+    const n = ++otherSeq.current;
+    setOtherError(null);
+    try {
+      const next = unwrapAction(await loadHallDay(date));
+      if (n === otherSeq.current) setOther({ date, day: next });
+    } catch (e) {
+      if (n === otherSeq.current) setOtherError(errorText(e, "Не удалось загрузить столы на этот день"));
+    }
+  }, []);
+  const sameDay = when.date === screenDate;
+  useEffect(() => {
+    if (step === 3 && !sameDay) void loadOther(when.date);
+  }, [step, sameDay, when.date, loadOther]);
+  const dayData = sameDay ? day : other?.date === when.date ? other.day : null;
+
+  const favIds = useMemo(() => (guest?.kind === "existing" ? guest.guest.favTableIds : []), [guest]);
+  const ranking = useMemo(() => {
+    if (!dayData || when.startMin === null) return null;
+    return rankTables(dayData.tables, dayData.reservations, {
+      startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
+      console: when.console, vip: when.vip, nowMin: sameDay ? hall.nowMin : dayData.nowMin,
+    }, favIds);
+  }, [dayData, when, sameDay, hall.nowMin, favIds]);
+
+  // Выбор столов: занятые с тех пор снимаются; при первом показе шага — лучший стол.
+  const autoPicked = useRef(false);
+  useEffect(() => {
+    if (step !== 3 || !ranking || created) return;
+    // Флаг — вне функции обновления: StrictMode вызывает её дважды.
+    const first = !autoPicked.current;
+    autoPicked.current = true;
+    setTableIds((ids) => {
+      const kept = keepSelection(ids, ranking);
+      if (first) return kept.length ? kept : defaultSelection(ranking);
+      return kept.length === ids.length ? ids : kept;
+    });
+  }, [step, ranking, created]);
+
+  const guestReady =
+    guest?.kind === "existing" || (guest?.kind === "new" && guest.name.trim() !== "" && contactValid(guest.contactKind, guest.contact));
+  const canGo = (n: Step) => {
+    if (created) return n === 4;
+    if (n >= 2 && !guestReady) return false;
+    if (n >= 3 && when.startMin === null) return false;
+    return n <= 3;
+  };
+  const goStep = (n: Step) => {
+    if (!canGo(n)) return;
+    if (n < 3) autoPicked.current = false;
+    setError(null);
+    setStep(n);
+    top.current?.scrollIntoView({ block: "start" });
+  };
+
+  const tablesById = useMemo(() => new Map((dayData?.tables ?? day.tables).map((t) => [t.id, t])), [dayData, day.tables]);
+  const selectedTables = tableIds.map((id) => tablesById.get(id)).filter((t): t is HallTable => !!t);
+
+  // Ключи запросов: по действию и введённым данным. Повтор тех же данных — тот же ключ.
+  const requests = useRef(new Map<string, string>());
+  const requestFor = (key: string) => {
+    let r = requests.current.get(key);
+    if (!r) {
+      r = crypto.randomUUID();
+      requests.current.set(key, r);
+    }
+    return r;
+  };
+
+  const create = async () => {
+    if (pending || !guest || when.startMin === null || selectedTables.length === 0) return;
+    const channel = guest.kind === "new" && guest.contact.trim() ? channelForContact(guest.contactKind) : "call";
+    const consoleTable = selectedTables.find((t) => t.console);
+    const wants = when.console || when.vip
+      ? { ...(when.console ? { console: consoleTable?.console ?? "ps5" } : {}), ...(when.vip ? { vip: true } : {}) }
+      : null;
+    const input = {
+      startsAt: dayMinutesToIso(when.date, when.startMin, day.timezone),
+      durationMin: when.durationMin,
+      partySize: when.partySize,
+      tableIds: [...tableIds].sort(),
+      channel,
+      guest: guestInput(guest),
+      wants,
+    };
+    const key = `create:${JSON.stringify(input)}`;
+    setPending(true);
+    setError(null);
+    try {
+      const res = await hall.apply(await reservationCommand("create", { request: requestFor(key), input }));
+      requests.current.delete(key);
+      const made: Created = {
+        id: res.id, revision: res.revision, tables: selectedTables, date: when.date,
+        startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize, channel,
+      };
+      setCreated(made);
+      setDetails({
+        phone: "", rulesAck: false, cars: guest.kind === "existing" ? guest.guest.cars.slice(0, 1) : [], newCars: [],
+        hookah: false, channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "",
+      });
+      // Бронь на экране: если выбран другой зал — показать зал стола.
+      if (made.date === screenDate && hall.hallId && !made.tables.some((t) => t.hallId === hall.hallId)) {
+        hall.setHallId(made.tables[0].hallId);
+      }
+      setStep(4);
+      top.current?.scrollIntoView({ block: "start" });
+    } catch (e) {
+      setError(errorText(e, "Не удалось создать бронь. Проверьте соединение и повторите"));
+      if (!sameDay) void loadOther(when.date);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const depositCalc = created ? depositFor(created.tables, created.durationMin) : 0;
+  const depositInvalid = !!details && details.depositMode !== "calc" && (
+    !details.depositReason.trim() || (details.depositMode === "custom" && depositAmountValue(details.depositAmount) === null)
+  );
+
+  const doneToast = (c: Created) => {
+    const name = guest?.kind === "existing" ? firstName(guest.guest) : guestName(guest).split(" ")[0];
+    toast.success(`Бронь ${dayLabel(c.date, today)} на ${formatClock(c.startMin)} · ${tablesLabel(c.tables)} · ${name}`);
+  };
+
+  const finish = async () => {
+    if (!created || !details || !guest || pending || depositInvalid) return;
+    const input: Record<string, unknown> = {};
+    if (details.channel !== created.channel) input.channel = details.channel;
+    if (details.wishes.trim()) input.wishes = details.wishes.trim();
+    if (details.hookah) input.hookah = { prepare: true, mix: null };
+    if (details.cars.length) input.cars = details.cars;
+    if (details.rulesAck) input.rulesAck = true;
+    if (details.phone && needsPhone(guest)) input.phone = details.phone;
+    setPending(true);
+    setError(null);
+    try {
+      let revision = created.revision;
+      if (Object.keys(input).length) {
+        const key = `details:${created.id}:${created.revision}:${JSON.stringify(input)}`;
+        const res = await hall.apply(await reservationCommand("details", {
+          id: created.id, revision: created.revision, request: requestFor(key), input,
+        }));
+        revision = res.revision;
+      }
+      if (depositCalc > 0 && details.depositMode !== "calc") {
+        const dep = {
+          final: details.depositMode === "none" ? 0 : depositAmountValue(details.depositAmount) ?? 0,
+          reason: details.depositReason.trim(),
+        };
+        const key = `deposit:${created.id}:${revision}:${JSON.stringify(dep)}`;
+        await hall.apply(await reservationCommand("deposit", { id: created.id, revision, request: requestFor(key), input: dep }));
+      }
+      doneToast(created);
+      onClose();
+    } catch (e) {
+      setError(errorText(e, "Не удалось сохранить детали брони. Проверьте соединение и повторите"));
+      setPending(false);
+    }
+  };
+
+  const skip = () => {
+    if (created) doneToast(created);
+    onClose();
+  };
+
+  const dirty = !created && (guest !== null || step > 1);
+  const { guard, dialog } = useDiscardGuard(dirty, "Введённые данные брони будут потеряны.");
+
+  // Подзаголовок копит выбранное: гость · когда · гостей · стол.
+  const subtitle = (() => {
+    const parts: string[] = [];
+    const name = guestName(guest);
+    if (name) parts.push(name);
+    const c = created;
+    if (c) {
+      parts.push(`${dayLabel(c.date, today)}, ${formatClock(c.startMin)}–${formatClock(c.startMin + c.durationMin)}`, guestsText(c.partySize), tablesLabel(c.tables));
+    } else {
+      if (step > 2 && when.startMin !== null) {
+        parts.push(`${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)}`, guestsText(when.partySize));
+      }
+      if (selectedTables.length && (step > 3 || prefill.tableIds?.length)) parts.push(tablesLabel(selectedTables));
+    }
+    if (parts.length) return parts.join(" · ").replace(/^./, (ch) => ch.toUpperCase());
+    const pre = prefill.tableIds?.length ? tablesById.get(prefill.tableIds[0]) : undefined;
+    return pre ? `Стол ${pre.code} · ${pre.name}` : "Как при приёме звонка: гость, время, стол";
+  })();
+
+  const footer = (() => {
+    if (step === 1) {
+      return (
+        <>
+          <Button variant="outline" onClick={() => guard(onClose)}>Отмена</Button>
+          <Button disabled={!canGo(2)} onClick={() => goStep(2)}>Продолжить</Button>
+        </>
+      );
+    }
+    if (step === 2) {
+      return (
+        <>
+          <Button variant="ghost" className="mr-auto" onClick={() => goStep(1)}><ChevronLeft />Назад</Button>
+          <Button disabled={!canGo(3)} onClick={() => goStep(3)}>Продолжить</Button>
+        </>
+      );
+    }
+    if (step === 3) {
+      return (
+        <>
+          <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(2)}><ChevronLeft />Назад</Button>
+          <Button
+            disabled={!ranking || selectedTables.length === 0}
+            status={pending ? "pending" : undefined}
+            onClick={() => void create()}
+          >
+            <Check />
+            {selectedTables.length ? `Забронировать ${tablesLabel(selectedTables)}` : "Забронировать"}
+          </Button>
+        </>
+      );
+    }
+    return (
+      <>
+        <Button variant="outline" disabled={pending} onClick={skip}>Пропустить</Button>
+        <Button disabled={depositInvalid} status={pending ? "pending" : undefined} onClick={() => void finish()}>Готово</Button>
+      </>
+    );
+  })();
+
+  const dayHours = created ? Math.ceil(created.durationMin / 60) : 0;
+  const vipTables = created?.tables.filter((t) => t.isVip && t.vipHourPrice != null) ?? [];
+
+  return (
+    <>
+      <EditDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (next) return;
+          if (created) skip();
+          else guard(onClose);
+        }}
+        title={created ? "Бронь создана" : "Новая бронь"}
+        description={subtitle}
+        onEscapeKeyDown={(e) => {
+          // Esc закрыл раскрытый список (время, поиск гостя) — панель остаётся.
+          const target = e.target instanceof Element ? e.target : null;
+          if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
+        }}
+        headerBottom={<Steps step={step} created={!!created} canGo={canGo} onGo={goStep} />}
+        footer={footer}
+      >
+        <div key={step} ref={top} className="motion-step-in flex scroll-mt-6 flex-col gap-5">
+          {step === 1 && (
+            <BookingStepGuest value={guest} onChange={setGuest} onContinue={() => goStep(2)} tables={day.tables} />
+          )}
+          {step === 2 && (
+            <BookingStepWhen
+              value={when}
+              onChange={(patch) => setWhen((w) => ({ ...w, ...patch }))}
+              today={today}
+              nowToday={nowToday}
+            />
+          )}
+          {step === 3 && when.startMin !== null && (
+            <BookingStepTables
+              ranking={ranking}
+              reservations={dayData?.reservations ?? []}
+              selected={tableIds}
+              onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
+              onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
+              summary={`${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestsText(when.partySize)}`}
+              loadError={sameDay ? null : otherError}
+              onRetry={() => void loadOther(when.date)}
+              error={error}
+            />
+          )}
+          {step === 4 && created && details && guest && (
+            <BookingStepDetails
+              banner={{
+                title: `${created.tables.length > 1 ? `Столы ${created.tables.map((t) => t.code).join(", ")} забронированы` : `Стол ${created.tables[0].code} забронирован`}`,
+                line: `${dayLabel(created.date, today).replace(/^./, (c) => c.toUpperCase())}, ${formatClock(created.startMin)}–${formatClock(created.startMin + created.durationMin)} · ${guestsText(created.partySize)} · ${guestName(guest)}`,
+              }}
+              guest={guest}
+              value={details}
+              onChange={(patch) => setDetails((d) => (d ? { ...d, ...patch } : d))}
+              startLabel={formatClock(created.startMin)}
+              deposit={depositCalc > 0 ? {
+                amount: depositCalc,
+                note: vipTables.length === 1
+                  ? `${formatRub(vipTables[0].vipHourPrice)}/ч × ${formatDuration(dayHours * 60)}`
+                  : `цена часа VIP-столов × ${formatDuration(dayHours * 60)}`,
+              } : null}
+              error={error}
+            />
+          )}
+        </div>
+      </EditDrawer>
+      {dialog}
+    </>
+  );
+}
+
+/** Шаги под заголовком: номер, после прохождения — галочка; пройденные кликабельны до создания брони. */
+function Steps({
+  step,
+  created,
+  canGo,
+  onGo,
+}: {
+  step: Step;
+  created: boolean;
+  canGo: (n: Step) => boolean;
+  onGo: (n: Step) => void;
+}) {
+  return (
+    <ol className="flex items-center gap-2" aria-label="Шаги брони">
+      {STEPS.map((label, i) => {
+        const n = (i + 1) as Step;
+        const done = n < step || (created && n < 4);
+        const current = n === step;
+        const clickable = !created && !current && n < 4 && canGo(n);
+        const inner = (
+          <>
+            <span
+              className={cn(
+                "flex size-[22px] items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground transition-colors duration-300",
+                current && "bg-foreground text-background",
+                done && !current && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+              )}
+            >
+              {done && !current ? <Check className="size-3" strokeWidth={2.5} /> : n}
+            </span>
+            {/* На телефоне подписан только текущий шаг — четыре подписи не помещаются. */}
+            <span className={cn(!current && "sr-only sm:not-sr-only")}>{label}</span>
+          </>
+        );
+        return (
+          <li key={label} className="contents">
+            {i > 0 && <span aria-hidden className="h-px min-w-3 flex-1 bg-border" />}
+            {clickable ? (
+              <button
+                type="button"
+                onClick={() => onGo(n)}
+                className="flex items-center gap-2 whitespace-nowrap rounded-md text-[13px] font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {inner}
+              </button>
+            ) : (
+              <span
+                aria-current={current ? "step" : undefined}
+                className={cn("flex items-center gap-2 whitespace-nowrap text-[13px] font-medium text-muted-foreground", current && "text-foreground")}
+              >
+                {inner}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

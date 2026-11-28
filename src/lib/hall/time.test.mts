@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  businessDate, toDayMinutes, parseClock, parseDuration, formatClock, formatDuration,
+  businessDate, toDayMinutes, parseClock, parseDuration, formatClock, formatDuration, dayMinutesToIso,
 } from "./time.ts";
 
 const TZ = "Europe/Moscow";
@@ -50,4 +50,17 @@ test("format", () => {
   assert.equal(formatDuration(150), "2 ч 30 мин");
   assert.equal(formatDuration(120), "2 ч");
   assert.equal(formatDuration(45), "45 мин");
+});
+
+test("dayMinutesToIso is the inverse of toDayMinutes", () => {
+  assert.equal(dayMinutesToIso("2026-11-28", 1390, TZ), "2026-11-28T20:10:00.000Z");
+  // 01:30 после полуночи — уже 29-е по календарю.
+  assert.equal(dayMinutesToIso("2026-11-28", 1530, TZ), "2026-11-28T22:30:00.000Z");
+  for (const min of [600, 1200, 1439, 1440, 1530, 1700]) {
+    assert.equal(toDayMinutes(dayMinutesToIso("2026-11-28", min, TZ), "2026-11-28", TZ), min);
+  }
+  assert.equal(dayMinutesToIso("2026-11-28", 600, "Asia/Kolkata"), "2026-11-28T04:30:00.000Z");
+  // Перевод часов: 22:00 по Берлину до и после перехода на зимнее время.
+  assert.equal(dayMinutesToIso("2026-10-24", 1320, "Europe/Berlin"), "2026-10-24T20:00:00.000Z");
+  assert.equal(dayMinutesToIso("2026-10-25", 1320, "Europe/Berlin"), "2026-10-25T21:00:00.000Z");
 });

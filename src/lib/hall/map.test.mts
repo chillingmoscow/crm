@@ -65,3 +65,17 @@ test("incomplete response throws", () => {
   const raw = { ...day([]), timezone: undefined };
   assert.throws(() => mapHallDay(raw), /неполный ответ/);
 });
+
+test("guest hit for a booking: phone presence, rules, cars only with details, favourite tables", () => {
+  const raw = { id: "g", name: "Игорь", phone: "+79161112233", hasPhone: true, rulesAckAt: "2026-11-20T10:00:00Z", cars: ["А123ВС77"], favTables: ["t3", "t1"] };
+  const full = mapGuestHit(raw, true)!;
+  assert.equal(full.hasPhone, true);
+  assert.equal(full.rulesAckAt, "2026-11-20T10:00:00Z");
+  assert.deepEqual(full.cars, ["А123ВС77"]);
+  assert.deepEqual(full.favTableIds, ["t3", "t1"]);
+  const limited = mapGuestHit(raw, false)!;
+  assert.equal(limited.phone, null);
+  assert.equal(limited.hasPhone, true);
+  assert.deepEqual(limited.cars, []);
+  assert.equal(mapGuestHit({ id: "n", name: "Новый" }, true)!.hasPhone, false);
+});

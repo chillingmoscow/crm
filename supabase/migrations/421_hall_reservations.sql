@@ -632,32 +632,58 @@ end $$;
 revoke all on function public.crm_hall_day(uuid,date) from public,anon,service_role;
 grant execute on function public.crm_hall_day(uuid,date) to authenticated;
 
--- 7. Поиск гостя для брони — тот же, что в 420, со статистикой по броням.
+-- Календарь новой брони: сколько броней (не посадок без брони) в каждый рабочий день
+-- месяца p_month. Отменённые, неявки и удалённые не считаются.
+create function public.crm_hall_month_load(p_venue uuid,p_month date) returns jsonb language plpgsql stable security definer set search_path=public,pg_catalog as $$
+declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');m date;begin
+ if p_month is null then raise exception 'Проверьте месяц';end if;
+ m:=date_trunc('month',p_month)::date;
+ return(select coalesce(jsonb_agg(jsonb_build_object('date',x.d,'count',x.n) order by x.d),'[]') from(
+  select r.business_date d,count(*) n from public.reservations r
+  where r.account_id=a and r.venue_id=p_venue and r.business_date>=m and r.business_date<(m+interval '1 month')::date
+   and not r.voided and r.channel<>'walk_in' and r.state in('booked','seated','finished')
+  group by r.business_date)x);
+end $$;
+revoke all on function public.crm_hall_month_load(uuid,date) from public,anon,service_role;
+grant execute on function public.crm_hall_month_load(uuid,date) to authenticated;
+
+-- 7. Поиск гостя для брони — тот же, что в 420, со статистикой по броням. Для новой
+-- брони ещё: id гостя целиком (бронь из карточки гостя), любимые столы заведения
+-- (от двух визитов за столом), есть ли телефон, когда гость ознакомлен с правилами
+-- и номера машин (номера — только с правом на подробности).
 create or replace function public.crm_guest_search(p_venue uuid,p_query text) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.view_reservations','crm.manage_reservations']);q text:=lower(trim(coalesce(p_query,'')));d text;lq text;exact text;today date;details boolean:=public.has_permission('crm.view_guest_details');rows jsonb;begin
+declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.view_reservations','crm.manage_reservations']);q text:=lower(trim(coalesce(p_query,'')));d text;lq text;exact text;gid uuid;today date;details boolean:=public.has_permission('crm.view_guest_details');rows jsonb;begin
  if length(q)>120 then raise exception 'Слишком длинный запрос';end if;
  if q='' then return '[]';end if;
  d:=regexp_replace(q,'[^0-9]','','g');lq:=ltrim(q,'@');exact:=private.crm_phone_key(q);
+ if q~'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then gid:=q::uuid;end if;
  -- «Сегодня» — рабочая дата заведения, как в crm_hall_day.
  select private.crm_business_date(now(),c.tz,c.day_start) into today from private.crm_hall_clock(p_venue)c;
  with c as(
-  select g.id,g.phone_key,g.face_id,g.logins,coalesce(src.d,'{}')||g.local_data data from private.crm_guests g
+  select g.id,g.phone_key,g.face_id,g.logins,g.cars,g.rules_ack_at,coalesce(src.d,'{}')||g.local_data data from private.crm_guests g
   left join lateral(select case when l.venue_id=p_venue then l.source_data else l.source_data-array['groupId','groupTitle','discountPercent','issues'] end d from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id order by l.venue_id<>p_venue,l.missing,l.updated_at desc,l.venue_id,l.qr_id limit 1)src on true
   where g.account_id=a and g.archived_at is null
  ),m as(
-  select *,case when exact is not null and phone_key=exact then 0 when left(lower(coalesce(data->>'name','')),length(q))=q then 1 else 2 end rank from c
-  where position(q in lower(coalesce(data->>'name','')))>0
+  select *,case when id=gid or(exact is not null and phone_key=exact) then 0 when left(lower(coalesce(data->>'name','')),length(q))=q then 1 else 2 end rank from c
+  where case when gid is not null then id=gid else position(q in lower(coalesce(data->>'name','')))>0
    -- Без права на подробности — только полный номер или логин целиком: по частям
    -- цифр и логина иначе можно перебрать телефоны гостей.
    or(details and length(d)>=2 and phone_key is not null and(position(d in phone_key)>0 or(d~'^[78]' and length(d) between 4 and 11 and left(phone_key,length(d)-1)=substr(d,2))))
    or(not details and exact is not null and phone_key=exact)
    or(details and length(lq)>=2 and exists(select 1 from jsonb_array_elements(c.logins)e where position(lq in lower(ltrim(e->>'value','@')))>0))
-   or(not details and lq<>'' and exists(select 1 from jsonb_array_elements(c.logins)e where lower(ltrim(e->>'value','@'))=lq))
+   or(not details and lq<>'' and exists(select 1 from jsonb_array_elements(c.logins)e where lower(ltrim(e->>'value','@'))=lq)) end
   order by rank,lower(data->>'name'),id limit 6
  ),st as(select * from private.crm_guest_stats_many(a,array(select id from m)))
  select coalesce(jsonb_agg(jsonb_build_object('id',m.id,'name',m.data->>'name','phone',case when details and m.phone_key is not null then '+7'||m.phone_key end,'group',m.data->>'groupTitle','discount',m.data->'discountPercent',
   'flags',jsonb_build_object('regular',coalesce((m.data->>'regular')::boolean,false),'faceId',m.face_id,'birthdayToday',coalesce((m.data->>'day')::integer=extract(day from today)::integer and(m.data->>'month')::integer=extract(month from today)::integer,false)),
-  'stats',coalesce(st.stats,'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'::jsonb))order by m.rank,lower(m.data->>'name'),m.id),'[]') into rows from m left join st on st.guest_id=m.id;
+  'stats',coalesce(st.stats,'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'::jsonb),
+  'hasPhone',m.phone_key is not null,'rulesAckAt',m.rules_ack_at,'cars',case when details then to_jsonb(m.cars) else '[]'::jsonb end,
+  'favTables',coalesce((select jsonb_agg(f.table_id order by f.n desc,f.last desc) from(
+    select x.table_id,count(*) n,max(r.starts_at) last from public.reservations r join public.reservation_tables x on x.reservation_id=r.id
+    join public.venue_tables t on t.id=x.table_id and t.archived_at is null
+    where r.account_id=a and r.venue_id=p_venue and r.guest_id=m.id and r.state in('seated','finished') and not r.voided
+    group by x.table_id having count(*)>=2 order by count(*) desc,max(r.starts_at) desc limit 3)f),'[]'::jsonb))
+  order by m.rank,lower(m.data->>'name'),m.id),'[]') into rows from m left join st on st.guest_id=m.id;
  return rows;
 end $$;
 
@@ -690,7 +716,7 @@ end $$;
 
 -- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;t text;begin
- foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','public.crm_guest_search(uuid,text)','public.venue_tables_reorder(uuid,uuid[])'] loop
+ foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','public.crm_guest_search(uuid,text)','public.venue_tables_reorder(uuid,uuid[])','public.crm_hall_month_load(uuid,date)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию зала не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_hall_device_allowed()','private.crm_hall_access(uuid,text)','private.crm_hall_clock(uuid)','private.crm_business_date(timestamp with time zone,text,integer)',

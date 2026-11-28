@@ -19,7 +19,7 @@ export type FinderQuery = {
   vip: boolean;
 };
 
-/** С чем открыть «Новую бронь» (панель — Task 9): стол и время с карточки или таймлайна, гость — с карточки гостя. */
+/** С чем открыть «Новую бронь» (`BookingDrawer`): стол и время (минуты дня на экране) с карточки или таймлайна, гость — с карточки гостя. */
 export type BookingPrefill = {
   tableIds?: string[];
   startMin?: number;

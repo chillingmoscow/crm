@@ -20,9 +20,12 @@
  * - `finderOpen`, `finder`, `setFinder` — «Подобрать стол»: панель под шапкой
  *   (`TableFinder`); `fits` — итог `fitsTable` по столам зала (null — панель
  *   закрыта): виды подсвечивают подходящие столы и гасят остальные.
- * - `booking`, `openBooking(prefill)`, `closeBooking()` — «Новая бронь»;
- *   `?create=reservation` (палитра ⌘K) открывает её и убирается из адреса.
- *   Таймлайн открывает её со столом и временем (`{ tableIds, startMin }`).
+ * - `booking`, `openBooking(prefill)`, `closeBooking()` — «Новая бронь»
+ *   (`BookingDrawer`, четыре шага); `?create=reservation` (палитра ⌘K;
+ *   с `&guest=<id>` — для гостя) открывает её и убирается из адреса. Таймлайн и карточка стола
+ *   открывают её со столом и временем (`{ tableIds, startMin }` — минуты дня
+ *   на экране), карточка гостя — с гостем (`{ guestId }`: шаг «Гость»
+ *   пропускается). Из прошедшего дня бронь открывается на сегодня.
  * - `isToday` / `isPast` — на экране сегодняшний / прошедший рабочий день; в
  *   прошедшем дне виды только показывают (не сажают и не предлагают бронь).
  * - `selectedReservationId`, `selectReservation(id | null)` — бронь, выбранная
@@ -50,12 +53,14 @@ import { formatDayMonth } from "@/lib/format/date";
 import { hallScope } from "@/lib/hall/overview";
 import { fitsTable } from "@/lib/hall/status";
 import { useHallDay } from "@/lib/hall/use-hall-day";
+import { useExitValue } from "@/hooks/use-exit-value";
 import { validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
 import {
   HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type TableFit,
 } from "./hall-context";
+import { BookingDrawer } from "./booking-drawer";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
 import { TableFinder } from "./table-finder";
@@ -116,8 +121,14 @@ export function HallClient({
   const setFinder = useCallback((patch: Partial<FinderQuery>) => setFinderState((q) => ({ ...q, ...patch })), []);
 
   const [booking, setBooking] = useState<BookingPrefill | null>(null);
-  const openBooking = useCallback((prefill: BookingPrefill = {}) => setBooking(prefill), []);
+  // Каждое открытие — новая панель с чистой формой (key), закрытая доигрывает уход.
+  const [bookingSeq, setBookingSeq] = useState(0);
+  const openBooking = useCallback((prefill: BookingPrefill = {}) => {
+    setBookingSeq((n) => n + 1);
+    setBooking({ ...prefill });
+  }, []);
   const closeBooking = useCallback(() => setBooking(null), []);
+  const shownBooking = useExitValue(booking);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectReservation = useCallback((id: string | null) => setSelectedId(id), []);
@@ -125,13 +136,16 @@ export function HallClient({
 
   // «Новая бронь» из палитры ⌘K: /crm/hall?create=reservation — открыть панель
   // и убрать параметр из адреса (и когда экран уже открыт).
+  // `&guest=<id>` — бронь для гостя (из карточки гостя): шаг «Гость» пропускается.
   const createRequested = params.get("create") === "reservation";
+  const guestParam = params.get("guest");
   const canManage = day.canManage;
   useEffect(() => {
     if (!createRequested) return;
-    writeParams({ create: null });
-    if (canManage) setBooking({});
-  }, [createRequested, canManage]);
+    writeParams({ create: null, guest: null });
+    const guestId = guestParam && /^[0-9a-f-]{36}$/i.test(guestParam) ? guestParam : undefined;
+    if (canManage) openBooking(guestId ? { guestId } : {});
+  }, [createRequested, guestParam, canManage, openBooking]);
 
   const scope = useMemo(() => hallScope(day.tables, day.reservations, hallId), [day.tables, day.reservations, hallId]);
 
@@ -236,6 +250,7 @@ export function HallClient({
           )}
         </div>
       </PageFrame>
+      {shownBooking && <BookingDrawer key={bookingSeq} open={booking !== null} prefill={shownBooking} onClose={closeBooking} />}
     </HallContext.Provider>
   );
 }

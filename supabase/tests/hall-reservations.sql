@@ -403,10 +403,56 @@ declare ids uuid[];h uuid;v uuid:=current_setting('test.va')::uuid;begin
  raise notice 'PASS: reorder tables';
 end $$;
 
+-- month load: bookings per business day; cancelled and walk-ins not counted
+do $$
+declare v uuid:=current_setting('test.va')::uuid;d date:=current_setting('test.d')::date+1;n0 integer;n1 integer;rid uuid;x jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
+ select coalesce(max((e->>'count')::integer),0) into n0 from jsonb_array_elements(public.crm_hall_month_load(v,d))e where (e->>'date')::date=d;
+ rid:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Month'),'startsAt',pg_temp.at(d,'20:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Month 2'),'startsAt',pg_temp.at(d,'21:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
+ x:=public.crm_hall_month_load(v,date_trunc('month',d)::date+20);
+ select coalesce(max((e->>'count')::integer),0) into n1 from jsonb_array_elements(x)e where (e->>'date')::date=d;
+ if n1<>n0+2 then raise exception 'Month load did not count new bookings: % → %',n0,n1;end if;
+ if exists(select 1 from jsonb_array_elements(x)e where date_trunc('month',(e->>'date')::date)<>date_trunc('month',d)) then raise exception 'Month load leaked another month: %',x;end if;
+ perform pg_temp.cmd('cancel',rid,'{}');
+ select coalesce(max((e->>'count')::integer),0) into n1 from jsonb_array_elements(public.crm_hall_month_load(v,d))e where (e->>'date')::date=d;
+ if n1<>n0+1 then raise exception 'Cancelled booking still counted';end if;
+ perform pg_temp.fails('select public.crm_hall_month_load(current_setting(''test.va'')::uuid,null)','Проверьте месяц');
+ perform pg_temp.fails('select public.crm_hall_month_load(gen_random_uuid(),current_date)','Заведение изменилось');
+ perform pg_temp.as_user(current_setting('test.m'));
+ if public.crm_hall_month_load(v,d) is null then raise exception 'Month load needs only view_reservations';end if;
+ raise notice 'PASS: month load counts bookings per day';
+end $$;
+
+-- guest search for a booking: by id, favourite tables, phone presence, rules, cars only with details
+do $$
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;g uuid;x jsonb;k integer;rid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
+ insert into private.crm_guests(account_id,venue_id,local_data,phone_key,cars,rules_ack_at)values(a,v,'{"name":"QA Favourite"}','9035550011','{К001КК77}',now()-interval '3 days')returning id into g;
+ -- Two visits at table 4, one at table 5: only table 4 is a favourite.
+ foreach k in array array[14,21,28] loop
+  rid:=gen_random_uuid();
+  insert into public.reservations(id,account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,finished_at,late_min,channel)
+   values(rid,a,v,g,current_date-k,now()-make_interval(days=>k),120,2,'finished',now()-make_interval(days=>k),now()-make_interval(days=>k)+interval '2 hours',0,'call');
+  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+   values(a,rid,pg_temp.tbl(case when k=28 then '5' else '4' end),tstzrange(now()-make_interval(days=>k),now()-make_interval(days=>k)+interval '2 hours'),true);
+ end loop;
+ x:=public.crm_guest_search(v,g::text);
+ if jsonb_array_length(x)<>1 or x->0->>'id'<>g::text then raise exception 'Search by guest id failed: %',x;end if;
+ if x->0->'favTables'<>jsonb_build_array(pg_temp.tbl('4')) then raise exception 'Favourite tables wrong: %',x->0->'favTables';end if;
+ if (x->0->>'hasPhone')::boolean is not true or x->0->>'rulesAckAt' is null or x->0->'cars'<>'["К001КК77"]'::jsonb then raise exception 'Booking fields wrong: %',x->0;end if;
+ if jsonb_array_length(public.crm_guest_search(v,upper(g::text)))<>1 then raise exception 'Search by id is case-sensitive';end if;
+ if jsonb_array_length(public.crm_guest_search(v,gen_random_uuid()::text))<>0 then raise exception 'Unknown id matched a guest';end if;
+ perform pg_temp.as_user(current_setting('test.m'));
+ x:=public.crm_guest_search(v,g::text);
+ if x->0->'cars'<>'[]'::jsonb or x->0->'phone'<>'null'::jsonb or (x->0->>'hasPhone')::boolean is not true then raise exception 'Cars or phone leaked without details: %',x->0;end if;
+ raise notice 'PASS: guest search for a booking';
+end $$;
+
 -- anon cannot execute
 do $$
 declare f text;begin
- foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'] loop
+ foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','public.crm_hall_month_load(uuid,date)'] loop
   if has_function_privilege('anon',f,'execute') then raise exception 'anon can execute %',f;end if;
   if not has_function_privilege('authenticated',f,'execute') then raise exception 'authenticated cannot execute %',f;end if;
  end loop;

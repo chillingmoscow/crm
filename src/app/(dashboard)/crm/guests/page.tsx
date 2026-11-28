@@ -8,6 +8,7 @@ import {
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
 import { loadGuests } from "./actions";
+import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
 
 export const metadata: Metadata = { title: "Гости" };
@@ -24,7 +25,7 @@ export default async function GuestsPage() {
         />
       </PageFrame>
     );
-  const data = await loadGuests({
+  const data = unwrapAction(await loadGuests({
     search: "",
     group: "",
     birthday: "",
@@ -33,6 +34,6 @@ export default async function GuestsPage() {
     size: 25,
     sort: "name",
     desc: false,
-  });
+  }));
   return <GuestsClient key={data.venueId} initial={data} />;
 }

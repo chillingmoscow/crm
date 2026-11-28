@@ -87,14 +87,31 @@ import {
   type GuestConfiguration,
 } from "@/lib/guests/types";
 import {
-  loadGuests,
-  loadGuest,
-  saveGuest,
-  uploadGuestPhoto,
-  guestConfiguration,
-  saveGuestRules,
-  readGuests,
+  loadGuests as loadGuestsAction,
+  loadGuest as loadGuestAction,
+  saveGuest as saveGuestAction,
+  uploadGuestPhoto as uploadGuestPhotoAction,
+  guestConfiguration as guestConfigurationAction,
+  saveGuestRules as saveGuestRulesAction,
+  readGuests as readGuestsAction,
 } from "./actions";
+import { unwrapAction } from "@/lib/actions/result";
+// Действия возвращают ошибку текстом (см. actions.ts); здесь она снова
+// становится исключением с русским текстом для прежних try/catch.
+const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
+  unwrapAction(await loadGuestsAction(...a));
+const loadGuest = async (...a: Parameters<typeof loadGuestAction>) =>
+  unwrapAction(await loadGuestAction(...a));
+const saveGuest = async (...a: Parameters<typeof saveGuestAction>) =>
+  unwrapAction(await saveGuestAction(...a));
+const uploadGuestPhoto = async (...a: Parameters<typeof uploadGuestPhotoAction>) =>
+  unwrapAction(await uploadGuestPhotoAction(...a));
+const guestConfiguration = async (...a: Parameters<typeof guestConfigurationAction>) =>
+  unwrapAction(await guestConfigurationAction(...a));
+const saveGuestRules = async (...a: Parameters<typeof saveGuestRulesAction>) =>
+  unwrapAction(await saveGuestRulesAction(...a));
+const readGuests = async (...a: Parameters<typeof readGuestsAction>) =>
+  unwrapAction(await readGuestsAction(...a));
 // ── Столбцы списка ───────────────────────────────────────────
 
 type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "updated";

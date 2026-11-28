@@ -53,3 +53,7 @@ test("firstPhoneKey rejects bare 10-digit runs with non-RU first digit", () => {
   assert.equal(firstPhoneKey("2 9164824218"), "9164824218");
   assert.equal(firstPhoneKey("Москва 495 123-45-67"), "4951234567");
 });
+test("prefix plus city code group", () => {
+  assert.equal(firstPhoneKey("8 495 123-45-67"), "4951234567");
+  assert.equal(firstPhoneKey("8 (812) 555-12-34"), "8125551234");
+});

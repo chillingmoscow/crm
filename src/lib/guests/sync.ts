@@ -5,7 +5,8 @@ import { financeSource } from "@/lib/sales/finance-source";
 import { businessDate } from "@/lib/sales/time";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
 import { advanceGuestReader, type GuestReaderJob } from "./source";
-type Job = GuestReaderJob & {
+type Job = Omit<GuestReaderJob, "phase"> & {
+  phase: GuestReaderJob["phase"] | "publish";
   id: string;
   account_id: string;
   venue_id: string;
@@ -17,6 +18,31 @@ export async function scheduleGuestReads() {
   if (result.error) throw Error("Не удалось запланировать чтение гостей");
   return Number(result.data ?? 0);
 }
+type Published = { done: boolean; cursor?: number };
+/** Сохранение идёт частями по 1000 клиентов (вызов PostgREST ограничен 8 с).
+ * Аренда продлевается каждой частью; по истечении бюджета последняя часть
+ * отпускает задание, и следующий запуск продолжит с того же места. */
+const PUBLISH_BUDGET_MS = 15000;
+async function publishParts(
+  db: ReturnType<typeof asLooseDb>,
+  job: Job,
+  first: Published,
+) {
+  const deadline = Date.now() + PUBLISH_BUDGET_MS;
+  let state = first;
+  while (!state.done) {
+    const release = Date.now() > deadline;
+    const next = await db.rpc("crm_guest_publish_next", {
+      p_job: job.id,
+      p_lease: job.lease,
+      p_release: release,
+    });
+    if (next.error) throw Error(next.error.message);
+    state = next.data as Published;
+    if (release) break;
+  }
+  return state.done;
+}
 /** Reads the existing provider; never changes customers, groups, bonus balances,
  * transactions or Telegram. Manual CRM fields are preserved by publication. */
 export async function processGuestRead() {
@@ -26,6 +52,14 @@ export async function processGuestRead() {
   const job = claim.data as Job | null;
   if (!job) return { idle: true };
   try {
+    // Прерванное сохранение продолжается без нового чтения Quick Resto.
+    if (job.phase === "publish")
+      return {
+        id: job.id,
+        phase: job.phase,
+        published: await publishParts(db, job, { done: false }),
+      };
+    const reader = { ...job, phase: job.phase };
     const { source, provider } = await financeSource({
       ...job,
       business_date: businessDate(
@@ -36,7 +70,7 @@ export async function processGuestRead() {
       provider: job.payload.provider,
     });
     const result = await advanceGuestReader(
-      { ...job, payload: { ...job.payload, provider } },
+      { ...reader, payload: { ...job.payload, provider } },
       { guests: source.guests, groups: source.guestGroups },
     );
     const saved =
@@ -57,7 +91,11 @@ export async function processGuestRead() {
             p_payload: result.payload,
           });
     if (saved.error) throw Error(saved.error.message);
-    return { id: job.id, phase: job.phase, published: "publish" in result };
+    const published =
+      "publish" in result
+        ? await publishParts(db, job, saved.data as Published)
+        : false;
+    return { id: job.id, phase: job.phase, published };
   } catch (e) {
     const limited = e instanceof SalesRateLimitError;
     const message =

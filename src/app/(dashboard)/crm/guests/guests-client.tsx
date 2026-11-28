@@ -1498,7 +1498,7 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
                     ? config.job.error
                     : config.job?.state === "pending" ||
                         config.job?.state === "running"
-                      ? `Обновление: ${config.job.phase === "verify" ? "проверка" : "чтение"}, ${config.job.cursor} гостей`
+                      ? `Обновление: ${config.job.phase === "verify" ? "проверка" : config.job.phase === "publish" ? "сохранение" : "чтение"}, ${config.job.cursor} гостей`
                       : "Группа и скидка обновляются из Quick Resto."}
                 </p>
                 <Button

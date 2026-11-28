@@ -43,14 +43,18 @@ export function toDayMinutes(atIso: string, businessDateStr: string, timezone: s
   return days * 1440 + p.h * 60 + p.min;
 }
 
-/** «2310», «23:10», «23.10» → 1390; часы < 6 считаются ночью: +1440. */
-export function parseClock(input: string): number | null {
+/**
+ * «2310», «23:10», «23.10» → 1390. Часы раньше начала рабочего дня заведения
+ * (`dayStartHour`, `crm_hall_clock`) — это ночь после полуночи: +1440
+ * («0130» при начале дня в 9 → 1530, «0730» → 1890). Без заведения — 6 утра.
+ */
+export function parseClock(input: string, dayStartHour = 6): number | null {
   const m = /^(\d{1,2})[:.]?(\d{2})$/.exec(input.trim());
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
   if (h > 23 || min > 59) return null;
-  return (h < 6 ? h + 24 : h) * 60 + min;
+  return (h < dayStartHour ? h + 24 : h) * 60 + min;
 }
 
 /** «2,5» → 150, «2:15» → 135, «90» → 90, «10» → 600; допустимо 30..600 минут. */

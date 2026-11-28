@@ -36,6 +36,14 @@ test("parseClock", () => {
   assert.equal(parseClock("23"), null);
   assert.equal(parseClock("12:60"), null);
 });
+test("parseClock: night is before the venue's day start", () => {
+  assert.equal(parseClock("0730", 9), 1890);
+  assert.equal(parseClock("0930", 9), 570);
+  assert.equal(parseClock("0859", 9), 539 + 1440);
+  assert.equal(parseClock("0130", 9), 1530);
+  assert.equal(parseClock("0730"), 450);
+  assert.equal(parseClock("1130", 12), 690 + 1440);
+});
 test("parseDuration", () => {
   assert.equal(parseDuration("2,5"), 150);
   assert.equal(parseDuration("2:15"), 135);

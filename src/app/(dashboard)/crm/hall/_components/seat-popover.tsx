@@ -15,7 +15,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
-import { reservationCommand, searchGuests } from "../actions";
+import { reservationCommand, searchGuests } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { firstName, GuestMarks, guestCount } from "./table-card";
 

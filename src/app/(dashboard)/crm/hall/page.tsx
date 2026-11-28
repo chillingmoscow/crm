@@ -13,7 +13,8 @@ import {
 } from "@/lib/supabase/server";
 import { readOverviewOpen } from "@/lib/ui/overview-pref-server";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
-import { loadHallDay } from "./actions";
+import type { GuestHit } from "@/lib/hall/map";
+import { loadHallDay, searchGuests } from "./actions";
 import { HallClient } from "./_components/hall-client";
 
 export const metadata: Metadata = { title: "Зал" };
@@ -21,7 +22,7 @@ export const metadata: Metadata = { title: "Зал" };
 export default async function HallPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string }>;
+  searchParams: Promise<{ date?: string; create?: string; guest?: string }>;
 }) {
   if (!(await getCachedUser())) redirect("/login");
   const [can, venueId, query] = await Promise.all([
@@ -52,6 +53,15 @@ export default async function HallPage({
     readOverviewOpen(OVERVIEW_KEYS.hall),
   ]);
   const day = unwrapAction(await loadHallDay(date));
+  // Бронь для гостя по ссылке (`?create=reservation&guest=<id>`): гостя ищем здесь,
+  // а не из панели — серверное действие на открытии оборвала бы чистка адреса.
+  let bookingGuest: GuestHit | "missing" | undefined;
+  if (query.create === "reservation" && query.guest) {
+    const found = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query.guest)
+      ? await searchGuests(query.guest)
+      : null;
+    bookingGuest = (found?.ok ? found.data.find((g) => g.id === query.guest!.toLowerCase()) : undefined) ?? "missing";
+  }
   return (
     <HallClient
       key={venueId}
@@ -59,6 +69,7 @@ export default async function HallPage({
       venueId={venueId}
       initialOverviewOpen={overviewOpen}
       canEditTables={Boolean(can("org.manage_venues"))}
+      bookingGuest={bookingGuest}
     />
   );
 }

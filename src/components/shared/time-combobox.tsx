@@ -13,9 +13,9 @@ export type TimeComboboxOption = { value: number; label: string; hint?: string }
  *
  * Фокус или клик открывает список, стрелки ходят по нему, Enter берёт
  * набранное (если `parse` его понял: «2310» → 23:10, «2,5» → 2 ч 30 мин)
- * или подсвеченный вариант, Esc закрывает. Понятое значение уходит в
- * `onChange` сразу при наборе; при уходе из поля текст возвращается к
- * `format(value)`. `suffix` — приглушённый текст справа внутри поля
+ * или подсвеченный вариант, Esc закрывает. Значение уходит в `onChange`
+ * только по Enter, выбору варианта или уходу из поля (понятое набранное);
+ * непонятое при уходе сменяется прежним `format(value)`. `suffix` — приглушённый текст справа внутри поля
  * («до 02:10»).
  *
  * Список — `listbox` рядом с полем (не в портале), подсвеченный вариант —
@@ -119,17 +119,23 @@ export function TimeCombobox({
           onBlur={() => {
             focused.current = false;
             setOpen(false);
+            const parsed = typed && text.trim() ? parse(text) : null;
             setTyped(false);
-            setText(value === null ? "" : format(value));
+            if (parsed !== null) {
+              onChange(parsed);
+              setText(format(parsed));
+            } else {
+              setText(value === null ? "" : format(value));
+            }
           }}
           onChange={(e) => {
             const next = e.target.value;
             setText(next);
             setTyped(true);
             setOpen(true);
-            const parsed = parse(next);
-            setHl(highlightFor(options, next, parsed ?? value));
-            if (parsed !== null) onChange(parsed);
+            // Набранное не применяется по ходу ввода («231» — ещё не 02:31): только Enter,
+            // уход из поля или выбор варианта.
+            setHl(highlightFor(options, next, parse(next) ?? value));
           }}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {

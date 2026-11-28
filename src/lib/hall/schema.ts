@@ -27,17 +27,19 @@ const guestRef = z.union([
   }).strict(),
 ]);
 const startsAt = z.string({ message: "Проверьте время брони" }).min(1, "Проверьте время брони");
+/** Рабочая дата, которую видел клиент: база откажет, если время в неё не попадает. */
+const businessDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте дату брони");
 
 export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
   create: z.object({
-    startsAt, durationMin, partySize, tableIds, channel, guest: guestRef,
+    startsAt, businessDate: businessDate.optional(), durationMin, partySize, tableIds, channel, guest: guestRef,
     wants: wants.nullable().optional(), wishes: wishes.optional(),
   }).strict(),
   walk_in: z.object({
     partySize, tableIds, guest: guestRef.nullable().optional(),
   }).strict(),
   update: z.object({
-    startsAt: startsAt.optional(), durationMin: durationMin.optional(), partySize: partySize.optional(),
+    startsAt: startsAt.optional(), businessDate: businessDate.optional(), durationMin: durationMin.optional(), partySize: partySize.optional(),
     tableIds: tableIds.optional(), guest: guestRef.nullable().optional(), channel: z.enum(["call", "telegram", "whatsapp", "instagram", "walk_in"]).optional(),
     wishes: wishes.optional(), confirmed: z.boolean().optional(), wants: wants.nullable().optional(),
   }).strict(),

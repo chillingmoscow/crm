@@ -13,7 +13,7 @@ import {
 } from "@/lib/hall/booking";
 import { formatClock, formatDuration, parseClock, parseDuration } from "@/lib/hall/time";
 import { cn } from "@/lib/utils";
-import { loadHallMonth } from "../actions";
+import { loadHallMonth } from "./hall-actions";
 
 /** Дальше этого база бронь не примет (`crm_hall_ts`: до 400 дней). */
 const MAX_AHEAD_DAYS = 399;
@@ -40,12 +40,15 @@ export function BookingStepWhen({
   onChange,
   today,
   nowToday,
+  dayStartHour,
 }: {
   value: WhenValue;
   onChange: (patch: Partial<WhenValue>) => void;
   today: string;
   /** «Сейчас» в минутах сегодняшнего рабочего дня. */
   nowToday: number;
+  /** Начало рабочего дня заведения: «0730» при 9 — ночь (+1440), а не утро. */
+  dayStartHour: number;
 }) {
   const week = weekChips(today);
   const beyondWeek = !week.some((d) => d.date === value.date);
@@ -62,10 +65,10 @@ export function BookingStepWhen({
 
   const parseStart = useCallback(
     (text: string) => {
-      const m = parseClock(text);
+      const m = parseClock(text, dayStartHour);
       return m !== null && startAllowed(m, now) ? m : null;
     },
-    [now],
+    [now, dayStartHour],
   );
 
   return (
@@ -85,6 +88,7 @@ export function BookingStepWhen({
         </div>
         <ExpandPanel open={calendar}>
           <MonthCalendar
+            active={calendar}
             today={today}
             selected={value.date}
             onPick={(date) => {
@@ -212,16 +216,28 @@ function Toggle({ pressed, onClick, children }: { pressed: boolean; onClick: () 
 
 /**
  * Календарь месяца: прошедшие дни выключены, точка под числом — в этот день
- * уже есть брони (`loadHallMonth`, по месяцу один запрос, ответы запоминаются).
+ * уже есть брони (`loadHallMonth`, по месяцу один запрос при раскрытом
+ * календаре, ответы запоминаются).
  */
-function MonthCalendar({ today, selected, onPick }: { today: string; selected: string; onPick: (date: string) => void }) {
+function MonthCalendar({
+  active,
+  today,
+  selected,
+  onPick,
+}: {
+  /** Календарь раскрыт: только тогда читаем точки — панель не зовёт сервер при открытии. */
+  active: boolean;
+  today: string;
+  selected: string;
+  onPick: (date: string) => void;
+}) {
   const [month, setMonth] = useState(() => monthOf(selected));
   const [loads, setLoads] = useState<Record<string, Record<string, number>>>({});
   const asked = useRef(new Set<string>());
   const last = addDays(today, MAX_AHEAD_DAYS);
 
   useEffect(() => {
-    if (asked.current.has(month)) return;
+    if (!active || asked.current.has(month)) return;
     asked.current.add(month);
     void loadHallMonth(`${month}-01`).then((res) => {
       try {
@@ -232,7 +248,7 @@ function MonthCalendar({ today, selected, onPick }: { today: string; selected: s
         asked.current.delete(month);
       }
     });
-  }, [month]);
+  }, [active, month]);
 
   const counts = loads[month] ?? {};
   const canPrev = month > monthOf(today);

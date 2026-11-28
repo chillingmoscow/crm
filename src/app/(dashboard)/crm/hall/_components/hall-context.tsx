@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { HallDay, HallDayReservation } from "@/lib/hall/map";
+import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
@@ -23,7 +23,10 @@ export type FinderQuery = {
 export type BookingPrefill = {
   tableIds?: string[];
   startMin?: number;
-  guestId?: string;
+  /** Гость, уже найденный вызывающим (карточка гостя): шаг «Гость» пропускается. */
+  guest?: GuestHit;
+  /** По ссылке `?create=reservation&guest=<id>` гостя не нашли — сказать об этом на шаге «Гость». */
+  guestNotFound?: boolean;
 };
 
 /** Подходит ли стол под условия подбора (`fitsTable`). */

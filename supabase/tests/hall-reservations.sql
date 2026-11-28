@@ -424,6 +424,21 @@ declare v uuid:=current_setting('test.va')::uuid;d date:=current_setting('test.d
  raise notice 'PASS: month load counts bookings per day';
 end $$;
 
+-- businessDate backstop: the client's business date must match the computed one
+do $$
+declare d date:=current_setting('test.d')::date+2;input jsonb;rid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
+ -- 07:30 next calendar morning belongs to d (day starts at 09:00); the client meant d.
+ input:=jsonb_build_object('guest',jsonb_build_object('name','QA Night'),'startsAt',pg_temp.at(d+1,'07:30'),'businessDate',d::text,'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call');
+ rid:=(pg_temp.cmd('create',null,input)->>'id')::uuid;
+ if (select business_date from public.reservations where id=rid)<>d then raise exception 'Night booking got the wrong day';end if;
+ -- 07:30 on d itself is the previous business day: refused when the client said d.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',input||jsonb_build_object('startsAt',pg_temp.at(d,'07:30'))),'Время не попадает в выбранный день');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',rid,jsonb_build_object('startsAt',pg_temp.at(d,'07:30'),'businessDate',d::text)),'Время не попадает в выбранный день');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',input||'{"businessDate":5}'),'Время не попадает в выбранный день');
+ raise notice 'PASS: businessDate backstop';
+end $$;
+
 -- guest search for a booking: by id, favourite tables, phone presence, rules, cars only with details
 do $$
 declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;g uuid;x jsonb;k integer;rid uuid;begin

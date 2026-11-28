@@ -32,6 +32,7 @@ export function BookingStepTables({
   loadError,
   onRetry,
   error,
+  prefillMiss,
 }: {
   /** null — день ещё грузится. */
   ranking: TableRanking | null;
@@ -45,6 +46,8 @@ export function BookingStepTables({
   onRetry: () => void;
   /** Ошибка создания брони (стол заняли из другой вкладки и т. п.). */
   error: string | null;
+  /** Стол с карточки или таймлайна не подходит: он не выбран, здесь — почему. */
+  prefillMiss?: { table: HallTable; row: UnfitRow | null } | null;
 }) {
   const [showUnfit, setShowUnfit] = useState(false);
 
@@ -54,6 +57,12 @@ export function BookingStepTables({
         <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
           {error}
         </p>
+      )}
+      {prefillMiss && (
+        <Warning>
+          Стол {prefillMiss.table.code} не подходит:{" "}
+          {prefillMiss.row ? unfitText(prefillMiss.row, reservations) : "не используется в этот день"}
+        </Warning>
       )}
       <DrawerSection
         title="Свободные столы"
@@ -249,27 +258,30 @@ function PairRow({ pair, on, onClick }: { pair: TablePair; on: boolean; onClick:
   );
 }
 
-function UnfitTableRow({ row, reservations }: { row: UnfitRow; reservations: HallDayReservation[] }) {
-  const t = row.table;
-  let why: string;
+/** Почему стол не подходит: «мал», «занят 19:00–22:00 · Марина», «нет PlayStation», «не VIP». */
+export function unfitText(row: UnfitRow, reservations: HallDayReservation[]): string {
   switch (row.reason) {
-    case "small": why = "мал"; break;
-    case "no_console": why = "нет PlayStation"; break;
-    case "not_vip": why = "не VIP"; break;
+    case "small": return "мал";
+    case "no_console": return "нет PlayStation";
+    case "not_vip": return "не VIP";
     default: {
       const r = row.busy ? reservations.find((x) => x.id === row.busy?.reservationId) : undefined;
-      why = row.busy
+      return row.busy
         ? `занят ${formatClock(row.busy.from)}–${formatClock(row.busy.to)}${r ? ` · ${firstName(r.guest)}` : ""}`
         : "занят";
     }
   }
+}
+
+function UnfitTableRow({ row, reservations }: { row: UnfitRow; reservations: HallDayReservation[] }) {
+  const t = row.table;
   return (
     <RowShell
       on={false}
       disabled
       code={t.code}
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
-      sub={`${guestsUpTo(t.maxGuests)} · ${why}`}
+      sub={`${guestsUpTo(t.maxGuests)} · ${unfitText(row, reservations)}`}
     />
   );
 }

@@ -6,7 +6,7 @@ import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { lateness } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
-import { reservationCommand } from "../actions";
+import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { SeatedResult } from "./seat-popover";
 import { firstName } from "./table-card";

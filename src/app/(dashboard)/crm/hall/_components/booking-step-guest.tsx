@@ -14,7 +14,7 @@ import { contactValid, newGuestFromQuery, type BookingGuest, type ContactKind } 
 import type { GuestHit } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
-import { searchGuests } from "../actions";
+import { searchGuests } from "./hall-actions";
 import { GuestMarks } from "./table-card";
 
 type NewGuest = Extract<BookingGuest, { kind: "new" }>;
@@ -25,6 +25,13 @@ const CONTACTS: { kind: ContactKind; label: string; placeholder: string }[] = [
   { kind: "whatsapp", label: "WhatsApp", placeholder: "+7 … или имя в WhatsApp" },
   { kind: "instagram", label: "Instagram", placeholder: "@логин" },
 ];
+
+/** «любимый стол 3» / «любимые столы 3, V1» — коротко для строки подсказки. */
+function favText(g: GuestHit, tables: HallTable[]): string | null {
+  const codes = g.favTableIds.map((id) => tables.find((t) => t.id === id)?.code).filter((c): c is string => !!c);
+  if (!codes.length) return null;
+  return `${codes.length > 1 ? "любимые столы" : "любимый стол"} ${codes.join(", ")}`;
+}
 
 const visitsText = (g: GuestHit) => (g.stats.visits ? countRu(g.stats.visits, "визит", "визита", "визитов") : "новый гость");
 
@@ -38,6 +45,7 @@ export function BookingStepGuest({
   onChange,
   onContinue,
   tables,
+  notFound = false,
 }: {
   value: BookingGuest | null;
   onChange: (guest: BookingGuest | null) => void;
@@ -45,6 +53,8 @@ export function BookingStepGuest({
   onContinue: () => void;
   /** Столы дня — подписи любимых столов. */
   tables: HallTable[];
+  /** Бронь открыли по ссылке на гостя, а его нет (удалён, в архиве, другой аккаунт). */
+  notFound?: boolean;
 }) {
   if (value?.kind === "existing") {
     const g = value.guest;
@@ -67,10 +77,19 @@ export function BookingStepGuest({
   }
   return (
     <DrawerSection title="Кто бронирует">
+      {notFound && (
+        <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+          Гостя из ссылки не нашли: возможно, он в архиве. Найдите гостя в базе или заведите нового.
+        </p>
+      )}
       {value?.kind === "new" ? (
         <NewGuestFields value={value} onChange={onChange} onContinue={onContinue} />
       ) : (
-        <GuestCombobox onPick={(g) => onChange({ kind: "existing", guest: g })} onNew={(q) => onChange(newGuestFromQuery(q))} />
+        <GuestCombobox
+          tables={tables}
+          onPick={(g) => onChange({ kind: "existing", guest: g })}
+          onNew={(q) => onChange(newGuestFromQuery(q))}
+        />
       )}
     </DrawerSection>
   );
@@ -81,7 +100,15 @@ export function BookingStepGuest({
  * (первая находка или «Новый гость»). Все id — от `useId`: подсказки этого
  * поля не попадут в другой поиск на странице.
  */
-function GuestCombobox({ onPick, onNew }: { onPick: (g: GuestHit) => void; onNew: (query: string) => void }) {
+function GuestCombobox({
+  tables,
+  onPick,
+  onNew,
+}: {
+  tables: HallTable[];
+  onPick: (g: GuestHit) => void;
+  onNew: (query: string) => void;
+}) {
   const id = useId();
   const listId = `${id}-list`;
   const [query, setQuery] = useState("");
@@ -196,7 +223,7 @@ function GuestCombobox({ onPick, onNew }: { onPick: (g: GuestHit) => void; onNew
                 <GuestMarks guest={g} />
               </span>
               <span className="block truncate text-xs text-muted-foreground">
-                {[g.phone && formatPhoneDisplay(g.phone), visitsText(g)].filter(Boolean).join(" · ")}
+                {[g.phone && formatPhoneDisplay(g.phone), visitsText(g), favText(g, tables)].filter(Boolean).join(" · ")}
               </span>
             </span>
             {g.flags.oftenLate && (

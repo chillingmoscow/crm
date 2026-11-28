@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadHallDay } from "@/app/(dashboard)/crm/hall/actions";
+import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/client";
 import type { HallDay } from "./map";

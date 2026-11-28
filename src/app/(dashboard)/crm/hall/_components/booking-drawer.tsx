@@ -12,14 +12,14 @@ import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
 import {
   channelForContact, contactValid, dayLabel, DEFAULT_DURATION_MIN, defaultSelection, guestInput, keepSelection,
-  rankTables, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
+  rankTables, selectableIds, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
 } from "@/lib/hall/booking";
 import { depositFor } from "@/lib/hall/deposit";
 import type { HallDay } from "@/lib/hall/map";
 import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
-import { loadHallDay, reservationCommand, searchGuests } from "../actions";
+import { loadHallDay, reservationCommand } from "./hall-actions";
 import { BookingStepDetails, depositAmountValue, needsPhone, type BookingChannel, type DetailsValue } from "./booking-step-details";
 import { BookingStepGuest } from "./booking-step-guest";
 import { BookingStepTables } from "./booking-step-tables";
@@ -39,7 +39,11 @@ type Created = {
   durationMin: number;
   partySize: number;
   channel: BookingChannel;
+  /** Машины, отмеченные в «Деталях» сразу (первая машина гостя). */
+  initialCars: string[];
 };
+
+const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.name : g?.name.trim() ?? "");
 const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
@@ -63,8 +67,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   // «Сейчас» в минутах сегодняшнего рабочего дня (на экране может быть другой день).
   const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
 
-  const [step, setStep] = useState<Step>(prefill.guestId ? 2 : 1);
-  const [guest, setGuest] = useState<BookingGuest | null>(null);
+  // Гость из карточки гостя (или найденный сервером по ссылке) — сразу «Когда».
+  const [step, setStep] = useState<Step>(prefill.guest ? 2 : 1);
+  const [guest, setGuest] = useState<BookingGuest | null>(prefill.guest ? { kind: "existing", guest: prefill.guest } : null);
   const [when, setWhen] = useState<WhenValue>(() => {
     const date = hall.isPast ? today : screenDate;
     const start = prefill.startMin;
@@ -77,33 +82,6 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const top = useRef<HTMLDivElement>(null);
-
-  // Бронь из карточки гостя: найти его по id и сразу перейти к «Когда».
-  // Действие, запущенное в тот же кадр, что и чистка адреса после ссылки
-  // (`?create=reservation&guest=`), Next иногда не возвращает. Поэтому первый запрос —
-  // через 300 мс, ожидание до 4 с и повтор; не нашли — шаг «Гость».
-  useEffect(() => {
-    const id = prefill.guestId;
-    if (!id) return;
-    let live = true;
-    const attempt = async (n: number): Promise<void> => {
-      const res = await Promise.race([
-        searchGuests(id).catch(() => null),
-        new Promise<"timeout">((resolve) => window.setTimeout(() => resolve("timeout"), 4000)),
-      ]);
-      if (!live) return;
-      if (res === "timeout" && n < 3) return attempt(n + 1);
-      const hit = res && res !== "timeout" && res.ok ? res.data.find((g) => g.id === id) : undefined;
-      // Пока искали, гостя могли выбрать руками — его не трогаем.
-      if (hit) setGuest((g) => g ?? { kind: "existing", guest: hit });
-      else setStep((st) => (st === 2 ? 1 : st));
-    };
-    const timer = window.setTimeout(() => void attempt(1), 300);
-    return () => {
-      live = false;
-      window.clearTimeout(timer);
-    };
-  }, [prefill.guestId]);
 
   // Другой день: столы и брони читаем при входе на шаг «Стол».
   const [other, setOther] = useState<{ date: string; day: HallDay } | null>(null);
@@ -136,6 +114,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
 
   // Выбор столов: занятые с тех пор снимаются; при первом показе шага — лучший стол.
   const autoPicked = useRef(false);
+  const prefilledTables = (prefill.tableIds?.length ?? 0) > 0;
   useEffect(() => {
     if (step !== 3 || !ranking || created) return;
     // Флаг — вне функции обновления: StrictMode вызывает её дважды.
@@ -143,10 +122,13 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     autoPicked.current = true;
     setTableIds((ids) => {
       const kept = keepSelection(ids, ranking);
+      // Стол с карточки или таймлайна, который не подходит, другим не подменяем:
+      // шаг скажет «Стол N не подходит: …», выбирает хостес.
+      if (first && prefilledTables) return kept.length ? kept : keepSelection(prefill.tableIds ?? [], ranking);
       if (first) return kept.length ? kept : defaultSelection(ranking);
       return kept.length === ids.length ? ids : kept;
     });
-  }, [step, ranking, created]);
+  }, [step, ranking, created, prefilledTables, prefill.tableIds]);
 
   const guestReady =
     guest?.kind === "existing" || (guest?.kind === "new" && guest.name.trim() !== "" && contactValid(guest.contactKind, guest.contact));
@@ -163,6 +145,17 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     setStep(n);
     top.current?.scrollIntoView({ block: "start" });
   };
+
+  // Стол с карточки или таймлайна не подходит под время и гостей — сказать почему.
+  const prefillMiss = useMemo(() => {
+    if (!prefilledTables || !ranking) return null;
+    const ok = selectableIds(ranking);
+    const id = (prefill.tableIds ?? []).find((x) => !ok.has(x));
+    if (!id) return null;
+    const row = ranking.unfit.find((r) => r.table.id === id) ?? null;
+    const table = row?.table ?? dayData?.tables.find((t) => t.id === id) ?? null;
+    return table ? { table, row } : null;
+  }, [prefilledTables, ranking, prefill.tableIds, dayData]);
 
   const tablesById = useMemo(() => new Map((dayData?.tables ?? day.tables).map((t) => [t.id, t])), [dayData, day.tables]);
   const selectedTables = tableIds.map((id) => tablesById.get(id)).filter((t): t is HallTable => !!t);
@@ -187,6 +180,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       : null;
     const input = {
       startsAt: dayMinutesToIso(when.date, when.startMin, day.timezone),
+      businessDate: when.date,
       durationMin: when.durationMin,
       partySize: when.partySize,
       tableIds: [...tableIds].sort(),
@@ -200,13 +194,14 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     try {
       const res = await hall.apply(await reservationCommand("create", { request: requestFor(key), input }));
       requests.current.delete(key);
+      const initialCars = guest.kind === "existing" ? guest.guest.cars.slice(0, 1) : [];
       const made: Created = {
         id: res.id, revision: res.revision, tables: selectedTables, date: when.date,
-        startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize, channel,
+        startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize, channel, initialCars,
       };
       setCreated(made);
       setDetails({
-        phone: "", rulesAck: false, cars: guest.kind === "existing" ? guest.guest.cars.slice(0, 1) : [], newCars: [],
+        phone: "", rulesAck: false, cars: initialCars, newCars: [],
         hookah: false, channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "",
       });
       // Бронь на экране: если выбран другой зал — показать зал стола.
@@ -233,25 +228,32 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     toast.success(`Бронь ${dayLabel(c.date, today)} на ${formatClock(c.startMin)} · ${tablesLabel(c.tables)} · ${name}`);
   };
 
+  // Детали, уже записанные в бронь: повтор «Готово» после ошибки депозита их не шлёт.
+  const sentDetails = useRef<string | null>(null);
   const finish = async () => {
     if (!created || !details || !guest || pending || depositInvalid) return;
+    // Только то, что отличается от начальных значений шага (отмеченная заранее машина — не правка).
     const input: Record<string, unknown> = {};
     if (details.channel !== created.channel) input.channel = details.channel;
     if (details.wishes.trim()) input.wishes = details.wishes.trim();
     if (details.hookah) input.hookah = { prepare: true, mix: null };
-    if (details.cars.length) input.cars = details.cars;
+    if (!sameSet(details.cars, created.initialCars)) input.cars = details.cars;
     if (details.rulesAck) input.rulesAck = true;
     if (details.phone && needsPhone(guest)) input.phone = details.phone;
+    const detailsJson = JSON.stringify(input);
     setPending(true);
     setError(null);
     try {
       let revision = created.revision;
-      if (Object.keys(input).length) {
-        const key = `details:${created.id}:${created.revision}:${JSON.stringify(input)}`;
+      if (Object.keys(input).length && sentDetails.current !== detailsJson) {
+        const key = `details:${created.id}:${revision}:${detailsJson}`;
         const res = await hall.apply(await reservationCommand("details", {
-          id: created.id, revision: created.revision, request: requestFor(key), input,
+          id: created.id, revision, request: requestFor(key), input,
         }));
         revision = res.revision;
+        sentDetails.current = detailsJson;
+        // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
+        setCreated((c) => (c ? { ...c, revision } : c));
       }
       if (depositCalc > 0 && details.depositMode !== "calc") {
         const dep = {
@@ -259,7 +261,8 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
           reason: details.depositReason.trim(),
         };
         const key = `deposit:${created.id}:${revision}:${JSON.stringify(dep)}`;
-        await hall.apply(await reservationCommand("deposit", { id: created.id, revision, request: requestFor(key), input: dep }));
+        const res = await hall.apply(await reservationCommand("deposit", { id: created.id, revision, request: requestFor(key), input: dep }));
+        setCreated((c) => (c ? { ...c, revision: res.revision } : c));
       }
       doneToast(created);
       onClose();
@@ -360,7 +363,13 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       >
         <div key={step} ref={top} className="motion-step-in flex scroll-mt-6 flex-col gap-5">
           {step === 1 && (
-            <BookingStepGuest value={guest} onChange={setGuest} onContinue={() => goStep(2)} tables={day.tables} />
+            <BookingStepGuest
+              value={guest}
+              onChange={setGuest}
+              onContinue={() => goStep(2)}
+              tables={day.tables}
+              notFound={!!prefill.guestNotFound && guest === null}
+            />
           )}
           {step === 2 && (
             <BookingStepWhen
@@ -368,6 +377,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
               onChange={(patch) => setWhen((w) => ({ ...w, ...patch }))}
               today={today}
               nowToday={nowToday}
+              dayStartHour={day.dayStartHour}
             />
           )}
           {step === 3 && when.startMin !== null && (
@@ -381,6 +391,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
               loadError={sameDay ? null : otherError}
               onRetry={() => void loadOther(when.date)}
               error={error}
+              prefillMiss={prefillMiss}
             />
           )}
           {step === 4 && created && details && guest && (

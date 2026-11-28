@@ -351,7 +351,7 @@ begin
 
  if p_action in('create','walk_in') then
   if p_id is not null or coalesce(p_revision,0)<>0 then raise exception 'Проверьте действие с бронью';end if;
-  if i-array['guest','startsAt','durationMin','partySize','tableIds','channel','wants','wishes']<>'{}' or(p_action='walk_in' and i-array['guest','partySize','tableIds']<>'{}') then raise exception 'Проверьте поля брони';end if;
+  if i-array['guest','startsAt','businessDate','durationMin','partySize','tableIds','channel','wants','wishes']<>'{}' or(p_action='walk_in' and i-array['guest','partySize','tableIds']<>'{}') then raise exception 'Проверьте поля брони';end if;
   tables:=private.crm_hall_table_ids(i->'tableIds');tables_changed:=true;
   n.id:=gen_random_uuid();n.account_id:=a;n.venue_id:=p_venue;n.revision:=1;n.confirmed:=true;n.voided:=false;
   n.party_size:=private.crm_hall_int(i,'partySize',1,60,'Проверьте число гостей');
@@ -370,6 +370,8 @@ begin
    n.duration_min:=greatest(30,least(180,coalesce(floor(extract(epoch from nxt-now())/60)::integer,180)));
   end if;
   n.business_date:=private.crm_business_date(n.starts_at,tz,dsh);
+  -- Клиент шлёт рабочую дату, которую видел: время «0730» при начале дня в 9 — ночь, а не утро.
+  if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
   perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);
   n.guest_id:=private.crm_hall_guest(p_venue,a,i->'guest',p_request);
   n.deposit:=private.crm_reservation_deposit(null,tables,n.duration_min);
@@ -382,7 +384,7 @@ begin
   tables:=old_tables;
   case p_action
   when 'update' then
-   if i-array['startsAt','durationMin','partySize','tableIds','guest','channel','wishes','confirmed','wants']<>'{}' then raise exception 'Проверьте поля брони';end if;
+   if i-array['startsAt','businessDate','durationMin','partySize','tableIds','guest','channel','wishes','confirmed','wants']<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
    if r.state='seated' and(i?'startsAt' or i?'tableIds') then raise exception 'Гости уже за столом — пересадите или продлите бронь';end if;
    if i?'startsAt' then n.starts_at:=private.crm_hall_ts(i->'startsAt');end if;
@@ -403,6 +405,8 @@ begin
    if i?'wants' then n.wants:=private.crm_hall_wants(i->'wants');end if;
    if r.state='seated' and n.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
    n.business_date:=private.crm_business_date(n.starts_at,tz,dsh);
+   -- Клиент шлёт рабочую дату, которую видел: время «0730» при начале дня в 9 — ночь, а не утро.
+   if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
    tables_changed:=tables is distinct from old_tables;
    if tables_changed or n.business_date<>r.business_date then perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);end if;
    n.deposit:=private.crm_reservation_deposit(r.deposit,tables,n.duration_min);
@@ -681,7 +685,7 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.vi
   'favTables',coalesce((select jsonb_agg(f.table_id order by f.n desc,f.last desc) from(
     select x.table_id,count(*) n,max(r.starts_at) last from public.reservations r join public.reservation_tables x on x.reservation_id=r.id
     join public.venue_tables t on t.id=x.table_id and t.archived_at is null
-    where r.account_id=a and r.venue_id=p_venue and r.guest_id=m.id and r.state in('seated','finished') and not r.voided
+    where r.account_id=a and r.venue_id=p_venue and r.guest_id=m.id and r.state in('seated','finished') and not r.voided and x.active
     group by x.table_id having count(*)>=2 order by count(*) desc,max(r.starts_at) desc limit 3)f),'[]'::jsonb))
   order by m.rank,lower(m.data->>'name'),m.id),'[]') into rows from m left join st on st.guest_id=m.id;
  return rows;

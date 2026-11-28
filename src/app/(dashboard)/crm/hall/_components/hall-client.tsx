@@ -13,9 +13,10 @@
  *   reservationCommand(...))` вернёт данные или бросит ошибку с русским
  *   текстом, а день перечитается сам.
  * - `scope` — столы и брони выбранного зала; виды рисуют только его.
- * - `view` / `setView`, `hallId` / `setHallId`, `date` / `setDate` — в адресе
- *   (`?view=cards|list|timeline&hall=<id>&date=YYYY-MM-DD`), без перезагрузки
- *   страницы. Без `date` экран показывает «сегодня» и сам переходит на новый
+ * - `view` / `setView`, `hallId` / `setHallId`, `date` / `setDate` — состояние
+ *   экрана, повторённое в адресе (`?view=cards|list|timeline&hall=<id>&date=
+ *   YYYY-MM-DD`) без перезагрузки; адрес пишется, когда серверных действий в
+ *   полёте нет (`hall-actions.ts`). Без `date` экран показывает «сегодня» и сам переходит на новый
  *   рабочий день.
  * - `finderOpen`, `finder`, `setFinder` — «Подобрать стол»: панель под шапкой
  *   (`TableFinder`); `fits` — итог `fitsTable` по столам зала (null — панель
@@ -24,7 +25,7 @@
  *   (`BookingDrawer`, четыре шага); `?create=reservation` (палитра ⌘K;
  *   с `&guest=<id>` — для гостя) открывает её и убирается из адреса. Таймлайн и карточка стола
  *   открывают её со столом и временем (`{ tableIds, startMin }` — минуты дня
- *   на экране), карточка гостя — с гостем (`{ guestId }`: шаг «Гость»
+ *   на экране), карточка гостя — с найденным гостем (`{ guest }`: шаг «Гость»
  *   пропускается). Из прошедшего дня бронь открывается на сегодня.
  * - `isToday` / `isPast` — на экране сегодняшний / прошедший рабочий день; в
  *   прошедшем дне виды только показывают (не сажают и не предлагают бронь).
@@ -48,7 +49,7 @@ import tabStyle from "@/components/shared/workspace-tabs.module.css";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { HallDay } from "@/lib/hall/map";
+import type { GuestHit, HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
 import { hallScope } from "@/lib/hall/overview";
 import { fitsTable } from "@/lib/hall/status";
@@ -61,6 +62,7 @@ import {
   HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type TableFit,
 } from "./hall-context";
 import { BookingDrawer } from "./booking-drawer";
+import { whenActionsIdle } from "./hall-actions";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
 import { TableFinder } from "./table-finder";
@@ -68,44 +70,88 @@ import { ReservationsView } from "./reservations-view";
 import { TablesView } from "./tables-view";
 import { TimelineView } from "./timeline-view";
 
-/** Меняет параметры адреса без перехода: страница не перерисовывается сервером. */
-function writeParams(patch: Record<string, string | null>) {
+// Запись в адрес копится и уходит, когда действий в полёте нет (см. `hall-actions`):
+// `history.replaceState` в Next 15 — это ACTION_RESTORE, он оборвал бы бронь «в полёте».
+let queuedParams: Record<string, string | null> = {};
+let writeScheduled = false;
+
+function flushParams() {
+  writeScheduled = false;
+  const next = queuedParams;
+  queuedParams = {};
   const url = new URL(window.location.href);
-  for (const [key, value] of Object.entries(patch)) {
+  for (const [key, value] of Object.entries(next)) {
     if (value === null) url.searchParams.delete(key);
     else url.searchParams.set(key, value);
   }
   window.history.replaceState(null, "", url);
 }
 
+/** Меняет параметры адреса без перехода (как только серверные действия закончатся). */
+function writeParams(patch: Record<string, string | null>) {
+  Object.assign(queuedParams, patch);
+  if (writeScheduled) return;
+  writeScheduled = true;
+  // Без действий в полёте `whenActionsIdle` вызывает сразу — флаг уже снят внутри.
+  whenActionsIdle(flushParams);
+}
+const writePending = () => writeScheduled;
+
+type Nav = { view: HallView; hall: string | null; date: string | null };
+const navFrom = (view: string | null, hall: string | null, date: string | null): Nav => ({
+  view: HALL_VIEWS.includes(view as HallView) ? (view as HallView) : "cards",
+  hall,
+  date: date && validDate(date) ? date : null,
+});
+
 export function HallClient({
   initial,
   venueId,
   initialOverviewOpen,
   canEditTables,
+  bookingGuest,
 }: {
   initial: HallDay;
   venueId: string;
   initialOverviewOpen?: boolean;
   canEditTables: boolean;
+  /**
+   * Гость для `?create=reservation&guest=<id>`, найденный сервером: панель
+   * брони открывается сразу на «Когда»; `"missing"` — по ссылке гостя нет.
+   */
+  bookingGuest?: GuestHit | "missing";
 }) {
   const params = useSearchParams();
+  const viewParam = params.get("view");
+  const hallParam = params.get("hall");
   const dateParam = params.get("date");
-  const date = dateParam && validDate(dateParam) ? dateParam : null;
+  // Вид, зал и день — своё состояние: экран переключается сразу, адрес догоняет
+  // (`writeParams`). Адрес, сменённый снаружи (переход по ссылке), — принимаем.
+  const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam));
+  useEffect(() => {
+    if (!writePending()) setNav(navFrom(viewParam, hallParam, dateParam));
+  }, [viewParam, hallParam, dateParam]);
+
+  const { date } = nav;
   const live = useHallDay(initial, date, venueId);
   const { day, today } = live;
 
-  const viewParam = params.get("view");
-  const view: HallView = HALL_VIEWS.includes(viewParam as HallView) ? (viewParam as HallView) : "cards";
-  const hallParam = params.get("hall");
-  const hallId = hallParam && day.halls.some((h) => h.id === hallParam) ? hallParam : null;
+  const view = nav.view;
+  const hallId = nav.hall && day.halls.some((h) => h.id === nav.hall) ? nav.hall : null;
 
-  const setView = useCallback((next: HallView) => writeParams({ view: next === "cards" ? null : next }), []);
-  const setHallId = useCallback((next: string | null) => writeParams({ hall: next }), []);
-  const setDate = useCallback(
-    (next: string | null) => writeParams({ date: next === null || next === today ? null : next }),
-    [today],
-  );
+  const setView = useCallback((next: HallView) => {
+    setNav((n) => ({ ...n, view: next }));
+    writeParams({ view: next === "cards" ? null : next });
+  }, []);
+  const setHallId = useCallback((next: string | null) => {
+    setNav((n) => ({ ...n, hall: next }));
+    writeParams({ hall: next });
+  }, []);
+  const setDate = useCallback((next: string | null) => {
+    const value = next === null || next === today ? null : next;
+    setNav((n) => ({ ...n, date: value }));
+    writeParams({ date: value });
+  }, [today]);
 
   const [overviewOpen, setOverviewOpen] = useOverviewOpen(OVERVIEW_KEYS.hall, initialOverviewOpen);
   const [finderOpen, setFinderOpenState] = useState(false);
@@ -135,17 +181,18 @@ export function HallClient({
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
 
   // «Новая бронь» из палитры ⌘K: /crm/hall?create=reservation — открыть панель
-  // и убрать параметр из адреса (и когда экран уже открыт).
-  // `&guest=<id>` — бронь для гостя (из карточки гостя): шаг «Гость» пропускается.
+  // и убрать параметр из адреса (и когда экран уже открыт). `&guest=<id>` —
+  // бронь для гостя (карточка гостя): его нашёл сервер (`bookingGuest`), шаг
+  // «Гость» пропускается; панель при открытии серверных действий не вызывает.
   const createRequested = params.get("create") === "reservation";
-  const guestParam = params.get("guest");
   const canManage = day.canManage;
   useEffect(() => {
     if (!createRequested) return;
     writeParams({ create: null, guest: null });
-    const guestId = guestParam && /^[0-9a-f-]{36}$/i.test(guestParam) ? guestParam : undefined;
-    if (canManage) openBooking(guestId ? { guestId } : {});
-  }, [createRequested, guestParam, canManage, openBooking]);
+    if (!canManage) return;
+    if (bookingGuest === "missing") openBooking({ guestNotFound: true });
+    else openBooking(bookingGuest ? { guest: bookingGuest } : {});
+  }, [createRequested, bookingGuest, canManage, openBooking]);
 
   const scope = useMemo(() => hallScope(day.tables, day.reservations, hallId), [day.tables, day.reservations, hallId]);
 

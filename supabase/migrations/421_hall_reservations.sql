@@ -332,7 +332,7 @@ declare
  old_tables uuid[];tables uuid[];tables_changed boolean:=false;per tstzrange;act boolean;msg text;
  nxt timestamptz;verb text;extra jsonb:='{}';result jsonb;actor text;
  k text;gg private.crm_guests;g_before jsonb;new_cars text[];amount numeric;reason text;other_name text;
- bj jsonb;aj jsonb;changed text[];
+ bj jsonb;aj jsonb;changed text[];tid uuid;
 begin
  if not private.crm_hall_device_allowed() then raise exception 'Брони меняются только с рабочей станции заведения';end if;
  if p_request is null or p_action is null or p_action not in('create','walk_in','update','details','deposit','seat','move','extend','finish','cancel','no_show','revert')
@@ -524,6 +524,11 @@ begin
  act:=n.state in('booked','seated','finished') and not n.voided;
  -- Посадка, пересадка гостей и возврат за стол: за столом не должно быть других гостей.
  if act and n.state='seated' and(p_action in('walk_in','seat','move') or(p_action='revert' and target.action='finish')) then
+  -- Две посадки за один стол с разных устройств: блокировка на каждый стол (по порядку
+  -- id, без взаимных ожиданий) до проверок — «засидевшихся» ограничение не ловит.
+  for tid in select t from unnest(tables)t order by t loop
+   perform pg_advisory_xact_lock(hashtextextended('crm-hall-table:'||tid::text,0));
+  end loop;
   msg:=private.crm_hall_occupied(n.id,tables);
   if msg is not null then raise exception 'Стол % ещё занят: закройте стол предыдущих гостей',msg;end if;
  end if;

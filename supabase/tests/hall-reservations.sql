@@ -248,9 +248,10 @@ declare d date:=current_setting('test.d')::date;w jsonb;c jsonb;s uuid;g uuid;be
  perform pg_temp.cmd('revert',(w->>'id')::uuid,'{}');
  if (select voided from public.reservations where id=(w->>'id')::uuid) is not true or (select active from public.reservation_tables where reservation_id=(w->>'id')::uuid) then raise exception 'Reverted walk-in not voided';end if;
  c:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
+ if not exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,(select business_date from public.reservations where id=(c->>'id')::uuid))->'reservations')x where x->>'id'=c->>'id') then raise exception 'Booking missing from its own hall day';end if;
  perform pg_temp.cmd('revert',(c->>'id')::uuid,'{}');
  if private.crm_guest_stats(current_setting('test.a')::uuid,g)<>'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'::jsonb then raise exception 'Voided counted in stats: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
- if exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,d)->'reservations')x where x->>'id'=c->>'id') then raise exception 'Voided booking shown in the hall';end if;
+ if exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,(select business_date from public.reservations where id=(c->>'id')::uuid))->'reservations')x where x->>'id'=c->>'id') then raise exception 'Voided booking shown in the hall';end if;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',c->>'id','{}'),'Отменить можно');
  -- Seat → revert by another user is refused; by the author within 5 minutes it restores the booking.
  s:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('8')),'channel','call'))->>'id')::uuid;

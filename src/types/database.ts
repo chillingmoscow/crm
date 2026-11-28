@@ -4105,6 +4105,20 @@ export type Database = {
         Args: { p_source_role_id: string; p_target_role_id: string }
         Returns: undefined
       }
+      crm_guest_find_or_create: {
+        Args: {
+          p_venue: string
+          p_name: string
+          p_contact_kind: string | null
+          p_contact: string | null
+          p_request: string
+        }
+        Returns: Json
+      }
+      crm_guest_search: {
+        Args: { p_venue: string; p_query: string }
+        Returns: Json
+      }
       finance_posting_rules_reorder: {
         Args: { p_ids: string[] }
         Returns: undefined

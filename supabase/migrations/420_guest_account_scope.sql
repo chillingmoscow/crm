@@ -16,18 +16,26 @@ create function private.crm_phone_solid_key(t text) returns text language sql im
  select case when k is null then null when length(d)=10 and left(d,1) not in('3','4','8','9') then null else k end from(select private.crm_phone_key(t)k,regexp_replace(coalesce(t,''),'[^0-9]','','g')d)x
 $$;
 revoke all on function private.crm_phone_solid_key(text) from public,anon,authenticated,service_role;
--- Склейка групп с позиции from_i: ровно 10 цифр, иначе null.
-create function private.crm_phone_collect(grp text[],from_i integer) returns text language plpgsql immutable set search_path='' as $$
-declare total integer:=0;j integer;begin
+-- Склейка групп с позиции from_i: ровно 10 цифр по реальной раскладке (3+3+2+2, 3+3+4, 3+7;
+-- скобки и дефисы — разделители). С префиксом «7»/«8»/«+7» код на 3, 4, 8 или 9 (мобильный
+-- или городской), без префикса — только мобильный на 9. Иначе даты и суммы дали бы чужие ключи.
+create function private.crm_phone_collect(grp text[],from_i integer,prefixed boolean) returns text language plpgsql immutable set search_path='' as $$
+declare ws constant text:='\t\n\v\f\r    -     　﻿';total integer:=0;j integer;segs text[];layout text;begin
  for j in from_i..coalesce(cardinality(grp),0) loop
   total:=total+length(regexp_replace(grp[j],'[^0-9]','','g'));
-  if total=10 then return private.crm_phone_key(array_to_string(grp[from_i:j],''));end if;
+  if total<10 then continue;end if;
   if total>10 then return null;end if;
+  segs:=array(select t.x from regexp_split_to_table(regexp_replace(array_to_string(grp[from_i:j],' '),'[()]',' ','g'),'['||ws||'-]+')with ordinality t(x,n) where t.x<>'' order by t.n);
+  if exists(select 1 from unnest(segs)x where x!~'^[0-9]+$') then return null;end if;
+  select string_agg(length(x)::text,',' order by n) into layout from unnest(segs)with ordinality u(x,n);
+  if layout is null or layout not in('3,3,2,2','3,3,4','3,7') then return null;end if;
+  if not(left(segs[1],1)=any(case when prefixed then array['3','4','8','9'] else array['9'] end)) then return null;end if;
+  return private.crm_phone_key(array_to_string(segs,''));
  end loop;return null;
 end $$;
-revoke all on function private.crm_phone_collect(text[],integer) from public,anon,authenticated,service_role;
+revoke all on function private.crm_phone_collect(text[],integer,boolean) from public,anon,authenticated,service_role;
 create function private.crm_first_phone_key(t text) returns text language plpgsql immutable set search_path='' as $$
-declare ws constant text:='\t\n\v\f\r    -     　﻿';m text;tok text;grp text[];i integer;d text;k text;begin
+declare ws constant text:='\t\n\v\f\r    -     　﻿';m text;tok text;grp text[];i integer;k text;begin
  if t is null or t='' then return null;end if;
  for m in select x[1] from regexp_matches(t,'(\+?[0-9][0-9'||ws||'()-]*)','g')x loop
   tok:=regexp_replace(m,'^['||ws||']+|['||ws||']+$','','g');k:=null;
@@ -35,12 +43,8 @@ declare ws constant text:='\t\n\v\f\r    -     　﻿';m text;tok
    grp:=regexp_split_to_array(tok,'['||ws||']+');
    <<groups>> for i in 1..cardinality(grp) loop
     k:=private.crm_phone_solid_key(grp[i]);exit groups when k is not null;
-    if grp[i] in('7','8','+7') and i<cardinality(grp) then
-     d:=regexp_replace(grp[i+1],'[^0-9]','','g');
-     if length(d)=3 and left(d,1) in('3','4','8','9') then k:=private.crm_phone_collect(grp,i+1);exit groups when k is not null;end if;
-    end if;
-    d:=regexp_replace(grp[i],'[^0-9]','','g');
-    if length(d)=3 and left(d,1) in('3','4','8','9') then k:=private.crm_phone_collect(grp,i);exit groups when k is not null;end if;
+    if grp[i] in('7','8','+7') and i<cardinality(grp) then k:=private.crm_phone_collect(grp,i+1,true);exit groups when k is not null;end if;
+    k:=private.crm_phone_collect(grp,i,false);exit groups when k is not null;
    end loop;
   else k:=private.crm_phone_solid_key(tok);end if;
   if k is not null then return k;end if;
@@ -513,7 +517,7 @@ do $$declare f text;begin
  foreach f in array array['public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_import_legacy(uuid,text,uuid,jsonb,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['private.crm_phone_key(text)','private.crm_phone_solid_key(text)','private.crm_phone_collect(text[],integer)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid)','private.crm_guest_access(uuid,text[])'] loop
+ foreach f in array array['private.crm_phone_key(text)','private.crm_phone_solid_key(text)','private.crm_phone_collect(text[],integer,boolean)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid)','private.crm_guest_access(uuid,text[])'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;
  if has_table_privilege('anon','private.crm_guest_links','select') or has_table_privilege('authenticated','private.crm_guest_links','select') or has_table_privilege('service_role','private.crm_guest_links','select') then raise exception 'Ссылки гостей на Quick Resto доступны снаружи';end if;

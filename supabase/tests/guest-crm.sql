@@ -1,5 +1,12 @@
 -- All CRM fixtures roll back; never calls a provider or sends a message.
 begin;
+-- Publishing runs in parts (crm_guest_publish + crm_guest_publish_next); the helper drives it to the end.
+create function pg_temp.publish_all(j uuid,lease uuid,facts jsonb,provider text,groups jsonb) returns jsonb language plpgsql as $f$
+declare outcome jsonb;begin
+ outcome:=public.crm_guest_publish(j,lease,facts,provider,groups,groups);
+ while not (outcome->>'done')::boolean loop outcome:=public.crm_guest_publish_next(j,lease);end loop;
+ return outcome;
+end $f$;
 do $$
 declare u uuid;a uuid;v uuid;x uuid;r uuid;outcome jsonb;request uuid:=gen_random_uuid();before_hash text;begin
  select id into u from auth.users where email='owner@test.com';perform set_config('request.jwt.claim.sub',u::text,true);perform set_config('app.ctx_ready','0',true);a:=public.get_active_account_id();v:=public.get_active_venue_id();
@@ -46,13 +53,13 @@ declare a uuid:=current_setting('test.crm_a')::uuid;v uuid:=current_setting('tes
  facts:=jsonb_build_array(jsonb_build_object('id',900000001,'name','QA changed source name','contacts','QR changed contact','groupId',null,'groupTitle',null,'discountPercent',null,'day',1,'month',1,'year',1990,'issues','[]'::jsonb));
  lease:=gen_random_uuid();insert into private.crm_guest_jobs(account_id,venue_id,state,phase,cursor,payload,request,lease,claimed_at)
  select a,v,'running','verify',1,jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups','[]'::jsonb,'verifiedGroups','[]'::jsonb),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now() from public.sales_settings where venue_id=v returning id into j;
- outcome:=public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
+ outcome:=pg_temp.publish_all(j,lease,facts,provider,'[]');
  if outcome->>'rows'<>'1' then raise exception 'Confirmed guest source not published';end if;
  if(select private.crm_guest_data(g,v)->>'name' from private.crm_guests g where g.id=current_setting('test.crm_id')::uuid)<>'QA manual name' or(select private.crm_guest_data(g,v)->>'contacts' from private.crm_guests g where g.id=current_setting('test.crm_id')::uuid)<>'QA private contact' then raise exception 'Source overwrote manual profile';end if;
  select count(*)into h from private.crm_guest_history where guest_id=current_setting('test.crm_id')::uuid;
  lease:=gen_random_uuid();insert into private.crm_guest_jobs(account_id,venue_id,state,phase,cursor,payload,request,lease,claimed_at)
  select a,v,'running','verify',1,jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups','[]'::jsonb,'verifiedGroups','[]'::jsonb),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now() from public.sales_settings where venue_id=v returning id into j;
- outcome:=public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
+ outcome:=pg_temp.publish_all(j,lease,facts,provider,'[]');
  if outcome->>'version'<>expected_version::text or(select count(*)from private.crm_guest_history where guest_id=current_setting('test.crm_id')::uuid)<>h then raise exception 'Identical guest read duplicated versions';end if;
  perform set_config('request.jwt.claim.sub',current_setting('test.crm_u'),true);perform set_config('app.ctx_ready','0',true);
  if public.crm_guest_detail(v,current_setting('test.crm_id')::uuid)->'data'->>'contacts'<>'QA private contact' then raise exception 'Owner lost guest details';end if;
@@ -69,7 +76,7 @@ declare a uuid:=current_setting('test.crm_a')::uuid;v uuid:=current_setting('tes
  facts:=facts||jsonb_build_array(jsonb_build_object('id',900000002,'name','QA atomic birthday','contacts',null,'groupId',null,'groupTitle',null,'discountPercent',null,'day',15,'month',4,'year',2001,'issues','[]'::jsonb));
  lease:=gen_random_uuid();insert into private.crm_guest_jobs(account_id,venue_id,state,phase,cursor,payload,request,lease,claimed_at)
  select a,v,'running','verify',2,jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups','[]'::jsonb,'verifiedGroups','[]'::jsonb),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now()from public.sales_settings where venue_id=v returning id into j;
- perform public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
+ perform pg_temp.publish_all(j,lease,facts,provider,'[]');
  outcome:=public.crm_guest_detail(v,birthday_guest);
  if outcome->'data'->>'day'<>'31'or outcome->'data'->>'month'<>'1'or outcome->'data'->>'year'<>'1990'then raise exception 'Source mixed a manual birthday with a new source date';end if;
  birthday_revision:=(outcome->>'revision')::integer;

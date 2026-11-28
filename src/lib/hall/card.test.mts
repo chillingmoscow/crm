@@ -1,0 +1,112 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { formatTimer, seatedTimer, tableCard, walkInMinutes } from "./card.ts";
+import type { HallReservation, HallTable } from "./types.ts";
+
+const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
+  id, hallId: "h", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
+  isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false, ...extra,
+});
+const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
+  id: "r", revision: 1, tableIds: ["t1"], guestId: null, startMin: 1230, durationMin: 120,
+  partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
+  channel: "call", lateMin: null, ...extra,
+});
+
+test("formatTimer", () => {
+  assert.equal(formatTimer(105), "1:45");
+  assert.equal(formatTimer(5), "0:05");
+  assert.equal(formatTimer(-3), "0:00");
+});
+
+test("seated timer: elapsed from arrival, rest to booking end", () => {
+  const r = res({ state: "seated", startMin: 1170, arrivedMin: 1174, durationMin: 150 }); // конец 1320
+  const t = seatedTimer(r, 1215);
+  assert.equal(t.elapsed, "0:41");
+  assert.equal(t.rest, "ещё 1:45");
+  assert.equal(t.over, false);
+  assert.equal(t.ending, false);
+  assert.ok(Math.abs(t.progress - 0.3) < 1e-9);
+});
+
+test("seated timer: last 15 min is ending, after end is over", () => {
+  const r = res({ state: "seated", arrivedMin: 1230 }); // конец 1350
+  assert.equal(seatedTimer(r, 1336).ending, true);
+  const over = seatedTimer(r, 1395);
+  assert.equal(over.over, true);
+  assert.equal(over.rest, "+0:45 сверх брони");
+  assert.equal(over.progress, 1);
+});
+
+test("seated card shows next booking in footer and alerts when over", () => {
+  const seated = res({ id: "a", state: "seated", arrivedMin: 1230 });
+  const next = res({ id: "b", startMin: 1380 });
+  const c = tableCard(table(), [next, seated], 1400 - 5, true); // 1395: время вышло
+  assert.equal(c.kind, "seated");
+  assert.equal(c.status, "over");
+  assert.equal(c.label, "Время вышло");
+  assert.equal(c.alert, "danger");
+  assert.equal(c.main?.id, "a");
+  assert.equal(c.following?.id, "b");
+});
+
+test("waiting card: late guest, footer = booking after", () => {
+  const late = res({ id: "a", startMin: 1205 });
+  const later = res({ id: "b", startMin: 1400 });
+  const c = tableCard(table(), [later, late], 1217, true);
+  assert.equal(c.kind, "waiting");
+  assert.equal(c.label, "Опаздывают 12 мин");
+  assert.equal(c.alert, "warning");
+  assert.equal(c.waitText, "бронь на 20:05");
+  assert.equal(c.following?.id, "b");
+});
+
+test("soon card says in how many minutes", () => {
+  const c = tableCard(table(), [res({ startMin: 1230 })], 1218, true);
+  assert.equal(c.kind, "soon");
+  assert.equal(c.label, "Скоро придут");
+  assert.equal(c.waitText, "через 12 мин");
+  assert.equal(c.alert, null);
+});
+
+test("free card: until next booking, or the whole evening", () => {
+  const c = tableCard(table(), [res({ startMin: 1290 })], 1215, true);
+  assert.equal(c.kind, "free");
+  assert.deepEqual(c.free, { title: "До 21:30", sub: "свободен 1 ч 15 мин", dayCount: 1 });
+  assert.equal(c.gapMin, 75);
+  assert.equal(c.following?.startMin, 1290);
+  const empty = tableCard(table(), [], 1215, true);
+  assert.deepEqual(empty.free, { title: "Весь вечер", sub: "броней больше нет", dayCount: 0 });
+  assert.equal(empty.gapMin, null);
+});
+
+test("other day shows the plan without «now»", () => {
+  // Завтра: «сейчас» в минутах того дня отрицательное.
+  const c = tableCard(table(), [res({ startMin: 1290 }), res({ id: "x", startMin: 1500 })], -200, false);
+  assert.equal(c.kind, "free");
+  assert.deepEqual(c.free, { title: "До 21:30", sub: null, dayCount: 2 });
+  assert.equal(c.gapMin, null);
+  // Вчера: несостоявшаяся бронь не превращается в «опаздывают 1000 мин».
+  const past = tableCard(table(), [res({ startMin: 1230 })], 2900, false);
+  assert.equal(past.kind, "free");
+  assert.equal(past.label, "Свободен");
+});
+
+test("cancelled bookings do not count", () => {
+  const c = tableCard(table(), [res({ state: "cancelled", startMin: 1240 })], 1215, true);
+  assert.equal(c.kind, "free");
+  assert.equal(c.free?.dayCount, 0);
+});
+
+test("closed table", () => {
+  const c = tableCard(table("t1", { closedToday: true }), [], 1215, true);
+  assert.equal(c.kind, "closed");
+  assert.equal(c.label, "Не используется");
+});
+
+test("walk-in length mirrors the database", () => {
+  assert.equal(walkInMinutes(null), 180);
+  assert.equal(walkInMinutes(74), 74);
+  assert.equal(walkInMinutes(300), 180);
+  assert.equal(walkInMinutes(10), 30);
+});

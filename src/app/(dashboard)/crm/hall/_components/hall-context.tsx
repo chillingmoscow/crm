@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { HallDay, HallDayReservation } from "@/lib/hall/map";
+import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
 
@@ -9,7 +10,7 @@ import type { HallDayState } from "@/lib/hall/use-hall-day";
 export type HallView = "cards" | "list" | "timeline";
 export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline"];
 
-/** Условия «Подобрать стол» (панель — Task 7): подходящие столы подсвечиваются во всех видах. */
+/** Условия «Подобрать стол» (панель `TableFinder`): подходящие столы подсвечиваются во всех видах. */
 export type FinderQuery = {
   startMin: number;
   durationMin: number;
@@ -24,6 +25,9 @@ export type BookingPrefill = {
   startMin?: number;
   guestId?: string;
 };
+
+/** Подходит ли стол под условия подбора (`fitsTable`). */
+export type TableFit = ReturnType<typeof fitsTable>;
 
 export type HallContextValue = HallDayState & {
   venueId: string;
@@ -46,6 +50,11 @@ export type HallContextValue = HallDayState & {
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;
   setFinder: (patch: Partial<FinderQuery>) => void;
+  /**
+   * Итог подбора по столам выбранного зала (id стола → `fitsTable`); null —
+   * панель подбора закрыта. Виды подсвечивают `ok` и гасят остальные.
+   */
+  fits: ReadonlyMap<string, TableFit> | null;
   /** Открытая «Новая бронь» и её заготовка; null — закрыта. */
   booking: BookingPrefill | null;
   openBooking: (prefill?: BookingPrefill) => void;

@@ -1,0 +1,164 @@
+import { statusLabel, statusTone, tableState } from "./status.ts";
+import { formatClock, formatDuration } from "./time.ts";
+import type { DisplayStatus, HallReservation, HallTable, StatusTone } from "./types.ts";
+
+/**
+ * Что показывает карточка стола в виде «Столы» (спека, «Экран „Зал“»):
+ * сидят — гость с кольцом времени и таймером; ждём/опаздывают и «скоро
+ * придут» — гость ближайшей брони; свободен — «До 21:30» / «Весь вечер».
+ * Нижняя строка — следующая бронь («Дальше 22:00 · Марина, 2 гостя»).
+ */
+
+export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free";
+
+/** Ждём гостей: время брони наступило (и опаздывают). */
+const WAITING: ReadonlySet<DisplayStatus> = new Set(["due", "late", "late_red", "noshow_prompt"]);
+/** Кольцо и «ещё» желтеют за столько минут до конца брони. */
+const RING_WARN_MIN = 15;
+
+export type SeatedTimer = {
+  /** Сколько сидят: «1:23». */
+  elapsed: string;
+  /** «ещё 1:45» или «+0:45 сверх брони». */
+  rest: string;
+  over: boolean;
+  /** До конца брони ≤ 15 мин. */
+  ending: boolean;
+  /** Прошедшая доля брони для кольца, 0..1. */
+  progress: number;
+};
+
+export type TableCardModel<R extends HallReservation = HallReservation> = {
+  kind: CardKind;
+  status: DisplayStatus;
+  label: string;
+  tone: StatusTone;
+  /** Рамка карточки: опоздание, «заканчивают», «время вышло». */
+  alert: "warning" | "danger" | null;
+  /** Бронь в теле: сидят — текущая, ждём / скоро — ближайшая. */
+  main: R | null;
+  /** Бронь нижней строки «Дальше …». */
+  following: R | null;
+  timer: SeatedTimer | null;
+  /** Ждём — «бронь на 20:05», скоро — «через 12 мин». */
+  waitText: string | null;
+  /** Свободен: крупная строка и подпись (у другого дня подписи нет — `dayCount`). */
+  free: { title: string; sub: string | null; dayCount: number } | null;
+  /**
+   * Минут от «сейчас» до следующей брони стола — для посадки без брони;
+   * null — броней дальше нет (или на экране не сегодня).
+   */
+  gapMin: number | null;
+};
+
+/** Длительность таймером: 105 → «1:45». */
+export function formatTimer(min: number): string {
+  const m = Math.max(0, Math.round(min));
+  return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`;
+}
+
+function isActive(r: HallReservation): boolean {
+  return r.state === "booked" || r.state === "seated";
+}
+
+export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
+  const end = r.startMin + r.durationMin;
+  const remaining = end - nowMin;
+  const over = remaining <= 0;
+  const since = r.arrivedMin ?? r.startMin;
+  const progress = r.durationMin > 0 ? (nowMin - r.startMin) / r.durationMin : 1;
+  return {
+    elapsed: formatTimer(nowMin - since),
+    rest: over ? `+${formatTimer(-remaining)} сверх брони` : `ещё ${formatTimer(remaining)}`,
+    over,
+    ending: !over && remaining <= RING_WARN_MIN,
+    progress: over ? 1 : Math.min(1, Math.max(0, progress)),
+  };
+}
+
+/**
+ * Карточка стола. `isToday` — на экране сегодняшний рабочий день: только у
+ * него есть «сейчас»; у другого дня карточка показывает план (сидящих — как
+ * есть, остальное — «До 21:30» / «Весь вечер» и число броней).
+ */
+export function tableCard<R extends HallReservation>(
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean,
+): TableCardModel<R> {
+  const state = tableState(t, rs, nowMin);
+  const mine = rs
+    .filter((r) => isActive(r) && r.tableIds.includes(t.id))
+    .sort((a, b) => a.startMin - b.startMin);
+  const booked = mine.filter((r) => r.state === "booked");
+  const current = (state.current as R | null) ?? null;
+  const next = (state.next as R | null) ?? null;
+
+  const base = {
+    status: state.status,
+    label: "",
+    tone: statusTone(state.status),
+    alert: null,
+    main: null,
+    following: null,
+    timer: null,
+    waitText: null,
+    free: null,
+    gapMin: null,
+  } satisfies Omit<TableCardModel<R>, "kind">;
+
+  if (state.status === "closed") {
+    return { ...base, kind: "closed", label: statusLabel("closed", 0) };
+  }
+
+  const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
+
+  if (current) {
+    const minutes = current.startMin + current.durationMin - nowMin;
+    const label = statusLabel(state.status, Math.abs(minutes));
+    return {
+      ...base, kind: "seated", label, alert: alertOf(base.tone),
+      main: current, following: next, timer: seatedTimer(current, nowMin),
+    };
+  }
+
+  if (next && isToday && (WAITING.has(state.status) || state.status === "soon")) {
+    const late = nowMin - next.startMin;
+    const waiting = WAITING.has(state.status);
+    return {
+      ...base,
+      kind: waiting ? "waiting" : "soon",
+      label: statusLabel(state.status, Math.max(0, late)),
+      alert: alertOf(base.tone),
+      main: next,
+      following: booked.find((r) => r !== next) ?? null,
+      waitText: waiting ? `бронь на ${formatClock(next.startMin)}` : `через ${Math.max(1, -late)} мин`,
+    };
+  }
+
+  // Свободен (или другой день: план без «сейчас»).
+  const first = isToday ? next : booked[0] ?? null;
+  const dayCount = rs.filter(
+    (r) => r.tableIds.includes(t.id) && r.state !== "cancelled" && r.state !== "no_show",
+  ).length;
+  return {
+    ...base,
+    kind: "free",
+    status: "free",
+    tone: statusTone("free"),
+    label: statusLabel("free", 0),
+    following: first,
+    free: {
+      title: first ? `До ${formatClock(first.startMin)}` : "Весь вечер",
+      sub: !isToday ? null : first ? `свободен ${formatDuration(first.startMin - nowMin)}` : "броней больше нет",
+      dayCount,
+    },
+    gapMin: isToday && first ? first.startMin - nowMin : null,
+  };
+}
+
+/** Посадка без брони: на сколько посадим (как в базе — до следующей брони, от 30 мин до 3 ч). */
+export function walkInMinutes(gapMin: number | null): number {
+  return Math.max(30, Math.min(180, gapMin ?? 180));
+}
+
+/** Посадить без брони нельзя: до следующей брони меньше 30 минут (база откажет). */
+export const WALK_IN_MIN_GAP = 30;

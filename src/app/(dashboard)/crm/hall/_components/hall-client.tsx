@@ -18,7 +18,8 @@
  *   страницы. Без `date` экран показывает «сегодня» и сам переходит на новый
  *   рабочий день.
  * - `finderOpen`, `finder`, `setFinder` — «Подобрать стол»: панель под шапкой
- *   и подсветка подходящих столов во всех видах.
+ *   (`TableFinder`); `fits` — итог `fitsTable` по столам зала (null — панель
+ *   закрыта): виды подсвечивают подходящие столы и гасят остальные.
  * - `booking`, `openBooking(prefill)`, `closeBooking()` — «Новая бронь»;
  *   `?create=reservation` (палитра ⌘K) открывает её и убирается из адреса.
  *
@@ -41,15 +42,18 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
 import { hallScope } from "@/lib/hall/overview";
+import { fitsTable } from "@/lib/hall/status";
 import { useHallDay } from "@/lib/hall/use-hall-day";
 import { validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
 import {
-  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView,
+  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type TableFit,
 } from "./hall-context";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
+import { TableFinder } from "./table-finder";
+import { TablesView } from "./tables-view";
 
 /** Меняет параметры адреса без перехода: страница не перерисовывается сервером. */
 function writeParams(patch: Record<string, string | null>) {
@@ -119,15 +123,21 @@ export function HallClient({
 
   const scope = useMemo(() => hallScope(day.tables, day.reservations, hallId), [day.tables, day.reservations, hallId]);
 
+  // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
+  const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
+    if (!finderOpen) return null;
+    return new Map(scope.tables.map((t) => [t.id, fitsTable(t, day.reservations, { ...finder, nowMin })]));
+  }, [finderOpen, scope.tables, day.reservations, finder, nowMin]);
+
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, venueId, canEditTables,
     date, setDate, isToday: day.businessDate === today,
     view, setView, hallId, setHallId, scope,
-    finderOpen, setFinderOpen, finder, setFinder,
+    finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
   }), [
     live, venueId, canEditTables, date, setDate, day.businessDate, today, view, setView, hallId, setHallId, scope,
-    finderOpen, setFinderOpen, finder, setFinder, booking, openBooking, closeBooking,
+    finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
   ]);
 
   const noTables = day.tables.length === 0;
@@ -137,6 +147,11 @@ export function HallClient({
       <Breadcrumbs items={[{ label: "Гости" }, { label: "Зал" }]} />
       <PageFrame>
         <HallHeader />
+        {!noTables && (
+          <ExpandPanel id="hall-finder" open={finderOpen} className="mt-4">
+            <TableFinder />
+          </ExpandPanel>
+        )}
         {live.stale && (
           // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
           <div
@@ -196,7 +211,7 @@ export function HallClient({
               </ExpandPanel>
               {HALL_VIEWS.map((v) => (
                 <TabsContent key={v} value={v} className="!mt-0">
-                  <HallViewSlot view={v} />
+                  <HallViewSlot view={v}>{v === "cards" && <TablesView />}</HallViewSlot>
                 </TabsContent>
               ))}
             </Tabs>

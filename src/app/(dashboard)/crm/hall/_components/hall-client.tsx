@@ -15,7 +15,8 @@
  * - `scope` — столы и брони выбранного зала; виды рисуют только его.
  * - `view` / `setView`, `hallId` / `setHallId`, `date` / `setDate` — состояние
  *   экрана, повторённое в адресе (`?view=cards|list|timeline&hall=<id>&date=
- *   YYYY-MM-DD`) без перезагрузки и мимо очереди Next (см. комментарий у `nav`). Без `date` экран показывает «сегодня» и сам переходит на новый
+ *   YYYY-MM-DD`) без перезагрузки; запись ждёт конца серверных действий (см.
+ *   комментарий у `nav`). Без `date` экран показывает «сегодня» и сам переходит на новый
  *   рабочий день.
  * - `finderOpen`, `finder`, `setFinder` — «Подобрать стол»: панель под шапкой
  *   (`TableFinder`); `fits` — итог `fitsTable` по столам зала (null — панель
@@ -37,7 +38,7 @@
  * окна броней — в конце дерева, внутри `HallContext.Provider`.
  */
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { LayoutGrid } from "lucide-react";
@@ -108,45 +109,54 @@ export function HallClient({
   const viewParam = params.get("view");
   const hallParam = params.get("hall");
   const dateParam = params.get("date");
-  // Вид, зал и день — состояние экрана, повторённое в адресе.
+  // Вид, зал и день — состояние экрана (переключается сразу), повторённое в адресе.
   //
-  // Next 15 превращает `history.replaceState` без своей отметки в ACTION_RESTORE,
-  // а он делит очередь с серверными действиями и переходами и отбрасывает
-  // незавершённое: бронь «в полёте» зависала, переход по ссылке пропадал.
-  // Поэтому:
-  // - вид, зал и день пишем в адрес сразу, но с состоянием истории Next
-  //   (`__NA`): Next такую запись пропускает мимо очереди, «Назад» работает.
-  //   Next о них не знает — его адрес догонит при следующем переходе;
-  // - `create`/`guest` после ссылки чистим через очередь (`createUrlQueue`,
-  //   `src/lib/hall/action-gate.ts`): она ждёт, пока серверных действий нет,
-  //   и сбрасывается при уходе со страницы, «Назад» и переходе снаружи —
-  //   Next должен узнать, что параметра больше нет (палитра откроет бронь снова).
+  // Адрес пишем обычным `history.replaceState(null, "", url)`: Next 15 сам
+  // подхватывает его (ACTION_RESTORE), и `useSearchParams` / `router.refresh`
+  // видят новый адрес. Но RESTORE делит очередь с серверными действиями и
+  // переходами и отбрасывает незавершённое — бронь «в полёте» зависала бы.
+  // Поэтому (`createUrlQueue`, `src/lib/hall/action-gate.ts`):
+  // - действий в полёте нет — пишем сразу, в том же обработчике;
+  // - есть — запись ждёт их конца. Ожидающая запись сбрасывается при уходе со
+  //   страницы, «Назад», переходе снаружи, клике по ссылке и закрытии вкладки:
+  //   она не должна совпасть с переходом (RESTORE отбросил бы и его).
   const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam));
+  const lastWritten = useRef<string | null>(null);
   const [urlQueue] = useState(() =>
     createUrlQueue(actionGate, () => window.location.pathname, (patch) => {
-      window.history.replaceState(null, "", withParams(patch));
+      const url = withParams(patch);
+      lastWritten.current = url.searchParams.toString();
+      window.history.replaceState(null, "", url);
     }),
   );
   useEffect(() => {
     const drop = () => urlQueue.cancel();
+    const onClick = (e: MouseEvent) => {
+      if (!urlQueue.pending()) return;
+      const link = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (link) drop();
+    };
     window.addEventListener("popstate", drop);
+    window.addEventListener("beforeunload", drop);
+    document.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("popstate", drop);
+      window.removeEventListener("beforeunload", drop);
+      document.removeEventListener("click", onClick, true);
       drop();
     };
   }, [urlQueue]);
-  // Адрес Next сменился (переход по ссылке, «Назад», запись очереди) — принять;
-  // отложенная запись уступает переходу.
+  // Адрес Next сменился. Эхо нашей же записи при ещё одной ожидающей — пропускаем
+  // (хостес уже выбрала дальше); иначе это переход снаружи: он главнее ожидающей записи.
+  const search = params.toString();
   useEffect(() => {
-    urlQueue.cancel();
+    if (urlQueue.pending()) {
+      if (search === lastWritten.current) return;
+      urlQueue.cancel();
+    }
     setNav(navFrom(viewParam, hallParam, dateParam));
-  }, [viewParam, hallParam, dateParam, urlQueue]);
-  const writeParams = useCallback((patch: ParamsPatch) => {
-    const state: unknown = window.history.state;
-    // До гидратации отметки Next ещё нет — тогда через очередь.
-    if (state && typeof state === "object" && "__NA" in state) window.history.replaceState(state, "", withParams(patch));
-    else urlQueue.schedule(patch);
-  }, [urlQueue]);
+  }, [search, viewParam, hallParam, dateParam, urlQueue]);
+  const writeParams = urlQueue.schedule;
 
   const { date } = nav;
   const live = useHallDay(initial, date, venueId);
@@ -204,11 +214,11 @@ export function HallClient({
   const canManage = day.canManage;
   useEffect(() => {
     if (!createRequested) return;
-    urlQueue.schedule({ create: null, guest: null });
+    writeParams({ create: null, guest: null });
     if (!canManage) return;
     if (bookingGuest === "missing") openBooking({ guestNotFound: true });
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
-  }, [createRequested, bookingGuest, canManage, openBooking, urlQueue]);
+  }, [createRequested, bookingGuest, canManage, openBooking, writeParams]);
 
   const scope = useMemo(() => hallScope(day.tables, day.reservations, hallId), [day.tables, day.reservations, hallId]);
 

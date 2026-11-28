@@ -17,40 +17,43 @@ function solidKey(group: string): string | null {
 
 const digitsOf = (g: string) => g.replace(/\D/g, "");
 
+const LAYOUTS = ["3,3,2,2", "3,3,4", "3,7"];
+
 /**
- * Номер из групп цифр, разделённых пробелами. Склейка допустима только в двух формах,
- * иначе даты, времена и суммы («12 03 2026 18 30») дали бы чужие ключи:
- *  (a) «8» / «7» / «+7», затем группа из 3 цифр на 3, 4, 8 или 9 и ещё группы, всего 10 цифр после префикса;
- *  (b) группа из 3 цифр на 3, 4, 8 или 9 и ещё группы, всего ровно 10 цифр.
- * Отдельная группа, которая сама является номером («89164824218»), принимается как есть.
+ * Номер из групп цифр, разделённых пробелами. Склейка допустима только когда 10 цифр абонента
+ * лежат по реальной раскладке (3+3+2+2, 3+3+4, 3+7), иначе даты, времена и суммы
+ * («12 03 2026 18 30») дали бы чужие ключи:
+ *  (a) «7» / «8» / «+7», затем группа из 3 цифр на 3, 4, 8 или 9 (мобильный или городской код);
+ *  (b) без префикса только мобильный: группа из 3 цифр на 9.
+ * Отдельная группа, сама являющаяся номером, принимается как есть (solidKey).
  */
 function fromGroups(token: string): string | null {
   const groups = token.trim().split(/\s+/);
-  const collect = (from: number): string | null => {
+  const collect = (from: number, prefixed: boolean): string | null => {
     let total = 0;
     for (let j = from; j < groups.length; j++) {
       total += digitsOf(groups[j]).length;
-      if (total === 10) return phoneKey(groups.slice(from, j + 1).join(""));
+      if (total < 10) continue;
       if (total > 10) return null;
+      const text = groups.slice(from, j + 1).join(" ").replace(/[()]/g, " ");
+      const segs = text.split(/[\s\-]+/).filter(Boolean);
+      if (!segs.every((x) => /^\d+$/.test(x))) return null;
+      if (!LAYOUTS.includes(segs.map((x) => x.length).join(","))) return null;
+      const first = segs[0][0];
+      if (!(prefixed ? "3489" : "9").includes(first)) return null;
+      return phoneKey(segs.join(""));
     }
     return null;
   };
   for (let i = 0; i < groups.length; i++) {
     const single = solidKey(groups[i]);
     if (single) return single;
-    const d = digitsOf(groups[i]);
-    if ((groups[i] === "7" || groups[i] === "8" || groups[i] === "+7")
-      && i + 1 < groups.length) {
-      const next = digitsOf(groups[i + 1]);
-      if (next.length === 3 && "3489".includes(next[0])) {
-        const key = collect(i + 1);
-        if (key) return key;
-      }
-    }
-    if (d.length === 3 && "3489".includes(d[0])) {
-      const key = collect(i);
+    if ((groups[i] === "7" || groups[i] === "8" || groups[i] === "+7") && i + 1 < groups.length) {
+      const key = collect(i + 1, true);
       if (key) return key;
     }
+    const key = collect(i, false);
+    if (key) return key;
   }
   return null;
 }

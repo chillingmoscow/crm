@@ -51,9 +51,17 @@ test("firstPhoneKey rejects bare 10-digit runs with non-RU first digit", () => {
   assert.equal(firstPhoneKey("чек 1203202618"), null);
   assert.equal(firstPhoneKey("заказ 0320261830"), null);
   assert.equal(firstPhoneKey("2 9164824218"), "9164824218");
-  assert.equal(firstPhoneKey("Москва 495 123-45-67"), "4951234567");
+  assert.equal(firstPhoneKey("Москва 8 495 123-45-67"), "4951234567");
 });
 test("prefix plus city code group", () => {
   assert.equal(firstPhoneKey("8 495 123-45-67"), "4951234567");
   assert.equal(firstPhoneKey("8 (812) 555-12-34"), "8125551234");
+});
+test("grouped joins need a real layout and prefix for landlines", () => {
+  assert.equal(firstPhoneKey("912 3 4 5 6 7 8"), null);
+  assert.equal(firstPhoneKey("495 123 45 67"), null);
+  assert.equal(firstPhoneKey("Москва 495 123-45-67"), null);
+  assert.equal(firstPhoneKey("8 495 123 45 67"), "4951234567");
+  assert.equal(firstPhoneKey("916 482 4218"), "9164824218");
+  assert.equal(firstPhoneKey("916 4824218"), "9164824218");
 });

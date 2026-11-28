@@ -23,6 +23,8 @@
  * - `booking`, `openBooking(prefill)`, `closeBooking()` — «Новая бронь»;
  *   `?create=reservation` (палитра ⌘K) открывает её и убирается из адреса.
  *   Таймлайн открывает её со столом и временем (`{ tableIds, startMin }`).
+ * - `isToday` / `isPast` — на экране сегодняшний / прошедший рабочий день; в
+ *   прошедшем дне виды только показывают (не сажают и не предлагают бронь).
  * - `selectedReservationId`, `selectReservation(id | null)` — бронь, выбранная
  *   строкой «Резервов» или плашкой «Таймлайна» (мини-карточка гостя — Task 10);
  *   бронь, пропавшая из дня (другой день, удалена), сбрасывается сама.
@@ -141,7 +143,7 @@ export function HallClient({
 
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, venueId, canEditTables,
-    date, setDate, isToday: day.businessDate === today,
+    date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,

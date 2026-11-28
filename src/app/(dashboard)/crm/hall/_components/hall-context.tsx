@@ -39,6 +39,8 @@ export type HallContextValue = HallDayState & {
   setDate: (date: string | null) => void;
   /** На экране сегодняшний рабочий день: показатели «сейчас» имеют смысл. */
   isToday: boolean;
+  /** На экране прошедший рабочий день: только просмотр — ни посадки, ни новых броней. */
+  isPast: boolean;
   view: HallView;
   setView: (view: HallView) => void;
   /** Выбранный зал (`?hall=`); null — все залы. */

@@ -45,6 +45,14 @@ const num = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFi
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+/** Визитов, после которых опоздания уже о чём-то говорят: одно опоздание из одного визита — ещё не привычка. */
+export const OFTEN_LATE_MIN_VISITS = 3;
+
+/** «Часто опаздывает»: не меньше 3 визитов и опоздания в 30 % из них. */
+export function isOftenLate(visits: number, late: number): boolean {
+  return visits >= OFTEN_LATE_MIN_VISITS && late / visits >= 0.3;
+}
+
 /** Гость в ответе зала и поиска; телефон и заметки скрыты, если нет права на детали. */
 export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null {
   if (!raw || typeof raw !== "object") return null;
@@ -63,7 +71,7 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
       regular: flags.regular === true,
       faceId: flags.faceId === true,
       birthdayToday: flags.birthdayToday === true,
-      oftenLate: stats.visits > 0 && stats.late / stats.visits >= 0.3,
+      oftenLate: isOftenLate(stats.visits, stats.late),
     },
     stats,
     note: canSeeDetails ? str(g.note) : null,

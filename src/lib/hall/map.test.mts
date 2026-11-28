@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mapHallDay } from "./map.ts";
+import { mapGuestHit, mapHallDay } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -29,12 +29,23 @@ test("maps after-midnight start to minutes > 1440", () => {
   assert.equal(out.nowMin, 21 * 60);
 });
 
-test("oftenLate threshold 30%", () => {
+test("oftenLate: 30% of visits, and only with at least 3 visits", () => {
   const at = (v: number, l: number) =>
     mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({ visits: v, late: l }))])).reservations[0].guest!.flags.oftenLate;
   assert.equal(at(10, 3), true);
   assert.equal(at(10, 2), false);
   assert.equal(at(0, 0), false);
+  assert.equal(at(1, 1), false); // одно опоздание из одного визита — ещё не привычка
+  assert.equal(at(2, 2), false);
+  assert.equal(at(3, 1), true);
+  assert.equal(at(5, 0), false);
+});
+
+test("oftenLate in guest search hits follows the same rule", () => {
+  const hit = (v: number, l: number) => mapGuestHit({ id: "g", name: "Игорь", stats: { visits: v, late: l } }, true)!.flags.oftenLate;
+  assert.equal(hit(1, 1), false);
+  assert.equal(hit(3, 1), true);
+  assert.equal(hit(5, 0), false);
 });
 
 test("phone hidden without details right", () => {

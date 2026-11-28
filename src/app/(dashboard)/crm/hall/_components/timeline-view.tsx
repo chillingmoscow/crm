@@ -59,7 +59,7 @@ export function TimelineView() {
   const { day, scope, nowMin, isToday, fits, finder, selectedReservationId, selectReservation, openBooking } = hall;
   const wide = useWideScreen();
   // В прошедший день новую бронь не заводят: заготовки под указателем там нет.
-  const canBook = day.canManage && wide && day.businessDate >= hall.today;
+  const canBook = day.canManage && wide && !hall.isPast;
   const [hover, setHover] = useState<Slot | null>(null);
 
   const range = useMemo(

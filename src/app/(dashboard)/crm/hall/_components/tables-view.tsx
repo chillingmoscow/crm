@@ -25,7 +25,8 @@ export function TablesView() {
   const hall = useHall();
   // Кнопки рисуются по праву (на телефоне их прячет CSS — разметка сервера не прыгает),
   // а нажатия и окно посадки работают только на широком экране после гидратации.
-  const canAct = hall.day.canManage;
+  // Прошедший день — только просмотр: ни «Посадить», ни «Забронировать» (как в таймлайне).
+  const canAct = hall.day.canManage && !hall.isPast;
   const wide = useWideScreen();
   const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);

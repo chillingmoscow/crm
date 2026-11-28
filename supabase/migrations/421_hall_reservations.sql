@@ -677,6 +677,10 @@ end $$;
 revoke all on function public.venue_tables_reorder(uuid,uuid[]) from public,anon,service_role;
 grant execute on function public.venue_tables_reorder(uuid,uuid[]) to authenticated;
 
+-- Живое обновление «Зала»: экран подписан на брони своего заведения (RLS режет чужие)
+-- и по событию только перечитывает день — обратной записи из обработчика нет.
+alter publication supabase_realtime add table public.reservations, public.reservation_tables;
+
 -- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;t text;begin
  foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','public.crm_guest_search(uuid,text)','public.venue_tables_reorder(uuid,uuid[])'] loop
@@ -695,5 +699,6 @@ do $$declare f text;t text;begin
  if has_table_privilege('anon','public.venue_tables','select') or has_column_privilege('authenticated','public.venue_tables','account_id','update') or has_column_privilege('authenticated','public.venue_tables','venue_id','update')
   or not has_column_privilege('authenticated','public.venue_tables','name','update') then raise exception 'Права на столы заведения не применились';end if;
  if has_table_privilege('authenticated','private.crm_reservation_requests','select') or has_table_privilege('service_role','private.crm_reservation_requests','select') then raise exception 'Запросы команды броней доступны снаружи';end if;
+ if (select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename in('reservations','reservation_tables'))<>2 then raise exception 'Брони не попали в публикацию живых изменений';end if;
 end $$;
 commit;

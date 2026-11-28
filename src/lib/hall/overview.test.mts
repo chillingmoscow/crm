@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chartHours, hallOccupancy, hallOverview, hallScope, loadAt, occupiedSpan } from "./overview.ts";
+import type { HallReservation, HallTable } from "./types.ts";
+
+const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
+  id, hallId: "h1", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
+  isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false, ...extra,
+});
+const res = (id: string, extra: Partial<HallReservation> = {}): HallReservation => ({
+  id, revision: 1, tableIds: ["t1"], guestId: null, startMin: 1200, durationMin: 120,
+  partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
+  channel: "call", lateMin: null, ...extra,
+});
+
+test("occupied span follows facts", () => {
+  assert.deepEqual(occupiedSpan(res("a"), 1000), [1200, 1320]);
+  assert.deepEqual(occupiedSpan(res("a", { state: "seated", arrivedMin: 1190 }), 1250), [1190, 1320]);
+  // засидевшиеся держат стол до «сейчас»
+  assert.deepEqual(occupiedSpan(res("a", { state: "seated", arrivedMin: 1200 }), 1400), [1200, 1400]);
+  assert.deepEqual(occupiedSpan(res("a", { state: "finished", arrivedMin: 1205, finishedMin: 1280 }), 1400), [1205, 1280]);
+  assert.equal(occupiedSpan(res("a", { state: "cancelled" }), 1000), null);
+  assert.equal(occupiedSpan(res("a", { state: "no_show" }), 1000), null);
+});
+
+test("finished bookings still count in past load", () => {
+  const ts = [table("t1"), table("t2")];
+  const rs = [res("a", { state: "finished", arrivedMin: 1200, finishedMin: 1300 })];
+  assert.equal(loadAt(ts, rs, 1250, 1400), 0.5);
+  assert.equal(loadAt(ts, rs, 1310, 1400), 0);
+});
+
+test("closed and archived tables are out of load", () => {
+  const ts = [table("t1"), table("t2", { closedToday: true }), table("t3", { archived: true })];
+  assert.equal(loadAt(ts, [res("a")], 1210, 1000), 1);
+  assert.deepEqual(hallOccupancy(ts, [res("a", { state: "seated", arrivedMin: 1200 })]), { busy: 1, total: 1 });
+});
+
+test("hall scope keeps multi-table booking if one table is in the hall", () => {
+  const ts = [table("t1"), table("t2", { hallId: "h2" })];
+  const rs = [res("a", { tableIds: ["t1", "t2"] }), res("b", { tableIds: ["t2"] })];
+  assert.deepEqual(hallScope(ts, rs, "h1").reservations.map((r) => r.id), ["a"]);
+  assert.deepEqual(hallScope(ts, rs, "h2").reservations.map((r) => r.id), ["a", "b"]);
+  assert.equal(hallScope(ts, rs, null).reservations.length, 2);
+});
+
+test("chart hours default 14:00–03:00", () => {
+  const hours = chartHours([], 1215, 9);
+  assert.equal(hours[0], 840);
+  assert.equal(hours[hours.length - 1], 1560); // 02:00 — последний час до 03:00
+  assert.equal(hours.length, 13);
+});
+
+test("chart hours widen to bookings and clamp to business day", () => {
+  const hours = chartHours([res("a", { startMin: 720, durationMin: 60 }), res("b", { startMin: 1620, durationMin: 600 })], 1000, 9);
+  assert.equal(hours[0], 720);
+  assert.equal(hours[hours.length - 1] + 60, 33 * 60); // конец рабочего дня 09:00 следующего утра
+});
+
+test("overview metrics", () => {
+  const ts = [table("t1"), table("t2"), table("t3"), table("t4")];
+  const rs = [
+    res("seat", { tableIds: ["t1"], state: "seated", arrivedMin: 1150, startMin: 1140, durationMin: 150, partySize: 3 }),
+    res("late", { tableIds: ["t2"], startMin: 1200, partySize: 4 }), // 10 мин опоздания
+    res("soon", { tableIds: ["t3"], startMin: 1230, partySize: 2 }),
+    res("done", { tableIds: ["t4"], state: "finished", arrivedMin: 1000, finishedMin: 1145, startMin: 990, durationMin: 180 }),
+    res("cancel", { tableIds: ["t4"], state: "cancelled", startMin: 1260 }),
+  ];
+  const o = hallOverview(ts, rs, 1210, 9);
+  assert.equal(o.guestsNow, 3);
+  assert.equal(o.busyTables, 1);
+  assert.equal(o.liveTables, 4);
+  assert.equal(o.loadNow, 0.25);
+  assert.deepEqual(o.waiting, { count: 2, guests: 6, late: 1 });
+  assert.equal(o.turnover, 1); // 4 брони без отмены на 4 стола
+  assert.equal(o.avgSeatMin, (150 + 120 + 120 + 145) / 4);
+  // пик впереди: 20:30 (1230) — заняты t1, t2, t3
+  assert.deepEqual(o.peak, { atMin: 1230, share: 0.75 });
+  const now = o.bars.find((b) => b.phase === "now");
+  assert.equal(now?.hourMin, 1200);
+  assert.ok(o.bars.filter((b) => b.phase === "past").every((b) => b.hourMin + 60 <= 1210));
+});
+
+test("no tables: load and turnover unknown", () => {
+  const o = hallOverview([], [], 1200, 9);
+  assert.equal(o.loadNow, null);
+  assert.equal(o.turnover, null);
+  assert.equal(o.avgSeatMin, null);
+  assert.equal(o.peak, null);
+});
+
+test("past day peak looks at whole day", () => {
+  const o = hallOverview([table("t1")], [res("a", { state: "finished", arrivedMin: 1200, finishedMin: 1320 })], 5000, 9);
+  assert.deepEqual(o.peak, { atMin: 1200, share: 1 });
+  assert.ok(o.bars.every((b) => b.phase === "past"));
+});

@@ -743,7 +743,7 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
 
   return (
     <PageFrame className="flex min-w-0 flex-col gap-4">
-      <Breadcrumbs items={[{ label: "Гости" }]} />
+      <Breadcrumbs items={[{ label: "Гости" }, { label: "База гостей" }]} />
       <TablePageHeader
         title={archived ? "Гости в архиве" : "Гости"}
         count={count}

@@ -245,8 +245,10 @@ function Palette({
       list.push({ id: "act:expense", title: "Добавить расход", hint: "Транзакции", icon: ArrowUpRight, keywords: "операция платёж транзакция", run: () => go("/finance/transactions?create=expense") });
       list.push({ id: "act:income", title: "Добавить доход", hint: "Транзакции", icon: ArrowDownLeft, keywords: "операция поступление транзакция", run: () => go("/finance/transactions?create=income") });
     }
+    if (can("reservation"))
+      list.push({ id: "act:reservation", title: "Новая бронь", hint: "Зал", icon: CalendarPlus, keywords: "бронь стол гость резерв", run: () => go("/crm/hall?create=reservation") });
     if (can("guest"))
-      list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", run: () => go("/crm/guests?create=1") });
+      list.push({ id: "act:guest", title: "Добавить гостя", hint: "База гостей", icon: UserPlus, keywords: "гость карточка", run: () => go("/crm/guests?create=1") });
     if (can("casual"))
       list.push({ id: "act:casual", title: "Добавить сотрудника на подработку", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подработка", run: () => go("/people/staff?add=casual") });
     if (can("counterparty"))

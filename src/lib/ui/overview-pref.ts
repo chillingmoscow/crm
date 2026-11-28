@@ -23,4 +23,5 @@ export const OVERVIEW_KEYS = {
   candidates: "people.overview.candidates",
   payroll: "payroll.overview",
   salesAdditional: "sales.additional.overview",
+  hall: "crm.hall.overview",
 } as const;

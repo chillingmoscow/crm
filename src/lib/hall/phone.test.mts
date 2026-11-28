@@ -47,3 +47,9 @@ test("prefix plus solid mobile", () => {
   assert.equal(firstPhoneKey("+7 9164824218"), "9164824218");
   assert.equal(firstPhoneKey("8 9164824218"), "9164824218");
 });
+test("firstPhoneKey rejects bare 10-digit runs with non-RU first digit", () => {
+  assert.equal(firstPhoneKey("чек 1203202618"), null);
+  assert.equal(firstPhoneKey("заказ 0320261830"), null);
+  assert.equal(firstPhoneKey("2 9164824218"), "9164824218");
+  assert.equal(firstPhoneKey("Москва 495 123-45-67"), "4951234567");
+});

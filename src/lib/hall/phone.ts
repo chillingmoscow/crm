@@ -7,13 +7,21 @@ export function phoneKey(raw: string | null | undefined): string | null {
 
 const digitCount = (g: string) => g.replace(/\D/g, "").length;
 
+/** В свободном тексте 10-значная группа без префикса — номер, только если начинается на код РФ (3, 4, 8, 9). */
+function solidKey(group: string): string | null {
+  const key = phoneKey(group);
+  if (!key) return null;
+  const d = group.replace(/\D/g, "");
+  return d.length === 10 && !"3489".includes(d[0]) ? null : key;
+}
+
 const digitsOf = (g: string) => g.replace(/\D/g, "");
 
 /**
  * Номер из групп цифр, разделённых пробелами. Склейка допустима только в двух формах,
  * иначе даты, времена и суммы («12 03 2026 18 30») дали бы чужие ключи:
  *  (a) «8» / «7» / «+7», затем группа из 3 цифр на 9 и ещё группы, всего 10 цифр после префикса;
- *  (b) группа из 3 цифр на 9 и ещё группы, всего ровно 10 цифр.
+ *  (b) группа из 3 цифр на 3, 4, 8 или 9 и ещё группы, всего ровно 10 цифр.
  * Отдельная группа, которая сама является номером («89164824218»), принимается как есть.
  */
 function fromGroups(token: string): string | null {
@@ -28,7 +36,7 @@ function fromGroups(token: string): string | null {
     return null;
   };
   for (let i = 0; i < groups.length; i++) {
-    const single = phoneKey(groups[i]);
+    const single = solidKey(groups[i]);
     if (single) return single;
     const d = digitsOf(groups[i]);
     if ((groups[i] === "7" || groups[i] === "8" || groups[i] === "+7")
@@ -39,7 +47,7 @@ function fromGroups(token: string): string | null {
         if (key) return key;
       }
     }
-    if (d.length === 3 && d[0] === "9") {
+    if (d.length === 3 && "3489".includes(d[0])) {
       const key = collect(i);
       if (key) return key;
     }
@@ -54,7 +62,7 @@ function fromGroups(token: string): string | null {
 export function firstPhoneKey(text: string | null | undefined): string | null {
   if (!text) return null;
   for (const m of text.matchAll(/\+?\d[\d\s()\-]*/g)) {
-    const key = /\s/.test(m[0].trim()) ? fromGroups(m[0]) : phoneKey(m[0]);
+    const key = /\s/.test(m[0].trim()) ? fromGroups(m[0]) : solidKey(m[0]);
     if (key) return key;
   }
   return null;

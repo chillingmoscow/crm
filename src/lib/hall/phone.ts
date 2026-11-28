@@ -5,8 +5,6 @@ export function phoneKey(raw: string | null | undefined): string | null {
   return normalizePhone(raw)?.slice(2) ?? null;
 }
 
-const digitCount = (g: string) => g.replace(/\D/g, "").length;
-
 /** В свободном тексте 10-значная группа без префикса — номер, только если начинается на код РФ (3, 4, 8, 9). */
 function solidKey(group: string): string | null {
   const key = phoneKey(group);

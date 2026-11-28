@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  reservationStatus, tableState, statusLabel, statusTone, lateness, occupancyAt, fitsTable,
+} from "./status.ts";
+import type { HallReservation, HallTable } from "./types.ts";
+
+const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
+  id, hallId: "h", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
+  isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, ...extra,
+});
+const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
+  id: "r", revision: 1, tableIds: ["t1"], guestId: null, startMin: 1230, durationMin: 120,
+  partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
+  channel: "call", lateMin: null, ...extra,
+});
+
+test("soon at 30 min", () => {
+  assert.deepEqual(reservationStatus(res(), 1200, false), { status: "soon", minutes: 30 });
+});
+test("far booking is free", () => {
+  assert.equal(reservationStatus(res(), 1100, false).status, "free");
+});
+test("due within 5 min", () => {
+  assert.equal(reservationStatus(res(), 1233, false).status, "due");
+});
+test("late yellow at 5", () => {
+  assert.deepEqual(reservationStatus(res(), 1235, false), { status: "late", minutes: 5 });
+});
+test("late red at 15", () => {
+  assert.deepEqual(reservationStatus(res(), 1245, false), { status: "late_red", minutes: 15 });
+});
+test("noshow prompt at 30", () => {
+  assert.deepEqual(reservationStatus(res(), 1260, false), { status: "noshow_prompt", minutes: 30 });
+});
+test("ending only with next booking", () => {
+  const r = res({ state: "seated", arrivedMin: 1230 }); // конец 1350
+  assert.equal(reservationStatus(r, 1340, true).status, "ending");
+  assert.equal(reservationStatus(r, 1340, false).status, "seated");
+});
+test("over after end", () => {
+  const r = res({ state: "seated", arrivedMin: 1230 });
+  assert.deepEqual(reservationStatus(r, 1395, false), { status: "over", minutes: 45 });
+});
+test("cancelled table is free", () => {
+  const ts = tableState(table("t1"), [res({ state: "cancelled" })], 1240);
+  assert.equal(ts.status, "free");
+  assert.equal(ts.next, null);
+});
+test("closed table", () => {
+  assert.equal(tableState(table("t1", { closedToday: true }), [], 1000).status, "closed");
+});
+test("tableState freeUntil = next start", () => {
+  const ts = tableState(table("t1"), [res()], 1000);
+  assert.equal(ts.status, "free");
+  assert.equal(ts.freeUntilMin, 1230);
+  assert.equal(ts.next?.id, "r");
+});
+test("tableState seated with next → ending", () => {
+  const cur = res({ id: "a", state: "seated", startMin: 1200, durationMin: 150 }); // до 1350
+  const nxt = res({ id: "b", startMin: 1380 });
+  const ts = tableState(table("t1"), [cur, nxt], 1345);
+  assert.equal(ts.status, "ending");
+  assert.equal(ts.current?.id, "a");
+  assert.equal(ts.next?.id, "b");
+});
+test("statusLabel / tone", () => {
+  assert.equal(statusLabel("late", 12), "Опаздывают 12 мин");
+  assert.equal(statusLabel("noshow_prompt", 30), "Опаздывают 30 мин · не пришли?");
+  assert.equal(statusLabel("over", 45), "Время вышло");
+  assert.equal(statusLabel("due", 0), "Ждём сейчас");
+  assert.equal(statusLabel("soon", 20), "Скоро придут");
+  assert.equal(statusLabel("seated", 0), "Сидят");
+  assert.equal(statusLabel("ending", 5), "Заканчивают");
+  assert.equal(statusLabel("free", 0), "Свободен");
+  assert.equal(statusLabel("closed", 0), "Не используется");
+  assert.equal(statusTone("free"), "success");
+  assert.equal(statusTone("late_red"), "danger");
+});
+test("early arrival is not late", () => {
+  assert.equal(lateness(1230, 1220, "call"), 0);
+  assert.equal(lateness(1230, 1245, "call"), 15);
+});
+test("walk-in has no lateness", () => {
+  assert.equal(lateness(1230, 1250, "walk_in"), 0);
+});
+test("fitsTable small", () => {
+  const r = fitsTable(table("t1"), [], { startMin: 1230, durationMin: 120, partySize: 6 });
+  assert.deepEqual(r, { ok: false, reason: "small" });
+});
+test("fitsTable busy returns busyUntil", () => {
+  const r = fitsTable(table("t1"), [res()], { startMin: 1300, durationMin: 60, partySize: 2 });
+  assert.deepEqual(r, { ok: false, reason: "busy", busyUntil: 1350 });
+});
+test("fitsTable ok with next start", () => {
+  const r = fitsTable(table("t1"), [res({ startMin: 1400 })], { startMin: 1230, durationMin: 120, partySize: 2 });
+  assert.deepEqual(r, { ok: true, nextStartMin: 1400 });
+});
+test("fitsTable closed / console / vip", () => {
+  const q = { startMin: 1230, durationMin: 60, partySize: 2 };
+  assert.equal((fitsTable(table("t1", { closedToday: true }), [], q) as { reason: string }).reason, "closed");
+  assert.equal((fitsTable(table("t1"), [], { ...q, console: true }) as { reason: string }).reason, "no_console");
+  assert.equal((fitsTable(table("t1"), [], { ...q, vip: true }) as { reason: string }).reason, "not_vip");
+});
+test("occupancyAt counts multi-table booking once per table", () => {
+  const tables = [table("t1"), table("t2"), table("t3"), table("t4")];
+  const r = res({ tableIds: ["t1", "t2"] });
+  assert.equal(occupancyAt(tables, [r], 1250, 1000), 0.5);
+  assert.equal(occupancyAt(tables, [r], 1000, 1000), 0);
+});

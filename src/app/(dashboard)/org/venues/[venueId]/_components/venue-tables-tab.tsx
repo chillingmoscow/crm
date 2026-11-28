@@ -16,10 +16,12 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { ArchiveConfirmDialog } from "@/components/shared/archive-confirm-dialog";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { HardDeleteConfirmDialog } from "@/components/shared/hard-delete-confirm-dialog";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState } from "@/components/shared/table";
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
+import { DUPLICATE_TABLE_CODE_MESSAGE } from "@/lib/hall/schema";
 import {
   archiveVenueTable,
   deleteVenueTable,
@@ -28,7 +30,6 @@ import {
   saveVenueTable,
   setVenueTableClosedToday,
 } from "../table-actions";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { createVenueHall, deleteVenueHall, renameVenueHall } from "../hall-actions";
 
 export type VenueHallRow = { id: string; name: string };
@@ -79,6 +80,10 @@ const CONSOLE_OPTIONS = [
   { value: "ps4", label: "PS4" },
   { value: "ps5", label: "PS5" },
 ];
+
+function omitKey<T>(m: Record<string, T>, key: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(m).filter(([k]) => k !== key));
+}
 
 const tablesRu = (n: number) => countRu(n, "стол", "стола", "столов");
 
@@ -132,6 +137,7 @@ export function VenueTablesTab({
   const [hallDrawer, setHallDrawer] = useState(false);
   const [hallName, setHallName] = useState("");
   const [hallError, setHallError] = useState<string | null>(null);
+  const [hallRenameErrors, setHallRenameErrors] = useState<Record<string, string>>({});
   const [hallEdits, setHallEdits] = useState<Record<string, string>>({});
   const [deleteHall, setDeleteHall] = useState<VenueHallRow | null>(null);
   const [deleteHallError, setDeleteHallError] = useState<string | null>(null);
@@ -373,14 +379,14 @@ export function VenueTablesTab({
   };
 
   const renameHall = (hall: VenueHallRow) => {
-    setHallError(null);
+    setHallRenameErrors((m) => omitKey(m, hall.id));
     startTransition(async () => {
       const { error } = await renameVenueHall(hall.id, hallEdits[hall.id] ?? hall.name);
       if (error) {
-        setHallError(error);
+        setHallRenameErrors((m) => ({ ...m, [hall.id]: error }));
         return;
       }
-      setHallEdits((m) => Object.fromEntries(Object.entries(m).filter(([id]) => id !== hall.id)));
+      setHallEdits((m) => omitKey(m, hall.id));
       toast.success("Зал переименован");
       router.refresh();
     });
@@ -395,6 +401,8 @@ export function VenueTablesTab({
         setDeleteHallError(error);
         return;
       }
+      setHallEdits((m) => omitKey(m, deleteHall.id));
+      setHallRenameErrors((m) => omitKey(m, deleteHall.id));
       setDeleteHall(null);
       toast.success("Зал удалён");
       router.refresh();
@@ -416,7 +424,7 @@ export function VenueTablesTab({
     setHallDrawer(true);
   };
 
-  const codeError = draftError && draftError.includes("номером") ? draftError : undefined;
+  const codeError = draftError && draftError === DUPLICATE_TABLE_CODE_MESSAGE ? draftError : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -454,16 +462,34 @@ export function VenueTablesTab({
           }
         />
       ) : rows.length === 0 ? (
-        <EmptyState
-          title="Столов пока нет"
-          description="Добавьте столы: их увидит администратор при записи гостей"
-          action={
-            <Button size="sm" onClick={openCreate}>
-              <Plus className="size-4" />
-              Добавить стол
-            </Button>
-          }
-        />
+        archivedCount > 0 && !showArchived ? (
+          <EmptyState
+            title="Все столы в архиве"
+            description={`В архиве: ${tablesRu(archivedCount)}. Покажите их, чтобы восстановить, или добавьте новые`}
+            action={
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => setShowArchived(true)}>
+                  Показать архивные
+                </Button>
+                <Button size="sm" onClick={openCreate}>
+                  <Plus className="size-4" />
+                  Добавить стол
+                </Button>
+              </div>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="Столов пока нет"
+            description="Добавьте столы: их увидит администратор при записи гостей"
+            action={
+              <Button size="sm" onClick={openCreate}>
+                <Plus className="size-4" />
+                Добавить стол
+              </Button>
+            }
+          />
+        )
       ) : (
         <DataTable
           table={table}
@@ -573,11 +599,16 @@ export function VenueTablesTab({
           const value = hallEdits[hall.id] ?? hall.name;
           const changed = value.trim() !== hall.name && value.trim() !== "";
           return (
-            <div key={hall.id} className="flex items-center gap-2">
+            <div key={hall.id} className="grid gap-2">
+            <div className="flex items-center gap-2">
               <Input
                 aria-label={`Название зала ${hall.name}`}
                 value={value}
-                onChange={(e) => setHallEdits((m) => ({ ...m, [hall.id]: e.target.value }))}
+                aria-invalid={hallRenameErrors[hall.id] ? true : undefined}
+                onChange={(e) => {
+                  setHallEdits((m) => ({ ...m, [hall.id]: e.target.value }));
+                  setHallRenameErrors((m) => omitKey(m, hall.id));
+                }}
               />
               {changed ? (
                 <Button size="sm" onClick={() => renameHall(hall)} disabled={pending}>
@@ -596,6 +627,12 @@ export function VenueTablesTab({
               >
                 <Trash2 className="size-4" />
               </Button>
+            </div>
+            {hallRenameErrors[hall.id] ? (
+              <p role="alert" className="text-xs text-destructive">
+                {hallRenameErrors[hall.id]}
+              </p>
+            ) : null}
             </div>
           );
         })}
@@ -616,6 +653,7 @@ export function VenueTablesTab({
         onOpenChange={(open) => !open && setDeleteHall(null)}
         tone="destructive"
         title={`Удалить зал «${deleteHall?.name ?? ""}»?`}
+        description="Сохранённая схема зала тоже удалится"
         confirmLabel="Удалить зал"
         pendingLabel="Удаляем…"
         busy={pending}

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { venueTableSchema, type VenueTableInput } from "@/lib/hall/schema";
+import { DUPLICATE_TABLE_CODE_MESSAGE, venueTableSchema, type VenueTableInput } from "@/lib/hall/schema";
 import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 
@@ -28,7 +28,7 @@ async function scope(venueId: string) {
 }
 
 function dbError(error: { code?: string; message: string }): never {
-  if (error.code === "23505") throw new Error("Стол с таким номером уже есть");
+  if (error.code === "23505") throw new Error(DUPLICATE_TABLE_CODE_MESSAGE);
   throw new Error(error.message);
 }
 

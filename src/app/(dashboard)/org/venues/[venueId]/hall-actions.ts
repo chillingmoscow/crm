@@ -118,7 +118,13 @@ export async function deleteVenueHall(
 
   const { error } = await db.from("venue_halls").delete().eq("id", hallId);
   if (error?.code === "23503") {
-    return { error: "В зале есть столы — сначала перенесите их в другой зал или отправьте в архив" };
+    const { count } = await db
+      .from("venue_tables").select("id", { count: "exact", head: true }).eq("hall_id", hallId).is("archived_at", null);
+    return {
+      error: count
+        ? "В зале есть столы — сначала перенесите их в другой зал или отправьте в архив"
+        : "В зале остались архивные столы — сначала удалите их навсегда",
+    };
   }
   return { error: error ? error.message : null };
 }

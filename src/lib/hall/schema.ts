@@ -76,3 +76,6 @@ export const venueTableSchema = z.object({
   vipHourPrice: z.number({ message: "Проверьте цену часа" }).min(0, "Проверьте цену часа").max(1_000_000, "Проверьте цену часа").nullable(),
 }).refine((v) => v.minGuests <= v.maxGuests, { message: "Минимум гостей больше максимума", path: ["minGuests"] });
 export type VenueTableInput = z.infer<typeof venueTableSchema>;
+
+/** Текст ошибки повторного номера стола: сервер бросает его, форма привязывает к полю «Номер». */
+export const DUPLICATE_TABLE_CODE_MESSAGE = "Стол с таким номером уже есть";

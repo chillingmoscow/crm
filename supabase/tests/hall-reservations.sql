@@ -1,0 +1,319 @@
+-- Venue tables and reservations (migration 421). Every fixture rolls back.
+begin;
+-- Helpers: act as a user, run a reservation command with a fresh request, expect an error text.
+create function pg_temp.as_user(u text) returns void language sql as $f$
+ select set_config('request.jwt.claim.sub',u,true),set_config('app.ctx_ready','0',true);
+$f$;
+create function pg_temp.at(d date,hm text) returns timestamptz language sql as $f$
+ select ((d::text||' '||hm)::timestamp at time zone 'Europe/Moscow');
+$f$;
+create function pg_temp.cmd(act text,rid uuid,input jsonb,req uuid default null) returns jsonb language plpgsql as $f$
+declare rev integer;begin
+ if rid is not null then select revision into rev from public.reservations where id=rid;end if;
+ return public.crm_reservation_command(current_setting('test.va')::uuid,act,rid,rev,coalesce(req,gen_random_uuid()),input);
+end $f$;
+create function pg_temp.fails(q text,pat text) returns void language plpgsql as $f$
+declare ok boolean:=false;begin
+ begin execute q;ok:=true;
+ exception when others then
+  if sqlerrm not like '%'||pat||'%' then raise exception 'Wrong error for %: % (expected %)',q,sqlerrm,pat;end if;
+ end;
+ if ok then raise exception 'Expected error "%" from %',pat,q;end if;
+end $f$;
+create function pg_temp.tbl(code text) returns uuid language sql as $f$
+ select id from public.venue_tables where venue_id=current_setting('test.va')::uuid and code=$1 and archived_at is null;
+$f$;
+create function pg_temp.guest_of(rid uuid) returns uuid language sql as $f$ select guest_id from public.reservations where id=rid $f$;
+
+-- Fixtures: seed owner in venue A, Moscow time, day starts at 09:00; a user with view+manage only.
+do $$
+declare u uuid;a uuid;va uuid;h uuid;rm uuid;m uuid;d date;begin
+ select id into u from auth.users where email='owner@test.com';
+ perform pg_temp.as_user(u::text);
+ a:=public.get_active_account_id();va:=public.get_active_venue_id();
+ insert into public.sales_settings(account_id,venue_id,timezone,day_start_hour)values(a,va,'Europe/Moscow',9)
+  on conflict(venue_id)do update set timezone='Europe/Moscow',day_start_hour=9;
+ insert into public.venue_halls(venue_id,name)values(va,'QA hall')returning id into h;
+ d:=((now() at time zone 'Europe/Moscow')-interval '9 hours')::date+7;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,console,is_vip,vip_hour_price,sort_order,closed_on)values
+  (a,va,h,'1','QA table 1',1,4,null,false,null,1,null),
+  (a,va,h,'2','QA table 2',1,4,'ps5',false,null,2,null),
+  (a,va,h,'V1','QA VIP',2,8,'ps5',true,3000,3,null),
+  (a,va,h,'3','QA table 3',1,4,null,false,null,4,null),
+  (a,va,h,'4','QA table 4',1,4,null,false,null,5,null),
+  (a,va,h,'5','QA table 5',1,4,null,false,null,6,null),
+  (a,va,h,'6','QA table 6',1,4,null,false,null,7,null),
+  (a,va,h,'7','QA table 7',1,4,null,false,null,8,d),
+  (a,va,h,'8','QA table 8',1,4,null,false,null,9,null);
+ insert into public.roles(venue_id,name,code)values(va,'QA hall no cancel','qa_hall_no_cancel')returning id into rm;
+ insert into public.role_permissions(role_id,permission_id,granted)select rm,id,true from public.permissions where code in('crm.view_reservations','crm.manage_reservations');
+ m:=gen_random_uuid();
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)values(m,'authenticated','authenticated','hall-'||m||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,active_venue_id)values(m,'QA',va)on conflict(id)do update set active_venue_id=va;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(m,va,rm,'active');
+ perform set_config('test.u',u::text,true);perform set_config('test.m',m::text,true);
+ perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);perform set_config('test.d',d::text,true);
+end $$;
+
+-- overlap rejected by constraint
+do $$
+declare d date:=current_setting('test.d')::date;r1 jsonb;rid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ r1:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Main','contactKind','phone','contact','8 916 111-22-33'),
+  'startsAt',pg_temp.at(d,'21:00'),'durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'));
+ perform set_config('test.r1',r1->>'id',true);
+ if (select state||'/'||business_date||'/'||channel from public.reservations where id=(r1->>'id')::uuid) is distinct from 'booked/'||d||'/call' then raise exception 'create stored wrong state/date';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA Other'),'startsAt',pg_temp.at(d,'22:00'),'durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call')),'Стол 1 уже занят в это время: QA Main, 21:00–23:00');
+ -- The database itself rejects it, not only the command.
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel)
+  values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,d,pg_temp.at(d,'22:00'),120,2,'call')returning id into rid;
+ begin
+  insert into public.reservation_tables(account_id,reservation_id,table_id,period)values(current_setting('test.a')::uuid,rid,pg_temp.tbl('1'),tstzrange(pg_temp.at(d,'22:00'),pg_temp.at(d,'22:00')+interval '2 hours'));
+  raise exception 'Overlapping period accepted by the table';
+ exception when exclusion_violation then null;end;
+ delete from public.reservations where id=rid;
+ -- Adjacent booking (ends exactly when the next starts) is fine; a closed table is not.
+ perform set_config('test.r5',pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Next'),'startsAt',pg_temp.at(d,'23:00'),'durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','telegram'))->>'id',true);
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA Closed'),'startsAt',pg_temp.at(d,'20:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('7')),'channel','call')),'не используется');
+ -- A known phone in another spelling links the same guest.
+ rid:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Main again','contactKind','phone','contact','+7 (916) 1112233'),'startsAt',pg_temp.at(d,'14:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('8')),'channel','call'))->>'id')::uuid;
+ if pg_temp.guest_of(rid) is distinct from pg_temp.guest_of((r1->>'id')::uuid) then raise exception 'Known phone did not link the existing guest';end if;
+ raise notice 'PASS: overlap rejected by constraint';
+end $$;
+
+-- multi-table booking blocks both tables
+do $$
+declare d date:=current_setting('test.d')::date;r jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Big party'),'startsAt',pg_temp.at(d,'18:00'),'durationMin',120,'partySize',10,'tableIds',jsonb_build_array(pg_temp.tbl('2'),pg_temp.tbl('V1')),'channel','whatsapp'));
+ if (select count(*) from public.reservation_tables where reservation_id=(r->>'id')::uuid and active)<>2 then raise exception 'Multi-table booking did not hold two tables';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA X'),'startsAt',pg_temp.at(d,'19:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('V1')),'channel','call')),'Стол V1 уже занят');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA X'),'startsAt',pg_temp.at(d,'19:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('2')),'channel','call')),'Стол 2 уже занят');
+ -- Deposit counted only over the VIP table: 3000 × 2 started hours.
+ if (select deposit->>'calculated' from public.reservations where id=(r->>'id')::uuid)::numeric<>6000 then raise exception 'Multi-table deposit wrong';end if;
+ raise notice 'PASS: multi-table booking blocks both tables';
+end $$;
+
+-- seat early stores late 0; seat late stores minutes
+do $$
+declare r jsonb;g uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Early'),'startsAt',now()+interval '20 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
+ perform pg_temp.cmd('seat',(r->>'id')::uuid,'{}');
+ if (select state||'/'||late_min||'/'||(arrived_at=now()) from public.reservations where id=(r->>'id')::uuid)<>'seated/0/true' then raise exception 'Early seat not stored with late 0';end if;
+ if (select period from public.reservation_tables where reservation_id=(r->>'id')::uuid)<>tstzrange(now(),now()+interval '140 minutes') then raise exception 'Early seat must start the period at arrival and keep the end';end if;
+ r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Late'),'startsAt',now()-interval '12 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('4')),'channel','call'));
+ perform pg_temp.cmd('seat',(r->>'id')::uuid,'{}');
+ if (select late_min from public.reservations where id=(r->>'id')::uuid) is distinct from 12 then raise exception 'Late seat did not store 12 minutes';end if;
+ g:=pg_temp.guest_of((r->>'id')::uuid);
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":1,"avgLate":12,"noshow":0,"cancel":0}'::jsonb then raise exception 'Late stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ -- crm_guest_search now carries the same stats.
+ if (public.crm_guest_search(current_setting('test.va')::uuid,'QA Late')->0->'stats'->>'late')::integer is distinct from 1 then raise exception 'crm_guest_search lost stats';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',r->>'id','{}'),'Бронь уже');
+ raise notice 'PASS: seat early stores late 0; seat late stores minutes';
+end $$;
+
+-- extend into next booking rejected; deposit recalculated on extend; deposit override needs reason
+do $$
+declare d date:=current_setting('test.d')::date;r1 uuid:=current_setting('test.r1')::uuid;v jsonb;vid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','extend',r1,'{"durationMin":180}'),'Стол 1 уже занят в это время: QA Next, 23:00–01:00');
+ if (select duration_min from public.reservations where id=r1)<>120 then raise exception 'Rejected extend changed the duration';end if;
+ v:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP guest'),'startsAt',pg_temp.at(d,'21:00'),'durationMin',120,'partySize',4,'tableIds',jsonb_build_array(pg_temp.tbl('V1')),'channel','instagram'));
+ vid:=(v->>'id')::uuid;
+ if (select (deposit->>'calculated')::numeric||'/'||(deposit->>'final')::numeric from public.reservations where id=vid)<>'6000/6000' then raise exception 'VIP deposit not 6000';end if;
+ perform pg_temp.cmd('extend',vid,'{"durationMin":180}');
+ if (select (deposit->>'calculated')::numeric||'/'||(deposit->>'final')::numeric from public.reservations where id=vid)<>'9000/9000' then raise exception 'Extend did not recalculate deposit to 9000';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','deposit',vid,'{"final":0}'),'Укажите причину');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','deposit',vid,'{"final":0,"reason":"  "}'),'Укажите причину');
+ perform pg_temp.cmd('deposit',vid,'{"final":0,"reason":"Все места заняты"}');
+ if (select (deposit->>'calculated')::numeric||'/'||(deposit->>'final')::numeric||'/'||(deposit->>'reason')||'/'||(deposit->>'changedBy' is not null) from public.reservations where id=vid)<>'9000/0/Все места заняты/true' then raise exception 'Deposit override not stored: %',(select deposit from public.reservations where id=vid);end if;
+ -- A later extend recalculates the estimate but keeps the hostess's override.
+ perform pg_temp.cmd('extend',vid,'{"durationMin":240}');
+ if (select (deposit->>'calculated')::numeric||'/'||(deposit->>'final')::numeric from public.reservations where id=vid)<>'12000/0' then raise exception 'Override lost on extend';end if;
+ if (select count(*) from public.audit_logs where entity_id=vid and action_code like 'crm.reservation.%')<>4 then raise exception 'One audit row per command expected';end if;
+ if (select count(*) from public.audit_logs where entity_id=vid and action_code='crm.reservation.extended')<>2 then raise exception 'Extend audit code wrong';end if;
+ raise notice 'PASS: extend into next booking rejected; deposit recalculated on extend; override needs reason';
+end $$;
+
+-- cancel needs cancel right; update (перенос) is not a cancellation; no_show counted
+do $$
+declare d date:=current_setting('test.d')::date;c1 uuid;c2 uuid;c3 uuid;g uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ c1:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Canceller'),'startsAt',pg_temp.at(d,'15:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'))->>'id')::uuid;
+ g:=pg_temp.guest_of(c1);
+ c2:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(d,'17:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'))->>'id')::uuid;
+ c3:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(d,'19:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'))->>'id')::uuid;
+ -- Перенос: new time and party size.
+ perform pg_temp.cmd('update',c1,jsonb_build_object('startsAt',pg_temp.at(d,'15:30'),'partySize',3));
+ if (select starts_at=pg_temp.at(d,'15:30') and party_size=3 and state='booked' from public.reservations where id=c1) is not true then raise exception 'Update not applied';end if;
+ if (select lower(period) from public.reservation_tables where reservation_id=c1)<>pg_temp.at(d,'15:30') then raise exception 'Update did not move the table period';end if;
+ if (select details->'fields' from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated')<>'["party_size","starts_at"]'::jsonb
+  or (select details->'before'->>'party_size' from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated')<>'2' then raise exception 'Update audit does not say what changed';end if;
+ perform pg_temp.as_user(current_setting('test.m'));
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',c2,'{}'),'Нет права отменять брони');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','no_show',c3,'{}'),'Нет права отменять брони');
+ perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.cmd('cancel',c2,'{"reason":"Передумали"}');
+ if (select state from public.reservations where id=c2)<>'cancelled' or (select active from public.reservation_tables where reservation_id=c2) then raise exception 'Cancel did not free the table';end if;
+ -- The freed slot can be booked again.
+ perform pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Replacement'),'startsAt',pg_temp.at(d,'17:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'));
+ perform pg_temp.cmd('no_show',c3,'{}');
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":0,"late":0,"avgLate":0,"noshow":1,"cancel":1}'::jsonb then raise exception 'Cancel stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ raise notice 'PASS: cancel needs cancel right; update is not a cancellation';
+end $$;
+
+-- walk_in not counted as late
+do $$
+declare r jsonb;g uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ -- Next booking on table 6 in 90 minutes caps the walk-in duration.
+ perform pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA After walk-in'),'startsAt',now()+interval '90 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('6')),'channel','call'));
+ r:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('6')),'partySize',3,'guest',jsonb_build_object('name','QA Walker')));
+ if (select state||'/'||channel||'/'||late_min||'/'||duration_min||'/'||(starts_at=now() and arrived_at=now()) from public.reservations where id=(r->>'id')::uuid)<>'seated/walk_in/0/90/true' then raise exception 'Walk-in stored wrong: %',(select to_jsonb(x) from public.reservations x where id=(r->>'id')::uuid);end if;
+ g:=pg_temp.guest_of((r->>'id')::uuid);
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":0,"avgLate":0,"noshow":0,"cancel":0}'::jsonb then raise exception 'Walk-in stats wrong';end if;
+ -- Without a following booking the walk-in gets 3 hours; without a guest it stays anonymous.
+ r:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('2')),'partySize',2));
+ if (select duration_min::text||'/'||coalesce(guest_id::text,'none') from public.reservations where id=(r->>'id')::uuid)<>'180/none' then raise exception 'Anonymous walk-in wrong';end if;
+ perform set_config('test.walk',r->>'id',true);
+ raise notice 'PASS: walk_in not counted as late';
+end $$;
+
+-- voided not counted in stats; revert rules
+do $$
+declare d date:=current_setting('test.d')::date;w jsonb;c jsonb;s uuid;g uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ w:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('8')),'partySize',2,'guest',jsonb_build_object('name','QA Voided')));
+ g:=pg_temp.guest_of((w->>'id')::uuid);
+ perform pg_temp.cmd('revert',(w->>'id')::uuid,'{}');
+ if (select voided from public.reservations where id=(w->>'id')::uuid) is not true or (select active from public.reservation_tables where reservation_id=(w->>'id')::uuid) then raise exception 'Reverted walk-in not voided';end if;
+ c:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
+ perform pg_temp.cmd('revert',(c->>'id')::uuid,'{}');
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)<>'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'::jsonb then raise exception 'Voided counted in stats: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ if exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,d)->'reservations')x where x->>'id'=c->>'id') then raise exception 'Voided booking shown in the hall';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',c->>'id','{}'),'Отменить можно');
+ -- Seat → revert by another user is refused; by the author within 5 minutes it restores the booking.
+ s:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('8')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',s,'{}');
+ perform pg_temp.as_user(current_setting('test.m'));
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',s,'{}'),'Отменить можно');
+ perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.cmd('revert',s,'{}');
+ if (select state||'/'||coalesce(arrived_at::text,'-')||'/'||coalesce(late_min::text,'-') from public.reservations where id=s)<>'booked/-/-' then raise exception 'Seat revert did not restore booking';end if;
+ if (select period from public.reservation_tables where reservation_id=s)<>tstzrange(now()+interval '10 minutes',now()+interval '70 minutes') then raise exception 'Seat revert did not restore the period';end if;
+ -- Older than 5 minutes: refused.
+ perform pg_temp.cmd('seat',s,'{}');
+ update private.crm_reservation_requests set created_at=now()-interval '6 minutes' where reservation_id=s and action='seat' and reverted_at is null;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',s,'{}'),'Отменить можно');
+ -- Finish shortens the period; revert of finish reopens it.
+ perform pg_temp.cmd('finish',s,'{}');
+ if (select not(isempty(period) or upper(period)=now()) from public.reservation_tables where reservation_id=s) or (select state||'/'||(finished_at=now()) from public.reservations where id=s)<>'finished/true' then raise exception 'Finish did not shorten the period';end if;
+ perform pg_temp.cmd('revert',s,'{}');
+ if (select state||'/'||(finished_at is null) from public.reservations where id=s)<>'seated/true' or (select upper(period) from public.reservation_tables where reservation_id=s)<>now()+interval '70 minutes' then raise exception 'Finish revert did not reopen the table';end if;
+ if (select count(*) from public.audit_logs where entity_id=s and action_code='crm.reservation.reverted')<>2 then raise exception 'Revert audit missing';end if;
+ raise notice 'PASS: voided not counted in stats; revert rules';
+end $$;
+
+-- details: cars, rules, hookah, phone go to the reservation and the guest
+do $$
+declare d date:=current_setting('test.d')::date;r1 uuid:=current_setting('test.r1')::uuid;g uuid;t uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ g:=pg_temp.guest_of(r1);
+ perform pg_temp.cmd('details',r1,'{"cars":["А123ВС77"],"rulesAck":true,"hookah":{"prepare":true,"mix":"Ягоды"},"wishes":"У окна","channel":"telegram"}');
+ if (select cars='{А123ВС77}' and rules_ack and hookah->>'mix'='Ягоды' and wishes='У окна' and channel='telegram' from public.reservations where id=r1) is not true then raise exception 'Details not stored on reservation';end if;
+ if (select rules_ack_at is not null and 'А123ВС77'=any(cars) from private.crm_guests where id=g) is not true then raise exception 'Details not stored on guest';end if;
+ t:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Telegram','contactKind','telegram','contact','@qa_tg'),'startsAt',pg_temp.at(d,'13:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','telegram'))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','details',t,'{"phone":"+7 916 111 22 33"}'),'уже записан');
+ perform pg_temp.cmd('details',t,'{"phone":"8 903 000-11-22"}');
+ if (select phone_key from private.crm_guests where id=pg_temp.guest_of(t)) is distinct from '9030001122' then raise exception 'Phone from details not stored';end if;
+ raise notice 'PASS: details go to reservation and guest';
+end $$;
+
+-- hall day includes after-midnight booking; phone only with details right
+do $$
+declare d date:=current_setting('test.d')::date;n uuid;x jsonb;r jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ n:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',pg_temp.guest_of(current_setting('test.r1')::uuid)),'startsAt',pg_temp.at(d+1,'00:30'),'durationMin',150,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('2')),'channel','call'))->>'id')::uuid;
+ if (select business_date from public.reservations where id=n)<>d then raise exception 'After-midnight booking got the wrong business date';end if;
+ x:=public.crm_hall_day(current_setting('test.va')::uuid,d);
+ select e into r from jsonb_array_elements(x->'reservations')e where e->>'id'=n::text;
+ if r is null then raise exception 'Hall day lost the after-midnight booking';end if;
+ if r->'tableIds'<>jsonb_build_array(pg_temp.tbl('2')) or r->'guest'->>'phone' is distinct from '+79161112233' or r->'guest'->>'name' is distinct from 'QA Main' then raise exception 'Hall day reservation shape wrong: %',r;end if;
+ if x->>'businessDate'<>d::text or x->>'timezone'<>'Europe/Moscow' or (x->>'dayStartHour')::integer<>9 or (x->>'canManage')::boolean is not true or (x->>'canCancel')::boolean is not true then raise exception 'Hall day header wrong';end if;
+ if not exists(select 1 from jsonb_array_elements(x->'tables')t where t->>'code'='7' and (t->>'closedToday')::boolean) then raise exception 'Closed table not marked';end if;
+ if jsonb_array_length(x->'halls')<1 then raise exception 'Halls missing';end if;
+ if exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,d+1)->'reservations')e where e->>'id'=n::text) then raise exception 'After-midnight booking leaked into the next day';end if;
+ perform pg_temp.as_user(current_setting('test.m'));
+ x:=public.crm_hall_day(current_setting('test.va')::uuid,d);
+ select e into r from jsonb_array_elements(x->'reservations')e where e->>'id'=n::text;
+ if r->'guest'->'phone'<>'null'::jsonb or r->'guest'->'note'<>'null'::jsonb or r->'guest'->'prefs'<>'[]'::jsonb or (x->>'canCancel')::boolean or (x->>'canSeeDetails')::boolean then raise exception 'Details leaked without the right: %',r->'guest';end if;
+ if r->'guest'->'stats' is null then raise exception 'Stats missing';end if;
+ raise notice 'PASS: hall day includes after-midnight booking';
+end $$;
+
+-- request key retry returns same result
+do $$
+declare d date:=current_setting('test.d')::date;req uuid:=gen_random_uuid();input jsonb;a jsonb;b jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ input:=jsonb_build_object('guest',jsonb_build_object('name','QA Retry'),'startsAt',pg_temp.at(d,'12:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call');
+ a:=pg_temp.cmd('create',null,input,req);b:=pg_temp.cmd('create',null,input,req);
+ if a is distinct from b then raise exception 'Retry changed result: % %',a,b;end if;
+ if (select count(*) from public.reservations where starts_at=pg_temp.at(d,'12:00') and venue_id=current_setting('test.va')::uuid)<>1 then raise exception 'Retry created a second booking';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L,%L)','create',input||'{"partySize":3}',req),'Запрос уже использован');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','extend',a->>'id','{"durationMin":20}'),'Проверьте');
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,%s,%L,%L)',current_setting('test.va'),'extend',a->>'id',99,gen_random_uuid(),'{"durationMin":90}'),'Бронь уже изменилась');
+ raise notice 'PASS: request key retry returns same result';
+end $$;
+
+-- device check blocks writes
+do $$begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ create or replace function private.crm_hall_device_allowed() returns boolean language sql stable set search_path=public,pg_catalog as $f$ select false $f$;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',current_setting('test.walk'),'{}'),'только с рабочей станции');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('4')),'partySize',2)),'только с рабочей станции');
+ if (public.crm_hall_day(current_setting('test.va')::uuid,null)->>'canManage')::boolean then raise exception 'canManage true off the workstation';end if;
+ create or replace function private.crm_hall_device_allowed() returns boolean language sql stable set search_path=public,pg_catalog as $f$ select true $f$;
+ raise notice 'PASS: device check blocks writes';
+end $$;
+
+-- RLS: tables readable with view_reservations, writable only with org.manage_venues; reservations not writable directly
+do $$
+declare n integer;begin
+ perform pg_temp.as_user(current_setting('test.m'));
+ set local role authenticated;
+ select count(*) into n from public.venue_tables where venue_id=current_setting('test.va')::uuid;
+ if n<9 then raise exception 'Hall user cannot read tables';end if;
+ select count(*) into n from public.reservations where venue_id=current_setting('test.va')::uuid;
+ if n=0 then raise exception 'Hall user cannot read reservations';end if;
+ begin update public.venue_tables set name='hacked' where venue_id=current_setting('test.va')::uuid;
+  get diagnostics n=row_count;if n>0 then raise exception 'Tables writable without org.manage_venues';end if;
+ exception when insufficient_privilege then null;end;
+ begin update public.reservations set party_size=1;raise exception 'Reservations writable directly';exception when insufficient_privilege then null;end;
+ begin insert into public.reservation_tables(account_id,reservation_id,table_id,period)values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'empty');raise exception 'Reservation tables writable directly';exception when insufficient_privilege then null;end;
+ reset role;
+ perform pg_temp.as_user(current_setting('test.u'));
+ set local role authenticated;
+ update public.venue_tables set name='QA renamed' where code='1' and venue_id=current_setting('test.va')::uuid;
+ get diagnostics n=row_count;if n<>1 then raise exception 'Manager could not rename a table';end if;
+ begin insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests)select account_id,venue_id,hall_id,'1','dup',1,2 from public.venue_tables where code='1' and venue_id=current_setting('test.va')::uuid;
+  raise exception 'Duplicate table code accepted';exception when unique_violation then null;end;
+ reset role;
+ raise notice 'PASS: RLS on tables and reservations';
+end $$;
+
+-- anon cannot execute
+do $$
+declare f text;begin
+ foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'] loop
+  if has_function_privilege('anon',f,'execute') then raise exception 'anon can execute %',f;end if;
+  if not has_function_privilege('authenticated',f,'execute') then raise exception 'authenticated cannot execute %',f;end if;
+ end loop;
+ foreach f in array array['private.crm_hall_device_allowed()','private.crm_guest_stats(uuid,uuid)'] loop
+  if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Internal hall function exposed: %',f;end if;
+ end loop;
+ -- No live call as anon: SET ROLE anon + a caught privilege error inside DO crashes the local
+ -- Postgres backend (reproduces with 420 functions too), so grants are checked by catalog.
+ raise notice 'PASS: anon cannot execute';
+end $$;
+rollback;

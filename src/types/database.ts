@@ -3185,6 +3185,144 @@ export type Database = {
         }
         Relationships: []
       }
+      reservation_tables: {
+        Row: {
+          account_id: string
+          active: boolean
+          period: unknown
+          reservation_id: string
+          table_id: string
+        }
+        Insert: {
+          account_id: string
+          active?: boolean
+          period: unknown
+          reservation_id: string
+          table_id: string
+        }
+        Update: {
+          account_id?: string
+          active?: boolean
+          period?: unknown
+          reservation_id?: string
+          table_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reservation_tables_account_id_reservation_id_fkey"
+            columns: ["account_id", "reservation_id"]
+            isOneToOne: false
+            referencedRelation: "reservations"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "reservation_tables_account_id_table_id_fkey"
+            columns: ["account_id", "table_id"]
+            isOneToOne: false
+            referencedRelation: "venue_tables"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      reservations: {
+        Row: {
+          account_id: string
+          arrived_at: string | null
+          business_date: string
+          cars: string[]
+          channel: string
+          confirmed: boolean
+          created_at: string
+          created_by: string | null
+          deposit: Json | null
+          duration_min: number
+          finished_at: string | null
+          guest_id: string | null
+          hookah: Json | null
+          id: string
+          late_min: number | null
+          party_size: number
+          revision: number
+          rules_ack: boolean
+          starts_at: string
+          state: string
+          updated_at: string
+          venue_id: string
+          voided: boolean
+          wants: Json
+          wishes: string | null
+        }
+        Insert: {
+          account_id: string
+          arrived_at?: string | null
+          business_date: string
+          cars?: string[]
+          channel: string
+          confirmed?: boolean
+          created_at?: string
+          created_by?: string | null
+          deposit?: Json | null
+          duration_min: number
+          finished_at?: string | null
+          guest_id?: string | null
+          hookah?: Json | null
+          id?: string
+          late_min?: number | null
+          party_size: number
+          revision?: number
+          rules_ack?: boolean
+          starts_at: string
+          state?: string
+          updated_at?: string
+          venue_id: string
+          voided?: boolean
+          wants?: Json
+          wishes?: string | null
+        }
+        Update: {
+          account_id?: string
+          arrived_at?: string | null
+          business_date?: string
+          cars?: string[]
+          channel?: string
+          confirmed?: boolean
+          created_at?: string
+          created_by?: string | null
+          deposit?: Json | null
+          duration_min?: number
+          finished_at?: string | null
+          guest_id?: string | null
+          hookah?: Json | null
+          id?: string
+          late_min?: number | null
+          party_size?: number
+          revision?: number
+          rules_ack?: boolean
+          starts_at?: string
+          state?: string
+          updated_at?: string
+          venue_id?: string
+          voided?: boolean
+          wants?: Json
+          wishes?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reservations_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "reservations_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       role_permissions: {
         Row: {
           granted: boolean
@@ -3958,6 +4096,98 @@ export type Database = {
           },
         ]
       }
+      venue_tables: {
+        Row: {
+          account_id: string
+          archived_at: string | null
+          archived_by: string | null
+          closed_on: string | null
+          code: string
+          console: string | null
+          created_at: string
+          created_by: string | null
+          hall_id: string
+          id: string
+          is_vip: boolean
+          max_guests: number
+          min_guests: number
+          name: string
+          sort_order: number
+          updated_at: string
+          venue_id: string
+          vip_hour_price: number | null
+        }
+        Insert: {
+          account_id: string
+          archived_at?: string | null
+          archived_by?: string | null
+          closed_on?: string | null
+          code: string
+          console?: string | null
+          created_at?: string
+          created_by?: string | null
+          hall_id: string
+          id?: string
+          is_vip?: boolean
+          max_guests: number
+          min_guests?: number
+          name: string
+          sort_order?: number
+          updated_at?: string
+          venue_id: string
+          vip_hour_price?: number | null
+        }
+        Update: {
+          account_id?: string
+          archived_at?: string | null
+          archived_by?: string | null
+          closed_on?: string | null
+          code?: string
+          console?: string | null
+          created_at?: string
+          created_by?: string | null
+          hall_id?: string
+          id?: string
+          is_vip?: boolean
+          max_guests?: number
+          min_guests?: number
+          name?: string
+          sort_order?: number
+          updated_at?: string
+          venue_id?: string
+          vip_hour_price?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "venue_tables_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "venue_tables_archived_by_fkey"
+            columns: ["archived_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "venue_tables_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "venue_tables_venue_id_hall_id_fkey"
+            columns: ["venue_id", "hall_id"]
+            isOneToOne: false
+            referencedRelation: "venue_halls"
+            referencedColumns: ["venue_id", "id"]
+          },
+        ]
+      }
       venues: {
         Row: {
           account_id: string
@@ -4117,6 +4347,18 @@ export type Database = {
       }
       crm_guest_search: {
         Args: { p_venue: string; p_query: string }
+        Returns: Json
+      }
+      crm_hall_day: { Args: { p_date: string; p_venue: string }; Returns: Json }
+      crm_reservation_command: {
+        Args: {
+          p_action: string
+          p_id: string
+          p_input: Json
+          p_request: string
+          p_revision: number
+          p_venue: string
+        }
         Returns: Json
       }
       finance_posting_rules_reorder: {

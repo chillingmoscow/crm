@@ -91,6 +91,14 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".auto_failed",
     // «Не нужно» по правке обязательной страницы (`kb_page.reread_dismissed`).
     "_dismissed",
+    // «Зал»: посадка, продление, закрытие стола, неявка, «Отменить» из уведомления
+    // (`crm.reservation.*`) и порядок столов (`crm.venue_table.reordered`).
+    ".seated",
+    ".extended",
+    ".finished",
+    ".no_show",
+    ".reverted",
+    ".reordered",
   ],
   deleted: [".deleted", ".archived", ".cancelled"],
   restored: [".restored"],

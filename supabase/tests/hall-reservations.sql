@@ -208,6 +208,11 @@ declare d date:=current_setting('test.d')::date;c1 uuid;c2 uuid;c3 uuid;g uuid;b
  if (select lower(period) from public.reservation_tables where reservation_id=c1)<>pg_temp.at(d,'15:30') then raise exception 'Update did not move the table period';end if;
  if (select details->'fields' from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated')<>'["party_size","starts_at"]'::jsonb
   or (select details->'before'->>'party_size' from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated')<>'2' then raise exception 'Update audit does not say what changed';end if;
+ -- Фраза журнала: гость и часы брони по поясу заведения, прежнее время при переносе.
+ if (select details->>'guest'||'|'||(details->>'date')||'|'||(details->>'start')||'–'||(details->>'end')||'|'||(details->'was'->>'start')||'|'||(details->>'state')
+     from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated')<>'QA Canceller|'||d||'|15:30–16:30|15:00|booked'
+  then raise exception 'Update audit lacks local times: %',(select details from public.audit_logs where entity_id=c1 and action_code='crm.reservation.updated');end if;
+ if (select details->'was' from public.audit_logs where entity_id=c1 and action_code='crm.reservation.created')<>'null'::jsonb then raise exception 'Created audit must not carry a previous time';end if;
  perform pg_temp.as_user(current_setting('test.m'));
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',c2,'{}'),'Нет права отменять брони');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','no_show',c3,'{}'),'Нет права отменять брони');

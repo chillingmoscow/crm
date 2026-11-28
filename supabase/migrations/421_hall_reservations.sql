@@ -639,7 +639,9 @@ begin
   if dep is distinct from r.deposit then update public.reservations set deposit=dep where id=r.id returning * into r;end if;
  end if;
 
- -- Журнал: что поменялось (поля брони до/после и номера столов).
+ -- Журнал: что поменялось (поля брони до/после и номера столов). Гость, рабочая дата и
+ -- часы брони по поясу заведения — для фразы журнала («продлил(а) до 23:30»): сам журнал
+ -- пояса заведения не знает.
  bj:=case when bf.id is not null then to_jsonb(bf) else '{}' end-array['id','account_id','venue_id','revision','created_at','updated_at','created_by'];
  aj:=to_jsonb(r)-array['id','account_id','venue_id','revision','created_at','updated_at','created_by'];
  select coalesce(array_agg(key order by key),'{}') into changed from jsonb_object_keys(aj)key where bj->key is distinct from aj->key;
@@ -653,7 +655,12 @@ begin
    'tablesBefore',case when tables_changed and old_tables is not null then(select coalesce(jsonb_agg(t.code order by t.sort_order,t.code),'[]') from public.venue_tables t where t.id=any(old_tables)) end,
    'fields',to_jsonb(changed),
    'before',case when bf.id is not null then(select coalesce(jsonb_object_agg(c,bj->c),'{}') from unnest(changed)c) end,
-   'after',(select coalesce(jsonb_object_agg(c,aj->c),'{}') from unnest(changed)c))||extra);
+   'after',(select coalesce(jsonb_object_agg(c,aj->c),'{}') from unnest(changed)c),
+   'state',r.state,'date',r.business_date,
+   'start',to_char(r.starts_at at time zone tz,'HH24:MI'),'end',to_char((r.starts_at+make_interval(mins=>r.duration_min)) at time zone tz,'HH24:MI'),
+   'was',case when bf.id is not null and(bf.starts_at,bf.duration_min) is distinct from(r.starts_at,r.duration_min) then jsonb_build_object('date',bf.business_date,
+    'start',to_char(bf.starts_at at time zone tz,'HH24:MI'),'end',to_char((bf.starts_at+make_interval(mins=>bf.duration_min)) at time zone tz,'HH24:MI')) end,
+   'guest',(select private.crm_guest_name(g,p_venue) from private.crm_guests g where g.id=r.guest_id))||extra);
  result:=jsonb_build_object('id',r.id,'revision',r.revision);
  insert into private.crm_reservation_requests(id,account_id,venue_id,actor_id,action,reservation_id,input_hash,result,before_state)
   values(p_request,a,p_venue,uid,p_action,r.id,hash,result,case when bf.id is not null then to_jsonb(bf) end);

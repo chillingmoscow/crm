@@ -28,7 +28,8 @@ import {
   saveVenueTable,
   setVenueTableClosedToday,
 } from "../table-actions";
-import { createVenueHall } from "../hall-actions";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { createVenueHall, deleteVenueHall, renameVenueHall } from "../hall-actions";
 
 export type VenueHallRow = { id: string; name: string };
 export type VenueTableRow = {
@@ -51,17 +52,27 @@ const LABELS: Record<string, string> = {
   capacity: "Вместимость",
   console: "Приставка",
   vip: "VIP-комната",
-  closed: "Не используется сегодня",
+  closed: "Закрыт сегодня",
 };
 
 const COLUMNS = [
   { id: "code", defaultSize: 100 },
-  { id: "name", defaultSize: 240 },
-  { id: "capacity", defaultSize: 140 },
-  { id: "console", defaultSize: 120 },
-  { id: "vip", defaultSize: 210 },
-  { id: "closed", defaultSize: 220 },
+  { id: "name", defaultSize: 220 },
+  { id: "capacity", defaultSize: 130 },
+  { id: "console", defaultSize: 130 },
+  { id: "vip", defaultSize: 170 },
+  { id: "closed", defaultSize: 150 },
 ];
+
+// Столбец не уже своего заголовка (DS «Ширина столбца не уже его заголовка»).
+const MIN_SIZE: Record<string, number> = {
+  code: 80,
+  name: 100,
+  capacity: 112,
+  console: 96,
+  vip: 130,
+  closed: 140,
+};
 
 const CONSOLE_OPTIONS = [
   { value: "", label: "Нет" },
@@ -113,7 +124,7 @@ export function VenueTablesTab({
   tables: VenueTableRow[];
 }) {
   const router = useRouter();
-  const st = useTableState({ tableId: "venue-tables.v1", columns: COLUMNS });
+  const st = useTableState({ tableId: "venue-tables.v4", columns: COLUMNS });
   const [pending, startTransition] = useTransition();
   const [showArchived, setShowArchived] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -121,6 +132,9 @@ export function VenueTablesTab({
   const [hallDrawer, setHallDrawer] = useState(false);
   const [hallName, setHallName] = useState("");
   const [hallError, setHallError] = useState<string | null>(null);
+  const [hallEdits, setHallEdits] = useState<Record<string, string>>({});
+  const [deleteHall, setDeleteHall] = useState<VenueHallRow | null>(null);
+  const [deleteHallError, setDeleteHallError] = useState<string | null>(null);
   const [archiveRow, setArchiveRow] = useState<VenueTableRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<VenueTableRow | null>(null);
 
@@ -166,11 +180,13 @@ export function VenueTablesTab({
       {
         id: "code",
         header: LABELS.code,
+        minSize: MIN_SIZE.code,
         cell: ({ row }) => <span className="font-medium tabular-nums">{row.original.code}</span>,
       },
       {
         id: "name",
         header: LABELS.name,
+        minSize: MIN_SIZE.name,
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate">{row.original.name}</span>
@@ -181,16 +197,19 @@ export function VenueTablesTab({
       {
         id: "capacity",
         header: LABELS.capacity,
+        minSize: MIN_SIZE.capacity,
         cell: ({ row }) => <span className="tabular-nums">{capacityText(row.original)}</span>,
       },
       {
         id: "console",
         header: LABELS.console,
+        minSize: MIN_SIZE.console,
         cell: ({ row }) => (row.original.console ? row.original.console.toUpperCase() : "—"),
       },
       {
         id: "vip",
         header: LABELS.vip,
+        minSize: MIN_SIZE.vip,
         cell: ({ row }) =>
           row.original.isVip ? (
             <span className="flex items-center gap-2">
@@ -208,6 +227,7 @@ export function VenueTablesTab({
       {
         id: "closed",
         header: LABELS.closed,
+        minSize: MIN_SIZE.closed,
         cell: ({ row }) =>
           row.original.archived ? (
             "—"
@@ -347,10 +367,53 @@ export function VenueTablesTab({
         return;
       }
       toast.success("Зал добавлен");
-      setHallDrawer(false);
       setHallName("");
       router.refresh();
     });
+  };
+
+  const renameHall = (hall: VenueHallRow) => {
+    setHallError(null);
+    startTransition(async () => {
+      const { error } = await renameVenueHall(hall.id, hallEdits[hall.id] ?? hall.name);
+      if (error) {
+        setHallError(error);
+        return;
+      }
+      setHallEdits((m) => Object.fromEntries(Object.entries(m).filter(([id]) => id !== hall.id)));
+      toast.success("Зал переименован");
+      router.refresh();
+    });
+  };
+
+  const confirmDeleteHall = () => {
+    if (!deleteHall) return;
+    setDeleteHallError(null);
+    startTransition(async () => {
+      const { error } = await deleteVenueHall(deleteHall.id);
+      if (error) {
+        setDeleteHallError(error);
+        return;
+      }
+      setDeleteHall(null);
+      toast.success("Зал удалён");
+      router.refresh();
+    });
+  };
+
+  const hallRestriction = (hall: VenueHallRow | null) => {
+    if (!hall) return undefined;
+    const inHall = tables.filter((t) => t.hallId === hall.id);
+    if (inHall.some((t) => !t.archived)) {
+      return "В зале есть столы — сначала перенесите их в другой зал или отправьте в архив";
+    }
+    return inHall.length > 0
+      ? "В зале остались архивные столы — сначала удалите их навсегда (в «Показывать архивные»)"
+      : undefined;
+  };
+  const openHalls = () => {
+    setHallError(null);
+    setHallDrawer(true);
   };
 
   const codeError = draftError && draftError.includes("номером") ? draftError : undefined;
@@ -368,9 +431,9 @@ export function VenueTablesTab({
               Показывать архивные
             </label>
           ) : null}
-          <Button variant="outline" size="sm" onClick={() => { setHallError(null); setHallDrawer(true); }}>
-            <Plus className="size-4" />
-            Добавить зал
+          <Button variant="outline" size="sm" onClick={openHalls}>
+            <Pencil className="size-4" />
+            Залы
           </Button>
           <Button size="sm" onClick={openCreate} disabled={halls.length === 0}>
             <Plus className="size-4" />
@@ -384,7 +447,7 @@ export function VenueTablesTab({
           title="В заведении нет залов"
           description="Столы живут в залах: сначала добавьте зал"
           action={
-            <Button size="sm" onClick={() => { setHallError(null); setHallDrawer(true); }}>
+            <Button size="sm" onClick={openHalls}>
               <Plus className="size-4" />
               Добавить зал
             </Button>
@@ -503,22 +566,63 @@ export function VenueTablesTab({
       <EditDrawer
         open={hallDrawer}
         onOpenChange={(open) => !open && !pending && setHallDrawer(false)}
-        title="Новый зал"
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setHallDrawer(false)} disabled={pending}>
-              Отмена
-            </Button>
-            <Button onClick={saveHall} disabled={pending}>
-              {pending ? "Сохраняем…" : "Добавить зал"}
-            </Button>
-          </>
-        }
+        title="Залы"
+        footer={<Button onClick={() => setHallDrawer(false)}>Готово</Button>}
       >
-        <Field label="Название" required error={hallError ?? undefined}>
-          {(control) => <Input {...control} value={hallName} onChange={(e) => setHallName(e.target.value)} />}
+        {halls.map((hall) => {
+          const value = hallEdits[hall.id] ?? hall.name;
+          const changed = value.trim() !== hall.name && value.trim() !== "";
+          return (
+            <div key={hall.id} className="flex items-center gap-2">
+              <Input
+                aria-label={`Название зала ${hall.name}`}
+                value={value}
+                onChange={(e) => setHallEdits((m) => ({ ...m, [hall.id]: e.target.value }))}
+              />
+              {changed ? (
+                <Button size="sm" onClick={() => renameHall(hall)} disabled={pending}>
+                  Сохранить
+                </Button>
+              ) : null}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0 text-destructive hover:text-destructive"
+                aria-label={`Удалить зал ${hall.name}`}
+                onClick={() => {
+                  setDeleteHallError(null);
+                  setDeleteHall(hall);
+                }}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </div>
+          );
+        })}
+        <Field label="Новый зал" error={hallError ?? undefined}>
+          {(control) => (
+            <div className="flex items-center gap-2">
+              <Input {...control} value={hallName} placeholder="Название" onChange={(e) => setHallName(e.target.value)} />
+              <Button variant="outline" onClick={saveHall} disabled={pending || hallName.trim() === ""}>
+                Добавить зал
+              </Button>
+            </div>
+          )}
         </Field>
       </EditDrawer>
+
+      <ConfirmDialog
+        open={deleteHall !== null}
+        onOpenChange={(open) => !open && setDeleteHall(null)}
+        tone="destructive"
+        title={`Удалить зал «${deleteHall?.name ?? ""}»?`}
+        confirmLabel="Удалить зал"
+        pendingLabel="Удаляем…"
+        busy={pending}
+        restriction={hallRestriction(deleteHall)}
+        error={deleteHallError}
+        onConfirm={confirmDeleteHall}
+      />
 
       {archiveRow ? (
         <ArchiveConfirmDialog

@@ -661,9 +661,25 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.vi
  return rows;
 end $$;
 
+-- Порядок столов зала одним оператором: p_ids — ровно все живые столы одного зала в новом порядке.
+create function public.venue_tables_reorder(p_venue uuid,p_ids uuid[]) returns void language plpgsql security definer set search_path=public,pg_catalog as $$
+declare a uuid:=public.get_active_account_id();h uuid;cnt integer;begin
+ if auth.uid() is null or a is null then raise exception 'Нет доступа к столам';end if;
+ if not public.has_permission('org.manage_venues') then raise exception 'Недостаточно прав для изменения столов';end if;
+ if p_venue is distinct from public.get_active_venue_id() or not exists(select 1 from public.venues where id=p_venue and account_id=a and archived_at is null) then raise exception 'Заведение изменилось или недоступно';end if;
+ if p_ids is null or cardinality(p_ids)=0 or(select count(distinct x) from unnest(p_ids)x)<>cardinality(p_ids) then raise exception 'Проверьте порядок столов';end if;
+ perform 1 from public.venue_tables where account_id=a and venue_id=p_venue and id=any(p_ids) order by id for update;
+ select (array_agg(hall_id))[1],count(distinct hall_id),count(*) into h,cnt from public.venue_tables where account_id=a and venue_id=p_venue and id=any(p_ids) and archived_at is null;
+ if cnt<>1 or (select count(*) from public.venue_tables where account_id=a and venue_id=p_venue and id=any(p_ids) and archived_at is null)<>cardinality(p_ids) then raise exception 'Столы должны быть из одного зала';end if;
+ if exists(select 1 from public.venue_tables where account_id=a and venue_id=p_venue and hall_id=h and archived_at is null and id<>all(p_ids)) then raise exception 'Список столов устарел. Обновите страницу';end if;
+ update public.venue_tables t set sort_order=o.pos from unnest(p_ids)with ordinality o(id,pos) where t.id=o.id and t.account_id=a and t.venue_id=p_venue;
+end $$;
+revoke all on function public.venue_tables_reorder(uuid,uuid[]) from public,anon,service_role;
+grant execute on function public.venue_tables_reorder(uuid,uuid[]) to authenticated;
+
 -- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;t text;begin
- foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','public.crm_guest_search(uuid,text)'] loop
+ foreach f in array array['public.crm_hall_day(uuid,date)','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','public.crm_guest_search(uuid,text)','public.venue_tables_reorder(uuid,uuid[])'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию зала не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_hall_device_allowed()','private.crm_hall_access(uuid,text)','private.crm_hall_clock(uuid)','private.crm_business_date(timestamp with time zone,text,integer)',

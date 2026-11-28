@@ -42,3 +42,15 @@ test("phone hidden without details right", () => {
   assert.equal(mapHallDay(raw(false)).reservations[0].guest!.phone, null);
   assert.equal(mapHallDay(raw(true)).reservations[0].guest!.phone, "+79990001122");
 });
+
+test("archived table kept and flagged", () => {
+  const raw = day([]);
+  raw.tables.push({ ...raw.tables[0], id: "t2", archived: true });
+  const out = mapHallDay(raw);
+  assert.deepEqual(out.tables.map((t) => [t.id, t.archived]), [["t1", false], ["t2", true]]);
+});
+
+test("incomplete response throws", () => {
+  const raw = { ...day([]), timezone: undefined };
+  assert.throws(() => mapHallDay(raw), /неполный ответ/);
+});

@@ -14,6 +14,8 @@ export type HallTable = {
   vipHourPrice: number | null;
   sortOrder: number;
   closedToday: boolean;
+  /** Стол в архиве, но на этот день на нём есть брони. */
+  archived: boolean;
 };
 
 export type HallReservation = {

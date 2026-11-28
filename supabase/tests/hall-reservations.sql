@@ -385,6 +385,24 @@ declare n integer;begin
  raise notice 'PASS: RLS on tables and reservations';
 end $$;
 
+-- reorder: atomic, exactly the live tables of one hall, needs org.manage_venues
+do $$
+declare ids uuid[];h uuid;v uuid:=current_setting('test.va')::uuid;begin
+ select hall_id into h from public.venue_tables where venue_id=v and archived_at is null group by hall_id order by count(*) desc limit 1;
+ select array_agg(id order by code desc) into ids from public.venue_tables where venue_id=v and hall_id=h and archived_at is null;
+ perform pg_temp.as_user(current_setting('test.m'));
+ set local role authenticated;
+ begin perform public.venue_tables_reorder(v,ids);raise exception 'Reorder allowed without org.manage_venues';exception when others then if sqlerrm not like 'Недостаточно прав%' then raise;end if;end;
+ reset role;
+ perform pg_temp.as_user(current_setting('test.u'));
+ set local role authenticated;
+ begin perform public.venue_tables_reorder(v,ids[2:]);raise exception 'Partial list accepted';exception when others then if sqlerrm not like 'Список столов устарел%' then raise;end if;end;
+ perform public.venue_tables_reorder(v,ids);
+ reset role;
+ if (select array_agg(id order by sort_order) from public.venue_tables where venue_id=v and hall_id=h and archived_at is null) is distinct from ids then raise exception 'Reorder did not apply';end if;
+ raise notice 'PASS: reorder tables';
+end $$;
+
 -- anon cannot execute
 do $$
 declare f text;begin

@@ -106,7 +106,7 @@ export function fitsTable(
   t: HallTable, rs: HallReservation[],
   q: { startMin: number; durationMin: number; partySize: number; console?: boolean; vip?: boolean; nowMin?: number; excludeReservationId?: string },
 ): { ok: true; nextStartMin: number | null } | { ok: false; reason: "closed" | "small" | "busy" | "no_console" | "not_vip"; busyUntil?: number } {
-  if (t.closedToday) return { ok: false, reason: "closed" };
+  if (t.closedToday || t.archived) return { ok: false, reason: "closed" };
   if (q.partySize > t.maxGuests) return { ok: false, reason: "small" };
   if (q.console && !t.console) return { ok: false, reason: "no_console" };
   if (q.vip && !t.isVip) return { ok: false, reason: "not_vip" };

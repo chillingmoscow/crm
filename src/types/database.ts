@@ -4345,6 +4345,10 @@ export type Database = {
         }
         Returns: Json
       }
+      venue_tables_reorder: {
+        Args: { p_ids: string[]; p_venue: string }
+        Returns: undefined
+      }
       crm_guest_search: {
         Args: { p_venue: string; p_query: string }
         Returns: Json

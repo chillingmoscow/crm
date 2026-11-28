@@ -54,9 +54,19 @@ export async function saveVenueTable(
       .from("venue_halls").select("id").eq("id", v.hallId).eq("venue_id", venueId).maybeSingle();
     if (!hall) throw new Error("Зал не найден");
 
+    const nextSortOrder = async () => {
+      const { data: last } = await supabase
+        .from("venue_tables").select("sort_order").eq("venue_id", venueId).eq("hall_id", v.hallId)
+        .order("sort_order", { ascending: false }).limit(1);
+      return (last?.[0]?.sort_order ?? 0) + 1;
+    };
+
     if (v.id) {
+      const { data: current } = await supabase
+        .from("venue_tables").select("hall_id").eq("id", v.id).eq("venue_id", venueId).maybeSingle();
+      const moved = !!current && current.hall_id !== v.hallId;
       const { data, error } = await supabase
-        .from("venue_tables").update(row).eq("id", v.id).eq("venue_id", venueId).is("archived_at", null)
+        .from("venue_tables").update(moved ? { ...row, sort_order: await nextSortOrder() } : row).eq("id", v.id).eq("venue_id", venueId).is("archived_at", null)
         .select("id");
       if (error) dbError(error);
       if (!data?.length) throw new Error("Стол не найден или в архиве");
@@ -68,10 +78,7 @@ export async function saveVenueTable(
       return { id: v.id };
     }
 
-    const { data: last } = await supabase
-      .from("venue_tables").select("sort_order").eq("venue_id", venueId).eq("hall_id", v.hallId)
-      .order("sort_order", { ascending: false }).limit(1);
-    const sortOrder = (last?.[0]?.sort_order ?? 0) + 1;
+    const sortOrder = await nextSortOrder();
     const { data, error } = await supabase
       .from("venue_tables")
       .insert({ ...row, account_id: accountId, venue_id: venueId, sort_order: sortOrder })
@@ -129,12 +136,15 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
     const id = idSchema.parse(rawId);
     const { supabase, user, accountId } = await scope(venueId);
     const { data, error } = await supabase
-      .from("venue_tables").delete().eq("id", id).eq("venue_id", venueId).select("id, code, name");
+      .from("venue_tables").delete().eq("id", id).eq("venue_id", venueId).not("archived_at", "is", null).select("id, code, name");
     if (error) {
       if (error.code === "23503") throw new Error("Стол есть в бронях — отправьте его в архив");
       dbError(error);
     }
-    if (!data?.length) throw new Error("Стол не найден");
+    if (!data?.length) {
+      const { data: row } = await supabase.from("venue_tables").select("id").eq("id", id).eq("venue_id", venueId).maybeSingle();
+      throw new Error(row ? "Сначала отправьте стол в архив" : "Стол не найден");
+    }
     await writeAuditEvent({
       accountId, venueId, userId: user.id, actionCode: "crm.venue_table.deleted",
       entityType: "venue_table", entityId: id, details: { code: data[0].code, name: data[0].name },
@@ -143,20 +153,18 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
   }, "Не удалось удалить стол");
 }
 
-/** Порядок столов внутри зала: `ids` — все столы зала в новом порядке. */
+/** Порядок столов внутри зала: `ids` — все живые столы зала в новом порядке (одна атомарная команда). */
 export async function reorderVenueTables(venueId: string, hallId: string, ids: string[]): Promise<ActionResult> {
   return actionResult(async () => {
     const hall = idSchema.parse(hallId);
-    const order = z.array(idSchema).max(200).parse(ids);
-    if (new Set(order).size !== order.length) throw new Error("Проверьте порядок столов");
-    const { supabase } = await scope(venueId);
-    for (const [index, id] of order.entries()) {
-      const { data, error } = await supabase
-        .from("venue_tables").update({ sort_order: index + 1 })
-        .eq("id", id).eq("venue_id", venueId).eq("hall_id", hall).select("id");
-      if (error) dbError(error);
-      if (!data?.length) throw new Error("Стол не найден");
-    }
+    const order = z.array(idSchema).min(1).max(200).parse(ids);
+    const { supabase, user, accountId } = await scope(venueId);
+    const { error } = await supabase.rpc("venue_tables_reorder", { p_venue: venueId, p_ids: order });
+    if (error) throw new Error(error.message);
+    await writeAuditEvent({
+      accountId, venueId, userId: user.id, actionCode: "crm.venue_table.reordered",
+      entityType: "venue_table", entityId: null, details: { hallId: hall, count: order.length },
+    });
     revalidate(venueId);
   }, FALLBACK);
 }

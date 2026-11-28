@@ -101,9 +101,10 @@ function mapHookah(raw: unknown): Hookah | null {
 /** Ответ `crm_hall_day` → типы экрана «Зал»; время переводится в минуты рабочего дня. */
 export function mapHallDay(raw: unknown): HallDay {
   const r = obj(raw);
-  const businessDate = String(r.businessDate);
-  const timezone = String(r.timezone);
-  const now = String(r.now);
+  if (typeof r.businessDate !== "string" || typeof r.timezone !== "string" || typeof r.now !== "string") {
+    throw new Error("Не удалось загрузить зал: неполный ответ сервера");
+  }
+  const { businessDate, timezone, now } = r;
   const canSeeDetails = r.canSeeDetails === true;
   const min = (iso: unknown): number | null =>
     typeof iso === "string" ? toDayMinutes(iso, businessDate, timezone) : null;
@@ -118,6 +119,7 @@ export function mapHallDay(raw: unknown): HallDay {
       vipHourPrice: typeof t.vipHourPrice === "number" ? t.vipHourPrice : null,
       sortOrder: num(t.sortOrder),
       closedToday: t.closedToday === true,
+      archived: t.archived === true,
     };
   });
 

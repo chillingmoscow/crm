@@ -53,8 +53,8 @@ export async function reservationCommand(
   command: ReservationCommandInput,
 ): Promise<ActionResult<{ id: string; revision: number }>> {
   return actionResult(async () => {
+    if (!Object.hasOwn(reservationInputSchema, action)) throw new Error("Неизвестное действие");
     const schema = reservationInputSchema[action];
-    if (!schema) throw new Error("Неизвестное действие");
     const cmd = commandSchema.parse(command);
     const input = schema.parse(cmd.input ?? {});
     const { supabase, venueId } = await activeVenue();

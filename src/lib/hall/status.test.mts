@@ -7,7 +7,7 @@ import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
   id, hallId: "h", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
-  isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, ...extra,
+  isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false, ...extra,
 });
 const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
   id: "r", revision: 1, tableIds: ["t1"], guestId: null, startMin: 1230, durationMin: 120,
@@ -132,4 +132,9 @@ test("status boundaries", () => {
   assert.equal(reservationStatus(seated, 1350, true).minutes, 0);
   assert.equal(reservationStatus(res(), 1234, false).status, "due"); // опоздание 4
   assert.equal(reservationStatus(res(), 1244, false).status, "late"); // опоздание 14
+});
+
+test("fitsTable refuses archived table", () => {
+  const r = fitsTable(table("t1", { archived: true }), [], { startMin: 1230, durationMin: 60, partySize: 2 });
+  assert.deepEqual(r, { ok: false, reason: "closed" });
 });

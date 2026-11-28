@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
+import { useExitValue } from "@/hooks/use-exit-value";
 import Link from "next/link";
 import {
   Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, Sparkles, UserX,
@@ -20,10 +21,10 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
 import { formatPhoneDisplay } from "@/lib/format/phone";
-import { countRu, pluralRu } from "@/lib/format/plural";
+import { pluralRu } from "@/lib/format/plural";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
-import { extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
 import { reservationBadge } from "@/lib/hall/reservations";
 import { formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -33,10 +34,8 @@ import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
 import { CHANNEL } from "./reservations-view";
-import { firstName, GuestAvatar, NO_GUEST } from "./table-card";
+import { firstName, GuestAvatar, guestCount, NO_GUEST } from "./table-card";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
-
-const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
 
 /**
  * Мини-карточка брони — панель «Просмотр» (DS «Боковая панель», тип Б;
@@ -87,7 +86,9 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
     setModeState(m);
   };
   const toView = () => setMode("view");
-  const edit = useReservationEdit({ r, onBack: toView, onSaved: toView });
+  // «Назад» из правки с изменениями спрашивает, как и закрытие панели (`guard` — ниже).
+  const backGuard = useRef<(action: () => void) => void>((action) => action());
+  const edit = useReservationEdit({ r, onBack: () => backGuard.current(toView), onSaved: toView });
   const move = useReservationMove({ r, onBack: toView, onMoved: toView });
   const { arriving, arrive, finish, requestFor } = useReservationActions();
 
@@ -109,7 +110,8 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   const closeBooking = async (action: Confirm) => {
     if (confirmBusy) return;
     const input = { reason: reason.trim() || null };
-    const key = `${action}:${r.id}:${r.revision}:${input.reason ?? ""}`;
+    // Ключ — без причины: повтор с исправленной причиной вернёт прежний результат, а не «бронь изменилась».
+    const key = `${action}:${r.id}:${r.revision}`;
     setConfirmBusy(true);
     setConfirmError(null);
     try {
@@ -224,6 +226,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
           <PopoverContent side="top" align="end" sideOffset={8} className="w-80 p-4">
             <ExtendForm
               r={r}
+              nowMin={isToday ? nowMin : null}
               custom={custom}
               onCustom={setCustom}
               pending={extendPending}
@@ -261,6 +264,9 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   };
   const parts = shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : viewParts;
   const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения брони не сохранятся.");
+  backGuard.current = guard;
+  // Окно подтверждения уходит с прежними текстами (после «Отменить бронь» не мелькает «неявка»).
+  const shownConfirm = useExitValue(confirm);
 
   const menu = canAct && shownMode === "view" && r.state === "booked" && !attach
     ? <TableRowMenu label="Действия с бронью" actions={[{ label: "Отменить бронь", icon: <Ban />, destructive: true, onSelect: () => openConfirm("cancel") }]} />
@@ -298,12 +304,14 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
         open={confirm !== null}
         onOpenChange={(o) => { if (!o) setConfirm(null); }}
         tone="destructive"
-        icon={confirm === "no_show" ? UserX : Ban}
-        title={confirm === "cancel" ? `Отменить бронь: ${who}?` : `Отметить неявку: ${who}?`}
-        confirmLabel={confirm === "cancel" ? "Отменить бронь" : "Отметить неявку"}
+        icon={shownConfirm === "no_show" ? UserX : Ban}
+        title={shownConfirm === "cancel" ? `Отменить бронь: ${who}?` : `Отметить неявку: ${who}?`}
+        confirmLabel={shownConfirm === "cancel" ? "Отменить бронь" : "Отметить неявку"}
         consequences={[
-          { text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0]?.code ?? ""} освободится`, kind: "keep" },
-          ...(guest ? [{ text: confirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
+          ...(tables.length
+            ? [{ text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0].code} освободится`, kind: "keep" as const }]
+            : []),
+          ...(guest ? [{ text: shownConfirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
           { text: "Вернуть бронь нельзя", kind: "irreversible" },
         ]}
         restriction={day.canCancel ? undefined : "Нет права отменять брони. Попросите управляющего"}
@@ -411,7 +419,7 @@ function ViewBody({
       <DrawerSummary label="Бронь">
         <DrawerSummaryItem icon={<Clock />} label={timeLabel}>{timeValue}</DrawerSummaryItem>
         <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
-          {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestsText(r.partySize)}` : guestsText(r.partySize)}
+          {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
           {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
         </DrawerSummaryItem>
         {r.deposit && (
@@ -525,7 +533,9 @@ function HistoryStrip({ guest }: { guest: HallGuest }) {
     { key: "visits", value: visits, label: pluralRu(visits, "визит", "визита", "визитов"), warn: false },
     {
       key: "late", value: late,
-      label: `${pluralRu(late, "опоздание", "опоздания", "опозданий")}${avgLate ? `, ~${Math.round(avgLate)} мин` : ""}`,
+      label: pluralRu(late, "опоздание", "опоздания", "опозданий"),
+      // Среднее — своей строкой: в четверти панели «опоздания, ~14 мин» не помещается.
+      sub: avgLate ? `~${Math.round(avgLate)} мин` : undefined,
       warn: guest.flags.oftenLate,
     },
     { key: "noshow", value: noshow, label: pluralRu(noshow, "неявка", "неявки", "неявок"), warn: noshow > 0 },
@@ -535,11 +545,13 @@ function HistoryStrip({ guest }: { guest: HallGuest }) {
     <DrawerSection title="История">
       <dl className="grid grid-cols-4 divide-x rounded-lg border">
         {cells.map((c) => (
-          <div key={c.key} className="flex min-w-0 flex-col-reverse gap-0.5 px-3 py-2.5">
-            <dt className="text-xs leading-snug text-muted-foreground">{c.label}</dt>
+          <div key={c.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
+            <dt className="sr-only">{c.label}</dt>
             <dd className={cn("text-xl font-semibold leading-tight tracking-tight tabular-nums", c.warn && "text-amber-700 dark:text-amber-400")}>
               {c.value}
             </dd>
+            <dd aria-hidden className="text-xs leading-snug text-muted-foreground">{c.label}</dd>
+            {"sub" in c && c.sub && <dd className="text-xs leading-snug tabular-nums text-muted-foreground">{c.sub}</dd>}
           </div>
         ))}
       </dl>
@@ -550,6 +562,7 @@ function HistoryStrip({ guest }: { guest: HallGuest }) {
 /** Окно «Продлить»: +30 мин, +1 ч или своя продолжительность брони. */
 function ExtendForm({
   r,
+  nowMin,
   custom,
   onCustom,
   pending,
@@ -559,6 +572,8 @@ function ExtendForm({
   onExtend,
 }: {
   r: HallDayReservation;
+  /** «Сейчас» (сегодня): засидевшимся продлевают от него. */
+  nowMin: number | null;
   custom: number | null;
   onCustom: (min: number) => void;
   /** Продолжительность, которая сейчас записывается. */
@@ -568,14 +583,19 @@ function ExtendForm({
   deposit: boolean;
   onExtend: (durationMin: number) => void;
 }) {
-  const quick = extendOptions(r);
-  const options = durationOptions(r.startMin).filter((o) => o.value > r.durationMin);
-  const customOk = custom !== null && custom > r.durationMin && custom <= MAX_DURATION_MIN;
+  const quick = extendOptions(r, nowMin);
+  const end = r.startMin + r.durationMin;
+  // Своя продолжительность — длиннее нынешней и с концом не в прошлом.
+  const min = extendBase(r, nowMin) - r.startMin;
+  const options = durationOptions(r.startMin).filter((o) => o.value > min);
+  const customOk = custom !== null && custom > min && custom <= MAX_DURATION_MIN;
   return (
     <div className="flex flex-col gap-3">
       <div>
         <p className="text-sm font-semibold">Продлить бронь</p>
-        <p className="text-[13px] text-muted-foreground">Сейчас до {formatClock(r.startMin + r.durationMin)} · {nextText}</p>
+        <p className="text-[13px] text-muted-foreground">
+          {min > r.durationMin ? `Время вышло в ${formatClock(end)}` : `Сейчас до ${formatClock(end)}`} · {nextText}
+        </p>
       </div>
       <div className="grid grid-cols-2 gap-2">
         {quick.map((o) => (
@@ -598,7 +618,7 @@ function ExtendForm({
         options={options}
         parse={(text) => {
           const m = parseDuration(text);
-          return m !== null && m > r.durationMin ? m : null;
+          return m !== null && m > min ? m : null;
         }}
         format={formatDuration}
         placeholder="Например, 4,5"

@@ -224,6 +224,11 @@ export function HallClient({
     setSelectedId(id);
   }, []);
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
+  // Бронь ушла из дня (перенесли на другой день, удалили) — выбор снимается совсем:
+  // иначе карточка открылась бы сама, когда хостес перейдёт на тот день.
+  useEffect(() => {
+    if (selectedId !== null && selectedReservationId === null && !live.loading) setSelectedId(null);
+  }, [selectedId, selectedReservationId, live.loading]);
   const shownReservation = useExitValue(selectedReservationId);
   const closeReservation = useCallback(() => setSelectedId(null), []);
 

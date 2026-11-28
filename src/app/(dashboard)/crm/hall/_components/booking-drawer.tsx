@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
-import { countRu } from "@/lib/format/plural";
 import {
   channelForContact, contactValid, dayLabel, DEFAULT_DURATION_MIN, defaultSelection, guestInput, keepSelection,
   rankTables, selectableIds, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
@@ -25,7 +24,8 @@ import { BookingStepGuest } from "./booking-step-guest";
 import { BookingStepTables } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { useHall, type BookingPrefill } from "./hall-context";
-import { firstName } from "./table-card";
+import { firstName, guestCount } from "./table-card";
+import { useRequestKeys } from "./use-reservation-actions";
 
 type Step = 1 | 2 | 3 | 4;
 const STEPS = ["Гость", "Когда", "Стол", "Детали"] as const;
@@ -46,7 +46,6 @@ type Created = {
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.name : g?.name.trim() ?? "");
-const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
 
 /**
  * «Новая бронь» — боковая панель в четыре шага, в порядке телефонного
@@ -161,15 +160,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const selectedTables = tableIds.map((id) => tablesById.get(id)).filter((t): t is HallTable => !!t);
 
   // Ключи запросов: по действию и введённым данным. Повтор тех же данных — тот же ключ.
-  const requests = useRef(new Map<string, string>());
-  const requestFor = (key: string) => {
-    let r = requests.current.get(key);
-    if (!r) {
-      r = crypto.randomUUID();
-      requests.current.set(key, r);
-    }
-    return r;
-  };
+  const { requestFor, forget } = useRequestKeys();
 
   const create = async () => {
     if (pending || !guest || when.startMin === null || selectedTables.length === 0) return;
@@ -193,7 +184,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     setError(null);
     try {
       const res = await hall.apply(await reservationCommand("create", { request: requestFor(key), input }));
-      requests.current.delete(key);
+      forget(key);
       const initialCars = guest.kind === "existing" ? guest.guest.cars.slice(0, 1) : [];
       const made: Created = {
         id: res.id, revision: res.revision, tables: selectedTables, date: when.date,
@@ -287,10 +278,10 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     if (name) parts.push(name);
     const c = created;
     if (c) {
-      parts.push(`${dayLabel(c.date, today)}, ${formatClock(c.startMin)}–${formatClock(c.startMin + c.durationMin)}`, guestsText(c.partySize), tablesLabel(c.tables));
+      parts.push(`${dayLabel(c.date, today)}, ${formatClock(c.startMin)}–${formatClock(c.startMin + c.durationMin)}`, guestCount(c.partySize), tablesLabel(c.tables));
     } else {
       if (step > 2 && when.startMin !== null) {
-        parts.push(`${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)}`, guestsText(when.partySize));
+        parts.push(`${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)}`, guestCount(when.partySize));
       }
       if (selectedTables.length && (step > 3 || prefill.tableIds?.length)) parts.push(tablesLabel(selectedTables));
     }
@@ -396,7 +387,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
               selected={tableIds}
               onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
               onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
-              summary={`${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestsText(when.partySize)}`}
+              summary={`${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestCount(when.partySize)}`}
               loadError={sameDay ? null : otherError}
               onRetry={() => void loadOther(when.date)}
               error={error}
@@ -407,7 +398,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
             <BookingStepDetails
               banner={{
                 title: `${created.tables.length > 1 ? `Столы ${created.tables.map((t) => t.code).join(", ")} забронированы` : `Стол ${created.tables[0].code} забронирован`}`,
-                line: `${dayLabel(created.date, today).replace(/^./, (c) => c.toUpperCase())}, ${formatClock(created.startMin)}–${formatClock(created.startMin + created.durationMin)} · ${guestsText(created.partySize)} · ${guestName(guest)}`,
+                line: `${dayLabel(created.date, today).replace(/^./, (c) => c.toUpperCase())}, ${formatClock(created.startMin)}–${formatClock(created.startMin + created.durationMin)} · ${guestCount(created.partySize)} · ${guestName(guest)}`,
               }}
               guest={guest}
               value={details}

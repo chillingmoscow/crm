@@ -498,12 +498,76 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  select e into r from jsonb_array_elements(x->'reservations')e where e->>'id'=b::text;
  if r->'guest'->'prefs'<>'[{"kind":"personality","values":["Спокойный"]},{"kind":"alcohol","values":["Белое сухое"]}]'::jsonb
   or r->'guest'->>'note' is distinct from 'Любит тишину' or not(r->'guest'?'group') or r->'guest'->'favTables'<>jsonb_build_array(t) then raise exception 'Hall day guest card wrong: %',r->'guest';end if;
+ perform pg_temp.cmd('details',b,'{"cars":["Е001ЕЕ77"]}');
  perform pg_temp.cmd('no_show',b,'{"reason":"Не дозвонились"}');
  if (private.crm_guest_stats(a,g)->>'noshow')::integer<>1 then raise exception 'No-show not counted';end if;
  perform pg_temp.as_user(current_setting('test.m'));
  select e into r from jsonb_array_elements(public.crm_hall_day(v,null)->'reservations')e where e->>'id'=b::text;
- if r->'guest'->'prefs'<>'[]'::jsonb or r->'guest'->'note'<>'null'::jsonb or r->'guest'->'favTables'<>jsonb_build_array(t) then raise exception 'Guest card without details wrong: %',r->'guest';end if;
+ if r->'guest'->'prefs'<>'[]'::jsonb or r->'guest'->'note'<>'null'::jsonb or r->'guest'->'favTables'<>jsonb_build_array(t) or r->'cars'<>'[]'::jsonb then raise exception 'Guest card without details wrong: %',r;end if;
  raise notice 'PASS: mini card fields, walk-in guest, time change';
+end $$;
+
+-- move seated guests: per-table periods (the old table is released at the move, the new one is taken from now)
+do $$
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;ta uuid;tb uuid;tc uuid;g uuid;y uuid;z uuid;x uuid;rid uuid;w uuid;k integer;st jsonb;r jsonb;bd date;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ bd:=private.crm_business_date(now(),'Europe/Moscow',(select day_start_hour from public.sales_settings where venue_id=v));
+ select hall_id into h from public.venue_tables where id=pg_temp.tbl('1');
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'11','QA table 11',1,4,13)returning id into ta;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'12','QA table 12',1,4,14)returning id into tb;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'13','QA table 13',1,4,15)returning id into tc;
+ insert into private.crm_guests(account_id,venue_id,local_data)values(a,v,'{"name":"QA Mover"}')returning id into g;
+ insert into private.crm_guests(account_id,venue_id,local_data)values(a,v,'{"name":"QA Before"}')returning id into y;
+ -- Table 12: earlier guests sat from 90 to 30 minutes ago and left.
+ rid:=gen_random_uuid();
+ insert into public.reservations(id,account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,finished_at,late_min,channel)
+  values(rid,a,v,y,bd,now()-interval '90 minutes',120,2,'finished',now()-interval '90 minutes',now()-interval '30 minutes',0,'call');
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)values(a,rid,tb,tstzrange(now()-interval '90 minutes',now()-interval '30 minutes'),true);
+ -- Our guests at table 11 since an hour ago, booked for 4 hours.
+ x:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(ta),'partySize',2,'guest',jsonb_build_object('id',g)))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '60 minutes',arrived_at=now()-interval '60 minutes',duration_min=240 where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '60 minutes',now()+interval '3 hours') where reservation_id=x;
+ -- Table 12 was busy during part of their stay, but is free now: the move is accepted.
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(tb)));
+ if (select count(*) from public.reservation_tables where reservation_id=x)<>2
+  or (select period from public.reservation_tables where reservation_id=x and table_id=ta)<>tstzrange(now()-interval '60 minutes',now())
+  or (select released_at from public.reservation_tables where reservation_id=x and table_id=ta) is distinct from now()
+  or (select period from public.reservation_tables where reservation_id=x and table_id=tb and released_at is null)<>tstzrange(now(),now()+interval '3 hours')
+  then raise exception 'Move did not split the periods: %',(select jsonb_agg(to_jsonb(t)-'account_id') from public.reservation_tables t where reservation_id=x);end if;
+ -- The hall shows the guests only at table 12; table 11 is free right away.
+ select e into r from jsonb_array_elements(public.crm_hall_day(v,null)->'reservations')e where e->>'id'=x::text;
+ if r->'tableIds'<>jsonb_build_array(tb) then raise exception 'Hall day still shows the old table: %',r->'tableIds';end if;
+ w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(ta),'partySize',2))->>'id')::uuid;
+ perform pg_temp.cmd('revert',w,'{}');
+ -- A third table: still refused while other guests sit there.
+ w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(tc),'partySize',2))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','move',x,jsonb_build_object('tableIds',jsonb_build_array(tc))),'Стол 13 ещё занят');
+ perform pg_temp.cmd('revert',w,'{}');
+ -- Extend after the move: only the current table grows; the closed one keeps its period.
+ perform pg_temp.cmd('extend',x,'{"durationMin":300}');
+ if (select period from public.reservation_tables where reservation_id=x and table_id=tb and released_at is null)<>tstzrange(now(),now()+interval '4 hours')
+  or (select period from public.reservation_tables where reservation_id=x and table_id=ta)<>tstzrange(now()-interval '60 minutes',now()) then raise exception 'Extend after move changed the wrong rows';end if;
+ -- Finish after the move: the current table is released now, the closed row is history.
+ perform pg_temp.cmd('finish',x,'{}');
+ if (select state from public.reservations where id=x)<>'finished' or not(select isempty(period) from public.reservation_tables where reservation_id=x and table_id=tb and released_at is null)
+  or (select period from public.reservation_tables where reservation_id=x and table_id=ta)<>tstzrange(now()-interval '60 minutes',now()) then raise exception 'Finish after move changed the wrong rows';end if;
+ -- Undo the finish: back at table 12 until the booked end.
+ perform pg_temp.cmd('revert',x,'{}');
+ if (select state from public.reservations where id=x)<>'seated' or (select period from public.reservation_tables where reservation_id=x and table_id=tb and released_at is null)<>tstzrange(now(),now()+interval '4 hours') then raise exception 'Revert of finish after move wrong';end if;
+ -- One visit, however many tables it used.
+ st:=private.crm_guest_stats(a,g);
+ if (st->>'visits')::integer<>1 then raise exception 'Moved visit double-counted: %',st;end if;
+ -- Favourite tables count visits, not table rows: one visit with two stints at table 13 is not a favourite.
+ insert into private.crm_guests(account_id,venue_id,local_data)values(a,v,'{"name":"QA Back and forth"}')returning id into z;
+ rid:=gen_random_uuid();
+ insert into public.reservations(id,account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,finished_at,late_min,channel)
+  values(rid,a,v,z,current_date-20,now()-interval '20 days',240,2,'finished',now()-interval '20 days',now()-interval '20 days'+interval '4 hours',0,'call');
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active,released_at)values
+  (a,rid,tc,tstzrange(now()-interval '20 days',now()-interval '20 days'+interval '1 hour'),true,now()-interval '20 days'+interval '1 hour'),
+  (a,rid,ta,tstzrange(now()-interval '20 days'+interval '1 hour',now()-interval '20 days'+interval '2 hours'),true,now()-interval '20 days'+interval '2 hours'),
+  (a,rid,tc,tstzrange(now()-interval '20 days'+interval '2 hours',now()-interval '20 days'+interval '4 hours'),true,null);
+ if exists(select 1 from private.crm_guest_fav_tables(a,v,array[z])) then raise exception 'One visit made a favourite table';end if;
+ raise notice 'PASS: move seated guests uses per-table periods';
 end $$;
 
 -- anon cannot execute

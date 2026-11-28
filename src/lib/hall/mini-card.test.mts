@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  extendOptions, moveRanking, nextOnTables, periodsAsBusy, seatedSummary, updateInput, type EditValue,
+  extendBase, extendOptions, moveRanking, nextOnTables, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -47,35 +47,40 @@ test("extend options stop at what the database accepts", () => {
   assert.deepEqual(extendOptions(res("r", { durationMin: 900 })), []);
 });
 
-test("busy periods as the database counts them: from arrival, finished until they left", () => {
-  const out = periodsAsBusy([
-    res("s", { state: "seated", startMin: 1200, arrivedMin: 1180, durationMin: 120 }),
-    res("f", { state: "finished", startMin: 1080, arrivedMin: 1090, finishedMin: 1150, durationMin: 120 }),
-    res("b"),
-  ]);
-  assert.deepEqual(out.map((r) => [r.id, r.state, r.startMin, r.durationMin]), [
-    ["s", "seated", 1180, 140],
-    ["f", "booked", 1090, 60],
-    ["b", "booked", 1200, 150],
-  ]);
+test("extend after an overstay counts from now, not from the booked end", () => {
+  const r = res("r", { state: "seated", startMin: 18 * 60, arrivedMin: 18 * 60, durationMin: 120 });
+  // Бронь до 20:00, сейчас 21:20: «+30 мин» — до 21:50, а не до 20:30 (в прошлом).
+  assert.equal(extendBase(r, 21 * 60 + 20), 21 * 60 + 20);
+  assert.deepEqual(extendOptions(r, 21 * 60 + 20).map((o) => r.startMin + o.durationMin), [21 * 60 + 50, 22 * 60 + 20]);
+  // До конца брони — от конца брони.
+  assert.deepEqual(extendOptions(r, 19 * 60).map((o) => o.durationMin), [150, 180]);
+  // Бронь (ещё не пришли) — всегда от конца.
+  assert.equal(extendBase(res("b", { durationMin: 120, startMin: 18 * 60 }), 21 * 60), 20 * 60);
 });
 
-test("move: other tables only, busy since arrival, a table used earlier tonight is not offered", () => {
+test("move seated guests: new tables are checked from now, so a table freed during their stay is offered", () => {
   const tables = [table("1"), table("2"), table("3"), table("4", { maxGuests: 2 })];
   const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 180, partySize: 3 });
   const rs = [
     r,
-    // Стол 2: гости ушли в 20:00 — по базе стол занят с 18:00 до 20:00, пересадка с 19:00 пересеклась бы.
+    // Стол 2: гости сидели 18:00–20:00 и ушли; пересаживаем в 20:30 — стол подходит.
     res("f", { tableIds: ["t2"], state: "finished", startMin: 18 * 60, arrivedMin: 18 * 60, finishedMin: 20 * 60, durationMin: 180 }),
-    // Стол 3: бронь в 23:00 — после конца нашей (22:00).
-    res("n", { tableIds: ["t3"], startMin: 23 * 60 }),
+    // Стол 3: бронь в 21:00 — до конца нашей (22:00), не подходит.
+    res("n", { tableIds: ["t3"], startMin: 21 * 60 }),
   ];
   const out = moveRanking(tables, rs, r, 20 * 60 + 30);
-  assert.deepEqual(out.fit.map((f) => f.table.code), ["3"]);
-  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"], ["4", "small"]]);
-  // Засиделись до 22:40: занятость — до «сейчас».
-  const late = moveRanking(tables, [...rs, res("m", { tableIds: ["t3"], startMin: 22 * 60 + 30 })], r, 22 * 60 + 40);
-  assert.equal(late.fit.length, 0);
+  assert.deepEqual(out.fit.map((f) => f.table.code), ["2"]);
+  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.reason]), [["3", "busy"], ["4", "small"]]);
+  // Засиделись до 22:40: стол нужен с «сейчас»; бронь стола 3 в 21:00 уже идёт — занят.
+  const late = moveRanking(tables, rs, r, 22 * 60 + 40);
+  assert.deepEqual(late.fit.map((f) => f.table.code), ["2"]);
+  // Стол, за которым засиделись другие гости, занят и сейчас.
+  const over = res("o", { tableIds: ["t2"], state: "seated", startMin: 17 * 60, arrivedMin: 17 * 60, durationMin: 120 });
+  const busy = moveRanking(tables, [r, over, rs[2]], r, 20 * 60 + 30);
+  assert.deepEqual(busy.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"], ["3", "busy"], ["4", "small"]]);
+  // Бронь (ещё не пришли) — на всё её время.
+  const booked = res("b", { startMin: 21 * 60 + 30, durationMin: 120, partySize: 2 });
+  assert.deepEqual(moveRanking(tables, [booked, ...rs.slice(1)], booked, 17 * 60).unfit.map((u) => [u.table.code, u.reason]), [["3", "busy"]]);
 });
 
 test("update input carries only what changed; time goes with its business date", () => {

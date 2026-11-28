@@ -395,6 +395,13 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
     }, 250);
     return () => clearTimeout(timer);
   }, [filters, refresh, initialFiltersKey]);
+  // Показать прочитанную карточку гостя: история — первые 20 записей.
+  const showGuest = useCallback((g: GuestDetail) => {
+    setHistoryMore(g.history.length > 20);
+    setDetail({ ...g, history: g.history.slice(0, 20) });
+    setDraft({ name: g.data.name ?? "" });
+    setPhotoUrl(g.photoUrl ?? null);
+  }, []);
   const openGuest = useCallback(
     async (id: string) => {
       const seq = ++detailSequence.current;
@@ -404,12 +411,7 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
       setTab("details");
       try {
         const g = await loadGuest(initial.venueId, id);
-        if (seq === detailSequence.current) {
-          setHistoryMore(g.history.length > 20);
-          setDetail({ ...g, history: g.history.slice(0, 20) });
-          setDraft({ name: g.data.name ?? "" });
-          setPhotoUrl(g.photoUrl ?? null);
-        }
+        if (seq === detailSequence.current) showGuest(g);
       } catch (e) {
         if (seq === detailSequence.current) {
           toast.error(
@@ -419,7 +421,7 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
         }
       }
     },
-    [initial.venueId],
+    [initial.venueId, showGuest],
   );
   // Гость по ссылке («Карточка гостя ›» в «Зале», палитра ⌘K, журнал) прочитан
   // сервером: панель открывается сразу, а `?guest=` уходит из адреса обычным
@@ -438,16 +440,12 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
       toast.error(linked.error);
       return;
     }
-    const g = linked.guest;
     detailSequence.current++;
     setEditing(false);
     setTab("details");
-    setHistoryMore(g.history.length > 20);
-    setDetail({ ...g, history: g.history.slice(0, 20) });
-    setDraft({ name: g.data.name ?? "" });
-    setPhotoUrl(g.photoUrl ?? null);
+    showGuest(linked.guest);
     setCardOpen(true);
-  }, [linked]);
+  }, [linked, showGuest]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {

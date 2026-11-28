@@ -44,9 +44,12 @@ const tablesText = (tables: HallTable[]) =>
  * базы — уведомлением; `onError` (мини-карточка) показывает его на месте.
  * Действие возвращает true, если прошло.
  */
-export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
-  const hall = useHall();
-  const [arriving, setArriving] = useState<string | null>(null);
+/**
+ * Ключи запросов команд брони: один и тот же ключ на одно и то же действие
+ * (`action:id:revision[:ввод]`) — повтор после ошибки сети база узнаёт. `forget`
+ * — после успеха.
+ */
+export function useRequestKeys() {
   const requests = useRef(new Map<string, string>());
   const requestFor = useCallback((key: string) => {
     let request = requests.current.get(key);
@@ -56,6 +59,14 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
     return request;
   }, []);
+  const forget = useCallback((key: string) => void requests.current.delete(key), []);
+  return { requestFor, forget };
+}
+
+export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
+  const hall = useHall();
+  const [arriving, setArriving] = useState<string | null>(null);
+  const { requestFor, forget } = useRequestKeys();
 
   /** «Отменить» в уведомлении: вернуть посадку или закрытие стола (`revert`). */
   const undo = useCallback(async (result: SeatedResult, tableId: string, what: "seat" | "finish" = "seat") => {
@@ -64,13 +75,13 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       await hall.apply(await reservationCommand("revert", {
         id: result.id, revision: result.revision, request: requestFor(key), input: {},
       }));
-      requests.current.delete(key);
+      forget(key);
       onDone?.(tableId);
       toast.success(what === "finish" ? "Гости снова за столом" : "Посадка отменена");
     } catch (e) {
       toast.error(errorText(e, what === "finish" ? "Не удалось вернуть гостей за стол" : "Не удалось отменить посадку"));
     }
-  }, [hall, onDone, requestFor]);
+  }, [hall, onDone, requestFor, forget]);
 
   /** «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». */
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
@@ -83,7 +94,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       const result = await hall.apply(await reservationCommand("seat", {
         id: r.id, revision: r.revision, request: requestFor(key), input: {},
       }));
-      requests.current.delete(key);
+      forget(key);
       onDone?.(flashId);
       toast.success(
         `${firstName(r.guest)} за ${tablesText(tables)}${late > 0 ? ` · опоздание ${late} мин записано в историю` : ""}`,
@@ -98,7 +109,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     } finally {
       setArriving(null);
     }
-  }, [arriving, hall, onDone, undo, requestFor]);
+  }, [arriving, hall, onDone, undo, requestFor, forget]);
 
   /** «Закрыть стол»: сидят → ушли, уведомление «Стол N свободен» с «Отменить». */
   const finish = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
@@ -110,7 +121,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       const result = await hall.apply(await reservationCommand("finish", {
         id: r.id, revision: r.revision, request: requestFor(key), input: {},
       }));
-      requests.current.delete(key);
+      forget(key);
       onDone?.(flashId);
       const codes = tables.map((t) => t.code).join(", ");
       toast.success(tables.length > 1 ? `Столы ${codes} свободны` : `Стол ${codes} свободен`, {
@@ -126,7 +137,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     } finally {
       setArriving(null);
     }
-  }, [arriving, hall, onDone, undo, requestFor]);
+  }, [arriving, hall, onDone, undo, requestFor, forget]);
 
   return { arriving, arrive, finish, undo, requestFor };
 }

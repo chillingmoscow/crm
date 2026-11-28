@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
-import { countRu } from "@/lib/format/plural";
 import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
 import type { HallDay, HallDayReservation } from "@/lib/hall/map";
 import { moveRanking, updateInput, type EditValue } from "@/lib/hall/mini-card";
@@ -17,7 +16,8 @@ import { BookingStepTables } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
-import { firstName, NO_GUEST } from "./table-card";
+import { firstName, guestCount, NO_GUEST } from "./table-card";
+import { useRequestKeys } from "./use-reservation-actions";
 
 /**
  * Режимы мини-карточки брони, которые заменяют её содержимое в той же
@@ -40,20 +40,7 @@ export type PanelParts = {
   dirty: boolean;
 };
 
-const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
 const EDIT_STEPS = ["Когда", "Стол"] as const;
-
-function useRequestKeys() {
-  const requests = useRef(new Map<string, string>());
-  return useCallback((key: string) => {
-    let r = requests.current.get(key);
-    if (!r) {
-      r = crypto.randomUUID();
-      requests.current.set(key, r);
-    }
-    return r;
-  }, []);
-}
 
 function tablesOf(day: HallDay, ids: readonly string[]): HallTable[] {
   return ids.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
@@ -65,7 +52,7 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
   const { day, today } = hall;
   const screenDate = day.businessDate;
   const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
-  const requestFor = useRequestKeys();
+  const { requestFor } = useRequestKeys();
 
   // Значения и ревизия брони на момент «Изменить»: правка идёт от них.
   const [base, setBase] = useState<{ value: EditValue; revision: number } | null>(null);
@@ -165,7 +152,7 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
   };
 
   const summary = when && when.startMin !== null
-    ? `${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestsText(when.partySize)}`
+    ? `${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestCount(when.partySize)}`
     : "";
   const canTables = !!when && when.startMin !== null;
   const goStep = (n: 1 | 2) => {
@@ -237,7 +224,7 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
 export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservation; onBack: () => void; onMoved: () => void }) {
   const hall = useHall();
   const { day } = hall;
-  const requestFor = useRequestKeys();
+  const { requestFor } = useRequestKeys();
   const [tableIds, setTableIds] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -263,7 +250,8 @@ export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservati
   const current = tablesOf(day, r.tableIds);
   const selected = tablesOf(day, tableIds);
   const seated = r.state === "seated";
-  const from = seated ? r.arrivedMin ?? r.startMin : r.startMin;
+  // Сидящих пересаживают с «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
+  const from = seated ? hall.nowMin : r.startMin;
 
   const submit = async () => {
     if (pending || selected.length === 0) return;
@@ -294,7 +282,7 @@ export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservati
           selected={tableIds}
           onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
           onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
-          summary={`${formatClock(from)}–${formatClock(r.startMin + r.durationMin)} · ${guestsText(r.partySize)}`}
+          summary={`${formatClock(from)}–${formatClock(Math.max(from, r.startMin + r.durationMin))} · ${guestCount(r.partySize)}`}
           loadError={null}
           onRetry={() => {}}
           error={error}

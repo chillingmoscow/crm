@@ -3189,22 +3189,31 @@ export type Database = {
         Row: {
           account_id: string
           active: boolean
+          id: string
           period: unknown
+          released_at: string | null
           reservation_id: string
+          since: string | null
           table_id: string
         }
         Insert: {
           account_id: string
           active?: boolean
+          id?: string
           period: unknown
+          released_at?: string | null
           reservation_id: string
+          since?: string | null
           table_id: string
         }
         Update: {
           account_id?: string
           active?: boolean
+          id?: string
           period?: unknown
+          released_at?: string | null
           reservation_id?: string
+          since?: string | null
           table_id?: string
         }
         Relationships: [

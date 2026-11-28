@@ -37,10 +37,12 @@ async function photo<T extends Guest>(
   g: T,
 ): Promise<T> {
   const path = g.data.photoPath;
-  if (!path || !path.startsWith(`${s.account}/${s.venueId}/`))
+  if (!path || !path.startsWith(`${s.account}/`))
     return { ...g, photoUrl: null };
-  // Путь проверен выше (аккаунт и заведение); файл читается от имени
-  // пользователя. Постоянный адрес — браузер держит фото месяц.
+  // Гость один на сеть: фото видно из любого заведения аккаунта (и прежние пути
+  // <аккаунт>/<заведение>/…, и новые <аккаунт>/guests/…). Гость пришёл из RPC
+  // активного аккаунта, файл читается от имени пользователя по правилам
+  // хранилища. Постоянный адрес — браузер держит фото месяц.
   return { ...g, photoUrl: mediaUrl("crm-guest-photos", path) };
 }
 export async function loadGuests(
@@ -183,7 +185,7 @@ export async function uploadGuestPhoto(venue: string, form: FormData) {
     ext = "webp";
     type = "image/webp";
   } else throw Error("Поддерживаются фотографии JPEG, PNG и WebP");
-  const path = `${s.account}/${s.venueId}/${crypto.randomUUID()}.${ext}`,
+  const path = `${s.account}/guests/${crypto.randomUUID()}.${ext}`,
     r = await s.client.storage
       .from("crm-guest-photos")
       .upload(path, b, { contentType: type, upsert: false });

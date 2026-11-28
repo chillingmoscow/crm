@@ -68,7 +68,7 @@ declare u uuid;a uuid;va uuid;vb uuid;other uuid;ac uuid;vc uuid;rc uuid;rh uuid
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)select x,'authenticated','authenticated','crm-scope-'||x||'@qa.invalid','{}','{}',now(),now()from unnest(array[h,n])x;
  insert into public.profiles(id,first_name,active_venue_id)select x,'QA',va from unnest(array[h,n])x on conflict(id)do update set active_venue_id=va;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(h,va,rh,'active'),(n,va,rn,'active');
- perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);perform set_config('test.vb',vb::text,true);perform set_config('test.vc',vc::text,true);
+ perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);perform set_config('test.vb',vb::text,true);perform set_config('test.vc',vc::text,true);perform set_config('test.ac',ac::text,true);
  perform set_config('test.u',u::text,true);perform set_config('test.other',other::text,true);perform set_config('test.h',h::text,true);perform set_config('test.n',n::text,true);
 end $$;
 
@@ -207,6 +207,42 @@ declare va uuid:=current_setting('test.va')::uuid;x jsonb;y jsonb;begin
  begin perform public.crm_guest_command(va,'restore',(x->>'id')::uuid,2,gen_random_uuid(),'{}','QA restore');raise exception 'Restore over a live phone owner accepted';
  exception when raise_exception then if sqlerrm not like 'Гость с таким телефоном уже есть: QA new owner%' then raise;end if;end;
  raise notice 'PASS: archived card frees its phone, restore conflict refused';
+end $$;
+
+-- guest photo is one per chain: set in venue A, accepted and readable from venue B, closed to another account.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;vb uuid:=current_setting('test.vb')::uuid;g uuid:=current_setting('test.g1')::uuid;g2 uuid:=current_setting('test.g2')::uuid;
+ fresh text:=current_setting('test.a')||'/guests/'||gen_random_uuid()||'.jpg';old_shape text:=current_setting('test.a')||'/'||current_setting('test.va')||'/'||gen_random_uuid()||'.png';foreign_path text:=current_setting('test.ac')||'/guests/'||gen_random_uuid()||'.jpg';x jsonb;begin
+ insert into storage.objects(bucket_id,name)values('crm-guest-photos',fresh),('crm-guest-photos',old_shape),('crm-guest-photos',foreign_path);
+ perform set_config('test.photo',fresh,true);perform set_config('test.photo_old',old_shape,true);
+ perform set_config('request.jwt.claim.sub',current_setting('test.u'),true);perform set_config('app.ctx_ready','0',true);
+ x:=public.crm_guest_command(va,'update',g,(public.crm_guest_detail(va,g)->>'revision')::integer,gen_random_uuid(),jsonb_build_object('photoPath',fresh),'QA photo in A');
+ update public.profiles set active_venue_id=vb where id=current_setting('test.u')::uuid;perform set_config('app.ctx_ready','0',true);
+ if public.crm_guest_detail(vb,g)->'data'->>'photoPath' is distinct from fresh then raise exception 'Photo set in A lost from B';end if;
+ -- A photo of the old venue-folder shape stays valid when the card is edited from another venue.
+ x:=public.crm_guest_command(vb,'update',g2,(public.crm_guest_detail(vb,g2)->>'revision')::integer,gen_random_uuid(),jsonb_build_object('photoPath',old_shape),'QA old photo path from B');
+ begin perform public.crm_guest_command(vb,'update',g2,(x->>'revision')::integer,gen_random_uuid(),jsonb_build_object('photoPath',foreign_path),'QA foreign photo');raise exception 'Foreign account photo accepted';
+ exception when raise_exception then if sqlerrm<>'Фотография гостя недоступна' then raise;end if;end;
+ begin perform public.crm_guest_command(vb,'update',g2,(x->>'revision')::integer,gen_random_uuid(),jsonb_build_object('photoPath',a||'/'||current_setting('test.vc')||'/'||gen_random_uuid()||'.jpg'),'QA foreign venue folder');raise exception 'Photo in a foreign venue folder accepted';
+ exception when raise_exception then if sqlerrm<>'Фотография гостя недоступна' then raise;end if;end;
+end $$;
+-- Storage policy from venue B (owner) and from the foreign account.
+set local role authenticated;
+do $$declare n integer;begin
+ perform set_config('request.jwt.claim.sub',current_setting('test.u'),true);perform set_config('app.ctx_ready','0',true);
+ select count(*) into n from storage.objects where bucket_id='crm-guest-photos' and name in(current_setting('test.photo'),current_setting('test.photo_old'));
+ if n<>2 then raise exception 'Venue B cannot read the guest photos (% of 2)',n;end if;
+ insert into storage.objects(bucket_id,name)values('crm-guest-photos',current_setting('test.a')||'/guests/'||gen_random_uuid()||'.jpg');
+ begin insert into storage.objects(bucket_id,name)values('crm-guest-photos',current_setting('test.a')||'/'||current_setting('test.vb')||'/'||gen_random_uuid()||'.jpg');raise exception 'Upload into a venue folder accepted';
+ exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',current_setting('test.other'),true);perform set_config('app.ctx_ready','0',true);
+ select count(*) into n from storage.objects where bucket_id='crm-guest-photos' and name in(current_setting('test.photo'),current_setting('test.photo_old'));
+ if n<>0 then raise exception 'Foreign account reads the guest photos';end if;
+ raise notice 'PASS: guest photo readable from every venue of the account, closed to another account';
+end $$;
+reset role;
+do $$begin
+ update public.profiles set active_venue_id=current_setting('test.va')::uuid where id=current_setting('test.u')::uuid;
 end $$;
 
 -- anon cannot execute; private storage stays closed.

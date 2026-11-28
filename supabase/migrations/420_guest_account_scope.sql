@@ -170,7 +170,8 @@ declare k text;x jsonb;begin
   else
    if jsonb_typeof(x)<>'string' or length(x#>>'{}')>(case when k in ('name','groupTitle') then 500 when k='photoPath' then 300 else 4000 end) then raise exception 'Проверьте текстовые поля гостя';end if;
    if k='name' and trim(x#>>'{}')='' then raise exception 'Укажите имя гостя';end if;
-   if k='photoPath' and ((x#>>'{}')!~('^'||a||'/'||v||'/[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$') or not exists(select 1 from storage.objects where bucket_id='crm-guest-photos' and name=x#>>'{}')) then raise exception 'Фотография недоступна в этом заведении';end if;
+   -- Фото гостя сети: новые — <аккаунт>/guests/<uuid>, прежние <аккаунт>/<заведение>/<uuid> — любого заведения аккаунта.
+   if k='photoPath' and (not((x#>>'{}')~('^'||a||'/guests/[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$') or((x#>>'{}')~('^'||a||'/[a-f0-9-]{36}/[a-f0-9-]{36}\.(jpg|jpeg|png|webp)$') and exists(select 1 from public.venues where account_id=a and id::text=split_part(x#>>'{}','/',2)))) or not exists(select 1 from storage.objects where bucket_id='crm-guest-photos' and name=x#>>'{}')) then raise exception 'Фотография гостя недоступна';end if;
   end if;
  end loop;
 end $$;
@@ -493,6 +494,11 @@ declare a uuid:=private.crm_guest_scope(p_venue);old private.crm_guest_rules;sou
  insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details)values(a,p_venue,auth.uid(),'crm.guest.rules_saved','venue',p_venue,jsonb_build_object('version',coalesce(old.version,0)+1,'reason',trim(p_reason)));
  return rid;
 end $$;
+
+-- Фото гостя видно из любого заведения аккаунта (папка заведения в пути больше не
+-- ограничивает чтение); новые загрузки — в общую папку аккаунта <аккаунт>/guests/.
+alter policy crm_guest_photo_read on storage.objects using(bucket_id='crm-guest-photos' and (storage.foldername(name))[1]=(select public.get_active_account_id())::text and(select public.has_permission('crm.view_guests')));
+alter policy crm_guest_photo_insert on storage.objects with check(bucket_id='crm-guest-photos' and (storage.foldername(name))[1]=(select public.get_active_account_id())::text and (storage.foldername(name))[2]='guests' and(select public.has_permission('crm.view_guests')) and(select public.has_permission('crm.view_guest_details')) and(select public.has_permission('crm.manage_guests')));
 
 -- 6. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;begin

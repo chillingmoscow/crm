@@ -360,8 +360,8 @@ grant execute on function public.crm_guest_search(uuid,text) to authenticated;
 -- гостю аккаунта с тем же телефоном; «нет в источнике» помечает ссылку, не гостя.
 -- Сохранение идёт частями: вызов PostgREST ограничен 8 с, а полная база — десятки
 -- тысяч клиентов. crm_guest_publish проверяет два прохода и готовит задание (фаза
--- publish); crm_guest_publish_next сохраняет следующие 1000 клиентов в своей
--- транзакции, затем по 1000 отмечает пропавших; последний вызов обновляет источник,
+-- publish); crm_guest_publish_next сохраняет следующие 500 клиентов в своей
+-- транзакции, затем по 500 отмечает пропавших; последний вызов обновляет источник,
 -- журнал и уведомления. Блокировка телефонов аккаунта держится только на время одной части.
 alter table private.crm_guest_jobs drop constraint crm_guest_jobs_phase_check,
  add constraint crm_guest_jobs_phase_check check(phase in('first','verify','publish')),
@@ -401,7 +401,7 @@ end $$;
 revoke all on function public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb) from public,anon,authenticated;
 grant execute on function public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb) to service_role;
 
--- Следующая часть сохранения (до 1000 клиентов). p_release — отпустить задание после
+-- Следующая часть сохранения (до 500 клиентов: запас до лимита 8 с под нагрузкой). p_release — отпустить задание после
 -- части (обработчик выходит по времени), иначе аренда продлевается для следующей части.
 create function public.crm_guest_publish_next(p_job uuid,p_lease uuid,p_release boolean default false) returns jsonb language plpgsql security definer set search_path='' as $$
 declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;r jsonb;data jsonb;before_data jsonb;k text;dup_keys text[];matched boolean;conflict text;other uuid;total integer;next_cursor integer;marked integer:=0;created_n integer:=0;changed_n integer:=0;
@@ -413,7 +413,7 @@ declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||j.account_id,0));
  perform 1 from public.venues where id=j.venue_id and account_id=j.account_id and archived_at is null for share;if not found then raise exception 'Заведение недоступно';end if;
  if j.payload->>'provider' is distinct from private.finance_execution_provider(j.account_id,j.venue_id) then raise exception 'Подключение изменилось до сохранения гостей';end if;
- total:=jsonb_array_length(j.payload->'facts');next_cursor:=least(j.cursor+1000,total);
+ total:=jsonb_array_length(j.payload->'facts');next_cursor:=least(j.cursor+500,total);
  dup_keys:=array(select jsonb_array_elements_text(j.progress->'dupKeys'));
  for r,k in select f.value,private.crm_first_phone_key(f.value->>'contacts') from jsonb_array_elements(j.payload->'facts')with ordinality f(value,n) where f.n>j.cursor and f.n<=next_cursor order by f.n loop
   data:=r-'id';
@@ -456,15 +456,15 @@ declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;
  end loop;
  created_n:=created_n+coalesce((j.progress->>'created')::integer,0);
  if next_cursor<total then
-  update private.crm_guest_jobs set cursor=next_cursor,progress=progress||jsonb_build_object('created',created_n,'changed',changed_n+coalesce((j.progress->>'changed')::integer,0)),
+  update private.crm_guest_jobs set cursor=next_cursor,progress=progress||jsonb_build_object('created',created_n,'changed',changed_n+coalesce((j.progress->>'changed')::integer,0),'failures',0),
    state=case when p_release then 'pending' else 'running' end,lease=case when p_release then null else lease end,claimed_at=case when p_release then null else now() end,next_retry_at=now(),updated_at=now() where id=j.id;
   return jsonb_build_object('done',false,'cursor',next_cursor,'rows',total);
  end if;
  -- Absence from a verified full source is visible, while manual archiving and
  -- local preferences remain intact. A later return clears only this marker.
- -- Тоже частями по 1000: пропасть может большая часть прежней базы.
+ -- Тоже частями по 500: пропасть может большая часть прежней базы.
  for l in with ids as(select(f->>'id')::bigint id from jsonb_array_elements(j.payload->'facts')f)
-  select x.* from private.crm_guest_links x where x.account_id=j.account_id and x.venue_id=j.venue_id and not x.missing and not exists(select 1 from ids where ids.id=x.qr_id) order by x.qr_id limit 1000 for update of x loop
+  select x.* from private.crm_guest_links x where x.account_id=j.account_id and x.venue_id=j.venue_id and not x.missing and not exists(select 1 from ids where ids.id=x.qr_id) order by x.qr_id limit 500 for update of x loop
   select * into g from private.crm_guests where id=l.guest_id for update;
   before_data:=private.crm_guest_data(g,j.venue_id);
   update private.crm_guest_links set missing=true,updated_at=now() where venue_id=l.venue_id and qr_id=l.qr_id;
@@ -472,8 +472,8 @@ declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;
   insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_name,reason) values(g.id,j.account_id,j.venue_id,'source_missing',g.revision,before_data,private.crm_guest_data(g,j.venue_id),'Quick Resto','Гостя нет в подтверждённом полном источнике');changed_n:=changed_n+1;marked:=marked+1;
  end loop;
  changed_n:=changed_n+coalesce((j.progress->>'changed')::integer,0);
- if marked=1000 then
-  update private.crm_guest_jobs set cursor=total,progress=progress||jsonb_build_object('created',created_n,'changed',changed_n),
+ if marked=500 then
+  update private.crm_guest_jobs set cursor=total,progress=progress||jsonb_build_object('created',created_n,'changed',changed_n,'failures',0),
    state=case when p_release then 'pending' else 'running' end,lease=case when p_release then null else lease end,claimed_at=case when p_release then null else now() end,next_retry_at=now(),updated_at=now() where id=j.id;
   return jsonb_build_object('done',false,'cursor',total,'rows',total);
  end if;
@@ -487,7 +487,7 @@ end $$;
 revoke all on function public.crm_guest_publish_next(uuid,uuid,boolean) from public,anon,authenticated;
 grant execute on function public.crm_guest_publish_next(uuid,uuid,boolean) to service_role;
 -- Сбой части сохранения: задание возвращается в очередь и продолжается с курсора, не
--- больше 5 повторов подряд (дальше — ошибка, следующее чтение начнётся заново). Запрос к
+-- больше 5 повторов подряд (удачная часть обнуляет счётчик) (дальше — ошибка, следующее чтение начнётся заново). Запрос к
 -- Quick Resto в этой фазе не идёт, поэтому паузу подключению аккаунта не ставим.
 create or replace function public.crm_guest_fail(p_job uuid,p_lease uuid,p_message text,p_retry_seconds integer default null) returns void language plpgsql security definer set search_path='' as $$
 declare j private.crm_guest_jobs;failures integer;retry boolean;begin
@@ -613,7 +613,7 @@ do $$declare f text;begin
  foreach f in array array['public.crm_guest_find_or_create(uuid,text,text,text,uuid)','public.crm_guest_search(uuid,text)','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean)','public.crm_guest_detail(uuid,uuid,bigint)','public.crm_guest_command(uuid,text,uuid,integer,uuid,jsonb,text)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_publish_next(uuid,uuid,boolean)','public.crm_guest_import_legacy(uuid,text,uuid,jsonb,jsonb)'] loop
+ foreach f in array array['public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_publish_next(uuid,uuid,boolean)','public.crm_guest_fail(uuid,uuid,text,integer)','public.crm_guest_import_legacy(uuid,text,uuid,jsonb,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_phone_key(text)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid,text)','private.crm_guest_phone_lock(uuid,text)','private.crm_guest_access(uuid,text[])'] loop

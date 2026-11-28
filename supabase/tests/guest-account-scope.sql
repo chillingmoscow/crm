@@ -307,7 +307,7 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  raise notice 'PASS: same phone twice in one venue stays two guests; shared phone across venues links (one client each)';
 end $$;
 
--- A full Quick Resto base publishes in parts of 1000: each call is short (PostgREST
+-- A full Quick Resto base publishes in parts of 500: each call is short (PostgREST
 -- cancels after 8 s), holds one account phone lock and no lock per phone.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;provider text;facts jsonb;j uuid;lease uuid;outcome jsonb;started timestamptz;slow interval:='0';total_started timestamptz:=clock_timestamp();n0 bigint;calls integer:=0;begin
@@ -323,9 +323,9 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  while not (outcome->>'done')::boolean loop
   started:=clock_timestamp();outcome:=public.crm_guest_publish_next(j,lease);calls:=calls+1;slow:=greatest(slow,clock_timestamp()-started);
   if (select count(*) from pg_locks where locktype='advisory' and pid=pg_backend_pid())-n0>3 then raise exception 'Publish part kept per-phone locks';end if;
-  if calls>25 then raise exception 'Publish does not finish';end if;
+  if calls>45 then raise exception 'Publish does not finish';end if;
  end loop;
- if calls<>20 then raise exception 'Expected 20 parts of 1000, got %',calls;end if;
+ if calls<>40 then raise exception 'Expected 40 parts of 500, got %',calls;end if;
  if (outcome->>'created')::integer<>20000 or (select count(*) from private.crm_guests where account_id=a and phone_key like '900%')<20000 then raise exception 'Bulk publish incomplete: %',outcome;end if;
  if (select state from private.crm_guest_jobs where id=j)<>'done' or (select count(*) from public.audit_logs where venue_id=vb and action_code='crm.guest.source_updated' and (details->>'rows')::integer=20000)<>1 then raise exception 'Final part did not close the job with one audit row';end if;
  -- PostgREST cancels at 8 s; under load a part may be slower than locally, so fail only near the limit.
@@ -347,11 +347,11 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  if (outcome->>'done')::boolean or (select state from private.crm_guest_jobs where id=j)<>'pending' then raise exception 'Released part did not free the job';end if;
  begin perform public.crm_guest_publish_next(j,lease);raise exception 'Released lease still publishes';exception when raise_exception then if sqlerrm<>'Чтение передано другому обработчику' then raise;end if;end;
  claimed:=public.crm_guest_claim();
- if claimed->>'id' is distinct from j::text or claimed->>'phase'<>'publish' or (claimed->>'cursor')::integer<>1000 then raise exception 'Claim did not resume the publish: %',claimed-'payload';end if;
+ if claimed->>'id' is distinct from j::text or claimed->>'phase'<>'publish' or (claimed->>'cursor')::integer<>500 then raise exception 'Claim did not resume the publish: %',claimed-'payload';end if;
  -- 18 505 earlier links of venue B are gone from this source: they are marked in parts too.
  loop
   started:=clock_timestamp();outcome:=public.crm_guest_publish_next(j,(claimed->>'lease')::uuid);calls:=calls+1;slow:=greatest(slow,clock_timestamp()-started);
-  exit when (outcome->>'done')::boolean or calls>30;
+  exit when (outcome->>'done')::boolean or calls>50;
  end loop;
  if not (outcome->>'done')::boolean or (select count(*) from private.crm_guest_links where venue_id=vb and not missing)<>1500 or (select count(*) from private.crm_guest_links where venue_id=vb and missing)<18505 then raise exception 'Resumed publish incomplete: % after % calls',outcome,calls;end if;
  raise notice 'slowest missing-marking call: % ms',round(extract(epoch from slow)::numeric*1000);
@@ -372,13 +372,18 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  outcome:=public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
  outcome:=public.crm_guest_publish_next(j,lease);
  perform public.crm_guest_fail(j,lease,'QA part failed',60);
- if (select state||'/'||phase||'/'||cursor from private.crm_guest_jobs where id=j)<>'pending/publish/1000' or (select next_retry_at from private.crm_guest_jobs where id=j)<now()+interval '59 seconds' then raise exception 'Failed part did not return to the queue at its cursor';end if;
+ if (select state||'/'||phase||'/'||cursor from private.crm_guest_jobs where id=j)<>'pending/publish/500' or (select next_retry_at from private.crm_guest_jobs where id=j)<now()+interval '59 seconds' then raise exception 'Failed part did not return to the queue at its cursor';end if;
  if (select provider_retry_at from public.sales_settings where venue_id=vb) is distinct from retry_before then raise exception 'Failed publish part held back Quick Resto';end if;
  update private.crm_guest_jobs set next_retry_at=now() where id=j;
  claimed:=public.crm_guest_claim();
- if claimed->>'id' is distinct from j::text or claimed->>'phase'<>'publish' or (claimed->>'cursor')::integer<>1000 then raise exception 'Claim did not resume after a failed part: %',claimed-'payload';end if;
- -- Five failures in a row end the job as an error: the next scheduled read starts over.
- for attempt in 1..5 loop
+ if claimed->>'id' is distinct from j::text or claimed->>'phase'<>'publish' or (claimed->>'cursor')::integer<>500 then raise exception 'Claim did not resume after a failed part: %',claimed-'payload';end if;
+ -- A successful part resets the count, so the limit is five failures in a row.
+ perform public.crm_guest_fail(j,(claimed->>'lease')::uuid,'QA part failed',60);
+ update private.crm_guest_jobs set next_retry_at=now() where id=j;claimed:=public.crm_guest_claim();
+ outcome:=public.crm_guest_publish_next(j,(claimed->>'lease')::uuid);
+ if (select (progress->>'failures')::integer||'/'||cursor from private.crm_guest_jobs where id=j)<>'0/1000' then raise exception 'Successful part did not reset failures';end if;
+ -- Six failures in a row end the job as an error: the next scheduled read starts over.
+ for attempt in 1..6 loop
   perform public.crm_guest_fail(j,(claimed->>'lease')::uuid,'QA part failed again',60);
   update private.crm_guest_jobs set next_retry_at=now() where id=j;
   exit when (select state from private.crm_guest_jobs where id=j)='error';

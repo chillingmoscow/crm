@@ -25,3 +25,9 @@ test("firstPhoneKey none", () => {
   assert.equal(firstPhoneKey("@igor, без телефона"), null);
   assert.equal(firstPhoneKey(null), null);
 });
+test("firstPhoneKey splits space-joined groups", () => {
+  assert.equal(firstPhoneKey("8 916 482-42-18 8 903 255 55 01"), "9164824218");
+  assert.equal(firstPhoneKey("8 916 482-42-18 2 гостя"), "9164824218");
+  assert.equal(firstPhoneKey("стол 5 8 916 482-42-18"), "9164824218");
+  assert.equal(firstPhoneKey("891648242181234"), null);
+});

@@ -44,7 +44,9 @@ declare u uuid;a uuid;va uuid;h uuid;rm uuid;m uuid;d date;begin
   (a,va,h,'5','QA table 5',1,4,null,false,null,6,null),
   (a,va,h,'6','QA table 6',1,4,null,false,null,7,null),
   (a,va,h,'7','QA table 7',1,4,null,false,null,8,d),
-  (a,va,h,'8','QA table 8',1,4,null,false,null,9,null);
+  (a,va,h,'8','QA table 8',1,4,null,false,null,9,null),
+  (a,va,h,'V2','QA VIP 2',2,8,null,true,3000,10,null),
+  (a,va,h,'9','QA table 9',1,4,null,false,null,11,null);
  insert into public.roles(venue_id,name,code)values(va,'QA hall no cancel','qa_hall_no_cancel')returning id into rm;
  insert into public.role_permissions(role_id,permission_id,granted)select rm,id,true from public.permissions where code in('crm.view_reservations','crm.manage_reservations');
  m:=gen_random_uuid();
@@ -136,6 +138,21 @@ declare d date:=current_setting('test.d')::date;r1 uuid:=current_setting('test.r
  raise notice 'PASS: extend into next booking rejected; deposit recalculated on extend; override needs reason';
 end $$;
 
+-- manual discount survives extend
+do $$
+declare d date:=current_setting('test.d')::date;v uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ v:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Discount'),'startsAt',pg_temp.at(d,'21:00'),'durationMin',120,'partySize',4,'tableIds',jsonb_build_array(pg_temp.tbl('V2')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('deposit',v,'{"final":4000,"reason":"Постоянный гость"}');
+ perform pg_temp.cmd('extend',v,'{"durationMin":180}');
+ if (select (deposit->>'calculated')||'/'||(deposit->>'final')||'/'||(deposit->>'reason') from public.reservations where id=v)<>'9000/7000/Постоянный гость' then raise exception 'Discount not kept on extend: %',(select deposit from public.reservations where id=v);end if;
+ perform pg_temp.cmd('move',v,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('8'))));
+ if (select deposit from public.reservations where id=v) is not null then raise exception 'Non-VIP table kept a deposit';end if;
+ perform pg_temp.cmd('move',v,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('V2'))));
+ if (select (deposit->>'calculated')||'/'||(deposit->>'final')||'/'||coalesce(deposit->>'reason','-') from public.reservations where id=v)<>'9000/9000/-' then raise exception 'Back to VIP must recalculate without the old discount';end if;
+ raise notice 'PASS: manual discount survives extend';
+end $$;
+
 -- cancel needs cancel right; update (перенос) is not a cancellation; no_show counted
 do $$
 declare d date:=current_setting('test.d')::date;c1 uuid;c2 uuid;c3 uuid;g uuid;begin
@@ -178,6 +195,40 @@ declare r jsonb;g uuid;begin
  if (select duration_min::text||'/'||coalesce(guest_id::text,'none') from public.reservations where id=(r->>'id')::uuid)<>'180/none' then raise exception 'Anonymous walk-in wrong';end if;
  perform set_config('test.walk',r->>'id',true);
  raise notice 'PASS: walk_in not counted as late';
+end $$;
+
+-- seat refused while previous guests overstay
+do $$
+declare w uuid;b uuid;s uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')),'partySize',2))->>'id')::uuid;
+ -- Their time ran out an hour ago, the table is not closed: the period no longer holds the table.
+ update public.reservations set starts_at=now()-interval '4 hours',arrived_at=now()-interval '4 hours',duration_min=180 where id=w;
+ update public.reservation_tables set period=tstzrange(now()-interval '4 hours',now()-interval '1 hour') where reservation_id=w;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')),'partySize',2)),'Стол 9 ещё занят: закройте стол предыдущих гостей');
+ -- A booking after their planned end is still allowed; seating it is not.
+ b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA After overstay'),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',b,'{}'),'Стол 9 ещё занят');
+ -- Moving seated guests there is refused too.
+ s:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('5')),'partySize',2))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','move',s,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')))),'Стол 9 ещё занят');
+ -- Closing the overstayed table frees it.
+ perform pg_temp.cmd('finish',w,'{}');
+ perform pg_temp.cmd('seat',b,'{}');
+ if (select state from public.reservations where id=b)<>'seated' then raise exception 'Seat after closing the table failed';end if;
+ perform pg_temp.cmd('finish',s,'{}');
+ raise notice 'PASS: seat refused while previous guests overstay';
+end $$;
+
+-- seat only today and not earlier than 3 hours before the start
+do $$
+declare d date:=current_setting('test.d')::date;e uuid;t uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ e:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Next week'),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',e,'{}'),'Рано сажать: бронь на '||to_char(d,'DD.MM')||' 16:00');
+ t:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Tonight'),'startsAt',now()+interval '4 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',t,'{}'),'Рано сажать');
+ raise notice 'PASS: seat time window';
 end $$;
 
 -- voided not counted in stats; revert rules
@@ -266,6 +317,20 @@ declare d date:=current_setting('test.d')::date;req uuid:=gen_random_uuid();inpu
  raise notice 'PASS: request key retry returns same result';
 end $$;
 
+-- guest search birthday uses the venue business date
+do $$
+declare va uuid:=current_setting('test.va')::uuid;h integer;bd date;x jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ h:=least(23,extract(hour from now() at time zone 'Europe/Moscow')::integer+1);
+ update public.sales_settings set day_start_hour=h where venue_id=va;
+ bd:=private.crm_business_date(now(),'Europe/Moscow',h);
+ update private.crm_guests set local_data=local_data||jsonb_build_object('day',extract(day from bd)::integer,'month',extract(month from bd)::integer) where id=pg_temp.guest_of(current_setting('test.r1')::uuid);
+ select e into x from jsonb_array_elements(public.crm_guest_search(va,'QA Main'))e where e->>'name'='QA Main';
+ if (x->'flags'->>'birthdayToday')::boolean is not true then raise exception 'Search birthday not on business date: %',x;end if;
+ update public.sales_settings set day_start_hour=9 where venue_id=va;
+ raise notice 'PASS: guest search birthday uses business date';
+end $$;
+
 -- device check blocks writes
 do $$begin
  perform pg_temp.as_user(current_setting('test.u'));
@@ -296,6 +361,11 @@ declare n integer;begin
  set local role authenticated;
  update public.venue_tables set name='QA renamed' where code='1' and venue_id=current_setting('test.va')::uuid;
  get diagnostics n=row_count;if n<>1 then raise exception 'Manager could not rename a table';end if;
+ -- archived_by is always the current user, whatever the request says.
+ update public.venue_tables set archived_at=now(),archived_by=current_setting('test.m')::uuid where code='7' and venue_id=current_setting('test.va')::uuid;
+ if (select archived_by from public.venue_tables where code='7' and venue_id=current_setting('test.va')::uuid) is distinct from current_setting('test.u')::uuid then raise exception 'archived_by not forced to the current user';end if;
+ update public.venue_tables set archived_at=null where code='7' and venue_id=current_setting('test.va')::uuid;
+ if (select archived_by from public.venue_tables where code='7' and venue_id=current_setting('test.va')::uuid) is not null then raise exception 'archived_by not cleared on restore';end if;
  begin insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests)select account_id,venue_id,hall_id,'1','dup',1,2 from public.venue_tables where code='1' and venue_id=current_setting('test.va')::uuid;
   raise exception 'Duplicate table code accepted';exception when unique_violation then null;end;
  reset role;

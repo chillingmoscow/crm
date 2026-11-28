@@ -3,7 +3,6 @@ import type {
 } from "./types.ts";
 
 const SOON_MIN = 30; // за сколько минут до начала бронь «скоро придёт»
-const DUE_MIN = 5; // за сколько минут до начала «ждём сейчас»
 const LATE_MIN = 5; // опоздание: жёлтое
 const LATE_RED_MIN = 15; // опоздание: красное
 const NOSHOW_MIN = 30; // опоздание: спросить «не пришли?»
@@ -28,8 +27,8 @@ export function reservationStatus(
   if (late >= NOSHOW_MIN) return { status: "noshow_prompt", minutes: late };
   if (late >= LATE_RED_MIN) return { status: "late_red", minutes: late };
   if (late >= LATE_MIN) return { status: "late", minutes: late };
-  const until = -late; // минут до начала (может быть <= 0 в пределах 5 мин опоздания)
-  if (until <= DUE_MIN) return { status: "due", minutes: Math.max(0, until) };
+  const until = -late; // минут до начала
+  if (until <= 0) return { status: "due", minutes: late }; // время наступило, прошло < 5 мин
   if (until <= SOON_MIN) return { status: "soon", minutes: until };
   return { status: "free", minutes: until };
 }

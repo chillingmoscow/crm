@@ -24,6 +24,10 @@ test("far booking is free", () => {
 test("due within 5 min", () => {
   assert.equal(reservationStatus(res(), 1233, false).status, "due");
 });
+test("before start is soon, not due", () => {
+  assert.deepEqual(reservationStatus(res(), 1228, false), { status: "soon", minutes: 2 });
+  assert.equal(reservationStatus(res(), 1230, false).status, "due");
+});
 test("late yellow at 5", () => {
   assert.deepEqual(reservationStatus(res(), 1235, false), { status: "late", minutes: 5 });
 });

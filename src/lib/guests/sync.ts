@@ -23,6 +23,7 @@ type Published = { done: boolean; cursor?: number };
  * Аренда продлевается каждой частью; по истечении бюджета последняя часть
  * отпускает задание, и следующий запуск продолжит с того же места. */
 const PUBLISH_BUDGET_MS = 15000;
+const PUBLISH_RETRY_SECONDS = 60;
 async function publishParts(
   db: ReturnType<typeof asLooseDb>,
   job: Job,
@@ -51,6 +52,9 @@ export async function processGuestRead() {
   if (claim.error) throw Error("Не удалось получить чтение гостей");
   const job = claim.data as Job | null;
   if (!job) return { idle: true };
+  // Сбой части сохранения — повтор с того же курсора через минуту, без нового
+  // чтения Quick Resto (база ограничивает число повторов).
+  let publishing = job.phase === "publish";
   try {
     // Прерванное сохранение продолжается без нового чтения Quick Resto.
     if (job.phase === "publish")
@@ -91,10 +95,10 @@ export async function processGuestRead() {
             p_payload: result.payload,
           });
     if (saved.error) throw Error(saved.error.message);
-    const published =
-      "publish" in result
-        ? await publishParts(db, job, saved.data as Published)
-        : false;
+    publishing = "publish" in result;
+    const published = publishing
+      ? await publishParts(db, job, saved.data as Published)
+      : false;
     return { id: job.id, phase: job.phase, published };
   } catch (e) {
     const limited = e instanceof SalesRateLimitError;
@@ -106,7 +110,11 @@ export async function processGuestRead() {
       p_job: job.id,
       p_lease: job.lease,
       p_message: message,
-      p_retry_seconds: limited ? Math.ceil(e.retryAfterMs / 1000) : null,
+      p_retry_seconds: limited
+        ? Math.ceil(e.retryAfterMs / 1000)
+        : publishing
+          ? PUBLISH_RETRY_SECONDS
+          : null,
     });
     if (failed.error)
       throw Error("Не удалось сохранить состояние чтения гостей");

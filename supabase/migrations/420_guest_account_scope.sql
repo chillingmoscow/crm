@@ -486,6 +486,18 @@ declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;
 end $$;
 revoke all on function public.crm_guest_publish_next(uuid,uuid,boolean) from public,anon,authenticated;
 grant execute on function public.crm_guest_publish_next(uuid,uuid,boolean) to service_role;
+-- Сбой части сохранения: задание возвращается в очередь и продолжается с курсора, не
+-- больше 5 повторов подряд (дальше — ошибка, следующее чтение начнётся заново). Запрос к
+-- Quick Resto в этой фазе не идёт, поэтому паузу подключению аккаунта не ставим.
+create or replace function public.crm_guest_fail(p_job uuid,p_lease uuid,p_message text,p_retry_seconds integer default null) returns void language plpgsql security definer set search_path='' as $$
+declare j private.crm_guest_jobs;failures integer;retry boolean;begin
+ select * into j from private.crm_guest_jobs where id=p_job and state='running' and lease=p_lease and claimed_at>now()-interval '2 minutes' for update;if not found then return;end if;
+ failures:=case when j.phase='publish' then coalesce((j.progress->>'failures')::integer,0)+1 end;
+ retry:=p_retry_seconds is not null and(j.phase<>'publish' or failures<=5);
+ update private.crm_guest_jobs set state=case when retry then 'pending' else 'error' end,lease=null,claimed_at=null,last_error=left(p_message,1000),next_retry_at=now()+make_interval(secs=>greatest(30,least(900,coalesce(p_retry_seconds,60)))),
+  progress=case when j.phase='publish' then progress||jsonb_build_object('failures',failures) else progress end,updated_at=now() where id=j.id;
+ if p_retry_seconds is not null and j.phase<>'publish' then update public.sales_settings set provider_retry_at=greatest(coalesce(provider_retry_at,now()),now()+make_interval(secs=>greatest(30,least(900,p_retry_seconds)))) where account_id=j.account_id;end if;
+end $$;
 
 create or replace function public.crm_guest_import_legacy(p_venue uuid,p_provider text,p_actor uuid,p_rows jsonb,p_seen jsonb)returns jsonb language plpgsql security definer set search_path=''as $$
 declare a uuid;owner uuid;g private.crm_guests;lk private.crm_guest_links;r jsonb;patch jsonb;before_data jsonb;after_data jsonb;actor text;created_n integer:=0;linked_n integer:=0;skipped_n integer:=0;legacy_hash text;begin

@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { tableCard } from "@/lib/hall/card";
 import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { lateness } from "@/lib/hall/status";
@@ -19,6 +18,21 @@ const UNDO_TOAST_MS = 15_000;
 const FLASH_MS = 1400;
 const CYRILLIC = /[а-яё]/i;
 
+const WIDE_QUERY = "(min-width: 768px)";
+const subscribeWide = (onChange: () => void) => {
+  const mql = window.matchMedia(WIDE_QUERY);
+  mql.addEventListener("change", onChange);
+  return () => mql.removeEventListener("change", onChange);
+};
+
+/**
+ * Широкий экран (≥ 768px), где на карточках есть действия. До гидратации и на
+ * сервере — false: тап на телефоне до запуска эффектов не откроет посадку.
+ */
+function useWideScreen(): boolean {
+  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
+}
+
 const errorText = (e: unknown, fallback: string) => {
   const message = e instanceof Error ? e.message : "";
   return CYRILLIC.test(message) ? message : fallback;
@@ -32,12 +46,26 @@ const errorText = (e: unknown, fallback: string) => {
  */
 export function TablesView() {
   const hall = useHall();
-  const isMobile = useIsMobile();
-  const canAct = hall.day.canManage && !isMobile;
+  // Кнопки рисуются по праву (на телефоне их прячет CSS — разметка сервера не прыгает),
+  // а нажатия и окно посадки работают только на широком экране после гидратации.
+  const canAct = hall.day.canManage;
+  const wide = useWideScreen();
+  const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);
   const [arriving, setArriving] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
+  // Ключ запроса на действие с бронью (действие + бронь + ревизия): повтор после сетевой
+  // ошибки уходит с тем же ключом, и база вернёт прежний результат, а не «бронь изменилась».
+  const requests = useRef(new Map<string, string>());
+  const requestFor = useCallback((key: string) => {
+    let request = requests.current.get(key);
+    if (!request) {
+      request = crypto.randomUUID();
+      requests.current.set(key, request);
+    }
+    return request;
+  }, []);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const { scope, day, nowMin, isToday, finder, fits } = hall;
@@ -59,16 +87,18 @@ export function TablesView() {
   }, []);
 
   const undo = useCallback(async (result: SeatedResult, tableId: string) => {
+    const key = `revert:${result.id}:${result.revision}`;
     try {
       await hall.apply(await reservationCommand("revert", {
-        id: result.id, revision: result.revision, request: crypto.randomUUID(), input: {},
+        id: result.id, revision: result.revision, request: requestFor(key), input: {},
       }));
+      requests.current.delete(key);
       highlight(tableId);
       toast.success("Посадка отменена");
     } catch (e) {
       toast.error(errorText(e, "Не удалось отменить посадку"));
     }
-  }, [hall, highlight]);
+  }, [hall, highlight, requestFor]);
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -89,10 +119,12 @@ export function TablesView() {
     if (arriving) return;
     setArriving(r.id);
     const late = lateness(r.startMin, nowMin, r.channel);
+    const key = `seat:${r.id}:${r.revision}`;
     try {
       const result = await hall.apply(await reservationCommand("seat", {
-        id: r.id, revision: r.revision, request: crypto.randomUUID(), input: {},
+        id: r.id, revision: r.revision, request: requestFor(key), input: {},
       }));
+      requests.current.delete(key);
       highlight(t.id);
       toast.success(
         `${firstName(r.guest)} за столом ${t.code}${late > 0 ? ` · опоздание ${late} мин записано в историю` : ""}`,
@@ -103,7 +135,7 @@ export function TablesView() {
     } finally {
       setArriving(null);
     }
-  }, [arriving, hall, nowMin, highlight, undo]);
+  }, [arriving, hall, nowMin, highlight, undo, requestFor]);
 
   return (
     <div className="space-y-8">
@@ -120,9 +152,10 @@ export function TablesView() {
                   fit={fits?.get(t.id)}
                   fitRange={fitRange}
                   canAct={canAct}
+                  interactive={interactive}
                   isToday={isToday}
                   flash={flash === t.id}
-                  selected={canAct && isToday && seatId === t.id}
+                  selected={interactive && isToday && seatId === t.id}
                   arriving={model.main !== null && arriving === model.main.id}
                   onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
@@ -137,7 +170,7 @@ export function TablesView() {
                 <SeatAnchor
                   key={t.id}
                   table={t}
-                  open={canAct && isToday && seatId === t.id}
+                  open={interactive && isToday && seatId === t.id}
                   onOpenChange={(open) => setSeatId(open ? t.id : null)}
                   style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}

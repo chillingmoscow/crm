@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, Phone, ScanFace, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,7 @@ export function TableCard({
   fit,
   fitRange,
   canAct,
+  interactive,
   isToday,
   flash,
   selected,
@@ -46,8 +47,10 @@ export function TableCard({
   fit: TableFit | undefined;
   /** «22:00–01:00» — промежуток подбора для подписи «Подходит на …». */
   fitRange: string;
-  /** Есть право менять брони (на телефоне кнопки всё равно скрыты). */
+  /** Есть право менять брони: кнопки рисуются (на телефоне их скрывает CSS). */
   canAct: boolean;
+  /** Карточка и окно посадки откликаются на нажатие: широкий экран, после гидратации. */
+  interactive: boolean;
   isToday: boolean;
   /** Подсветить карточку после действия. */
   flash: boolean;
@@ -62,7 +65,8 @@ export function TableCard({
   const { kind, main, following } = model;
   const free = kind === "free";
   const canSeat = canAct && free && isToday;
-  const clickable = canAct && free;
+  const clickable = interactive && free;
+  const activate = canSeat ? onSeat : onBook;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
 
@@ -133,12 +137,20 @@ export function TableCard({
 
   return (
     <div
-      role="group"
-      aria-label={`Стол ${table.code}`}
-      onClick={clickable ? (canSeat ? onSeat : onBook) : undefined}
+      role={clickable ? "button" : "group"}
+      tabIndex={clickable ? 0 : undefined}
+      aria-label={clickable ? `Стол ${table.code}: ${canSeat ? "посадить или забронировать" : "забронировать"}` : `Стол ${table.code}`}
+      onClick={clickable ? activate : undefined}
+      onKeyDown={clickable ? (e: KeyboardEvent) => {
+        // Только сама карточка: Enter на кнопке внутри — действие кнопки.
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        activate();
+      } : undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm md:min-h-44",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
+        clickable && "outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/30",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         clickable && dim && "md:cursor-pointer",

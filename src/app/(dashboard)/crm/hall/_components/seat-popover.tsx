@@ -53,9 +53,13 @@ export function SeatPopover({
   const [request] = useState(() => crypto.randomUUID());
 
   // Следующая бронь стола — от «сейчас», а не от момента открытия окна.
-  const next = tableState(table, hall.day.reservations, hall.nowMin).next;
+  const state = tableState(table, hall.day.reservations, hall.nowMin);
+  const next = state.next;
   const gap = next ? next.startMin - hall.nowMin : null;
-  const blocked = gap !== null && gap < WALK_IN_MIN_GAP;
+  // Пока окно открыто, стол могли занять с другого устройства — база всё равно откажет.
+  const occupied = state.current !== null;
+  const closed = state.status === "closed";
+  const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
   const nextGuest = hall.day.reservations.find((r) => r.id === next?.id)?.guest ?? null;
 
   const sub = [
@@ -138,8 +142,14 @@ export function SeatPopover({
           {guest ? <PickedGuest guest={guest} onClear={() => setGuest(null)} /> : <GuestSearch onPick={setGuest} />}
         </div>
 
-        {next ? (
-          blocked ? (
+        {occupied || closed ? (
+          <Note warn icon={<AlertTriangle />}>
+            {closed
+              ? "Стол закрыт на сегодня — посадить сюда нельзя."
+              : "За столом уже сидят гости — сначала закройте стол или выберите другой."}
+          </Note>
+        ) : next ? (
+          gap !== null && gap < WALK_IN_MIN_GAP ? (
             <Note warn icon={<AlertTriangle />}>
               В {formatClock(next.startMin)} здесь бронь: {firstName(nextGuest)}, {guestCount(next.partySize)}. До неё меньше{" "}
               {WALK_IN_MIN_GAP} минут — без брони сюда не посадить.

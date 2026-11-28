@@ -298,7 +298,8 @@ revoke all on function public.crm_guest_find_or_create(uuid,text,text,text,uuid)
 grant execute on function public.crm_guest_find_or_create(uuid,text,text,text,uuid) to authenticated;
 
 -- Поиск гостя для брони: до 6 гостей аккаунта по имени, телефону (от 2 цифр) или логину.
--- Телефон в ответе — только с правом на подробности. Статистику подставит миграция 421.
+-- Телефон в ответе и поиск по части номера или логина — только с правом на подробности.
+-- Статистику подставит миграция 421.
 create function public.crm_guest_search(p_venue uuid,p_query text) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.view_reservations','crm.manage_reservations']);q text:=lower(trim(coalesce(p_query,'')));d text;lq text;exact text;today date;details boolean:=public.has_permission('crm.view_guest_details');rows jsonb;begin
  if length(q)>120 then raise exception 'Слишком длинный запрос';end if;
@@ -312,8 +313,12 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.vi
  ),m as(
   select *,case when exact is not null and phone_key=exact then 0 when left(lower(coalesce(data->>'name','')),length(q))=q then 1 else 2 end rank from c
   where position(q in lower(coalesce(data->>'name','')))>0
-   or(length(d)>=2 and phone_key is not null and(position(d in phone_key)>0 or(d~'^[78]' and length(d) between 4 and 11 and left(phone_key,length(d)-1)=substr(d,2))))
-   or(length(lq)>=2 and exists(select 1 from jsonb_array_elements(c.logins)e where position(lq in lower(ltrim(e->>'value','@')))>0))
+   -- Без права на подробности — только полный номер или логин целиком: по частям
+   -- цифр и логина иначе можно перебрать телефоны гостей.
+   or(details and length(d)>=2 and phone_key is not null and(position(d in phone_key)>0 or(d~'^[78]' and length(d) between 4 and 11 and left(phone_key,length(d)-1)=substr(d,2))))
+   or(not details and exact is not null and phone_key=exact)
+   or(details and length(lq)>=2 and exists(select 1 from jsonb_array_elements(c.logins)e where position(lq in lower(ltrim(e->>'value','@')))>0))
+   or(not details and lq<>'' and exists(select 1 from jsonb_array_elements(c.logins)e where lower(ltrim(e->>'value','@'))=lq))
   order by rank,lower(data->>'name'),id limit 6
  )select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',data->>'name','phone',case when details and phone_key is not null then '+7'||phone_key end,'group',data->>'groupTitle','discount',data->'discountPercent',
   'flags',jsonb_build_object('regular',coalesce((data->>'regular')::boolean,false),'faceId',face_id,'birthdayToday',coalesce((data->>'day')::integer=extract(day from today)::integer and(data->>'month')::integer=extract(month from today)::integer,false)),

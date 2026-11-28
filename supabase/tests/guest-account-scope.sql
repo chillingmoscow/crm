@@ -177,15 +177,31 @@ declare va uuid:=current_setting('test.va')::uuid;g2 uuid:=current_setting('test
  raise notice 'PASS: duplicate phone on update rejected, logins/cars/faceId stored';
 end $$;
 
--- reservation right can create a minimal guest but not edit guests.
+-- partial phone search with details
 do $$
 declare va uuid:=current_setting('test.va')::uuid;x jsonb;begin
+ perform set_config('request.jwt.claim.sub',current_setting('test.u'),true);perform set_config('app.ctx_ready','0',true);
+ x:=public.crm_guest_search(va,'916');
+ if not exists(select 1 from jsonb_array_elements(x)e where e->>'id'=current_setting('test.g1') and e->>'phone'='+79164824218') then raise exception 'Partial phone with details not found: %',x;end if;
+ if jsonb_array_length(public.crm_guest_search(va,'+7916'))<1 or jsonb_array_length(public.crm_guest_search(va,'qa_newc'))<>1 then raise exception 'Prefix phone / partial login with details not found';end if;
+ raise notice 'PASS: partial phone search with details';
+end $$;
+
+-- reservation right can create a minimal guest but not edit guests.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;x jsonb;y jsonb;begin
  perform set_config('request.jwt.claim.sub',current_setting('test.h'),true);perform set_config('app.ctx_ready','0',true);
  x:=public.crm_guest_find_or_create(va,'QA hostess guest','telegram','@qa_hostess_guest',gen_random_uuid());
  if (x->>'created')::boolean is distinct from true then raise exception 'Reservation right could not create a guest';end if;
  if (select logins from private.crm_guests where id=(x->>'id')::uuid) is distinct from '[{"kind":"telegram","value":"@qa_hostess_guest"}]'::jsonb then raise exception 'Login contact not stored';end if;
  if public.crm_guest_find_or_create(va,'QA again','phone','89164824218',gen_random_uuid())->>'id' is distinct from current_setting('test.g1') then raise exception 'Hostess duplicated a known phone';end if;
- if public.crm_guest_search(va,'9164')->0->>'phone' is not null then raise exception 'Phone shown without details right';end if;
+ -- no partial phone search without details
+ if jsonb_array_length(public.crm_guest_search(va,'916'))<>0 or jsonb_array_length(public.crm_guest_search(va,'9164824'))<>0 then raise exception 'Partial phone matched without details right';end if;
+ if jsonb_array_length(public.crm_guest_search(va,'qa_hostess'))<>0 then raise exception 'Partial login matched without details right';end if;
+ y:=public.crm_guest_search(va,'8 916 482-42-18');
+ if jsonb_array_length(y)<>1 or y->0->>'id' is distinct from current_setting('test.g1') or y->0->>'phone' is not null then raise exception 'Full phone without details: wrong result %',y;end if;
+ if jsonb_array_length(public.crm_guest_search(va,'@QA_Hostess_Guest'))<>1 or jsonb_array_length(public.crm_guest_search(va,'qa_hostess_guest'))<>1 then raise exception 'Exact login without details not found';end if;
+ if jsonb_array_length(public.crm_guest_search(va,'QA hostess'))<1 then raise exception 'Name search without details broken';end if;
  begin perform public.crm_guest_command(va,'update',(x->>'id')::uuid,1,gen_random_uuid(),'{"note":"QA"}','QA denied');raise exception 'Reservation right edited a guest';
  exception when raise_exception then if sqlerrm<>'Нет доступа к гостям' then raise;end if;end;
  perform set_config('request.jwt.claim.sub',current_setting('test.n'),true);perform set_config('app.ctx_ready','0',true);
@@ -193,7 +209,7 @@ declare va uuid:=current_setting('test.va')::uuid;x jsonb;begin
  exception when raise_exception then if sqlerrm<>'Нет доступа к гостям' then raise;end if;end;
  begin perform public.crm_guest_search(va,'QA');raise exception 'User without rights searched guests';
  exception when raise_exception then if sqlerrm<>'Нет доступа к гостям' then raise;end if;end;
- raise notice 'PASS: reservation right can create minimal guest';
+ raise notice 'PASS: reservation right can create minimal guest; no partial phone search without details';
 end $$;
 
 -- archived card frees its phone; restoring it over a live owner is refused.

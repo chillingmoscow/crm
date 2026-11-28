@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mapHallDay } from "./map.ts";
+
+const guest = (stats: Record<string, number>, phone: string | null = null) => ({
+  id: "g1", name: "Анна", phone,
+  flags: { regular: false, faceId: false, birthdayToday: false, rulesAck: true },
+  stats: { visits: 0, late: 0, avgLate: 0, noshow: 0, cancel: 0, lastVisit: null, ...stats },
+  note: null, prefs: [], cars: [], mixes: null,
+});
+const reservation = (startsAt: string, g: unknown, extra: Record<string, unknown> = {}) => ({
+  id: "r1", revision: 3, tableIds: ["t1"], guestId: "g1", startsAt, durationMin: 120, partySize: 2,
+  state: "booked", confirmed: true, arrivedAt: null, finishedAt: null, channel: "call", lateMin: null,
+  wishes: null, wants: {}, cars: [], hookah: null, rulesAck: false, deposit: null, createdAt: startsAt,
+  guest: g, ...extra,
+});
+const day = (reservations: unknown[], canSeeDetails = true) => ({
+  now: "2026-11-28T18:00:00Z", businessDate: "2026-11-28", timezone: "Europe/Moscow", dayStartHour: 9,
+  halls: [{ id: "h", name: "Зал", sortOrder: 0 }],
+  tables: [{ id: "t1", hallId: "h", code: "1", name: "Стол 1", minGuests: 1, maxGuests: 4, console: null,
+    isVip: false, vipHourPrice: null, sortOrder: 0, closedOn: null, closedToday: false, archived: false }],
+  reservations, canManage: true, canCancel: false, canSeeDetails,
+});
+
+test("maps after-midnight start to minutes > 1440", () => {
+  // 01:30 МСК 29.11 = 22:30 UTC 28.11, рабочая дата 28.11
+  const out = mapHallDay(day([reservation("2026-11-28T22:30:00Z", guest({}))]));
+  assert.equal(out.reservations[0].startMin, 1530);
+  assert.equal(out.nowMin, 21 * 60);
+});
+
+test("oftenLate threshold 30%", () => {
+  const at = (v: number, l: number) =>
+    mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({ visits: v, late: l }))])).reservations[0].guest!.flags.oftenLate;
+  assert.equal(at(10, 3), true);
+  assert.equal(at(10, 2), false);
+  assert.equal(at(0, 0), false);
+});
+
+test("phone hidden without details right", () => {
+  const raw = (d: boolean) => day([reservation("2026-11-28T17:00:00Z", guest({}, "+79990001122"))], d);
+  assert.equal(mapHallDay(raw(false)).reservations[0].guest!.phone, null);
+  assert.equal(mapHallDay(raw(true)).reservations[0].guest!.phone, "+79990001122");
+});

@@ -1,0 +1,161 @@
+import { toDayMinutes } from "./time.ts";
+import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
+
+export type HallGuest = {
+  id: string;
+  name: string;
+  phone: string | null;
+  flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
+  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number };
+  note: string | null;
+  prefs: string[];
+  mixes: null;
+};
+export type GuestHit = HallGuest & { group: string | null; discount: number | null };
+export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
+export type Hookah = { prepare: boolean; mix: string | null };
+
+export type HallDayReservation = HallReservation & {
+  guest: HallGuest | null;
+  wishes: string | null;
+  cars: string[];
+  deposit: Deposit | null;
+  hookah: Hookah | null;
+  rulesAck: boolean;
+};
+
+export type HallDay = {
+  now: string;
+  businessDate: string;
+  timezone: string;
+  dayStartHour: number;
+  nowMin: number;
+  halls: { id: string; name: string }[];
+  tables: HallTable[];
+  reservations: HallDayReservation[];
+  canManage: boolean;
+  canCancel: boolean;
+  canSeeDetails: boolean;
+};
+
+type Obj = Record<string, unknown>;
+
+const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
+const num = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** Гость в ответе зала и поиска; телефон и заметки скрыты, если нет права на детали. */
+export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null {
+  if (!raw || typeof raw !== "object") return null;
+  const g = obj(raw);
+  const flags = obj(g.flags);
+  const st = obj(g.stats);
+  const stats = {
+    visits: num(st.visits), late: num(st.late), avgLate: num(st.avgLate),
+    noshow: num(st.noshow), cancel: num(st.cancel),
+  };
+  return {
+    id: String(g.id),
+    name: str(g.name) ?? "без имени",
+    phone: canSeeDetails ? str(g.phone) : null,
+    flags: {
+      regular: flags.regular === true,
+      faceId: flags.faceId === true,
+      birthdayToday: flags.birthdayToday === true,
+      oftenLate: stats.visits > 0 && stats.late / stats.visits >= 0.3,
+    },
+    stats,
+    note: canSeeDetails ? str(g.note) : null,
+    prefs: canSeeDetails ? strs(g.prefs) : [],
+    mixes: null,
+  };
+}
+
+export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | null {
+  const base = mapGuest(raw, canSeeDetails);
+  if (!base) return null;
+  const g = obj(raw);
+  return {
+    ...base,
+    group: str(g.group),
+    discount: typeof g.discount === "number" ? g.discount : null,
+  };
+}
+
+function mapDeposit(raw: unknown): Deposit | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = obj(raw);
+  return {
+    calculated: num(d.calculated), final: num(d.final),
+    reason: str(d.reason), changedBy: str(d.changedBy),
+  };
+}
+
+function mapHookah(raw: unknown): Hookah | null {
+  if (!raw || typeof raw !== "object") return null;
+  const h = obj(raw);
+  return { prepare: h.prepare === true, mix: str(h.mix) };
+}
+
+/** Ответ `crm_hall_day` → типы экрана «Зал»; время переводится в минуты рабочего дня. */
+export function mapHallDay(raw: unknown): HallDay {
+  const r = obj(raw);
+  const businessDate = String(r.businessDate);
+  const timezone = String(r.timezone);
+  const now = String(r.now);
+  const canSeeDetails = r.canSeeDetails === true;
+  const min = (iso: unknown): number | null =>
+    typeof iso === "string" ? toDayMinutes(iso, businessDate, timezone) : null;
+
+  const tables: HallTable[] = (Array.isArray(r.tables) ? r.tables : []).map((x) => {
+    const t = obj(x);
+    return {
+      id: String(t.id), hallId: String(t.hallId), code: String(t.code), name: String(t.name),
+      minGuests: num(t.minGuests, 1), maxGuests: num(t.maxGuests, 1),
+      console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
+      isVip: t.isVip === true,
+      vipHourPrice: typeof t.vipHourPrice === "number" ? t.vipHourPrice : null,
+      sortOrder: num(t.sortOrder),
+      closedToday: t.closedToday === true,
+    };
+  });
+
+  const reservations: HallDayReservation[] = (Array.isArray(r.reservations) ? r.reservations : []).map((x) => {
+    const v = obj(x);
+    const guest = mapGuest(v.guest, canSeeDetails);
+    const rawGuest = obj(v.guest);
+    return {
+      id: String(v.id),
+      revision: num(v.revision, 1),
+      tableIds: strs(v.tableIds),
+      guestId: str(v.guestId),
+      startMin: min(v.startsAt) ?? 0,
+      durationMin: num(v.durationMin),
+      partySize: num(v.partySize, 1),
+      state: String(v.state) as ReservationState,
+      confirmed: v.confirmed === true,
+      arrivedMin: min(v.arrivedAt),
+      finishedMin: min(v.finishedAt),
+      channel: String(v.channel) as Channel,
+      lateMin: typeof v.lateMin === "number" ? v.lateMin : null,
+      guest,
+      wishes: str(v.wishes),
+      cars: strs(v.cars),
+      deposit: mapDeposit(v.deposit),
+      hookah: mapHookah(v.hookah),
+      rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
+    };
+  });
+
+  return {
+    now, businessDate, timezone,
+    dayStartHour: num(r.dayStartHour),
+    nowMin: toDayMinutes(now, businessDate, timezone),
+    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name) })),
+    tables, reservations,
+    canManage: r.canManage === true,
+    canCancel: r.canCancel === true,
+    canSeeDetails,
+  };
+}

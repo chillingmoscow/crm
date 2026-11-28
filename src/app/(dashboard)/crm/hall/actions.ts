@@ -1,0 +1,73 @@
+"use server";
+
+import { z } from "zod";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { mapGuestHit, mapHallDay, type GuestHit, type HallDay } from "@/lib/hall/map";
+import {
+  reservationInputSchema, type ReservationAction, type ReservationCommandInput,
+} from "@/lib/hall/schema";
+import { createClient, getCachedPermissions } from "@/lib/supabase/server";
+import type { Json } from "@/types/database";
+
+async function activeVenue() {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_active_venue_id");
+  if (error || typeof data !== "string") throw new Error("Выберите заведение");
+  return { supabase, venueId: data };
+}
+
+export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> {
+  return actionResult(async () => {
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте дату").parse(date);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: day });
+    if (error) throw new Error(error.message);
+    return mapHallDay(data);
+  }, "Не удалось загрузить зал");
+}
+
+export async function searchGuests(query: string): Promise<ActionResult<GuestHit[]>> {
+  return actionResult(async () => {
+    const q = z.string().max(100, "Запрос слишком длинный").parse(query).trim();
+    if (q.length < 2) return [];
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_guest_search", { p_venue: venueId, p_query: q });
+    if (error) throw new Error(error.message);
+    const details = (await getCachedPermissions()).includes("crm.view_guest_details");
+    return (Array.isArray(data) ? data : [])
+      .map((row) => mapGuestHit(row, details))
+      .filter((hit): hit is GuestHit => hit !== null);
+  }, "Не удалось найти гостей");
+}
+
+const commandSchema = z.object({
+  id: z.string().uuid().optional(),
+  revision: z.number().int().min(1).optional(),
+  request: z.string().uuid("Повторите действие"),
+  input: z.unknown(),
+});
+
+/** `request` задаёт клиент: повтор с тем же значением не создаёт вторую бронь. */
+export async function reservationCommand(
+  action: ReservationAction,
+  command: ReservationCommandInput,
+): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const schema = reservationInputSchema[action];
+    if (!schema) throw new Error("Неизвестное действие");
+    const cmd = commandSchema.parse(command);
+    const input = schema.parse(cmd.input ?? {});
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_reservation_command", {
+      p_venue: venueId,
+      p_action: action,
+      p_id: (cmd.id ?? null) as string, // null, не undefined: PostgREST ищет функцию по всем аргументам
+      p_revision: (cmd.revision ?? null) as number,
+      p_request: cmd.request,
+      p_input: input as Json,
+    });
+    if (error) throw new Error(error.message);
+    const out = z.object({ id: z.string(), revision: z.number() }).parse(data);
+    return { id: out.id, revision: out.revision };
+  }, "Не удалось сохранить бронь");
+}

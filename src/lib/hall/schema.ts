@@ -1,0 +1,78 @@
+import { z } from "zod";
+
+export type ReservationAction =
+  | "create" | "walk_in" | "update" | "details" | "deposit" | "seat" | "move"
+  | "extend" | "finish" | "cancel" | "no_show" | "revert";
+
+const uuid = z.string().uuid("Проверьте выбранный стол или гостя");
+const tableIds = z.array(uuid).min(1, "Выберите стол").max(8, "Выберите стол");
+const channel = z.enum(["call", "telegram", "whatsapp", "instagram"], { message: "Укажите, откуда бронь" });
+const partySize = z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей");
+const durationMin = z.number({ message: "Проверьте продолжительность брони" }).int()
+  .min(30, "Проверьте продолжительность брони").max(900, "Проверьте продолжительность брони");
+const wishes = z.string().max(2000, "Пожелания слишком длинные").nullable();
+const reason = z.string().max(500, "Причина слишком длинная").nullable();
+const wants = z.object({
+  console: z.enum(["ps4", "ps5"]).nullable().optional(),
+  vip: z.boolean().optional(),
+}).strict();
+
+/** Гость брони: существующий или минимальная карточка (имя + контакт). */
+const guestRef = z.union([
+  z.object({ id: uuid }).strict(),
+  z.object({
+    name: z.string().max(200).nullable().optional(),
+    contactKind: z.string().max(40).nullable().optional(),
+    contact: z.string().max(200).nullable().optional(),
+  }).strict(),
+]);
+const startsAt = z.string({ message: "Проверьте время брони" }).min(1, "Проверьте время брони");
+
+export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
+  create: z.object({
+    startsAt, durationMin, partySize, tableIds, channel, guest: guestRef,
+    wants: wants.nullable().optional(), wishes: wishes.optional(),
+  }).strict(),
+  walk_in: z.object({
+    partySize, tableIds, guest: guestRef.nullable().optional(),
+  }).strict(),
+  update: z.object({
+    startsAt: startsAt.optional(), durationMin: durationMin.optional(), partySize: partySize.optional(),
+    tableIds: tableIds.optional(), guest: guestRef.nullable().optional(), channel: z.enum(["call", "telegram", "whatsapp", "instagram", "walk_in"]).optional(),
+    wishes: wishes.optional(), confirmed: z.boolean().optional(), wants: wants.nullable().optional(),
+  }).strict(),
+  details: z.object({
+    cars: z.array(z.string().trim().min(1, "Проверьте номера машин").max(20, "Проверьте номера машин")).max(20, "Проверьте номера машин").optional(),
+    hookah: z.object({ prepare: z.boolean(), mix: z.string().max(200, "Проверьте кальян к приходу").nullable().optional() }).strict().nullable().optional(),
+    rulesAck: z.boolean().optional(),
+    wishes: wishes.optional(),
+    channel: z.enum(["call", "telegram", "whatsapp", "instagram", "walk_in"]).optional(),
+    phone: z.string().max(40, "Проверьте номер телефона гостя").nullable().optional(),
+  }).strict(),
+  deposit: z.object({
+    final: z.number({ message: "Проверьте сумму депозита" }).min(0, "Проверьте сумму депозита"),
+    reason: reason.optional(),
+  }).strict(),
+  seat: z.object({}).strict(),
+  move: z.object({ tableIds }).strict(),
+  extend: z.object({ durationMin }).strict(),
+  finish: z.object({}).strict(),
+  cancel: z.object({ reason: reason.optional() }).strict(),
+  no_show: z.object({ reason: reason.optional() }).strict(),
+  revert: z.object({}).strict(),
+};
+
+export type ReservationCommandInput = { id?: string; revision?: number; request: string; input: unknown };
+
+export const venueTableSchema = z.object({
+  id: z.string().uuid().optional(),
+  hallId: z.string().uuid("Выберите зал"),
+  code: z.string().trim().min(1, "Укажите номер стола").max(8, "Номер стола слишком длинный"),
+  name: z.string().trim().min(1, "Укажите название стола").max(60, "Название слишком длинное"),
+  minGuests: z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей"),
+  maxGuests: z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей"),
+  console: z.enum(["ps4", "ps5"]).nullable(),
+  isVip: z.boolean(),
+  vipHourPrice: z.number({ message: "Проверьте цену часа" }).min(0, "Проверьте цену часа").max(1_000_000, "Проверьте цену часа").nullable(),
+}).refine((v) => v.minGuests <= v.maxGuests, { message: "Минимум гостей больше максимума", path: ["minGuests"] });
+export type VenueTableInput = z.infer<typeof venueTableSchema>;

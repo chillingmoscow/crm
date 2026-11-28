@@ -271,6 +271,50 @@ do $$begin
  update public.profiles set active_venue_id=current_setting('test.va')::uuid where id=current_setting('test.u')::uuid;
 end $$;
 
+-- Venue B reads its own Quick Resto: same phone twice stays two guests; a phone known
+-- from venue A links (one client each); a second client of the same guest in B does not.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;provider text;facts jsonb;j uuid;lease uuid;x uuid;y uuid;z uuid;begin
+ perform set_config('request.jwt.claim.sub','',true);perform set_config('app.ctx_ready','0',true);
+ insert into public.sales_settings(account_id,venue_id)values(a,vb)on conflict(venue_id)do nothing;
+ provider:=private.finance_execution_provider(a,vb);
+ facts:=jsonb_build_array(
+  jsonb_build_object('id',700000001,'name','QA shared A','contacts','+7 905 111 22 33','groupId',null,'groupTitle',null,'discountPercent',null,'day',null,'month',null,'year',null,'issues','[]'::jsonb),
+  jsonb_build_object('id',700000002,'name','QA shared B','contacts','8 905 111-22-33','groupId',null,'groupTitle',null,'discountPercent',null,'day',null,'month',null,'year',null,'issues','[]'::jsonb),
+  jsonb_build_object('id',700000003,'name','QA newcomer in B','contacts','+7 999 000-00-01','groupId',null,'groupTitle',null,'discountPercent',null,'day',null,'month',null,'year',null,'issues','[]'::jsonb),
+  jsonb_build_object('id',700000004,'name','QA second client of g1','contacts','+7 916 482-42-18','groupId',null,'groupTitle',null,'discountPercent',null,'day',null,'month',null,'year',null,'issues','[]'::jsonb));
+ lease:=gen_random_uuid();insert into private.crm_guest_jobs(account_id,venue_id,state,phase,cursor,payload,request,lease,claimed_at)
+ select a,vb,'running','verify',4,jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups','[]'::jsonb,'verifiedGroups','[]'::jsonb),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now() from public.sales_settings where venue_id=vb returning id into j;
+ perform public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
+ -- same phone twice in one venue stays two guests
+ select guest_id into x from private.crm_guest_links where venue_id=vb and qr_id=700000001;
+ select guest_id into y from private.crm_guest_links where venue_id=vb and qr_id=700000002;
+ if x=y or (select count(*) from private.crm_guests where id in(x,y) and phone_key is null)<>2 then raise exception 'Two clients with one phone in one venue were merged or keyed';end if;
+ if (select count(*) from private.crm_guest_history where guest_id in(x,y) and action='phone_conflict')<>2 then raise exception 'Shared phone conflict not recorded';end if;
+ -- shared phone across venues links (one client each)
+ if (select guest_id from private.crm_guest_links where venue_id=vb and qr_id=700000003) is distinct from current_setting('test.g2')::uuid then raise exception 'Phone known from venue A did not link in venue B';end if;
+ -- the guest already has a client in B: a second B client with that phone is a separate card
+ select guest_id into z from private.crm_guest_links where venue_id=vb and qr_id=700000004;
+ if z=current_setting('test.g1')::uuid or (select phone_key from private.crm_guests where id=z) is not null then raise exception 'Second client in one venue merged into the guest';end if;
+ if not exists(select 1 from private.crm_guest_history where guest_id=z and action='phone_conflict' and reason like '%«QA Phone guest»%') then raise exception 'Second-client conflict not recorded';end if;
+ raise notice 'PASS: same phone twice in one venue stays two guests; shared phone across venues links (one client each)';
+end $$;
+
+-- A full Quick Resto base publishes in one transaction: one account lock, no lock per phone.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;provider text;facts jsonb;j uuid;lease uuid;outcome jsonb;started timestamptz:=clock_timestamp();n0 bigint;begin
+ perform set_config('request.jwt.claim.sub','',true);perform set_config('app.ctx_ready','0',true);
+ provider:=private.finance_execution_provider(a,vb);
+ select jsonb_agg(jsonb_build_object('id',600000000+i,'name','QA bulk '||i,'contacts','+7 9'||lpad(i::text,9,'0'),'groupId',null,'groupTitle',null,'discountPercent',null,'day',null,'month',null,'year',null,'issues','[]'::jsonb)order by i)into facts from generate_series(1,20000)i;
+ lease:=gen_random_uuid();insert into private.crm_guest_jobs(account_id,venue_id,state,phase,cursor,payload,request,lease,claimed_at)
+ select a,vb,'running','verify',20000,jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups','[]'::jsonb,'verifiedGroups','[]'::jsonb),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now() from public.sales_settings where venue_id=vb returning id into j;
+ select count(*) into n0 from pg_locks where locktype='advisory' and pid=pg_backend_pid();
+ outcome:=public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
+ if (outcome->>'created')::integer<>20000 or (select count(*) from private.crm_guests where account_id=a and phone_key like '900%')<20000 then raise exception 'Bulk publish incomplete: %',outcome;end if;
+ if (select count(*) from pg_locks where locktype='advisory' and pid=pg_backend_pid())-n0>3 then raise exception 'Bulk publish kept per-phone locks';end if;
+ raise notice 'PASS: 20000 QR clients published in one transaction (% s)',round(extract(epoch from clock_timestamp()-started)::numeric,1);
+end $$;
+
 -- anon cannot execute; private storage stays closed.
 do $$begin
  if has_function_privilege('anon','public.crm_guest_find_or_create(uuid,text,text,text,uuid)','execute') or has_function_privilege('anon','public.crm_guest_search(uuid,text)','execute') then raise exception 'anon can execute new guest functions';end if;

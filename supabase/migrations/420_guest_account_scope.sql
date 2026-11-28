@@ -79,7 +79,7 @@ revoke all on private.crm_guest_links from public,anon,authenticated,service_rol
 insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data,missing,updated_at)
  select account_id,venue_id,id,qr_id,source_data-'sourceMissing',coalesce((source_data->>'sourceMissing')::boolean,false),updated_at from private.crm_guests where qr_id is not null;
 -- Данных источника без id клиента быть не должно; если есть — не теряем их.
-update private.crm_guests set local_data=(source_data-'sourceMissing')||local_data where qr_id is null and source_data<>'{}';
+update private.crm_guests set local_data=(source_data-array['sourceMissing','groupId','groupTitle','discountPercent','issues'])||local_data where qr_id is null and source_data<>'{}';
 alter table private.crm_guests drop constraint crm_guests_venue_id_qr_id_key,drop constraint crm_guests_venue_id_legacy_id_key;
 alter table private.crm_guests drop column qr_id,drop column source_data;
 alter table private.crm_guests add constraint crm_guests_account_id_legacy_id_key unique(account_id,legacy_id);
@@ -113,30 +113,46 @@ create function private.crm_guest_name(g private.crm_guests,v uuid) returns text
  select coalesce(nullif(trim(private.crm_guest_data(g,v)->>'name'),''),'без имени')
 $$;
 revoke all on function private.crm_guest_name(private.crm_guests,uuid) from public,anon,authenticated,service_role;
--- Пересчёт ключа телефона. Совпадение с живым гостем: strict — ошибка с именем,
--- иначе ключ не меняется и возвращается id того гостя.
-create function private.crm_guest_set_key(p_guest uuid,v uuid,strict boolean) returns uuid language plpgsql set search_path='' as $$
+-- Блокировки телефонов. Чтение Quick Resto (десятки тысяч клиентов) берёт одну
+-- исключительную блокировку аккаунта и ни одной на номер: блокировка на каждый номер
+-- переполняет таблицу блокировок и в порядке фактов может взаимно заблокировать два
+-- чтения. Одиночные операции (бронь, карточка) — разделяемая на аккаунт + своя на номер.
+-- Порядок везде: блокировка аккаунта раньше блокировок строк гостей.
+create function private.crm_guest_phone_lock(a uuid,k text) returns void language plpgsql set search_path='' as $$
+begin
+ perform pg_advisory_xact_lock_shared(hashtextextended('crm-guest-phones:'||a,0));
+ if k is not null then perform pg_advisory_xact_lock(hashtextextended('crm-guest-phone:'||a||':'||k,0));end if;
+end $$;
+revoke all on function private.crm_guest_phone_lock(uuid,text) from public,anon,authenticated,service_role;
+-- Запись phone_conflict в историю (один раз на один и тот же текст).
+create function private.crm_guest_note_conflict(p_guest uuid,v uuid,p_other uuid,p_reason text default null) returns void language sql set search_path='' as $$
+ insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,actor_name,reason)
+ select g.id,g.account_id,v,'phone_conflict',g.revision,'Система',r.reason from private.crm_guests g
+ cross join lateral(select coalesce(p_reason,'Телефон уже записан у гостя «'||(select private.crm_guest_name(o,v) from private.crm_guests o where o.id=p_other)||'». Объедините карточки или исправьте контакты')reason)r
+ where g.id=p_guest and r.reason is not null and not exists(select 1 from private.crm_guest_history h where h.guest_id=g.id and h.action='phone_conflict' and h.reason=r.reason)
+$$;
+revoke all on function private.crm_guest_note_conflict(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+-- Пересчёт ключа телефона. Совпадение с живым гостем: strict — ошибка с именем;
+-- иначе у этого гостя ключ снимается (null), в историю — phone_conflict, возвращается
+-- id того гостя. locked — вызывающий уже держит исключительную блокировку аккаунта.
+create function private.crm_guest_set_key(p_guest uuid,v uuid,strict boolean,locked boolean) returns uuid language plpgsql set search_path='' as $$
 declare g private.crm_guests;other private.crm_guests;k text;begin
  select * into g from private.crm_guests where id=p_guest;
  k:=private.crm_guest_phone_of(p_guest);
  if k is not distinct from g.phone_key then return null;end if;
  if k is not null and g.archived_at is null then
-  perform pg_advisory_xact_lock(hashtextextended('crm-guest-phone:'||g.account_id||':'||k,0));
+  if not locked then perform private.crm_guest_phone_lock(g.account_id,k);end if;
   select * into other from private.crm_guests where account_id=g.account_id and phone_key=k and archived_at is null and id<>g.id limit 1;
   if found then
    if strict then raise exception 'Гость с таким телефоном уже есть: %',private.crm_guest_name(other,v);end if;
+   update private.crm_guests set phone_key=null where id=p_guest and phone_key is not null;
+   perform private.crm_guest_note_conflict(p_guest,v,other.id);
    return other.id;
   end if;
  end if;
  update private.crm_guests set phone_key=k where id=p_guest;return null;
 end $$;
-revoke all on function private.crm_guest_set_key(uuid,uuid,boolean) from public,anon,authenticated,service_role;
-create function private.crm_guest_note_conflict(p_guest uuid,v uuid,p_other uuid) returns void language sql set search_path='' as $$
- insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,actor_name,reason)
- select g.id,g.account_id,v,'phone_conflict',g.revision,'Система','Телефон уже записан у гостя «'||private.crm_guest_name(o,v)||'». Объедините карточки или исправьте контакты'
- from private.crm_guests g join private.crm_guests o on o.id=p_other where g.id=p_guest
-$$;
-revoke all on function private.crm_guest_note_conflict(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+revoke all on function private.crm_guest_set_key(uuid,uuid,boolean,boolean) from public,anon,authenticated,service_role;
 -- Доступ к гостям по любому из прав (бронь работает без прав на модуль гостей).
 create function private.crm_guest_access(v uuid,codes text[]) returns uuid language plpgsql set search_path='' as $$
 declare a uuid:=public.get_active_account_id();begin
@@ -148,10 +164,9 @@ revoke all on function private.crm_guest_access(uuid,text[]) from public,anon,au
 
 -- 4. Ключи телефона существующих гостей. Дубль среди живых: ключ остаётся у
 -- более ранней карточки, у остальных — null и запись phone_conflict в истории.
-do $$declare r record;other uuid;begin
+do $$declare r record;begin
  for r in select id,venue_id from private.crm_guests order by archived_at is not null,created_at,id loop
-  other:=private.crm_guest_set_key(r.id,r.venue_id,false);
-  if other is not null then perform private.crm_guest_note_conflict(r.id,r.venue_id,other);end if;
+  perform private.crm_guest_set_key(r.id,r.venue_id,false,true);
  end loop;
 end $$;
 
@@ -214,7 +229,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb
 end $$;
 
 create or replace function public.crm_guest_command(p_venue uuid,p_action text,p_id uuid,p_revision integer,p_request uuid,p_patch jsonb,p_reason text) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;other private.crm_guests;before_data jsonb;after_data jsonb;actor text;prior private.crm_guest_requests;hash text;result jsonb;changed jsonb;k text;birth date;local_patch jsonb;begin
+declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;other private.crm_guests;before_data jsonb;after_data jsonb;actor text;prior private.crm_guest_requests;hash text;result jsonb;changed jsonb;k text;birth date;local_patch jsonb;cn text;begin
  if p_request is null or p_action not in ('create','update','archive','restore') or p_reason is null or length(trim(p_reason)) not between 1 and 1000 then raise exception 'Укажите действие и основание';end if;
  if p_patch?|array['groupTitle','discountPercent'] then raise exception 'Действующие группа и скидка берутся из Quick Resto';end if;
  perform private.crm_validate_guest_patch(p_patch,a,p_venue);
@@ -225,6 +240,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
   if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from auth.uid() or prior.input_hash<>hash then raise exception 'Запрос уже использован для другого изменения';end if;
   return prior.result;
  end if;
+ perform private.crm_guest_phone_lock(a,null);
  -- Логины, машины и Face ID — колонки гостя (по ним ищем), остальное — local_data.
  local_patch:=p_patch-array['logins','cars','faceId'];
  if p_action='create' then
@@ -240,6 +256,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
   if (p_action='update' and g.archived_at is not null) or(p_action='archive' and g.archived_at is not null) or(p_action='restore' and g.archived_at is null) then raise exception 'Состояние карточки изменилось';end if;
   if p_action in ('archive','restore') and p_patch<>'{}' then raise exception 'Для изменения архива не нужны новые поля';end if;
   if p_action='restore' and g.phone_key is not null then
+   perform private.crm_guest_phone_lock(a,g.phone_key);
    select * into other from private.crm_guests where account_id=a and phone_key=g.phone_key and archived_at is null and id<>g.id limit 1;
    if found then raise exception 'Гость с таким телефоном уже есть: %',private.crm_guest_name(other,p_venue);end if;
   end if;
@@ -251,7 +268,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
    face_id=case when p_action='update' and p_patch?'faceId' then coalesce((p_patch->>'faceId')::boolean,false) else face_id end,
    archived_at=case when p_action='archive' then now() when p_action='restore' then null else archived_at end,revision=revision+1,updated_at=now() where id=g.id returning * into g;
  end if;
- perform private.crm_guest_set_key(g.id,p_venue,p_action in('create','restore') or p_patch?'contacts');
+ if p_action in('create','restore') or p_patch?'contacts' then perform private.crm_guest_set_key(g.id,p_venue,true,false);end if;
  after_data:=private.crm_guest_data(g,p_venue);
  if (after_data->>'day' is null) is distinct from (after_data->>'month' is null) or (after_data->>'year' is not null and after_data->>'day' is null) then raise exception 'Укажите день и месяц рождения вместе';end if;
  if after_data->>'day' is not null then
@@ -265,11 +282,15 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
  result:=jsonb_build_object('id',g.id,'revision',g.revision);
  insert into private.crm_guest_requests(id,account_id,venue_id,actor_id,input_hash,result) values(p_request,a,p_venue,auth.uid(),hash,result);
  return result;
+exception when unique_violation then
+ get stacked diagnostics cn=constraint_name;
+ if cn='crm_guests_phone' then raise exception 'Гость с таким телефоном уже есть';end if;
+ raise;
 end $$;
 
 -- Бронь и посадка: найти гостя аккаунта по телефону или завести минимальную карточку.
 create function public.crm_guest_find_or_create(p_venue uuid,p_name text,p_contact_kind text,p_contact text,p_request uuid) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_access(p_venue,array['crm.manage_reservations','crm.manage_guests']);g private.crm_guests;prior private.crm_guest_requests;kind text:=nullif(trim(coalesce(p_contact_kind,'')),'');contact text:=nullif(trim(coalesce(p_contact,'')),'');name text:=trim(coalesce(p_name,''));k text;hash text;result jsonb;patch jsonb;actor text;begin
+declare a uuid:=private.crm_guest_access(p_venue,array['crm.manage_reservations','crm.manage_guests']);g private.crm_guests;prior private.crm_guest_requests;kind text:=nullif(trim(coalesce(p_contact_kind,'')),'');contact text:=nullif(trim(coalesce(p_contact,'')),'');name text:=trim(coalesce(p_name,''));k text;hash text;result jsonb;patch jsonb;actor text;cn text;begin
  if not public.has_permission('crm.manage_reservations') and not public.has_permission('crm.view_guests') then raise exception 'Нет доступа к гостям';end if;
  if p_request is null or name='' or length(name)>500 then raise exception 'Укажите имя гостя';end if;
  if (kind is null)<>(contact is null) or coalesce(kind not in('phone','telegram','whatsapp','instagram'),false) or coalesce(length(contact)>200,false) then raise exception 'Проверьте контакт гостя';end if;
@@ -281,8 +302,8 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.manage_reservations'
   if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from auth.uid() or prior.input_hash<>hash then raise exception 'Запрос уже использован для другого изменения';end if;
   return prior.result;
  end if;
+ perform private.crm_guest_phone_lock(a,k);
  if k is not null then
-  perform pg_advisory_xact_lock(hashtextextended('crm-guest-phone:'||a||':'||k,0));
   select * into g from private.crm_guests where account_id=a and phone_key=k and archived_at is null;
   if found then result:=jsonb_build_object('id',g.id,'created',false);end if;
  end if;
@@ -297,6 +318,10 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.manage_reservations'
  end if;
  insert into private.crm_guest_requests(id,account_id,venue_id,actor_id,input_hash,result) values(p_request,a,p_venue,auth.uid(),hash,result);
  return result;
+exception when unique_violation then
+ get stacked diagnostics cn=constraint_name;
+ if cn='crm_guests_phone' then raise exception 'Гость с таким телефоном уже есть';end if;
+ raise;
 end $$;
 revoke all on function public.crm_guest_find_or_create(uuid,text,text,text,uuid) from public,anon,service_role;
 grant execute on function public.crm_guest_find_or_create(uuid,text,text,text,uuid) to authenticated;
@@ -335,10 +360,12 @@ grant execute on function public.crm_guest_search(uuid,text) to authenticated;
 -- Чтение Quick Resto пишет в ссылки заведения. Новый клиент присоединяется к
 -- гостю аккаунта с тем же телефоном; «нет в источнике» помечает ссылку, не гостя.
 create or replace function public.crm_guest_publish(p_job uuid,p_lease uuid,p_facts jsonb,p_provider text,p_groups jsonb,p_verified_groups jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
-declare j private.crm_guest_jobs;s private.crm_guest_sources;g private.crm_guests;l private.crm_guest_links;r jsonb;data jsonb;before_data jsonb;first_sorted jsonb;second_sorted jsonb;hash text;version integer;k text;matched boolean;created_n integer:=0;changed_n integer:=0;begin
+declare j private.crm_guest_jobs;s private.crm_guest_sources;g private.crm_guests;l private.crm_guest_links;r jsonb;data jsonb;before_data jsonb;first_sorted jsonb;second_sorted jsonb;hash text;version integer;k text;dupn bigint;matched boolean;conflict text;other uuid;created_n integer:=0;changed_n integer:=0;begin
  select * into j from private.crm_guest_jobs where id=p_job and state='running' and phase='verify' and lease=p_lease and claimed_at>now()-interval '2 minutes' for update;
  if not found then raise exception 'Чтение передано другому обработчику';end if;
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-publish:'||j.venue_id,0));
+ -- Одна исключительная блокировка телефонов аккаунта на всё чтение (см. crm_guest_phone_lock).
+ perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||j.account_id,0));
  perform 1 from public.venues where id=j.venue_id and account_id=j.account_id and archived_at is null for share;if not found then raise exception 'Заведение недоступно';end if;
  if p_provider is distinct from j.payload->>'provider' or p_provider is distinct from private.finance_execution_provider(j.account_id,j.venue_id) then raise exception 'Подключение изменилось до сохранения гостей';end if;
  if not exists(select 1 from public.sales_settings where account_id=j.account_id and venue_id=j.venue_id and timezone=j.request->>'timezone' and day_start_hour=(j.request->>'dayStartHour')::integer) then raise exception 'Настройки источника изменились';end if;
@@ -354,14 +381,18 @@ declare j private.crm_guest_jobs;s private.crm_guest_sources;g private.crm_guest
  if s.version is not null and jsonb_array_length(s.facts)>0 and jsonb_array_length(p_facts)=0 then raise exception 'Пустой источник требует проверки перед заменой базы';end if;
  hash:=md5(jsonb_build_object('provider',p_provider,'facts',p_facts,'groups',p_groups)::text);version:=coalesce(s.version,0)+case when s.source_hash is distinct from hash then 1 else 0 end;
  if s.source_hash is distinct from hash then
-  for r in select value from jsonb_array_elements(p_facts) loop
+  -- Один телефон у нескольких клиентов этого чтения (общий, «служебный» номер или
+  -- дубль в Quick Resto) не склеивает их: отдельные гости без ключа и phone_conflict.
+  for r,k,dupn in select x.value,x.k,count(*)over(partition by x.k) from(select f.value,private.crm_first_phone_key(f.value->>'contacts')k from jsonb_array_elements(p_facts)f)x order by(x.value->>'id')::bigint loop
    data:=r-'id';
    select * into l from private.crm_guest_links where venue_id=j.venue_id and qr_id=(r->>'id')::bigint for update;
    if not found then
-    k:=private.crm_first_phone_key(r->>'contacts');matched:=false;
-    if k is not null then
-     perform pg_advisory_xact_lock(hashtextextended('crm-guest-phone:'||j.account_id||':'||k,0));
+    matched:=false;conflict:=null;other:=null;
+    if k is not null and dupn>1 then conflict:='Этот телефон указан у нескольких клиентов Quick Resto заведения. Карточки не объединены — проверьте контакты';
+    elsif k is not null then
      select * into g from private.crm_guests where account_id=j.account_id and phone_key=k and archived_at is null for update;matched:=found;
+     -- У гостя уже есть клиент в этом заведении: второй клиент с тем же номером — другой человек или общий номер.
+     if matched and exists(select 1 from private.crm_guest_links x where x.account_id=j.account_id and x.guest_id=g.id and x.venue_id=j.venue_id) then matched:=false;other:=g.id;end if;
     end if;
     if matched then
      before_data:=private.crm_guest_data(g,j.venue_id);
@@ -369,16 +400,23 @@ declare j private.crm_guest_jobs;s private.crm_guest_sources;g private.crm_guest
      update private.crm_guests set revision=revision+1,updated_at=now() where id=g.id returning * into g;
      insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_name,reason) values(g.id,j.account_id,j.venue_id,'source_linked',g.revision,before_data,private.crm_guest_data(g,j.venue_id),'Quick Resto','Клиент Quick Resto с тем же телефоном');changed_n:=changed_n+1;
     else
-     insert into private.crm_guests(account_id,venue_id,phone_key) values(j.account_id,j.venue_id,k) returning * into g;
+     insert into private.crm_guests(account_id,venue_id,phone_key) values(j.account_id,j.venue_id,case when conflict is null and other is null then k end) returning * into g;
      insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data) values(j.account_id,j.venue_id,g.id,(r->>'id')::bigint,data);
      insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,after_data,actor_name,reason) values(g.id,j.account_id,j.venue_id,'source_created',g.revision,private.crm_guest_data(g,j.venue_id),'Quick Resto','Первое подтверждённое чтение');created_n:=created_n+1;
+     if conflict is not null or other is not null then perform private.crm_guest_note_conflict(g.id,j.venue_id,other,conflict);end if;
     end if;
    elsif l.source_data is distinct from data or l.missing then
     select * into g from private.crm_guests where id=l.guest_id for update;
     before_data:=private.crm_guest_data(g,j.venue_id);
     update private.crm_guest_links set source_data=data,missing=false,updated_at=now() where venue_id=l.venue_id and qr_id=l.qr_id;
     update private.crm_guests set revision=revision+1,updated_at=now() where id=g.id returning * into g;
-    perform private.crm_guest_set_key(g.id,j.venue_id,false);
+    -- Ключ пересчитывается только при смене контактов в источнике.
+    if l.source_data->'contacts' is distinct from data->'contacts' then
+     if k is not null and dupn>1 and private.crm_first_phone_key(g.local_data->>'contacts') is null then
+      update private.crm_guests set phone_key=null where id=g.id and phone_key is not null;
+      perform private.crm_guest_note_conflict(g.id,j.venue_id,null,'Этот телефон указан у нескольких клиентов Quick Resto заведения. Карточки не объединены — проверьте контакты');
+     else perform private.crm_guest_set_key(g.id,j.venue_id,false,true);end if;
+    end if;
     insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_name,reason) values(g.id,j.account_id,j.venue_id,'source_updated',g.revision,before_data,private.crm_guest_data(g,j.venue_id),'Quick Resto','Обновление подтверждённого источника');changed_n:=changed_n+1;
    end if;
   end loop;
@@ -401,13 +439,14 @@ declare j private.crm_guest_jobs;s private.crm_guest_sources;g private.crm_guest
 end $$;
 
 create or replace function public.crm_guest_import_legacy(p_venue uuid,p_provider text,p_actor uuid,p_rows jsonb,p_seen jsonb)returns jsonb language plpgsql security definer set search_path=''as $$
-declare a uuid;owner uuid;g private.crm_guests;lk private.crm_guest_links;r jsonb;patch jsonb;before_data jsonb;after_data jsonb;actor text;other uuid;created_n integer:=0;linked_n integer:=0;skipped_n integer:=0;legacy_hash text;begin
+declare a uuid;owner uuid;g private.crm_guests;lk private.crm_guest_links;r jsonb;patch jsonb;before_data jsonb;after_data jsonb;actor text;created_n integer:=0;linked_n integer:=0;skipped_n integer:=0;legacy_hash text;begin
  select v.account_id,ac.owner_id into a,owner from public.venues v join public.accounts ac on ac.id=v.account_id where v.id=p_venue and v.archived_at is null for share of v;
  if a is null or p_actor is distinct from owner or p_provider is distinct from private.finance_execution_provider(a,p_venue)or not exists(select 1 from private.crm_guest_sources where venue_id=p_venue and account_id=a and provider=p_provider)then raise exception 'Не подтверждены источник и владелец переноса гостей';end if;
  if jsonb_typeof(p_rows)is distinct from 'array'or jsonb_array_length(p_rows)>10000 or octet_length(p_rows::text)>20000000 or jsonb_typeof(p_seen)is distinct from 'array'or jsonb_array_length(p_seen)>100000 then raise exception 'Проверьте состав переноса гостей';end if;
  if(select count(*)<>count(distinct input_row->>'legacyId')from jsonb_array_elements(p_rows)input_row)or(select count(input_row->>'qrId')<>count(distinct input_row->>'qrId')from jsonb_array_elements(p_rows)input_row)then raise exception 'Повторные связи гостей в переносе';end if;
  select coalesce(nullif(trim(concat_ws(' ',first_name,last_name)),''),'Владелец')into actor from public.profiles where id=p_actor;
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-publish:'||p_venue,0));
+ perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||a,0));
  for r in select value from jsonb_array_elements(p_rows)loop
   if jsonb_typeof(r)<>'object'or not(r?&array['legacyId','qrId','patch','legacyData','reason'])or r-array['legacyId','qrId','patch','legacyData','reason']<>'{}'or jsonb_typeof(r->'legacyId')is distinct from 'string'or length(r->>'legacyId')not between 1 and 200 or jsonb_typeof(r->'legacyData')is distinct from 'object'or jsonb_typeof(r->'reason')is distinct from 'string'or length(trim(r->>'reason'))not between 1 and 1000 or(r->'qrId'<>'null'and(jsonb_typeof(r->'qrId')<>'number'or(r->>'qrId')!~'^[1-9][0-9]{0,15}$'))then raise exception 'Проверьте строку переноса гостя';end if;
   patch:=r->'patch';perform private.crm_validate_guest_patch(patch,a,p_venue);
@@ -435,8 +474,7 @@ declare a uuid;owner uuid;g private.crm_guests;lk private.crm_guest_links;r json
   if(after_data->>'day'is null)is distinct from(after_data->>'month'is null)then raise exception 'Неполная дата рождения в прежней карточке';end if;
   if after_data->>'day'is not null then perform make_date(coalesce((after_data->>'year')::integer,2000),(after_data->>'month')::integer,(after_data->>'day')::integer);end if;
   insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_id,actor_name,reason)values(g.id,a,p_venue,'legacy_imported',g.revision,before_data,after_data,p_actor,coalesce(actor,'Владелец'),r->>'reason');
-  other:=private.crm_guest_set_key(g.id,p_venue,false);
-  if other is not null then perform private.crm_guest_note_conflict(g.id,p_venue,other);end if;
+  perform private.crm_guest_set_key(g.id,p_venue,false,true);
  end loop;
  for r in select value from jsonb_array_elements(p_seen)loop
   if jsonb_typeof(r)<>'object'or(r->>'guestId')!~'^[1-9][0-9]{0,15}$'or r-array['guestId','joinedAt']<>'{}'then raise exception 'Некорректная история Silver';end if;
@@ -517,7 +555,7 @@ do $$declare f text;begin
  foreach f in array array['public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_import_legacy(uuid,text,uuid,jsonb,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['private.crm_phone_key(text)','private.crm_phone_solid_key(text)','private.crm_phone_collect(text[],integer,boolean)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid)','private.crm_guest_access(uuid,text[])'] loop
+ foreach f in array array['private.crm_phone_key(text)','private.crm_phone_solid_key(text)','private.crm_phone_collect(text[],integer,boolean)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid,text)','private.crm_guest_phone_lock(uuid,text)','private.crm_guest_access(uuid,text[])'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;
  if has_table_privilege('anon','private.crm_guest_links','select') or has_table_privilege('authenticated','private.crm_guest_links','select') or has_table_privilege('service_role','private.crm_guest_links','select') then raise exception 'Ссылки гостей на Quick Resto доступны снаружи';end if;

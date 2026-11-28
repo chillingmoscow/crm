@@ -112,3 +112,24 @@ test("occupancyAt counts multi-table booking once per table", () => {
   assert.equal(occupancyAt(tables, [r], 1250, 1000), 0.5);
   assert.equal(occupancyAt(tables, [r], 1000, 1000), 0);
 });
+
+test("fitsTable respects overstay", () => {
+  const seated = res({ state: "seated", startMin: 1200, durationMin: 60 }); // до 1260
+  const q = { startMin: 1290, durationMin: 60, partySize: 2 };
+  assert.equal(fitsTable(table("t1"), [seated], q).ok, true); // без nowMin считаем по сроку
+  assert.deepEqual(fitsTable(table("t1"), [seated], { ...q, nowMin: 1320 }), { ok: false, reason: "busy", busyUntil: 1320 });
+});
+test("fitsTable ignores excluded reservation", () => {
+  const q = { startMin: 1230, durationMin: 120, partySize: 2 };
+  assert.equal(fitsTable(table("t1"), [res()], q).ok, false);
+  assert.equal(fitsTable(table("t1"), [res()], { ...q, excludeReservationId: "r" }).ok, true);
+});
+test("status boundaries", () => {
+  const seated = res({ state: "seated", startMin: 1200, durationMin: 150 }); // конец 1350
+  assert.equal(reservationStatus(seated, 1335, true).status, "ending"); // ровно 15
+  assert.equal(reservationStatus(seated, 1334, true).status, "seated"); // 16
+  assert.equal(reservationStatus(seated, 1350, true).status, "over"); // 0
+  assert.equal(reservationStatus(seated, 1350, true).minutes, 0);
+  assert.equal(reservationStatus(res(), 1234, false).status, "due"); // опоздание 4
+  assert.equal(reservationStatus(res(), 1244, false).status, "late"); // опоздание 14
+});

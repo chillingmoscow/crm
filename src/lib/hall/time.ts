@@ -1,10 +1,21 @@
 type LocalParts = { y: number; m: number; d: number; h: number; min: number };
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(timezone: string): Intl.DateTimeFormat {
+  let fmt = formatters.get(timezone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: timezone, hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+    formatters.set(timezone, fmt);
+  }
+  return fmt;
+}
+
 function localParts(atIso: string, timezone: string): LocalParts {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone, hourCycle: "h23",
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-  });
+  const fmt = formatterFor(timezone);
   const get: Record<string, number> = {};
   for (const p of fmt.formatToParts(new Date(atIso))) {
     if (p.type !== "literal") get[p.type] = Number(p.value);

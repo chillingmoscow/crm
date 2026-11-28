@@ -17,7 +17,7 @@ export function reservationStatus(
 ): { status: DisplayStatus; minutes: number } {
   if (r.state === "seated") {
     const remaining = r.startMin + r.durationMin - nowMin;
-    if (remaining <= 0) return { status: "over", minutes: -remaining };
+    if (remaining <= 0) return { status: "over", minutes: Math.abs(remaining) };
     if (hasNextOnTable && remaining <= ENDING_MIN) return { status: "ending", minutes: remaining };
     return { status: "seated", minutes: remaining };
   }
@@ -104,7 +104,7 @@ export function occupancyAt(tables: HallTable[], rs: HallReservation[], atMin: n
 
 export function fitsTable(
   t: HallTable, rs: HallReservation[],
-  q: { startMin: number; durationMin: number; partySize: number; console?: boolean; vip?: boolean },
+  q: { startMin: number; durationMin: number; partySize: number; console?: boolean; vip?: boolean; nowMin?: number; excludeReservationId?: string },
 ): { ok: true; nextStartMin: number | null } | { ok: false; reason: "closed" | "small" | "busy" | "no_console" | "not_vip"; busyUntil?: number } {
   if (t.closedToday) return { ok: false, reason: "closed" };
   if (q.partySize > t.maxGuests) return { ok: false, reason: "small" };
@@ -112,10 +112,15 @@ export function fitsTable(
   if (q.vip && !t.isVip) return { ok: false, reason: "not_vip" };
 
   const endMin = q.startMin + q.durationMin;
-  const mine = rs.filter((r) => isActive(r) && r.tableIds.includes(t.id));
-  const overlapping = mine.filter((r) => r.startMin < endMin && q.startMin < r.startMin + r.durationMin);
+  const mine = rs.filter((r) => isActive(r) && r.tableIds.includes(t.id) && r.id !== q.excludeReservationId);
+  // засидевшиеся (seated дольше срока) держат стол до текущего момента
+  const busyEnd = (r: HallReservation) => {
+    const end = r.startMin + r.durationMin;
+    return r.state === "seated" && q.nowMin !== undefined ? Math.max(end, q.nowMin) : end;
+  };
+  const overlapping = mine.filter((r) => r.startMin < endMin && q.startMin < busyEnd(r));
   if (overlapping.length > 0) {
-    return { ok: false, reason: "busy", busyUntil: Math.max(...overlapping.map((r) => r.startMin + r.durationMin)) };
+    return { ok: false, reason: "busy", busyUntil: Math.max(...overlapping.map(busyEnd)) };
   }
   const later = mine.filter((r) => r.startMin >= endMin).map((r) => r.startMin);
   return { ok: true, nextStartMin: later.length ? Math.min(...later) : null };

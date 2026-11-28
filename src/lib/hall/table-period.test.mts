@@ -13,7 +13,7 @@ type Vector = {
 const vectors = JSON.parse(readFileSync(new URL("./table-period.vectors.json", import.meta.url), "utf8")) as Vector[];
 
 test("table period: shared vectors (same as the SQL test)", () => {
-  assert.ok(vectors.length >= 10);
+  assert.equal(vectors.length, 13);
   for (const v of vectors) {
     const got = tableBounds({ state: v.state, startMin: v.start, durationMin: v.dur, arrivedMin: v.arrived, finishedMin: v.finished }, v.since);
     assert.deepEqual(got, { from: v.from, to: v.to }, v.name);

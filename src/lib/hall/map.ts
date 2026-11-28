@@ -194,9 +194,12 @@ export function mapHallDay(raw: unknown): HallDay {
           const from = min(st.from);
           const to = min(st.to);
           return typeof st.tableId === "string" && from !== null && to !== null
-            ? [{ tableId: st.tableId, fromMin: from, toMin: to, current: st.current === true, sinceMin: min(st.since) }]
+            ? [{ tableId: st.tableId, fromMin: from, toMin: to, current: st.current === true, overstay: st.overstay === true }]
             : [];
         })
+        : undefined,
+      tableSinceMin: v.tableSince && typeof v.tableSince === "object" && !Array.isArray(v.tableSince)
+        ? Object.fromEntries(Object.entries(v.tableSince as Record<string, unknown>).map(([id, at]) => [id, min(at)]))
         : undefined,
       guest,
       wishes: str(v.wishes),

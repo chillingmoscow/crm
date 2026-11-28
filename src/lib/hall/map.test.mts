@@ -109,18 +109,23 @@ test("hall day guest card: grouped preferences, group, favourite tables; details
   assert.deepEqual(limited.favTableIds, ["t1"]);
 });
 
-test("hall day stints: table occupancy rows in day minutes", () => {
+test("hall day stints: table occupancy rows in day minutes, overstay and table since from the server", () => {
   const raw = day([reservation("2026-11-28T16:00:00Z", guest({}), {
     state: "seated", arrivedAt: "2026-11-28T15:40:00Z",
     stints: [
-      { tableId: "t2", from: "2026-11-28T15:40:00Z", to: "2026-11-28T17:00:00Z", current: false },
-      { tableId: "t1", from: "2026-11-28T17:00:00Z", to: "2026-11-28T18:00:00Z", current: true, since: "2026-11-28T17:00:00Z" },
+      { tableId: "t2", from: "2026-11-28T15:40:00Z", to: "2026-11-28T17:00:00Z", current: false, overstay: false },
+      { tableId: "t1", from: "2026-11-28T17:00:00Z", to: "2026-11-28T18:00:00Z", current: true, overstay: true },
       { tableId: "t9", from: null, to: "2026-11-28T18:00:00Z", current: true },
     ],
+    tableSince: { t1: "2026-11-28T17:00:00Z", t3: null },
   })]);
-  assert.deepEqual(mapHallDay(raw).reservations[0].stints, [
-    { tableId: "t2", fromMin: 18 * 60 + 40, toMin: 20 * 60, current: false, sinceMin: null },
-    { tableId: "t1", fromMin: 20 * 60, toMin: 21 * 60, current: true, sinceMin: 20 * 60 },
+  const r = mapHallDay(raw).reservations[0];
+  assert.deepEqual(r.stints, [
+    { tableId: "t2", fromMin: 18 * 60 + 40, toMin: 20 * 60, current: false, overstay: false },
+    { tableId: "t1", fromMin: 20 * 60, toMin: 21 * 60, current: true, overstay: true },
   ]);
-  assert.equal(mapHallDay(day([reservation("2026-11-28T16:00:00Z", guest({}))])).reservations[0].stints, undefined);
+  assert.deepEqual(r.tableSinceMin, { t1: 20 * 60, t3: null });
+  const bare = mapHallDay(day([reservation("2026-11-28T16:00:00Z", guest({}))])).reservations[0];
+  assert.equal(bare.stints, undefined);
+  assert.equal(bare.tableSinceMin, undefined);
 });

@@ -38,14 +38,32 @@ create function pg_temp.guest_of(rid uuid) returns uuid language sql as $f$ sele
 \set table_period_vectors `cat src/lib/hall/table-period.vectors.json`
 create temp table table_period_vectors as select :'table_period_vectors'::jsonb v;
 do $$
-declare x jsonb;b record;base timestamptz:='2026-01-01 00:00+00';m text;begin
+declare x jsonb;b record;base timestamptz:='2026-01-01 00:00+00';m text;n integer:=0;begin
  for x in select jsonb_array_elements(v) from table_period_vectors loop
+  n:=n+1;
   select * into b from private.crm_hall_table_bounds(x->>'state',base+make_interval(mins=>(x->>'start')::integer),(x->>'dur')::integer,
    base+make_interval(mins=>(x->>'arrived')::integer),base+make_interval(mins=>(x->>'finished')::integer),base+make_interval(mins=>(x->>'since')::integer));
   if b.lo<>base+make_interval(mins=>(x->>'from')::integer) or b.hi<>base+make_interval(mins=>(x->>'to')::integer) then
    raise exception 'Table period vector "%" got %–%',x->>'name',extract(epoch from b.lo-base)/60,extract(epoch from b.hi-base)/60;end if;
  end loop;
+ -- An emptied or truncated file must not pass silently (the node test expects the same count).
+ if n<>13 then raise exception 'Table period vectors: loaded %, want 13',n;end if;
  raise notice 'PASS: table period vectors shared with the client';
+end $$;
+
+-- Deposit hours per table stint: the same vectors as src/lib/hall/deposit.test.mts.
+\set deposit_vectors `cat src/lib/hall/deposit.vectors.json`
+create temp table deposit_vectors as select :'deposit_vectors'::jsonb v;
+do $$
+declare x jsonb;got integer;base timestamptz:='2026-01-01 00:00+00';n integer:=0;begin
+ for x in select jsonb_array_elements(v) from deposit_vectors loop
+  n:=n+1;
+  got:=private.crm_deposit_stint_hours(base+make_interval(mins=>(x->>'start')::integer),(x->>'dur')::integer,
+   base+make_interval(mins=>(x->>'since')::integer),base+make_interval(mins=>(x->>'released')::integer));
+  if got<>(x->>'hours')::integer then raise exception 'Deposit vector "%" got % hours, want %',x->>'name',got,x->>'hours';end if;
+ end loop;
+ if n<>10 then raise exception 'Deposit vectors: loaded %, want 10',n;end if;
+ raise notice 'PASS: deposit stint vectors shared with the client';
 end $$;
 
 -- Fixtures: seed owner in venue A, Moscow time, day starts at 09:00; a user with view+manage only.
@@ -642,6 +660,43 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  raise notice 'PASS: deposit follows the table stints';
 end $$;
 
+-- deposit after a move off VIP counts the booked time on VIP, not the time since arrival
+do $$
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;vip uuid;vip2 uuid;vip3 uuid;reg uuid;reg2 uuid;x uuid;dep text;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ select hall_id into h from public.venue_tables where id=pg_temp.tbl('1');
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,is_vip,vip_hour_price,sort_order)values(a,v,h,'V11','QA VIP 11',1,8,true,3000,30)returning id into vip;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,is_vip,vip_hour_price,sort_order)values(a,v,h,'V12','QA VIP 12',1,8,true,3000,31)returning id into vip2;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,is_vip,vip_hour_price,sort_order)values(a,v,h,'V13','QA VIP 13',1,8,true,3000,32)returning id into vip3;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'31','QA table 31',1,8,33)returning id into reg;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'32','QA table 32',1,8,34)returning id into reg2;
+ -- Late: VIP 3 h from 70 min ago, arrived 40 min late, moved now: VIP held 70 min of booked time, 2 hours, not 1.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP late'),'startsAt',now()-interval '70 minutes','durationMin',180,'partySize',2,'tableIds',jsonb_build_array(vip),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',x,'{}');
+ update public.reservations set arrived_at=now()-interval '30 minutes' where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '30 minutes',now()+interval '110 minutes') where reservation_id=x;
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(reg)));
+ if (select lower(period) from public.reservation_tables where reservation_id=x and table_id=vip)<>now()-interval '30 minutes' then raise exception 'Late arrival: VIP stint not from arrival';end if;
+ select (deposit->>'calculated')||'/'||(deposit->>'final') into dep from public.reservations where id=x;
+ if dep<>'6000/6000' then raise exception 'Late arrival then move off VIP: % (want 6000: 70 min of booked time)',dep;end if;
+ -- Early: VIP 2 h from 90 min ago, arrived an hour early, moved now: 90 min of booked time, 2 hours, not 3.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP early'),'startsAt',now()-interval '90 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(vip2),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',x,'{}');
+ update public.reservations set arrived_at=now()-interval '150 minutes' where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '150 minutes',now()+interval '30 minutes') where reservation_id=x;
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(reg2)));
+ select (deposit->>'calculated')||'/'||(deposit->>'final') into dep from public.reservations where id=x;
+ if dep<>'6000/6000' then raise exception 'Early arrival then move off VIP: % (want 6000, not more than unmoved)',dep;end if;
+ -- Unmoved late arrival, recalculated (extend to the same length): the booked hours, as before arrival.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP unmoved'),'startsAt',now()-interval '70 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(vip3),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',x,'{}');
+ update public.reservations set arrived_at=now()-interval '10 minutes' where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '10 minutes',now()+interval '50 minutes') where reservation_id=x;
+ perform pg_temp.cmd('extend',x,'{"durationMin":120}');
+ if (select deposit->>'calculated' from public.reservations where id=x)::numeric<>6000 then raise exception 'Unmoved late arrival: deposit not the booked 2 hours';end if;
+ raise notice 'PASS: deposit after a move off VIP does not depend on arrival';
+end $$;
+
 -- overstaying guests moved to another table still hold it in the hall day (as «ещё занят» does)
 do $$
 declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;t1 uuid;t2 uuid;x uuid;r jsonb;begin
@@ -656,6 +711,13 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  select e into r from jsonb_array_elements(public.crm_hall_day(v,null)->'reservations')e where e->>'id'=x::text;
  if not exists(select 1 from jsonb_array_elements(r->'stints')s where (s->>'tableId')::uuid=t2 and (s->>'current')::boolean and (s->>'to')::timestamptz>=now())
   then raise exception 'Moved overstaying guests dropped from the stints: %',r->'stints';end if;
+ -- Overstay is a flag from the database (the client does not infer it from its clock); table since comes separately.
+ if not exists(select 1 from jsonb_array_elements(r->'stints')s where (s->>'tableId')::uuid=t2 and (s->>'overstay')::boolean)
+  then raise exception 'Overstay not flagged in the stints: %',r->'stints';end if;
+ if exists(select 1 from jsonb_array_elements(r->'stints')s where (s->>'tableId')::uuid=t1 and (s->>'overstay')::boolean)
+  then raise exception 'Released table flagged as overstay: %',r->'stints';end if;
+ if (r->'tableSince'->>t2::text)::timestamptz is distinct from (select since from public.reservation_tables where reservation_id=x and table_id=t2 and released_at is null)
+  or r->'tableSince'->>t2::text is null then raise exception 'tableSince missing for the current table: %',r->'tableSince';end if;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(t2),'partySize',2)),'Стол 21 ещё занят');
  raise notice 'PASS: moved overstaying guests hold their table in the stints';
 end $$;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
-import { rankTables } from "./booking.ts";
+import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
@@ -135,7 +135,7 @@ test("moved overstaying guests still hold their new table (stint reported up to 
   const r = res("r", { state: "seated", startMin: 17 * 60, arrivedMin: 17 * 60, durationMin: 120 });
   // Засиделись до 18:00, их пересадили за стол 2 в 18:00: база отдаёт строку [18:00, «сейчас»).
   const moved = res("o", { tableIds: ["t2"], state: "seated", startMin: 15 * 60, arrivedMin: 15 * 60, durationMin: 120,
-    stints: [{ tableId: "t2", fromMin: 18 * 60, toMin: 18 * 60, current: true, sinceMin: 18 * 60 }] });
+    stints: [{ tableId: "t2", fromMin: 18 * 60, toMin: 18 * 60, current: true, overstay: true }], tableSinceMin: { t2: 18 * 60 } });
   const out = moveRanking(tables, [r, moved], r, 18 * 60);
   assert.deepEqual(out.unfit.map((u) => [u.table.code, u.busy?.overstay]), [["2", true]]);
 });
@@ -144,13 +144,13 @@ test("edit: kept tables keep their period, new tables are taken from now", () =>
   const tables = [table("1"), table("2")];
   // Бронь 18:00–20:00 за столом 1, сейчас 20:30; продлевают до 21:00.
   const r = res("r", { startMin: 18 * 60, durationMin: 120, tableIds: ["t1"],
-    stints: [{ tableId: "t1", fromMin: 18 * 60, toMin: 20 * 60, current: true, sinceMin: null }] });
+    stints: [{ tableId: "t1", fromMin: 18 * 60, toMin: 20 * 60, current: true }], tableSinceMin: { t1: null } });
   // За столом 1 между ними посидели гости без брони 20:05–20:25 — база откажет на прежнем столе.
   const walk = res("w", { tableIds: ["t1"], state: "finished", channel: "walk_in", startMin: 20 * 60 + 5, arrivedMin: 20 * 60 + 5,
-    finishedMin: 20 * 60 + 25, durationMin: 60, stints: [{ tableId: "t1", fromMin: 20 * 60 + 5, toMin: 20 * 60 + 25, current: true, sinceMin: null }] });
+    finishedMin: 20 * 60 + 25, durationMin: 60, stints: [{ tableId: "t1", fromMin: 20 * 60 + 5, toMin: 20 * 60 + 25, current: true }] });
   // За столом 2 гости ушли в 20:20 — новый стол берётся с 20:30, он подходит.
   const left = res("f", { tableIds: ["t2"], state: "finished", startMin: 19 * 60, arrivedMin: 19 * 60, finishedMin: 20 * 60 + 20, durationMin: 120,
-    stints: [{ tableId: "t2", fromMin: 19 * 60, toMin: 20 * 60 + 20, current: true, sinceMin: null }] });
+    stints: [{ tableId: "t2", fromMin: 19 * 60, toMin: 20 * 60 + 20, current: true }] });
   const periodFor = editPeriodFor(r, { startMin: 18 * 60, durationMin: 180 }, 20 * 60 + 30);
   assert.deepEqual(periodFor("t1"), { startMin: 18 * 60, endMin: 21 * 60 });
   assert.deepEqual(periodFor("t2"), { startMin: 20 * 60 + 30, endMin: 21 * 60 });
@@ -159,4 +159,39 @@ test("edit: kept tables keep their period, new tables are taken from now", () =>
   });
   assert.deepEqual(ranking.fit.map((f) => f.table.code), ["2"]);
   assert.deepEqual(ranking.unfit.map((u) => [u.table.code, u.reason]), [["1", "busy"]]);
+});
+
+test("overstay comes from the server: a lagging device clock does not invent an end", () => {
+  const tables = [table("1"), table("9")];
+  const r = res("r", { state: "seated", startMin: 16 * 60, arrivedMin: 16 * 60, durationMin: 180 });
+  // База в 18:00 отдала засидевшихся до своего «сейчас» (18:00); часы устройства — 17:58.
+  const over = res("o", { tableIds: ["t9"], state: "seated", startMin: 14 * 60, arrivedMin: 14 * 60, durationMin: 120,
+    stints: [{ tableId: "t9", fromMin: 14 * 60, toMin: 18 * 60, current: true, overstay: true }] });
+  const out = moveRanking(tables, [r, over], r, 17 * 60 + 58);
+  assert.deepEqual(out.unfit.map((u) => u.busy), [{ reservationId: "o", from: 14 * 60, to: 18 * 60, overstay: true }]);
+});
+
+test("edit to another day: kept tables keep their since as the same moment", () => {
+  // Бронь сегодня 18:00–20:00 за столом 1; стол взят правкой сегодня в 15:00 (since 900).
+  const r = res("r", { startMin: 18 * 60, durationMin: 120, tableIds: ["t1"],
+    stints: [{ tableId: "t1", fromMin: 18 * 60, toMin: 20 * 60, current: true }], tableSinceMin: { t1: 15 * 60 } });
+  // Переносят на завтра 13:00–15:00: since (сегодня 15:00) раньше начала — стол
+  // проверяется на [13:00, 15:00) завтра, как в базе, а не как пустой [15:00, 15:00).
+  const shift = (m: number) => shiftDayMinutes(m, "2026-11-28", "2026-11-29");
+  const periodFor = editPeriodFor(r, { startMin: 13 * 60, durationMin: 120 }, 0, shift);
+  assert.deepEqual(periodFor("t1"), { startMin: 13 * 60, endMin: 15 * 60 });
+  const tomorrow = res("x", { tableIds: ["t1"], startMin: 14 * 60, durationMin: 120 });
+  const ranking = rankTables([table("1"), table("2")], [tomorrow], {
+    startMin: 13 * 60, durationMin: 120, partySize: 2, console: false, vip: false, nowMin: 0, periodFor,
+  });
+  assert.deepEqual(ranking.unfit.map((u) => [u.table.code, u.reason]), [["1", "busy"]]);
+  // Тот же день: since 15:00 при начале 13:00 — стол держится с 15:00.
+  assert.deepEqual(editPeriodFor(r, { startMin: 13 * 60, durationMin: 180 }, 12 * 60)("t1"), { startMin: 15 * 60, endMin: 16 * 60 });
+});
+
+test("edit: a kept table with an empty period still keeps its since", () => {
+  // Бронь 18:00–20:00 пересадили за стол 2 в 20:30 (после конца): период пустой,
+  // в stints строки нет, но since приходит отдельно. Продлевают до 22:00.
+  const r = res("r", { startMin: 18 * 60, durationMin: 120, tableIds: ["t2"], stints: [], tableSinceMin: { t2: 20 * 60 + 30 } });
+  assert.deepEqual(editPeriodFor(r, { startMin: 18 * 60, durationMin: 240 }, 20 * 60 + 40)("t2"), { startMin: 20 * 60 + 30, endMin: 22 * 60 });
 });

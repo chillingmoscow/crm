@@ -115,18 +115,23 @@ export type BusySpan = { reservationId: string; from: number; to: number; overst
  * сажать туда нельзя, пока стол не закрыт.
  */
 export function busySpans(r: HallReservation, tableId: string, nowMin?: number): BusySpan[] {
-  let rows: { from: number; to: number; current: boolean }[];
+  let rows: { from: number; to: number; current: boolean; overstay: boolean }[];
   if (r.stints) {
-    rows = r.stints.filter((s) => s.tableId === tableId).map((s) => ({ from: s.fromMin, to: s.toMin, current: s.current }));
+    rows = r.stints.filter((s) => s.tableId === tableId)
+      .map((s) => ({ from: s.fromMin, to: s.toMin, current: s.current, overstay: s.overstay === true }));
   } else {
     // Без строк базы — по тому же правилу, по которому база их пишет (`tableBounds`).
     if (!r.tableIds.includes(tableId) || r.state === "cancelled" || r.state === "no_show") return [];
     const b = tableBounds(r, null);
-    rows = [{ from: b.from, to: b.to, current: true }];
+    rows = [{ from: b.from, to: b.to, current: true, overstay: false }];
   }
   return rows.map((row) => {
+    // Засиделись — по признаку базы (часы устройства могут отставать от её «сейчас»)
+    // или, если зал не обновлялся, когда время брони вышло уже на экране.
     const seatedNow = r.state === "seated" && row.current && nowMin !== undefined;
-    if (seatedNow && row.to <= nowMin) return { reservationId: r.id, from: row.from, to: nowMin, overstay: true };
+    if (row.overstay || (seatedNow && row.to <= nowMin)) {
+      return { reservationId: r.id, from: row.from, to: nowMin === undefined ? row.to : Math.max(row.to, nowMin), overstay: true };
+    }
     return { reservationId: r.id, from: row.from, to: row.to, overstay: false };
   });
 }

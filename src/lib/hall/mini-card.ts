@@ -94,16 +94,21 @@ export function moveRanking(
 }
 
 /**
- * Период каждого стола при «Изменить» — по правилу базы (`tableBounds`): столы
- * брони держат свой since (из `stints`), новые база берёт не раньше «сейчас».
+ * Период каждого стола при «Изменить» — по правилу базы (`tableBounds`,
+ * `crm_hall_table_periods`): столы брони держат свой since (`tableSinceMin`,
+ * момент — тот же, если бронь переносят на другой день), новые база берёт не
+ * раньше «сейчас». `dayShift` переводит минуты дня экрана (там since) в минуты
+ * дня брони (`shiftDayMinutes`); `next` и `nowMin` — уже в минутах дня брони.
  */
 export function editPeriodFor(
   r: HallReservation, next: { startMin: number; durationMin: number }, nowMin: number,
+  dayShift: (screenMin: number) => number = (m) => m,
 ): (tableId: string) => { startMin: number; endMin: number } {
   const facts = { ...r, startMin: next.startMin, durationMin: next.durationMin };
-  const keptSince = new Map((r.stints ?? []).filter((st) => st.current).map((st) => [st.tableId, st.sinceMin]));
   return (tableId) => {
-    const b = tableBounds(facts, r.tableIds.includes(tableId) ? keptSince.get(tableId) ?? null : nowMin);
+    const kept = r.tableIds.includes(tableId);
+    const since = kept ? r.tableSinceMin?.[tableId] ?? null : nowMin;
+    const b = tableBounds(facts, kept && since !== null ? dayShift(since) : since);
     return { startMin: b.from, endMin: b.to };
   };
 }

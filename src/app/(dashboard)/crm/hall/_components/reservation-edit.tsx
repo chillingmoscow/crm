@@ -105,9 +105,10 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
     return rankTables(dayData.tables, dayData.reservations.filter((x) => x.id !== r.id), {
       startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
       console: when.console, vip: when.vip, nowMin: nowDay,
-      periodFor: editPeriodFor(r, { startMin: when.startMin, durationMin: when.durationMin }, nowDay),
+      periodFor: editPeriodFor(r, { startMin: when.startMin, durationMin: when.durationMin }, nowDay,
+        (m) => shiftDayMinutes(m, screenDate, when.date)),
     }, favIds);
-  }, [dayData, when, r, sameDay, hall.nowMin, favIds]);
+  }, [dayData, when, r, sameDay, hall.nowMin, favIds, screenDate]);
 
   // Столы, которые с новым временем заняты, снимаются; другие сами не подставляются.
   useEffect(() => {

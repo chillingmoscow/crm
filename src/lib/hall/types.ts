@@ -28,8 +28,12 @@ export type TableStint = {
   fromMin: number;
   toMin: number;
   current: boolean;
-  /** С какого момента бронь взяла этот стол (пересадка, правка); null — с начала. */
-  sinceMin: number | null;
+  /**
+   * Засиделись: текущий стол сидящих после конца брони, `toMin` — «сейчас»
+   * сервера. Признак из базы, а не сравнение с часами устройства: отстающие
+   * часы не превращают его в «занят до HH:MM».
+   */
+  overstay?: boolean;
 };
 
 export type HallReservation = {
@@ -48,6 +52,11 @@ export type HallReservation = {
   lateMin: number | null;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];
+  /**
+   * С какого момента бронь держит каждый текущий стол (пересадка, правка; null —
+   * с начала брони), минуты рабочего дня — и для стола с пустым периодом.
+   */
+  tableSinceMin?: Record<string, number | null>;
 };
 
 export type DisplayStatus =

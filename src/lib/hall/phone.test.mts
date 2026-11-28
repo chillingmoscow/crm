@@ -43,3 +43,7 @@ test("firstPhoneKey accepts a standalone number among other numbers", () => {
   assert.equal(firstPhoneKey("916 482 42 18"), "9164824218");
   assert.equal(firstPhoneKey("+7(916)482-42-18"), "9164824218");
 });
+test("prefix plus solid mobile", () => {
+  assert.equal(firstPhoneKey("+7 9164824218"), "9164824218");
+  assert.equal(firstPhoneKey("8 9164824218"), "9164824218");
+});

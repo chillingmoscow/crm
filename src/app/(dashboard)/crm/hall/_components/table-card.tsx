@@ -13,7 +13,7 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
 
-const NO_GUEST = "Гость без брони";
+export const NO_GUEST = "Гость без брони";
 
 export const guestCount = (n: number) => countRu(n, "гость", "гостя", "гостей");
 export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
@@ -322,7 +322,7 @@ function NextLine({ r }: { r: HallDayReservation }) {
   );
 }
 
-function GuestAvatar({ guest }: { guest: HallGuest | null }) {
+export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   if (!guest) {
     return (
       <span className="flex size-9 items-center justify-center rounded-full bg-muted text-muted-foreground" role="img" aria-label={NO_GUEST}>

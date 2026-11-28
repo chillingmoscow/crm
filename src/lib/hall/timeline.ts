@@ -1,0 +1,133 @@
+import { chartHours, occupiedSpan } from "./overview.ts";
+import { fitsTable, reservationStatus } from "./status.ts";
+import type { HallReservation, HallTable } from "./types.ts";
+
+/**
+ * Вид «Таймлайн» экрана «Зал»: ось часов, плашки броней по столам и
+ * заготовка новой брони под указателем. Минуты — рабочего дня (01:30 → 1530).
+ */
+
+export type TimelineRange = { from: number; to: number };
+
+/** Шаг заготовки «+ 21:30». */
+export const SLOT_STEP_MIN = 30;
+/** Длина заготовки на свободном отрезке (как в прототипе — 2 ч). */
+export const SLOT_LENGTH_MIN = 120;
+
+const LATE = new Set(["late", "late_red", "noshow_prompt"]);
+
+/**
+ * Часы оси: 14:00–03:00, шире — если брони или «сейчас» (только сегодня)
+ * выходят за них; не дальше рабочего дня (`dayStartHour` … +24 ч).
+ */
+export function timelineRange(
+  rs: HallReservation[], nowMin: number, dayStartHour: number, isToday: boolean,
+): TimelineRange {
+  // У другого дня «сейчас» нет: засидевшихся не тянем до текущего момента.
+  const hours = chartHours(rs, isToday ? nowMin : -Infinity, dayStartHour);
+  if (hours.length === 0) return { from: 14 * 60, to: 27 * 60 };
+  return { from: hours[0], to: hours[hours.length - 1] + 60 };
+}
+
+/** Часы для подписей оси (без правой границы: подпись там не помещается). */
+export function rangeHours(range: TimelineRange): number[] {
+  const out: number[] = [];
+  for (let h = range.from; h < range.to; h += 60) out.push(h);
+  return out;
+}
+
+/** Позиция минуты на оси, % ширины дорожки (0..100). */
+export function pct(min: number, range: TimelineRange): number {
+  const span = range.to - range.from;
+  if (span <= 0) return 0;
+  return Math.min(100, Math.max(0, ((min - range.from) / span) * 100));
+}
+
+/** Минута под указателем: `x` — от левого края дорожки шириной `width`. */
+export function minuteAtX(x: number, width: number, range: TimelineRange): number {
+  if (width <= 0) return range.from;
+  const share = Math.min(1, Math.max(0, x / width));
+  return range.from + share * (range.to - range.from);
+}
+
+export type BarKind = "seated" | "booked" | "late" | "done";
+
+export type TimelineBar<R extends HallReservation = HallReservation> = {
+  r: R;
+  /** Отрезок плашки: сидят — с прихода до конца брони или до «сейчас», ушли — до ухода. */
+  from: number;
+  to: number;
+  kind: BarKind;
+  /** Сидят сверх брони: с этой минуты плашка заштрихована; иначе null. */
+  overFrom: number | null;
+};
+
+/**
+ * Плашки стола: брони, где этот стол есть (многостольная бронь рисуется на
+ * каждом своём столе). Отмены и неявки не рисуются.
+ */
+export function tableBars<R extends HallReservation>(
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean,
+): TimelineBar<R>[] {
+  const now = isToday ? nowMin : -Infinity;
+  const bars: TimelineBar<R>[] = [];
+  for (const r of rs) {
+    if (!r.tableIds.includes(t.id)) continue;
+    const span = occupiedSpan(r, now);
+    if (!span) continue;
+    const end = r.startMin + r.durationMin;
+    let kind: BarKind = "booked";
+    if (r.state === "seated") kind = "seated";
+    else if (r.state === "finished") kind = "done";
+    else if (isToday && LATE.has(reservationStatus(r, nowMin, false).status)) kind = "late";
+    bars.push({
+      r,
+      from: span[0],
+      to: Math.max(span[0], span[1]),
+      kind,
+      overFrom: r.state === "seated" && isToday && nowMin > end ? end : null,
+    });
+  }
+  return bars.sort((a, b) => a.from - b.from);
+}
+
+/** Положение плашки в % дорожки и доля штриховки (% ширины плашки). */
+export function barBox(bar: TimelineBar, range: TimelineRange): { left: number; width: number; over: number } {
+  const left = pct(bar.from, range);
+  const right = pct(bar.to, range);
+  const width = Math.max(0, right - left);
+  let over = 0;
+  if (bar.overFrom !== null && width > 0) {
+    over = ((right - pct(bar.overFrom, range)) / width) * 100;
+    over = Math.min(100, Math.max(0, over));
+  }
+  return { left, width, over };
+}
+
+/**
+ * Заготовка новой брони под указателем: начало — по 30 минут вниз (сегодня —
+ * не раньше ближайшего получаса), только если стол с этой минуты свободен;
+ * длина — 2 ч или до следующей брони. Прошлое и закрытый стол — null.
+ */
+export function slotAt(
+  pointerMin: number,
+  t: HallTable,
+  rs: HallReservation[],
+  opts: { nowMin: number; isToday: boolean; range: TimelineRange; lengthMin?: number },
+): { startMin: number; endMin: number } | null {
+  const { nowMin, isToday, range } = opts;
+  if (t.closedToday || t.archived) return null;
+  if (pointerMin < range.from || pointerMin > range.to) return null;
+  if (isToday && pointerMin < nowMin) return null;
+  let start = Math.floor(pointerMin / SLOT_STEP_MIN) * SLOT_STEP_MIN;
+  if (isToday) start = Math.max(start, Math.ceil(nowMin / SLOT_STEP_MIN) * SLOT_STEP_MIN);
+  start = Math.max(start, range.from);
+  if (start + SLOT_STEP_MIN > range.to) return null;
+  const fit = fitsTable(t, rs, {
+    startMin: start, durationMin: SLOT_STEP_MIN, partySize: 1, nowMin: isToday ? nowMin : undefined,
+  });
+  if (!fit.ok) return null;
+  let end = Math.min(start + (opts.lengthMin ?? SLOT_LENGTH_MIN), range.to);
+  if (fit.nextStartMin !== null) end = Math.min(end, fit.nextStartMin);
+  return { startMin: start, endMin: end };
+}

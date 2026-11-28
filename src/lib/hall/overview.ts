@@ -53,6 +53,22 @@ export function hallScope<R extends HallReservation>(
   return { tables: scoped, reservations: rs.filter((r) => r.tableIds.some((id) => ids.has(id))) };
 }
 
+/**
+ * Столы по залам для видов: выбран зал или зал один — одна группа без
+ * заголовка; «все залы» — по залу на группу (по порядку залов), столы без
+ * известного зала — в конце, пустые группы не показываются.
+ */
+export function hallGroups(
+  halls: { id: string; name: string }[], tables: HallTable[], hallId: string | null,
+): { id: string; name: string | null; tables: HallTable[] }[] {
+  if (hallId || halls.length < 2) return [{ id: "all", name: null, tables }];
+  const known = new Set(halls.map((h) => h.id));
+  return [
+    ...halls.map((h) => ({ id: h.id, name: h.name as string | null, tables: tables.filter((t) => t.hallId === h.id) })),
+    { id: "other", name: null, tables: tables.filter((t) => !known.has(t.hallId)) },
+  ].filter((g) => g.tables.length > 0);
+}
+
 /** Отрезок, когда бронь занимает стол: [from, to); не занимает — null. */
 export function occupiedSpan(r: HallReservation, nowMin: number): [number, number] | null {
   const end = r.startMin + r.durationMin;

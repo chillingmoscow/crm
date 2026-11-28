@@ -22,6 +22,10 @@
  *   закрыта): виды подсвечивают подходящие столы и гасят остальные.
  * - `booking`, `openBooking(prefill)`, `closeBooking()` — «Новая бронь»;
  *   `?create=reservation` (палитра ⌘K) открывает её и убирается из адреса.
+ *   Таймлайн открывает её со столом и временем (`{ tableIds, startMin }`).
+ * - `selectedReservationId`, `selectReservation(id | null)` — бронь, выбранная
+ *   строкой «Резервов» или плашкой «Таймлайна» (мини-карточка гостя — Task 10);
+ *   бронь, пропавшая из дня (другой день, удалена), сбрасывается сама.
  *
  * Тела видов — `HallViewSlot` с `data-testid="hall-view-<view>"`: «Столы»,
  * «Резервы» и «Таймлайн» подставляются туда; панель подбора — под шапкой,
@@ -53,7 +57,9 @@ import {
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
 import { TableFinder } from "./table-finder";
+import { ReservationsView } from "./reservations-view";
 import { TablesView } from "./tables-view";
+import { TimelineView } from "./timeline-view";
 
 /** Меняет параметры адреса без перехода: страница не перерисовывается сервером. */
 function writeParams(patch: Record<string, string | null>) {
@@ -111,6 +117,10 @@ export function HallClient({
   const openBooking = useCallback((prefill: BookingPrefill = {}) => setBooking(prefill), []);
   const closeBooking = useCallback(() => setBooking(null), []);
 
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectReservation = useCallback((id: string | null) => setSelectedId(id), []);
+  const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
+
   // «Новая бронь» из палитры ⌘K: /crm/hall?create=reservation — открыть панель
   // и убрать параметр из адреса (и когда экран уже открыт).
   const createRequested = params.get("create") === "reservation";
@@ -135,9 +145,11 @@ export function HallClient({
     view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
+    selectedReservationId, selectReservation,
   }), [
     live, venueId, canEditTables, date, setDate, day.businessDate, today, view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
+    selectedReservationId, selectReservation,
   ]);
 
   const noTables = day.tables.length === 0;
@@ -211,7 +223,11 @@ export function HallClient({
               </ExpandPanel>
               {HALL_VIEWS.map((v) => (
                 <TabsContent key={v} value={v} className="!mt-0">
-                  <HallViewSlot view={v}>{v === "cards" && <TablesView />}</HallViewSlot>
+                  <HallViewSlot view={v}>
+                    {v === "cards" && <TablesView />}
+                    {v === "list" && <ReservationsView />}
+                    {v === "timeline" && <TimelineView />}
+                  </HallViewSlot>
                 </TabsContent>
               ))}
             </Tabs>

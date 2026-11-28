@@ -1,0 +1,62 @@
+import { statusLabel, statusTone, reservationStatus } from "./status.ts";
+import type { HallReservation, StatusTone } from "./types.ts";
+
+/**
+ * Вид «Резервы» экрана «Зал»: брони дня группами «Сейчас в зале» /
+ * «Ожидаем» / «Завершены и отмены», внутри группы — по времени начала.
+ */
+
+export type ListGroup = "now" | "waiting" | "closed";
+
+export const LIST_GROUPS: readonly ListGroup[] = ["now", "waiting", "closed"];
+
+export const LIST_GROUP_TITLE: Record<ListGroup, string> = {
+  now: "Сейчас в зале",
+  waiting: "Ожидаем",
+  closed: "Завершены и отмены",
+};
+
+export function listGroup(r: HallReservation): ListGroup {
+  if (r.state === "seated") return "now";
+  if (r.state === "booked") return "waiting";
+  return "closed";
+}
+
+/** Строки таблицы по порядку групп и времени: подряд идущие строки одной группы — одна группа. */
+export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
+  const order = (r: R) => LIST_GROUPS.indexOf(listGroup(r));
+  return [...rs].sort((a, b) => order(a) - order(b) || a.startMin - b.startMin || a.id.localeCompare(b.id));
+}
+
+/**
+ * Статус брони в списке. Сегодня — как на карточке стола (ждём, опаздывают,
+ * сидят, заканчивают, время вышло); бронь впереди и другой день —
+ * «Подтверждена» / «Ждёт подтверждения».
+ */
+export function reservationBadge(
+  r: HallReservation, rs: HallReservation[], nowMin: number, isToday: boolean,
+): { label: string; tone: StatusTone } {
+  switch (r.state) {
+    case "finished": return { label: "Завершена", tone: "neutral" };
+    case "cancelled": return { label: "Отменена", tone: "neutral" };
+    case "no_show": return { label: "Не пришли", tone: "neutral" };
+    case "seated": {
+      if (!isToday) return { label: statusLabel("seated", 0), tone: statusTone("seated") };
+      // «Заканчивают» — только если за этими столами дальше есть бронь (как на карточке).
+      const hasNext = rs.some((o) =>
+        o.id !== r.id && o.state === "booked" && o.startMin >= r.startMin
+        && o.tableIds.some((id) => r.tableIds.includes(id)));
+      const st = reservationStatus(r, nowMin, hasNext);
+      return { label: statusLabel(st.status, st.minutes), tone: statusTone(st.status) };
+    }
+    case "booked": {
+      if (isToday) {
+        const st = reservationStatus(r, nowMin, false);
+        if (st.status !== "free") return { label: statusLabel(st.status, st.minutes), tone: statusTone(st.status) };
+      }
+      return r.confirmed
+        ? { label: "Подтверждена", tone: "info" }
+        : { label: "Ждёт подтверждения", tone: "neutral" };
+    }
+  }
+}

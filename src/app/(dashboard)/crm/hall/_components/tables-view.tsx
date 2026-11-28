@@ -1,42 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard } from "@/lib/hall/card";
-import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
-import { lateness } from "@/lib/hall/status";
+import type { GuestHit } from "@/lib/hall/map";
+import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
-import { reservationCommand } from "../actions";
 import { useHall } from "./hall-context";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
 import { TableCard, firstName, guestCount } from "./table-card";
+import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
-/** «Отменить» в уведомлении: база разрешает вернуть своё действие 5 минут, кнопка живёт 15 с. */
-const UNDO_TOAST_MS = 15_000;
 const FLASH_MS = 1400;
-const CYRILLIC = /[а-яё]/i;
-
-const WIDE_QUERY = "(min-width: 768px)";
-const subscribeWide = (onChange: () => void) => {
-  const mql = window.matchMedia(WIDE_QUERY);
-  mql.addEventListener("change", onChange);
-  return () => mql.removeEventListener("change", onChange);
-};
-
-/**
- * Широкий экран (≥ 768px), где на карточках есть действия. До гидратации и на
- * сервере — false: тап на телефоне до запуска эффектов не откроет посадку.
- */
-function useWideScreen(): boolean {
-  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
-}
-
-const errorText = (e: unknown, fallback: string) => {
-  const message = e instanceof Error ? e.message : "";
-  return CYRILLIC.test(message) ? message : fallback;
-};
 
 /**
  * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
@@ -52,33 +29,14 @@ export function TablesView() {
   const wide = useWideScreen();
   const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);
-  const [arriving, setArriving] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const flashTimer = useRef<number | undefined>(undefined);
-  // Ключ запроса на действие с бронью (действие + бронь + ревизия): повтор после сетевой
-  // ошибки уходит с тем же ключом, и база вернёт прежний результат, а не «бронь изменилась».
-  const requests = useRef(new Map<string, string>());
-  const requestFor = useCallback((key: string) => {
-    let request = requests.current.get(key);
-    if (!request) {
-      request = crypto.randomUUID();
-      requests.current.set(key, request);
-    }
-    return request;
-  }, []);
   useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
 
-  const groups = useMemo(() => {
-    if (hall.hallId || day.halls.length < 2) return [{ id: "all", name: null as string | null, tables: scope.tables }];
-    const known = new Set(day.halls.map((h) => h.id));
-    return [
-      ...day.halls.map((h) => ({ id: h.id, name: h.name as string | null, tables: scope.tables.filter((t) => t.hallId === h.id) })),
-      { id: "other", name: null, tables: scope.tables.filter((t) => !known.has(t.hallId)) },
-    ].filter((g) => g.tables.length > 0);
-  }, [hall.hallId, day.halls, scope.tables]);
+  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
 
   const highlight = useCallback((tableId: string) => {
     window.clearTimeout(flashTimer.current);
@@ -86,19 +44,7 @@ export function TablesView() {
     flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
   }, []);
 
-  const undo = useCallback(async (result: SeatedResult, tableId: string) => {
-    const key = `revert:${result.id}:${result.revision}`;
-    try {
-      await hall.apply(await reservationCommand("revert", {
-        id: result.id, revision: result.revision, request: requestFor(key), input: {},
-      }));
-      requests.current.delete(key);
-      highlight(tableId);
-      toast.success("Посадка отменена");
-    } catch (e) {
-      toast.error(errorText(e, "Не удалось отменить посадку"));
-    }
-  }, [hall, highlight, requestFor]);
+  const { arriving, arrive, undo } = useReservationActions({ onDone: highlight });
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -114,28 +60,6 @@ export function TablesView() {
       action: { label: "Отменить", onClick: () => void undo(result, t.id) },
     });
   }, [highlight, undo]);
-
-  const arrive = useCallback(async (t: HallTable, r: HallDayReservation) => {
-    if (arriving) return;
-    setArriving(r.id);
-    const late = lateness(r.startMin, nowMin, r.channel);
-    const key = `seat:${r.id}:${r.revision}`;
-    try {
-      const result = await hall.apply(await reservationCommand("seat", {
-        id: r.id, revision: r.revision, request: requestFor(key), input: {},
-      }));
-      requests.current.delete(key);
-      highlight(t.id);
-      toast.success(
-        `${firstName(r.guest)} за столом ${t.code}${late > 0 ? ` · опоздание ${late} мин записано в историю` : ""}`,
-        { duration: UNDO_TOAST_MS, action: { label: "Отменить", onClick: () => void undo(result, t.id) } },
-      );
-    } catch (e) {
-      toast.error(errorText(e, "Не удалось отметить приход"));
-    } finally {
-      setArriving(null);
-    }
-  }, [arriving, hall, nowMin, highlight, undo, requestFor]);
 
   return (
     <div className="space-y-8">
@@ -159,7 +83,7 @@ export function TablesView() {
                   arriving={model.main !== null && arriving === model.main.id}
                   onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
-                  onArrive={(r) => void arrive(t, r)}
+                  onArrive={(r) => void arrive(r, [t])}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

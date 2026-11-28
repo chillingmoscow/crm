@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chartHours, hallOccupancy, hallOverview, hallScope, loadAt, occupiedSpan } from "./overview.ts";
+import { chartHours, hallGroups, hallOccupancy, hallOverview, hallScope, loadAt, occupiedSpan } from "./overview.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
@@ -94,4 +94,15 @@ test("past day peak looks at whole day", () => {
   const o = hallOverview([table("t1")], [res("a", { state: "finished", arrivedMin: 1200, finishedMin: 1320 })], 5000, 9);
   assert.deepEqual(o.peak, { atMin: 1200, share: 1 });
   assert.ok(o.bars.every((b) => b.phase === "past"));
+});
+
+test("hall groups: one group for a chosen hall or a single hall, else per hall with unknown at the end", () => {
+  const halls = [{ id: "h1", name: "Основной" }, { id: "h2", name: "Веранда" }];
+  const ts = [table("t1"), table("t2", { hallId: "h2" }), table("t3", { hallId: "gone" })];
+  assert.deepEqual(hallGroups(halls, ts, "h1").map((g) => [g.id, g.name, g.tables.length]), [["all", null, 3]]);
+  assert.deepEqual(hallGroups(halls.slice(0, 1), ts, null).map((g) => g.id), ["all"]);
+  assert.deepEqual(hallGroups(halls, ts, null).map((g) => [g.id, g.name, g.tables.map((t) => t.id)]), [
+    ["h1", "Основной", ["t1"]], ["h2", "Веранда", ["t2"]], ["other", null, ["t3"]],
+  ]);
+  assert.deepEqual(hallGroups([...halls, { id: "h3", name: "Пусто" }], ts.slice(0, 2), null).map((g) => g.id), ["h1", "h2"]);
 });

@@ -59,6 +59,12 @@ export type HallContextValue = HallDayState & {
   booking: BookingPrefill | null;
   openBooking: (prefill?: BookingPrefill) => void;
   closeBooking: () => void;
+  /**
+   * Выбранная бронь (id) — строка «Резервов» или плашка «Таймлайна»; по ней
+   * открывается мини-карточка гостя (Task 10). null — ничего не выбрано.
+   */
+  selectedReservationId: string | null;
+  selectReservation: (id: string | null) => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

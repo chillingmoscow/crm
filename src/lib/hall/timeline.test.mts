@@ -1,0 +1,128 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { barBox, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange } from "./timeline.ts";
+import type { HallReservation, HallTable } from "./types.ts";
+
+const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
+  id, hallId: "h", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
+  isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false, ...extra,
+});
+const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
+  id: "r", revision: 1, tableIds: ["t1"], guestId: null, startMin: 1230, durationMin: 120,
+  partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
+  channel: "call", lateMin: null, ...extra,
+});
+const RANGE = { from: 840, to: 1620 }; // 14:00–03:00
+
+test("range: 14:00–03:00 by default, wider for data, clamped to the business day", () => {
+  assert.deepEqual(timelineRange([], 1000, 6, true), RANGE);
+  // Бронь 03:00–05:00 растягивает ось вправо.
+  assert.deepEqual(timelineRange([res({ startMin: 1620, durationMin: 120 })], 1000, 6, true), { from: 840, to: 1740 });
+  // Утренняя бронь — влево, но не раньше начала рабочего дня (06:00).
+  assert.deepEqual(timelineRange([res({ startMin: 300, durationMin: 120 })], 1000, 6, true).from, 360);
+  // Сегодня «сейчас» 12:10 — ось с 12:00; у другого дня «сейчас» не влияет.
+  assert.equal(timelineRange([], 730, 6, true).from, 720);
+  assert.equal(timelineRange([], 730, 6, false).from, 840);
+});
+
+test("range: seated overstay stretches only today", () => {
+  const seated = res({ state: "seated", startMin: 1500, arrivedMin: 1500, durationMin: 120 }); // до 03:00
+  assert.equal(timelineRange([seated], 1650, 6, true).to, 1680);
+  assert.equal(timelineRange([seated], 1650, 6, false).to, 1620);
+});
+
+test("rangeHours skips the right edge", () => {
+  const hours = rangeHours(RANGE);
+  assert.equal(hours.length, 13);
+  assert.equal(hours[0], 840);
+  assert.equal(hours.at(-1), 1560);
+});
+
+test("pct and minuteAtX are inverse and clamped", () => {
+  assert.equal(pct(840, RANGE), 0);
+  assert.equal(pct(1620, RANGE), 100);
+  assert.equal(pct(1230, RANGE), 50);
+  assert.equal(pct(600, RANGE), 0);
+  assert.equal(pct(2000, RANGE), 100);
+  assert.equal(minuteAtX(500, 1000, RANGE), 1230);
+  assert.equal(minuteAtX(-5, 1000, RANGE), 840);
+  assert.equal(minuteAtX(1200, 1000, RANGE), 1620);
+});
+
+test("bars: kinds by status, cancelled and no-show are not drawn", () => {
+  const rs = [
+    res({ id: "booked", startMin: 1300 }),
+    res({ id: "late", startMin: 1200 }), // now 1215 → опаздывают 15 мин
+    res({ id: "seated", state: "seated", startMin: 1080, arrivedMin: 1085, durationMin: 60 }),
+    res({ id: "done", state: "finished", startMin: 900, arrivedMin: 905, finishedMin: 1010 }),
+    res({ id: "cancel", state: "cancelled", startMin: 1400 }),
+    res({ id: "noshow", state: "no_show", startMin: 1000 }),
+    res({ id: "other", tableIds: ["t2"] }),
+  ];
+  const bars = tableBars(table(), rs, 1215, true);
+  assert.deepEqual(bars.map((b) => [b.r.id, b.kind]), [
+    ["done", "done"], ["seated", "seated"], ["late", "late"], ["booked", "booked"],
+  ]);
+  const done = bars[0];
+  assert.deepEqual([done.from, done.to], [905, 1010]);
+});
+
+test("bars: other day has no lateness and no overstay", () => {
+  const rs = [
+    res({ id: "late", startMin: 1200 }),
+    res({ id: "seated", state: "seated", startMin: 1080, arrivedMin: 1085, durationMin: 60 }),
+  ];
+  const bars = tableBars(table(), rs, 1215, false);
+  assert.deepEqual(bars.map((b) => b.kind), ["seated", "booked"]);
+  assert.equal(bars[0].to, 1140);
+  assert.equal(bars[0].overFrom, null);
+});
+
+test("bars: overstaying seated runs to now with hatched tail", () => {
+  const r = res({ state: "seated", startMin: 1080, arrivedMin: 1080, durationMin: 120 }); // конец 1200
+  const [bar] = tableBars(table(), [r], 1260, true);
+  assert.deepEqual([bar.from, bar.to, bar.overFrom], [1080, 1260, 1200]);
+  const box = barBox(bar, RANGE);
+  assert.ok(Math.abs(box.over - (60 / 180) * 100) < 1e-9);
+  assert.ok(Math.abs(box.width - (180 / 780) * 100) < 1e-9);
+});
+
+test("bars: a booking on two tables is drawn on each of them", () => {
+  const r = res({ tableIds: ["t1", "t2"] });
+  assert.equal(tableBars(table("t1"), [r], 1000, true).length, 1);
+  assert.equal(tableBars(table("t2"), [r], 1000, true).length, 1);
+  assert.equal(tableBars(table("t3"), [r], 1000, true).length, 0);
+});
+
+test("barBox clamps a bar running past the axis", () => {
+  const box = barBox({ r: res(), from: 1560, to: 1700, kind: "booked", overFrom: null }, RANGE);
+  assert.ok(Math.abs(box.left + box.width - 100) < 1e-9);
+});
+
+test("slot: snaps down to 30 min, 2 h long or up to the next booking", () => {
+  const t = table();
+  assert.deepEqual(slotAt(1300, t, [], { nowMin: 1000, isToday: true, range: RANGE }), { startMin: 1290, endMin: 1410 });
+  const next = res({ startMin: 1350 });
+  assert.deepEqual(slotAt(1300, t, [next], { nowMin: 1000, isToday: true, range: RANGE }), { startMin: 1290, endMin: 1350 });
+  // Конец оси обрезает заготовку.
+  assert.deepEqual(slotAt(1600, t, [], { nowMin: 1000, isToday: true, range: RANGE }), { startMin: 1590, endMin: 1620 });
+});
+
+test("slot: only on a free stretch", () => {
+  const t = table();
+  const busy = res({ startMin: 1260, durationMin: 120 });
+  assert.equal(slotAt(1300, t, [busy], { nowMin: 1000, isToday: true, range: RANGE }), null);
+  // Засидевшиеся держат стол до «сейчас»: ближайшие полчаса после «сейчас» — заняты.
+  const over = res({ state: "seated", startMin: 1080, arrivedMin: 1080, durationMin: 60 });
+  assert.deepEqual(slotAt(1215, t, [over], { nowMin: 1210, isToday: true, range: RANGE }), { startMin: 1230, endMin: 1350 });
+  // Отменённая бронь стол не держит.
+  assert.ok(slotAt(1300, t, [res({ startMin: 1260, state: "cancelled" })], { nowMin: 1000, isToday: true, range: RANGE }));
+});
+
+test("slot: none in the past or on a closed table; today not earlier than the next half-hour", () => {
+  assert.equal(slotAt(1100, table(), [], { nowMin: 1215, isToday: true, range: RANGE }), null);
+  assert.deepEqual(slotAt(1220, table(), [], { nowMin: 1215, isToday: true, range: RANGE }), { startMin: 1230, endMin: 1350 });
+  assert.equal(slotAt(1300, table("t1", { closedToday: true }), [], { nowMin: 1000, isToday: true, range: RANGE }), null);
+  // Другой день: прошлого нет.
+  assert.deepEqual(slotAt(900, table(), [], { nowMin: 1215, isToday: false, range: RANGE }), { startMin: 900, endMin: 1020 });
+});

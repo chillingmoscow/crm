@@ -193,7 +193,19 @@ export type BookingQuery = {
   console: boolean;
   vip: boolean;
   nowMin?: number;
+  /**
+   * Свой период для стола (`tableBounds`): у правки брони оставшиеся столы держат
+   * прежний since, новые — с «сейчас». Нет — промежуток запроса для всех столов.
+   */
+  periodFor?: (tableId: string) => { startMin: number; endMin: number };
 };
+
+/** Запрос для одного стола: его период из `periodFor` или общий. */
+function queryFor(q: BookingQuery, tableId: string): BookingQuery {
+  if (!q.periodFor) return q;
+  const p = q.periodFor(tableId);
+  return { ...q, startMin: p.startMin, durationMin: p.endMin - p.startMin };
+}
 
 export type FitRow = {
   table: HallTable;
@@ -232,7 +244,8 @@ export function rankTables(
   const fit: FitRow[] = [];
   const unfit: UnfitRow[] = [];
   for (const table of usable) {
-    const f = fitsTable(table, rs, q);
+    const tq = queryFor(q, table.id);
+    const f = fitsTable(table, rs, tq);
     if (f.ok) {
       fit.push({
         table,
@@ -248,7 +261,7 @@ export function rankTables(
     if (f.reason === "busy") {
       const b = rs
         .flatMap((x) => busySpans(x, table.id, q.nowMin))
-        .filter((x) => spanOverlaps(x, q.startMin, end))
+        .filter((x) => spanOverlaps(x, tq.startMin, tq.startMin + tq.durationMin))
         .sort((x, y) => x.from - y.from)[0];
       if (b) row.busy = { reservationId: b.reservationId, from: b.from, to: b.to, overstay: b.overstay };
     }
@@ -278,7 +291,7 @@ export function tablePairs(tables: HallTable[], rs: HallReservation[], q: Bookin
     if (t.archived || t.closedToday) continue;
     byHall.set(t.hallId, [...(byHall.get(t.hallId) ?? []), t]);
   }
-  const free = (t: HallTable) => fitsTable(t, rs, { ...q, partySize: 1, console: false, vip: false }).ok;
+  const free = (t: HallTable) => fitsTable(t, rs, { ...queryFor(q, t.id), partySize: 1, console: false, vip: false }).ok;
   const out: (TablePair & { order: number })[] = [];
   let order = 0;
   for (const list of byHall.values()) {

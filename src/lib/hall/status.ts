@@ -1,3 +1,4 @@
+import { tableBounds } from "./table-period.ts";
 import type {
   Channel, DisplayStatus, HallReservation, HallTable, StatusTone,
 } from "./types.ts";
@@ -107,9 +108,9 @@ export type BusySpan = { reservationId: string; from: number; to: number; overst
 
 /**
  * Когда бронь занимает стол — так же, как база (ограничение пересечений и
- * «ещё занят»): по строкам `stints` из `crm_hall_day`, а без них — по
- * `crm_reservation_period` (бронь — [начало, конец); сидят — с прихода; ушли —
- * до ухода; отмена и неявка стол не занимают). С `nowMin` текущий стол
+ * «ещё занят»): по строкам `stints` из `crm_hall_day`, а без них — по тому же
+ * правилу `tableBounds` (`table-period.ts`, зеркало `crm_hall_table_bounds`;
+ * отмена и неявка стол не занимают). С `nowMin` текущий стол
  * сидящих занят и после конца брони — до «сейчас» включительно (`overstay`):
  * сажать туда нельзя, пока стол не закрыт.
  */
@@ -118,12 +119,10 @@ export function busySpans(r: HallReservation, tableId: string, nowMin?: number):
   if (r.stints) {
     rows = r.stints.filter((s) => s.tableId === tableId).map((s) => ({ from: s.fromMin, to: s.toMin, current: s.current }));
   } else {
+    // Без строк базы — по тому же правилу, по которому база их пишет (`tableBounds`).
     if (!r.tableIds.includes(tableId) || r.state === "cancelled" || r.state === "no_show") return [];
-    const end = r.startMin + r.durationMin;
-    const arrived = r.arrivedMin ?? r.startMin;
-    if (r.state === "booked") rows = [{ from: r.startMin, to: end, current: true }];
-    else if (r.state === "seated") rows = [{ from: arrived, to: Math.max(arrived, end), current: true }];
-    else rows = [{ from: arrived, to: Math.max(arrived, Math.min(end, r.finishedMin ?? end)), current: true }];
+    const b = tableBounds(r, null);
+    rows = [{ from: b.from, to: b.to, current: true }];
   }
   return rows.map((row) => {
     const seatedNow = r.state === "seated" && row.current && nowMin !== undefined;
@@ -147,6 +146,8 @@ export function fitsTable(
   if (q.vip && !t.isVip) return { ok: false, reason: "not_vip" };
 
   const endMin = q.startMin + q.durationMin;
+  // Пустой период стол не занимает и ни с чем не пересекается (как диапазон в базе).
+  if (q.durationMin <= 0) return { ok: true, nextStartMin: null };
   // Занятость — как в базе (`busySpans`): сидят с прихода, ушли до ухода, засидевшиеся до «сейчас».
   const spans = rs.filter((r) => r.id !== q.excludeReservationId).flatMap((r) => busySpans(r, t.id, q.nowMin));
   const overlapping = spans.filter((b) => spanOverlaps(b, q.startMin, endMin));

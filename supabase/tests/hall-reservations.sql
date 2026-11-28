@@ -33,6 +33,21 @@ create function pg_temp.tbl(code text) returns uuid language sql as $f$
 $f$;
 create function pg_temp.guest_of(rid uuid) returns uuid language sql as $f$ select guest_id from public.reservations where id=rid $f$;
 
+-- One rule for table periods: the same vectors as src/lib/hall/table-period.test.mts.
+-- Run from the repository root (psql reads the vectors file with cat).
+\set table_period_vectors `cat src/lib/hall/table-period.vectors.json`
+create temp table table_period_vectors as select :'table_period_vectors'::jsonb v;
+do $$
+declare x jsonb;b record;base timestamptz:='2026-01-01 00:00+00';m text;begin
+ for x in select jsonb_array_elements(v) from table_period_vectors loop
+  select * into b from private.crm_hall_table_bounds(x->>'state',base+make_interval(mins=>(x->>'start')::integer),(x->>'dur')::integer,
+   base+make_interval(mins=>(x->>'arrived')::integer),base+make_interval(mins=>(x->>'finished')::integer),base+make_interval(mins=>(x->>'since')::integer));
+  if b.lo<>base+make_interval(mins=>(x->>'from')::integer) or b.hi<>base+make_interval(mins=>(x->>'to')::integer) then
+   raise exception 'Table period vector "%" got %–%',x->>'name',extract(epoch from b.lo-base)/60,extract(epoch from b.hi-base)/60;end if;
+ end loop;
+ raise notice 'PASS: table period vectors shared with the client';
+end $$;
+
 -- Fixtures: seed owner in venue A, Moscow time, day starts at 09:00; a user with view+manage only.
 do $$
 declare u uuid;a uuid;va uuid;h uuid;rm uuid;m uuid;d date;begin
@@ -582,6 +597,67 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  perform pg_temp.cmd('move',rid,jsonb_build_object('tableIds',jsonb_build_array(tc)));
  if (select period from public.reservation_tables where reservation_id=rid and released_at is null)<>tstzrange(now(),now()+interval '100 minutes') then raise exception 'Late booking move not taken from now';end if;
  raise notice 'PASS: move seated guests uses per-table periods';
+end $$;
+
+-- deposit follows the stints: VIP time before a move is kept, VIP after a move is counted from the move
+do $$
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;vip uuid;vip2 uuid;reg uuid;reg2 uuid;x uuid;reg3 uuid;
+ dep text;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ select hall_id into h from public.venue_tables where id=pg_temp.tbl('1');
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,is_vip,vip_hour_price,sort_order)values(a,v,h,'V7','QA VIP 7',1,8,true,3000,20)returning id into vip;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,is_vip,vip_hour_price,sort_order)values(a,v,h,'V8','QA VIP 8',1,8,true,3000,21)returning id into vip2;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'18','QA table 18',1,8,22)returning id into reg;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'19','QA table 19',1,8,23)returning id into reg2;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'22','QA table 22',1,8,26)returning id into reg3;
+ -- VIP for 3 hours, a concession of 2 000, moved to a regular table after 1 h 10 min: 2 started hours on VIP.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP mover'),'startsAt',now()-interval '70 minutes','durationMin',180,'partySize',2,'tableIds',jsonb_build_array(vip),'channel','call'))->>'id')::uuid;
+ if (select deposit->>'calculated' from public.reservations where id=x)::numeric<>9000 then raise exception 'VIP 3 h deposit not 9000';end if;
+ perform pg_temp.cmd('deposit',x,'{"final":7000,"reason":"Постоянный гость"}');
+ perform pg_temp.cmd('seat',x,'{}');
+ update public.reservations set arrived_at=starts_at where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '70 minutes',now()+interval '110 minutes') where reservation_id=x;
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(reg)));
+ select (deposit->>'calculated')||'/'||(deposit->>'final') into dep from public.reservations where id=x;
+ if dep<>'6000/4000' then raise exception 'VIP→regular deposit: % (want 6000/4000: 2 started hours, concession kept)',dep;end if;
+ -- Extending at the regular table does not change the VIP part.
+ perform pg_temp.cmd('extend',x,'{"durationMin":240}');
+ if (select deposit->>'calculated' from public.reservations where id=x)::numeric<>6000 then raise exception 'Extend after VIP move changed the VIP part';end if;
+ -- VIP for 2 hours, moved after 1 h 10 min: still 2 started hours.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP two'),'startsAt',now()-interval '70 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(vip2),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',x,'{}');
+ update public.reservations set arrived_at=starts_at where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '70 minutes',now()+interval '50 minutes') where reservation_id=x;
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(reg2)));
+ if (select deposit->>'calculated' from public.reservations where id=x)::numeric<>6000 then raise exception 'VIP 2 h moved after 1 h 10 min: want 2 started hours';end if;
+ -- Regular for 3 hours, moved to VIP after 1 hour: VIP counted from the move, 2 hours.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA to VIP'),'startsAt',now()-interval '60 minutes','durationMin',180,'partySize',2,'tableIds',jsonb_build_array(reg3),'channel','call'))->>'id')::uuid;
+ if (select deposit from public.reservations where id=x) is not null then raise exception 'Regular table got a deposit';end if;
+ perform pg_temp.cmd('seat',x,'{}');
+ update public.reservations set arrived_at=starts_at where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '60 minutes',now()+interval '120 minutes') where reservation_id=x;
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(vip)));
+ select (deposit->>'calculated')||'/'||(deposit->>'final') into dep from public.reservations where id=x;
+ if dep<>'6000/6000' then raise exception 'Regular→VIP deposit: % (want 6000: 2 hours from the move)',dep;end if;
+ raise notice 'PASS: deposit follows the table stints';
+end $$;
+
+-- overstaying guests moved to another table still hold it in the hall day (as «ещё занят» does)
+do $$
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;t1 uuid;t2 uuid;x uuid;r jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ select hall_id into h from public.venue_tables where id=pg_temp.tbl('1');
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'20','QA table 20',1,4,24)returning id into t1;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'21','QA table 21',1,4,25)returning id into t2;
+ x:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(t1),'partySize',2))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '3 hours',arrived_at=now()-interval '3 hours',duration_min=120 where id=x;
+ update public.reservation_tables set period=tstzrange(now()-interval '3 hours',now()-interval '1 hour') where reservation_id=x;
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(t2)));
+ select e into r from jsonb_array_elements(public.crm_hall_day(v,null)->'reservations')e where e->>'id'=x::text;
+ if not exists(select 1 from jsonb_array_elements(r->'stints')s where (s->>'tableId')::uuid=t2 and (s->>'current')::boolean and (s->>'to')::timestamptz>=now())
+  then raise exception 'Moved overstaying guests dropped from the stints: %',r->'stints';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(t2),'partySize',2)),'Стол 21 ещё занят');
+ raise notice 'PASS: moved overstaying guests hold their table in the stints';
 end $$;
 
 -- anon cannot execute

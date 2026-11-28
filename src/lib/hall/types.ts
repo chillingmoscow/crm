@@ -23,7 +23,14 @@ export type HallTable = {
  * сидят — с прихода, ушли — до ухода, прежний стол после пересадки — до
  * пересадки (`current: false`). Минуты рабочего дня.
  */
-export type TableStint = { tableId: string; fromMin: number; toMin: number; current: boolean };
+export type TableStint = {
+  tableId: string;
+  fromMin: number;
+  toMin: number;
+  current: boolean;
+  /** С какого момента бронь взяла этот стол (пересадка, правка); null — с начала. */
+  sinceMin: number | null;
+};
 
 export type HallReservation = {
   id: string;

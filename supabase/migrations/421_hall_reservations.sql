@@ -96,7 +96,7 @@ create index reservations_creator on public.reservations(created_by);
 -- (released_at, период [пришли, пересадка) — история, стол с этого момента
 -- свободен), новый стол получает строку с since = момент пересадки. Текущие
 -- столы брони — строки с released_at is null; период открытой строки считается
--- от since (crm_hall_open_period), закрытой — не меняется.
+-- по брони и since (crm_hall_table_bounds), закрытой — не меняется.
 create table public.reservation_tables (
  id uuid primary key default gen_random_uuid(),
  account_id uuid not null,
@@ -204,33 +204,40 @@ create function private.crm_business_date(ts timestamptz,tz text,day_start integ
 $$;
 revoke all on function private.crm_business_date(timestamptz,text,integer) from public,anon,authenticated,service_role;
 
--- Период стола по фактам брони.
-create function private.crm_reservation_period(state text,starts timestamptz,dur integer,arrived timestamptz,finished timestamptz) returns tstzrange language sql immutable set search_path=public,pg_catalog as $$
- select case state
-  when 'seated' then tstzrange(arrived,greatest(arrived,starts+make_interval(mins=>dur)))
-  when 'finished' then tstzrange(arrived,greatest(arrived,least(starts+make_interval(mins=>dur),finished)))
-  else tstzrange(starts,starts+make_interval(mins=>dur)) end
+-- Единственное правило «какой период бронь держит на столе» (зеркало —
+-- src/lib/hall/table-period.ts, общие примеры — src/lib/hall/table-period.vectors.json):
+-- бронь — [начало, конец); сидят — [пришли, max(пришли, конец)); ушли — до ухода,
+-- но не дольше брони; стол, взятый позже (since: пересадка, правка), — не раньше since.
+-- Границы, а не диапазон: у пустого периода остаётся, где он.
+create function private.crm_hall_table_bounds(state text,starts timestamptz,dur integer,arrived timestamptz,finished timestamptz,since timestamptz,out lo timestamptz,out hi timestamptz) language sql immutable set search_path=public,pg_catalog as $$
+ select greatest(b.lo,coalesce(since,b.lo)),greatest(b.lo,coalesce(since,b.lo),b.hi) from(select
+  case when state in('seated','finished') then arrived else starts end lo,
+  case state when 'seated' then greatest(arrived,starts+make_interval(mins=>dur))
+   when 'finished' then greatest(arrived,least(starts+make_interval(mins=>dur),finished))
+   else starts+make_interval(mins=>dur) end hi)b
 $$;
-revoke all on function private.crm_reservation_period(text,timestamptz,integer,timestamptz,timestamptz) from public,anon,authenticated,service_role;
--- Период открытой строки стола: период брони, но не раньше since (стол после пересадки).
-create function private.crm_hall_open_period(per tstzrange,since timestamptz) returns tstzrange language sql immutable set search_path=public,pg_catalog as $$
- select case when isempty(per) or since is null or since<=lower(per) then per
-  else tstzrange(since,greatest(since,upper(per))) end
-$$;
-revoke all on function private.crm_hall_open_period(tstzrange,timestamptz) from public,anon,authenticated,service_role;
+revoke all on function private.crm_hall_table_bounds(text,timestamptz,integer,timestamptz,timestamptz,timestamptz) from public,anon,authenticated,service_role;
 
--- Депозит VIP (src/lib/hall/deposit.ts): цена часа × каждый начатый час, сумма по
--- VIP-столам брони. При пересчёте ручная сумма с причиной сохраняет поблажку:
--- «без депозита» (0) остаётся 0, иначе та же скидка в рублях от новой расчётной.
--- Без VIP-столов депозита нет (возврат на VIP — расчёт заново, без прежней скидки).
-create function private.crm_reservation_deposit(old jsonb,tables uuid[],dur integer) returns jsonb language sql stable set search_path=public,pg_catalog as $$
+-- Депозит VIP (src/lib/hall/deposit.ts): сумма по отрезкам брони за VIP-столами —
+-- цена часа × начатые часы отрезка. Отрезок прежнего стола (закрыт пересадкой) — его
+-- период; текущий стол — с начала брони или с момента, когда стол взят (since), до
+-- конца брони. Пересадка с VIP оставляет депозит за время за VIP, на VIP — с момента
+-- пересадки. Читает строки столов брони — считается после их записи.
+-- При пересчёте ручная сумма с причиной сохраняет поблажку: «без депозита» (0)
+-- остаётся 0, иначе та же скидка в рублях от новой расчётной. Без VIP-столов депозита
+-- нет (возврат на VIP — расчёт заново, без прежней скидки).
+create function private.crm_reservation_deposit(old jsonb,p_reservation uuid,starts timestamptz,dur integer) returns jsonb language sql stable set search_path=public,pg_catalog as $$
  select case when c.calc=0 then null
   when old is null or old->>'reason' is null then jsonb_build_object('calculated',c.calc,'final',c.calc,'reason',null,'changedBy',null)
   when (old->>'final')::numeric=0 then old||jsonb_build_object('calculated',c.calc)
   else old||jsonb_build_object('calculated',c.calc,'final',trim_scale(greatest(0,c.calc-((old->>'calculated')::numeric-(old->>'final')::numeric)))) end
- from(select trim_scale(coalesce(sum(t.vip_hour_price*ceil(dur/60.0)),0)) calc from public.venue_tables t where t.id=any(tables) and t.is_vip and t.vip_hour_price is not null)c
+ from(select trim_scale(coalesce(sum(t.vip_hour_price*ceil(greatest(0,extract(epoch from s.hi-s.lo))/3600.0)),0)) calc
+  from public.reservation_tables x join public.venue_tables t on t.id=x.table_id and t.is_vip and t.vip_hour_price is not null
+  cross join lateral(select case when x.released_at is null then greatest(starts,coalesce(x.since,starts)) else lower(x.period) end lo,
+   case when x.released_at is null then starts+make_interval(mins=>dur) else upper(x.period) end hi)s
+  where x.reservation_id=p_reservation and x.active)c
 $$;
-revoke all on function private.crm_reservation_deposit(jsonb,uuid[],integer) from public,anon,authenticated,service_role;
+revoke all on function private.crm_reservation_deposit(jsonb,uuid,timestamptz,integer) from public,anon,authenticated,service_role;
 
 -- Первая бронь, с которой пересекается период на этих столах, — текстом для хостес.
 create function private.crm_hall_conflict(v uuid,p_reservation uuid,tables uuid[],per tstzrange,tz text) returns text language sql stable set search_path=public,pg_catalog as $$
@@ -254,19 +261,20 @@ revoke all on function private.crm_hall_occupied(uuid,uuid[]) from public,anon,a
 -- Периоды столов брони после команды (читаются до записи): оставшиеся столы — со
 -- своим since; новые при пересадке или правке брони (moved) — не раньше «сейчас»
 -- (прошлое за новым столом бронь не занимала); при создании — от начала брони.
-create function private.crm_hall_table_periods(p_reservation uuid,tables uuid[],per tstzrange,moved boolean) returns table(table_id uuid,since timestamptz,period tstzrange) language sql stable set search_path=public,pg_catalog as $$
- select u.id,s.since,private.crm_hall_open_period(per,s.since) from unnest(tables)u(id)
+create function private.crm_hall_table_periods(p_reservation uuid,tables uuid[],state text,starts timestamptz,dur integer,arrived timestamptz,finished timestamptz,moved boolean) returns table(table_id uuid,since timestamptz,period tstzrange) language sql stable set search_path=public,pg_catalog as $$
+ select u.id,s.since,tstzrange(b.lo,b.hi) from unnest(tables)u(id)
  cross join lateral(select case when o.id is not null then o.since when moved then now() end since
   from(select 1)z left join public.reservation_tables o on o.reservation_id=p_reservation and o.table_id=u.id and o.released_at is null)s
+ cross join lateral private.crm_hall_table_bounds(state,starts,dur,arrived,finished,s.since)b
 $$;
-revoke all on function private.crm_hall_table_periods(uuid,uuid[],tstzrange,boolean) from public,anon,authenticated,service_role;
+revoke all on function private.crm_hall_table_periods(uuid,uuid[],text,timestamptz,integer,timestamptz,timestamptz,boolean) from public,anon,authenticated,service_role;
 -- Первое пересечение по столам брони, каждый стол — со своим периодом.
-create function private.crm_hall_tables_conflict(v uuid,p_reservation uuid,tables uuid[],per tstzrange,moved boolean,tz text) returns text language sql stable set search_path=public,pg_catalog as $$
- select c.m from private.crm_hall_table_periods(p_reservation,tables,per,moved)p
+create function private.crm_hall_tables_conflict(v uuid,p_reservation uuid,tables uuid[],state text,starts timestamptz,dur integer,arrived timestamptz,finished timestamptz,moved boolean,tz text) returns text language sql stable set search_path=public,pg_catalog as $$
+ select c.m from private.crm_hall_table_periods(p_reservation,tables,state,starts,dur,arrived,finished,moved)p
   cross join lateral(select private.crm_hall_conflict(v,p_reservation,array[p.table_id],p.period,tz) m)c
  where c.m is not null order by lower(p.period) limit 1
 $$;
-revoke all on function private.crm_hall_tables_conflict(uuid,uuid,uuid[],tstzrange,boolean,text) from public,anon,authenticated,service_role;
+revoke all on function private.crm_hall_tables_conflict(uuid,uuid,uuid[],text,timestamptz,integer,timestamptz,timestamptz,boolean,text) from public,anon,authenticated,service_role;
 
 -- История гостя по броням аккаунта: seated/finished — визит, late_min > 0 — опоздание;
 -- voided не считается. Набором — для экрана «Зал» (одна группировка на все брони дня).
@@ -370,10 +378,10 @@ declare
  i jsonb:=coalesce(p_input,'{}');uid uuid:=auth.uid();a uuid;tz text;dsh integer;hash text;
  prior private.crm_reservation_requests;target private.crm_reservation_requests;
  r public.reservations;n public.reservations;bf public.reservations;
- old_tables uuid[];tables uuid[];tables_changed boolean:=false;per tstzrange;act boolean;msg text;
+ old_tables uuid[];tables uuid[];tables_changed boolean:=false;act boolean;msg text;
  nxt timestamptz;verb text;extra jsonb:='{}';result jsonb;actor text;
  k text;gg private.crm_guests;g_before jsonb;new_cars text[];amount numeric;reason text;other_name text;
- bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;
+ bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;
 begin
  if not private.crm_hall_device_allowed() then raise exception 'Брони меняются только с рабочей станции заведения';end if;
  if p_request is null or p_action is null or p_action not in('create','walk_in','update','details','deposit','seat','move','extend','finish','cancel','no_show','revert')
@@ -415,7 +423,7 @@ begin
   if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
   perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);
   n.guest_id:=private.crm_hall_guest(p_venue,a,i->'guest',p_request);
-  n.deposit:=private.crm_reservation_deposit(null,tables,n.duration_min);
+  recalc:=true;
  else
   select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue for update;
   if not found or(r.voided and p_action<>'revert') then raise exception 'Бронь недоступна. Обновите зал';end if;
@@ -451,7 +459,7 @@ begin
    if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
    tables_changed:=tables is distinct from old_tables;
    if tables_changed or n.business_date<>r.business_date then perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);end if;
-   n.deposit:=private.crm_reservation_deposit(r.deposit,tables,n.duration_min);
+   recalc:=true;
   when 'details' then
    if i-array['cars','hookah','rulesAck','wishes','channel','phone']<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state not in('booked','seated','finished') then raise exception 'Бронь уже закрыта';end if;
@@ -529,13 +537,13 @@ begin
    tables:=private.crm_hall_table_ids(i->'tableIds');tables_changed:=tables is distinct from old_tables;
    if not tables_changed then raise exception 'Выберите другой стол';end if;
    perform private.crm_hall_check_tables(p_venue,a,tables,r.business_date);
-   n.deposit:=private.crm_reservation_deposit(r.deposit,tables,n.duration_min);
+   recalc:=true;
   when 'extend' then
    if i-'durationMin'<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
    n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность брони');
    if r.state='seated' and r.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
-   n.deposit:=private.crm_reservation_deposit(r.deposit,tables,n.duration_min);
+   recalc:=true;
   when 'finish' then
    if i<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state<>'seated' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
@@ -566,7 +574,6 @@ begin
  end if;
 
  -- Период столов и проверка пересечений (понятный текст вместо ошибки ограничения).
- per:=private.crm_reservation_period(n.state,n.starts_at,n.duration_min,n.arrived_at,n.finished_at);
  act:=n.state in('booked','seated','finished') and not n.voided;
  -- Посадка, пересадка гостей и возврат за стол: за столом не должно быть других гостей.
  if act and n.state='seated' and(p_action in('walk_in','seat','move') or(p_action='revert' and target.action='finish')) then
@@ -586,7 +593,7 @@ begin
  if act then
   -- Каждый стол — со своим периодом: после пересадки стол занят с момента пересадки,
   -- и прошлые гости этого стола (ушли до пересадки) не мешают.
-  msg:=private.crm_hall_tables_conflict(p_venue,n.id,tables,per,moved,tz);
+  msg:=private.crm_hall_tables_conflict(p_venue,n.id,tables,n.state,n.starts_at,n.duration_min,n.arrived_at,n.finished_at,moved,tz);
   if msg is not null then raise exception '%',msg;end if;
  end if;
  if p_action in('create','walk_in') then
@@ -607,13 +614,21 @@ begin
    delete from public.reservation_tables where reservation_id=r.id and released_at is null and table_id<>all(tables);
   end if;
   insert into public.reservation_tables(account_id,reservation_id,table_id,since,period,active)
-   select a,r.id,p.table_id,p.since,p.period,act from private.crm_hall_table_periods(r.id,tables,per,moved)p
+   select a,r.id,p.table_id,p.since,p.period,act from private.crm_hall_table_periods(r.id,tables,r.state,r.starts_at,r.duration_min,r.arrived_at,r.finished_at,moved)p
    where not exists(select 1 from public.reservation_tables o where o.reservation_id=r.id and o.table_id=p.table_id and o.released_at is null);
  end if;
  -- Открытые строки растут и укорачиваются вместе с бронью (от своего since); закрытые — только active.
- update public.reservation_tables set period=private.crm_hall_open_period(per,since),active=act
-  where reservation_id=r.id and released_at is null and(period,active) is distinct from(private.crm_hall_open_period(per,since),act);
+ update public.reservation_tables x set period=p.period,active=act
+  from(select y.id,tstzrange(b.lo,b.hi) period from public.reservation_tables y
+   cross join lateral private.crm_hall_table_bounds(r.state,r.starts_at,r.duration_min,r.arrived_at,r.finished_at,y.since)b
+   where y.reservation_id=r.id and y.released_at is null)p
+  where x.id=p.id and(x.period,x.active) is distinct from(p.period,act);
  update public.reservation_tables set active=act where reservation_id=r.id and released_at is not null and active is distinct from act;
+ -- Депозит — по записанным отрезкам столов (пересадка с VIP и на VIP).
+ if recalc then
+  dep:=private.crm_reservation_deposit(case when p_action in('create','walk_in') then null else bf.deposit end,r.id,r.starts_at,r.duration_min);
+  if dep is distinct from r.deposit then update public.reservations set deposit=dep where id=r.id returning * into r;end if;
+ end if;
 
  -- Журнал: что поменялось (поля брони до/после и номера столов).
  bj:=case when bf.id is not null then to_jsonb(bf) else '{}' end-array['id','account_id','venue_id','revision','created_at','updated_at','created_by'];
@@ -636,7 +651,7 @@ begin
  return result;
 exception when exclusion_violation then
  -- Соседнее устройство заняло стол между проверкой и записью.
- msg:=private.crm_hall_tables_conflict(p_venue,n.id,tables,per,moved,tz);
+ msg:=private.crm_hall_tables_conflict(p_venue,n.id,tables,n.state,n.starts_at,n.duration_min,n.arrived_at,n.finished_at,moved,tz);
  raise exception '%',coalesce(msg,'Стол уже занят в это время. Обновите зал');
 end $$;
 revoke all on function public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb) from public,anon,service_role;
@@ -655,12 +670,17 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
   -- Текущие столы брони: строки, закрытые пересадкой, — история, не стол гостей.
   -- stints — занятость столов, как её держит ограничение базы (сидят — с прихода,
   -- ушли — до ухода, прежний стол — до пересадки): клиент проверяет столы по ним.
+  -- Текущий стол — по тому же правилу (crm_hall_table_bounds); сидящие держат его и
+  -- после конца брони — до «сейчас» (как «ещё занят», crm_hall_occupied).
   select x.reservation_id,
    coalesce(jsonb_agg(x.table_id order by t.sort_order,t.code)filter(where x.released_at is null),'[]') ids,
-   coalesce(jsonb_agg(jsonb_build_object('tableId',x.table_id,'from',lower(x.period),'to',upper(x.period),'current',x.released_at is null) order by lower(x.period))
-    filter(where x.active and not isempty(x.period)),'[]') stints
-  from public.reservation_tables x join public.venue_tables t on t.id=x.table_id
-  where x.reservation_id in(select id from rs) group by x.reservation_id
+   coalesce(jsonb_agg(jsonb_build_object('tableId',x.table_id,'from',s.lo,'to',s.hi,'current',x.released_at is null,'since',x.since) order by s.lo)
+    filter(where x.active and(s.lo<s.hi or(x.released_at is null and rs.state='seated'))),'[]') stints
+  from public.reservation_tables x join public.venue_tables t on t.id=x.table_id join rs on rs.id=x.reservation_id
+  cross join lateral private.crm_hall_table_bounds(rs.state,rs.starts_at,rs.duration_min,rs.arrived_at,rs.finished_at,x.since)b
+  cross join lateral(select case when x.released_at is null then b.lo else lower(x.period) end lo,
+   case when x.released_at is not null then upper(x.period) when rs.state='seated' then greatest(b.hi,now()) else b.hi end hi)s
+  group by x.reservation_id
  ),gs as(
   select g.id,g.phone_key,g.face_id,g.cars,g.rules_ack_at,private.crm_guest_data(g,p_venue) data from private.crm_guests g
   where g.account_id=a and g.id in(select guest_id from rs)
@@ -794,12 +814,12 @@ do $$declare f text;t text;begin
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию зала не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_hall_device_allowed()','private.crm_hall_access(uuid,text)','private.crm_hall_clock(uuid)','private.crm_business_date(timestamp with time zone,text,integer)',
-  'private.crm_reservation_period(text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone)','private.crm_reservation_deposit(jsonb,uuid[],integer)',
+  'private.crm_hall_table_bounds(text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,timestamp with time zone)','private.crm_reservation_deposit(jsonb,uuid,timestamp with time zone,integer)',
   'private.crm_hall_conflict(uuid,uuid,uuid[],tstzrange,text)','private.crm_guest_stats_many(uuid,uuid[])','private.crm_guest_stats(uuid,uuid)','private.crm_hall_int(jsonb,text,integer,integer,text)',
   'private.crm_hall_ts(jsonb)','private.crm_hall_table_ids(jsonb)','private.crm_hall_check_tables(uuid,uuid,uuid[],date)','private.crm_hall_wants(jsonb)','private.crm_hall_text(jsonb,integer,text)',
   'private.crm_hall_guest(uuid,uuid,jsonb,uuid)','private.crm_hall_occupied(uuid,uuid[])',
-  'private.crm_hall_open_period(tstzrange,timestamp with time zone)','private.crm_hall_table_periods(uuid,uuid[],tstzrange,boolean)',
-  'private.crm_hall_tables_conflict(uuid,uuid,uuid[],tstzrange,boolean,text)','private.crm_guest_fav_tables(uuid,uuid,uuid[])','public.venue_tables_touch()'] loop
+  'private.crm_hall_table_periods(uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean)',
+  'private.crm_hall_tables_conflict(uuid,uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean,text)','private.crm_guest_fav_tables(uuid,uuid,uuid[])','public.venue_tables_touch()'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция зала доступна снаружи: %',f;end if;
  end loop;
  foreach t in array array['public.reservations','public.reservation_tables'] loop

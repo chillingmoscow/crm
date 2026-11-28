@@ -65,6 +65,7 @@ export function ReservationDrawer({ open, reservationId, onClose }: { open: bool
 }
 
 type Mode = "view" | "edit" | "move";
+const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
 type Confirm = "no_show" | "cancel";
 
 function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: boolean; onClose: () => void }) {
@@ -104,7 +105,8 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const openConfirm = (c: Confirm) => {
     setReason("");
-    setConfirmError(null);
+    // Попытка с неизвестным исходом ещё не разрешена — сказать, почему причина закреплена.
+    setConfirmError(sent[confirmKey(c)] ? FROZEN_TEXT : null);
     setConfirm(c);
   };
   // Попытка, исход которой неизвестен (ответ не дошёл: связь оборвалась), закрепляет
@@ -127,7 +129,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
         result = await reservationCommand(action, { id: r.id, revision: r.revision, request: requestFor(key), input });
       } catch {
         setSent((m) => ({ ...m, [key]: input }));
-        setConfirmError("Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет");
+        setConfirmError(FROZEN_TEXT);
         return;
       }
       try {
@@ -253,7 +255,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
               pending={extendPending}
               error={extendError}
               nextText={nextBooking ? `дальше на ${nextBooking.tableIds.length > 1 ? "этих столах" : "этом столе"} бронь в ${formatClock(nextBooking.startMin)} · ${firstName(nextBooking.guest)}` : "дальше на этом столе броней нет"}
-              deposit={r.deposit !== null}
+              deposit={r.deposit !== null && tables.some((t) => t.isVip)}
               onExtend={(m) => void extendTo(m)}
             />
           </PopoverContent>
@@ -646,7 +648,7 @@ function ExtendForm({
         inputMode="decimal"
         suffix={custom !== null ? `до ${formatClock(r.startMin + custom)}` : undefined}
       />
-      {deposit && <p className="text-xs text-muted-foreground">Депозит пересчитается по новой продолжительности</p>}
+      {deposit && <p className="text-xs text-muted-foreground">Депозит за VIP-стол пересчитается по новому времени</p>}
       {error && (
         <p role="alert" className="rounded-lg bg-destructive/10 p-2.5 text-[13px] text-destructive">
           {error}

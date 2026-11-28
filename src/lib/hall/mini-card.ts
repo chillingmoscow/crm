@@ -1,5 +1,6 @@
 import { rankTables, type TableRanking } from "./booking.ts";
 import { formatTimer, seatedTimer } from "./card.ts";
+import { tableBounds } from "./table-period.ts";
 import type { GuestPrefKind } from "./map.ts";
 import { dayMinutesToIso, formatClock } from "./time.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -74,22 +75,37 @@ export function extendOptions(r: HallReservation, nowMin: number | null = null):
 }
 
 /**
- * Столы для «Пересадить»: свободные на оставшийся промежуток брони, как на
- * шаге «Стол» новой брони. Новый стол база занимает не раньше «сейчас»
- * (сидящих — с момента пересадки, бронь, время которой идёт, — тоже), поэтому
- * и проверка — с max(начало, «сейчас»). Чужая занятость — по строкам базы
- * (`busySpans`): сидят — с прихода, засидевшиеся держат стол. Столы самой брони
+ * Столы для «Пересадить»: свободные на период, который бронь возьмёт на новом
+ * столе, — по тому же правилу, что и база (`tableBounds` с since = «сейчас»:
+ * сидящих — с момента пересадки, бронь, время которой идёт, — тоже). Чужая
+ * занятость — по строкам базы (`busySpans`). Сидящих пересаживают сейчас: стол
+ * проверяется хотя бы на минуту «сейчас», чтобы занятый сидящими (и
+ * засидевшимися) не предлагался — база откажет «ещё занят». Столы самой брони
  * не предлагаются.
  */
 export function moveRanking(
   tables: HallTable[], rs: HallReservation[], r: HallReservation, nowMin: number, favTableIds: readonly string[] = [],
 ): TableRanking {
-  const end = r.startMin + r.durationMin;
-  const from = r.state === "seated" ? nowMin : Math.max(r.startMin, nowMin);
-  const to = r.state === "seated" ? Math.max(end, nowMin) : end;
+  const p = tableBounds(r, nowMin);
+  const durationMin = r.state === "seated" ? Math.max(1, p.to - p.from) : p.to - p.from;
   return rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
-    startMin: from, durationMin: Math.max(1, to - from), partySize: r.partySize, console: false, vip: false, nowMin,
+    startMin: p.from, durationMin, partySize: r.partySize, console: false, vip: false, nowMin,
   }, favTableIds);
+}
+
+/**
+ * Период каждого стола при «Изменить» — по правилу базы (`tableBounds`): столы
+ * брони держат свой since (из `stints`), новые база берёт не раньше «сейчас».
+ */
+export function editPeriodFor(
+  r: HallReservation, next: { startMin: number; durationMin: number }, nowMin: number,
+): (tableId: string) => { startMin: number; endMin: number } {
+  const facts = { ...r, startMin: next.startMin, durationMin: next.durationMin };
+  const keptSince = new Map((r.stints ?? []).filter((st) => st.current).map((st) => [st.tableId, st.sinceMin]));
+  return (tableId) => {
+    const b = tableBounds(facts, r.tableIds.includes(tableId) ? keptSince.get(tableId) ?? null : nowMin);
+    return { startMin: b.from, endMin: b.to };
+  };
 }
 
 /** Что правится в «Изменить»: шаги «Когда» и «Стол» новой брони. */

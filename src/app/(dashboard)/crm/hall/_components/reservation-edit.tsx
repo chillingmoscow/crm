@@ -8,7 +8,7 @@ import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
 import type { HallDay, HallDayReservation } from "@/lib/hall/map";
-import { moveRanking, updateInput, type EditValue } from "@/lib/hall/mini-card";
+import { editPeriodFor, moveRanking, updateInput, type EditValue } from "@/lib/hall/mini-card";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { WizardSteps } from "./booking-drawer";
@@ -98,15 +98,16 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
   const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
   const ranking = useMemo(() => {
     if (!dayData || !when || when.startMin === null) return null;
-    // Сама бронь стол не занимает: её прежнее время освобождается. Новый стол база
-    // занимает не раньше «сейчас» (бронь, время которой уже идёт) — проверка так же.
+    // Сама бронь стол не занимает: её прежнее время освобождается. Период каждого
+    // стола — по правилу базы (`tableBounds`): оставшиеся столы держат свой since,
+    // новые база берёт не раньше «сейчас».
     const nowDay = sameDay ? hall.nowMin : dayData.nowMin;
-    const from = Math.max(when.startMin, nowDay);
     return rankTables(dayData.tables, dayData.reservations.filter((x) => x.id !== r.id), {
-      startMin: from, durationMin: Math.max(1, when.startMin + when.durationMin - from), partySize: when.partySize,
+      startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
       console: when.console, vip: when.vip, nowMin: nowDay,
+      periodFor: editPeriodFor(r, { startMin: when.startMin, durationMin: when.durationMin }, nowDay),
     }, favIds);
-  }, [dayData, when, r.id, sameDay, hall.nowMin, favIds]);
+  }, [dayData, when, r, sameDay, hall.nowMin, favIds]);
 
   // Столы, которые с новым временем заняты, снимаются; другие сами не подставляются.
   useEffect(() => {

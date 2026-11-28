@@ -33,6 +33,7 @@ export function BookingStepTables({
   onRetry,
   error,
   prefillMiss,
+  emptyText = "На это время свободных столов нет. Вернитесь и сдвиньте время или уменьшите продолжительность.",
 }: {
   /** null — день ещё грузится. */
   ranking: TableRanking | null;
@@ -48,6 +49,8 @@ export function BookingStepTables({
   error: string | null;
   /** Стол с карточки или таймлайна не подходит: он не выбран, здесь — почему. */
   prefillMiss?: { table: HallTable; row: UnfitRow | null } | null;
+  /** Свободных столов нет совсем (пересадка — свой текст). */
+  emptyText?: string;
 }) {
   const [showUnfit, setShowUnfit] = useState(false);
 
@@ -86,7 +89,7 @@ export function BookingStepTables({
             ))}
           </div>
         ) : ranking.pairs.length === 0 ? (
-          <Warning>На это время свободных столов нет. Вернитесь и сдвиньте время или уменьшите продолжительность.</Warning>
+          <Warning>{emptyText}</Warning>
         ) : (
           <Warning>Ни один свободный стол не вмещает всех гостей: можно занять два соседних.</Warning>
         )}

@@ -288,7 +288,10 @@ function Value({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
-export function GuestsClient({ initial }: { initial: GuestList }) {
+/** Гость по ссылке `?guest=<id>`, прочитанный сервером (`page.tsx`), или почему его не открыть. */
+export type LinkedGuest = { guest: GuestDetail } | { error: string };
+
+export function GuestsClient({ initial, linked }: { initial: GuestList; linked?: LinkedGuest }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -418,10 +421,33 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
     },
     [initial.venueId],
   );
-  const linked = params.get("guest");
+  // Гость по ссылке («Карточка гостя ›» в «Зале», палитра ⌘K, журнал) прочитан
+  // сервером: панель открывается сразу, а `?guest=` уходит из адреса обычным
+  // replaceState (Next его подхватывает). Серверных действий в этот момент нет —
+  // запись адреса их не оборвёт. Новая ссылка с сервера — новый объект `linked`.
+  const handledLink = useRef<LinkedGuest | null>(null);
   useEffect(() => {
-    if (linked && /^[a-f0-9-]{36}$/i.test(linked)) void openGuest(linked);
-  }, [linked, openGuest]);
+    if (!linked || handledLink.current === linked) return;
+    handledLink.current = linked;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("guest")) {
+      url.searchParams.delete("guest");
+      window.history.replaceState(null, "", url);
+    }
+    if ("error" in linked) {
+      toast.error(linked.error);
+      return;
+    }
+    const g = linked.guest;
+    detailSequence.current++;
+    setEditing(false);
+    setTab("details");
+    setHistoryMore(g.history.length > 20);
+    setDetail({ ...g, history: g.history.slice(0, 20) });
+    setDraft({ name: g.data.name ?? "" });
+    setPhotoUrl(g.photoUrl ?? null);
+    setCardOpen(true);
+  }, [linked]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -446,7 +472,6 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
     setCardOpen(false);
     setEditing(false);
     setConfirm(null);
-    if (linked) router.replace("/crm/guests", { scroll: false });
   }
   function settingsOpenChange(o: boolean) {
     if (saving) return;

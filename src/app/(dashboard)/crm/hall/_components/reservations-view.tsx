@@ -67,7 +67,7 @@ type ListActions = {
   wide: boolean;
   canAct: boolean;
   arriving: string | null;
-  arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<void>;
+  arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   tablesOf: (r: HallDayReservation) => HallTable[];
 };
 
@@ -323,7 +323,8 @@ export function ReservationsView() {
         onColumnSizingChange={st.setColumnSizing}
         numeric={["party"]}
         controlColumns={["actions"]}
-        onRowClick={wide ? (row) => selectReservation(row.original.id) : undefined}
+        // И на телефоне: карточка брони там только для просмотра.
+        onRowClick={(row) => selectReservation(row.original.id)}
         rowClassName={(row) => (listGroup(row.original) === "closed" ? "text-muted-foreground" : undefined)}
         empty={isToday ? "На сегодня броней нет" : "На этот день броней нет"}
         groups={{

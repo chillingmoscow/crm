@@ -464,6 +464,48 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  raise notice 'PASS: guest search for a booking';
 end $$;
 
+-- mini card: guest card fields in the hall day, a guest attached to an overstayed walk-in, a time change is not a cancellation
+do $$
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;t uuid;g uuid;w uuid;b uuid;rid uuid;k integer;x jsonb;r jsonb;st jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ select hall_id into h from public.venue_tables where id=pg_temp.tbl('1');
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'10','QA table 10',1,4,12)returning id into t;
+ insert into private.crm_guests(account_id,venue_id,local_data,phone_key)values(a,v,
+  '{"name":"QA Card","note":"Любит тишину","personality":["Спокойный"," "],"hobbies":[],"alcohol":"Белое сухое","mobility":null}','9037770011')returning id into g;
+ -- Two finished visits at table 10: it is the favourite table.
+ foreach k in array array[10,17] loop
+  rid:=gen_random_uuid();
+  insert into public.reservations(id,account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,finished_at,late_min,channel)
+   values(rid,a,v,g,current_date-k,now()-make_interval(days=>k),120,2,'finished',now()-make_interval(days=>k),now()-make_interval(days=>k)+interval '2 hours',0,'call');
+  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)values(a,rid,t,tstzrange(now()-make_interval(days=>k),now()-make_interval(days=>k)+interval '2 hours'),true);
+ end loop;
+ -- Walk-in without a guest that has overstayed: guest attached by phone, the time is left alone.
+ w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(t),'partySize',2))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '4 hours',arrived_at=now()-interval '4 hours',duration_min=60 where id=w;
+ update public.reservation_tables set period=tstzrange(now()-interval '4 hours',now()-interval '3 hours') where reservation_id=w;
+ perform pg_temp.cmd('update',w,jsonb_build_object('guest',jsonb_build_object('name','Кто-то','contactKind','phone','contact','8 903 777-00-11')));
+ if pg_temp.guest_of(w) is distinct from g then raise exception 'Walk-in not attached to the guest found by phone';end if;
+ if (select state||'/'||duration_min from public.reservations where id=w)<>'seated/60' then raise exception 'Attaching a guest changed the visit';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',w,'{"durationMin":90}'),'Новое время окончания уже прошло');
+ perform pg_temp.cmd('finish',w,'{}');
+ -- Moving a booking to another time keeps it a booking: no cancellation in the guest history.
+ b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',now()+interval '2 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(t),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('update',b,jsonb_build_object('startsAt',now()+interval '3 hours','durationMin',90,'partySize',3));
+ st:=private.crm_guest_stats(a,g);
+ if (select state||'/'||duration_min||'/'||party_size from public.reservations where id=b)<>'booked/90/3' or (st->>'cancel')::integer<>0 or (st->>'visits')::integer<>3 then raise exception 'Time change counted as a cancellation: %',st;end if;
+ -- Hall day guest: grouped preferences, note, group, favourite tables; preferences and note only with details.
+ x:=public.crm_hall_day(v,null);
+ select e into r from jsonb_array_elements(x->'reservations')e where e->>'id'=b::text;
+ if r->'guest'->'prefs'<>'[{"kind":"personality","values":["Спокойный"]},{"kind":"alcohol","values":["Белое сухое"]}]'::jsonb
+  or r->'guest'->>'note' is distinct from 'Любит тишину' or not(r->'guest'?'group') or r->'guest'->'favTables'<>jsonb_build_array(t) then raise exception 'Hall day guest card wrong: %',r->'guest';end if;
+ perform pg_temp.cmd('no_show',b,'{"reason":"Не дозвонились"}');
+ if (private.crm_guest_stats(a,g)->>'noshow')::integer<>1 then raise exception 'No-show not counted';end if;
+ perform pg_temp.as_user(current_setting('test.m'));
+ select e into r from jsonb_array_elements(public.crm_hall_day(v,null)->'reservations')e where e->>'id'=b::text;
+ if r->'guest'->'prefs'<>'[]'::jsonb or r->'guest'->'note'<>'null'::jsonb or r->'guest'->'favTables'<>jsonb_build_array(t) then raise exception 'Guest card without details wrong: %',r->'guest';end if;
+ raise notice 'PASS: mini card fields, walk-in guest, time change';
+end $$;
+
 -- anon cannot execute
 do $$
 declare f text;begin

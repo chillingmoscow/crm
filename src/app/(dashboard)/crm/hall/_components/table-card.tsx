@@ -26,6 +26,9 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
  * Кнопки действий видны только на широком экране: телефон — только просмотр.
+ * Стол с гостями (сидят, ждём, скоро придут) по нажатию открывает
+ * мини-карточку брони (`onOpen`) — и на телефоне, там она только для
+ * просмотра; с клавиатуры — кнопка-имя гостя.
  */
 export function TableCard({
   table,
@@ -41,6 +44,7 @@ export function TableCard({
   onSeat,
   onBook,
   onArrive,
+  onOpen,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -61,12 +65,15 @@ export function TableCard({
   onSeat: () => void;
   onBook: () => void;
   onArrive: (r: HallDayReservation) => void;
+  /** Открыть мини-карточку брони в теле карточки. */
+  onOpen: (r: HallDayReservation) => void;
 }) {
   const { kind, main, following } = model;
   const free = kind === "free";
   const canSeat = canAct && free && isToday;
   const clickable = interactive && free;
   const activate = canSeat ? onSeat : onBook;
+  const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
 
@@ -143,7 +150,7 @@ export function TableCard({
       tabIndex={-1}
       // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Посадить» /
       // «Забронировать» внизу (появляются при фокусе), без кнопки внутри кнопки.
-      onClick={clickable ? activate : undefined}
+      onClick={clickable ? activate : open ?? undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm md:min-h-44",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
@@ -151,6 +158,7 @@ export function TableCard({
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         clickable && dim && "md:cursor-pointer",
+        open && "cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         model.alert === "warning" && "border-amber-500/50",
         model.alert === "danger" && "border-destructive/40",
         kind === "closed" && "border-dashed bg-transparent shadow-none",
@@ -168,7 +176,7 @@ export function TableCard({
       </div>
 
       <div className="flex flex-1 flex-col p-4">
-        <CardBody model={model} />
+        <CardBody model={model} onOpen={open} />
       </div>
 
       <CardFooter info={info} infoDesktopOnly={infoDesktopOnly} actions={actions} hoverActions={hoverActions} />
@@ -183,7 +191,7 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model }: { model: TableCardModel<HallDayReservation> }) {
+function CardBody({ model, onOpen }: { model: TableCardModel<HallDayReservation>; onOpen: (() => void) | null }) {
   const { kind, main, timer, free } = model;
   if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
   if (kind === "free" && free) {
@@ -207,7 +215,7 @@ function CardBody({ model }: { model: TableCardModel<HallDayReservation> }) {
           <GuestAvatar guest={guest} />
         </TimeRing>
         <div className="min-w-0 flex-1">
-          <GuestName guest={guest} />
+          <GuestName guest={guest} onOpen={onOpen} />
           <p className="truncate text-[13px] text-muted-foreground">
             {guestCount(main.partySize)} · с {formatClock(main.arrivedMin ?? main.startMin)}
           </p>
@@ -245,7 +253,7 @@ function CardBody({ model }: { model: TableCardModel<HallDayReservation> }) {
           <GuestAvatar guest={guest} />
         </span>
         <div className="min-w-0 flex-1">
-          <GuestName guest={guest} />
+          <GuestName guest={guest} onOpen={onOpen} />
           <p className="truncate text-[13px] text-muted-foreground">
             {model.waitText} · {guestCount(main.partySize)}
           </p>
@@ -333,11 +341,22 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   return <PersonAvatar name={guest.name} interactive={false} />;
 }
 
-/** Имя и значки: постоянный, день рождения, Face ID. */
-function GuestName({ guest }: { guest: HallGuest | null }) {
+/** Имя и значки: постоянный, день рождения, Face ID. Имя открывает мини-карточку брони. */
+function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
+  const label = guest?.name ?? NO_GUEST;
   return (
     <div className="flex min-w-0 items-center gap-1">
-      <span className="truncate text-sm font-semibold">{guest?.name ?? NO_GUEST}</span>
+      {onOpen ? (
+        <button
+          type="button"
+          onClick={stop(onOpen)}
+          className="min-w-0 truncate rounded-sm text-left text-sm font-semibold outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {label}
+        </button>
+      ) : (
+        <span className="truncate text-sm font-semibold">{label}</span>
+      )}
       {guest && <GuestMarks guest={guest} />}
     </div>
   );

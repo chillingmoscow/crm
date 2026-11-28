@@ -34,12 +34,15 @@ const tablesText = (tables: HallTable[]) =>
   tables.length > 1 ? `столами ${tables.map((t) => t.code).join(", ")}` : `столом ${tables[0]?.code ?? ""}`;
 
 /**
- * «Пришли» и «Отменить» из уведомления — общие для видов «Столы» и «Резервы».
+ * «Пришли», «Закрыть стол» и «Отменить» из уведомления — общие для видов
+ * «Столы», «Резервы» и мини-карточки брони.
  *
  * Ключ запроса на действие с бронью (действие + бронь + ревизия) живёт в
  * `requestFor`: повтор после сетевой ошибки уходит с тем же ключом, и база
  * вернёт прежний результат, а не «бронь изменилась». После успеха ключ
- * забывается. `onDone(tableId)` — подсветить стол после действия.
+ * забывается. `onDone(tableId)` — подсветить стол после действия. Отказ
+ * базы — уведомлением; `onError` (мини-карточка) показывает его на месте.
+ * Действие возвращает true, если прошло.
  */
 export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
   const hall = useHall();
@@ -54,7 +57,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     return request;
   }, []);
 
-  const undo = useCallback(async (result: SeatedResult, tableId: string) => {
+  /** «Отменить» в уведомлении: вернуть посадку или закрытие стола (`revert`). */
+  const undo = useCallback(async (result: SeatedResult, tableId: string, what: "seat" | "finish" = "seat") => {
     const key = `revert:${result.id}:${result.revision}`;
     try {
       await hall.apply(await reservationCommand("revert", {
@@ -62,15 +66,15 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       }));
       requests.current.delete(key);
       onDone?.(tableId);
-      toast.success("Посадка отменена");
+      toast.success(what === "finish" ? "Гости снова за столом" : "Посадка отменена");
     } catch (e) {
-      toast.error(errorText(e, "Не удалось отменить посадку"));
+      toast.error(errorText(e, what === "finish" ? "Не удалось вернуть гостей за стол" : "Не удалось отменить посадку"));
     }
   }, [hall, onDone, requestFor]);
 
   /** «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». */
-  const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[]) => {
-    if (arriving) return;
+  const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+    if (arriving) return false;
     setArriving(r.id);
     const late = lateness(r.startMin, hall.nowMin, r.channel);
     const key = `seat:${r.id}:${r.revision}`;
@@ -85,12 +89,44 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         `${firstName(r.guest)} за ${tablesText(tables)}${late > 0 ? ` · опоздание ${late} мин записано в историю` : ""}`,
         { duration: UNDO_TOAST_MS, action: { label: "Отменить", onClick: () => void undo(result, flashId) } },
       );
+      return true;
     } catch (e) {
-      toast.error(errorText(e, "Не удалось отметить приход"));
+      const text = errorText(e, "Не удалось отметить приход");
+      if (onError) onError(text);
+      else toast.error(text);
+      return false;
     } finally {
       setArriving(null);
     }
   }, [arriving, hall, onDone, undo, requestFor]);
 
-  return { arriving, arrive, undo };
+  /** «Закрыть стол»: сидят → ушли, уведомление «Стол N свободен» с «Отменить». */
+  const finish = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+    if (arriving) return false;
+    setArriving(r.id);
+    const key = `finish:${r.id}:${r.revision}`;
+    const flashId = tables[0]?.id ?? r.tableIds[0];
+    try {
+      const result = await hall.apply(await reservationCommand("finish", {
+        id: r.id, revision: r.revision, request: requestFor(key), input: {},
+      }));
+      requests.current.delete(key);
+      onDone?.(flashId);
+      const codes = tables.map((t) => t.code).join(", ");
+      toast.success(tables.length > 1 ? `Столы ${codes} свободны` : `Стол ${codes} свободен`, {
+        duration: UNDO_TOAST_MS,
+        action: { label: "Отменить", onClick: () => void undo(result, flashId, "finish") },
+      });
+      return true;
+    } catch (e) {
+      const text = errorText(e, "Не удалось закрыть стол");
+      if (onError) onError(text);
+      else toast.error(text);
+      return false;
+    } finally {
+      setArriving(null);
+    }
+  }, [arriving, hall, onDone, undo, requestFor]);
+
+  return { arriving, arrive, finish, undo, requestFor };
 }

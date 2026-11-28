@@ -358,7 +358,16 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
           const target = e.target instanceof Element ? e.target : null;
           if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
         }}
-        headerBottom={<Steps step={step} created={!!created} canGo={canGo} onGo={goStep} />}
+        headerBottom={
+          <WizardSteps
+            labels={STEPS}
+            label="Шаги брони"
+            current={step}
+            isDone={(n) => n < step || (!!created && n < 4)}
+            canGo={(n) => !created && n !== step && n < 4 && canGo(n as Step)}
+            onGo={(n) => goStep(n as Step)}
+          />
+        }
         footer={footer}
       >
         <div key={step} ref={top} className="motion-step-in flex scroll-mt-6 flex-col gap-5">
@@ -420,42 +429,50 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   );
 }
 
-/** Шаги под заголовком: номер, после прохождения — галочка; пройденные кликабельны до создания брони. */
-function Steps({
-  step,
-  created,
+/**
+ * Шаги мастера под заголовком панели (DS «Форма в несколько шагов»): номер,
+ * у пройденного — галочка, доступные шаги кликабельны. Номера с 1.
+ */
+export function WizardSteps({
+  labels,
+  label,
+  current,
+  isDone,
   canGo,
   onGo,
 }: {
-  step: Step;
-  created: boolean;
-  canGo: (n: Step) => boolean;
-  onGo: (n: Step) => void;
+  labels: readonly string[];
+  /** Подпись списка для скринридера: «Шаги брони». */
+  label: string;
+  current: number;
+  isDone: (n: number) => boolean;
+  canGo: (n: number) => boolean;
+  onGo: (n: number) => void;
 }) {
   return (
-    <ol className="flex items-center gap-2" aria-label="Шаги брони">
-      {STEPS.map((label, i) => {
-        const n = (i + 1) as Step;
-        const done = n < step || (created && n < 4);
-        const current = n === step;
-        const clickable = !created && !current && n < 4 && canGo(n);
+    <ol className="flex items-center gap-2" aria-label={label}>
+      {labels.map((text, i) => {
+        const n = i + 1;
+        const done = isDone(n);
+        const here = n === current;
+        const clickable = !here && canGo(n);
         const inner = (
           <>
             <span
               className={cn(
                 "flex size-[22px] items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground transition-colors duration-300",
-                current && "bg-foreground text-background",
-                done && !current && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+                here && "bg-foreground text-background",
+                done && !here && "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
               )}
             >
-              {done && !current ? <Check className="size-3" strokeWidth={2.5} /> : n}
+              {done && !here ? <Check className="size-3" strokeWidth={2.5} /> : n}
             </span>
             {/* На телефоне подписан только текущий шаг — четыре подписи не помещаются. */}
-            <span className={cn(!current && "sr-only sm:not-sr-only")}>{label}</span>
+            <span className={cn(!here && "sr-only sm:not-sr-only")}>{text}</span>
           </>
         );
         return (
-          <li key={label} className="contents">
+          <li key={text} className="contents">
             {i > 0 && <span aria-hidden className="h-px min-w-3 flex-1 bg-border" />}
             {clickable ? (
               <button
@@ -467,8 +484,8 @@ function Steps({
               </button>
             ) : (
               <span
-                aria-current={current ? "step" : undefined}
-                className={cn("flex items-center gap-2 whitespace-nowrap text-[13px] font-medium text-muted-foreground", current && "text-foreground")}
+                aria-current={here ? "step" : undefined}
+                className={cn("flex items-center gap-2 whitespace-nowrap text-[13px] font-medium text-muted-foreground", here && "text-foreground")}
               >
                 {inner}
               </span>

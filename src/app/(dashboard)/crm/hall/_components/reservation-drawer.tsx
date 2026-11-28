@@ -1,0 +1,623 @@
+"use client";
+
+import { useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import {
+  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, Sparkles, UserX,
+} from "lucide-react";
+import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
+import { formatRub } from "@/components/shared/money";
+import { TableRowMenu } from "@/components/shared/table";
+import { TimeCombobox } from "@/components/shared/time-combobox";
+import { Button } from "@/components/ui/button";
+import { DrawerSection, DrawerStatus, DrawerSummary, DrawerSummaryItem } from "@/components/ui/drawer-blocks";
+import { EditDrawer } from "@/components/ui/edit-drawer";
+import { Field } from "@/components/ui/field";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { Textarea } from "@/components/ui/textarea";
+import { errorText } from "@/lib/actions/error-text";
+import { formatPhoneDisplay } from "@/lib/format/phone";
+import { countRu, pluralRu } from "@/lib/format/plural";
+import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
+import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import { extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { reservationBadge } from "@/lib/hall/reservations";
+import { formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
+import type { HallTable } from "@/lib/hall/types";
+import { cn } from "@/lib/utils";
+import { BookingStepGuest } from "./booking-step-guest";
+import { reservationCommand } from "./hall-actions";
+import { useHall } from "./hall-context";
+import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
+import { CHANNEL } from "./reservations-view";
+import { firstName, GuestAvatar, NO_GUEST } from "./table-card";
+import { useReservationActions, useWideScreen } from "./use-reservation-actions";
+
+const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
+
+/**
+ * Мини-карточка брони — панель «Просмотр» (DS «Боковая панель», тип Б;
+ * прототип `hostess-floor.html`). Открывается по брони, выбранной в «Столах»,
+ * «Резервах» или «Таймлайне» (`selectReservation`).
+ *
+ * Шапка: гость, статус, телефон и группа, «Карточка гостя ›». Сводка: сидят
+ * (таймер и полоска срока) или время, стол, депозит, откуда, машины,
+ * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
+ * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
+ *
+ * Действия — только в подвале и только на широком экране, с правом и не в
+ * прошедшем дне: бронь — «Не пришли», «Изменить», «Пересадить», «Пришли»
+ * (и «Отменить бронь» в меню ⋯); сидят — «Пересадить», «Продлить», «Закрыть
+ * стол». «Изменить» и «Пересадить» меняют содержимое этой же панели
+ * (`reservation-edit.tsx`). Отказ базы показывается здесь же.
+ */
+export function ReservationDrawer({ open, reservationId, onClose }: { open: boolean; reservationId: string; onClose: () => void }) {
+  const { day } = useHall();
+  const live = day.reservations.find((x) => x.id === reservationId) ?? null;
+  // Бронь пропала из дня (перенесли на другой день) — панель доигрывает уход с последней копией.
+  const last = useRef<HallDayReservation | null>(live);
+  if (live) last.current = live;
+  const r = live ?? last.current;
+  if (!r) return null;
+  return <ReservationPanel r={r} open={open && live !== null} onClose={onClose} />;
+}
+
+type Mode = "view" | "edit" | "move";
+type Confirm = "no_show" | "cancel";
+
+function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: boolean; onClose: () => void }) {
+  const hall = useHall();
+  const { day, nowMin, isToday, isPast, today } = hall;
+  const wide = useWideScreen();
+  const active = r.state === "booked" || r.state === "seated";
+  // Телефон и прошедший день — только просмотр.
+  const canAct = day.canManage && !isPast && wide && active;
+
+  const [mode, setModeState] = useState<Mode>("view");
+  const shownMode: Mode = canAct ? mode : "view";
+  const [error, setError] = useState<string | null>(null);
+  // Содержимое въезжает при смене режима, а не при открытии панели (её выезд — свой).
+  const [switched, setSwitched] = useState(false);
+  const setMode = (m: Mode) => {
+    setError(null);
+    setSwitched(true);
+    setModeState(m);
+  };
+  const toView = () => setMode("view");
+  const edit = useReservationEdit({ r, onBack: toView, onSaved: toView });
+  const move = useReservationMove({ r, onBack: toView, onMoved: toView });
+  const { arriving, arrive, finish, requestFor } = useReservationActions();
+
+  const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
+  const guest = r.guest;
+  const badge = reservationBadge(r, day.reservations, nowMin, isToday);
+  const name = guest?.name ?? NO_GUEST;
+
+  // «Не пришли» и «Отменить бронь»: подтверждение с необязательной причиной.
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [reason, setReason] = useState("");
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const openConfirm = (c: Confirm) => {
+    setReason("");
+    setConfirmError(null);
+    setConfirm(c);
+  };
+  const closeBooking = async (action: Confirm) => {
+    if (confirmBusy) return;
+    const input = { reason: reason.trim() || null };
+    const key = `${action}:${r.id}:${r.revision}:${input.reason ?? ""}`;
+    setConfirmBusy(true);
+    setConfirmError(null);
+    try {
+      await hall.apply(await reservationCommand(action, { id: r.id, revision: r.revision, request: requestFor(key), input }));
+      toast.success(action === "cancel"
+        ? `Бронь на ${formatClock(r.startMin)} отменена · ${firstName(guest)}`
+        : `Неявка записана · ${firstName(guest)}, ${formatClock(r.startMin)}`);
+      setConfirm(null);
+      onClose();
+    } catch (e) {
+      setConfirmError(errorText(e, action === "cancel" ? "Не удалось отменить бронь" : "Не удалось отметить неявку"));
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  // «Продлить»: +30 мин, +1 ч или своя продолжительность; депозит пересчитает база.
+  const [extendOpen, setExtendOpen] = useState(false);
+  const [custom, setCustom] = useState<number | null>(null);
+  const [extendPending, setExtendPending] = useState<number | null>(null);
+  const [extendError, setExtendError] = useState<string | null>(null);
+  const extendTo = async (durationMin: number) => {
+    if (extendPending !== null) return;
+    const key = `extend:${r.id}:${r.revision}:${durationMin}`;
+    setExtendPending(durationMin);
+    setExtendError(null);
+    try {
+      await hall.apply(await reservationCommand("extend", { id: r.id, revision: r.revision, request: requestFor(key), input: { durationMin } }));
+      toast.success(`Бронь продлена до ${formatClock(r.startMin + durationMin)}`);
+      setExtendOpen(false);
+    } catch (e) {
+      setExtendError(errorText(e, "Не удалось продлить бронь"));
+    } finally {
+      setExtendPending(null);
+    }
+  };
+  const nextBooking = nextOnTables(r, day.reservations);
+
+  // Посадка без гостя: найти гостя и записать визит ему.
+  const attachable = canAct && r.state === "seated" && r.guestId === null;
+  const [attach, setAttach] = useState<BookingGuest | null>(null);
+  const [attachPending, setAttachPending] = useState(false);
+  const attachReady = attach?.kind === "existing"
+    || (attach?.kind === "new" && attach.name.trim() !== "" && contactValid(attach.contactKind, attach.contact));
+  const attachGuest = async () => {
+    if (!attach || !attachReady || attachPending) return;
+    const input = { guest: guestInput(attach) };
+    const key = `update:${r.id}:${r.revision}:${JSON.stringify(input)}`;
+    setAttachPending(true);
+    setError(null);
+    try {
+      await hall.apply(await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(key), input }));
+      toast.success(`Визит записан гостю ${attach.kind === "existing" ? attach.guest.name : attach.name.trim()}`);
+      setAttach(null);
+    } catch (e) {
+      setError(errorText(e, "Не удалось записать визит гостю"));
+    } finally {
+      setAttachPending(false);
+    }
+  };
+
+  const busy = arriving !== null || attachPending;
+  const viewFooter = (() => {
+    if (!canAct) return undefined;
+    if (attach) {
+      return (
+        <>
+          <Button variant="outline" disabled={attachPending} onClick={() => setAttach(null)}>Отмена</Button>
+          <Button disabled={!attachReady} status={attachPending ? "pending" : undefined} onClick={() => void attachGuest()}>
+            <Check />
+            Записать визит гостю
+          </Button>
+        </>
+      );
+    }
+    if (r.state === "booked") {
+      return (
+        <>
+          {isToday && <Button variant="outline" disabled={busy} onClick={() => openConfirm("no_show")}>Не пришли</Button>}
+          <Button variant="outline" disabled={busy} onClick={() => { edit.begin(); setMode("edit"); }}>Изменить</Button>
+          <Button variant="outline" disabled={busy} onClick={() => { move.begin(); setMode("move"); }}>Пересадить</Button>
+          {isToday && (
+            <Button
+              disabled={busy}
+              status={arriving === r.id ? "pending" : undefined}
+              onClick={() => void arrive(r, tables, setError).then((ok) => ok && onClose())}
+            >
+              <Check />
+              Пришли
+            </Button>
+          )}
+        </>
+      );
+    }
+    return (
+      <>
+        <Button variant="outline" disabled={busy} onClick={() => { move.begin(); setMode("move"); }}>Пересадить</Button>
+        <Popover
+          open={extendOpen}
+          onOpenChange={(o) => {
+            if (extendPending !== null) return;
+            setExtendOpen(o);
+            if (o) {
+              setCustom(null);
+              setExtendError(null);
+            }
+          }}
+        >
+          <PopoverTrigger asChild>
+            <Button variant="outline" disabled={busy}>Продлить</Button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="end" sideOffset={8} className="w-80 p-4">
+            <ExtendForm
+              r={r}
+              custom={custom}
+              onCustom={setCustom}
+              pending={extendPending}
+              error={extendError}
+              nextText={nextBooking ? `дальше на ${nextBooking.tableIds.length > 1 ? "этих столах" : "этом столе"} бронь в ${formatClock(nextBooking.startMin)} · ${firstName(nextBooking.guest)}` : "дальше на этом столе броней нет"}
+              deposit={r.deposit !== null}
+              onExtend={(m) => void extendTo(m)}
+            />
+          </PopoverContent>
+        </Popover>
+        <Button
+          disabled={busy}
+          status={arriving === r.id ? "pending" : undefined}
+          onClick={() => void finish(r, tables, setError).then((ok) => ok && onClose())}
+        >
+          Закрыть стол
+        </Button>
+      </>
+    );
+  })();
+
+  const viewParts: PanelParts = {
+    title: name,
+    description: headerLine(r, day.canSeeDetails) || undefined,
+    body: (
+      <ViewBody
+        r={r}
+        tables={tables}
+        error={error}
+        attach={attachable ? { value: attach, onChange: setAttach } : null}
+      />
+    ),
+    footer: viewFooter,
+    dirty: false,
+  };
+  const parts = shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : viewParts;
+  const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения брони не сохранятся.");
+
+  const menu = canAct && shownMode === "view" && r.state === "booked" && !attach
+    ? <TableRowMenu label="Действия с бронью" actions={[{ label: "Отменить бронь", icon: <Ban />, destructive: true, onSelect: () => openConfirm("cancel") }]} />
+    : undefined;
+
+  const who = `${firstName(guest)}, ${dayLabel(day.businessDate, today)} в ${formatClock(r.startMin)}`;
+
+  return (
+    <>
+      <EditDrawer
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) guard(onClose);
+        }}
+        title={parts.title}
+        description={parts.description}
+        titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : undefined}
+        titleAccessory={shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : undefined}
+        headerMeta={shownMode === "view" && guest && hall.canViewGuests ? <GuestLink id={guest.id} /> : undefined}
+        headerActions={menu}
+        headerBottom={parts.headerBottom}
+        onEscapeKeyDown={(e) => {
+          // Esc закрыл раскрытый список (время, поиск гостя) — панель остаётся.
+          const target = e.target instanceof Element ? e.target : null;
+          if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
+        }}
+        footer={parts.footer}
+      >
+        <div key={shownMode} className={cn("flex flex-col gap-5", switched && shownMode === "view" && "motion-step-in")}>
+          {parts.body}
+        </div>
+      </EditDrawer>
+      {dialog}
+      <ConfirmDialog
+        open={confirm !== null}
+        onOpenChange={(o) => { if (!o) setConfirm(null); }}
+        tone="destructive"
+        icon={confirm === "no_show" ? UserX : Ban}
+        title={confirm === "cancel" ? `Отменить бронь: ${who}?` : `Отметить неявку: ${who}?`}
+        confirmLabel={confirm === "cancel" ? "Отменить бронь" : "Отметить неявку"}
+        consequences={[
+          { text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0]?.code ?? ""} освободится`, kind: "keep" },
+          ...(guest ? [{ text: confirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
+          { text: "Вернуть бронь нельзя", kind: "irreversible" },
+        ]}
+        restriction={day.canCancel ? undefined : "Нет права отменять брони. Попросите управляющего"}
+        busy={confirmBusy}
+        error={confirmError}
+        onConfirm={() => confirm && void closeBooking(confirm)}
+      >
+        <Field label="Причина">
+          {(control) => (
+            <Textarea
+              {...control}
+              rows={2}
+              maxLength={500}
+              placeholder="Необязательно"
+              value={reason}
+              disabled={!day.canCancel || confirmBusy}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          )}
+        </Field>
+      </ConfirmDialog>
+    </>
+  );
+}
+
+/** Подзаголовок шапки: телефон (с правом) и группа со скидкой; без гостя — нет (в заголовке «Гость без брони»). */
+function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
+  const g = r.guest;
+  if (!g) return "";
+  const parts: string[] = [];
+  if (canSeeDetails && g.phone) parts.push(formatPhoneDisplay(g.phone));
+  if (g.group) parts.push(g.discount ? `${g.group}, скидка ${g.discount}%` : g.group);
+  return parts.join(" · ");
+}
+
+function GuestLink({ id }: { id: string }) {
+  return (
+    <Link
+      href={`/crm/guests?guest=${id}`}
+      className="group inline-flex items-center gap-0.5 rounded-sm text-[13px] font-medium text-brand outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      Карточка гостя
+      <ChevronRight className="size-3.5 transition-transform duration-200 ease-[var(--ease-soft)] group-hover:translate-x-0.5" />
+    </Link>
+  );
+}
+
+function ViewBody({
+  r,
+  tables,
+  error,
+  attach,
+}: {
+  r: HallDayReservation;
+  tables: HallTable[];
+  error: string | null;
+  /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
+  attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
+}) {
+  const { day, nowMin, isToday, today } = useHall();
+  const guest = r.guest;
+  const details = day.canSeeDetails;
+  const cars = details ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
+  const channel = CHANNEL[r.channel];
+  const seatedNow = r.state === "seated" && isToday;
+  const s = seatedNow ? seatedSummary(r, nowMin) : null;
+  const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
+  const wants = [r.wants.console ? "PlayStation" : null, r.wants.vip ? "VIP" : null].filter(Boolean).join(" · ");
+
+  let timeLabel = "Время";
+  let timeValue: ReactNode = `${dayText}${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)} · ${formatDuration(r.durationMin)}`;
+  if (s) {
+    timeLabel = "Сидят";
+    timeValue = (
+      <>
+        <span className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-xl font-semibold leading-tight tracking-tight tabular-nums" aria-label={`Сидят ${s.elapsed}`}>{s.elapsed}</span>
+          <span className={cn("text-[13px] tabular-nums text-muted-foreground", s.over && "font-medium text-destructive")}>{s.line}</span>
+        </span>
+        <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+          <span
+            className={cn(
+              "block h-full rounded-full transition-[width,background-color] duration-700 ease-[var(--ease-soft)]",
+              s.tone === "normal" && "bg-foreground",
+              s.tone === "warning" && "bg-amber-500",
+              s.tone === "danger" && "bg-destructive",
+            )}
+            style={{ width: `${Math.round(s.progress * 100)}%` }}
+          />
+        </span>
+      </>
+    );
+  } else if (r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")) {
+    timeLabel = r.state === "finished" ? "Были" : "Сидят";
+    timeValue = `${dayText}${formatClock(r.arrivedMin)}–${formatClock(r.finishedMin ?? r.startMin + r.durationMin)}`;
+  }
+
+  return (
+    <>
+      {error && (
+        <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+      <DrawerSummary label="Бронь">
+        <DrawerSummaryItem icon={<Clock />} label={timeLabel}>{timeValue}</DrawerSummaryItem>
+        <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
+          {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestsText(r.partySize)}` : guestsText(r.partySize)}
+          {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
+        </DrawerSummaryItem>
+        {r.deposit && (
+          <DrawerSummaryItem icon={<Crown />} label="Депозит">
+            {r.deposit.final === r.deposit.calculated ? (
+              <span className="tabular-nums">{formatRub(r.deposit.final)}</span>
+            ) : (
+              <>
+                <span className="tabular-nums">
+                  {r.deposit.final === 0 ? "Без депозита" : formatRub(r.deposit.final)}
+                  <span className="text-muted-foreground"> · расчёт {formatRub(r.deposit.calculated)}</span>
+                </span>
+                {(r.deposit.reason || r.deposit.changedBy) && (
+                  <span className="block text-[13px] text-muted-foreground">
+                    {[r.deposit.reason, r.deposit.changedBy].filter(Boolean).join(" · ")}
+                  </span>
+                )}
+              </>
+            )}
+          </DrawerSummaryItem>
+        )}
+        <DrawerSummaryItem icon={channel.icon} label="Откуда">{channel.label}</DrawerSummaryItem>
+        {cars.length > 0 && (
+          <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Машины" : "Машина"}>
+            <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
+          </DrawerSummaryItem>
+        )}
+        {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
+        {r.hookah?.prepare && (
+          <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
+        )}
+      </DrawerSummary>
+
+      {guest && <GuestChips guest={guest} />}
+      {guest && <WhatToKnow guest={guest} tables={day.tables} />}
+      {guest && hasHistory(guest) && <HistoryStrip guest={guest} />}
+      {guest && guest.stats.visits === 0 && (r.state === "booked" || r.state === "seated") && (
+        <p className="flex items-start gap-2.5 rounded-lg border bg-muted/40 p-3 text-sm [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+          <Sparkles />
+          <span>Первый визит. Расскажите хостес на смене, что гость новый, и заполните «Что важно знать» после визита.</span>
+        </p>
+      )}
+      {attach && (
+        <BookingStepGuest
+          title="Кто это"
+          hint="Найдите гостя по телефону, чтобы визит попал в его историю. Нет в базе — заведите нового"
+          autoFocus={false}
+          value={attach.value}
+          onChange={attach.onChange}
+          onContinue={() => {}}
+          tables={day.tables}
+        />
+      )}
+    </>
+  );
+}
+
+const hasHistory = (g: HallGuest) => g.stats.visits + g.stats.noshow + g.stats.cancel > 0;
+
+/** Метки гостя: постоянный, Face ID, часто опаздывает, день рождения. */
+function GuestChips({ guest }: { guest: HallGuest }) {
+  const chips: ReactNode[] = [];
+  if (guest.flags.regular) chips.push(<StatusBadge key="regular" tone="accent" icon={<Gem />}>Постоянный</StatusBadge>);
+  if (guest.flags.faceId) chips.push(<StatusBadge key="face" tone="success" icon={<ScanFace />}>Face ID</StatusBadge>);
+  if (guest.flags.oftenLate) chips.push(<StatusBadge key="late" tone="warning" icon={<Clock />}>Часто опаздывает</StatusBadge>);
+  if (guest.flags.birthdayToday) chips.push(<StatusBadge key="bday" tone="info" icon={<Cake />}>День рождения сегодня</StatusBadge>);
+  if (!chips.length) return null;
+  return <div className="-mt-1 flex flex-wrap gap-2">{chips}</div>;
+}
+
+function TagChip({ children }: { children: ReactNode }) {
+  return <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[13px]">{children}</span>;
+}
+
+/** «Что важно знать»: заметка команды и анкета метками, любимые столы. */
+function WhatToKnow({ guest, tables }: { guest: HallGuest; tables: HallTable[] }) {
+  const fav = guest.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
+  if (!guest.note && guest.prefs.length === 0 && fav.length === 0) return null;
+  const rows = [
+    ...guest.prefs.map((p) => ({ key: p.kind, label: PREF_LABEL[p.kind], values: p.values })),
+    ...(fav.length ? [{ key: "fav", label: "Любит сидеть", values: fav.map((t) => `${t.code} · ${t.name}`) }] : []),
+  ];
+  return (
+    <DrawerSection title="Что важно знать">
+      {guest.note && (
+        <blockquote className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm">
+          <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="min-w-0 whitespace-pre-wrap break-words">{guest.note}</span>
+        </blockquote>
+      )}
+      {rows.length > 0 && (
+        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2.5">
+          {rows.map((row) => (
+            <div key={row.key} className="contents">
+              <dt className="pt-0.5 text-[13px] text-muted-foreground">{row.label}</dt>
+              <dd className="flex min-w-0 flex-wrap gap-1.5">
+                {row.values.map((v) => <TagChip key={v}>{v}</TagChip>)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </DrawerSection>
+  );
+}
+
+/** «История» — одна полоса: визиты, опоздания (~ среднее), неявки, отмены. */
+function HistoryStrip({ guest }: { guest: HallGuest }) {
+  const { visits, late, avgLate, noshow, cancel } = guest.stats;
+  const cells = [
+    { key: "visits", value: visits, label: pluralRu(visits, "визит", "визита", "визитов"), warn: false },
+    {
+      key: "late", value: late,
+      label: `${pluralRu(late, "опоздание", "опоздания", "опозданий")}${avgLate ? `, ~${Math.round(avgLate)} мин` : ""}`,
+      warn: guest.flags.oftenLate,
+    },
+    { key: "noshow", value: noshow, label: pluralRu(noshow, "неявка", "неявки", "неявок"), warn: noshow > 0 },
+    { key: "cancel", value: cancel, label: pluralRu(cancel, "отмена", "отмены", "отмен"), warn: false },
+  ];
+  return (
+    <DrawerSection title="История">
+      <dl className="grid grid-cols-4 divide-x rounded-lg border">
+        {cells.map((c) => (
+          <div key={c.key} className="flex min-w-0 flex-col-reverse gap-0.5 px-3 py-2.5">
+            <dt className="text-xs leading-snug text-muted-foreground">{c.label}</dt>
+            <dd className={cn("text-xl font-semibold leading-tight tracking-tight tabular-nums", c.warn && "text-amber-700 dark:text-amber-400")}>
+              {c.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </DrawerSection>
+  );
+}
+
+/** Окно «Продлить»: +30 мин, +1 ч или своя продолжительность брони. */
+function ExtendForm({
+  r,
+  custom,
+  onCustom,
+  pending,
+  error,
+  nextText,
+  deposit,
+  onExtend,
+}: {
+  r: HallDayReservation;
+  custom: number | null;
+  onCustom: (min: number) => void;
+  /** Продолжительность, которая сейчас записывается. */
+  pending: number | null;
+  error: string | null;
+  nextText: string;
+  deposit: boolean;
+  onExtend: (durationMin: number) => void;
+}) {
+  const quick = extendOptions(r);
+  const options = durationOptions(r.startMin).filter((o) => o.value > r.durationMin);
+  const customOk = custom !== null && custom > r.durationMin && custom <= MAX_DURATION_MIN;
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <p className="text-sm font-semibold">Продлить бронь</p>
+        <p className="text-[13px] text-muted-foreground">Сейчас до {formatClock(r.startMin + r.durationMin)} · {nextText}</p>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {quick.map((o) => (
+          <Button
+            key={o.label}
+            variant="outline"
+            disabled={pending !== null}
+            status={pending === o.durationMin ? "pending" : undefined}
+            onClick={() => onExtend(o.durationMin)}
+          >
+            {o.label}
+            <span className="text-muted-foreground tabular-nums">до {formatClock(r.startMin + o.durationMin)}</span>
+          </Button>
+        ))}
+      </div>
+      <TimeCombobox
+        label="Своя продолжительность"
+        value={custom}
+        onChange={onCustom}
+        options={options}
+        parse={(text) => {
+          const m = parseDuration(text);
+          return m !== null && m > r.durationMin ? m : null;
+        }}
+        format={formatDuration}
+        placeholder="Например, 4,5"
+        inputMode="decimal"
+        suffix={custom !== null ? `до ${formatClock(r.startMin + custom)}` : undefined}
+      />
+      {deposit && <p className="text-xs text-muted-foreground">Депозит пересчитается по новой продолжительности</p>}
+      {error && (
+        <p role="alert" className="rounded-lg bg-destructive/10 p-2.5 text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+      <Button
+        disabled={!customOk || pending !== null}
+        status={custom !== null && pending === custom ? "pending" : undefined}
+        onClick={() => custom !== null && onExtend(custom)}
+      >
+        {customOk ? `Продлить до ${formatClock(r.startMin + custom)}` : "Продлить"}
+      </Button>
+    </div>
+  );
+}

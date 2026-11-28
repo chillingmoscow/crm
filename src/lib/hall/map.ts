@@ -1,27 +1,35 @@
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
 
+/** Группа анкеты гостя для «Что важно знать»: характер, увлечения, напитки, перемещения. */
+export type GuestPrefKind = "personality" | "hobbies" | "alcohol" | "mobility";
+export type GuestPref = { kind: GuestPrefKind; values: string[] };
+const PREF_KINDS: readonly GuestPrefKind[] = ["personality", "hobbies", "alcohol", "mobility"];
+
 export type HallGuest = {
   id: string;
   name: string;
   phone: string | null;
   flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
   stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number };
-  note: string | null;
-  prefs: string[];
-  mixes: null;
-};
-export type GuestHit = HallGuest & {
+  /** Группа Quick Resto этого заведения и её скидка, %. */
   group: string | null;
   discount: number | null;
-  /** Телефон записан (сам номер — только с правом на подробности). */
-  hasPhone: boolean;
-  /** Когда гость ознакомлен с правилами заведения; null — ещё нет. */
-  rulesAckAt: string | null;
+  /** Заметка команды (с правом на подробности). */
+  note: string | null;
+  /** Анкета по группам, пустые группы опущены (с правом на подробности). */
+  prefs: GuestPref[];
   /** Номера машин гостя (с правом на подробности). */
   cars: string[];
   /** Любимые столы заведения: от двух визитов, чаще — первыми. */
   favTableIds: string[];
+  mixes: null;
+};
+export type GuestHit = HallGuest & {
+  /** Телефон записан (сам номер — только с правом на подробности). */
+  hasPhone: boolean;
+  /** Когда гость ознакомлен с правилами заведения; null — ещё нет. */
+  rulesAckAt: string | null;
 };
 export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
 export type Hookah = { prepare: boolean; mix: string | null };
@@ -33,6 +41,8 @@ export type HallDayReservation = HallReservation & {
   deposit: Deposit | null;
   hookah: Hookah | null;
   rulesAck: boolean;
+  /** Пожелания к столу: приставка и VIP. */
+  wants: { console: "ps4" | "ps5" | null; vip: boolean };
 };
 
 export type HallDay = {
@@ -55,6 +65,19 @@ const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
 const num = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** Анкета из ответа зала: `[{kind, values}]`; неизвестные группы и пустые значения отбрасываются. */
+function mapPrefs(v: unknown): GuestPref[] {
+  if (!Array.isArray(v)) return [];
+  const out: GuestPref[] = [];
+  for (const item of v) {
+    const p = obj(item);
+    const kind = PREF_KINDS.find((k) => k === p.kind);
+    const values = strs(p.values).map((x) => x.trim()).filter(Boolean);
+    if (kind && values.length) out.push({ kind, values });
+  }
+  return out;
+}
 
 /** Визитов, после которых опоздания уже о чём-то говорят: одно опоздание из одного визита — ещё не привычка. */
 export const OFTEN_LATE_MIN_VISITS = 3;
@@ -85,8 +108,12 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
       oftenLate: isOftenLate(stats.visits, stats.late),
     },
     stats,
+    group: str(g.group),
+    discount: typeof g.discount === "number" ? g.discount : null,
     note: canSeeDetails ? str(g.note) : null,
-    prefs: canSeeDetails ? strs(g.prefs) : [],
+    prefs: canSeeDetails ? mapPrefs(g.prefs) : [],
+    cars: canSeeDetails ? strs(g.cars) : [],
+    favTableIds: strs(g.favTables),
     mixes: null,
   };
 }
@@ -97,12 +124,8 @@ export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | nu
   const g = obj(raw);
   return {
     ...base,
-    group: str(g.group),
-    discount: typeof g.discount === "number" ? g.discount : null,
     hasPhone: g.hasPhone === true || base.phone !== null,
     rulesAckAt: str(g.rulesAckAt),
-    cars: canSeeDetails ? strs(g.cars) : [],
-    favTableIds: strs(g.favTables),
   };
 }
 
@@ -170,6 +193,10 @@ export function mapHallDay(raw: unknown): HallDay {
       deposit: mapDeposit(v.deposit),
       hookah: mapHookah(v.hookah),
       rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
+      wants: {
+        console: obj(v.wants).console === "ps4" || obj(v.wants).console === "ps5" ? (obj(v.wants).console as "ps4" | "ps5") : null,
+        vip: obj(v.wants).vip === true,
+      },
     };
   });
 

@@ -85,6 +85,7 @@ export function TablesView() {
                   onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
+                  onOpen={(r) => hall.selectReservation(r.id)}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

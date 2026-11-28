@@ -403,7 +403,8 @@ begin
    if i?'wishes' then n.wishes:=private.crm_hall_text(i->'wishes',2000,'Пожелания слишком длинные');end if;
    if i?'confirmed' then if jsonb_typeof(i->'confirmed')<>'boolean' then raise exception 'Проверьте поля брони';end if;n.confirmed:=(i->>'confirmed')::boolean;end if;
    if i?'wants' then n.wants:=private.crm_hall_wants(i->'wants');end if;
-   if r.state='seated' and n.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
+   -- Только когда меняют время: гостя и пожелания засидевшимся записать можно.
+   if r.state='seated' and(i?'startsAt' or i?'durationMin') and n.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
    n.business_date:=private.crm_business_date(n.starts_at,tz,dsh);
    -- Клиент шлёт рабочую дату, которую видел: время «0730» при начале дня в 9 — ночь, а не утро.
    if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
@@ -600,6 +601,13 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
   where g.account_id=a and g.id in(select guest_id from rs)
  ),st as(
   select * from private.crm_guest_stats_many(a,array(select distinct guest_id from rs where guest_id is not null))
+ ),fav as(
+  -- Любимые столы заведения (как в crm_guest_search): от двух визитов за столом, до трёх.
+  select q.guest_id,jsonb_agg(q.table_id order by q.rn) ids from(
+   select r.guest_id,x.table_id,row_number()over(partition by r.guest_id order by count(*) desc,max(r.starts_at) desc) rn
+   from public.reservations r join public.reservation_tables x on x.reservation_id=r.id join public.venue_tables t on t.id=x.table_id and t.archived_at is null
+   where r.account_id=a and r.venue_id=p_venue and r.guest_id in(select guest_id from rs) and r.state in('seated','finished') and not r.voided and x.active
+   group by r.guest_id,x.table_id having count(*)>=2)q where q.rn<=3 group by q.guest_id
  )
  select coalesce(jsonb_agg(jsonb_build_object(
    'id',rs.id,'revision',rs.revision,'tableIds',coalesce(tabs.ids,'[]'),'guestId',rs.guest_id,'startsAt',rs.starts_at,'durationMin',rs.duration_min,
@@ -614,14 +622,19 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
      'rulesAck',gs.rules_ack_at is not null),
     'stats',coalesce(st.stats,'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'),
     'note',case when details then nullif(trim(gs.data->>'note'),'') end,
-    'prefs',case when details then(select coalesce(jsonb_agg(p.v order by p.src,p.o),'[]') from(
-      select 1 src,e.o,e.v from jsonb_array_elements_text(case when jsonb_typeof(gs.data->'personality')='array' then gs.data->'personality' else '[]' end)with ordinality e(v,o)
-      union all select 2,e.o,e.v from jsonb_array_elements_text(case when jsonb_typeof(gs.data->'hobbies')='array' then gs.data->'hobbies' else '[]' end)with ordinality e(v,o)
-      union all select 3,1,gs.data->>'alcohol' union all select 4,1,gs.data->>'mobility')p where nullif(trim(p.v),'') is not null) else '[]' end,
+    -- Анкета по группам (характер, увлечения, напитки, перемещения) — метки «Что важно знать».
+    'prefs',case when details then(select coalesce(jsonb_agg(jsonb_build_object('kind',q.k,'values',q.vals) order by q.src),'[]') from(
+      select p.src,p.k,jsonb_agg(trim(p.v) order by p.o) vals from(
+       select 1 src,'personality' k,e.o,e.v from jsonb_array_elements_text(case when jsonb_typeof(gs.data->'personality')='array' then gs.data->'personality' else '[]' end)with ordinality e(v,o)
+       union all select 2,'hobbies',e.o,e.v from jsonb_array_elements_text(case when jsonb_typeof(gs.data->'hobbies')='array' then gs.data->'hobbies' else '[]' end)with ordinality e(v,o)
+       union all select 3,'alcohol',1,gs.data->>'alcohol' union all select 4,'mobility',1,gs.data->>'mobility')p
+      where nullif(trim(p.v),'') is not null group by p.src,p.k)q) else '[]' end,
+    'group',gs.data->>'groupTitle','discount',gs.data->'discountPercent',
+    'favTables',coalesce(fav.ids,'[]'),
     'cars',case when details then to_jsonb(gs.cars) else '[]' end,
     'mixes',null) end)
   order by rs.starts_at,rs.id),'[]') into rows
- from rs left join tabs on tabs.reservation_id=rs.id left join gs on gs.id=rs.guest_id left join st on st.guest_id=rs.guest_id;
+ from rs left join tabs on tabs.reservation_id=rs.id left join gs on gs.id=rs.guest_id left join st on st.guest_id=rs.guest_id left join fav on fav.guest_id=rs.guest_id;
  -- Столы: живые и архивные, на которых есть брони этого дня.
  select coalesce(jsonb_agg(jsonb_build_object('id',t.id,'hallId',t.hall_id,'code',t.code,'name',t.name,'minGuests',t.min_guests,'maxGuests',t.max_guests,
    'console',t.console,'isVip',t.is_vip,'vipHourPrice',trim_scale(t.vip_hour_price),'sortOrder',t.sort_order,'closedOn',t.closed_on,

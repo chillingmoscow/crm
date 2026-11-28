@@ -30,8 +30,9 @@
  * - `isToday` / `isPast` — на экране сегодняшний / прошедший рабочий день; в
  *   прошедшем дне виды только показывают (не сажают и не предлагают бронь).
  * - `selectedReservationId`, `selectReservation(id | null)` — бронь, выбранная
- *   строкой «Резервов» или плашкой «Таймлайна» (мини-карточка гостя — Task 10);
- *   бронь, пропавшая из дня (другой день, удалена), сбрасывается сама.
+ *   карточкой стола, строкой «Резервов» или плашкой «Таймлайна»: по ней
+ *   открыта мини-карточка брони (`ReservationDrawer`); бронь, пропавшая из
+ *   дня (другой день, удалена), сбрасывается сама и закрывает карточку.
  *
  * Тела видов — `HallViewSlot` с `data-testid="hall-view-<view>"`: «Столы»,
  * «Резервы» и «Таймлайн» подставляются туда; панель подбора — под шапкой,
@@ -66,6 +67,7 @@ import { BookingDrawer } from "./booking-drawer";
 import { actionGate } from "./hall-actions";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
+import { ReservationDrawer } from "./reservation-drawer";
 import { TableFinder } from "./table-finder";
 import { ReservationsView } from "./reservations-view";
 import { TablesView } from "./tables-view";
@@ -93,12 +95,14 @@ export function HallClient({
   venueId,
   initialOverviewOpen,
   canEditTables,
+  canViewGuests,
   bookingGuest,
 }: {
   initial: HallDay;
   venueId: string;
   initialOverviewOpen?: boolean;
   canEditTables: boolean;
+  canViewGuests: boolean;
   /**
    * Гость для `?create=reservation&guest=<id>`, найденный сервером: панель
    * брони открывается сразу на «Когда»; `"missing"` — по ссылке гостя нет.
@@ -213,8 +217,15 @@ export function HallClient({
   const shownBooking = useExitValue(booking);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectReservation = useCallback((id: string | null) => setSelectedId(id), []);
+  // Каждое открытие мини-карточки — с чистого просмотра (key), закрытая доигрывает уход.
+  const [selectSeq, setSelectSeq] = useState(0);
+  const selectReservation = useCallback((id: string | null) => {
+    if (id !== null) setSelectSeq((n) => n + 1);
+    setSelectedId(id);
+  }, []);
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
+  const shownReservation = useExitValue(selectedReservationId);
+  const closeReservation = useCallback(() => setSelectedId(null), []);
 
   // «Новая бронь» из палитры ⌘K: /crm/hall?create=reservation — открыть панель
   // и убрать параметр из адреса (и когда экран уже открыт). `&guest=<id>` —
@@ -239,14 +250,14 @@ export function HallClient({
   }, [finderOpen, scope.tables, day.reservations, finder, nowMin]);
 
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, venueId, canEditTables,
+    ...live, venueId, canEditTables, canViewGuests,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   }), [
-    live, venueId, canEditTables, date, setDate, day.businessDate, today, view, setView, hallId, setHallId, scope,
+    live, venueId, canEditTables, canViewGuests, date, setDate, day.businessDate, today, view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   ]);
@@ -334,6 +345,14 @@ export function HallClient({
         </div>
       </PageFrame>
       {shownBooking && <BookingDrawer key={bookingSeq} open={booking !== null} prefill={shownBooking} onClose={closeBooking} />}
+      {shownReservation && (
+        <ReservationDrawer
+          key={selectSeq}
+          open={selectedReservationId !== null}
+          reservationId={shownReservation}
+          onClose={closeReservation}
+        />
+      )}
     </HallContext.Provider>
   );
 }

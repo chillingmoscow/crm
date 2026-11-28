@@ -7,13 +7,19 @@ import {
   getCachedUser,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
-import { loadGuests } from "./actions";
+import { loadGuest, loadGuests } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
-import { GuestsClient } from "./guests-client";
+import { GuestsClient, type LinkedGuest } from "./guests-client";
 
 export const metadata: Metadata = { title: "Гости" };
 
-export default async function GuestsPage() {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export default async function GuestsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ guest?: string }>;
+}) {
   if (!(await getCachedUser())) redirect("/login");
   if (!(await getCachedPermissionChecker())("crm.view_guests"))
     return (
@@ -35,5 +41,14 @@ export default async function GuestsPage() {
     sort: "name",
     desc: false,
   }));
-  return <GuestsClient key={data.venueId} initial={data} />;
+  // Ссылка на гостя (`?guest=<id>`: «Зал», палитра ⌘K, журнал) — карточку читаем
+  // здесь, а не из браузера: панель открывается сразу, адрес чистится без
+  // серверного действия в полёте.
+  const linkedId = (await searchParams).guest;
+  let linked: LinkedGuest | undefined;
+  if (linkedId) {
+    const found = UUID.test(linkedId) ? await loadGuest(data.venueId, linkedId.toLowerCase()) : null;
+    linked = found?.ok ? { guest: found.data } : { error: found ? found.error : "Гость не найден" };
+  }
+  return <GuestsClient key={data.venueId} initial={data} linked={linked} />;
 }

@@ -79,3 +79,32 @@ test("guest hit for a booking: phone presence, rules, cars only with details, fa
   assert.deepEqual(limited.cars, []);
   assert.equal(mapGuestHit({ id: "n", name: "Новый" }, true)!.hasPhone, false);
 });
+
+test("hall day guest card: grouped preferences, group, favourite tables; details only with the right", () => {
+  const g = {
+    ...guest({ visits: 4 }, "+79990001122"),
+    note: "Любит тишину",
+    group: "Постоянные", discount: 10, favTables: ["t1"], cars: ["А123ВС77"],
+    prefs: [
+      { kind: "personality", values: ["Спокойный", " "] },
+      { kind: "alcohol", values: ["Белое сухое"] },
+      { kind: "unknown", values: ["x"] },
+      { kind: "hobbies", values: [] },
+    ],
+  };
+  const full = mapHallDay(day([reservation("2026-11-28T17:00:00Z", g)])).reservations[0].guest!;
+  assert.deepEqual(full.prefs, [
+    { kind: "personality", values: ["Спокойный"] },
+    { kind: "alcohol", values: ["Белое сухое"] },
+  ]);
+  assert.equal(full.group, "Постоянные");
+  assert.equal(full.discount, 10);
+  assert.deepEqual(full.favTableIds, ["t1"]);
+  assert.deepEqual(full.cars, ["А123ВС77"]);
+  const limited = mapHallDay(day([reservation("2026-11-28T17:00:00Z", g)], false)).reservations[0].guest!;
+  assert.deepEqual(limited.prefs, []);
+  assert.equal(limited.note, null);
+  assert.deepEqual(limited.cars, []);
+  assert.equal(limited.group, "Постоянные");
+  assert.deepEqual(limited.favTableIds, ["t1"]);
+});

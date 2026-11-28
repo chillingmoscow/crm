@@ -1,0 +1,321 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowRightLeft, Check, ChevronLeft } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { errorText } from "@/lib/actions/error-text";
+import { unwrapAction } from "@/lib/actions/result";
+import { countRu } from "@/lib/format/plural";
+import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
+import type { HallDay, HallDayReservation } from "@/lib/hall/map";
+import { moveRanking, updateInput, type EditValue } from "@/lib/hall/mini-card";
+import { formatClock } from "@/lib/hall/time";
+import type { HallTable } from "@/lib/hall/types";
+import { WizardSteps } from "./booking-drawer";
+import { BookingStepTables } from "./booking-step-tables";
+import { BookingStepWhen, type WhenValue } from "./booking-step-when";
+import { loadHallDay, reservationCommand } from "./hall-actions";
+import { useHall } from "./hall-context";
+import { firstName, NO_GUEST } from "./table-card";
+
+/**
+ * Режимы мини-карточки брони, которые заменяют её содержимое в той же
+ * панели (панель поверх панели не открывается): «Изменить» — шаги «Когда» и
+ * «Стол» новой брони с текущими значениями, команда `update` (перенос — не
+ * отмена: бронь та же); «Пересадить» — выбор стола, команда `move`.
+ *
+ * Хуки отдают части панели (`PanelParts`), панель `EditDrawer` одна — у
+ * `ReservationDrawer`. Ключ запроса — по брони, её ревизии и введённому:
+ * повтор после ошибки сети не меняет бронь дважды.
+ */
+
+export type PanelParts = {
+  title: string;
+  description?: string;
+  headerBottom?: ReactNode;
+  body: ReactNode;
+  footer: ReactNode;
+  /** Есть несохранённые правки: закрытие панели спрашивает. */
+  dirty: boolean;
+};
+
+const guestsText = (n: number) => countRu(n, "гость", "гостя", "гостей");
+const EDIT_STEPS = ["Когда", "Стол"] as const;
+
+function useRequestKeys() {
+  const requests = useRef(new Map<string, string>());
+  return useCallback((key: string) => {
+    let r = requests.current.get(key);
+    if (!r) {
+      r = crypto.randomUUID();
+      requests.current.set(key, r);
+    }
+    return r;
+  }, []);
+}
+
+function tablesOf(day: HallDay, ids: readonly string[]): HallTable[] {
+  return ids.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
+}
+
+/** «Изменить»: время, продолжительность, гости и стол брони (`update`). */
+export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservation; onBack: () => void; onSaved: () => void }) {
+  const hall = useHall();
+  const { day, today } = hall;
+  const screenDate = day.businessDate;
+  const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
+  const requestFor = useRequestKeys();
+
+  // Значения и ревизия брони на момент «Изменить»: правка идёт от них.
+  const [base, setBase] = useState<{ value: EditValue; revision: number } | null>(null);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [when, setWhen] = useState<WhenValue | null>(null);
+  const [tableIds, setTableIds] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const begin = useCallback(() => {
+    const value: EditValue = {
+      date: screenDate, startMin: r.startMin, durationMin: r.durationMin, partySize: r.partySize,
+      tableIds: r.tableIds, console: r.wants.console !== null, vip: r.wants.vip,
+    };
+    setBase({ value, revision: r.revision });
+    setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
+    setTableIds(r.tableIds);
+    setStep(1);
+    setError(null);
+  }, [r, screenDate]);
+
+  // Другой день: его столы и брони читаем при входе на шаг «Стол».
+  const [other, setOther] = useState<{ date: string; day: HallDay } | null>(null);
+  const [otherError, setOtherError] = useState<string | null>(null);
+  const otherSeq = useRef(0);
+  const loadOther = useCallback(async (date: string) => {
+    const n = ++otherSeq.current;
+    setOtherError(null);
+    try {
+      const next = unwrapAction(await loadHallDay(date));
+      if (n === otherSeq.current) setOther({ date, day: next });
+    } catch (e) {
+      if (n === otherSeq.current) setOtherError(errorText(e, "Не удалось загрузить столы на этот день"));
+    }
+  }, []);
+  const date = when?.date ?? screenDate;
+  const sameDay = date === screenDate;
+  useEffect(() => {
+    if (step === 2 && !sameDay) void loadOther(date);
+  }, [step, sameDay, date, loadOther]);
+  const dayData = sameDay ? day : other?.date === date ? other.day : null;
+
+  const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
+  const ranking = useMemo(() => {
+    if (!dayData || !when || when.startMin === null) return null;
+    // Сама бронь стол не занимает: её прежнее время освобождается.
+    return rankTables(dayData.tables, dayData.reservations.filter((x) => x.id !== r.id), {
+      startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
+      console: when.console, vip: when.vip, nowMin: sameDay ? hall.nowMin : dayData.nowMin,
+    }, favIds);
+  }, [dayData, when, r.id, sameDay, hall.nowMin, favIds]);
+
+  // Столы, которые с новым временем заняты, снимаются; другие сами не подставляются.
+  useEffect(() => {
+    if (step !== 2 || !ranking) return;
+    setTableIds((ids) => {
+      const kept = keepSelection(ids, ranking);
+      return kept.length === ids.length ? ids : kept;
+    });
+  }, [step, ranking]);
+
+  // Стол брони не подходит под новое время или гостей — сказать почему.
+  const miss = useMemo(() => {
+    if (!ranking || !base) return null;
+    const ok = selectableIds(ranking);
+    const id = base.value.tableIds.find((x) => !ok.has(x));
+    if (!id) return null;
+    const row = ranking.unfit.find((u) => u.table.id === id) ?? null;
+    const table = row?.table ?? dayData?.tables.find((t) => t.id === id) ?? null;
+    return table ? { table, row } : null;
+  }, [ranking, base, dayData]);
+
+  const selected = dayData ? tablesOf(dayData, tableIds) : [];
+  const next: EditValue | null = when && when.startMin !== null
+    ? { date: when.date, startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize, tableIds, console: when.console, vip: when.vip }
+    : null;
+  const consoleCode = selected.find((t) => t.console)?.console ?? null;
+  const input = base && next ? updateInput(base.value, next, day.timezone, consoleCode) : {};
+  const changed = Object.keys(input).length > 0;
+
+  const save = async () => {
+    if (pending || !base || !next || !changed || tableIds.length === 0) return;
+    const key = `update:${r.id}:${base.revision}:${JSON.stringify(input)}`;
+    setPending(true);
+    setError(null);
+    try {
+      await hall.apply(await reservationCommand("update", { id: r.id, revision: base.revision, request: requestFor(key), input }));
+      const moved = "startsAt" in input;
+      toast.success(moved ? `Бронь перенесена на ${dayLabel(next.date, today)}, ${formatClock(next.startMin)}` : "Бронь изменена");
+      onSaved();
+    } catch (e) {
+      setError(errorText(e, "Не удалось изменить бронь. Проверьте соединение и повторите"));
+      if (!sameDay) void loadOther(next.date);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const summary = when && when.startMin !== null
+    ? `${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestsText(when.partySize)}`
+    : "";
+  const canTables = !!when && when.startMin !== null;
+  const goStep = (n: 1 | 2) => {
+    if (n === 2 && !canTables) return;
+    setError(null);
+    setStep(n);
+  };
+
+  const parts: PanelParts = {
+    title: "Правка брони",
+    description: [r.guest?.name ?? NO_GUEST, summary].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase()),
+    headerBottom: (
+      <WizardSteps
+        labels={EDIT_STEPS}
+        label="Шаги правки брони"
+        current={step}
+        isDone={(n) => n < step}
+        canGo={(n) => n === 1 || canTables}
+        onGo={(n) => goStep(n as 1 | 2)}
+      />
+    ),
+    body: (
+      <div key={step} className="motion-step-in flex flex-col gap-5">
+        {step === 1 && when && (
+          <BookingStepWhen
+            value={when}
+            onChange={(patch) => setWhen((w) => (w ? { ...w, ...patch } : w))}
+            today={today}
+            nowToday={nowToday}
+            dayStartHour={day.dayStartHour}
+          />
+        )}
+        {step === 2 && when && when.startMin !== null && (
+          <BookingStepTables
+            ranking={ranking}
+            reservations={dayData?.reservations ?? []}
+            selected={tableIds}
+            onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
+            onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
+            summary={summary}
+            loadError={sameDay ? null : otherError}
+            onRetry={() => void loadOther(when.date)}
+            error={error}
+            prefillMiss={miss}
+          />
+        )}
+      </div>
+    ),
+    footer: step === 1 ? (
+      <>
+        <Button variant="ghost" className="mr-auto" onClick={onBack}><ChevronLeft />Назад</Button>
+        <Button disabled={!canTables} onClick={() => goStep(2)}>Продолжить</Button>
+      </>
+    ) : (
+      <>
+        <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(1)}><ChevronLeft />Назад</Button>
+        <Button disabled={!changed || tableIds.length === 0 || !ranking} status={pending ? "pending" : undefined} onClick={() => void save()}>
+          <Check />
+          Сохранить
+        </Button>
+      </>
+    ),
+    dirty: changed,
+  };
+  return { begin, parts };
+}
+
+/** «Пересадить»: другой стол (или столы) на ту же бронь (`move`). */
+export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservation; onBack: () => void; onMoved: () => void }) {
+  const hall = useHall();
+  const { day } = hall;
+  const requestFor = useRequestKeys();
+  const [tableIds, setTableIds] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const begin = useCallback(() => {
+    setTableIds([]);
+    setError(null);
+  }, []);
+
+  const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
+  const ranking = useMemo(
+    () => moveRanking(day.tables, day.reservations, r, hall.nowMin, favIds),
+    [day.tables, day.reservations, r, hall.nowMin, favIds],
+  );
+  // Стол, который тем временем заняли, снимается; другой сам не подставляется.
+  useEffect(() => {
+    setTableIds((ids) => {
+      const kept = keepSelection(ids, ranking);
+      return kept.length === ids.length ? ids : kept;
+    });
+  }, [ranking]);
+
+  const current = tablesOf(day, r.tableIds);
+  const selected = tablesOf(day, tableIds);
+  const seated = r.state === "seated";
+  const from = seated ? r.arrivedMin ?? r.startMin : r.startMin;
+
+  const submit = async () => {
+    if (pending || selected.length === 0) return;
+    const ids = [...tableIds].sort();
+    const key = `move:${r.id}:${r.revision}:${ids.join(",")}`;
+    setPending(true);
+    setError(null);
+    try {
+      await hall.apply(await reservationCommand("move", { id: r.id, revision: r.revision, request: requestFor(key), input: { tableIds: ids } }));
+      const where = selected.length > 1 ? `за столами ${selected.map((t) => t.code).join(", ")}` : `за столом ${selected[0].code}`;
+      toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Бронь перенесена на ${tablesLabel(selected)}`);
+      onMoved();
+    } catch (e) {
+      setError(errorText(e, "Не удалось пересадить. Проверьте соединение и повторите"));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const parts: PanelParts = {
+    title: seated ? "Пересадка" : "Другой стол",
+    description: [r.guest?.name ?? NO_GUEST, current.length ? `сейчас ${tablesLabel(current)}` : null].filter(Boolean).join(" · "),
+    body: (
+      <div className="motion-step-in flex flex-col gap-5">
+        <BookingStepTables
+          ranking={ranking}
+          reservations={day.reservations}
+          selected={tableIds}
+          onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
+          onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
+          summary={`${formatClock(from)}–${formatClock(r.startMin + r.durationMin)} · ${guestsText(r.partySize)}`}
+          loadError={null}
+          onRetry={() => {}}
+          error={error}
+          emptyText="Свободных столов на это время нет."
+        />
+      </div>
+    ),
+    footer: (
+      <>
+        <Button variant="ghost" className="mr-auto" disabled={pending} onClick={onBack}><ChevronLeft />Назад</Button>
+        <Button disabled={selected.length === 0} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+          <ArrowRightLeft />
+          {!selected.length
+            ? seated ? "Пересадить" : "Перенести"
+            : seated
+              ? `Пересадить ${selected.length > 1 ? "за столы" : "за стол"} ${selected.map((t) => t.code).join(", ")}`
+              : `Перенести на ${tablesLabel(selected)}`}
+        </Button>
+      </>
+    ),
+    dirty: false,
+  };
+  return { begin, parts };
+}

@@ -42,6 +42,10 @@ interface EditDrawerProps {
   focusContentOnOpen?: boolean;
   /** Под заголовком в шапке: шаги мастера («Гость → Когда → Стол → Детали»). */
   headerBottom?: React.ReactNode;
+  /** Слева от заголовка: аватар человека (карточка гостя в «Зале»). */
+  titleLeading?: React.ReactNode;
+  /** Строка под подзаголовком, вплотную к нему: ссылка «Карточка гостя ›». */
+  headerMeta?: React.ReactNode;
   /** Esc: `preventDefault()` оставляет панель открытой (Esc закрыл раскрытый список внутри). */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }
@@ -58,6 +62,8 @@ export function EditDrawer({
   className,
   focusContentOnOpen = true,
   headerBottom,
+  titleLeading,
+  headerMeta,
   onEscapeKeyDown,
 }: EditDrawerProps) {
   return (
@@ -79,7 +85,8 @@ export function EditDrawer({
           {/* Header — bordered bottom, padding [20,24] */}
           <div className="px-6 py-5 border-b border-border">
             <div className="flex items-start justify-between gap-2">
-              <div className="flex flex-col gap-1 min-w-0">
+              {titleLeading && <div className="shrink-0">{titleLeading}</div>}
+              <div className={cn("flex flex-col gap-1 min-w-0", titleLeading && "flex-1 pl-1")}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                   <SheetTitle className="text-[18px] font-semibold tracking-tight leading-tight">{title}</SheetTitle>
                   {titleAccessory}
@@ -89,6 +96,7 @@ export function EditDrawer({
                     {description}
                   </SheetDescription>
                 )}
+                {headerMeta && <div className="mt-0.5">{headerMeta}</div>}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {headerActions}

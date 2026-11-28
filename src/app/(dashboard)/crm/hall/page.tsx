@@ -69,6 +69,7 @@ export default async function HallPage({
       venueId={venueId}
       initialOverviewOpen={overviewOpen}
       canEditTables={Boolean(can("org.manage_venues"))}
+      canViewGuests={Boolean(can("crm.view_guests"))}
       bookingGuest={bookingGuest}
     />
   );

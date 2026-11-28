@@ -46,6 +46,9 @@ export function BookingStepGuest({
   onContinue,
   tables,
   notFound = false,
+  title = "Кто бронирует",
+  hint = "Начните вводить имя, телефон или логин. Если гостя нет в базе, в подсказках появится «Новый гость».",
+  autoFocus = true,
 }: {
   value: BookingGuest | null;
   onChange: (guest: BookingGuest | null) => void;
@@ -55,13 +58,19 @@ export function BookingStepGuest({
   tables: HallTable[];
   /** Бронь открыли по ссылке на гостя, а его нет (удалён, в архиве, другой аккаунт). */
   notFound?: boolean;
+  /** Заголовок раздела: «Кто бронирует», в карточке посадки без брони — «Кто это». */
+  title?: string;
+  /** Строка под поиском (одна, не меняется). */
+  hint?: string;
+  /** Фокус в поиск при показе (шаг брони); в карточке посадки — нет, там сначала просмотр. */
+  autoFocus?: boolean;
 }) {
   if (value?.kind === "existing") {
     const g = value.guest;
     const fav = g.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
     return (
       <>
-        <DrawerSection title="Кто бронирует">
+        <DrawerSection title={title}>
           <PickedGuest guest={g} onClear={() => onChange(null)} />
         </DrawerSection>
         {fav.length > 0 && (
@@ -76,7 +85,7 @@ export function BookingStepGuest({
     );
   }
   return (
-    <DrawerSection title="Кто бронирует">
+    <DrawerSection title={title}>
       {notFound && (
         <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
           Гостя из ссылки не нашли: возможно, он в архиве. Найдите гостя в базе или заведите нового.
@@ -89,6 +98,8 @@ export function BookingStepGuest({
           tables={tables}
           onPick={(g) => onChange({ kind: "existing", guest: g })}
           onNew={(q) => onChange(newGuestFromQuery(q))}
+          hint={hint}
+          autoFocus={autoFocus}
         />
       )}
     </DrawerSection>
@@ -104,10 +115,14 @@ function GuestCombobox({
   tables,
   onPick,
   onNew,
+  hint,
+  autoFocus,
 }: {
   tables: HallTable[];
   onPick: (g: GuestHit) => void;
   onNew: (query: string) => void;
+  hint: string;
+  autoFocus: boolean;
 }) {
   const id = useId();
   const listId = `${id}-list`;
@@ -155,7 +170,7 @@ function GuestCombobox({
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input
-          autoFocus
+          autoFocus={autoFocus}
           role="combobox"
           aria-expanded={shown}
           aria-controls={listId}
@@ -187,9 +202,7 @@ function GuestCombobox({
           }}
         />
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">
-        Начните вводить имя, телефон или логин. Если гостя нет в базе, в подсказках появится «Новый гость».
-      </p>
+      <p className="mt-2 text-xs text-muted-foreground">{hint}</p>
       <div
         id={listId}
         role="listbox"

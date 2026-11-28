@@ -36,6 +36,8 @@ export type HallContextValue = HallDayState & {
   venueId: string;
   /** Право править справочник столов (пустой зал ведёт в карточку заведения). */
   canEditTables: boolean;
+  /** Право открыть базу гостей: ссылка «Карточка гостя ›» в мини-карточке брони. */
+  canViewGuests: boolean;
   /** Дата из адреса; null — «сегодня». */
   date: string | null;
   /** Выбрать день; `null` или сегодняшняя дата — вернуться к «сегодня». */
@@ -65,8 +67,9 @@ export type HallContextValue = HallDayState & {
   openBooking: (prefill?: BookingPrefill) => void;
   closeBooking: () => void;
   /**
-   * Выбранная бронь (id) — строка «Резервов» или плашка «Таймлайна»; по ней
-   * открывается мини-карточка гостя (Task 10). null — ничего не выбрано.
+   * Выбранная бронь (id) — карточка стола, строка «Резервов» или плашка
+   * «Таймлайна»; по ней открыта мини-карточка брони (`ReservationDrawer`).
+   * null — ничего не выбрано.
    */
   selectedReservationId: string | null;
   selectReservation: (id: string | null) => void;

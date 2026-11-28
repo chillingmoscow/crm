@@ -104,10 +104,16 @@ export function barBox(bar: TimelineBar, range: TimelineRange): { left: number; 
   return { left, width, over };
 }
 
+/** Шаг, до которого округляется начало заготовки сразу после чужой брони. */
+const BAR_END_STEP_MIN = 5;
+
 /**
- * Заготовка новой брони под указателем: начало — по 30 минут вниз (сегодня —
- * не раньше ближайшего получаса), только если стол с этой минуты свободен;
- * длина — 2 ч или до следующей брони. Прошлое и закрытый стол — null.
+ * Заготовка новой брони под указателем. Начало — по 30 минут вниз (сегодня —
+ * не раньше ближайшего получаса); если этот получас ещё занят бронью, которая
+ * кончается до указателя, — конец той брони, округлённый вверх до 5 минут:
+ * свободное время сразу за плашкой не пропадает. Заготовка не уезжает от
+ * указателя дальше одного шага вправо; длина — 2 ч или до следующей брони.
+ * Занято ли место, решает `fitsTable`. Прошлое и закрытый стол — null.
  */
 export function slotAt(
   pointerMin: number,
@@ -119,14 +125,26 @@ export function slotAt(
   if (t.closedToday || t.archived) return null;
   if (pointerMin < range.from || pointerMin > range.to) return null;
   if (isToday && pointerMin < nowMin) return null;
+  const fitAt = (startMin: number) => fitsTable(t, rs, {
+    startMin, durationMin: SLOT_STEP_MIN, partySize: 1, nowMin: isToday ? nowMin : undefined,
+  });
+
   let start = Math.floor(pointerMin / SLOT_STEP_MIN) * SLOT_STEP_MIN;
   if (isToday) start = Math.max(start, Math.ceil(nowMin / SLOT_STEP_MIN) * SLOT_STEP_MIN);
   start = Math.max(start, range.from);
-  if (start + SLOT_STEP_MIN > range.to) return null;
-  const fit = fitsTable(t, rs, {
-    startMin: start, durationMin: SLOT_STEP_MIN, partySize: 1, nowMin: isToday ? nowMin : undefined,
-  });
+  let fit = fitAt(start);
+  if (!fit.ok && fit.reason === "busy" && fit.busyUntil !== undefined) {
+    // Получас занят бронью, которая кончается под указателем, — начнём сразу после неё.
+    const after = Math.ceil(fit.busyUntil / BAR_END_STEP_MIN) * BAR_END_STEP_MIN;
+    if (after > start && after <= pointerMin + BAR_END_STEP_MIN) {
+      start = after;
+      fit = fitAt(start);
+    }
+  }
   if (!fit.ok) return null;
+  // Не уводим заготовку от указателя: больше шага вправо — не показываем.
+  if (start - pointerMin > SLOT_STEP_MIN) return null;
+  if (start + SLOT_STEP_MIN > range.to) return null;
   let end = Math.min(start + (opts.lengthMin ?? SLOT_LENGTH_MIN), range.to);
   if (fit.nextStartMin !== null) end = Math.min(end, fit.nextStartMin);
   return { startMin: start, endMin: end };

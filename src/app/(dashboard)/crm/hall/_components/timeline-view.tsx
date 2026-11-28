@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState, type CSSProperties, type MouseEvent } from "react";
+import { memo, useCallback, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatTimer } from "@/lib/hall/card";
 import { hallGroups } from "@/lib/hall/overview";
@@ -22,8 +22,9 @@ const LABEL_VAR = "[--tl-label:112px] md:[--tl-label:200px]";
 
 const BAR_KIND: Record<BarKind, string> = {
   seated: "bg-foreground text-background",
-  booked: "border-brand/20 bg-brand/10 text-brand",
-  late: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  // Оттенок поверх непрозрачного card: линия «сейчас» под плашкой не просвечивает.
+  booked: "border-brand/20 bg-card [background-image:linear-gradient(hsl(var(--brand)/0.1),hsl(var(--brand)/0.1))] text-brand",
+  late: "border-amber-500/40 bg-card [background-image:linear-gradient(rgb(245_158_11/0.1),rgb(245_158_11/0.1))] text-amber-700 dark:text-amber-400",
   done: "bg-muted text-muted-foreground",
 };
 
@@ -42,7 +43,13 @@ const HALL_ROW_STYLE: CSSProperties = {
   background: "linear-gradient(hsl(var(--muted) / 0.4), hsl(var(--muted) / 0.4)), hsl(var(--card))",
 };
 
-type Slot = { tableId: string; startMin: number; endMin: number };
+/** Заготовка под указателем: стол, минута указателя, при которой она получилась, и сам отрезок. */
+type Hover = { tableId: string; pointerMin: number; startMin: number; endMin: number };
+
+/** Плашка с подписью статуса (для подсказки) — считается один раз на минуту, а не в каждой строке. */
+type ViewBar = TimelineBar<HallDayReservation> & { status: string };
+
+const NO_BARS: ViewBar[] = [];
 
 /**
  * Вид «Таймлайн»: строки-столы по залам, часы рабочего вечера (14:00–03:00,
@@ -50,8 +57,10 @@ type Slot = { tableId: string; startMin: number; endMin: number };
  * статусу: сидят — тёмные, бронь — голубая, опаздывают — янтарная, ушли —
  * серая; переработка заштрихована; бронь на несколько столов — на каждом.
  * Наведение на свободное место — пунктирная заготовка «+ 21:30» (шаг 30 мин),
- * клик — «Новая бронь» с этим столом и временем; клик по плашке — выбор брони.
- * Подбор стола гасит неподходящие строки и показывает подходящий отрезок.
+ * клик бронирует ровно её («Новая бронь» с этим столом и временем); нет
+ * заготовки — клик ничего не делает. Клик по плашке — выбор брони.
+ * Подбор стола гасит неподходящие строки и показывает подходящий отрезок —
+ * тогда бронирует только он, заготовки под указателем нет.
  * На телефоне — только просмотр, прокрутка вбок внутри таймлайна.
  */
 export function TimelineView() {
@@ -60,45 +69,90 @@ export function TimelineView() {
   const wide = useWideScreen();
   // В прошедший день новую бронь не заводят: заготовки под указателем там нет.
   const canBook = day.canManage && wide && !hall.isPast;
-  const [hover, setHover] = useState<Slot | null>(null);
+  // В режиме подбора бронирует только подходящий отрезок подбора.
+  const pointerBooking = canBook && fits === null;
+  const [hover, setHover] = useState<Hover | null>(null);
 
-  const range = useMemo(
-    () => timelineRange(scope.reservations, nowMin, day.dayStartHour, isToday),
-    [scope.reservations, nowMin, day.dayStartHour, isToday],
-  );
+  // Плашки по столам — на минуту «сейчас»; ось — по тем же броням, что нарисованы.
+  const barsByTable = useMemo(() => {
+    const map = new Map<string, ViewBar[]>();
+    for (const t of scope.tables) {
+      map.set(t.id, tableBars(t, day.reservations, nowMin, isToday).map((b) => ({
+        ...b, status: reservationBadge(b.r, day.reservations, nowMin, isToday).label,
+      })));
+    }
+    return map;
+  }, [scope.tables, day.reservations, nowMin, isToday]);
+  const range = useMemo(() => {
+    const drawn = new Map<string, HallDayReservation>();
+    for (const bars of barsByTable.values()) for (const b of bars) drawn.set(b.r.id, b.r);
+    return timelineRange([...drawn.values()], nowMin, day.dayStartHour, isToday);
+  }, [barsByTable, nowMin, day.dayStartHour, isToday]);
   const hours = useMemo(() => rangeHours(range), [range]);
   const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
   const nowVisible = isToday && nowMin >= range.from && nowMin <= range.to;
   const nowShare = pct(nowMin, range) / 100;
+
+  // Видимая заготовка пересчитывается и по ходу часов: ушла в прошлое или стол заняли — пропадает.
+  const hoverTable = hover ? scope.tables.find((t) => t.id === hover.tableId) : undefined;
+  const visibleSlot = useMemo(() => {
+    if (!pointerBooking || !hover || !hoverTable) return null;
+    const slot = slotAt(hover.pointerMin, hoverTable, day.reservations, { nowMin, isToday, range });
+    return slot ? { tableId: hover.tableId, ...slot } : null;
+  }, [pointerBooking, hover, hoverTable, day.reservations, nowMin, isToday, range]);
+
+  // Обработчики строк стабильны (строки мемоизированы): свежие данные — через ref.
+  const latest = useRef({ range, reservations: day.reservations, nowMin, isToday, visibleSlot });
+  latest.current = { range, reservations: day.reservations, nowMin, isToday, visibleSlot };
 
   const track = useCallback((t: HallTable, e: MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("[data-bar]")) {
       setHover((h) => (h ? null : h));
       return;
     }
+    const { range, reservations, nowMin, isToday } = latest.current;
     const rect = e.currentTarget.getBoundingClientRect();
-    const minute = minuteAtX(e.clientX - rect.left, rect.width, range);
-    const slot = slotAt(minute, t, day.reservations, { nowMin, isToday, range });
+    const pointerMin = minuteAtX(e.clientX - rect.left, rect.width, range);
+    const slot = slotAt(pointerMin, t, reservations, { nowMin, isToday, range });
     setHover((h) => {
       if (!slot) return h ? null : h;
       if (h && h.tableId === t.id && h.startMin === slot.startMin && h.endMin === slot.endMin) return h;
-      return { tableId: t.id, ...slot };
+      return { tableId: t.id, pointerMin, ...slot };
     });
-  }, [range, day.reservations, nowMin, isToday]);
+  }, []);
 
+  const leave = useCallback((t: HallTable) => setHover((h) => (h?.tableId === t.id ? null : h)), []);
+
+  // Клик бронирует ровно ту заготовку, что видна, и только если она под указателем
+  // (та же, что получается в точке клика); иначе — ничего.
   const book = useCallback((t: HallTable, e: MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("[data-bar],button")) return;
+    const { range, reservations, nowMin, isToday, visibleSlot } = latest.current;
+    if (!visibleSlot || visibleSlot.tableId !== t.id) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const minute = minuteAtX(e.clientX - rect.left, rect.width, range);
-    const slot = slotAt(minute, t, day.reservations, { nowMin, isToday, range });
-    if (slot) openBooking({ tableIds: [t.id], startMin: slot.startMin });
-  }, [range, day.reservations, nowMin, isToday, openBooking]);
+    const here = slotAt(minuteAtX(e.clientX - rect.left, rect.width, range), t, reservations, { nowMin, isToday, range });
+    if (here && here.startMin === visibleSlot.startMin) openBooking({ tableIds: [t.id], startMin: visibleSlot.startMin });
+  }, [openBooking]);
+
+  const bookFit = useCallback(
+    (t: HallTable) => openBooking({ tableIds: [t.id], startMin: finder.startMin }),
+    [openBooking, finder.startMin],
+  );
+
+  // Задержка появления плашек — сквозная по всем строкам.
+  const barDelays = useMemo(() => {
+    const out = new Map<string, number>();
+    let i = 0;
+    for (const g of groups) for (const t of g.tables) {
+      out.set(t.id, i);
+      i += barsByTable.get(t.id)?.length ?? 0;
+    }
+    return out;
+  }, [groups, barsByTable]);
 
   if (scope.tables.length === 0) {
     return <p className="rounded-lg border bg-card p-6 text-sm text-muted-foreground">В этом зале нет столов</p>;
   }
-
-  let barIndex = 0;
 
   return (
     <div className={cn("min-w-0 rounded-lg border bg-card max-md:overflow-x-auto", LABEL_VAR)}>
@@ -133,11 +187,12 @@ export function TimelineView() {
         </div>
 
         <div key={hall.hallId ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и брони по времени">
-          {/* Линия «сейчас» — первой: последним в списке остаётся стол (у него нет нижней границы). */}
+          {/* Линия «сейчас» — первой (последним в списке остаётся стол, у него нет нижней
+              границы) и под плашками: подписи броней она не перечёркивает. */}
           {nowVisible && (
             <div
               aria-hidden
-              className="pointer-events-none absolute inset-y-0 z-[3] w-0.5 -translate-x-1/2 bg-destructive"
+              className="pointer-events-none absolute inset-y-0 z-0 w-0.5 -translate-x-1/2 bg-destructive"
               style={{ left: `calc(var(--tl-label) + (100% - var(--tl-label)) * ${nowShare})` }}
             />
           )}
@@ -156,34 +211,30 @@ export function TimelineView() {
                   </span>
                 </div>
               )}
-              {g.tables.map((t) => {
-                const bars = tableBars(t, day.reservations, nowMin, isToday);
-                const startIndex = barIndex;
-                barIndex += bars.length;
-                return (
-                  <TimelineRow
-                    key={t.id}
-                    table={t}
-                    bars={bars}
-                    barDelay={startIndex}
-                    range={range}
-                    hoursCount={hours.length}
-                    fit={fits?.get(t.id)}
-                    finder={finder}
-                    slot={hover?.tableId === t.id ? hover : null}
-                    canBook={canBook}
-                    interactive={wide}
-                    selectedId={selectedReservationId}
-                    badgeOf={(r) => reservationBadge(r, day.reservations, nowMin, isToday).label}
-                    nowMin={nowMin}
-                    onMove={canBook ? (e) => track(t, e) : undefined}
-                    onLeave={canBook ? () => setHover((h) => (h?.tableId === t.id ? null : h)) : undefined}
-                    onBook={canBook ? (e) => book(t, e) : undefined}
-                    onBookFit={canBook ? () => openBooking({ tableIds: [t.id], startMin: finder.startMin }) : undefined}
-                    onSelect={selectReservation}
-                  />
-                );
-              })}
+              {g.tables.map((t) => (
+                <TimelineRow
+                  key={t.id}
+                  table={t}
+                  bars={barsByTable.get(t.id) ?? NO_BARS}
+                  barDelay={barDelays.get(t.id) ?? 0}
+                  range={range}
+                  hoursCount={hours.length}
+                  fit={fits?.get(t.id)}
+                  finderStart={finder.startMin}
+                  finderDuration={finder.durationMin}
+                  slot={visibleSlot?.tableId === t.id ? visibleSlot : null}
+                  pointerBooking={pointerBooking}
+                  canBookFit={canBook}
+                  interactive={wide}
+                  selectedId={selectedReservationId}
+                  nowMin={nowMin}
+                  onMove={track}
+                  onLeave={leave}
+                  onBook={book}
+                  onBookFit={bookFit}
+                  onSelect={selectReservation}
+                />
+              ))}
             </div>
           ))}
         </div>
@@ -192,19 +243,20 @@ export function TimelineView() {
   );
 }
 
-function TimelineRow({
+const TimelineRow = memo(function TimelineRow({
   table,
   bars,
   barDelay,
   range,
   hoursCount,
   fit,
-  finder,
+  finderStart,
+  finderDuration,
   slot,
-  canBook,
+  pointerBooking,
+  canBookFit,
   interactive,
   selectedId,
-  badgeOf,
   nowMin,
   onMove,
   onLeave,
@@ -213,29 +265,33 @@ function TimelineRow({
   onSelect,
 }: {
   table: HallTable;
-  bars: TimelineBar<HallDayReservation>[];
+  bars: ViewBar[];
   barDelay: number;
   range: TimelineRange;
   hoursCount: number;
   fit: TableFit | undefined;
-  finder: { startMin: number; durationMin: number };
-  slot: Slot | null;
-  canBook: boolean;
+  finderStart: number;
+  finderDuration: number;
+  /** Видимая заготовка под указателем на этом столе. */
+  slot: { startMin: number; endMin: number } | null;
+  /** Заготовка под указателем включена (есть право, широкий экран, не прошлое, подбор закрыт). */
+  pointerBooking: boolean;
+  /** Отрезок подбора нажимается — «Новая бронь». */
+  canBookFit: boolean;
   /** Плашки нажимаются (широкий экран, после гидратации). */
   interactive: boolean;
   selectedId: string | null;
-  badgeOf: (r: HallDayReservation) => string;
   nowMin: number;
-  onMove?: (e: MouseEvent<HTMLDivElement>) => void;
-  onLeave?: () => void;
-  onBook?: (e: MouseEvent<HTMLDivElement>) => void;
-  onBookFit?: () => void;
+  onMove: (t: HallTable, e: MouseEvent<HTMLDivElement>) => void;
+  onLeave: (t: HallTable) => void;
+  onBook: (t: HallTable, e: MouseEvent<HTMLDivElement>) => void;
+  onBookFit: (t: HallTable) => void;
   onSelect: (id: string) => void;
 }) {
   const closed = table.closedToday;
   const dim = fit !== undefined && !fit.ok;
   const fitBox = fit?.ok
-    ? { left: pct(finder.startMin, range), right: pct(finder.startMin + finder.durationMin, range) }
+    ? { left: pct(finderStart, range), right: pct(finderStart + finderDuration, range) }
     : null;
   const lane: CSSProperties = closed
     ? CLOSED_STYLE
@@ -244,6 +300,7 @@ function TimelineRow({
         backgroundImage: "linear-gradient(to right, hsl(var(--border) / 0.6) 1px, transparent 1px)",
         backgroundSize: `${100 / Math.max(1, hoursCount)}% 100%`,
       };
+  const tracking = pointerBooking && !closed;
 
   return (
     <div
@@ -262,11 +319,11 @@ function TimelineRow({
         <span className="min-w-0 truncate text-[13px] text-muted-foreground">{table.name}</span>
       </div>
       <div
-        className={cn("relative h-[52px] border-b", canBook && !closed && "cursor-copy")}
+        className={cn("relative h-[52px] border-b", tracking && "cursor-copy")}
         style={lane}
-        onMouseMove={closed ? undefined : onMove}
-        onMouseLeave={onLeave}
-        onClick={closed ? undefined : onBook}
+        onMouseMove={tracking ? (e) => onMove(table, e) : undefined}
+        onMouseLeave={tracking ? () => onLeave(table) : undefined}
+        onClick={tracking ? (e) => onBook(table, e) : undefined}
       >
         {bars.map((bar, i) => (
           <Bar
@@ -276,7 +333,6 @@ function TimelineRow({
             delay={barDelay + i}
             interactive={interactive}
             selected={selectedId === bar.r.id}
-            status={badgeOf(bar.r)}
             nowMin={nowMin}
             onSelect={onSelect}
           />
@@ -285,11 +341,11 @@ function TimelineRow({
           <SlotBox
             left={fitBox.left}
             width={fitBox.right - fitBox.left}
-            label={`+ бронь ${formatClock(finder.startMin)}`}
-            onClick={onBookFit}
+            label={`+ бронь ${formatClock(finderStart)}`}
+            onClick={canBookFit ? () => onBookFit(table) : undefined}
           />
         )}
-        {slot && !fitBox && (
+        {slot && (
           <SlotBox
             left={pct(slot.startMin, range)}
             width={pct(slot.endMin, range) - pct(slot.startMin, range)}
@@ -299,7 +355,7 @@ function TimelineRow({
       </div>
     </div>
   );
-}
+});
 
 /** Пунктирная заготовка брони: под указателем или подходящий отрезок подбора. */
 function SlotBox({ left, width, label, onClick }: { left: number; width: number; label: string; onClick?: () => void }) {
@@ -328,20 +384,18 @@ function Bar({
   delay,
   interactive,
   selected,
-  status,
   nowMin,
   onSelect,
 }: {
-  bar: TimelineBar<HallDayReservation>;
+  bar: ViewBar;
   range: TimelineRange;
   delay: number;
   interactive: boolean;
   selected: boolean;
-  status: string;
   nowMin: number;
   onSelect: (id: string) => void;
 }) {
-  const { r, kind } = bar;
+  const { r, kind, status } = bar;
   const box = barBox(bar, range);
   const name = r.guest?.name ?? NO_GUEST;
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;

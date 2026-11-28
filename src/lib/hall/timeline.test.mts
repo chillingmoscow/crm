@@ -126,3 +126,27 @@ test("slot: none in the past or on a closed table; today not earlier than the ne
   // Другой день: прошлого нет.
   assert.deepEqual(slotAt(900, table(), [], { nowMin: 1215, isToday: false, range: RANGE }), { startMin: 900, endMin: 1020 });
 });
+
+test("slot: right after a bar ends, starts at the bar end rounded up to 5 min", () => {
+  const t = table();
+  const bar = res({ startMin: 1100, durationMin: 133 }); // до 1233 (20:33)
+  // Указатель 20:40: получас 20:30 ещё занят — заготовка с 20:35.
+  assert.deepEqual(slotAt(1240, t, [bar], { nowMin: 1000, isToday: true, range: RANGE }), { startMin: 1235, endMin: 1355 });
+  // Указатель внутри брони — ничего.
+  assert.equal(slotAt(1220, t, [bar], { nowMin: 1000, isToday: true, range: RANGE }), null);
+  // После брони меньше 30 минут до следующей — места нет (решает fitsTable).
+  const next = res({ id: "n", startMin: 1255 });
+  assert.equal(slotAt(1240, t, [bar, next], { nowMin: 1000, isToday: true, range: RANGE }), null);
+});
+
+test("slot: overstaying guests end at now — slot starts right after, never far right of the pointer", () => {
+  const t = table();
+  const over = res({ state: "seated", startMin: 1080, arrivedMin: 1080, durationMin: 60 }); // засиделись, держат до «сейчас»
+  // Сейчас 20:07: указатель 20:10 → получас 20:30 правее указателя на 20 минут — допустимо (один шаг).
+  assert.deepEqual(slotAt(1210, t, [over], { nowMin: 1207, isToday: true, range: RANGE }), { startMin: 1230, endMin: 1350 });
+  // Заготовка не начинается дальше шага правее указателя.
+  for (let p = 1207; p < 1400; p += 7) {
+    const slot = slotAt(p, t, [over], { nowMin: 1207, isToday: true, range: RANGE });
+    if (slot) assert.ok(slot.startMin - p <= 30, `pointer ${p} → ${slot.startMin}`);
+  }
+});

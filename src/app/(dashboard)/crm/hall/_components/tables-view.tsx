@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard } from "@/lib/hall/card";
@@ -209,6 +209,16 @@ function SeatAnchor({
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
+  // Куда вернуть фокус: кнопка карточки, которой открыли окно (или сама карточка).
+  const opener = useRef<HTMLElement | null>(null);
+  // Закрыли мышью — фокус не возвращаем (как в общих поповерах); с клавиатуры — возвращаем.
+  const viaPointer = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && anchor.current?.contains(active) ? active : null;
+    viaPointer.current = false;
+  }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverAnchor ref={anchor} className="table-row-in h-full" style={style}>
@@ -223,6 +233,16 @@ function SeatAnchor({
         // Клик по самой карточке не закрывает окно (иначе оно мигнёт: закрылось и открылось).
         onInteractOutside={(e) => {
           if (anchor.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        onPointerDown={() => { viaPointer.current = true; }}
+        onPointerDownOutside={() => { viaPointer.current = true; }}
+        onKeyDown={() => { viaPointer.current = false; }}
+        onCloseAutoFocus={(e) => {
+          // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
+          e.preventDefault();
+          if (viaPointer.current) return;
+          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"]');
+          target?.focus();
         }}
       >
         <SeatPopover

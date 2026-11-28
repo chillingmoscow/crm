@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, Phone, ScanFace, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
@@ -137,20 +137,17 @@ export function TableCard({
 
   return (
     <div
-      role={clickable ? "button" : "group"}
-      tabIndex={clickable ? 0 : undefined}
-      aria-label={clickable ? `Стол ${table.code}: ${canSeat ? "посадить или забронировать" : "забронировать"}` : `Стол ${table.code}`}
+      role="group"
+      aria-label={`Стол ${table.code}`}
+      // Фокус возвращается сюда, когда закрывается окно посадки, а кнопки «Посадить» уже нет.
+      tabIndex={-1}
+      // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Посадить» /
+      // «Забронировать» внизу (появляются при фокусе), без кнопки внутри кнопки.
       onClick={clickable ? activate : undefined}
-      onKeyDown={clickable ? (e: KeyboardEvent) => {
-        // Только сама карточка: Enter на кнопке внутри — действие кнопки.
-        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
-        e.preventDefault();
-        activate();
-      } : undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm md:min-h-44",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
-        clickable && "outline-none focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/30",
+        "outline-none",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         clickable && dim && "md:cursor-pointer",

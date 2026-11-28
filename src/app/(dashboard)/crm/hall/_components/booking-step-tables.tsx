@@ -261,7 +261,11 @@ function PairRow({ pair, on, onClick }: { pair: TablePair; on: boolean; onClick:
   );
 }
 
-/** Почему стол не подходит: «мал», «занят 19:00–22:00 · Марина», «нет PlayStation», «не VIP». */
+/**
+ * Почему стол не подходит: «мал», «занят 19:00–22:00 · Марина», «занят с 14:36 ·
+ * время вышло · Тимур» (засиделись — конца нет, как «Время вышло» на карточке),
+ * «нет PlayStation», «не VIP».
+ */
 export function unfitText(row: UnfitRow, reservations: HallDayReservation[]): string {
   switch (row.reason) {
     case "small": return "мал";
@@ -270,7 +274,7 @@ export function unfitText(row: UnfitRow, reservations: HallDayReservation[]): st
     default: {
       const r = row.busy ? reservations.find((x) => x.id === row.busy?.reservationId) : undefined;
       return row.busy
-        ? `занят ${formatClock(row.busy.from)}–${formatClock(row.busy.to)}${r ? ` · ${firstName(r.guest)}` : ""}`
+        ? `${row.busy.overstay ? `занят с ${formatClock(row.busy.from)} · время вышло` : `занят ${formatClock(row.busy.from)}–${formatClock(row.busy.to)}`}${r ? ` · ${firstName(r.guest)}` : ""}`
         : "занят";
     }
   }

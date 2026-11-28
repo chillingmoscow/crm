@@ -108,3 +108,19 @@ test("hall day guest card: grouped preferences, group, favourite tables; details
   assert.equal(limited.group, "Постоянные");
   assert.deepEqual(limited.favTableIds, ["t1"]);
 });
+
+test("hall day stints: table occupancy rows in day minutes", () => {
+  const raw = day([reservation("2026-11-28T16:00:00Z", guest({}), {
+    state: "seated", arrivedAt: "2026-11-28T15:40:00Z",
+    stints: [
+      { tableId: "t2", from: "2026-11-28T15:40:00Z", to: "2026-11-28T17:00:00Z", current: false },
+      { tableId: "t1", from: "2026-11-28T17:00:00Z", to: "2026-11-28T18:00:00Z", current: true },
+      { tableId: "t9", from: null, to: "2026-11-28T18:00:00Z", current: true },
+    ],
+  })]);
+  assert.deepEqual(mapHallDay(raw).reservations[0].stints, [
+    { tableId: "t2", fromMin: 18 * 60 + 40, toMin: 20 * 60, current: false },
+    { tableId: "t1", fromMin: 20 * 60, toMin: 21 * 60, current: true },
+  ]);
+  assert.equal(mapHallDay(day([reservation("2026-11-28T16:00:00Z", guest({}))])).reservations[0].stints, undefined);
+});

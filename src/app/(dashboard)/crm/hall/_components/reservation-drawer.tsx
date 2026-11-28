@@ -90,7 +90,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, onBack: () => backGuard.current(toView), onSaved: toView });
   const move = useReservationMove({ r, onBack: toView, onMoved: toView });
-  const { arriving, arrive, finish, requestFor } = useReservationActions();
+  const { arriving, arrive, finish, requestFor, forget } = useReservationActions();
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
@@ -107,22 +107,43 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
     setConfirmError(null);
     setConfirm(c);
   };
+  // Попытка, исход которой неизвестен (ответ не дошёл: связь оборвалась), закрепляет
+  // ключ и отправленную причину: повтор уходит ровно с ними, и база вернёт прежний
+  // результат, если запись прошла. Пока так, причина не правится. Ответ базы с
+  // отказом значит «ничего не записано»: закреплённое снимается, следующая попытка —
+  // с новым ключом и тем, что введено.
+  const [sent, setSent] = useState<Record<string, { reason: string | null }>>({});
+  const confirmKey = (c: Confirm) => `${c}:${r.id}:${r.revision}`;
+  const frozen = confirm ? sent[confirmKey(confirm)] : undefined;
   const closeBooking = async (action: Confirm) => {
     if (confirmBusy) return;
-    const input = { reason: reason.trim() || null };
-    // Ключ — без причины: повтор с исправленной причиной вернёт прежний результат, а не «бронь изменилась».
-    const key = `${action}:${r.id}:${r.revision}`;
+    const key = confirmKey(action);
+    const input = sent[key] ?? { reason: reason.trim() || null };
     setConfirmBusy(true);
     setConfirmError(null);
     try {
-      await hall.apply(await reservationCommand(action, { id: r.id, revision: r.revision, request: requestFor(key), input }));
+      let result;
+      try {
+        result = await reservationCommand(action, { id: r.id, revision: r.revision, request: requestFor(key), input });
+      } catch {
+        setSent((m) => ({ ...m, [key]: input }));
+        setConfirmError("Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет");
+        return;
+      }
+      try {
+        await hall.apply(result);
+      } catch (e) {
+        forget(key);
+        setSent((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)));
+        setConfirmError(errorText(e, action === "cancel" ? "Не удалось отменить бронь" : "Не удалось отметить неявку"));
+        return;
+      }
+      forget(key);
       toast.success(action === "cancel"
         ? `Бронь на ${formatClock(r.startMin)} отменена · ${firstName(guest)}`
         : `Неявка записана · ${firstName(guest)}, ${formatClock(r.startMin)}`);
       setConfirm(null);
       onClose();
-    } catch (e) {
-      setConfirmError(errorText(e, action === "cancel" ? "Не удалось отменить бронь" : "Не удалось отметить неявку"));
     } finally {
       setConfirmBusy(false);
     }
@@ -326,8 +347,8 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
               rows={2}
               maxLength={500}
               placeholder="Необязательно"
-              value={reason}
-              disabled={!day.canCancel || confirmBusy}
+              value={frozen ? frozen.reason ?? "" : reason}
+              disabled={!day.canCancel || confirmBusy || !!frozen}
               onChange={(e) => setReason(e.target.value)}
             />
           )}

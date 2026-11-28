@@ -75,21 +75,19 @@ export function extendOptions(r: HallReservation, nowMin: number | null = null):
 
 /**
  * Столы для «Пересадить»: свободные на оставшийся промежуток брони, как на
- * шаге «Стол» новой брони. Сидящих пересаживают с «сейчас» (база закрывает
- * прежний стол в момент пересадки), так что гости, ушедшие из-за стола раньше,
- * не мешают; бронь — на всё её время. Столы самой брони не предлагаются.
+ * шаге «Стол» новой брони. Новый стол база занимает не раньше «сейчас»
+ * (сидящих — с момента пересадки, бронь, время которой идёт, — тоже), поэтому
+ * и проверка — с max(начало, «сейчас»). Чужая занятость — по строкам базы
+ * (`busySpans`): сидят — с прихода, засидевшиеся держат стол. Столы самой брони
+ * не предлагаются.
  */
 export function moveRanking(
   tables: HallTable[], rs: HallReservation[], r: HallReservation, nowMin: number, favTableIds: readonly string[] = [],
 ): TableRanking {
-  const seated = r.state === "seated";
   const end = r.startMin + r.durationMin;
-  const from = seated ? nowMin : r.startMin;
-  const to = seated ? Math.max(end, nowMin) : end;
-  // Стол, за которым сидят другие (и засидевшиеся), занят и сейчас: база не пересадит («ещё занят»).
-  const others = rs.filter((o) => o.id !== r.id).map((o) =>
-    o.state === "seated" && o.startMin + o.durationMin <= nowMin ? { ...o, durationMin: nowMin + 1 - o.startMin } : o);
-  return rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), others, {
+  const from = r.state === "seated" ? nowMin : Math.max(r.startMin, nowMin);
+  const to = r.state === "seated" ? Math.max(end, nowMin) : end;
+  return rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
     startMin: from, durationMin: Math.max(1, to - from), partySize: r.partySize, console: false, vip: false, nowMin,
   }, favTableIds);
 }

@@ -18,6 +18,13 @@ export type HallTable = {
   archived: boolean;
 };
 
+/**
+ * Занятость одного стола бронью, как её держит база (`reservation_tables`):
+ * сидят — с прихода, ушли — до ухода, прежний стол после пересадки — до
+ * пересадки (`current: false`). Минуты рабочего дня.
+ */
+export type TableStint = { tableId: string; fromMin: number; toMin: number; current: boolean };
+
 export type HallReservation = {
   id: string;
   revision: number;
@@ -32,6 +39,8 @@ export type HallReservation = {
   finishedMin: number | null;
   channel: Channel;
   lateMin: number | null;
+  /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
+  stints?: TableStint[];
 };
 
 export type DisplayStatus =

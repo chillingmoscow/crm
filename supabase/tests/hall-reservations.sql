@@ -567,6 +567,20 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
   (a,rid,ta,tstzrange(now()-interval '20 days'+interval '1 hour',now()-interval '20 days'+interval '2 hours'),true,now()-interval '20 days'+interval '2 hours'),
   (a,rid,tc,tstzrange(now()-interval '20 days'+interval '2 hours',now()-interval '20 days'+interval '4 hours'),true,null);
  if exists(select 1 from private.crm_guest_fav_tables(a,v,array[z])) then raise exception 'One visit made a favourite table';end if;
+ -- The hall day carries the occupancy rows the constraint uses: the closed stint at 11 and the current one at 12.
+ select e into r from jsonb_array_elements(public.crm_hall_day(v,null)->'reservations')e where e->>'id'=x::text;
+ if jsonb_array_length(r->'stints')<>2 or (r->'stints'->0->>'tableId')::uuid<>ta or (r->'stints'->0->>'current')::boolean or (r->'stints'->0->>'to')::timestamptz<>now()
+  or (r->'stints'->1->>'tableId')::uuid<>tb or not(r->'stints'->1->>'current')::boolean or (r->'stints'->1->>'from')::timestamptz<>now() then raise exception 'Hall day stints wrong: %',r->'stints';end if;
+ -- A booking whose time has started moves onto a table whose guests left 10 minutes ago: taken from now.
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'14','QA table 14',1,4,16)returning id into tc;
+ rid:=gen_random_uuid();
+ insert into public.reservations(id,account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,finished_at,late_min,channel)
+  values(rid,a,v,y,bd,now()-interval '100 minutes',120,2,'finished',now()-interval '100 minutes',now()-interval '10 minutes',0,'call');
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)values(a,rid,tc,tstzrange(now()-interval '100 minutes',now()-interval '10 minutes'),true);
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,'15','QA table 15',1,4,17)returning id into w;
+ rid:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',z),'startsAt',now()-interval '20 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(w),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('move',rid,jsonb_build_object('tableIds',jsonb_build_array(tc)));
+ if (select period from public.reservation_tables where reservation_id=rid and released_at is null)<>tstzrange(now(),now()+interval '100 minutes') then raise exception 'Late booking move not taken from now';end if;
  raise notice 'PASS: move seated guests uses per-table periods';
 end $$;
 

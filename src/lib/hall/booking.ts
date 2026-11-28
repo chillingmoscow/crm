@@ -1,6 +1,6 @@
 import { normalizePhone } from "../format/phone.ts";
 import type { GuestHit } from "./map.ts";
-import { fitsTable } from "./status.ts";
+import { busySpans, fitsTable, spanOverlaps } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
 import type { Channel, HallReservation, HallTable } from "./types.ts";
 
@@ -208,19 +208,14 @@ export type FitRow = {
 export type UnfitRow = {
   table: HallTable;
   reason: "small" | "busy" | "no_console" | "not_vip";
-  /** Бронь, с которой пересекается время (для «занят 19:00–22:00 · Марина»). */
-  busy?: { reservationId: string; from: number; to: number };
+  /**
+   * Бронь, с которой пересекается время (для «занят 19:00–22:00 · Марина»);
+   * `overstay` — засиделись после конца брони: «занят с 19:00 · время вышло».
+   */
+  busy?: { reservationId: string; from: number; to: number; overstay: boolean };
 };
 export type TablePair = { tables: [HallTable, HallTable]; capacity: number };
 export type TableRanking = { fit: FitRow[]; pairs: TablePair[]; unfit: UnfitRow[] };
-
-const active = (r: HallReservation) => r.state === "booked" || r.state === "seated";
-
-/** Конец занятости брони: засидевшиеся держат стол до «сейчас» (как `fitsTable`). */
-function busyEnd(r: HallReservation, nowMin: number | undefined): number {
-  const end = r.startMin + r.durationMin;
-  return r.state === "seated" && nowMin !== undefined ? Math.max(end, nowMin) : end;
-}
 
 /**
  * Столы на шаге «Стол»: свободные на весь промежуток (`fitsTable`) — любимый
@@ -251,10 +246,11 @@ export function rankTables(
     if (f.reason === "closed") continue;
     const row: UnfitRow = { table, reason: f.reason };
     if (f.reason === "busy") {
-      const r = rs
-        .filter((x) => active(x) && x.tableIds.includes(table.id) && x.startMin < end && q.startMin < busyEnd(x, q.nowMin))
-        .sort((a, b) => a.startMin - b.startMin)[0];
-      if (r) row.busy = { reservationId: r.id, from: r.startMin, to: busyEnd(r, q.nowMin) };
+      const b = rs
+        .flatMap((x) => busySpans(x, table.id, q.nowMin))
+        .filter((x) => spanOverlaps(x, q.startMin, end))
+        .sort((x, y) => x.from - y.from)[0];
+      if (b) row.busy = { reservationId: b.reservationId, from: b.from, to: b.to, overstay: b.overstay };
     }
     unfit.push(row);
   }

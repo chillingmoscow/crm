@@ -102,6 +102,41 @@ export function occupancyAt(tables: HallTable[], rs: HallReservation[], atMin: n
   return busy / open.length;
 }
 
+/** Отрезок занятости стола бронью. `overstay` — засиделись: стол занят до «сейчас» включительно, конца нет. */
+export type BusySpan = { reservationId: string; from: number; to: number; overstay: boolean };
+
+/**
+ * Когда бронь занимает стол — так же, как база (ограничение пересечений и
+ * «ещё занят»): по строкам `stints` из `crm_hall_day`, а без них — по
+ * `crm_reservation_period` (бронь — [начало, конец); сидят — с прихода; ушли —
+ * до ухода; отмена и неявка стол не занимают). С `nowMin` текущий стол
+ * сидящих занят и после конца брони — до «сейчас» включительно (`overstay`):
+ * сажать туда нельзя, пока стол не закрыт.
+ */
+export function busySpans(r: HallReservation, tableId: string, nowMin?: number): BusySpan[] {
+  let rows: { from: number; to: number; current: boolean }[];
+  if (r.stints) {
+    rows = r.stints.filter((s) => s.tableId === tableId).map((s) => ({ from: s.fromMin, to: s.toMin, current: s.current }));
+  } else {
+    if (!r.tableIds.includes(tableId) || r.state === "cancelled" || r.state === "no_show") return [];
+    const end = r.startMin + r.durationMin;
+    const arrived = r.arrivedMin ?? r.startMin;
+    if (r.state === "booked") rows = [{ from: r.startMin, to: end, current: true }];
+    else if (r.state === "seated") rows = [{ from: arrived, to: Math.max(arrived, end), current: true }];
+    else rows = [{ from: arrived, to: Math.max(arrived, Math.min(end, r.finishedMin ?? end)), current: true }];
+  }
+  return rows.map((row) => {
+    const seatedNow = r.state === "seated" && row.current && nowMin !== undefined;
+    if (seatedNow && row.to <= nowMin) return { reservationId: r.id, from: row.from, to: nowMin, overstay: true };
+    return { reservationId: r.id, from: row.from, to: row.to, overstay: false };
+  });
+}
+
+/** Пересекается ли занятость с промежутком [start, end): засидевшиеся держат и момент «сейчас». */
+export function spanOverlaps(b: BusySpan, start: number, end: number): boolean {
+  return b.from < end && (start < b.to || (b.overstay && start <= b.to));
+}
+
 export function fitsTable(
   t: HallTable, rs: HallReservation[],
   q: { startMin: number; durationMin: number; partySize: number; console?: boolean; vip?: boolean; nowMin?: number; excludeReservationId?: string },
@@ -112,16 +147,12 @@ export function fitsTable(
   if (q.vip && !t.isVip) return { ok: false, reason: "not_vip" };
 
   const endMin = q.startMin + q.durationMin;
-  const mine = rs.filter((r) => isActive(r) && r.tableIds.includes(t.id) && r.id !== q.excludeReservationId);
-  // засидевшиеся (seated дольше срока) держат стол до текущего момента
-  const busyEnd = (r: HallReservation) => {
-    const end = r.startMin + r.durationMin;
-    return r.state === "seated" && q.nowMin !== undefined ? Math.max(end, q.nowMin) : end;
-  };
-  const overlapping = mine.filter((r) => r.startMin < endMin && q.startMin < busyEnd(r));
+  // Занятость — как в базе (`busySpans`): сидят с прихода, ушли до ухода, засидевшиеся до «сейчас».
+  const spans = rs.filter((r) => r.id !== q.excludeReservationId).flatMap((r) => busySpans(r, t.id, q.nowMin));
+  const overlapping = spans.filter((b) => spanOverlaps(b, q.startMin, endMin));
   if (overlapping.length > 0) {
-    return { ok: false, reason: "busy", busyUntil: Math.max(...overlapping.map(busyEnd)) };
+    return { ok: false, reason: "busy", busyUntil: Math.max(...overlapping.map((b) => b.to)) };
   }
-  const later = mine.filter((r) => r.startMin >= endMin).map((r) => r.startMin);
+  const later = spans.filter((b) => b.from >= endMin).map((b) => b.from);
   return { ok: true, nextStartMin: later.length ? Math.min(...later) : null };
 }

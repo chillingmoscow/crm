@@ -96,3 +96,35 @@ test("update input carries only what changed; time goes with its business date",
   assert.deepEqual(updateInput(before, { ...before, console: true }, "Europe/Moscow", "ps4"), { wants: { console: "ps4" } });
   assert.deepEqual(updateInput({ ...before, vip: true }, before, "Europe/Moscow"), { wants: null });
 });
+
+test("move picker counts other tables the way the database does (stints)", () => {
+  const tables = [table("1"), table("2"), table("3")];
+  // Наши сидят за столом 1 с 19:00 до 21:00; сейчас 20:30.
+  const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 120,
+    stints: [{ tableId: "t1", fromMin: 19 * 60, toMin: 21 * 60, current: true }] });
+  // Стол 2: гостей посадили в 20:15 раньше их брони на 21:00 — база держит стол с прихода.
+  const early = res("e", { tableIds: ["t2"], state: "seated", startMin: 21 * 60, arrivedMin: 20 * 60 + 15, durationMin: 120,
+    stints: [{ tableId: "t2", fromMin: 20 * 60 + 15, toMin: 23 * 60, current: true }] });
+  const seatedMove = moveRanking(tables, [r, early], r, 20 * 60 + 30);
+  assert.deepEqual(seatedMove.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"]]);
+  assert.deepEqual(seatedMove.unfit[0].busy, { reservationId: "e", from: 20 * 60 + 15, to: 23 * 60, overstay: false });
+
+  // Бронь на 20:00, гости опаздывают, сейчас 20:30. Стол 3: гости ушли в 20:15 — свободен.
+  const late = res("b", { startMin: 20 * 60, durationMin: 120, tableIds: ["t1"],
+    stints: [{ tableId: "t1", fromMin: 20 * 60, toMin: 22 * 60, current: true }] });
+  const left = res("f", { tableIds: ["t3"], state: "finished", startMin: 18 * 60, arrivedMin: 18 * 60, finishedMin: 20 * 60 + 15, durationMin: 180,
+    stints: [{ tableId: "t3", fromMin: 18 * 60, toMin: 20 * 60 + 15, current: true }] });
+  const bookedMove = moveRanking(tables, [late, left, early], late, 20 * 60 + 30);
+  assert.deepEqual(bookedMove.fit.map((f) => f.table.code), ["3"]);
+  // …а стол 2, где гости уже сидят раньше своей брони, — занят.
+  assert.deepEqual(bookedMove.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"]]);
+});
+
+test("overstaying guests: the table is busy now, shown without a made-up end", () => {
+  const tables = [table("1"), table("9")];
+  const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 180 });
+  const over = res("o", { tableIds: ["t9"], state: "seated", startMin: 14 * 60 + 36, arrivedMin: 14 * 60 + 36, durationMin: 120,
+    stints: [{ tableId: "t9", fromMin: 14 * 60 + 36, toMin: 16 * 60 + 36, current: true }] });
+  const out = moveRanking(tables, [r, over], r, 17 * 60 + 58);
+  assert.deepEqual(out.unfit.map((u) => u.busy), [{ reservationId: "o", from: 14 * 60 + 36, to: 17 * 60 + 58, overstay: true }]);
+});

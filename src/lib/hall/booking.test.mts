@@ -87,7 +87,7 @@ test("rank: favourite first, then sized, then smaller; busy/small/console/vip re
   assert.equal(r.fit[0].favourite, true);
   assert.equal(r.fit[2].sized, false);
   assert.deepEqual(r.unfit.map((x) => [x.table.code, x.reason]), [["4", "small"], ["5", "busy"]]);
-  assert.deepEqual(r.unfit[1].busy, { reservationId: "r5", from: 19 * 60, to: 21 * 60 });
+  assert.deepEqual(r.unfit[1].busy, { reservationId: "r5", from: 19 * 60, to: 21 * 60, overstay: false });
   assert.equal(r.pairs.length, 0);
 
   const wants = rankTables([table("1", { console: "ps5" }), table("2"), table("3", { isVip: true })], [], q({ console: true }));

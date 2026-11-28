@@ -34,17 +34,6 @@ const tablesText = (tables: HallTable[]) =>
   tables.length > 1 ? `столами ${tables.map((t) => t.code).join(", ")}` : `столом ${tables[0]?.code ?? ""}`;
 
 /**
- * «Пришли», «Закрыть стол» и «Отменить» из уведомления — общие для видов
- * «Столы», «Резервы» и мини-карточки брони.
- *
- * Ключ запроса на действие с бронью (действие + бронь + ревизия) живёт в
- * `requestFor`: повтор после сетевой ошибки уходит с тем же ключом, и база
- * вернёт прежний результат, а не «бронь изменилась». После успеха ключ
- * забывается. `onDone(tableId)` — подсветить стол после действия. Отказ
- * базы — уведомлением; `onError` (мини-карточка) показывает его на месте.
- * Действие возвращает true, если прошло.
- */
-/**
  * Ключи запросов команд брони: один и тот же ключ на одно и то же действие
  * (`action:id:revision[:ввод]`) — повтор после ошибки сети база узнаёт. `forget`
  * — после успеха.
@@ -63,6 +52,17 @@ export function useRequestKeys() {
   return { requestFor, forget };
 }
 
+/**
+ * «Пришли», «Закрыть стол» и «Отменить» из уведомления — общие для видов
+ * «Столы», «Резервы» и мини-карточки брони.
+ *
+ * Ключ запроса на действие с бронью (действие + бронь + ревизия) живёт в
+ * `requestFor`: повтор после сетевой ошибки уходит с тем же ключом, и база
+ * вернёт прежний результат, а не «бронь изменилась». После успеха ключ
+ * забывается. `onDone(tableId)` — подсветить стол после действия. Отказ
+ * базы — уведомлением; `onError` (мини-карточка) показывает его на месте.
+ * Действие возвращает true, если прошло.
+ */
 export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
   const hall = useHall();
   const [arriving, setArriving] = useState<string | null>(null);
@@ -139,5 +139,5 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [arriving, hall, onDone, undo, requestFor, forget]);
 
-  return { arriving, arrive, finish, undo, requestFor };
+  return { arriving, arrive, finish, undo, requestFor, forget };
 }

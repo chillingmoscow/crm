@@ -187,6 +187,17 @@ export function mapHallDay(raw: unknown): HallDay {
       finishedMin: min(v.finishedAt),
       channel: String(v.channel) as Channel,
       lateMin: typeof v.lateMin === "number" ? v.lateMin : null,
+      // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
+      stints: Array.isArray(v.stints)
+        ? v.stints.flatMap((raw) => {
+          const st = obj(raw);
+          const from = min(st.from);
+          const to = min(st.to);
+          return typeof st.tableId === "string" && from !== null && to !== null
+            ? [{ tableId: st.tableId, fromMin: from, toMin: to, current: st.current === true }]
+            : [];
+        })
+        : undefined,
       guest,
       wishes: str(v.wishes),
       cars: strs(v.cars),

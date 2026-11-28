@@ -98,10 +98,13 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
   const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
   const ranking = useMemo(() => {
     if (!dayData || !when || when.startMin === null) return null;
-    // Сама бронь стол не занимает: её прежнее время освобождается.
+    // Сама бронь стол не занимает: её прежнее время освобождается. Новый стол база
+    // занимает не раньше «сейчас» (бронь, время которой уже идёт) — проверка так же.
+    const nowDay = sameDay ? hall.nowMin : dayData.nowMin;
+    const from = Math.max(when.startMin, nowDay);
     return rankTables(dayData.tables, dayData.reservations.filter((x) => x.id !== r.id), {
-      startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
-      console: when.console, vip: when.vip, nowMin: sameDay ? hall.nowMin : dayData.nowMin,
+      startMin: from, durationMin: Math.max(1, when.startMin + when.durationMin - from), partySize: when.partySize,
+      console: when.console, vip: when.vip, nowMin: nowDay,
     }, favIds);
   }, [dayData, when, r.id, sameDay, hall.nowMin, favIds]);
 
@@ -250,8 +253,8 @@ export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservati
   const current = tablesOf(day, r.tableIds);
   const selected = tablesOf(day, tableIds);
   const seated = r.state === "seated";
-  // Сидящих пересаживают с «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
-  const from = seated ? hall.nowMin : r.startMin;
+  // Новый стол база занимает не раньше «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
+  const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
 
   const submit = async () => {
     if (pending || selected.length === 0) return;

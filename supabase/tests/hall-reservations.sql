@@ -20,6 +20,14 @@ declare ok boolean:=false;begin
  end;
  if ok then raise exception 'Expected error "%" from %',pat,q;end if;
 end $f$;
+-- Business day of the venue, so no test depends on the wall clock.
+-- fixed: day starts at 09:00 — bookings on date D (a week ahead) at 12:00…00:30 belong to D.
+-- shifted: the day started ~12 hours ago, so now() ± 4 hours never crosses a business-day boundary.
+create function pg_temp.clock(shifted boolean) returns void language sql as $f$
+ update public.sales_settings set timezone='Europe/Moscow',
+  day_start_hour=case when shifted then (extract(hour from now() at time zone 'Europe/Moscow')::integer+12)%24 else 9 end
+ where venue_id=current_setting('test.va')::uuid;
+$f$;
 create function pg_temp.tbl(code text) returns uuid language sql as $f$
  select id from public.venue_tables where venue_id=current_setting('test.va')::uuid and code=$1 and archived_at is null;
 $f$;
@@ -60,7 +68,7 @@ end $$;
 -- overlap rejected by constraint
 do $$
 declare d date:=current_setting('test.d')::date;r1 jsonb;rid uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  r1:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Main','contactKind','phone','contact','8 916 111-22-33'),
   'startsAt',pg_temp.at(d,'21:00'),'durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'));
  perform set_config('test.r1',r1->>'id',true);
@@ -86,7 +94,7 @@ end $$;
 -- multi-table booking blocks both tables
 do $$
 declare d date:=current_setting('test.d')::date;r jsonb;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Big party'),'startsAt',pg_temp.at(d,'18:00'),'durationMin',120,'partySize',10,'tableIds',jsonb_build_array(pg_temp.tbl('2'),pg_temp.tbl('V1')),'channel','whatsapp'));
  if (select count(*) from public.reservation_tables where reservation_id=(r->>'id')::uuid and active)<>2 then raise exception 'Multi-table booking did not hold two tables';end if;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA X'),'startsAt',pg_temp.at(d,'19:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('V1')),'channel','call')),'Стол V1 уже занят');
@@ -99,7 +107,7 @@ end $$;
 -- seat early stores late 0; seat late stores minutes
 do $$
 declare r jsonb;g uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Early'),'startsAt',now()+interval '20 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
  perform pg_temp.cmd('seat',(r->>'id')::uuid,'{}');
  if (select state||'/'||late_min||'/'||(arrived_at=now()) from public.reservations where id=(r->>'id')::uuid)<>'seated/0/true' then raise exception 'Early seat not stored with late 0';end if;
@@ -118,7 +126,7 @@ end $$;
 -- extend into next booking rejected; deposit recalculated on extend; deposit override needs reason
 do $$
 declare d date:=current_setting('test.d')::date;r1 uuid:=current_setting('test.r1')::uuid;v jsonb;vid uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','extend',r1,'{"durationMin":180}'),'Стол 1 уже занят в это время: QA Next, 23:00–01:00');
  if (select duration_min from public.reservations where id=r1)<>120 then raise exception 'Rejected extend changed the duration';end if;
  v:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA VIP guest'),'startsAt',pg_temp.at(d,'21:00'),'durationMin',120,'partySize',4,'tableIds',jsonb_build_array(pg_temp.tbl('V1')),'channel','instagram'));
@@ -141,7 +149,7 @@ end $$;
 -- manual discount survives extend
 do $$
 declare d date:=current_setting('test.d')::date;v uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  v:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Discount'),'startsAt',pg_temp.at(d,'21:00'),'durationMin',120,'partySize',4,'tableIds',jsonb_build_array(pg_temp.tbl('V2')),'channel','call'))->>'id')::uuid;
  perform pg_temp.cmd('deposit',v,'{"final":4000,"reason":"Постоянный гость"}');
  perform pg_temp.cmd('extend',v,'{"durationMin":180}');
@@ -156,7 +164,7 @@ end $$;
 -- cancel needs cancel right; update (перенос) is not a cancellation; no_show counted
 do $$
 declare d date:=current_setting('test.d')::date;c1 uuid;c2 uuid;c3 uuid;g uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  c1:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Canceller'),'startsAt',pg_temp.at(d,'15:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'))->>'id')::uuid;
  g:=pg_temp.guest_of(c1);
  c2:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(d,'17:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'))->>'id')::uuid;
@@ -183,7 +191,7 @@ end $$;
 -- walk_in not counted as late
 do $$
 declare r jsonb;g uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  -- Next booking on table 6 in 90 minutes caps the walk-in duration.
  perform pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA After walk-in'),'startsAt',now()+interval '90 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('6')),'channel','call'));
  r:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('6')),'partySize',3,'guest',jsonb_build_object('name','QA Walker')));
@@ -200,7 +208,7 @@ end $$;
 -- seat refused while previous guests overstay
 do $$
 declare w uuid;b uuid;s uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')),'partySize',2))->>'id')::uuid;
  -- Their time ran out an hour ago, the table is not closed: the period no longer holds the table.
  update public.reservations set starts_at=now()-interval '4 hours',arrived_at=now()-interval '4 hours',duration_min=180 where id=w;
@@ -223,7 +231,7 @@ end $$;
 -- seat only today and not earlier than 3 hours before the start
 do $$
 declare d date:=current_setting('test.d')::date;e uuid;t uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  e:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Next week'),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'))->>'id')::uuid;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',e,'{}'),'Рано сажать: бронь на '||to_char(d,'DD.MM')||' 16:00');
  t:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Tonight'),'startsAt',now()+interval '4 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
@@ -234,7 +242,7 @@ end $$;
 -- voided not counted in stats; revert rules
 do $$
 declare d date:=current_setting('test.d')::date;w jsonb;c jsonb;s uuid;g uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  w:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('8')),'partySize',2,'guest',jsonb_build_object('name','QA Voided')));
  g:=pg_temp.guest_of((w->>'id')::uuid);
  perform pg_temp.cmd('revert',(w->>'id')::uuid,'{}');
@@ -269,7 +277,7 @@ end $$;
 -- details: cars, rules, hookah, phone go to the reservation and the guest
 do $$
 declare d date:=current_setting('test.d')::date;r1 uuid:=current_setting('test.r1')::uuid;g uuid;t uuid;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  g:=pg_temp.guest_of(r1);
  perform pg_temp.cmd('details',r1,'{"cars":["А123ВС77"],"rulesAck":true,"hookah":{"prepare":true,"mix":"Ягоды"},"wishes":"У окна","channel":"telegram"}');
  if (select cars='{А123ВС77}' and rules_ack and hookah->>'mix'='Ягоды' and wishes='У окна' and channel='telegram' from public.reservations where id=r1) is not true then raise exception 'Details not stored on reservation';end if;
@@ -284,7 +292,7 @@ end $$;
 -- hall day includes after-midnight booking; phone only with details right
 do $$
 declare d date:=current_setting('test.d')::date;n uuid;x jsonb;r jsonb;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  n:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',pg_temp.guest_of(current_setting('test.r1')::uuid)),'startsAt',pg_temp.at(d+1,'00:30'),'durationMin',150,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('2')),'channel','call'))->>'id')::uuid;
  if (select business_date from public.reservations where id=n)<>d then raise exception 'After-midnight booking got the wrong business date';end if;
  x:=public.crm_hall_day(current_setting('test.va')::uuid,d);
@@ -306,7 +314,7 @@ end $$;
 -- request key retry returns same result
 do $$
 declare d date:=current_setting('test.d')::date;req uuid:=gen_random_uuid();input jsonb;a jsonb;b jsonb;begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
  input:=jsonb_build_object('guest',jsonb_build_object('name','QA Retry'),'startsAt',pg_temp.at(d,'12:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call');
  a:=pg_temp.cmd('create',null,input,req);b:=pg_temp.cmd('create',null,input,req);
  if a is distinct from b then raise exception 'Retry changed result: % %',a,b;end if;
@@ -319,21 +327,25 @@ end $$;
 
 -- guest search birthday uses the venue business date
 do $$
-declare va uuid:=current_setting('test.va')::uuid;h integer;bd date;x jsonb;begin
+declare va uuid:=current_setting('test.va')::uuid;tz text;h integer;bd date;x jsonb;begin
  perform pg_temp.as_user(current_setting('test.u'));
- h:=least(23,extract(hour from now() at time zone 'Europe/Moscow')::integer+1);
- update public.sales_settings set day_start_hour=h where venue_id=va;
- bd:=private.crm_business_date(now(),'Europe/Moscow',h);
+ -- Day starts an hour from now, so the business date is yesterday (at 23:xx Moscow use
+ -- Vladivostok, where it is 06:xx).
+ tz:=case when extract(hour from now() at time zone 'Europe/Moscow')=23 then 'Asia/Vladivostok' else 'Europe/Moscow' end;
+ h:=extract(hour from now() at time zone tz)::integer+1;
+ update public.sales_settings set timezone=tz,day_start_hour=h where venue_id=va;
+ bd:=private.crm_business_date(now(),tz,h);
+ if bd<>(now() at time zone tz)::date-1 then raise exception 'Birthday fixture did not shift the business date';end if;
  update private.crm_guests set local_data=local_data||jsonb_build_object('day',extract(day from bd)::integer,'month',extract(month from bd)::integer) where id=pg_temp.guest_of(current_setting('test.r1')::uuid);
  select e into x from jsonb_array_elements(public.crm_guest_search(va,'QA Main'))e where e->>'name'='QA Main';
  if (x->'flags'->>'birthdayToday')::boolean is not true then raise exception 'Search birthday not on business date: %',x;end if;
- update public.sales_settings set day_start_hour=9 where venue_id=va;
+ perform pg_temp.clock(false);
  raise notice 'PASS: guest search birthday uses business date';
 end $$;
 
 -- device check blocks writes
 do $$begin
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  create or replace function private.crm_hall_device_allowed() returns boolean language sql stable set search_path=public,pg_catalog as $f$ select false $f$;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',current_setting('test.walk'),'{}'),'только с рабочей станции');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('4')),'partySize',2)),'только с рабочей станции');

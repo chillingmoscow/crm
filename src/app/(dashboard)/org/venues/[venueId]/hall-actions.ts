@@ -117,6 +117,9 @@ export async function deleteVenueHall(
   if (!user) return { error: "Не авторизован" };
 
   const { error } = await db.from("venue_halls").delete().eq("id", hallId);
+  if (error?.code === "23503") {
+    return { error: "В зале есть столы — сначала перенесите их в другой зал или отправьте в архив" };
+  }
   return { error: error ? error.message : null };
 }
 

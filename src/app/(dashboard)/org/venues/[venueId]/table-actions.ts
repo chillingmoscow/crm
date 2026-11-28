@@ -5,6 +5,7 @@ import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { venueTableSchema, type VenueTableInput } from "@/lib/hall/schema";
+import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 
 const FALLBACK = "Не удалось сохранить стол";
@@ -138,7 +139,7 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
     const { data, error } = await supabase
       .from("venue_tables").delete().eq("id", id).eq("venue_id", venueId).not("archived_at", "is", null).select("id, code, name");
     if (error) {
-      if (error.code === "23503") throw new Error("Стол есть в бронях — отправьте его в архив");
+      if (error.code === "23503") throw new Error("Стол есть в бронях — удалить нельзя, он останется в архиве");
       dbError(error);
     }
     if (!data?.length) {
@@ -156,14 +157,36 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
 /** Порядок столов внутри зала: `ids` — все живые столы зала в новом порядке (одна атомарная команда). */
 export async function reorderVenueTables(venueId: string, hallId: string, ids: string[]): Promise<ActionResult> {
   return actionResult(async () => {
-    const hall = idSchema.parse(hallId);
+    idSchema.parse(hallId);
     const order = z.array(idSchema).min(1).max(200).parse(ids);
     const { supabase, user, accountId } = await scope(venueId);
     const { error } = await supabase.rpc("venue_tables_reorder", { p_venue: venueId, p_ids: order });
     if (error) throw new Error(error.message);
+    // Зал берём из переставленных столов: так в журнал попадёт то, что сделала база.
+    const { data: reordered } = await supabase.from("venue_tables").select("hall_id").in("id", order);
+    const halls = [...new Set((reordered ?? []).map((r) => r.hall_id as string))];
     await writeAuditEvent({
       accountId, venueId, userId: user.id, actionCode: "crm.venue_table.reordered",
-      entityType: "venue_table", entityId: null, details: { hallId: hall, count: order.length },
+      entityType: "venue_table", entityId: null, details: { hallId: halls.length === 1 ? halls[0] : null, count: order.length },
+    });
+    revalidate(venueId);
+  }, FALLBACK);
+}
+
+/** «Не используется сегодня»: стол закрыт на текущую рабочую дату заведения (или снова открыт). */
+export async function setVenueTableClosedToday(venueId: string, rawId: string, closed: boolean): Promise<ActionResult> {
+  return actionResult(async () => {
+    const id = idSchema.parse(rawId);
+    const { supabase, user, accountId } = await scope(venueId);
+    const closedOn = closed ? await venueBusinessDateNow(venueId) : null;
+    const { data, error } = await supabase
+      .from("venue_tables").update({ closed_on: closedOn }).eq("id", id).eq("venue_id", venueId).is("archived_at", null)
+      .select("id, code, name");
+    if (error) dbError(error);
+    if (!data?.length) throw new Error("Стол не найден или в архиве");
+    await writeAuditEvent({
+      accountId, venueId, userId: user.id, actionCode: "crm.venue_table.updated",
+      entityType: "venue_table", entityId: id, details: { code: data[0].code, name: data[0].name, closedOn },
     });
     revalidate(venueId);
   }, FALLBACK);

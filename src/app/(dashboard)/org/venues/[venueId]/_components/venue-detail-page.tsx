@@ -24,6 +24,7 @@ import { restoreVenue, type VenueArchiveImpact } from "../../actions";
 import { RecountThresholdsSection } from "./recount-thresholds-section";
 import { StockSettingsTab } from "./stock-settings-tab";
 import { VenueDangerZone } from "./venue-danger-zone";
+import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-tables-tab";
 import { VenueMainSections } from "./venue-main-sections";
 
 export type VenueDetail = {
@@ -44,7 +45,7 @@ export type VenueDetail = {
 };
 
 /** Вкладки, на которые можно сослаться через `?tab=`. */
-export type VenueTab = "main" | "payroll" | "inventory" | "audit";
+export type VenueTab = "main" | "tables" | "payroll" | "inventory" | "audit";
 type TabKey = VenueTab | "danger";
 
 export function VenueDetailPage({
@@ -58,6 +59,8 @@ export function VenueDetailPage({
   canViewAudit,
   canViewStockRules,
   canConfigurePayroll,
+  halls,
+  tables,
   archiveImpact,
   initialAuditEvents,
   initialAuditHasMore,
@@ -75,6 +78,8 @@ export function VenueDetailPage({
   canViewStockRules: boolean;
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
+  halls: VenueHallRow[];
+  tables: VenueTableRow[];
   archiveImpact: VenueArchiveImpact;
   initialAuditEvents: AuditEvent[];
   initialAuditHasMore: boolean;
@@ -83,6 +88,7 @@ export function VenueDetailPage({
   const isArchived = !!venue.archived_at;
   const available: Record<TabKey, boolean> = {
     main: true,
+    tables: canManage && !isArchived,
     payroll: canConfigurePayroll && !isArchived,
     inventory: canViewStockRules && !isArchived,
     audit: canViewAudit,
@@ -184,6 +190,7 @@ export function VenueDetailPage({
           <Tabs value={tab} onValueChange={(v) => openTab(v as TabKey)}>
             <ProfileTabsList>
               <TabsTrigger value="main">Основное</TabsTrigger>
+              {available.tables && <TabsTrigger value="tables">Столы</TabsTrigger>}
               {available.payroll && <TabsTrigger value="payroll">Оплата труда</TabsTrigger>}
               {available.inventory && <TabsTrigger value="inventory">Инвентаризация</TabsTrigger>}
               {available.audit && <TabsTrigger value="audit">Журнал</TabsTrigger>}
@@ -219,6 +226,12 @@ export function VenueDetailPage({
                 lockMessage={lockMessage}
               />
             </TabsContent>
+
+            {available.tables && (
+              <TabsContent value="tables">
+                <VenueTablesTab venueId={venue.id} halls={halls} tables={tables} />
+              </TabsContent>
+            )}
 
             {available.payroll && kept("payroll") && (
               <TabsContent

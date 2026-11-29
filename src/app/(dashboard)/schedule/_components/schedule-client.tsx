@@ -89,6 +89,7 @@ import { reviewedMark, type ShiftReviewDecision } from "@/lib/payroll/shift-atte
 import { AttendanceAttentionNotice } from "@/app/(dashboard)/people/payroll/_components/attendance-attention";
 import { serverDataFresh, type AttentionSnapshot } from "@/lib/payroll/attention-snapshot";
 import {
+  employeeView,
   isScheduleView,
   schedulePrefStorageKey,
   writeSchedulePrefCookie,
@@ -359,9 +360,12 @@ export function ScheduleClient({
     } catch {}
     writeSchedulePrefCookie(kind, initial.venueId, initial.userId, value);
   };
-  // Виды — у всех, кто видит расписание (Павел, 29.11.2026): сотрудник тоже
-  // смотрит «По шаблонам», а задачи — отдельным видом, не в сетке смен.
-  const [view, setView] = useState<string>(initialView ?? initialPrefs.view ?? "week");
+  // Сотрудник без права планирования смотрит с телефона: у него два вида —
+  // «Список» и «Задачи», переключаются одной кнопкой (Павел, 29.11.2026).
+  // Сетки по сотрудникам и по шаблонам — у тех, кто планирует.
+  const planner = initial.permissions.includes("schedule.view_all");
+  const fitView = (next: string) => (planner ? next : employeeView(next));
+  const [view, setView] = useState<string>(() => fitView(initialView ?? initialPrefs.view ?? "week"));
   // Выбранный вид запоминается на устройстве: «Список» открывается списком и
   // при следующем заходе. Вид из адреса важнее.
   useEffect(() => {
@@ -369,12 +373,13 @@ export function ScheduleClient({
     try {
       const saved = localStorage.getItem(schedulePrefStorageKey("view", initial.venueId, initial.userId));
       if (isScheduleView(saved)) {
-        setView(saved);
+        setView(planner ? saved : employeeView(saved));
         writeSchedulePrefCookie("view", initial.venueId, initial.userId, saved);
       }
     } catch {}
-  }, [initialView, initial.venueId, initial.userId]);
-  const changeView = (next: string) => {
+  }, [initialView, initial.venueId, initial.userId, planner]);
+  const changeView = (wanted: string) => {
+    const next = fitView(wanted);
     if (next !== "tasks") serverTasksWeek.current = null;
     setView(next);
     savePref("view", next);
@@ -1771,17 +1776,19 @@ export function ScheduleClient({
             actions={
               <>
               <TableControls
-                search={{
+                // Сотруднику без планирования поиск и фильтры не нужны: своя
+                // строка подсвечена, а поиск есть в шапке (Павел, 29.11.2026).
+                search={canPlan ? {
                   value: query,
                   onChange: setQuery,
                   open: searchOpen,
                   onOpenChange: setSearchOpen,
                   placeholder: "Найти сотрудника",
-                }}
-                filters={{
+                } : undefined}
+                filters={canPlan ? {
                   active: filters || filtersActive,
                   onClick: () => setFilters(!filters),
-                }}
+                } : undefined}
                 secondaryActions={
                   <>
                     {/* Сортировка — сразу за фильтрами, как в тулбарах списков. */}
@@ -1809,10 +1816,23 @@ export function ScheduleClient({
                         </TableIconButton>
                       </span>
                     )}
-                    <ViewMenu
-                      value={isScheduleView(view) ? view : "week"}
-                      onChange={changeView}
-                    />
+                    {canPlan ? (
+                      <ViewMenu
+                        value={isScheduleView(view) ? view : "week"}
+                        onChange={changeView}
+                      />
+                    ) : (
+                      // У сотрудника два вида — одна кнопка вместо меню видов.
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 sm:h-9"
+                        onClick={() => changeView(showTasks ? "list" : "tasks")}
+                      >
+                        {showTasks ? <CalendarDays /> : <ListChecks />}
+                        {showTasks ? "График" : "Задачи"}
+                      </Button>
+                    )}
                     {canPlan && (
                       <ScheduleImageMenu
                         week={week}

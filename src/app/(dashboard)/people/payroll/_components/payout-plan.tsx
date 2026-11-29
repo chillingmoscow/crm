@@ -201,7 +201,9 @@ export function PayoutPlan({
                 href={`/people/payroll/${r.employee_id}${plan || view?.window ? `?month=${(plan?.month ?? view?.window?.month ?? "").slice(0, 7)}` : ""}`}
               />
             );
-          if (r.outside && id !== "status" && id !== "earned" && id !== "paid" && id !== "official" && id !== "carried")
+          // «Останется» у строки вне плана видно: оно и так входит в итог столбца
+          // (раньше в строке стоял прочерк, а сумма в итоге была — Павел, 29.11).
+          if (r.outside && id !== "status" && id !== "earned" && id !== "paid" && id !== "official" && id !== "carried" && id !== "left")
             return <span className="text-muted-foreground">—</span>;
           if (id === "status") return rowStatus(r, today);
           if (id === "forecast")
@@ -242,7 +244,7 @@ export function PayoutPlan({
           if (id === "left")
             return r.leftAfter === null ? <span className="text-muted-foreground">—</span> : (
               <span
-                data-tip={r.leftAfter < 0 ? "Переплатим за месяц после этой выплаты" : "Будем должны за месяц после этой выплаты"}
+                data-tip={r.outside ? "Будем должны за месяц: заплатим по счёту" : r.leftAfter < 0 ? "Переплатим за месяц после этой выплаты" : "Будем должны за месяц после этой выплаты"}
                 data-tip-sub={r.breakdown.official > 0 ? (r.breakdown.officialAgency ? "С учётом суммы, которую сотрудник получит через агентство" : "С учётом официальной части, которую выплатит бухгалтерия") : undefined}
               >
                 <Money value={r.leftAfter} className={r.leftAfter < 0 ? signedAmountClass(r.leftAfter) : undefined} />
@@ -362,6 +364,7 @@ export function PayoutPlan({
           totals={(visible) => ({
             amount: <Money value={visible.reduce((s, r) => s + r.amount, 0)} className="font-semibold" />,
             paid: <Money value={visible.reduce((s, r) => s + r.paidNow, 0)} />,
+            official: <Money value={-visible.reduce((s, r) => s + r.breakdown.official, 0)} signed />,
             left: <Money value={visible.reduce((s, r) => s + (r.leftAfter ?? 0), 0)} />,
           })}
         />

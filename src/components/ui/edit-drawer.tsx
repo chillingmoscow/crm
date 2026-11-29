@@ -44,7 +44,7 @@ interface EditDrawerProps {
   headerBottom?: React.ReactNode;
   /** Слева от заголовка: аватар человека (карточка гостя в «Зале»). */
   titleLeading?: React.ReactNode;
-  /** Строка под подзаголовком, вплотную к нему: ссылка «Карточка гостя ›». */
+  /** Строка под подзаголовком, вплотную к нему: кнопка «Карточка гостя». */
   headerMeta?: React.ReactNode;
   /** Esc: `preventDefault()` оставляет панель открытой (Esc закрыл раскрытый список внутри). */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;

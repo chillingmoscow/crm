@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
-import Link from "next/link";
 import {
-  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, UserX,
+  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, ContactRound, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useGuestCard } from "@/components/crm/guest-card";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { formatRub } from "@/components/shared/money";
@@ -31,7 +31,7 @@ import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/l
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
-import { reservationCommand } from "./hall-actions";
+import { guestCardActions, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
@@ -44,7 +44,9 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * прототип `hostess-floor.html`). Открывается по брони, выбранной в «Столах»,
  * «Резервах» или «Таймлайне» (`selectReservation`).
  *
- * Шапка: гость, статус, телефон и группа, «Карточка гостя ›». Сводка: сидят
+ * Шапка: гость, статус, телефон и группа, кнопка «Карточка гостя» (и аватар):
+ * полная карточка гостя (`useGuestCard`) открывается в этой же панели режимом
+ * «guest», «Назад» возвращает к резерву. Сводка: сидят
  * (таймер и полоска срока) или время, стол, депозит, откуда, машины,
  * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
  * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
@@ -68,7 +70,7 @@ export function ReservationDrawer({ open, reservationId, onClose }: { open: bool
   return <ReservationPanel r={r} gone={live === null} open={open && live !== null} onClose={onClose} />;
 }
 
-type Mode = "view" | "edit" | "move";
+type Mode = "view" | "edit" | "move" | "guest";
 const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
 type ConfirmKind = "no_show" | "cancel";
 /** Открытое подтверждение: что и по какой ревизии брони (её видела хостес, открывая окно). */
@@ -93,7 +95,8 @@ function ReservationPanel({ r, gone, open, onClose }: {
   const pastAct = isPast && wide && !gone && ((r.state === "booked" && day.canCancel) || (r.state === "seated" && day.canManage));
 
   const [mode, setModeState] = useState<Mode>("view");
-  const shownMode: Mode = canAct ? mode : "view";
+  // Карточку гостя смотрят и без права менять резервы (телефон, прошедший день).
+  const shownMode: Mode = mode === "guest" || canAct ? mode : "view";
   const [error, setError] = useState<string | null>(null);
   // Содержимое въезжает при смене режима, а не при открытии панели (её выезд — свой).
   const [switched, setSwitched] = useState(false);
@@ -108,6 +111,21 @@ function ReservationPanel({ r, gone, open, onClose }: {
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
   const { arriving, arrive, lateAsk, finish, undo, requestFor, forget } = useReservationActions();
+  // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
+  // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
+  // см. CLAUDE.md про запись адреса во время действия).
+  const card = useGuestCard({
+    venueId: hall.venueId,
+    actions: guestCardActions,
+    onChanged: () => hall.refresh(),
+    onClosed: toView,
+    onBack: () => card.requestClose(),
+    allowArchive: false,
+  });
+  const openGuestCard = (id: string) => {
+    setMode("guest");
+    void card.openGuest(id);
+  };
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
@@ -394,8 +412,19 @@ function ReservationPanel({ r, gone, open, onClose }: {
     footer: viewFooter,
     dirty: false,
   };
-  const parts = shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : viewParts;
-  const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения резерва не сохранятся.");
+  const guestParts: PanelParts = {
+    title: card.title,
+    body: card.body,
+    footer: card.footer,
+    dirty: card.dirty,
+    stepKey: card.detail ? "ready" : "loading",
+  };
+  const parts =
+    shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : shownMode === "guest" ? guestParts : viewParts;
+  const { guard, dialog } = useDiscardGuard(
+    (shownMode === "edit" && edit.parts.dirty) || (shownMode === "guest" && card.dirty),
+    shownMode === "guest" ? "Изменения карточки гостя не сохранятся." : "Изменения резерва не сохранятся.",
+  );
   backGuard.current = guard;
   // Окно подтверждения уходит с прежними текстами (после «Отменить бронь» не мелькает «неявка»).
   const shownConfirm = useExitValue(confirm?.kind ?? null);
@@ -421,9 +450,26 @@ function ReservationPanel({ r, gone, open, onClose }: {
         }}
         title={parts.title}
         description={parts.description}
-        titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : undefined}
-        titleAccessory={shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : undefined}
-        headerMeta={shownMode === "view" && guest && hall.canViewGuests ? <GuestLink id={guest.id} /> : undefined}
+        titleLeading={
+          shownMode !== "view" ? undefined : guest && hall.canViewGuests ? (
+            <button
+              type="button"
+              aria-label={`Карточка гостя: ${guest.name}`}
+              className="block rounded-full outline-none transition-opacity duration-200 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => openGuestCard(guest.id)}
+            >
+              <GuestAvatar guest={guest} />
+            </button>
+          ) : (
+            <GuestAvatar guest={guest} />
+          )
+        }
+        titleAccessory={
+          shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : shownMode === "guest" ? card.titleAccessory : undefined
+        }
+        headerMeta={
+          shownMode === "view" && guest && hall.canViewGuests ? <GuestCardButton onClick={() => openGuestCard(guest.id)} /> : undefined
+        }
         headerBottom={parts.headerBottom}
         onEscapeKeyDown={(e) => {
           // Esc закрыл раскрытый список (время, поиск гостя) — панель остаётся.
@@ -437,6 +483,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
         </div>
       </EditDrawer>
       {dialog}
+      {card.dialogs}
       <LateArrivalDialog ask={lateAsk} />
       <ConfirmDialog
         open={confirm !== null}
@@ -485,15 +532,14 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
   return parts.join(" · ");
 }
 
-function GuestLink({ id }: { id: string }) {
+/** Вход в полную карточку гостя: открывается в этой же панели. */
+function GuestCardButton({ onClick }: { onClick: () => void }) {
   return (
-    <Link
-      href={`/crm/guests?guest=${id}`}
-      className="group inline-flex items-center gap-0.5 rounded-sm text-[13px] font-medium text-brand outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
+    <Button variant="outline" size="sm" className="mt-1.5" onClick={onClick}>
+      <ContactRound />
       Карточка гостя
-      <ChevronRight className="size-3.5 transition-transform duration-200 ease-[var(--ease-soft)] group-hover:translate-x-0.5" />
-    </Link>
+      <ChevronRight className="text-muted-foreground" />
+    </Button>
   );
 }
 

@@ -124,7 +124,6 @@ export default async function VenueDetailServerPage({
       canManage={Boolean(can("org.manage_venues"))}
       canManageTables={canManageTables}
       isOwner={Boolean(isOwner)}
-      canHardDelete={Boolean(can("org.delete_venue"))}
       canViewAudit={canViewAudit}
       canViewStockRules={canViewStockRules}
       canConfigurePayroll={canConfigurePayroll}

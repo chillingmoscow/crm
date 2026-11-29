@@ -4,6 +4,7 @@ import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { DeleteRestrictionNotice } from "@/components/shared/hard-delete-confirm-dialog";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { SaveBar } from "@/components/shared/save-bar";
 
@@ -20,7 +21,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Tabs, ProfileTabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { deleteRole, setRoleScheduleVisibility, updateRole } from "../../actions";
+import {
+  deleteRole,
+  getRoleDeleteBlockers,
+  setRoleScheduleVisibility,
+  updateRole,
+} from "../../actions";
+import type { DeleteBlockerSection } from "@/lib/org/delete-blockers";
 import { setRoleDepartment } from "../../../departments/actions";
 import { RolePermissionsTab } from "./role-permissions-tab";
 import { IconPicker } from "../../_components/icon-picker";
@@ -113,6 +120,8 @@ export function RoleDetailPage({
   const [activeTab, setActiveTab] = useState<TabKey>(initialCompensation ? "compensation" : "main");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // null — ещё проверяем, что мешает удалению; кнопка ждёт ответа.
+  const [deleteBlockers, setDeleteBlockers] = useState<DeleteBlockerSection[] | null>(null);
   const [isPending, startTransition] = useTransition();
   // Обновление данных после сохранения — отдельный переход: общий
   // isPending занят и переключением прав, и откреплением должностей.
@@ -441,7 +450,15 @@ export function RoleDetailPage({
                 title="Удалить должность"
                 description="Должность удалится безвозвратно. Сотрудники этой должности потеряют доступ, поэтому переназначьте их перед удалением."
                 actionLabel="Удалить"
-                onAction={() => setConfirmDeleteOpen(true)}
+                onAction={() => {
+                  setDeleteBlockers(null);
+                  setConfirmDeleteOpen(true);
+                  // Сбой проверки не запирает кнопку: удаление всё равно
+                  // проверит база и откажет по-русски.
+                  void getRoleDeleteBlockers(role.id)
+                    .catch(() => [])
+                    .then(setDeleteBlockers);
+                }}
                 disabled={isPending}
               />
             </TabsContent>
@@ -464,17 +481,30 @@ export function RoleDetailPage({
           if (!open) setDeleteError(null);
         }}
         title={`Удалить должность «${role.name}»?`}
-        consequences={[
-          { kind: "info", text: "Сотрудники этой должности потеряют доступ" },
-          { kind: "irreversible", text: "Удаление нельзя отменить" },
-        ]}
+        description={
+          deleteBlockers?.length
+            ? "Сейчас удалить нельзя: по должности есть история, которую нельзя стереть"
+            : undefined
+        }
+        consequences={
+          deleteBlockers?.length
+            ? undefined
+            : [
+                { kind: "info", text: "Сотрудники этой должности потеряют доступ" },
+                { kind: "info", text: "Статья ФОТ должности удалится, а если по ней были операции — уйдёт в архив" },
+                { kind: "irreversible", text: "Удаление нельзя отменить" },
+              ]
+        }
         confirmLabel="Удалить должность"
         pendingLabel="Удаляем…"
         destructive
         busy={isPending}
+        confirmDisabled={deleteBlockers === null || deleteBlockers.length > 0}
         error={deleteError}
         onConfirm={handleDelete}
-      />
+      >
+        {deleteBlockers?.length ? <DeleteRestrictionNotice items={deleteBlockers} /> : null}
+      </ConfirmDialog>
     </div>
   );
 }

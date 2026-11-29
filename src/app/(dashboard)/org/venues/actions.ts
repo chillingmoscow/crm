@@ -3,6 +3,12 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { errorText } from "@/lib/actions/error-text";
+import {
+  deleteBlockerSections,
+  venueDeleteRefusal,
+  type DeleteBlockerSection,
+} from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
 import type { Json, VenueType, WorkingHours } from "@/types/database";
 
@@ -198,29 +204,67 @@ export type VenueArchiveImpact = {
   halls: number;
   stores: number;
   bankAccounts: number;
+  /** Столы заведения — удаляются вместе с ним. */
+  tables: number;
+  /** Брони заведения — удаляются вместе с ним (миграция 432). */
+  reservations: number;
+  /**
+   * Статьи ФОТ должностей: без операций удаляются, с операциями уходят
+   * в архив (миграция 435).
+   */
+  payrollCategories: number;
 };
 
 /**
- * Считает связанные сущности заведения для preview в диалогах.
- * Возвращает 0 для всего, если venue не найдено / нет доступа.
+ * Что мешает удалить заведение навсегда — RPC venue_delete_blockers
+ * (миграция 435) с проверкой владельца внутри. При сбое — пусто: удаление
+ * всё равно проверит база и ответит на 23503.
+ */
+async function loadVenueDeleteBlockers(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  venueId: string,
+): Promise<DeleteBlockerSection[]> {
+  const { data, error } = await supabase.rpc("venue_delete_blockers", { p_venue_id: venueId });
+  if (error) {
+    console.error("[venue_delete_blockers]", error);
+    return [];
+  }
+  return deleteBlockerSections(data ?? []);
+}
+
+/**
+ * Считает связанные сущности заведения для окон архивации и удаления.
+ * Окна видит только владелец аккаунта, а RLS прячет у архивного (не
+ * активного) заведения залы, приглашения, столы и брони — тогда окно
+ * удаления недосчитывало бы то, что сотрётся. Поэтому после проверки
+ * владельца всё считается service-role клиентом. Не владельцу и для
+ * ненайденного заведения — нули.
  */
 export async function getVenueArchiveImpact(
   id: string
 ): Promise<VenueArchiveImpact> {
-  const supabase = await createClient();
-  const db = asLooseDb(supabase);
-
   const zero: VenueArchiveImpact = {
     documents: 0, transactions: 0, staff: 0, departments: 0,
     roles: 0, invitations: 0, halls: 0, stores: 0, bankAccounts: 0,
+    tables: 0, reservations: 0, payrollCategories: 0,
   };
 
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return zero;
+  const ownerCheck = await assertVenueOwner(supabase, id, user.id);
+  if (!ownerCheck.ok) return zero;
+
+  const db = asLooseDb(createAdminClient());
   // count={ count: 'exact', head: true } — не возвращает строки, только count
   const headOpts = { count: "exact" as const, head: true };
 
   const [
     documents, transactions, staff, departments,
     roles, invitations, halls, stores, bankAccounts,
+    tables, reservations, payrollCategories,
   ] = await Promise.all([
     db.from("documents").select("id", headOpts).eq("venue_id", id),
     db.from("transactions").select("id", headOpts).eq("venue_id", id),
@@ -231,19 +275,54 @@ export async function getVenueArchiveImpact(
     db.from("venue_halls").select("id", headOpts).eq("venue_id", id),
     db.from("stores").select("id", headOpts).eq("local_venue_id", id),
     db.from("bank_accounts").select("id", headOpts).eq("venue_id", id),
+    db.from("venue_tables").select("id", headOpts).eq("venue_id", id),
+    db.from("reservations").select("id", headOpts).eq("venue_id", id),
+    countPayrollCategories(db, id),
   ]);
 
   return {
-    documents:   documents.count ?? zero.documents,
+    documents:    documents.count ?? zero.documents,
     transactions: transactions.count ?? zero.transactions,
-    staff:       staff.count ?? zero.staff,
-    departments: departments.count ?? zero.departments,
-    roles:       roles.count ?? zero.roles,
-    invitations: invitations.count ?? zero.invitations,
-    halls:       halls.count ?? zero.halls,
-    stores:      stores.count ?? zero.stores,
+    staff:        staff.count ?? zero.staff,
+    departments:  departments.count ?? zero.departments,
+    roles:        roles.count ?? zero.roles,
+    invitations:  invitations.count ?? zero.invitations,
+    halls:        halls.count ?? zero.halls,
+    stores:       stores.count ?? zero.stores,
     bankAccounts: bankAccounts.count ?? zero.bankAccounts,
+    tables:       tables.count ?? zero.tables,
+    reservations: reservations.count ?? zero.reservations,
+    payrollCategories,
   };
+}
+
+/** Статьи ФОТ должностей заведения (у каждой должности — своя). */
+async function countPayrollCategories(
+  db: ReturnType<typeof asLooseDb>,
+  venueId: string,
+): Promise<number> {
+  const { data: roles } = await db.from("roles").select("id").eq("venue_id", venueId);
+  const ids = ((roles ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (ids.length === 0) return 0;
+  const { count } = await db
+    .from("finance_categories")
+    .select("id", { count: "exact", head: true })
+    .in("payroll_role_id", ids);
+  return count ?? 0;
+}
+
+/**
+ * История, из-за которой заведение нельзя удалить навсегда (зарплата,
+ * продажи, задачи графика…), по разделам — для окна удаления в архиве.
+ * Пусто — удалить можно. Не владельцу — пусто (RPC откажет).
+ */
+export async function getVenueDeleteBlockers(id: string): Promise<DeleteBlockerSection[]> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+  return loadVenueDeleteBlockers(supabase, id);
 }
 
 /**
@@ -259,7 +338,10 @@ async function assertVenueOwner(
   supabase: Awaited<ReturnType<typeof createClient>>,
   venueId: string,
   userId: string,
-): Promise<{ ok: true; account_id: string; name: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true; account_id: string; name: string; archived: boolean }
+  | { ok: false; error: string }
+> {
   const db = asLooseDb(supabase);
   const { data: venue } = await db
     .from<{ id: string; name: string; account_id: string; archived_at: string | null }>(
@@ -278,7 +360,12 @@ async function assertVenueOwner(
   if (!account || account.owner_id !== userId) {
     return { ok: false, error: "Действие доступно только владельцу аккаунта" };
   }
-  return { ok: true, account_id: venue.account_id, name: venue.name };
+  return {
+    ok: true,
+    account_id: venue.account_id,
+    name: venue.name,
+    archived: venue.archived_at !== null,
+  };
 }
 
 /**
@@ -390,15 +477,25 @@ export async function restoreVenue(
 }
 
 /**
- * Полное удаление заведения с каскадом. По миграции 197+198:
+ * Полное удаление заведения с каскадом. Только из архива: живое заведение
+ * сначала архивируют (docs/CONVENTIONS.md §2); то же требует политика
+ * venues_delete (миграция 434). По миграциям 197+198+432:
  *   - CASCADE: departments, invitations (с role_id CASCADE), roles
  *     (с role_permissions + UVR + invitations CASCADE), user_venue_roles,
- *     venue_halls (→ hall_layouts).
+ *     venue_halls (→ hall_layouts), venue_tables, reservations (триггер
+ *     venues_purge_reservations — брони удаляются до каскада по столам).
  *   - SET NULL: audit_logs, bank_accounts.venue_id, documents.venue_id,
  *     notifications.venue_id, profiles.active_venue_id, stores.local_venue_id,
  *     transactions.venue_id.
- * RESTRICT-блокеров в текущей схеме нет; precheck сохранён как защита
- * на будущее (новые FK с RESTRICT нужно отлавливать сразу).
+ *   - Статьи ФОТ должностей: без операций удаляются, с операциями уходят
+ *     в архив отвязанными (триггер payroll_role_category_release, 435).
+ *   - Настройки заведения (зарплата, продажи, списания, задачи графика)
+ *     стирает триггер venues_purge_settings (435).
+ * Заведение с историей (смены, чек-листы, продажи, касса, поставки, гости,
+ * брони, зарплата, списания…) удалить нельзя: держат ключи без каскада
+ * и проверки истории в триггерах (432, 435). Окно удаления заранее
+ * показывает это по getVenueDeleteBlockers, а действие отказывает
+ * по-русски, если история появилась уже после открытия окна.
  */
 export async function deleteVenue(
   id: string,
@@ -413,17 +510,40 @@ export async function deleteVenue(
   const ownerCheck = await assertVenueOwner(supabase, id, user.id);
   if (!ownerCheck.ok) return { error: ownerCheck.error };
 
+  if (!ownerCheck.archived) {
+    return {
+      error: "Удалить навсегда можно только заведение из архива. Сначала отправьте его в архив",
+    };
+  }
+
   if (opts.confirmName.trim() !== ownerCheck.name.trim()) {
     return { error: "Введите название точно как у заведения" };
   }
 
   // audit-событие venue.deleted эмитится триггером venues_audit_trigger
-  // (миграция 156+198) перед физическим DELETE.
-  const { error: deleteErr } = await supabase
+  // (миграция 156+198) перед физическим DELETE. Под RLS отказ не даёт
+  // ошибки, а молча удаляет 0 строк, — поэтому проверяем, что строка ушла.
+  const { data: deleted, error: deleteErr } = await supabase
     .from("venues")
     .delete()
-    .eq("id", id);
-  if (deleteErr) return { error: deleteErr.message };
+    .eq("id", id)
+    .select("id");
+  if (deleteErr) {
+    // 23503 — ссылки без каскада (зарплата, кандидаты…); «Удалить заведение
+    // навсегда нельзя…» — проверки истории в триггерах (брони, смены,
+    // продажи, касса…). Заведение остаётся в архиве; что мешает — по тем же
+    // разделам, что в окне.
+    if (venueDeleteRefusal(deleteErr, []) !== null) {
+      const sections = await loadVenueDeleteBlockers(supabase, id);
+      return { error: venueDeleteRefusal(deleteErr, sections) };
+    }
+    return { error: errorText(deleteErr, "Не удалось удалить заведение") };
+  }
+  if (!deleted || deleted.length === 0) {
+    return {
+      error: "Заведение не удалено: удалить навсегда можно только заведение из архива",
+    };
+  }
 
   revalidatePath("/org/venues");
   revalidatePath("/org/venues/archive");

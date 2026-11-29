@@ -19,7 +19,7 @@ begin
  insert into public.profiles(id,first_name,active_venue_id) values(x,'QA',v) on conflict(id) do update set active_venue_id=v;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status) values(x,v,r,'active');perform set_config('test.stock_denied',x::text,true);
  perform set_config('test.stock_version',(select coalesce(max(version),0)::text from public.stock_deduction_rules where venue_id=v),true);
- insert into public.venues(account_id,name) values(a,'Stock rules deletion QA') returning id into x;
+ insert into public.venues(account_id,name,archived_at,archived_by) values(a,'Stock rules deletion QA',now(),u) returning id into x;
  perform set_config('test.stock_v_delete',x::text,true);
  insert into public.stock_deduction_rules(account_id,venue_id,version,valid_from,config,reason,created_by,actor_name) values(a,x,1,current_date,c||'{"enabled":false,"distribution":"shifts","groups":[]}'::jsonb,'QA deletion lifecycle',u,'QA');
 end $test$;

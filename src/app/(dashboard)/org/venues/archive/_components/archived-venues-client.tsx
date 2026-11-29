@@ -1,7 +1,7 @@
 "use client";
 
 import { useExitValue } from "@/hooks/use-exit-value";
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -19,7 +19,10 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { HardDeleteConfirmDialog } from "@/components/shared/hard-delete-confirm-dialog";
+import {
+  HardDeleteConfirmDialog,
+  type DeleteImpact,
+} from "@/components/shared/hard-delete-confirm-dialog";
 import { PageFrame } from "@/components/shared/page-frame";
 import {
   DataTable,
@@ -36,13 +39,36 @@ import {
 } from "@/components/shared/table";
 import { formatDateCell } from "@/lib/format/date";
 import { venueTypeLabel } from "@/lib/org/venue-labels";
+import type { DeleteBlockerSection } from "@/lib/org/delete-blockers";
 import {
   deleteVenue,
   getVenueArchiveImpact,
+  getVenueDeleteBlockers,
   restoreVenue,
   type VenueArchiveImpact,
 } from "../../actions";
-import { venueDeleteImpact } from "../../[venueId]/_components/venue-danger-zone";
+
+/**
+ * Что удалится вместе с заведением и что отвяжется. Источник — миграции
+ * 196–198, 432 и FK на venues. Удаляют только из архива; что мешает
+ * удалить (история зарплаты, продаж, графика…), окно показывает заранее
+ * по `getVenueDeleteBlockers` (миграция 435).
+ */
+function venueDeleteImpact(impact: VenueArchiveImpact): DeleteImpact[] {
+  return [
+    { label: "Брони", count: impact.reservations, tone: "cascade" },
+    { label: "Столы", count: impact.tables, tone: "cascade" },
+    { label: "Залы", count: impact.halls, tone: "cascade" },
+    { label: "Подразделения", count: impact.departments, tone: "cascade" },
+    { label: "Должности", count: impact.roles, tone: "cascade" },
+    { label: "Назначения сотрудников", count: impact.staff, tone: "cascade" },
+    { label: "Приглашения", count: impact.invitations, tone: "cascade" },
+    { label: "Документы", count: impact.documents, tone: "unbind" },
+    { label: "Операции", count: impact.transactions, tone: "unbind" },
+    { label: "Склады", count: impact.stores, tone: "unbind" },
+    { label: "Банковские счета", count: impact.bankAccounts, tone: "unbind" },
+  ];
+}
 
 export type ArchivedVenueRow = {
   id: string;
@@ -82,9 +108,13 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
   const [restoring, startRestore] = useTransition();
   const [deleteTarget, setDeleteTarget] = useState<ArchivedVenueRow | null>(null);
   const [deleteImpact, setDeleteImpact] = useState<VenueArchiveImpact | null>(null);
+  // null — проверка ещё идёт: кнопка удаления ждёт ответа.
+  const [deleteBlockers, setDeleteBlockers] = useState<DeleteBlockerSection[] | null>(null);
   // Окно держим смонтированным, пока оно закрывается (docs/motion.md): в нём
   // остаются прежние название и последствия, а не сброшенные.
-  const shownDelete = useExitValue(deleteTarget && { target: deleteTarget, impact: deleteImpact });
+  const shownDelete = useExitValue(
+    deleteTarget && { target: deleteTarget, impact: deleteImpact, blockers: deleteBlockers },
+  );
 
   const q = st.search.toLocaleLowerCase("ru").trim();
   const filtered = useMemo(
@@ -99,10 +129,22 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
     [rows, q],
   );
 
+  // Ответ проверки для прежнего окна не должен лечь в окно другого заведения.
+  const deleteRequest = useRef(0);
   const openDelete = async (row: ArchivedVenueRow) => {
+    const request = ++deleteRequest.current;
     setDeleteImpact(null);
+    setDeleteBlockers(null);
     setDeleteTarget(row);
-    setDeleteImpact(await getVenueArchiveImpact(row.id));
+    const [impact, blockers] = await Promise.all([
+      getVenueArchiveImpact(row.id),
+      // Сбой проверки не мешает окну: удаление проверит база и откажет
+      // по-русски, если история есть.
+      getVenueDeleteBlockers(row.id).catch(() => []),
+    ]);
+    if (request !== deleteRequest.current) return;
+    setDeleteImpact(impact);
+    setDeleteBlockers(blockers);
   };
 
   const restore = () => {
@@ -410,7 +452,20 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
           entityGenitive="заведение"
           entityName={shownDelete.target.name}
           impact={shownDelete.impact ? venueDeleteImpact(shownDelete.impact) : []}
-          restrictedBy={[]}
+          restrictedBy={shownDelete.blockers ?? []}
+          checking={shownDelete.blockers === null || shownDelete.impact === null}
+          blockedDescription="Сейчас удалить нельзя: по заведению есть история, которую нельзя стереть. Оно останется в архиве — история сохранится"
+          notes={
+            shownDelete.impact && shownDelete.impact.payrollCategories > 0
+              ? [
+                  {
+                    kind: "info",
+                    text: "Статьи ФОТ должностей: удалятся, а если по ним были операции — уйдут в архив",
+                    count: shownDelete.impact.payrollCategories,
+                  },
+                ]
+              : []
+          }
           onConfirm={async () => {
             const result = await deleteVenue(shownDelete.target.id, {
               confirmName: shownDelete.target.name,

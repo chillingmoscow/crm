@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
 import type { TableCardModel } from "@/lib/hall/card";
-import { dragSource, dropTargets, refusalText } from "@/lib/hall/drag";
+import { dragSource, dropTargets, refusalText, withPending, type PendingMove } from "@/lib/hall/drag";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -32,8 +32,13 @@ type Dragging = { r: HallDayReservation; fromIds: string[] };
  * пересадку не возвращает). Стол, к которому скоро придут по чужому резерву
  * («Скоро придут»), — янтарная рамка, и бросок сначала спрашивает подтверждение
  * (`dialog` — отрисовать в виде). Отказ базы — плашкой на карточке, куда бросили.
- * Данные после действия перечитывает `hall.apply` (серверным действием, см.
- * CLAUDE.md про запись адреса во время действия). `enabled` — широкий экран и
+ *
+ * Перенос оптимистичный: карточка сразу на новом столе (`occupancy` — брони с
+ * неподтверждёнными переносами, вид строит карточки по ним), отказ базы
+ * возвращает её назад. Данные после действия перечитывает `hall.apply`
+ * (серверным действием, см. CLAUDE.md про запись адреса во время действия).
+ * Наведение на карточку перерисовывает только её: плашку «куда бросить»
+ * карточка показывает сама (`CardDrag.hover`). `enabled` — широкий экран и
  * право менять резервы; иначе карточки не тащатся.
  */
 export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (tableId: string) => void }) {
@@ -41,14 +46,21 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
   const { requestFor, forget } = useRequestKeys();
   const { confirm, dialog } = useConfirm();
   const [dragging, setDragging] = useState<Dragging | null>(null);
-  const [over, setOver] = useState<string | null>(null);
+  const [pending, setPending] = useState<ReadonlyMap<string, PendingMove>>(() => new Map());
   const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set());
   const [failed, setFailed] = useState<{ tableId: string; text: string } | null>(null);
   const active = useRef(false);
   const failTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(failTimer.current), []);
 
-  const { day, occupancy, nowMin } = hall;
+  const { day, nowMin } = hall;
+  const occupancy = useMemo(() => withPending(hall.occupancy, pending), [hall.occupancy, pending]);
+  // С сервера пришла другая ревизия брони — неподтверждённый перенос больше не нужен.
+  useEffect(() => {
+    if (pending.size === 0) return;
+    const stale = [...pending].filter(([id, p]) => hall.occupancy.find((x) => x.id === id)?.revision !== p.revision);
+    if (stale.length) setPending((m) => drop(m, stale.map(([id]) => id)));
+  }, [hall.occupancy, pending]);
   const verdicts = useMemo(
     () => (dragging ? dropTargets(day.tables, occupancy, dragging.r, nowMin) : null),
     [dragging, day.tables, occupancy, nowMin],
@@ -57,7 +69,6 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
   const end = useCallback(() => {
     active.current = false;
     setDragging(null);
-    setOver(null);
   }, []);
 
   // Резерв изменили с другого устройства, пока его тащат (пересадили, закрыли): перенос прекращается.
@@ -83,26 +94,33 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
     });
   }, []);
 
+  const show = useCallback((id: string, p: PendingMove | null) => {
+    setPending((m) => (p ? new Map(m).set(id, p) : drop(m, [id])));
+  }, []);
+
   /** Вернуть на прежний стол из уведомления. */
   const undo = useCallback(async (r: HallDayReservation, result: { id: string; revision: number }, from: HallTable[]) => {
     const ids = from.map((t) => t.id).sort();
     const key = `move:${r.id}:${result.revision}:${ids.join(",")}`;
     const seated = r.state === "seated";
+    show(r.id, { revision: result.revision, tableIds: ids });
     try {
       await hall.apply(await reservationCommand("move", { id: r.id, revision: result.revision, request: requestFor(key), input: { tableIds: ids } }));
       forget(key);
       if (from[0]) onDone(from[0].id);
       toast.success(seated ? `${firstName(r.guest)} снова за столом ${from.map((t) => t.code).join(", ")}` : "Резерв вернули на прежний стол");
     } catch (e) {
+      show(r.id, null);
       toast.error(errorText(e, seated ? "Не удалось вернуть гостей за прежний стол" : "Не удалось вернуть резерв на прежний стол"));
     }
-  }, [hall, onDone, requestFor, forget]);
+  }, [hall, onDone, requestFor, forget, show]);
 
   const move = useCallback(async (r: HallDayReservation, to: HallTable) => {
     const from = day.tables.filter((t) => r.tableIds.includes(t.id));
     const key = `move:${r.id}:${r.revision}:${to.id}`;
     const seated = r.state === "seated";
     track(r.id, true);
+    show(r.id, { revision: r.revision, tableIds: [to.id] });
     try {
       const result = await hall.apply(await reservationCommand("move", { id: r.id, revision: r.revision, request: requestFor(key), input: { tableIds: [to.id] } }));
       forget(key);
@@ -112,11 +130,12 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
         action: { label: "Отменить", onClick: () => void undo(r, result, from) },
       });
     } catch (e) {
+      show(r.id, null);
       fail(to.id, errorText(e, seated ? "Не удалось пересадить. Проверьте соединение и повторите" : "Не удалось перенести резерв. Проверьте соединение и повторите"));
     } finally {
       track(r.id, false);
     }
-  }, [day.tables, hall, requestFor, forget, onDone, undo, fail, track]);
+  }, [day.tables, hall, requestFor, forget, onDone, undo, fail, track, show]);
 
   /** Пропсы перетаскивания для карточки стола `t` с моделью `model`. */
   const cardDrag = (t: HallTable, model: TableCardModel<HallDayReservation>): CardDrag | undefined => {
@@ -126,8 +145,8 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
     const verdict = verdicts?.get(t.id);
     const isSource = dragging !== null && dragging.fromIds.includes(t.id);
     const target = !dragging || !verdict || isSource ? null : verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused";
-    let overlay: CardDrag["overlay"] = null;
-    if (dragging && over === t.id && verdict && !isSource) {
+    let hover: CardDrag["hover"] = null;
+    if (dragging && verdict && !isSource) {
       const text = verdict.ok
         // Без имени: «Пересадить Марина» не склоняется.
         ? dragging.r.state === "seated" ? `Пересадить за стол ${t.code}` : `Перенести резерв на стол ${t.code}`
@@ -135,14 +154,14 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
       const soonText = verdict.ok && verdict.soon
         ? ` · в ${formatClock(verdict.soon.startMin)} резерв`
         : "";
-      if (text) overlay = { tone: verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused", text: text + soonText };
-    } else if (!dragging && failed?.tableId === t.id) {
-      overlay = { tone: "error", text: failed.text };
+      if (text) hover = { tone: verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused", text: text + soonText };
     }
+    const overlay: CardDrag["overlay"] = !dragging && failed?.tableId === t.id ? { tone: "error", text: failed.text } : null;
     return {
       draggable,
       source: isSource,
       target,
+      hover,
       overlay,
       onDragStart: (e: DragEvent<HTMLDivElement>) => {
         if (!source) return;
@@ -164,11 +183,6 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
           e.preventDefault();
           e.dataTransfer.dropEffect = "move";
         }
-        if (over !== t.id) setOver(t.id);
-      },
-      onDragLeave: (e: DragEvent<HTMLDivElement>) => {
-        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-        setOver((current) => (current === t.id ? null : current));
       },
       onDrop: (e: DragEvent<HTMLDivElement>) => {
         e.preventDefault();
@@ -201,5 +215,12 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
     };
   };
 
-  return { cardDrag, dragging: dragging !== null, dialog };
+  return { cardDrag, dragging: dragging !== null, dialog, occupancy };
+}
+
+function drop(m: ReadonlyMap<string, PendingMove>, ids: string[]): ReadonlyMap<string, PendingMove> {
+  if (!ids.some((id) => m.has(id))) return m;
+  const next = new Map(m);
+  for (const id of ids) next.delete(id);
+  return next;
 }

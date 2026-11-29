@@ -1,6 +1,6 @@
 "use client";
 
-import type { DragEvent, MouseEvent, ReactNode } from "react";
+import { useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, RotateCcw, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
@@ -22,18 +22,19 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * Перетаскивание карточки в виде «Столы» (`TablesView`, правила — `src/lib/hall/drag.ts`).
  * `source` — эту карточку тащат; `target` — куда можно бросить то, что тащат:
  * «ok» — синяя рамка, «soon» — можно, но скоро чужой резерв (янтарная рамка, бросок
- * спросит подтверждение), «refused» — карточка гаснет; `overlay` — плашка поверх карточки
- * под указателем («Пересадить сюда», «Занят 21:00–23:00») или отказ базы после броска.
+ * спросит подтверждение), «refused» — карточка гаснет; `hover` — плашка, которую карточка
+ * показывает, пока над ней указатель («Пересадить за стол 5», «Занят 21:00–23:00»): наведение
+ * перерисовывает только эту карточку, а не весь зал; `overlay` — отказ базы после броска.
  */
 export type CardDrag = {
   draggable: boolean;
   source: boolean;
   target: "ok" | "soon" | "refused" | null;
-  overlay: { tone: "ok" | "soon" | "refused" | "error"; text: string } | null;
+  hover: { tone: "ok" | "soon" | "refused"; text: string } | null;
+  overlay: { tone: "error"; text: string } | null;
   onDragStart: (e: DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
   onDragOver: (e: DragEvent<HTMLDivElement>) => void;
-  onDragLeave: (e: DragEvent<HTMLDivElement>) => void;
   onDrop: (e: DragEvent<HTMLDivElement>) => void;
 };
 
@@ -102,6 +103,10 @@ export function TableCard({
   reopening?: boolean;
 }) {
   const { kind, main, following } = model;
+  // Указатель с тем, что тащат, над этой карточкой; перенос кончился (плашки нет) — сброс.
+  const [over, setOver] = useState(false);
+  if (over && !drag?.hover) setOver(false);
+  const shown = (over && drag?.hover) || drag?.overlay || null;
   const free = kind === "free";
   const canSeat = canAct && free && isToday;
   const clickable = interactive && free;
@@ -176,9 +181,18 @@ export function TableCard({
       draggable={drag?.draggable || undefined}
       onDragStart={drag?.draggable ? drag.onDragStart : undefined}
       onDragEnd={drag?.draggable ? drag.onDragEnd : undefined}
-      onDragOver={drag?.onDragOver}
-      onDragLeave={drag?.onDragLeave}
-      onDrop={drag?.onDrop}
+      onDragOver={drag ? (e) => {
+        drag.onDragOver(e);
+        if (!over && drag.hover) setOver(true);
+      } : undefined}
+      onDragLeave={drag ? (e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+        setOver(false);
+      } : undefined}
+      onDrop={drag ? (e) => {
+        setOver(false);
+        drag.onDrop(e);
+      } : undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
@@ -211,7 +225,7 @@ export function TableCard({
       </div>
 
       <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
-      {drag?.overlay && <DropOverlay {...drag.overlay} />}
+      {shown && <DropOverlay {...shown} />}
     </div>
   );
 }

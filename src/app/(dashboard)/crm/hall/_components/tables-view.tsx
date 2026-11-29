@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { tableCard } from "@/lib/hall/card";
-import type { GuestHit } from "@/lib/hall/map";
+import { tableCard, type TableCardModel } from "@/lib/hall/card";
+import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -57,6 +57,15 @@ export function TablesView() {
   useEffect(() => {
     if (drag.dragging) setSeatId(null);
   }, [drag.dragging]);
+
+  // Модели карточек — по броням с неподтверждёнными переносами (карточка сразу на новом
+  // столе); пересчёт только при смене данных, а не на каждой перерисовке во время переноса.
+  const { isPast } = hall;
+  const models = useMemo(() => {
+    const out = new Map<string, TableCardModel<HallDayReservation>>();
+    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, drag.occupancy, nowMin, isToday, isPast));
+    return out;
+  }, [groups, drag.occupancy, nowMin, isToday, isPast]);
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -127,7 +136,7 @@ export function TablesView() {
             style={hall.columns ? ({ "--hall-columns": hall.columns } as CSSProperties) : undefined}
           >
             {g.tables.map((t, i) => {
-              const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
+              const model = models.get(t.id)!;
               const card = (
                 <TableCard
                   table={t}

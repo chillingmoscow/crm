@@ -81,3 +81,26 @@ export function refusalText(v: DropVerdict): string | null {
       return v.busy.overstay ? `Занят с ${formatClock(v.busy.from)} · время вышло` : `Занят ${formatClock(v.busy.from)}–${formatClock(v.busy.to)}`;
   }
 }
+
+/**
+ * Перенос, ещё не подтверждённый сервером: бронь с ревизией `revision` уже
+ * показана на столах `tableIds`. Перестаёт действовать сам, как только с
+ * сервера придёт бронь другой ревизии (перенос прошёл или бронь изменили).
+ */
+export type PendingMove = { revision: number; tableIds: string[] };
+
+/**
+ * Брони с неподтверждёнными переносами (оптимистичный перенос): карточка сразу
+ * на новом столе, не дожидаясь ответа сервера. Без переносов — тот же массив.
+ */
+export function withPending<R extends HallReservation>(rs: R[], pending: ReadonlyMap<string, PendingMove>): R[] {
+  if (pending.size === 0) return rs;
+  let changed = false;
+  const out = rs.map((r) => {
+    const p = pending.get(r.id);
+    if (!p || p.revision !== r.revision) return r;
+    changed = true;
+    return { ...r, tableIds: p.tableIds };
+  });
+  return changed ? out : rs;
+}

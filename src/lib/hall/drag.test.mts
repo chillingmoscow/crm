@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tableCard } from "./card.ts";
-import { dragSource, dropTargets, refusalText, soonOnTable } from "./drag.ts";
+import { dragSource, dropTargets, refusalText, soonOnTable, withPending } from "./drag.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
@@ -104,4 +104,18 @@ test("drop targets: a soon booking that overlaps the moved one stays a refusal",
   const v = dropTargets(tables, [r, soon], r, NOW);
   assert.equal(v.get("t2")?.ok, false);
   assert.equal(refusalText(v.get("t2")!), "Занят 20:50–22:50");
+});
+
+test("pending move: shown on the new table until the server sends another revision", () => {
+  const a = res("a", { revision: 3, tableIds: ["t1"] });
+  const b = res("b", { tableIds: ["t2"] });
+  const rs = [a, b];
+  assert.equal(withPending(rs, new Map()), rs);
+  const moved = withPending(rs, new Map([["a", { revision: 3, tableIds: ["t5"] }]]));
+  assert.deepEqual(moved[0].tableIds, ["t5"]);
+  assert.equal(moved[1], b);
+  assert.deepEqual(a.tableIds, ["t1"]);
+  // Сервер прислал новую ревизию — перенос больше не накладывается.
+  const fresh = [{ ...a, revision: 4, tableIds: ["t5"] }, b];
+  assert.equal(withPending(fresh, new Map([["a", { revision: 3, tableIds: ["t9"] }]])), fresh);
 });

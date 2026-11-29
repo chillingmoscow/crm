@@ -20,8 +20,23 @@ export const guestDataSchema = z
     mobility: z.string().max(4000).nullable().optional(),
     note: z.string().max(4000).nullable().optional(),
     photoPath: z.string().max(300).nullable().optional(),
+    // Хранятся колонками гостя (по ним ищем), в карточке приходят в data.
+    logins: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["telegram", "whatsapp", "instagram"]),
+            value: z.string().trim().min(1).max(200),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+    cars: z.array(z.string().trim().min(1).max(20)).max(20).optional(),
+    faceId: z.boolean().nullable().optional(),
   })
   .strict();
+export type GuestLogin = NonNullable<z.infer<typeof guestDataSchema>["logins"]>[number];
 export type GuestEditable = z.infer<typeof guestDataSchema>;
 export type GuestData = Partial<GuestEditable> & {
   groupId?: number | null;
@@ -160,4 +175,6 @@ export const guestHistoryActions: Record<string, string> = {
   source_updated: "Обновлена из Quick Resto",
   source_missing: "Нет в текущей базе Quick Resto",
   legacy_imported: "Перенесена из Glide",
+  source_linked: "Связана с Quick Resto по телефону",
+  phone_conflict: "Телефон совпал с другим гостем",
 };

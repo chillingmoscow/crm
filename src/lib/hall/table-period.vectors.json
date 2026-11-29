@@ -1,0 +1,15 @@
+[
+{"name":"booked","state":"booked","start":1200,"dur":120,"arrived":null,"finished":null,"since":null,"from":1200,"to":1320},
+{"name":"booked, table taken after the start","state":"booked","start":1200,"dur":120,"arrived":null,"finished":null,"since":1230,"from":1230,"to":1320},
+{"name":"booked, table taken before the start","state":"booked","start":1200,"dur":120,"arrived":null,"finished":null,"since":1100,"from":1200,"to":1320},
+{"name":"seated late","state":"seated","start":1200,"dur":120,"arrived":1215,"finished":null,"since":null,"from":1215,"to":1320},
+{"name":"seated early","state":"seated","start":1200,"dur":120,"arrived":1180,"finished":null,"since":null,"from":1180,"to":1320},
+{"name":"seated, moved here","state":"seated","start":1200,"dur":120,"arrived":1200,"finished":null,"since":1260,"from":1260,"to":1320},
+{"name":"seated past the end, moved here","state":"seated","start":1200,"dur":120,"arrived":1200,"finished":null,"since":1350,"from":1350,"to":1350},
+{"name":"seated after the booked end","state":"seated","start":1200,"dur":120,"arrived":1330,"finished":null,"since":null,"from":1330,"to":1330},
+{"name":"left early","state":"finished","start":1200,"dur":120,"arrived":1200,"finished":1290,"since":null,"from":1200,"to":1290},
+{"name":"left after the end","state":"finished","start":1200,"dur":120,"arrived":1200,"finished":1400,"since":null,"from":1200,"to":1320},
+{"name":"left at once","state":"finished","start":1200,"dur":120,"arrived":1250,"finished":1250,"since":null,"from":1250,"to":1250},
+{"name":"left after a move","state":"finished","start":1200,"dur":120,"arrived":1200,"finished":1290,"since":1260,"from":1260,"to":1290},
+{"name":"cancelled","state":"cancelled","start":1200,"dur":120,"arrived":null,"finished":null,"since":null,"from":1200,"to":1320}
+]

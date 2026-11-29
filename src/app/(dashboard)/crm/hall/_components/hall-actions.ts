@@ -1,0 +1,30 @@
+import { createActionGate } from "@/lib/hall/action-gate";
+import * as server from "../actions";
+
+/**
+ * Действия «Зала» для клиента — те же server actions, но учтённые в
+ * `actionGate` (`src/lib/hall/action-gate.ts`): пока действие в полёте,
+ * `HallClient` не пишет параметры в адрес — `history.replaceState` в Next 15
+ * становится ACTION_RESTORE и отбросил бы его. Оборванное действие перестаёт
+ * учитываться через 15 с. Панель брони при открытии сервер не зовёт (гость по
+ * ссылке ищется в `page.tsx`, точки календаря — только при раскрытом
+ * календаре): открытие по ссылке совпадает с чисткой адреса. Компоненты
+ * «Зала» берут действия отсюда, не из `../actions`.
+ */
+export const actionGate = createActionGate();
+
+function track<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  return async (...args: A) => {
+    const end = actionGate.begin();
+    try {
+      return await fn(...args);
+    } finally {
+      end();
+    }
+  };
+}
+
+export const loadHallDay = track(server.loadHallDay);
+export const loadHallMonth = track(server.loadHallMonth);
+export const searchGuests = track(server.searchGuests);
+export const reservationCommand = track(server.reservationCommand);

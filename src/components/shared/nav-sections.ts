@@ -12,6 +12,7 @@ import {
   HandCoins,
   Inbox,
   LayoutDashboard,
+  LayoutGrid,
   PackageSearch,
   Repeat,
   ScrollText,
@@ -319,7 +320,15 @@ export const NAV_SECTIONS: NavSection[] = [
       },
     ],
   },
-  {label: "Гости",icon: UserRound,href:"/crm/guests",permission:"crm.view_guests",items:[]},
+  {
+    // Зал — ежедневный экран хостес, поэтому первым; база гостей нужна реже.
+    label: "Гости",
+    icon: UserRound,
+    items: [
+      { title: "Зал", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
+      { title: "База гостей", href: "/crm/guests", icon: Users, permission: "crm.view_guests" },
+    ],
+  },
   {
     // База знаний (стадия 8). Flat-section — клик по самому пункту
     // ведёт на /knowledge, без вложенных подпунктов и chevron'а.

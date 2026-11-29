@@ -173,7 +173,7 @@ async function searchGuests(db: LooseDb, venueId: VenueLookup, query: string): P
       href: `/crm/guests?guest=${g.id}`,
       // Тот же постоянный адрес, что в списке гостей (actions.ts → photo).
       avatarUrl:
-        path && account && path.startsWith(`${account}/${venue}/`)
+        path && account && path.startsWith(`${account}/`)
           ? mediaUrl("crm-guest-photos", path)
           : null,
       person: true,

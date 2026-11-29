@@ -1,0 +1,270 @@
+import { toDayMinutes } from "./time.ts";
+import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
+
+/** Группа анкеты гостя для «Что важно знать»: характер, увлечения, напитки, перемещения. */
+export type GuestPrefKind = "personality" | "hobbies" | "alcohol" | "mobility";
+export type GuestPref = { kind: GuestPrefKind; values: string[] };
+const PREF_KINDS: readonly GuestPrefKind[] = ["personality", "hobbies", "alcohol", "mobility"];
+
+export type HallGuest = {
+  id: string;
+  name: string;
+  phone: string | null;
+  flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
+  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number };
+  /** Группа Quick Resto этого заведения и её скидка, %. */
+  group: string | null;
+  discount: number | null;
+  /** Заметка команды (с правом на подробности). */
+  note: string | null;
+  /** Анкета по группам, пустые группы опущены (с правом на подробности). */
+  prefs: GuestPref[];
+  /** Номера машин гостя (с правом на подробности). */
+  cars: string[];
+  /** Любимые столы заведения: от двух визитов, чаще — первыми. */
+  favTableIds: string[];
+};
+export type GuestHit = HallGuest & {
+  /** Телефон записан (сам номер — только с правом на подробности). */
+  hasPhone: boolean;
+  /** Когда гость ознакомлен с правилами заведения; null — ещё нет. */
+  rulesAckAt: string | null;
+};
+export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
+export type Hookah = { prepare: boolean; mix: string | null };
+
+export type HallDayReservation = HallReservation & {
+  guest: HallGuest | null;
+  wishes: string | null;
+  cars: string[];
+  deposit: Deposit | null;
+  hookah: Hookah | null;
+  rulesAck: boolean;
+  /** Пожелания к столу: приставка и VIP. */
+  wants: { console: "ps4" | "ps5" | null; vip: boolean };
+};
+
+export type HallDay = {
+  /** Заведение, чей это день: экран сверяет его со своим (сменили заведение в другой вкладке). */
+  venueId: string;
+  now: string;
+  businessDate: string;
+  timezone: string;
+  dayStartHour: number;
+  nowMin: number;
+  halls: { id: string; name: string }[];
+  tables: HallTable[];
+  reservations: HallDayReservation[];
+  /**
+   * Сегодня: гости прошлых дней, которые по базе ещё сидят (`crm_hall_open_seats`,
+   * любой давности), с `carriedFrom`. Не брони дня — в счётчики дня не входят, но
+   * их столы заняты до «сейчас» (`stints`). Другой день — пусто.
+   */
+  carryOver: HallDayReservation[];
+  canManage: boolean;
+  canCancel: boolean;
+  canSeeDetails: boolean;
+  /**
+   * Брони, оставшиеся незакрытыми в прошлых рабочих днях (до 7 дней назад):
+   * «ждём» — с правом отмены, «сидят» — с правом менять брони. Только у
+   * сегодняшнего дня; `firstDate` — самый ранний такой день. null — нет.
+   */
+  unclosed: { count: number; firstDate: string } | null;
+};
+
+type Obj = Record<string, unknown>;
+
+const obj = (v: unknown): Obj => (v && typeof v === "object" ? (v as Obj) : {});
+const num = (v: unknown, d = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** Анкета из ответа зала: `[{kind, values}]`; неизвестные группы и пустые значения отбрасываются. */
+function mapPrefs(v: unknown): GuestPref[] {
+  if (!Array.isArray(v)) return [];
+  const out: GuestPref[] = [];
+  for (const item of v) {
+    const p = obj(item);
+    const kind = PREF_KINDS.find((k) => k === p.kind);
+    const values = strs(p.values).map((x) => x.trim()).filter(Boolean);
+    if (kind && values.length) out.push({ kind, values });
+  }
+  return out;
+}
+
+/** Визитов, после которых опоздания уже о чём-то говорят: одно опоздание из одного визита — ещё не привычка. */
+export const OFTEN_LATE_MIN_VISITS = 3;
+
+/** «Часто опаздывает»: не меньше 3 визитов и опоздания в 30 % из них. */
+export function isOftenLate(visits: number, late: number): boolean {
+  return visits >= OFTEN_LATE_MIN_VISITS && late / visits >= 0.3;
+}
+
+/**
+ * Занятость столов дня: брони дня и гости прошлых дней, которые по базе ещё сидят
+ * (`carryOver`, есть только у сегодняшнего дня). Единственный вход для всего, что
+ * решает «свободен ли стол» (карточка, подбор, «Разместить», шаг «Стол» новой брони
+ * и «Изменить», пересадка, таймлайн), — чтобы никто не забыл `carryOver`.
+ */
+export function dayOccupancy(day: Pick<HallDay, "reservations"> & { carryOver?: HallDayReservation[] }): HallDayReservation[] {
+  return day.carryOver?.length ? [...day.reservations, ...day.carryOver] : day.reservations;
+}
+
+/** Гость в ответе зала и поиска; телефон и заметки скрыты, если нет права на детали. */
+export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null {
+  if (!raw || typeof raw !== "object") return null;
+  const g = obj(raw);
+  const flags = obj(g.flags);
+  const st = obj(g.stats);
+  const stats = {
+    visits: num(st.visits), late: num(st.late), avgLate: num(st.avgLate),
+    noshow: num(st.noshow), cancel: num(st.cancel),
+  };
+  return {
+    id: String(g.id),
+    name: str(g.name) ?? "без имени",
+    phone: canSeeDetails ? str(g.phone) : null,
+    flags: {
+      regular: flags.regular === true,
+      faceId: flags.faceId === true,
+      birthdayToday: flags.birthdayToday === true,
+      oftenLate: isOftenLate(stats.visits, stats.late),
+    },
+    stats,
+    group: str(g.group),
+    discount: typeof g.discount === "number" ? g.discount : null,
+    note: canSeeDetails ? str(g.note) : null,
+    prefs: canSeeDetails ? mapPrefs(g.prefs) : [],
+    cars: canSeeDetails ? strs(g.cars) : [],
+    favTableIds: strs(g.favTables),
+  };
+}
+
+export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | null {
+  const base = mapGuest(raw, canSeeDetails);
+  if (!base) return null;
+  const g = obj(raw);
+  return {
+    ...base,
+    hasPhone: g.hasPhone === true || base.phone !== null,
+    rulesAckAt: str(g.rulesAckAt),
+  };
+}
+
+function mapDeposit(raw: unknown): Deposit | null {
+  if (!raw || typeof raw !== "object") return null;
+  const d = obj(raw);
+  return {
+    calculated: num(d.calculated), final: num(d.final),
+    reason: str(d.reason), changedBy: str(d.changedBy),
+  };
+}
+
+function mapHookah(raw: unknown): Hookah | null {
+  if (!raw || typeof raw !== "object") return null;
+  const h = obj(raw);
+  return { prepare: h.prepare === true, mix: str(h.mix) };
+}
+
+function mapUnclosed(raw: unknown): HallDay["unclosed"] {
+  const u = obj(raw);
+  const count = num(u.count);
+  const firstDate = str(u.firstDate);
+  return count > 0 && firstDate && /^\d{4}-\d{2}-\d{2}$/.test(firstDate) ? { count, firstDate } : null;
+}
+
+/**
+ * Тот же день с точки зрения экрана: всё, кроме «сейчас» (`now`, `nowMin` меняются на
+ * каждом чтении). Гости прошлых дней, «не закрыто», пояс и начало дня входят: стол
+ * вчерашних гостей, закрытый с другого устройства, должен освободиться без перезагрузки.
+ */
+export function sameHallDay(a: HallDay, b: HallDay): boolean {
+  const pick = (d: HallDay) => JSON.stringify({ ...d, now: null, nowMin: null });
+  return pick(a) === pick(b);
+}
+
+/** Ответ `crm_hall_day` → типы экрана «Зал»; время переводится в минуты рабочего дня. */
+export function mapHallDay(raw: unknown): HallDay {
+  const r = obj(raw);
+  if (typeof r.businessDate !== "string" || typeof r.timezone !== "string" || typeof r.now !== "string") {
+    throw new Error("Не удалось загрузить зал: неполный ответ сервера");
+  }
+  const { businessDate, timezone, now } = r;
+  const canSeeDetails = r.canSeeDetails === true;
+  const min = (iso: unknown): number | null =>
+    typeof iso === "string" ? toDayMinutes(iso, businessDate, timezone) : null;
+
+  const tables: HallTable[] = (Array.isArray(r.tables) ? r.tables : []).map((x) => {
+    const t = obj(x);
+    return {
+      id: String(t.id), hallId: String(t.hallId), code: String(t.code), name: String(t.name),
+      minGuests: num(t.minGuests, 1), maxGuests: num(t.maxGuests, 1),
+      console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
+      isVip: t.isVip === true,
+      vipHourPrice: typeof t.vipHourPrice === "number" ? t.vipHourPrice : null,
+      sortOrder: num(t.sortOrder),
+      closedToday: t.closedToday === true,
+      archived: t.archived === true,
+    };
+  });
+
+  const mapReservation = (x: unknown): HallDayReservation => {
+    const v = obj(x);
+    const guest = mapGuest(v.guest, canSeeDetails);
+    const rawGuest = obj(v.guest);
+    return {
+      id: String(v.id),
+      revision: num(v.revision, 1),
+      tableIds: strs(v.tableIds),
+      guestId: str(v.guestId),
+      startMin: min(v.startsAt) ?? 0,
+      durationMin: num(v.durationMin),
+      partySize: num(v.partySize, 1),
+      state: String(v.state) as ReservationState,
+      confirmed: v.confirmed === true,
+      arrivedMin: min(v.arrivedAt),
+      finishedMin: min(v.finishedAt),
+      channel: String(v.channel) as Channel,
+      // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
+      stints: Array.isArray(v.stints)
+        ? v.stints.flatMap((raw) => {
+          const st = obj(raw);
+          const from = min(st.from);
+          const to = min(st.to);
+          return typeof st.tableId === "string" && from !== null && to !== null
+            ? [{ tableId: st.tableId, fromMin: from, toMin: to, current: st.current === true, overstay: st.overstay === true }]
+            : [];
+        })
+        : undefined,
+      tableSinceMin: v.tableSince && typeof v.tableSince === "object" && !Array.isArray(v.tableSince)
+        ? Object.fromEntries(Object.entries(v.tableSince as Record<string, unknown>).map(([id, at]) => [id, min(at)]))
+        : undefined,
+      guest,
+      wishes: str(v.wishes),
+      cars: strs(v.cars),
+      deposit: mapDeposit(v.deposit),
+      hookah: mapHookah(v.hookah),
+      rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
+      wants: {
+        console: obj(v.wants).console === "ps4" || obj(v.wants).console === "ps5" ? (obj(v.wants).console as "ps4" | "ps5") : null,
+        vip: obj(v.wants).vip === true,
+      },
+      ...(typeof v.businessDate === "string" ? { carriedFrom: v.businessDate } : {}),
+    };
+  };
+  const reservations = (Array.isArray(r.reservations) ? r.reservations : []).map(mapReservation);
+  const carryOver = (Array.isArray(r.carryOver) ? r.carryOver : []).map(mapReservation);
+
+  return {
+    venueId: String(r.venueId ?? ""),
+    now, businessDate, timezone,
+    dayStartHour: num(r.dayStartHour),
+    nowMin: toDayMinutes(now, businessDate, timezone),
+    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name) })),
+    tables, reservations, carryOver,
+    canManage: r.canManage === true,
+    canCancel: r.canCancel === true,
+    canSeeDetails,
+    unclosed: mapUnclosed(r.unclosed),
+  };
+}

@@ -44,6 +44,7 @@ import type { ReactNode } from "react";
 import type { AuditEntitySnapshot, AuditEvent } from "@/lib/audit/list";
 import { auditFallbackHeadline, formatAuditDate as formatDate } from "./labels";
 import {guestAuditSpecs} from "./guests";
+import { crmHallAuditSpecs } from "./crm-hall";
 import { candidateAuditSpecs } from "./candidates";
 import { catalogAuditSpecs } from "./catalog";
 import { scheduleAuditSpecs } from "./schedule";
@@ -345,6 +346,7 @@ function payrollTransferSpec(verb: string): AuditEventSpec {
 
 const SPECS: Record<string, AuditEventSpec> = {
   ...guestAuditSpecs,
+  ...crmHallAuditSpecs,
   ...catalogAuditSpecs,
   ...scheduleAuditSpecs,
   ...financeDirectoryAuditSpecs,

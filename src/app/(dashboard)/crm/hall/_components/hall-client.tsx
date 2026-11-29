@@ -1,0 +1,456 @@
+"use client";
+
+/**
+ * Экран «Зал» (/crm/hall) — оболочка, в которую встраиваются виды и панели.
+ *
+ * Состояние держит `HallClient` и раздаёт через `HallContext`; дочерние
+ * компоненты читают его `useHall()` (`./hall-context`):
+ *
+ * - `day`, `nowMin`, `today`, `loading`, `stale`, `refresh()`, `apply(result)` —
+ *   из `useHallDay` (`src/lib/hall/use-hall-day.ts`): день с сервера, «сейчас»
+ *   в минутах рабочего дня (тикает от времени сервера), живое обновление.
+ *   Команду брони отдавайте через `apply`: `await hall.apply(await
+ *   reservationCommand(...))` вернёт данные или бросит ошибку с русским
+ *   текстом, а день перечитается сам.
+ * - `scope` — столы и брони выбранного зала; виды рисуют только его.
+ * - `view` / `setView`, `hallId` / `setHallId`, `date` / `setDate` — состояние
+ *   экрана, повторённое в адресе (`?view=cards|list|timeline&hall=<id>&date=
+ *   YYYY-MM-DD`) без перезагрузки; запись ждёт конца серверных действий (см.
+ *   комментарий у `nav`). Без `date` экран показывает «сегодня» и сам переходит на новый
+ *   рабочий день.
+ * - `finderOpen`, `finder`, `setFinder` — «Подобрать стол»: панель под шапкой
+ *   (`TableFinder`); `fits` — итог `fitsTable` по столам зала (null — панель
+ *   закрыта): виды подсвечивают подходящие столы и гасят остальные.
+ * - `booking`, `openBooking(prefill)`, `closeBooking()` — «Новая бронь»
+ *   (`BookingDrawer`, четыре шага); `?create=reservation` (палитра ⌘K;
+ *   с `&guest=<id>` — для гостя) открывает её и убирается из адреса. Таймлайн и карточка стола
+ *   открывают её со столом и временем (`{ tableIds, startMin }` — минуты дня
+ *   на экране), карточка гостя — с найденным гостем (`{ guest }`: шаг «Гость»
+ *   пропускается). Из прошедшего дня бронь открывается на сегодня.
+ * - `isToday` / `isPast` — на экране сегодняшний / прошедший рабочий день; в
+ *   прошедшем дне виды не сажают и не предлагают бронь — только закрыть
+ *   оставшееся (неявка, отмена, «Закрыть стол» со временем ухода). Если в
+ *   прошлых днях осталось незакрытое (`day.unclosed`), сегодняшний экран на
+ *   широком экране показывает строку с переходом на самый ранний такой день.
+ * - `selectedReservationId`, `selectReservation(id | null)` — бронь, выбранная
+ *   карточкой стола, строкой «Резервов» или плашкой «Таймлайна»: по ней
+ *   открыта мини-карточка брони (`ReservationDrawer`); бронь, пропавшая из
+ *   дня (другой день, удалена), сбрасывается сама и закрывает карточку.
+ *
+ * Тела видов — `HallViewSlot` с `data-testid="hall-view-<view>"`: «Столы»,
+ * «Резервы» и «Таймлайн» подставляются туда; панель подбора — под шапкой,
+ * окна броней — в конце дерева, внутри `HallContext.Provider`.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { LayoutGrid } from "lucide-react";
+import { Breadcrumbs } from "@/components/shared/breadcrumbs";
+import { ExpandPanel, OverviewToggle, TabsRow, useOverviewOpen } from "@/components/shared/overview-toggle";
+import { PageFrame } from "@/components/shared/page-frame";
+import tabStyle from "@/components/shared/workspace-tabs.module.css";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { dayOccupancy, type GuestHit, type HallDay } from "@/lib/hall/map";
+import { formatDayMonth } from "@/lib/format/date";
+import { dayLabel } from "@/lib/hall/booking";
+import { hallScope } from "@/lib/hall/overview";
+import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
+import { fitsTable } from "@/lib/hall/status";
+import { useHallDay } from "@/lib/hall/use-hall-day";
+import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
+import { useExitValue } from "@/hooks/use-exit-value";
+import { toast } from "sonner";
+import { validDate } from "@/lib/sales/time";
+import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
+import { cn } from "@/lib/utils";
+import {
+  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type TableFit,
+} from "./hall-context";
+import { BookingDrawer } from "./booking-drawer";
+import { actionGate } from "./hall-actions";
+import { HallHeader } from "./hall-header";
+import { HallOverview } from "./hall-overview";
+import { ReservationDrawer } from "./reservation-drawer";
+import { TableFinder } from "./table-finder";
+import { ReservationsView } from "./reservations-view";
+import { TablesView } from "./tables-view";
+import { TimelineView } from "./timeline-view";
+import { isWideScreen, useWideScreen } from "./use-reservation-actions";
+
+/** Текущий адрес с изменёнными параметрами. */
+function withParams(patch: ParamsPatch): URL {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) url.searchParams.delete(key);
+    else url.searchParams.set(key, value);
+  }
+  return url;
+}
+
+type Nav = { view: HallView; hall: string | null; date: string | null };
+const navFrom = (view: string | null, hall: string | null, date: string | null): Nav => ({
+  view: HALL_VIEWS.includes(view as HallView) ? (view as HallView) : "cards",
+  hall,
+  date: date && validDate(date) ? date : null,
+});
+
+export function HallClient({
+  initial,
+  venueId,
+  initialOverviewOpen,
+  canEditTables,
+  canViewGuests,
+  bookingGuest,
+}: {
+  initial: HallDay;
+  venueId: string;
+  initialOverviewOpen?: boolean;
+  canEditTables: boolean;
+  canViewGuests: boolean;
+  /**
+   * Гость для `?create=reservation&guest=<id>`, найденный сервером: панель
+   * брони открывается сразу на «Когда»; `"missing"` — по ссылке гостя нет.
+   */
+  bookingGuest?: GuestHit | "missing";
+}) {
+  const params = useSearchParams();
+  const viewParam = params.get("view");
+  const hallParam = params.get("hall");
+  const dateParam = params.get("date");
+  // Вид, зал и день — состояние экрана (переключается сразу), повторённое в адресе.
+  //
+  // Адрес пишем обычным `history.replaceState(null, "", url)`: Next 15 сам
+  // подхватывает его (ACTION_RESTORE), и `useSearchParams` / `router.refresh`
+  // видят новый адрес. Но RESTORE делит очередь с серверными действиями и
+  // переходами и отбрасывает незавершённое: ответ брони «в полёте» придёт, а её
+  // обновление разметки — нет; совпавший переход не случится вовсе.
+  // Поэтому (`createUrlQueue`, `src/lib/hall/action-gate.ts`):
+  // - действий в полёте нет — пишем сразу, в том же обработчике;
+  // - есть — запись ждёт их конца. Ожидающая запись сбрасывается при уходе со
+  //   страницы, «Назад», переходе снаружи, клике по ссылке внутри приложения,
+  //   программном переходе из общих элементов (`app:navigate`, `useAppRouter`:
+  //   сайдбар, палитра, колокольчик, переключатель заведения) и `pagehide`: она не должна совпасть
+  //   с переходом (RESTORE отбросил бы и его).
+  const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam));
+  const lastWritten = useRef<string | null>(null);
+  const [urlQueue] = useState(() =>
+    createUrlQueue(actionGate, () => window.location.pathname, (patch) => {
+      const url = withParams(patch);
+      lastWritten.current = url.searchParams.toString();
+      window.history.replaceState(null, "", url);
+    }),
+  );
+  useEffect(() => {
+    const drop = () => urlQueue.cancel();
+    // Клик, после которого Next перейдёт по ссылке внутри приложения.
+    const onClick = (e: MouseEvent) => {
+      if (!urlQueue.pending() || e.defaultPrevented || e.button !== 0) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      // Только якорь на этой же странице — не переход.
+      if (url.pathname === window.location.pathname && url.search === window.location.search && url.hash) return;
+      drop();
+    };
+    window.addEventListener("popstate", drop);
+    window.addEventListener("pagehide", drop);
+    window.addEventListener(APP_NAVIGATE_EVENT, drop);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("popstate", drop);
+      window.removeEventListener("pagehide", drop);
+      window.removeEventListener(APP_NAVIGATE_EVENT, drop);
+      document.removeEventListener("click", onClick, true);
+      drop();
+    };
+  }, [urlQueue]);
+  // Адрес Next сменился. Эхо нашей же записи при ещё одной ожидающей — пропускаем
+  // (хостес уже выбрала дальше); иначе это переход снаружи: он главнее ожидающей записи.
+  const search = params.toString();
+  useEffect(() => {
+    const next = onUrlChange(urlQueue.pending(), search, lastWritten.current);
+    if (next === "ignore") return;
+    if (next === "cancel-and-adopt") urlQueue.cancel();
+    setNav(navFrom(viewParam, hallParam, dateParam));
+  }, [search, viewParam, hallParam, dateParam, urlQueue]);
+  const writeParams = urlQueue.schedule;
+
+  const { date } = nav;
+  const live = useHallDay(initial, date, venueId);
+  const { today, venueChanged } = live;
+  // Заведение сменили в другой вкладке: показываем прежний день, команды закрыты.
+  const day = useMemo(
+    () => (venueChanged ? { ...live.day, canManage: false, canCancel: false } : live.day),
+    [venueChanged, live.day],
+  );
+
+  const view = nav.view;
+  const hallId = nav.hall && day.halls.some((h) => h.id === nav.hall) ? nav.hall : null;
+
+  const setView = useCallback((next: HallView) => {
+    setNav((n) => ({ ...n, view: next }));
+    writeParams({ view: next === "cards" ? null : next });
+  }, [writeParams]);
+  const setHallId = useCallback((next: string | null) => {
+    setNav((n) => ({ ...n, hall: next }));
+    writeParams({ hall: next });
+  }, [writeParams]);
+  const setDate = useCallback((next: string | null) => {
+    const value = next === null || next === today ? null : next;
+    setNav((n) => ({ ...n, date: value }));
+    writeParams({ date: value });
+  }, [today, writeParams]);
+
+  const [overviewOpen, setOverviewOpen] = useOverviewOpen(OVERVIEW_KEYS.hall, initialOverviewOpen);
+  const [finderOpen, setFinderOpenState] = useState(false);
+  const [finder, setFinderState] = useState<FinderQuery>({
+    startMin: Math.ceil(initial.nowMin / 30) * 30, durationMin: 180, partySize: 4, console: false, vip: false,
+  });
+  const { nowMin } = live;
+  const setFinderOpen = useCallback((open: boolean) => {
+    // Каждое открытие начинается с ближайшего получаса.
+    if (open) setFinderState((q) => ({ ...q, startMin: Math.max(q.startMin, Math.ceil(nowMin / 30) * 30) }));
+    setFinderOpenState(open);
+  }, [nowMin]);
+  const setFinder = useCallback((patch: Partial<FinderQuery>) => setFinderState((q) => ({ ...q, ...patch })), []);
+
+  const [booking, setBooking] = useState<BookingPrefill | null>(null);
+  // Каждое открытие — новая панель с чистой формой (key), закрытая доигрывает уход.
+  const [bookingSeq, setBookingSeq] = useState(0);
+  const openBooking = useCallback((prefill: BookingPrefill = {}) => {
+    setBookingSeq((n) => n + 1);
+    setBooking({ ...prefill });
+  }, []);
+  const closeBooking = useCallback(() => setBooking(null), []);
+  const shownBooking = useExitValue(booking);
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Каждое открытие мини-карточки — с чистого просмотра (key), закрытая доигрывает уход.
+  const [selectSeq, setSelectSeq] = useState(0);
+  // Гость прошлого дня (`carryOver`): стол закрывают в том дне со временем ухода —
+  // экран переходит в тот день и открывает бронь, когда он загрузится.
+  const [pendingOpen, setPendingOpen] = useState<{ id: string; date: string } | null>(null);
+  const carryOver = day.carryOver;
+  const selectReservation = useCallback((id: string | null) => {
+    const carried = id === null ? undefined : carryOver.find((r) => r.id === id);
+    if (carried?.carriedFrom) {
+      setPendingOpen({ id: carried.id, date: carried.carriedFrom });
+      setDate(carried.carriedFrom);
+      return;
+    }
+    if (id !== null) setSelectSeq((n) => n + 1);
+    setSelectedId(id);
+  }, [carryOver, setDate]);
+  useEffect(() => {
+    if (!pendingOpen) return;
+    // Хостес ушла на другой день раньше, чем тот загрузился, или день не загрузился —
+    // переход забывается: иначе бронь открылась бы сама при следующем заходе в тот день.
+    // (Состояние экрана — уйдёт и вместе с ним при уходе со страницы.)
+    if (date !== pendingOpen.date || (!live.loading && day.businessDate !== pendingOpen.date)) {
+      setPendingOpen(null);
+      return;
+    }
+    if (live.loading) return;
+    setPendingOpen(null);
+    if (day.reservations.some((r) => r.id === pendingOpen.id)) {
+      setSelectSeq((n) => n + 1);
+      setSelectedId(pendingOpen.id);
+    }
+  }, [pendingOpen, date, live.loading, day.businessDate, day.reservations]);
+  const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
+  // Бронь ушла из дня (перенесли на другой день, удалили) — выбор снимается совсем:
+  // иначе карточка открылась бы сама, когда хостес перейдёт на тот день.
+  useEffect(() => {
+    if (selectedId !== null && selectedReservationId === null && !live.loading) setSelectedId(null);
+  }, [selectedId, selectedReservationId, live.loading]);
+  const shownReservation = useExitValue(selectedReservationId);
+  const closeReservation = useCallback(() => setSelectedId(null), []);
+
+  // «Новая бронь» из палитры ⌘K: /crm/hall?create=reservation — открыть панель
+  // и убрать параметр из адреса (и когда экран уже открыт). `&guest=<id>` —
+  // бронь для гостя (карточка гостя): его нашёл сервер (`bookingGuest`), шаг
+  // «Гость» пропускается; панель при открытии серверных действий не вызывает.
+  const createRequested = params.get("create") === "reservation";
+  const canManage = day.canManage;
+  const noTablesForBooking = day.tables.length === 0;
+  useEffect(() => {
+    if (!createRequested) return;
+    writeParams({ create: null, guest: null });
+    if (!canManage) return;
+    if (noTablesForBooking) {
+      toast.info("В заведении пока нет столов — заведите их в карточке заведения, во вкладке «Столы»");
+      return;
+    }
+    // Тот же порог, что у кнопок «Новая бронь»: на телефоне «Зал» — только просмотр.
+    if (!isWideScreen()) {
+      toast.info("Бронь создаётся на планшете или компьютере — на телефоне «Зал» только для просмотра");
+      return;
+    }
+    if (bookingGuest === "missing") openBooking({ guestNotFound: true });
+    else openBooking(bookingGuest ? { guest: bookingGuest } : {});
+  }, [createRequested, bookingGuest, canManage, noTablesForBooking, openBooking, writeParams]);
+
+  const scope = useMemo(() => ({
+    ...hallScope(day.tables, day.reservations, hallId),
+    carryOver: hallScope(day.tables, day.carryOver, hallId).reservations,
+  }), [day.tables, day.reservations, day.carryOver, hallId]);
+  // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
+  const occupancy = useMemo(() => dayOccupancy(day), [day]);
+
+  // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
+  const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
+    if (!finderOpen) return null;
+    return new Map(scope.tables.map((t) => [t.id, fitsTable(t, occupancy, { ...finder, nowMin })]));
+  }, [finderOpen, scope.tables, occupancy, finder, nowMin]);
+
+  const ctx = useMemo<HallContextValue>(() => ({
+    ...live, day, venueId, canEditTables, canViewGuests,
+    date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
+    view, setView, hallId, setHallId, scope, occupancy,
+    finderOpen, setFinderOpen, finder, setFinder, fits,
+    booking, openBooking, closeBooking,
+    selectedReservationId, selectReservation,
+  }), [
+    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallId, setHallId, scope, occupancy,
+    finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
+    selectedReservationId, selectReservation,
+  ]);
+
+  const noTables = day.tables.length === 0;
+  const wide = useWideScreen();
+  // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
+  const unclosed = day.businessDate === today && wide && !venueChanged ? day.unclosed : null;
+
+  return (
+    <HallContext.Provider value={ctx}>
+      <Breadcrumbs items={[{ label: "Гости" }, { label: "Зал" }]} />
+      <PageFrame>
+        <HallHeader />
+        {!noTables && (
+          <ExpandPanel id="hall-finder" open={finderOpen} className="mt-4">
+            <TableFinder />
+          </ExpandPanel>
+        )}
+        {venueChanged && (
+          <div
+            role="alert"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            <span>Заведение сменилось — обновите страницу. Пока на экране прежний зал, брони здесь не меняются.</span>
+            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+              Обновить
+            </Button>
+          </div>
+        )}
+        {live.stale && !venueChanged && (
+          // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
+          <div
+            role="status"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            <span>
+              {day.businessDate !== (date ?? today)
+                ? `Не удалось открыть этот день. На экране — ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
+                : `Не удалось обновить зал. Показано на ${new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: day.timezone })}.`}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
+              Повторить
+            </Button>
+          </div>
+        )}
+        {unclosed && (
+          <div
+            role="status"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            <span>
+              С прошлых дней не закрыто: <b className="font-semibold tabular-nums">{unclosed.count}</b>
+            </span>
+            {/* Переход — на самый ранний день с незакрытым. */}
+            <Button variant="outline" size="sm" onClick={() => setDate(unclosed.firstDate)}>
+              Показать: {dayLabel(unclosed.firstDate, today)}
+            </Button>
+          </div>
+        )}
+        <div
+          aria-busy={live.loading || undefined}
+          // Пока грузится другой день, прежний приглушён.
+          className={cn("mt-4 transition-opacity duration-150", live.loading && "pointer-events-none opacity-60")}
+        >
+          {noTables ? (
+            <EmptyState
+              className="mt-2"
+              icon={LayoutGrid}
+              title="В заведении пока нет столов"
+              description="Залы и столы заводятся в карточке заведения, во вкладке «Столы»"
+              action={
+                canEditTables ? (
+                  <Button size="sm" asChild>
+                    <Link href={`/org/venues/${venueId}?tab=tables`}>Открыть столы заведения</Link>
+                  </Button>
+                ) : undefined
+              }
+            />
+          ) : (
+            <Tabs value={view} onValueChange={(v) => setView(v as HallView)} className={tabStyle.tabs}>
+              <TabsRow
+                tabs={
+                  <TabsList aria-label="Вид зала">
+                    <TabsTrigger value="cards">Столы</TabsTrigger>
+                    <TabsTrigger value="list">Резервы · {scope.reservations.length}</TabsTrigger>
+                    <TabsTrigger value="timeline">Таймлайн</TabsTrigger>
+                  </TabsList>
+                }
+                aside={
+                  <OverviewToggle
+                    open={overviewOpen}
+                    onOpenChange={setOverviewOpen}
+                    controls="hall-overview"
+                    ariaLabel="Обзор: показатели зала и загрузка по часам"
+                  />
+                }
+              />
+              <ExpandPanel id="hall-overview" open={overviewOpen} replayOnOpen className="mb-5">
+                <HallOverview />
+              </ExpandPanel>
+              {HALL_VIEWS.map((v) => (
+                <TabsContent key={v} value={v} className="!mt-0">
+                  <HallViewSlot view={v}>
+                    {v === "cards" && <TablesView />}
+                    {v === "list" && <ReservationsView />}
+                    {v === "timeline" && <TimelineView />}
+                  </HallViewSlot>
+                </TabsContent>
+              ))}
+            </Tabs>
+          )}
+        </div>
+      </PageFrame>
+      {shownBooking && <BookingDrawer key={bookingSeq} open={booking !== null} prefill={shownBooking} onClose={closeBooking} />}
+      {shownReservation && (
+        <ReservationDrawer
+          key={selectSeq}
+          open={selectedReservationId !== null}
+          reservationId={shownReservation}
+          onClose={closeReservation}
+        />
+      )}
+    </HallContext.Provider>
+  );
+}
+
+const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Резервы", timeline: "Таймлайн" };
+
+/** Место вида в оболочке; содержимое — «Столы», «Резервы», «Таймлайн». */
+function HallViewSlot({ view, children }: { view: HallView; children?: ReactNode }) {
+  return (
+    <section aria-label={VIEW_LABEL[view]} data-testid={`hall-view-${view}`}>
+      {children}
+    </section>
+  );
+}

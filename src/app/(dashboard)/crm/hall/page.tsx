@@ -1,0 +1,76 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { Lock, Store } from "lucide-react";
+import { PageFrame } from "@/components/shared/page-frame";
+import { EmptyState } from "@/components/ui/empty-state";
+import { unwrapAction } from "@/lib/actions/result";
+import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
+import { validDate } from "@/lib/sales/time";
+import {
+  getCachedActiveVenueId,
+  getCachedPermissionChecker,
+  getCachedUser,
+} from "@/lib/supabase/server";
+import { readOverviewOpen } from "@/lib/ui/overview-pref-server";
+import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
+import type { GuestHit } from "@/lib/hall/map";
+import { loadHallDay, searchGuests } from "./actions";
+import { HallClient } from "./_components/hall-client";
+
+export const metadata: Metadata = { title: "Зал" };
+
+export default async function HallPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ date?: string; create?: string; guest?: string }>;
+}) {
+  if (!(await getCachedUser())) redirect("/login");
+  const [can, venueId, query] = await Promise.all([
+    getCachedPermissionChecker(),
+    getCachedActiveVenueId(),
+    searchParams,
+  ]);
+  if (!can("crm.view_reservations"))
+    return (
+      <PageFrame>
+        <EmptyState
+          icon={Lock}
+          title="Нет доступа к залу"
+          description="Попросите владельца аккаунта выдать доступ"
+        />
+      </PageFrame>
+    );
+  if (!venueId)
+    return (
+      <PageFrame>
+        <EmptyState icon={Store} title="Выберите заведение" description="Зал показывается для одного заведения" />
+      </PageFrame>
+    );
+  // Без даты в адресе — рабочий день заведения сейчас (бронь на 01:00 — ещё вечер).
+  const explicit = query.date && validDate(query.date) ? query.date : null;
+  const [date, overviewOpen] = await Promise.all([
+    explicit ?? venueBusinessDateNow(venueId),
+    readOverviewOpen(OVERVIEW_KEYS.hall),
+  ]);
+  const day = unwrapAction(await loadHallDay(date));
+  // Бронь для гостя по ссылке (`?create=reservation&guest=<id>`): гостя ищем здесь,
+  // а не из панели — серверное действие на открытии оборвала бы чистка адреса.
+  let bookingGuest: GuestHit | "missing" | undefined;
+  if (query.create === "reservation" && query.guest) {
+    const found = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query.guest)
+      ? await searchGuests(query.guest)
+      : null;
+    bookingGuest = (found?.ok ? found.data.find((g) => g.id === query.guest!.toLowerCase()) : undefined) ?? "missing";
+  }
+  return (
+    <HallClient
+      key={venueId}
+      initial={day}
+      venueId={venueId}
+      initialOverviewOpen={overviewOpen}
+      canEditTables={Boolean(can("org.manage_venues"))}
+      canViewGuests={Boolean(can("crm.view_guests"))}
+      bookingGuest={bookingGuest}
+    />
+  );
+}

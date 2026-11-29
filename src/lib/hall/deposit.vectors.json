@@ -1,0 +1,12 @@
+[
+{"name":"unmoved","start":1080,"dur":120,"since":null,"released":null,"hours":2},
+{"name":"unmoved, part of an hour","start":1080,"dur":150,"since":null,"released":null,"hours":3},
+{"name":"left by a move after 1 h 10 min","start":1080,"dur":180,"since":null,"released":1150,"hours":2},
+{"name":"left by a move after the booked end","start":1080,"dur":120,"since":null,"released":1300,"hours":2},
+{"name":"left by a move before the booked start","start":1080,"dur":120,"since":null,"released":1050,"hours":0},
+{"name":"taken by a move after the start","start":1080,"dur":180,"since":1140,"released":null,"hours":2},
+{"name":"taken by a move before the start","start":1080,"dur":120,"since":1000,"released":null,"hours":2},
+{"name":"taken after the booked end","start":1080,"dur":120,"since":1230,"released":null,"hours":0},
+{"name":"taken and left by moves","start":1080,"dur":240,"since":1110,"released":1200,"hours":2},
+{"name":"taken and left at once","start":1080,"dur":240,"since":1150,"released":1150,"hours":0}
+]

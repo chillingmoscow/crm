@@ -1,7 +1,7 @@
 "use client";
 
 import type { CompareMode } from "@/lib/finance/dashboard-compare";
-import { cn } from "@/lib/utils";
+import { SegmentSwitch } from "./segment-switch";
 
 /**
  * С чем сравнивать итоги — чипы-сегменты (DS → «Вкладки»: переключение
@@ -26,26 +26,13 @@ export function CompareSwitch({
     { mode: "year", label: "Прошлый год" },
   ];
   return (
-    <div
-      role="group"
-      aria-label="Сравнивать итоги с"
-      className="inline-flex h-9 items-center gap-1 rounded-md bg-muted/55 p-1"
-    >
-      {options.map((o) => (
-        <button
-          key={o.mode}
-          type="button"
-          aria-pressed={value === o.mode}
-          disabled={disabled}
-          onClick={() => value !== o.mode && onChange(o.mode)}
-          className={cn(
-            "h-full whitespace-nowrap rounded-[6px] px-3 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none sm:text-sm",
-            value === o.mode && "bg-background text-brand shadow-sm hover:text-brand",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
+    <SegmentSwitch
+      value={value}
+      options={options.map((o) => ({ value: o.mode, label: o.label }))}
+      onChange={onChange}
+      ariaLabel="Сравнивать итоги с"
+      disabled={disabled}
+      buttonClassName="text-xs sm:text-sm"
+    />
   );
 }

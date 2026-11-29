@@ -67,7 +67,11 @@ export function TablesView() {
       {groups.map((g) => (
         <section key={g.id} aria-label={g.name ?? undefined}>
           {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}
-          <div key={hall.hallId ?? "all"} className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-4">
+          {/* Карточка — три строки сетки (шапка / гости / низ) через subgrid: если в одной
+              карточке длинный статус перенёсся на вторую строку, шапки всего ряда растут вместе
+              и блоки гостей остаются на одной высоте. Отступ между рядами — нижним полем
+              карточки (gap сетки лёг бы и между её строками). */}
+          <div key={hall.hallId ?? "all"} className="-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4">
             {g.tables.map((t, i) => {
               const model = tableCard(t, day.reservations, nowMin, isToday);
               const card = (
@@ -147,7 +151,7 @@ function SeatAnchor({
   }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor ref={anchor} className="table-row-in h-full" style={style}>
+      <PopoverAnchor ref={anchor} className="table-row-in row-span-3 mb-4 grid grid-rows-subgrid" style={style}>
         {children}
       </PopoverAnchor>
       <PopoverContent

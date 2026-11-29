@@ -152,7 +152,8 @@ export function TableCard({
       // «Забронировать» внизу (появляются при фокусе), без кнопки внутри кнопки.
       onClick={clickable ? activate : open ?? undefined}
       className={cn(
-        "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm md:min-h-44",
+        // Строки карточки — строки сетки «Столов» (subgrid, см. tables-view): шапка, гости, низ.
+        "group relative row-span-3 grid grid-rows-subgrid rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
         "outline-none",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
@@ -168,8 +169,9 @@ export function TableCard({
       )}
     >
       {/* Длинный статус («Опаздывают 136 мин · не пришли?») не режет название стола:
-          не помещается в строку — переносится под номер, прижатый вправо. */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 pt-4">
+          не помещается в строку — переносится под номер, прижатый вправо. Шапки ряда
+          растут вместе (subgrid), содержимое шапки прижато кверху. */}
+      <div className="flex flex-wrap content-start items-center gap-x-2 gap-y-1.5 px-4 pt-4">
         <span className="min-w-5 text-xl font-bold leading-none tracking-tight">{table.code}</span>
         <span className="min-w-0 truncate text-sm text-muted-foreground">{table.name}</span>
         <StatusBadge tone={model.tone} className="ml-auto shrink-0">
@@ -177,7 +179,7 @@ export function TableCard({
         </StatusBadge>
       </div>
 
-      <div className="flex flex-1 flex-col p-4">
+      <div className="flex flex-col p-4">
         <CardBody model={model} onOpen={open} />
       </div>
 

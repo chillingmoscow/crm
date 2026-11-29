@@ -56,7 +56,6 @@ export function VenueDetailPage({
   canManage,
   canManageTables,
   isOwner,
-  canHardDelete,
   canViewAudit,
   canViewStockRules,
   canConfigurePayroll,
@@ -76,7 +75,6 @@ export function VenueDetailPage({
   canManageTables: boolean;
   /** Архив, восстановление и удаление — только владелец аккаунта. */
   isOwner: boolean;
-  canHardDelete: boolean;
   canViewAudit: boolean;
   canViewStockRules: boolean;
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
@@ -283,7 +281,6 @@ export function VenueDetailPage({
                   venueId={venue.id}
                   venueName={venue.name}
                   impact={archiveImpact}
-                  canHardDelete={canHardDelete}
                 />
               </TabsContent>
             )}

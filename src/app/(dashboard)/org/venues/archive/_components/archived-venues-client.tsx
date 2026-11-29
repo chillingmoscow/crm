@@ -19,7 +19,10 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { HardDeleteConfirmDialog } from "@/components/shared/hard-delete-confirm-dialog";
+import {
+  HardDeleteConfirmDialog,
+  type DeleteImpact,
+} from "@/components/shared/hard-delete-confirm-dialog";
 import { PageFrame } from "@/components/shared/page-frame";
 import {
   DataTable,
@@ -42,7 +45,27 @@ import {
   restoreVenue,
   type VenueArchiveImpact,
 } from "../../actions";
-import { venueDeleteImpact } from "../../[venueId]/_components/venue-danger-zone";
+
+/**
+ * Что удалится вместе с заведением и что отвяжется. Источник — миграции
+ * 196–198, 425 и FK на venues. Удаляют только из архива; если с заведением
+ * связаны зарплата, продажи или график, сервер откажет с объяснением.
+ */
+function venueDeleteImpact(impact: VenueArchiveImpact): DeleteImpact[] {
+  return [
+    { label: "Брони", count: impact.reservations, tone: "cascade" },
+    { label: "Столы", count: impact.tables, tone: "cascade" },
+    { label: "Залы", count: impact.halls, tone: "cascade" },
+    { label: "Подразделения", count: impact.departments, tone: "cascade" },
+    { label: "Должности", count: impact.roles, tone: "cascade" },
+    { label: "Назначения сотрудников", count: impact.staff, tone: "cascade" },
+    { label: "Приглашения", count: impact.invitations, tone: "cascade" },
+    { label: "Документы", count: impact.documents, tone: "unbind" },
+    { label: "Операции", count: impact.transactions, tone: "unbind" },
+    { label: "Склады", count: impact.stores, tone: "unbind" },
+    { label: "Банковские счета", count: impact.bankAccounts, tone: "unbind" },
+  ];
+}
 
 export type ArchivedVenueRow = {
   id: string;

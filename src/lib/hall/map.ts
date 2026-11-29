@@ -59,6 +59,12 @@ export type HallDay = {
   canManage: boolean;
   canCancel: boolean;
   canSeeDetails: boolean;
+  /**
+   * Брони, оставшиеся незакрытыми в прошлых рабочих днях (до 7 дней назад):
+   * «ждём» — с правом отмены, «сидят» — с правом менять брони. Только у
+   * сегодняшнего дня; `firstDate` — самый ранний такой день. null — нет.
+   */
+  unclosed: { count: number; firstDate: string } | null;
 };
 
 type Obj = Record<string, unknown>;
@@ -146,6 +152,13 @@ function mapHookah(raw: unknown): Hookah | null {
   return { prepare: h.prepare === true, mix: str(h.mix) };
 }
 
+function mapUnclosed(raw: unknown): HallDay["unclosed"] {
+  const u = obj(raw);
+  const count = num(u.count);
+  const firstDate = str(u.firstDate);
+  return count > 0 && firstDate && /^\d{4}-\d{2}-\d{2}$/.test(firstDate) ? { count, firstDate } : null;
+}
+
 /** Ответ `crm_hall_day` → типы экрана «Зал»; время переводится в минуты рабочего дня. */
 export function mapHallDay(raw: unknown): HallDay {
   const r = obj(raw);
@@ -226,5 +239,6 @@ export function mapHallDay(raw: unknown): HallDay {
     canManage: r.canManage === true,
     canCancel: r.canCancel === true,
     canSeeDetails,
+    unclosed: mapUnclosed(r.unclosed),
   };
 }

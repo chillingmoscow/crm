@@ -58,10 +58,10 @@ export function TableCard({
   isToday: boolean;
   /** Подсветить карточку после действия. */
   flash: boolean;
-  /** Открыто окно «Посадить» у этой карточки. */
+  /** Открыто окно «Разместить» у этой карточки. */
   selected: boolean;
   arriving: boolean;
-  /** Открыть «Посадить за стол N». */
+  /** Открыть «Разместить за столом N». */
   onSeat: () => void;
   onBook: () => void;
   onArrive: (r: HallDayReservation) => void;
@@ -86,7 +86,7 @@ export function TableCard({
 
   if (free && canAct) {
     if (!following) {
-      info = <FooterLine icon={<CalendarPlus />}>{isToday ? "Посадить или забронировать" : "Забронировать"}</FooterLine>;
+      info = <FooterLine icon={<CalendarPlus />}>{isToday ? "Разместить или забронировать" : "Забронировать"}</FooterLine>;
       infoDesktopOnly = true;
     }
     hoverActions = (
@@ -94,7 +94,7 @@ export function TableCard({
         {isToday && (
           <Button size="sm" className="h-8 flex-1" onClick={stop(onSeat)}>
             <Armchair />
-            Посадить
+            Разместить
           </Button>
         )}
         <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
@@ -146,9 +146,9 @@ export function TableCard({
     <div
       role="group"
       aria-label={`Стол ${table.code}`}
-      // Фокус возвращается сюда, когда закрывается окно посадки, а кнопки «Посадить» уже нет.
+      // Фокус возвращается сюда, когда закрывается окно посадки, а кнопки «Разместить» уже нет.
       tabIndex={-1}
-      // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Посадить» /
+      // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Разместить» /
       // «Забронировать» внизу (появляются при фокусе), без кнопки внутри кнопки.
       onClick={clickable ? activate : open ?? undefined}
       className={cn(

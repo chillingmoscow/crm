@@ -45,3 +45,14 @@ test("badge: closed states", () => {
   assert.equal(reservationBadge(res({ state: "cancelled" }), [], 0, true).label, "Отменена");
   assert.equal(reservationBadge(res({ state: "no_show" }), [], 0, true).label, "Не пришли");
 });
+
+test("badge: past day shows waiting and seated as left unclosed", () => {
+  assert.deepEqual(reservationBadge(res({ startMin: 1200 }), [], 2900, false, true), { label: "Ждём — не закрыто", tone: "warning" });
+  assert.deepEqual(
+    reservationBadge(res({ state: "seated", startMin: 1200, arrivedMin: 1200 }), [], 2900, false, true),
+    { label: "Сидят — стол не закрыт", tone: "warning" },
+  );
+  assert.deepEqual(reservationBadge(res({ state: "no_show" }), [], 2900, false, true), { label: "Не пришли", tone: "neutral" });
+  // Будущий день — без изменений.
+  assert.equal(reservationBadge(res({ startMin: 1200 }), [], -200, false).label, "Подтверждена");
+});

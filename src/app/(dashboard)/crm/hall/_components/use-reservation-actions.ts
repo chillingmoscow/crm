@@ -4,6 +4,7 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
@@ -135,20 +136,29 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [track, hall, onDone, undo, requestFor, forget]);
 
-  /** «Закрыть стол»: сидят → ушли, уведомление «Стол N свободен» с «Отменить». */
-  const finish = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+  /**
+   * «Закрыть стол»: сидят → ушли, уведомление «Стол N свободен» с «Отменить».
+   * `left` — стол прошедшего дня закрывают задним числом: время ухода (минуты
+   * того дня для уведомления и момент для базы); ключ запроса — с ним.
+   */
+  const finish = useCallback(async (
+    r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void, left?: { min: number; at: string },
+  ) => {
     if (inFlight.current.has(r.id)) return false;
     track(r.id, true);
-    const key = `finish:${r.id}:${r.revision}`;
+    const key = `finish:${r.id}:${r.revision}${left ? `:${left.at}` : ""}`;
     const flashId = tables[0]?.id ?? r.tableIds[0];
     try {
       const result = await hall.apply(await reservationCommand("finish", {
-        id: r.id, revision: r.revision, request: requestFor(key), input: {},
+        id: r.id, revision: r.revision, request: requestFor(key), input: left ? { finishedAt: left.at } : {},
       }));
       forget(key);
       onDone?.(flashId);
       const codes = tables.map((t) => t.code).join(", ");
-      toast.success(tables.length > 1 ? `Столы ${codes} свободны` : `Стол ${codes} свободен`, {
+      const text = left
+        ? `${tables.length > 1 ? `Столы ${codes} закрыты` : `Стол ${codes} закрыт`} · ушли в ${formatClock(left.min)}`
+        : tables.length > 1 ? `Столы ${codes} свободны` : `Стол ${codes} свободен`;
+      toast.success(text, {
         duration: UNDO_TOAST_MS,
         action: { label: "Отменить", onClick: () => void undo(result, flashId, "finish") },
       });

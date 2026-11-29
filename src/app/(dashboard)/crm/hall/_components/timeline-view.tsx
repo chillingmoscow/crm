@@ -67,7 +67,7 @@ const NO_BARS: ViewBar[] = [];
  */
 export function TimelineView() {
   const hall = useHall();
-  const { day, scope, nowMin, isToday, fits, finder, selectedReservationId, selectReservation, openBooking } = hall;
+  const { day, scope, nowMin, isToday, isPast, fits, finder, selectedReservationId, selectReservation, openBooking } = hall;
   const wide = useWideScreen();
   // В прошедший день новую бронь не заводят: заготовки под указателем там нет.
   const canBook = day.canManage && wide && !hall.isPast;
@@ -80,11 +80,11 @@ export function TimelineView() {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
       map.set(t.id, tableBars(t, day.reservations, nowMin, isToday).map((b) => ({
-        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, day.reservations, nowMin, isToday).label,
+        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, day.reservations, nowMin, isToday, isPast).label,
       })));
     }
     return map;
-  }, [scope.tables, day.reservations, nowMin, isToday]);
+  }, [scope.tables, day.reservations, nowMin, isToday, isPast]);
   const range = useMemo(() => {
     const drawn = new Map<string, HallDayReservation>();
     for (const bars of barsByTable.values()) for (const b of bars) drawn.set(b.r.id, b.r);

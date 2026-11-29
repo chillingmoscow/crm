@@ -1,3 +1,4 @@
+import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
 import type { DisplayStatus, HallReservation, HallTable, StatusTone } from "./types.ts";
@@ -9,7 +10,8 @@ import type { DisplayStatus, HallReservation, HallTable, StatusTone } from "./ty
  * Нижняя строка — следующая бронь («Дальше 22:00 · Марина, 2 гостя»).
  */
 
-export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free";
+/** `unclosed` — прошедший день: за столом осталась бронь «сидят» или «ждём». */
+export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free" | "unclosed";
 
 /** Ждём гостей: время брони наступило (и опаздывают). */
 const WAITING: ReadonlySet<DisplayStatus> = new Set(["due", "late", "late_red", "noshow_prompt"]);
@@ -40,7 +42,7 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   /** Бронь нижней строки «Дальше …». */
   following: R | null;
   timer: SeatedTimer | null;
-  /** Ждём — «бронь на 20:05», скоро — «через 12 мин». */
+  /** Ждём — «бронь на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, бронь до 23:00». */
   waitText: string | null;
   /** Свободен: крупная строка и подпись (у другого дня подписи нет — `dayCount`). */
   free: { title: string; sub: string | null; dayCount: number } | null;
@@ -79,10 +81,12 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
 /**
  * Карточка стола. `isToday` — на экране сегодняшний рабочий день: только у
  * него есть «сейчас»; у другого дня карточка показывает план (сидящих — как
- * есть, остальное — «До 21:30» / «Весь вечер» и число броней).
+ * есть, остальное — «До 21:30» / «Весь вечер» и число броней). В прошедшем
+ * дне (`isPast`) стол, где осталась бронь «сидят» или «ждём», — незакрытый
+ * (`unclosed`): гость брони и её статус, без таймера.
  */
 export function tableCard<R extends HallReservation>(
-  t: HallTable, rs: R[], nowMin: number, isToday: boolean,
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false,
 ): TableCardModel<R> {
   const state = tableState(t, rs, nowMin);
   const mine = rs
@@ -110,6 +114,23 @@ export function tableCard<R extends HallReservation>(
   }
 
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
+
+  if (isPast && (current || next)) {
+    const main = (current ?? next) as R;
+    const end = formatClock(main.startMin + main.durationMin);
+    return {
+      ...base,
+      kind: "unclosed",
+      label: UNCLOSED_LABEL[main.state === "seated" ? "seated" : "booked"],
+      tone: "warning",
+      alert: "warning",
+      main,
+      following: booked.find((r) => r !== main) ?? null,
+      waitText: main.state === "seated"
+        ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, бронь до ${end}`
+        : `бронь на ${formatClock(main.startMin)}`,
+    };
+  }
 
   if (current) {
     const minutes = current.startMin + current.durationMin - nowMin;

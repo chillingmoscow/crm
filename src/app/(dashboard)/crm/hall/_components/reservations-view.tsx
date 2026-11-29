@@ -10,7 +10,7 @@ import { countRu } from "@/lib/format/plural";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
 import type { HallDayReservation } from "@/lib/hall/map";
-import { LIST_GROUP_TITLE, listGroup, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
+import { LIST_GROUP_TITLE, listGroup, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
@@ -123,8 +123,8 @@ function TablesCell({ r }: { r: HallDayReservation }) {
 
 /** Статус и таймер сидящих — от часов экрана (`useHall`), обновляется раз в минуту. */
 function StatusCell({ r }: { r: HallDayReservation }) {
-  const { day, nowMin, isToday } = useHall();
-  const badge = reservationBadge(r, day.reservations, nowMin, isToday);
+  const { day, nowMin, isToday, isPast } = useHall();
+  const badge = reservationBadge(r, day.reservations, nowMin, isToday, isPast);
   const seatedNow = r.state === "seated" && isToday;
   const over = seatedNow && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
@@ -282,7 +282,7 @@ const COLUMN_DEFS: ColumnDef<HallDayReservation>[] = [
  */
 export function ReservationsView() {
   const hall = useHall();
-  const { scope, day, isToday, selectedReservationId, selectReservation } = hall;
+  const { scope, day, isToday, isPast, selectedReservationId, selectReservation } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
   const { arriving, arrive } = useReservationActions();
@@ -332,7 +332,7 @@ export function ReservationsView() {
           key: (r) => listGroup(r),
           header: (groupRows, key) => (
             <span className="font-medium">
-              {LIST_GROUP_TITLE[key as ListGroup]}
+              {(isPast ? PAST_LIST_GROUP_TITLE : LIST_GROUP_TITLE)[key as ListGroup]}
               <span className="ml-2 font-normal text-muted-foreground">{groupRows.length}</span>
             </span>
           ),

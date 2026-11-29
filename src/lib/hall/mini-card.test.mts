@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
+  departureWindow, editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
 import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -229,4 +229,27 @@ test("edit: both sides changed a field to the same value - not a conflict", () =
   assert.deepEqual(r.taken, ["duration"]);
   // Разные значения по-прежнему конфликт.
   assert.deepEqual(rebaseEdit(base, { ...base, partySize: 4 }, { ...base, partySize: 3 }).kept, ["party"]);
+});
+
+test("departure window: from arrival (or the move to this table) to now or the end of the business day, default — end of booking", () => {
+  // Вчера: пришли в 20:10, бронь 20:00–22:00; «сейчас» — следующее утро 11:00 (2100), день с 9:00.
+  const r = res("r", { state: "seated", startMin: 1200, arrivedMin: 1210, durationMin: 120 });
+  const w = departureWindow(r, 2100, 9)!;
+  assert.equal(w.min, 1210);
+  assert.equal(w.max, 9 * 60 + 1439); // 08:59 — последняя минута того рабочего дня
+  assert.equal(w.initial, 1320);
+  assert.equal(w.options[0].value, 1210);
+  assert.equal(w.options[0].hint, "пришли");
+  assert.equal(w.options.find((o) => o.value === 1320)?.hint, "конец брони");
+  assert.ok(w.options.every((o, i, a) => i === 0 || o.value > a[i - 1].value));
+  assert.equal(w.parse("0130"), 1530);
+  assert.equal(w.parse("2000"), null); // раньше прихода
+  assert.equal(w.parse("0930"), null); // это уже следующий рабочий день
+  // Пересадили за этот стол в 21:00 — раньше уйти отсюда не могли.
+  const moved = { ...r, tableSinceMin: { t1: 1260 } };
+  assert.equal(departureWindow(moved, 2100, 9)!.min, 1260);
+  // Конец брони ещё не наступил по «сейчас» — по умолчанию «сейчас».
+  assert.equal(departureWindow(r, 1300, 9)!.initial, 1300);
+  // Закрыть можно только сидящих.
+  assert.equal(departureWindow(res("b"), 2100, 9), null);
 });

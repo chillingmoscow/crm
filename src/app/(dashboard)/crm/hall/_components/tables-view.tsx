@@ -17,7 +17,7 @@ const FLASH_MS = 1400;
 
 /**
  * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
- * заголовками залов. Клик по свободному столу — «Посадить за стол N»; у
+ * заголовками залов. Клик по свободному столу — «Разместить за столом N»; у
  * ждущих гостей — «Пришли». После действия — уведомление с «Отменить».
  * На телефоне — только просмотр.
  */
@@ -25,7 +25,7 @@ export function TablesView() {
   const hall = useHall();
   // Кнопки рисуются по праву (на телефоне их прячет CSS — разметка сервера не прыгает),
   // а нажатия и окно посадки работают только на широком экране после гидратации.
-  // Прошедший день — только просмотр: ни «Посадить», ни «Забронировать» (как в таймлайне).
+  // Прошедший день — только просмотр: ни «Разместить», ни «Забронировать» (как в таймлайне).
   const canAct = hall.day.canManage && !hall.isPast;
   const wide = useWideScreen();
   const interactive = canAct && wide;
@@ -74,7 +74,7 @@ export function TablesView() {
               карточки (gap сетки лёг бы и между её строками). */}
           <div key={hall.hallId ?? "all"} className="-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4">
             {g.tables.map((t, i) => {
-              const model = tableCard(t, day.reservations, nowMin, isToday);
+              const model = tableCard(t, day.reservations, nowMin, isToday, hall.isPast);
               const card = (
                 <TableCard
                   table={t}
@@ -119,7 +119,7 @@ export function TablesView() {
   );
 }
 
-/** Карточка — точка привязки окна «Посадить за стол N». */
+/** Карточка — точка привязки окна «Разместить за столом N». */
 function SeatAnchor({
   table,
   open,

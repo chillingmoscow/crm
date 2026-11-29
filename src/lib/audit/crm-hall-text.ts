@@ -184,8 +184,17 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (dep && !("removed" in dep) && dep.reason) lines.push(`Расчёт ${dep.calculated} · ${dep.reason}`);
       return { text: `продлил(а) бронь${end ? ` до ${end}` : ""}${money}`, lines };
     }
-    case "finished":
-      return { text: `закрыл(а) ${tablesText(tables) || "стол"}`, lines };
+    case "finished": {
+      const what = tablesText(tables) || "стол";
+      // Стол прошлого рабочего дня закрыли задним числом — со временем ухода гостей.
+      if (d.backdated === true) {
+        const left = str(d, "left");
+        const date = str(d, "date");
+        if (date) lines.push(`Рабочий день ${dayMonth(date)}`);
+        return { text: `закрыл(а) ${what} задним числом${left ? `: ушли в ${left}` : ""}`, lines };
+      }
+      return { text: `закрыл(а) ${what}`, lines };
+    }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);
       return { text: "отменил(а) бронь", lines };

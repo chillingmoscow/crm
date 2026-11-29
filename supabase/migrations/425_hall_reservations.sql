@@ -583,9 +583,24 @@ begin
    if r.state='seated' and r.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
    recalc:=true;
   when 'finish' then
-   if i<>'{}' then raise exception 'Проверьте поля брони';end if;
+   if i-'finishedAt'<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state<>'seated' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
    n.state:='finished';n.finished_at:=now();
+   -- Стол прошлого рабочего дня, который забыли закрыть, закрывают задним числом: со
+   -- временем ухода (не раньше прихода и пересадки, не позже «сейчас»). Сегодня время
+   -- ухода — всегда «сейчас». Период стола от ухода — по общему правилу (ниже).
+   if i?'finishedAt' then
+    if r.business_date>=today then raise exception 'Время ухода указывают только для стола прошлого дня';end if;
+    if jsonb_typeof(i->'finishedAt') is distinct from 'string' or length(i->>'finishedAt')>40 then raise exception 'Проверьте время ухода';end if;
+    begin n.finished_at:=(i->>'finishedAt')::timestamptz;exception when others then raise exception 'Проверьте время ухода';end;
+    -- Экран выбирает время с точностью до минуты: минута прихода (пересадки) — допустима.
+    if n.finished_at<date_trunc('minute',r.arrived_at) then raise exception 'Гости не могли уйти раньше, чем пришли (%)',to_char(r.arrived_at at time zone tz,'HH24:MI');end if;
+    if n.finished_at>now() then raise exception 'Время ухода ещё не наступило';end if;
+    select max(x.since) into nxt from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null;
+    if n.finished_at<date_trunc('minute',nxt) then raise exception 'Гостей пересадили за этот стол в % — уйти раньше они не могли',to_char(nxt at time zone tz,'HH24:MI');end if;
+    n.finished_at:=greatest(n.finished_at,r.arrived_at,nxt);
+    extra:=jsonb_build_object('backdated',true,'left',to_char(n.finished_at at time zone tz,'HH24:MI'));
+   end if;
   when 'cancel','no_show' then
    if i-'reason'<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
@@ -732,9 +747,19 @@ grant execute on function public.crm_reservation_command(uuid,text,uuid,integer,
 -- Телефон, заметка и предпочтения гостя — только с правом на подробности.
 create function public.crm_hall_day(p_venue uuid,p_date date) returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text;dsh integer;d date;details boolean:=public.has_permission('crm.view_guest_details');
- device boolean:=private.crm_hall_device_allowed();rows jsonb;tbls jsonb;halls jsonb;begin
+ device boolean:=private.crm_hall_device_allowed();rows jsonb;tbls jsonb;halls jsonb;today date;unclosed jsonb;
+ can_manage boolean:=public.has_permission('crm.manage_reservations');can_cancel boolean:=public.has_permission('crm.cancel_reservation');begin
  select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue)c;
- d:=coalesce(p_date,private.crm_business_date(now(),tz,dsh));
+ today:=private.crm_business_date(now(),tz,dsh);
+ d:=coalesce(p_date,today);
+ -- Незакрытое с прошлых дней — строка на сегодняшнем экране: брони «ждём» (закрыть —
+ -- право отмены) и столы «сидят» (право менять брони) за 7 рабочих дней до сегодня.
+ -- Только тем, кто может их закрыть; переход — на самый ранний такой день.
+ if d=today and device and(can_manage or can_cancel) then
+  select case when count(*)>0 then jsonb_build_object('count',count(*),'firstDate',min(r.business_date)) end into unclosed
+  from public.reservations r where r.account_id=a and r.venue_id=p_venue and r.business_date between d-7 and d-1 and not r.voided
+   and((r.state='booked' and can_cancel) or(r.state='seated' and can_manage));
+ end if;
  with rs as(
   select * from public.reservations r where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided
  ),tabs as(
@@ -800,7 +825,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
   select x.table_id from public.reservation_tables x join public.reservations r on r.id=x.reservation_id where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided));
  select coalesce(jsonb_agg(jsonb_build_object('id',h.id,'name',h.name,'sortOrder',h.sort_order) order by h.sort_order,h.created_at),'[]') into halls from public.venue_halls h where h.venue_id=p_venue;
  return jsonb_build_object('venueId',p_venue,'now',now(),'businessDate',d,'timezone',tz,'dayStartHour',dsh,'halls',halls,'tables',tbls,'reservations',rows,
-  'canManage',device and public.has_permission('crm.manage_reservations'),'canCancel',device and public.has_permission('crm.cancel_reservation'),'canSeeDetails',details);
+  'canManage',device and can_manage,'canCancel',device and can_cancel,'canSeeDetails',details,'unclosed',unclosed);
 end $$;
 revoke all on function public.crm_hall_day(uuid,date) from public,anon,service_role;
 grant execute on function public.crm_hall_day(uuid,date) to authenticated;

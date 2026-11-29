@@ -58,7 +58,8 @@ export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
   seat: z.object({}).strict(),
   move: z.object({ tableIds }).strict(),
   extend: z.object({ durationMin }).strict(),
-  finish: z.object({}).strict(),
+  /** `finishedAt` — время ухода, только для стола прошедшего рабочего дня (закрыть задним числом). */
+  finish: z.object({ finishedAt: z.string().min(1, "Проверьте время ухода").max(40, "Проверьте время ухода").optional() }).strict(),
   cancel: z.object({ reason: reason.optional() }).strict(),
   no_show: z.object({ reason: reason.optional() }).strict(),
   revert: z.object({}).strict(),

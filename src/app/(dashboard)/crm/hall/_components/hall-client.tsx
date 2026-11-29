@@ -28,7 +28,10 @@
  *   на экране), карточка гостя — с найденным гостем (`{ guest }`: шаг «Гость»
  *   пропускается). Из прошедшего дня бронь открывается на сегодня.
  * - `isToday` / `isPast` — на экране сегодняшний / прошедший рабочий день; в
- *   прошедшем дне виды только показывают (не сажают и не предлагают бронь).
+ *   прошедшем дне виды не сажают и не предлагают бронь — только закрыть
+ *   оставшееся (неявка, отмена, «Закрыть стол» со временем ухода). Если в
+ *   прошлых днях осталось незакрытое (`day.unclosed`), сегодняшний экран на
+ *   широком экране показывает строку с переходом на самый ранний такой день.
  * - `selectedReservationId`, `selectReservation(id | null)` — бронь, выбранная
  *   карточкой стола, строкой «Резервов» или плашкой «Таймлайна»: по ней
  *   открыта мини-карточка брони (`ReservationDrawer`); бронь, пропавшая из
@@ -52,6 +55,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { GuestHit, HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
+import { dayLabel } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
 import { createUrlQueue, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
@@ -74,7 +78,7 @@ import { TableFinder } from "./table-finder";
 import { ReservationsView } from "./reservations-view";
 import { TablesView } from "./tables-view";
 import { TimelineView } from "./timeline-view";
-import { isWideScreen } from "./use-reservation-actions";
+import { isWideScreen, useWideScreen } from "./use-reservation-actions";
 
 /** Текущий адрес с изменёнными параметрами. */
 function withParams(patch: ParamsPatch): URL {
@@ -282,6 +286,9 @@ export function HallClient({
   ]);
 
   const noTables = day.tables.length === 0;
+  const wide = useWideScreen();
+  // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
+  const unclosed = day.businessDate === today && wide && !venueChanged ? day.unclosed : null;
 
   return (
     <HallContext.Provider value={ctx}>
@@ -317,6 +324,20 @@ export function HallClient({
             </span>
             <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
               Повторить
+            </Button>
+          </div>
+        )}
+        {unclosed && (
+          <div
+            role="status"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            <span>
+              С прошлых дней не закрыто: <b className="font-semibold tabular-nums">{unclosed.count}</b>
+            </span>
+            {/* Переход — на самый ранний день с незакрытым. */}
+            <Button variant="outline" size="sm" onClick={() => setDate(unclosed.firstDate)}>
+              Показать: {dayLabel(unclosed.firstDate, today)}
             </Button>
           </div>
         )}

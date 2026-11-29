@@ -24,9 +24,11 @@ import { formatPhoneDisplay } from "@/lib/format/phone";
 import { pluralRu } from "@/lib/format/plural";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
-import { extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import {
+  departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary, type DepartureWindow,
+} from "@/lib/hall/mini-card";
 import { reservationBadge } from "@/lib/hall/reservations";
-import { formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
+import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
@@ -47,11 +49,13 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
  * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
  *
- * Действия — только в подвале и только на широком экране, с правом и не в
- * прошедшем дне: бронь — «Не пришли», «Изменить», «Пересадить», «Пришли»
- * (и «Отменить бронь» в меню ⋯); сидят — «Пересадить», «Продлить», «Закрыть
- * стол». «Изменить» и «Пересадить» меняют содержимое этой же панели
- * (`reservation-edit.tsx`). Отказ базы показывается здесь же.
+ * Действия — только в подвале и только на широком экране, с правом: бронь —
+ * «Не пришли», «Изменить», «Пересадить», «Пришли» (и «Отменить бронь» в меню
+ * ⋯); сидят — «Пересадить», «Продлить», «Закрыть стол». «Изменить» и
+ * «Пересадить» меняют содержимое этой же панели (`reservation-edit.tsx`).
+ * В прошедшем дне — только закрыть оставшееся: бронь «ждём» — «Отменить
+ * бронь» и «Не пришли» (право отмены), стол «сидят» — «Закрыть стол» со
+ * временем ухода (право менять брони). Отказ базы показывается здесь же.
  */
 export function ReservationDrawer({ open, reservationId, onClose }: { open: boolean; reservationId: string; onClose: () => void }) {
   const { day } = useHall();
@@ -84,8 +88,9 @@ function ReservationPanel({ r, gone, open, onClose }: {
   const { day, nowMin, isToday, isPast, today } = hall;
   const wide = useWideScreen();
   const active = r.state === "booked" || r.state === "seated";
-  // Телефон и прошедший день — только просмотр.
+  // Телефон — только просмотр; прошедший день — только закрыть оставшееся (`pastAct`).
   const canAct = day.canManage && !isPast && wide && active;
+  const pastAct = isPast && wide && !gone && ((r.state === "booked" && day.canCancel) || (r.state === "seated" && day.canManage));
 
   const [mode, setModeState] = useState<Mode>("view");
   const shownMode: Mode = canAct ? mode : "view";
@@ -106,7 +111,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
-  const badge = reservationBadge(r, day.reservations, nowMin, isToday);
+  const badge = reservationBadge(r, day.reservations, nowMin, isToday, isPast);
   const name = guest?.name ?? NO_GUEST;
 
   // «Не пришли» и «Отменить бронь»: подтверждение с необязательной причиной.
@@ -200,6 +205,20 @@ function ReservationPanel({ r, gone, open, onClose }: {
   };
   const nextBooking = nextOnTables(r, day.reservations);
 
+  // «Закрыть стол» прошедшего дня: когда ушли гости (по умолчанию — конец брони).
+  const departure = pastAct && r.state === "seated" ? departureWindow(r, nowMin, day.dayStartHour) : null;
+  const [departOpen, setDepartOpen] = useState(false);
+  const [departMin, setDepartMin] = useState<number | null>(null);
+  const [departError, setDepartError] = useState<string | null>(null);
+  const closeAt = async (min: number) => {
+    const at = dayMinutesToIso(day.businessDate, min, day.timezone);
+    const ok = await finish(r, tables, setDepartError, { min, at });
+    if (ok) {
+      setDepartOpen(false);
+      onClose();
+    }
+  };
+
   // Посадка без гостя: найти гостя и записать визит ему.
   const attachable = canAct && r.state === "seated" && r.guestId === null;
   const [attach, setAttach] = useState<BookingGuest | null>(null);
@@ -225,6 +244,57 @@ function ReservationPanel({ r, gone, open, onClose }: {
 
   const busy = arriving.has(r.id) || attachPending;
   const viewFooter = (() => {
+    if (pastAct && r.state === "booked") {
+      return (
+        <>
+          <Button variant="outline" disabled={busy} onClick={() => openConfirm("cancel")}>Отменить бронь</Button>
+          <Button disabled={busy} onClick={() => openConfirm("no_show")}>
+            <UserX />
+            Не пришли
+          </Button>
+        </>
+      );
+    }
+    if (pastAct && departure) {
+      return (
+        <Popover
+          open={departOpen}
+          onOpenChange={(o) => {
+            if (arriving.has(r.id)) return;
+            setDepartOpen(o);
+            if (o) {
+              setDepartMin(departure.initial);
+              setDepartError(null);
+            }
+          }}
+        >
+          <PopoverTrigger asChild>
+            <Button disabled={busy}>Закрыть стол</Button>
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="end"
+            sideOffset={8}
+            className="w-80 p-4"
+            onEscapeKeyDown={(e) => {
+              // Esc закрыл раскрытый список «Ушли в» — окно остаётся.
+              const target = e.target instanceof Element ? e.target : null;
+              if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
+            }}
+          >
+            <DepartureForm
+              r={r}
+              window={departure}
+              value={departMin}
+              onChange={setDepartMin}
+              pending={arriving.has(r.id)}
+              error={departError}
+              onClose={(min) => void closeAt(min)}
+            />
+          </PopoverContent>
+        </Popover>
+      );
+    }
     if (!canAct) return undefined;
     if (attach) {
       return (
@@ -378,7 +448,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
         title={shownConfirm === "cancel" ? `Отменить бронь: ${who}?` : `Отметить неявку: ${who}?`}
         confirmLabel={shownConfirm === "cancel" ? "Отменить бронь" : "Отметить неявку"}
         consequences={[
-          ...(tables.length
+          ...(tables.length && !isPast
             ? [{ text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0].code} освободится`, kind: "keep" as const }]
             : []),
           ...(guest ? [{ text: shownConfirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
@@ -441,7 +511,7 @@ function ViewBody({
   /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
   attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
 }) {
-  const { day, nowMin, isToday, today } = useHall();
+  const { day, nowMin, isToday, isPast, today } = useHall();
   const guest = r.guest;
   const details = day.canSeeDetails;
   const cars = details ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
@@ -526,7 +596,7 @@ function ViewBody({
       {guest && <GuestChips guest={guest} />}
       {guest && <WhatToKnow guest={guest} tables={day.tables} />}
       {guest && hasHistory(guest) && <HistoryStrip guest={guest} />}
-      {guest && guest.stats.visits === 0 && (r.state === "booked" || r.state === "seated") && (
+      {guest && guest.stats.visits === 0 && !isPast && (r.state === "booked" || r.state === "seated") && (
         <p className="flex items-start gap-2.5 rounded-lg border bg-muted/40 p-3 text-sm [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
           <Sparkles />
           <span>Первый визит. Расскажите хостес на смене, что гость новый, и заполните «Что важно знать» после визита.</span>
@@ -626,6 +696,58 @@ function HistoryStrip({ guest }: { guest: HallGuest }) {
         ))}
       </dl>
     </DrawerSection>
+  );
+}
+
+/**
+ * Окно «Закрыть стол» прошедшего дня: когда ушли гости — от прихода до
+ * «сейчас» (`departureWindow`), по умолчанию конец брони. Период стола от
+ * этого времени считает база по общему правилу.
+ */
+function DepartureForm({
+  r,
+  window: w,
+  value,
+  onChange,
+  pending,
+  error,
+  onClose,
+}: {
+  r: HallDayReservation;
+  window: DepartureWindow;
+  value: number | null;
+  onChange: (min: number) => void;
+  pending: boolean;
+  error: string | null;
+  onClose: (min: number) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <p className="text-sm font-semibold">Когда ушли гости</p>
+        <p className="text-[13px] text-muted-foreground">
+          Пришли в {formatClock(r.arrivedMin ?? r.startMin)} · бронь до {formatClock(r.startMin + r.durationMin)}
+        </p>
+      </div>
+      <TimeCombobox
+        label="Ушли в"
+        value={value}
+        onChange={onChange}
+        options={w.options}
+        parse={w.parse}
+        format={formatClock}
+        placeholder="Например, 0130"
+        inputMode="numeric"
+      />
+      {error && (
+        <p role="alert" className="rounded-lg bg-destructive/10 p-2.5 text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+      <Button disabled={value === null} status={pending ? "pending" : undefined} onClick={() => value !== null && onClose(value)}>
+        {value !== null ? `Закрыть стол · ушли в ${formatClock(value)}` : "Закрыть стол"}
+      </Button>
+    </div>
   );
 }
 

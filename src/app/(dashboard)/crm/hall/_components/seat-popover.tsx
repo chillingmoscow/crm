@@ -28,9 +28,9 @@ const CYRILLIC = /[а-яё]/i;
 export type SeatedResult = { id: string; revision: number; lateMin?: number };
 
 /**
- * «Посадить за стол N» — окно у карточки свободного стола (спека, «Экран
+ * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
- * следующей брони, «Забронировать» / «Посадить сейчас». Ошибка базы («Стол ещё
+ * следующей брони, «Забронировать» / «Разместить» (посадка без брони). Ошибка базы («Стол ещё
  * занят…») — здесь же, над кнопками.
  */
 export function SeatPopover({
@@ -89,16 +89,16 @@ export function SeatPopover({
       onSeated(result, party, guest);
     } catch (e) {
       const message = e instanceof Error ? e.message : "";
-      setError(CYRILLIC.test(message) ? message : "Не удалось посадить гостей. Проверьте соединение и повторите");
+      setError(CYRILLIC.test(message) ? message : "Не удалось разместить гостей. Проверьте соединение и повторите");
       setPending(false);
     }
   };
 
   return (
-    <div className="flex flex-col" aria-label={`Посадить за стол ${table.code}`} role="group">
+    <div className="flex flex-col" aria-label={`Разместить за столом ${table.code}`} role="group">
       <div className="flex items-start gap-3 px-4 pb-3 pt-4">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold tracking-tight">Посадить за стол {table.code}</h3>
+          <h3 className="text-base font-semibold tracking-tight">Разместить за столом {table.code}</h3>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{sub}</p>
         </div>
         <Button variant="ghost" size="icon" className="-mr-2 -mt-1 ml-auto size-8 shrink-0" aria-label="Закрыть" onClick={onClose}>
@@ -147,7 +147,7 @@ export function SeatPopover({
         {occupied || closed ? (
           <Note warn icon={<AlertTriangle />}>
             {closed
-              ? "Стол закрыт на сегодня — посадить сюда нельзя."
+              ? "Стол закрыт на сегодня — разместить здесь нельзя."
               : "За столом уже сидят гости — сначала закройте стол или выберите другой."}
           </Note>
         ) : next ? (
@@ -160,7 +160,7 @@ export function SeatPopover({
           ) : gap !== null && gap < WALK_IN_MIN_GAP ? (
             <Note warn icon={<AlertTriangle />}>
               В {formatClock(next.startMin)} здесь бронь: {firstName(nextGuest)}, {guestCount(next.partySize)}. До неё меньше{" "}
-              {WALK_IN_MIN_GAP} минут — без брони сюда не посадить.
+              {WALK_IN_MIN_GAP} минут — без брони здесь не разместить.
             </Note>
           ) : (
             <Note warn={gap !== null && gap < SHORT_VISIT_MIN} icon={<Clock />}>
@@ -169,7 +169,7 @@ export function SeatPopover({
             </Note>
           )
         ) : (
-          <Note icon={<Check />}>Броней на стол больше нет: посадим на 3 ч.</Note>
+          <Note icon={<Check />}>Броней на стол больше нет: разместим на 3 ч.</Note>
         )}
 
         {error && (
@@ -186,7 +186,7 @@ export function SeatPopover({
         </Button>
         <Button size="sm" className="flex-1" disabled={blocked} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           <Armchair />
-          Посадить сейчас
+          Разместить
         </Button>
       </div>
     </div>
@@ -269,7 +269,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
       {hits && (
         <div className="motion-rise mt-2 overflow-hidden rounded-lg border">
           {hits.length === 0 ? (
-            <p className="px-3 py-2 text-[13px] text-muted-foreground">Никого не нашли — посадим без гостя</p>
+            <p className="px-3 py-2 text-[13px] text-muted-foreground">Никого не нашли — разместим без гостя</p>
           ) : (
             hits.map((g, i) => (
               <button

@@ -1,8 +1,8 @@
-import { rankTables, type TableRanking } from "./booking.ts";
+import { rankTables, type TableRanking, type TimeOption } from "./booking.ts";
 import { formatTimer, seatedTimer } from "./card.ts";
 import { tableBounds } from "./table-period.ts";
 import type { GuestPrefKind } from "./map.ts";
-import { dayMinutesToIso, formatClock } from "./time.ts";
+import { dayMinutesToIso, formatClock, parseClock } from "./time.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -52,6 +52,49 @@ export function nextOnTables<R extends HallReservation>(r: HallReservation, rs: 
   return rs
     .filter((o) => o.id !== r.id && o.state === "booked" && o.startMin >= r.startMin && o.tableIds.some((id) => r.tableIds.includes(id)))
     .sort((a, b) => a.startMin - b.startMin)[0] ?? null;
+}
+
+/** Шаг вариантов «Ушли в». */
+const DEPARTURE_STEP_MIN = 15;
+
+export type DepartureWindow = {
+  min: number;
+  max: number;
+  /** По умолчанию — конец брони (в пределах окна). */
+  initial: number;
+  options: TimeOption[];
+  /** Набранное «0130» → минуты дня, если попадает в окно; иначе null. */
+  parse: (text: string) => number | null;
+};
+
+/**
+ * «Закрыть стол» в прошедшем дне — когда гости ушли. Не раньше прихода и
+ * момента, с которого бронь держит свой стол (пересадка, `tableSinceMin`), не
+ * позже «сейчас» (`nowMin` — минуты того дня) и конца того рабочего дня: время
+ * вводят часами дня (`parseClock`). По умолчанию — конец брони. null — выбрать
+ * нечего. Минуты рабочего дня; период стола от ухода база считает сама
+ * (`crm_hall_table_bounds`).
+ */
+export function departureWindow(r: HallReservation, nowMin: number, dayStartHour: number): DepartureWindow | null {
+  if (r.state !== "seated") return null;
+  const since = Object.values(r.tableSinceMin ?? {}).filter((m): m is number => m !== null);
+  const min = Math.max(r.arrivedMin ?? r.startMin, ...since);
+  const max = Math.min(nowMin, dayStartHour * 60 + 1440 - 1);
+  if (min > max) return null;
+  const end = r.startMin + r.durationMin;
+  const initial = Math.min(max, Math.max(min, end));
+  const values = new Set([min, initial, max]);
+  for (let m = Math.ceil(min / DEPARTURE_STEP_MIN) * DEPARTURE_STEP_MIN; m <= max; m += DEPARTURE_STEP_MIN) values.add(m);
+  const hint = (m: number) =>
+    m === end ? "конец брони" : m === (r.arrivedMin ?? r.startMin) ? "пришли" : m === nowMin ? "сейчас" : undefined;
+  const options = [...values].sort((a, b) => a - b).map((m) => ({ value: m, label: formatClock(m), hint: hint(m) }));
+  return {
+    min, max, initial, options,
+    parse: (text) => {
+      const m = parseClock(text, dayStartHour);
+      return m !== null && m >= min && m <= max ? m : null;
+    },
+  };
 }
 
 export type ExtendOption = { label: string; durationMin: number };

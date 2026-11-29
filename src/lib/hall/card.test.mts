@@ -92,6 +92,26 @@ test("other day shows the plan without «now»", () => {
   assert.equal(past.label, "Свободен");
 });
 
+test("past day: a booking left waiting or a table left seated is unclosed, not history", () => {
+  // Вчера (isPast): бронь осталась «ждём» — статус, а не «Свободен».
+  const waiting = tableCard(table(), [res({ startMin: 1230 }), res({ id: "x", startMin: 1500 })], 2900, false, true);
+  assert.equal(waiting.kind, "unclosed");
+  assert.equal(waiting.label, "Ждём — не закрыто");
+  assert.equal(waiting.tone, "warning");
+  assert.equal(waiting.main?.id, "r");
+  assert.equal(waiting.following?.id, "x");
+  assert.equal(waiting.waitText, "бронь на 20:30");
+  // Стол остался «сидят»: без таймера (сутки «сверх брони» ничего не говорят), с приходом и концом брони.
+  const seated = tableCard(table(), [res({ id: "s", state: "seated", startMin: 1200, arrivedMin: 1210, durationMin: 120 })], 2900, false, true);
+  assert.equal(seated.kind, "unclosed");
+  assert.equal(seated.label, "Сидят — стол не закрыт");
+  assert.equal(seated.timer, null);
+  assert.equal(seated.waitText, "с 20:10, бронь до 22:00");
+  // Закрытое в прошлом дне — как раньше.
+  const done = tableCard(table(), [res({ state: "finished", arrivedMin: 1230, finishedMin: 1300 })], 2900, false, true);
+  assert.equal(done.kind, "free");
+});
+
 test("cancelled bookings do not count", () => {
   const c = tableCard(table(), [res({ state: "cancelled", startMin: 1240 })], 1215, true);
   assert.equal(c.kind, "free");

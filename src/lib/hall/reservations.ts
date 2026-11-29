@@ -16,6 +16,22 @@ export const LIST_GROUP_TITLE: Record<ListGroup, string> = {
   closed: "Завершены и отмены",
 };
 
+/** Статус незакрытой брони прошедшего дня — на карточке стола, в «Резервах», таймлайне и мини-карточке. */
+export const UNCLOSED_LABEL = {
+  booked: "Ждём — не закрыто",
+  seated: "Сидят — стол не закрыт",
+} as const;
+
+/**
+ * Прошедший день: «сидят» и «ждём» там — не «сейчас в зале» и не «ожидаем», а
+ * незакрытое (стол забыли закрыть, неявку или отмену — отметить).
+ */
+export const PAST_LIST_GROUP_TITLE: Record<ListGroup, string> = {
+  now: UNCLOSED_LABEL.seated,
+  waiting: UNCLOSED_LABEL.booked,
+  closed: LIST_GROUP_TITLE.closed,
+};
+
 export function listGroup(r: HallReservation): ListGroup {
   if (r.state === "seated") return "now";
   if (r.state === "booked") return "waiting";
@@ -31,11 +47,13 @@ export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
 /**
  * Статус брони в списке. Сегодня — как на карточке стола (ждём, опаздывают,
  * сидят, заканчивают, время вышло); бронь впереди и другой день —
- * «Подтверждена» / «Ждёт подтверждения».
+ * «Подтверждена» / «Ждёт подтверждения». В прошедшем дне (`isPast`) «ждём»
+ * и «сидят» — незакрытое (`UNCLOSED_LABEL`), а не история.
  */
 export function reservationBadge(
-  r: HallReservation, rs: HallReservation[], nowMin: number, isToday: boolean,
+  r: HallReservation, rs: HallReservation[], nowMin: number, isToday: boolean, isPast = false,
 ): { label: string; tone: StatusTone } {
+  if (isPast && (r.state === "booked" || r.state === "seated")) return { label: UNCLOSED_LABEL[r.state], tone: "warning" };
   switch (r.state) {
     case "finished": return { label: "Завершена", tone: "neutral" };
     case "cancelled": return { label: "Отменена", tone: "neutral" };

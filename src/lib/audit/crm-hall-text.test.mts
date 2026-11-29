@@ -111,6 +111,10 @@ test("создание, закрытие, отмена, неявка, возвр
     ["29.11, 19:00–21:00 · стол 4 · 2 гостя"],
   );
   assert.equal(reservationPhrase("crm.reservation.finished", { tables: ["4"] }).text, "закрыл(а) стол 4");
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.finished", { tables: ["4"], backdated: true, left: "01:30", date: "2026-11-28" }),
+    { text: "закрыл(а) стол 4 задним числом: ушли в 01:30", lines: ["Рабочий день 28.11"] },
+  );
   assert.deepEqual(reservationPhrase("crm.reservation.cancelled", { reason: "Передумали" }).lines, ["Причина: Передумали"]);
   assert.equal(reservationPhrase("crm.reservation.no_show", {}).text, "отметил(а) неявку по брони");
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "seat" }).text, "отменил(а) посадку по брони");

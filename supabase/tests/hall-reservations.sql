@@ -809,6 +809,87 @@ declare b uuid;begin
  raise notice 'PASS: past business day refused for bookings';
 end $$;
 
+-- left over from a past business day: a booking is cancelled or marked no-show, a table is
+-- closed with a departure time; today's screen counts what is left (7 business days back)
+do $$
+declare va uuid:=current_setting('test.va')::uuid;bk uuid;st uuid;old uuid;today_seat uuid;y date;today date;dsh integer;
+ x jsonb;lo timestamptz;hi timestamptz;per tstzrange;left_at timestamptz;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ dsh:=(select day_start_hour from public.sales_settings where venue_id=va);
+ today:=private.crm_business_date(now(),'Europe/Moscow',dsh);
+ -- 13 hours ago is the previous business day (the day started 12–13 hours ago).
+ y:=private.crm_business_date(now()-interval '13 hours','Europe/Moscow',dsh);
+ if y<>today-1 then raise exception 'Fixture: yesterday is %, today %',y,today;end if;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)
+  select account_id,venue_id,hall_id,c,'QA left over '||c,1,4,o from public.venue_tables,(values('Y1',41),('Y2',42),('Y3',43),('Y4',44))v(c,o) where id=pg_temp.tbl('1');
+ -- Nothing left over yet.
+ if public.crm_hall_day(va,null)->'unclosed'<>'null'::jsonb then raise exception 'Unclosed before any left-over: %',public.crm_hall_day(va,null)->'unclosed';end if;
+ -- A booking still «ждём» yesterday (moved there directly: the command does not create it).
+ bk:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Left booked'),'startsAt',now()+interval '20 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('Y1')),'channel','call'))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '13 hours',business_date=y where id=bk;
+ update public.reservation_tables set period=tstzrange(now()-interval '13 hours',now()-interval '12 hours') where reservation_id=bk;
+ -- A table still «сидят» since yesterday: seated 14 hours ago for an hour, never closed.
+ st:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '14 hours',arrived_at=now()-interval '14 hours',duration_min=60,business_date=y where id=st;
+ update public.reservation_tables set period=tstzrange(now()-interval '14 hours',now()-interval '13 hours') where reservation_id=st;
+ -- Older than 7 business days: not counted.
+ old:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Left long ago'),'startsAt',now()+interval '21 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('Y3')),'channel','call'))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '8 days 13 hours',business_date=today-8 where id=old;
+ update public.reservation_tables set period=tstzrange(now()-interval '8 days 13 hours',now()-interval '8 days 12 hours') where reservation_id=old;
+
+ x:=public.crm_hall_day(va,null)->'unclosed';
+ if x is distinct from jsonb_build_object('count',2,'firstDate',y) then raise exception 'Unclosed for the owner: %',x;end if;
+ -- Only on today's screen; a user without the cancel right sees only tables to close.
+ if public.crm_hall_day(va,y)->'unclosed'<>'null'::jsonb then raise exception 'Unclosed shown on a past day';end if;
+ perform pg_temp.as_user(current_setting('test.m'));
+ x:=public.crm_hall_day(va,null)->'unclosed';
+ if x is distinct from jsonb_build_object('count',1,'firstDate',y) then raise exception 'Unclosed without the cancel right: %',x;end if;
+ perform pg_temp.as_user(current_setting('test.u'));
+ -- Yesterday's open table still holds it today: nobody is seated there.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2)),'Стол Y2 ещё занят');
+
+ -- The booking: no «Пришли», no «Изменить»; cancel and no-show work, and undo returns it.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',bk,'{}'),'Бронь была на');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',bk,'{"partySize":3}'),'Этот день уже прошёл');
+ perform pg_temp.cmd('cancel',bk,'{"reason":"Не дозвонились"}');
+ if (select state from public.reservations where id=bk)<>'cancelled' then raise exception 'Past-day booking not cancelled';end if;
+ perform pg_temp.cmd('revert',bk,'{}');
+ perform pg_temp.cmd('no_show',bk,'{}');
+ if (select state from public.reservations where id=bk)<>'no_show' then raise exception 'Past-day no-show not written';end if;
+ perform pg_temp.cmd('revert',bk,'{}');
+ if (select state from public.reservations where id=bk)<>'booked' then raise exception 'Past-day no-show undo did not return the booking';end if;
+ perform pg_temp.cmd('no_show',bk,'{}');
+
+ -- The table: a departure time only for a past day, between arrival and now.
+ today_seat:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y4')),'partySize',2))->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',today_seat,jsonb_build_object('finishedAt',now())),'только для стола прошлого дня');
+ perform pg_temp.cmd('finish',today_seat,'{}');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',now()-interval '15 hours')),'раньше, чем пришли');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',now()+interval '1 minute')),'ещё не наступило');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,'{"finishedAt":"вчера"}'),'Проверьте время ухода');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,'{"finishedAt":90}'),'Проверьте время ухода');
+ if (select state from public.reservations where id=st)<>'seated' then raise exception 'Refused departure changed the table';end if;
+ -- Left half an hour into the booking: the period ends at the departure by the one rule.
+ left_at:=now()-interval '13 hours 30 minutes';
+ perform pg_temp.cmd('finish',st,jsonb_build_object('finishedAt',left_at));
+ select b.lo,b.hi into lo,hi from public.reservations r,private.crm_hall_table_bounds(r.state,r.starts_at,r.duration_min,r.arrived_at,r.finished_at,null)b where r.id=st;
+ select period into per from public.reservation_tables where reservation_id=st;
+ if (select state||'/'||finished_at from public.reservations where id=st) is distinct from 'finished/'||left_at or per<>tstzrange(lo,hi) or upper(per)<>left_at then
+  raise exception 'Backdated close stored %/% (period %)',(select state from public.reservations where id=st),(select finished_at from public.reservations where id=st),per;end if;
+ select details into x from public.audit_logs where entity_id=st and action_code='crm.reservation.finished' order by id desc limit 1;
+ if x->>'backdated' is distinct from 'true' or x->>'left' is distinct from to_char(left_at at time zone 'Europe/Moscow','HH24:MI') or x->>'date'<>y::text then
+  raise exception 'Backdated close audit: %',x;end if;
+ -- Undo from the notification works as for any close; closing again frees the table today.
+ perform pg_temp.cmd('revert',st,'{}');
+ if (select state||'/'||coalesce(finished_at::text,'-') from public.reservations where id=st)<>'seated/-' then raise exception 'Undo of a backdated close failed';end if;
+ perform pg_temp.cmd('finish',st,jsonb_build_object('finishedAt',left_at));
+ if public.crm_hall_day(va,null)->'unclosed'<>'null'::jsonb then raise exception 'Unclosed after closing everything: %',public.crm_hall_day(va,null)->'unclosed';end if;
+ today_seat:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2))->>'id')::uuid;
+ perform pg_temp.cmd('finish',today_seat,'{}');
+ delete from public.reservations where id=old;
+ raise notice 'PASS: left-over bookings and tables of past days';
+end $$;
+
 -- car plates are details: not readable from the table without crm.view_guest_details; live tables are not deleted directly
 do $$
 declare n integer;t uuid;begin

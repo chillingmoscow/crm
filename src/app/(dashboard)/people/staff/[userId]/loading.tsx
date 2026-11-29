@@ -4,7 +4,7 @@ import { StaffCardLoadingHeader } from "./_components/staff-card-loading-header"
 
 /**
  * Скелетон карточки сотрудника в той же раскладке, что и карточка
- * `card-layout.tsx`): шапка, вкладки и секции слева, панель справа. Шапка
+ * (`card-layout.tsx`): шапка, вкладки и секции слева, панель справа. Шапка
  * стоит ровно там, где будет настоящая, — сюда перелетает аватар из списка.
  */
 export default function StaffCardLoading() {

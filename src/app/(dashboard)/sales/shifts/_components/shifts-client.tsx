@@ -179,7 +179,10 @@ function sumMetric(days: SalesDay[], key: MetricKey) {
 export function ShiftsClient({
   initial,
   selection,
+  asideHidden = false,
 }: {
+  /** Боковая панель экрана смены скрыта (cookie) — первая отрисовка без прыжка. */
+  asideHidden?: boolean;
   /** Смены одного месяца (`initial.month`): из ссылки или текущий. */
   initial: SalesData;
   selection?: { date: string; tab: string };
@@ -648,6 +651,7 @@ export function ShiftsClient({
           key={drawer.n}
           day={drawer.day}
           tab={drawer.tab}
+          asideHidden={asideHidden}
           timezone={data.timezone}
           canAdjust={can("adjust")}
           onBack={() => setDrawer(null)}

@@ -1,4 +1,5 @@
 "use client";
+import { CardAsideToggle, CardBody, SummaryAction, SummaryCard, SummaryRow } from "@/components/shared/card-layout";
 import { unwrapAction } from "@/lib/actions/result";
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
@@ -87,6 +88,7 @@ function PanelCard({ children }: { children: React.ReactNode }) {
 export function DayScreen({
   day,
   tab,
+  asideHidden = false,
   timezone,
   canAdjust,
   onBack,
@@ -94,6 +96,8 @@ export function DayScreen({
 }: {
   day: SalesDay;
   tab: string;
+  /** Боковая панель скрыта (cookie) — первая отрисовка без прыжка. */
+  asideHidden?: boolean;
   timezone: string;
   canAdjust: boolean;
   onBack: () => void;
@@ -140,8 +144,9 @@ export function DayScreen({
     if (!saving) guard(onBack);
   };
 
+  // История грузится сразу: последние изменения видны в боковой панели.
   useEffect(() => {
-    if (activeTab !== "history" || events) return;
+    if (events) return;
     let live = true;
     salesHistory(day.id)
       .then(unwrapAction)
@@ -157,7 +162,7 @@ export function DayScreen({
     return () => {
       live = false;
     };
-  }, [activeTab, day.id, events]);
+  }, [day.id, events]);
 
   // Причина нужна, когда меняются показатели; правка одного комментария
   // уходит с готовой причиной.
@@ -299,12 +304,72 @@ export function DayScreen({
     </div>
   );
 
+  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  // Только то, чего нет в форме: производные показатели и последние правки.
+  const share = (part: number | null | undefined) =>
+    part != null && original.turnover ? `${Math.round((part / original.turnover) * 100)}%` : "—";
+  const average =
+    original.turnover != null && original.checks ? original.turnover / original.checks : null;
+  const eventTitle = (event: SalesEvent) =>
+    event.kind === "adjustment"
+      ? "Исправлены показатели"
+      : event.kind === "import"
+        ? "Смена перенесена"
+        : "Показатели обновлены";
+  const eventWho = (event: SalesEvent) =>
+    event.kind === "adjustment"
+      ? event.actor_name || "Сотрудник"
+      : event.kind === "import"
+        ? "Перенос из прежнего учёта"
+        : "Quick Resto";
+  const dayAside = (
+    <>
+      <SummaryCard title="Итог смены">
+        <div className="flex flex-col gap-1">
+          <span className="text-[13px] text-muted-foreground">Средний чек</span>
+          <span className="text-[22px] font-semibold leading-tight tabular-nums">
+            {average === null ? "—" : <Money value={average} />}
+          </span>
+        </div>
+        <dl className="flex flex-col gap-2">
+          <SummaryRow label="Кальяны в выручке">{share(original.hookah)}</SummaryRow>
+          <SummaryRow label="Бар в выручке">{share(original.bar)}</SummaryRow>
+          <SummaryRow label="Чаевые к выручке">{share(original.tips_total)}</SummaryRow>
+        </dl>
+      </SummaryCard>
+      <SummaryCard
+        title="Последние изменения"
+        action={<SummaryAction onClick={() => setActiveTab("history")}>Вся история</SummaryAction>}
+      >
+        {historyError ? (
+          <p className="text-[13px] text-destructive">Не удалось загрузить историю</p>
+        ) : events === null ? (
+          <TimelineSkeleton label="Загружаем историю" />
+        ) : events.length === 0 ? (
+          <p className="text-[13px] text-muted-foreground">Изменений пока нет</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {events.slice(0, 3).map((event) => (
+              <li key={event.id} className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium">{eventTitle(event)}</span>
+                <span className="text-xs text-muted-foreground">
+                  {eventWho(event)} · {formatDayMonthTime(event.created_at, new Date(), timezone)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SummaryCard>
+    </>
+  );
+
   return (
     <section
       ref={screen}
       tabIndex={-1}
       aria-label={title}
-      className="mx-auto w-full max-w-[720px] space-y-6 outline-none"
+      data-card-layout="sidebar"
+      className="w-full space-y-6 outline-none"
     >
       <Breadcrumbs
         items={[
@@ -320,8 +385,10 @@ export function DayScreen({
           { label: title },
         ]}
       />
+      <CardBody aside={dayAside} initialHidden={asideHidden}>
       <ProfileHeader
         name={title}
+        actions={<CardAsideToggle />}
         avatar={
           <div
             aria-hidden
@@ -549,6 +616,7 @@ export function DayScreen({
           </PanelCard>
         </TabsContent>
       </Tabs>
+      </CardBody>
       {canAdjust && (
         <SaveBar
           dirty={dirty}

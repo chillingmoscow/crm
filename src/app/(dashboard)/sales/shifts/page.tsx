@@ -1,3 +1,4 @@
+import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import {
@@ -52,6 +53,7 @@ export default async function SalesShiftsPage({
       key={initial.venueId}
       initial={initial}
       selection={selection}
+      asideHidden={await readCardAsideHidden()}
     />
   );
 }

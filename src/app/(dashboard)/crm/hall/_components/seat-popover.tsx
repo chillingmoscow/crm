@@ -6,6 +6,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { capacityText, tableFit } from "@/lib/hall/capacity";
@@ -40,14 +41,18 @@ export function SeatPopover({
   onBook,
   onClose,
   onSeated,
+  onCloseToday,
 }: {
   table: HallTable;
   defaultParty: number;
   onBook: () => void;
   onClose: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  /** «Не используется сегодня»: закрыть стол на рабочий день (окно закроется). */
+  onCloseToday: () => Promise<void>;
 }) {
   const hall = useHall();
+  const [closing, setClosing] = useState(false);
   const [party, setParty] = useState(defaultParty);
   const [guest, setGuest] = useState<GuestHit | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +86,18 @@ export function SeatPopover({
     roomy: { text: "большой стол", warn: false },
     sized: null,
   }[fit];
+
+  const closeToday = async () => {
+    if (pending || closing) return;
+    setClosing(true);
+    setError(null);
+    try {
+      await onCloseToday();
+    } catch (e) {
+      setError(errorText(e, "Не удалось закрыть стол на сегодня"));
+      setClosing(false);
+    }
+  };
 
   const submit = async () => {
     if (pending || blocked) return;
@@ -178,6 +195,16 @@ export function SeatPopover({
           )
         ) : (
           <Note icon={<Check />}>Броней на стол больше нет: разместим на 3 ч.</Note>
+        )}
+
+        {!closed && (
+          <label className="flex items-center justify-between gap-3 text-[13px]">
+            <span>
+              Не используется сегодня
+              <span className="block text-xs text-muted-foreground">Стол пропадёт из рассадки до конца дня</span>
+            </span>
+            <Switch checked={closing} disabled={pending || closing || occupied} onCheckedChange={(v) => v && void closeToday()} />
+          </label>
         )}
 
         {error && (

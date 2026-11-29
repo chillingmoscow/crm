@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, Phone, ScanFace, UserRound } from "lucide-react";
+import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, Phone, RotateCcw, ScanFace, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -45,6 +45,8 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  onReopen,
+  reopening = false,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -67,6 +69,9 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку брони в теле карточки. */
   onOpen: (r: HallDayReservation) => void;
+  /** Закрытый на сегодня стол — снова в работу. */
+  onReopen?: () => void;
+  reopening?: boolean;
 }) {
   const { kind, main, following } = model;
   const free = kind === "free";
@@ -102,6 +107,14 @@ export function TableCard({
           Забронировать
         </Button>
       </>
+    );
+  }
+  if (kind === "closed" && canAct && isToday && onReopen) {
+    actions = (
+      <Button size="sm" variant="outline" className="h-8 flex-1" status={reopening ? "pending" : undefined} onClick={stop(onReopen)}>
+        <RotateCcw />
+        Вернуть в работу
+      </Button>
     );
   }
   if (kind === "waiting" && main && canAct) {

@@ -8,6 +8,8 @@ import type { GuestHit } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { errorText } from "@/lib/actions/error-text";
+import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
@@ -64,6 +66,42 @@ export function TablesView() {
     });
   }, [highlight, undo]);
 
+  // «Не используется сегодня» — из окна посадки (закрыть) и с карточки закрытого стола (вернуть).
+  const [reopening, setReopening] = useState<ReadonlySet<string>>(new Set());
+  // Уведомление «не используется» с «Отменить»: когда стол вернули, оно уже не нужно.
+  const closedToasts = useRef(new Map<string, string | number>());
+  const setClosed = useCallback(async (t: HallTable, closed: boolean): Promise<void> => {
+    await hall.apply(await setTableClosedToday(t.id, closed));
+    highlight(t.id);
+    const shown = closedToasts.current.get(t.id);
+    if (shown !== undefined) toast.dismiss(shown);
+    closedToasts.current.delete(t.id);
+    if (closed) {
+      closedToasts.current.set(t.id, toast.success(`Стол ${t.code} не используется сегодня`, {
+        duration: UNDO_TOAST_MS,
+        action: { label: "Отменить", onClick: () => void reopen(t) },
+      }));
+    } else {
+      toast.success(`Стол ${t.code} снова в работе`);
+    }
+    // reopen объявлен ниже и стабилен через useCallback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hall, highlight]);
+  const reopen = useCallback(async (t: HallTable) => {
+    setReopening((s) => new Set(s).add(t.id));
+    try {
+      await setClosed(t, false);
+    } catch (e) {
+      toast.error(errorText(e, "Не удалось вернуть стол"));
+    } finally {
+      setReopening((s) => {
+        const next = new Set(s);
+        next.delete(t.id);
+        return next;
+      });
+    }
+  }, [setClosed]);
+
   return (
     <div className="space-y-8">
       {groups.map((g) => (
@@ -92,6 +130,8 @@ export function TablesView() {
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  onReopen={() => void reopen(t)}
+                  reopening={reopening.has(t.id)}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).
@@ -108,6 +148,10 @@ export function TablesView() {
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
                   onBook={() => book(t)}
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
+                  onCloseToday={async () => {
+                    await setClosed(t, true);
+                    setSeatId(null);
+                  }}
                 >
                   {card}
                 </SeatAnchor>
@@ -130,6 +174,7 @@ function SeatAnchor({
   defaultParty,
   onBook,
   onSeated,
+  onCloseToday,
   children,
 }: {
   table: HallTable;
@@ -139,6 +184,7 @@ function SeatAnchor({
   defaultParty: number;
   onBook: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  onCloseToday: () => Promise<void>;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -184,6 +230,7 @@ function SeatAnchor({
           onBook={onBook}
           onClose={() => onOpenChange(false)}
           onSeated={onSeated}
+          onCloseToday={onCloseToday}
         />
       </PopoverContent>
     </Popover>

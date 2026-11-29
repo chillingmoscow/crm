@@ -31,7 +31,6 @@ import {
   listQuickRestoTables,
   restoreVenueTable,
   saveVenueTable,
-  setVenueTableClosedToday,
 } from "../table-actions";
 import { createVenueHall, deleteVenueHall, renameVenueHall } from "../hall-actions";
 
@@ -49,7 +48,6 @@ export type VenueTableRow = {
   console: "ps4" | "ps5" | null;
   isVip: boolean;
   vipHourPrice: number | null;
-  closedToday: boolean;
   archived: boolean;
 };
 
@@ -59,7 +57,6 @@ const LABELS: Record<string, string> = {
   capacity: "Гостей",
   features: "Оснащение",
   note: "При рассадке",
-  closed: "Закрыт сегодня",
 };
 
 // Приставка и VIP — один столбец «Оснащение»: раньше это были два столбца из прочерков.
@@ -68,8 +65,7 @@ const COLUMNS = [
   { id: "name", defaultSize: 300 },
   { id: "capacity", defaultSize: 110 },
   { id: "features", defaultSize: 190 },
-  { id: "note", defaultSize: 260 },
-  { id: "closed", defaultSize: 150 },
+  { id: "note", defaultSize: 300 },
 ];
 
 // Столбец не уже своего заголовка (DS «Ширина столбца не уже его заголовка»).
@@ -79,7 +75,6 @@ const MIN_SIZE: Record<string, number> = {
   capacity: 80,
   features: 110,
   note: 120,
-  closed: 140,
 };
 
 const CONSOLE_OPTIONS = [
@@ -150,7 +145,7 @@ export function VenueTablesTab({
   quickResto: boolean;
 }) {
   const router = useRouter();
-  const st = useTableState({ tableId: "venue-tables.v5", columns: COLUMNS });
+  const st = useTableState({ tableId: "venue-tables.v6", columns: COLUMNS });
   const [pending, startTransition] = useTransition();
   const [showArchived, setShowArchived] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -263,25 +258,6 @@ export function VenueTablesTab({
             <span className="block truncate" data-tip={row.original.seatingNote}>{row.original.seatingNote}</span>
           ) : (
             <span className="text-muted-foreground">—</span>
-          ),
-      },
-      {
-        id: "closed",
-        header: LABELS.closed,
-        minSize: MIN_SIZE.closed,
-        cell: ({ row }) =>
-          row.original.archived ? (
-            "—"
-          ) : (
-            <Switch
-              checked={row.original.closedToday}
-              disabled={pending}
-              aria-label={`Не используется сегодня: стол ${row.original.code}`}
-              onClick={(e) => e.stopPropagation()}
-              onCheckedChange={(checked) =>
-                run(async () => unwrapAction(await setVenueTableClosedToday(venueId, row.original.id, checked)))
-              }
-            />
           ),
       },
       {

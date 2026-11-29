@@ -8,7 +8,6 @@ import {
   DUPLICATE_QUICKRESTO_TABLE_MESSAGE, DUPLICATE_TABLE_CODE_MESSAGE, venueTableSchema, type VenueTableInput,
 } from "@/lib/hall/schema";
 import { readVenueQuickRestoTables, type QuickRestoTablesResult } from "@/lib/hall/quickresto-tables";
-import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
 
 const FALLBACK = "Не удалось сохранить стол";
@@ -46,6 +45,25 @@ function revalidate(venueId: string) {
 }
 
 type Snapshot = { code: string; name: string };
+
+const codeOrder = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
+
+/**
+ * Порядок столов в зале — по номеру («2» раньше «10»): ручного «Выше/Ниже» больше нет,
+ * а соседство столов в подборе пар («Резервы») идёт по этому порядку. Вызывается после
+ * записи стола; сбой порядка не отменяет сохранённое — только пишется в лог.
+ */
+async function sortHallByCode(supabase: Awaited<ReturnType<typeof createClient>>, venueId: string, hallId: string) {
+  const { data, error } = await supabase
+    .from("venue_tables").select("id, code").eq("venue_id", venueId).eq("hall_id", hallId).is("archived_at", null);
+  if (error || !data?.length) {
+    if (error) console.error("sortHallByCode: read", error.message);
+    return;
+  }
+  const ids = [...data].sort((a, b) => codeOrder.compare(a.code, b.code)).map((r) => r.id);
+  const { error: rpcError } = await supabase.rpc("venue_tables_reorder", { p_venue: venueId, p_ids: ids });
+  if (rpcError) console.error("sortHallByCode: reorder", rpcError.message);
+}
 
 export async function saveVenueTable(
   venueId: string,
@@ -87,6 +105,7 @@ export async function saveVenueTable(
         .select("id");
       if (error) dbError(error);
       if (!data?.length) throw new Error("Стол не найден или в архиве");
+      if (moved || fields.includes("code")) await sortHallByCode(supabase, venueId, v.hallId);
       await writeAuditEvent({
         accountId, venueId, userId: user.id, actionCode: "crm.venue_table.updated",
         entityType: "venue_table", entityId: v.id,
@@ -104,6 +123,7 @@ export async function saveVenueTable(
     if (error) dbError(error);
     const id = data?.[0]?.id;
     if (!id) throw new Error(FALLBACK);
+    await sortHallByCode(supabase, venueId, v.hallId);
     await writeAuditEvent({
       accountId, venueId, userId: user.id, actionCode: "crm.venue_table.created",
       entityType: "venue_table", entityId: id, details: { code: v.code, name: v.name },
@@ -131,7 +151,7 @@ async function setArchived(venueId: string, rawId: string, archive: boolean): Pr
       : { archived_at: null, archived_by: null })
     .eq("id", id).eq("venue_id", venueId);
   const { data, error } = await (archive ? base.is("archived_at", null) : base.not("archived_at", "is", null))
-    .select("id, code, name");
+    .select("id, code, name, hall_id");
   if (error) dbError(error);
   // Идемпотентность: повтор по уже заархивированному/живому столу — успех без записи в журнал.
   if (!data?.length) {
@@ -140,7 +160,8 @@ async function setArchived(venueId: string, rawId: string, archive: boolean): Pr
     if (!row) throw new Error("Стол не найден");
     return;
   }
-  const t = data[0] as Snapshot;
+  const t = data[0] as Snapshot & { hall_id: string };
+  if (!archive) await sortHallByCode(supabase, venueId, t.hall_id);
   await writeAuditEvent({
     accountId, venueId, userId: user.id,
     actionCode: archive ? "crm.venue_table.archived" : "crm.venue_table.restored",
@@ -177,23 +198,4 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
     });
     revalidate(venueId);
   }, "Не удалось удалить стол");
-}
-
-/** «Не используется сегодня»: стол закрыт на текущую рабочую дату заведения (или снова открыт). */
-export async function setVenueTableClosedToday(venueId: string, rawId: string, closed: boolean): Promise<ActionResult> {
-  return actionResult(async () => {
-    const id = idSchema.parse(rawId);
-    const { supabase, user, accountId } = await scope(venueId);
-    const closedOn = closed ? await venueBusinessDateNow(venueId) : null;
-    const { data, error } = await supabase
-      .from("venue_tables").update({ closed_on: closedOn }).eq("id", id).eq("venue_id", venueId).is("archived_at", null)
-      .select("id, code, name");
-    if (error) dbError(error);
-    if (!data?.length) throw new Error("Стол не найден или в архиве");
-    await writeAuditEvent({
-      accountId, venueId, userId: user.id, actionCode: "crm.venue_table.updated",
-      entityType: "venue_table", entityId: id, details: { code: data[0].code, name: data[0].name, closedOn },
-    });
-    revalidate(venueId);
-  }, FALLBACK);
 }

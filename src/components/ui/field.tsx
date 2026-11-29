@@ -57,7 +57,7 @@ export function RequiredMark() {
 
 /**
  * Поле формы: подпись, контрол, подсказка, ошибка — одной разметкой
- * (DS «Form States»). Подпись `Label` 14px связана с полем через
+ * (DS «Поля формы»). Подпись `Label` 14px связана с полем через
  * `htmlFor`/`id`, подсказка и ошибка — через `aria-describedby`.
  *
  * @example

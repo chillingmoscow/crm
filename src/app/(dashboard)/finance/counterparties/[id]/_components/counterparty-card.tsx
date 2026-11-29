@@ -44,7 +44,7 @@ export type CounterpartyOperation = {
 type TabKey = "main" | "documents" | "purchases" | "operations" | "history" | "danger";
 
 /**
- * Карточка контрагента (docs/design-system.md § «Entity detail page»):
+ * Карточка контрагента (docs/design-system.md § «Карточка сущности»):
  * шапка с плиткой, вкладки по центру колонки 720px, реквизиты правятся на
  * месте и сохраняются общей полосой.
  */

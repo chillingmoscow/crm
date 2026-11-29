@@ -18,7 +18,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      // Sheerly underlined tab strip — bottom-border, active gets thick brand bar.
+      // Ряд вкладок с линией снизу; активная вкладка — подчёркивание 2px цвета foreground (DS «Вкладки»).
       "inline-flex items-center gap-0 border-b border-border w-full",
       className
     )}

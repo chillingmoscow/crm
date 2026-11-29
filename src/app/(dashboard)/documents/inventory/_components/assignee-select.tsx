@@ -176,7 +176,7 @@ export function PersonChip({
   const inner = (
     <>
       <AssigneeAvatar name={person.name} src={person.avatarUrl} muted />
-      {/* Кликабельное имя (DS → «Аватары и цвет»): синеет только имя, чип не меняется. */}
+      {/* Кликабельное имя (DS → «Аватары и изображения»): синеет только имя, чип не меняется. */}
       <span className={cn("truncate", href && "transition-colors duration-200 group-hover:text-brand group-focus-visible:text-brand")}>
         {person.name}
       </span>

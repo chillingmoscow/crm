@@ -97,10 +97,9 @@ const nextConfig: NextConfig = {
     ],
   },
   async redirects() {
-    // 301-redirects from pre-block-restructure URLs to the new
-    // block-namespaced paths (docs/MERGE_PLAN.md §6 Этап 1).
-    // Remove these once external bookmarks and search index have
-    // refreshed (~2 weeks after deployment).
+    // 301-redirects from old URLs to the current paths. The block
+    // restructure ones come from docs/MERGE_PLAN.md §6 Этап 1; keep them —
+    // users still have old bookmarks and in-app links.
     return [
       ...["tasks", "templates"].map((section) => ({
         source: "/schedule",

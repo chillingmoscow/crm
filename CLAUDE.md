@@ -33,15 +33,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `.env.local` копируется из [`.env.local.example`](.env.local.example): `NEXT_PUBLIC_SUPABASE_URL`/`ANON_KEY` берутся из `pnpm db:status`, серверные ключи (DaData, DeepSeek, SiliconFlow, SMTP) — по необходимости.
 
-**CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) гоняет `tsc --noEmit` + `pnpm lint`. Это и есть набор обязательных проверок перед push'ем — `next build` намеренно **не** проверяет типы и lint ([`next.config.ts`](next.config.ts) объясняет почему: Coolify OOM-ит на tsc).
+**CI** ([.github/workflows/ci.yml](.github/workflows/ci.yml)) гоняет `tsc --noEmit` + `pnpm lint`, скрипт-тесты инвариантов (`scripts/test-*.mjs|py`: зарплата, сверка дня, касса, поставки, гости, списания) и `node --test` для `src/lib/stock` и `src/lib/inventory`. Это и есть набор обязательных проверок перед push'ем — `next build` намеренно **не** проверяет типы и lint ([`next.config.ts`](next.config.ts) объясняет почему: Coolify OOM-ит на tsc). Остальные `*.test.mts` в CI не входят — гоняй их сам, если трогал соседний код.
+
+Карта всей документации — [`docs/README.md`](docs/README.md).
 
 ## Архитектура
 
 ### Route groups (`src/app/`)
 - `(auth)/` — публичные страницы login/register/forgot-password/verify-email/set-password (свой layout).
 - `(onboarding)/onboarding/` — флоу первого входа (создание аккаунта, инвайты), `actions.ts` рядом.
-- `(dashboard)/` — основное приложение под аутентификацией. Внутри модули: `crm/`, `finance/`, `knowledge/`, `notifications/`, `people/` (staff, roles), `org/` (account, venues), `settings/`, `profile/`, `dashboard/`. У каждого модуля свои server actions в `actions.ts`. Исключения: у `knowledge/` файла `actions.ts` нет — действия лежат в `src/lib/knowledge/*.ts` (файлы с `"use server"`: `pages.ts`, `required-reading.ts`, `reading-actions.ts`, `mentions.ts` и др.); у `inventory/` экшены разложены по доменам в `inventory/_actions/<домен>.ts` (`sync`, `assignment`, `documents`, `results`, `exclusions`, `resort`, `recount`, `draft`, `catalog`), общие хелперы — в `inventory/actions-shared.ts`. Импортировать нужный домен напрямую; barrel-реэкспорта намеренно нет, чтобы не тянуть весь модуль в клиентский граф.
-- `api/` — только то, что не укладывается в server actions: `cron/auto-archive-notifications`, `dadata/{address,party}` (прокси к DaData), `finance/transactions`.
+- `(dashboard)/` — основное приложение под аутентификацией. Модули: `dashboard/` (главная), `people/` (staff, candidates, payroll, roles, departments, automations), `schedule/`, `sales/` (shifts, statistics, additional), `org/` (account, legal-entities, venues, stores, audit), `finance/` (accounts, transactions, inbox, recurring, rules, categories, counterparties), `catalog/` (ингредиенты, блюда, полуфабрикаты), `documents/` (акты инвентаризации, приходные накладные, списания; экшены актов — в `inventory/`), `crm/` (гости), `knowledge/`, `notifications/`, `settings/`, `profile/`. Служебные: `dev/` (impersonate, table-lab), `payroll-preview/`. Меню — [`src/components/shared/nav-sections.ts`](src/components/shared/nav-sections.ts). Server actions модуля — в его `actions.ts` (или в `actions.ts` подраздела). Исключения: у `knowledge/` файла `actions.ts` нет — действия лежат в `src/lib/knowledge/*.ts` (файлы с `"use server"`: `pages.ts`, `required-reading.ts`, `reading-actions.ts`, `mentions.ts` и др.); у `inventory/` экшены разложены по доменам в `inventory/_actions/<домен>.ts` (`sync`, `assignment`, `documents`, `results`, `exclusions`, `resort`, `recount`, `draft`, `catalog`), общие хелперы — в `inventory/actions-shared.ts`. Импортировать нужный домен напрямую; barrel-реэкспорта намеренно нет, чтобы не тянуть весь модуль в клиентский граф.
+- `api/` — только то, что не укладывается в server actions: `cron/*` (фоновые задачи по расписанию: `sales-shifts` — общий обработчик Quick Resto с полосами, см. [`docs/sales-shifts.md`](docs/sales-shifts.md); зарплата, выплаты, повторяющиеся платежи, кандидаты, уведомления, web push), `webhooks/tilda` (анкеты кандидатов), `media` (приватные картинки с кэшем), `dadata/{address,party}` (прокси к DaData), `finance/transactions`, `schedule/image`, `people/candidate-photos`, `icons`. Cron-маршруты дёргают воркеры из `scripts/` (`sales-worker.mjs`, `payroll-worker.mjs`, `candidates-worker.mjs`, `crm-*.sh`).
 - [`src/middleware.ts`](src/middleware.ts) — обновление сессии Supabase на каждом запросе через `updateSession` из [`src/lib/supabase/middleware.ts`](src/lib/supabase/middleware.ts). Исключены `/api`, статика, `*.html` (GoTrue читает HTML-шаблоны писем из `/public/email-templates/`).
 
 ### Парадигма данных
@@ -71,14 +73,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Замены смен — таблица `schedule_shift_swaps` и `schedule_swap_command` (358): решает управляющий с `schedule.shift_assign`, ответ коллеги необязателен.
 
 ### Tenancy
-Трёхуровневая модель **Account → LegalEntity → Venue**. Действующая модель описана в [`docs/CURRENT_TENANCY.md`](docs/CURRENT_TENANCY.md); план слияния finance-tracker — [`docs/MERGE_PLAN.md`](docs/MERGE_PLAN.md). Старые URL (`/staff`, `/settings/roles`, `/settings/venues`, `/settings/account`, `/settings/profile`) — **301-redirect**ы в [`next.config.ts`](next.config.ts) на новые `/people/*`, `/org/*`, `/profile`.
+Трёхуровневая модель **Account → LegalEntity → Venue**. Действующая модель описана в [`docs/CURRENT_TENANCY.md`](docs/CURRENT_TENANCY.md); [`docs/MERGE_PLAN.md`](docs/MERGE_PLAN.md) — исторический план слияния finance-tracker (на его параграфы ссылаются миграции 032–045). Старые URL (`/staff`, `/settings/roles`, `/settings/venues`, `/settings/account`, `/settings/profile`) — **301-redirect**ы в [`next.config.ts`](next.config.ts) на новые `/people/*`, `/org/*`, `/profile`.
 
 ### Supabase: миграции и тесты
-- `supabase/migrations/` — линейная нумерация `NNN_*.sql` (на 20.11.2026 — 001–361 + один с timestamp-префиксом, оставленный для истории). Номер последней смотреть в `ls supabase/migrations | tail -1`, а не в этом файле: он отстаёт. Не переставлять и не редактировать применённые миграции.
+- `supabase/migrations/` — линейная нумерация `NNN_*.sql`. Номер последней смотреть в `ls supabase/migrations | tail -1` (и в `origin/main` перед выбором номера), а не в документации. Не переставлять и не редактировать применённые миграции.
 - **Создание новой**: `pnpm db:migrate <name>` запускает `supabase migration new`, который кладёт файл в формате `<timestamp>_<name>.sql`. Сразу **переименовать** в следующий по порядку `NNN_<name>.sql` (например `132_<name>.sql`), чтобы сохранить convention. Линейная нумерация — не косметика: она нужна, чтобы reviewer мог проверить «не разъехалась ли последовательность» и для self-hosted apply-флоу.
 - `supabase/seed.sql` — тестовые данные для локальной разработки (применяется автоматически при `pnpm db:reset`).
-- `supabase/tests/` — SQL-тесты (legal_entities, finance_module).
-- Прод — **self-hosted**, миграции катятся через SSH (см. memory `self_hosted_supabase.md`).
+- `supabase/tests/` — SQL-тесты по модулям (зарплата, продажи, график, склад, финансы и др.); в CI не запускаются, гонять локально против `pnpm db:reset`.
+- Прод — **self-hosted**, миграции катятся через SSH (см. memory `self_hosted_supabase.md`). Деплой приложения в Coolify **ручной**: мерж в `main` прод не выкатывает. Runbook'и — [`docs/ops-backups.md`](docs/ops-backups.md), [`docs/supabase-upgrade-runbook.md`](docs/supabase-upgrade-runbook.md).
 
 #### Конвенции при написании миграций (закрывают повторяющиеся advisor-баги)
 
@@ -119,7 +121,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Правило**: каждый PR, который меняет что-то видимое пользователю (новая фича, изменение существующего UI/UX, новые ограничения, новые ошибки), обязан **обновить или создать** соответствующую страницу в `docs/handbook/<module>/`.
 
-- Если фича попадает в существующий модуль (`crm/`, `finance/`, `knowledge/`, `notifications/`, `people/`, `org/`, `settings/`, `dashboard/`, `profile/`, `auth-onboarding/`) — дополни `index.md` или заведи отдельную страницу: `<module>/<feature>.md`.
+- Если фича попадает в существующий модуль (папки `docs/handbook/<module>/`, оглавление в порядке меню — в [`README.md`](docs/handbook/README.md)) — дополни `index.md` или заведи отдельную страницу: `<module>/<feature>.md`. Справка встроена и в само приложение (кнопки «?», например `schedule-help.tsx`) — при изменении поведения правь оба места.
 - Новый модуль — заведи новую папку из [`_template.md`](docs/handbook/_template.md) и добавь ссылку в [`README.md`](docs/handbook/README.md).
 - Если на момент PR пользовательский сценарий ещё не финален — допустимо оставить секции с `_TBD_`, но сама страница (или хотя бы пункт в ней) должна появиться. Это сигнал, что фича существует.
 - Пиши с точки зрения пользователя, а не разработчика. Никаких упоминаний server actions, RPC, имён колонок БД.

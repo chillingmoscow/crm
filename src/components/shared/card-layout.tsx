@@ -98,13 +98,15 @@ export function CardBody({ aside, children }: { aside?: ReactNode; children: Rea
             "xl:data-[open=false]:w-12 xl:data-[open=false]:duration-200",
           )}
         >
+          {/* Свёрнутая панель скрыта только с компьютера (`xl:invisible` —
+              не в фокусе и не для скринридера); на телефоне кнопок
+              сворачивания нет и сводка всегда под содержимым. */}
           <aside
             aria-label="Сводка"
-            inert={hidden}
             className={cn(
               "flex flex-col gap-4 xl:ml-8 xl:w-[340px]",
-              "xl:transition-opacity xl:duration-300 xl:ease-[var(--ease-soft)]",
-              hidden && "xl:pointer-events-none xl:opacity-0 xl:duration-150",
+              "xl:transition-[opacity,visibility] xl:duration-300 xl:ease-[var(--ease-soft)]",
+              hidden && "xl:invisible xl:opacity-0 xl:duration-150",
             )}
           >
             <div className="hidden h-9 items-center justify-between xl:flex">
@@ -116,11 +118,10 @@ export function CardBody({ aside, children }: { aside?: ReactNode; children: Rea
             {aside}
           </aside>
           <div
-            inert={open}
             className={cn(
               "absolute right-0 top-0 hidden xl:block",
-              "transition-opacity duration-300 ease-[var(--ease-soft)]",
-              open ? "pointer-events-none opacity-0 duration-150" : "opacity-100 delay-100",
+              "transition-[opacity,visibility] duration-300 ease-[var(--ease-soft)]",
+              open ? "invisible opacity-0 duration-150" : "visible opacity-100 delay-100",
             )}
           >
             <AsideButton label="Показать сводку" onClick={toggle}>

@@ -13,6 +13,7 @@ import { countRu } from "@/lib/format/plural";
 import type { HallCardVariant } from "@/lib/hall/view-prefs";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
+import { useGuestPrefetch } from "./use-guest-prefetch";
 
 export const NO_GUEST = "Гость без резерва";
 
@@ -312,6 +313,8 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
 /** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
 function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
   const label = guest?.name ?? NO_GUEST;
+  // Наведение на имя заранее грузит карточку гостя: нажатие откроет её без ожидания.
+  const prefetch = useGuestPrefetch(onOpen ? guest?.id : null);
   return (
     <div className="flex min-w-0 items-center gap-1">
       {onOpen ? (
@@ -319,6 +322,7 @@ function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() =>
           type="button"
           data-tip={label}
           onClick={stop(onOpen)}
+          {...prefetch}
           className="min-w-0 truncate rounded-sm text-left text-sm font-semibold outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
         >
           {label}

@@ -53,6 +53,38 @@ const defaultActions: GuestCardActions = {
 
 export type GuestCardChange = "create" | "update" | "archive" | "restore";
 
+/** То, что о госте уже известно до загрузки (из резерва): шапка карточки открывается сразу с ним. */
+export type GuestPreview = {
+  name: string;
+  photoUrl: string | null;
+  group: string | null;
+  discount: number | null;
+};
+
+/**
+ * Предзагрузка карточки при наведении на имя гостя: открытие берёт уже начатый
+ * запрос, а не ждёт новый. Запись живёт 30 секунд и забирается одним открытием.
+ */
+const PREFETCH_TTL_MS = 30_000;
+const prefetched = new Map<string, { at: number; result: Promise<ActionResult<GuestDetail>> }>();
+export function prefetchGuest(actions: GuestCardActions, venueId: string, id: string) {
+  const key = `${venueId}:${id}`;
+  const hit = prefetched.get(key);
+  if (hit && Date.now() - hit.at < PREFETCH_TTL_MS) return;
+  const result = actions.loadGuest(venueId, id).catch(
+    (): ActionResult<GuestDetail> => ({ ok: false, error: "Не удалось открыть карточку гостя" }),
+  );
+  prefetched.set(key, { at: Date.now(), result });
+}
+function takePrefetched(venueId: string, id: string): Promise<ActionResult<GuestDetail>> | null {
+  const key = `${venueId}:${id}`;
+  const hit = prefetched.get(key);
+  prefetched.delete(key);
+  return hit && Date.now() - hit.at < PREFETCH_TTL_MS ? hit.result : null;
+}
+const groupLine = (group: string | null | undefined, discount: number | null | undefined) =>
+  `${group ?? "Без группы"}${discount != null ? ` · скидка ${discount}%` : ""}`;
+
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 
 const dateTime = (v: string) =>
@@ -79,6 +111,14 @@ const show = (v: unknown) =>
       : v == null
         ? "—"
         : String(v);
+
+/** Превью как гость для аватара (фото и инициалы). */
+function previewGuest(p: GuestPreview): Guest {
+  return {
+    id: "", revision: 0, qrId: null, legacyId: null, archived: false, createdAt: "", updatedAt: "",
+    data: { name: p.name }, photoUrl: p.photoUrl,
+  };
+}
 
 export function GuestAvatar({ guest, large = false, zoom = false }: {
   guest: Guest;
@@ -183,13 +223,7 @@ function HistoryChanges({ children }: { children: ReactNode }) {
 function GuestCardSkeleton() {
   return (
     <div role="status" aria-label="Загружаем карточку" className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Skeleton className="size-14 shrink-0 rounded-full" />
-        <div className="min-w-0 flex-1 space-y-2">
-          <Skeleton className="h-5 w-1/2" />
-          <Skeleton className="h-4 w-1/3" />
-        </div>
-      </div>
+      {/* Аватар и имя — в шапке панели (из превью или после загрузки), здесь — вкладки и строки. */}
       <Skeleton className="h-9 w-full" />
       {[0, 1, 2, 3].map((i) => (
         <div key={i} className="space-y-1.5">
@@ -234,7 +268,8 @@ export type GuestCard = {
   saving: boolean;
   detail: GuestDetail | null;
   /** Прочитать гостя с сервера и открыть его карточку (до ответа — заглушка). */
-  openGuest: (id: string) => Promise<void>;
+  /** `preview` — имя, фото и группа из резерва: шапка видна сразу, тело — заглушкой до ответа. */
+  openGuest: (id: string, preview?: GuestPreview) => Promise<void>;
   /** Открыть уже прочитанную карточку (гость по ссылке, прочитанный сервером). */
   showGuest: (g: GuestDetail) => void;
   /** Новая карточка гостя. */
@@ -285,7 +320,8 @@ export function useGuestCard({
     [saving, setSaving] = useState(false),
     [historyMore, setHistoryMore] = useState(false),
     [tab, setTab] = useState("details"),
-    [confirm, setConfirm] = useState<"close" | "archive" | "restore" | null>(null);
+    [confirm, setConfirm] = useState<"close" | "archive" | "restore" | null>(null),
+    [preview, setPreview] = useState<GuestPreview | null>(null);
   const request = useRef(crypto.randomUUID()),
     detailSequence = useRef(0),
     file = useRef<HTMLInputElement>(null);
@@ -309,14 +345,15 @@ export function useGuestCard({
     setPhotoUrl(g.photoUrl ?? null);
   }, []);
   const openGuest = useCallback(
-    async (id: string) => {
+    async (id: string, nextPreview?: GuestPreview) => {
       const seq = ++detailSequence.current;
       setDetail(null);
+      setPreview(nextPreview ?? null);
       setOpen(true);
       setEditing(false);
       setTab("details");
       try {
-        const g = await unwrap(loadGuest(venueId, id));
+        const g = await unwrap(takePrefetched(venueId, id) ?? loadGuest(venueId, id));
         if (seq === detailSequence.current) present(g);
       } catch (e) {
         if (seq === detailSequence.current) {
@@ -482,14 +519,25 @@ export function useGuestCard({
   const shownConfirm = useExitValue(confirm);
   const shownDiscarding = shownConfirm === "close";
 
-  const title = editing ? (detail ? "Редактировать гостя" : "Новый гость") : (detail?.data.name ?? "Гость");
+  // Пока карточка грузится, шапка — из превью (имя, фото, группа из резерва), без пустого «Гость».
+  const shownPreview = !editing && !detail ? preview : null;
+  const title = editing
+    ? detail ? "Редактировать гостя" : "Новый гость"
+    : (detail?.data.name ?? shownPreview?.name ?? "Гость");
   const titleAccessory = detail?.archived ? <DrawerStatus label="В архиве" /> : undefined;
   // Шапка просмотра — как у мини-карточки резерва: аватар слева, имя, под ним группа.
-  const titleLeading = !editing && detail ? <GuestAvatar guest={detail} zoom /> : undefined;
+  const titleLeading =
+    !editing && detail ? (
+      <GuestAvatar guest={detail} zoom />
+    ) : shownPreview ? (
+      <GuestAvatar guest={previewGuest(shownPreview)} zoom />
+    ) : undefined;
   const description =
     !editing && detail
-      ? `${detail.data.groupTitle ?? "Без группы"}${detail.data.discountPercent != null ? ` · скидка ${detail.data.discountPercent}%` : ""}`
-      : undefined;
+      ? groupLine(detail.data.groupTitle, detail.data.discountPercent)
+      : shownPreview
+        ? groupLine(shownPreview.group, shownPreview.discount)
+        : undefined;
   const back = onBack ? (
     <Button variant="ghost" className="mr-auto" disabled={saving} onClick={onBack}>
       <ChevronLeft />

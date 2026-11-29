@@ -18,6 +18,7 @@ import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { useGuestPrefetch } from "./use-guest-prefetch";
 
 const LABELS: Record<string, string> = {
   time: "Время",
@@ -116,6 +117,7 @@ function TimeCell({ r }: { r: HallDayReservation }) {
 function GuestNameCell({ r }: { r: HallDayReservation }) {
   const { canViewGuests, selectReservation } = useHall();
   const g = r.guest;
+  const prefetch = useGuestPrefetch(g?.id);
   const className = cn("truncate font-medium", r.state === "cancelled" && "text-muted-foreground line-through");
   if (!g || !canViewGuests) return <span className={className} data-tip={g?.name}>{g?.name ?? NO_GUEST}</span>;
   return (
@@ -128,6 +130,7 @@ function GuestNameCell({ r }: { r: HallDayReservation }) {
         e.stopPropagation();
         selectReservation(r.id, "guest");
       }}
+      {...prefetch}
     >
       {g.name}
     </button>

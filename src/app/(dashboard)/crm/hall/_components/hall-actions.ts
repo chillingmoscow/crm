@@ -1,5 +1,5 @@
 import { createActionGate } from "@/lib/hall/action-gate";
-import type { GuestCardActions } from "@/components/crm/guest-card";
+import { prefetchGuest, type GuestCardActions } from "@/components/crm/guest-card";
 import * as guests from "../../guests/actions";
 import * as server from "../actions";
 
@@ -31,9 +31,15 @@ export const loadHallMonth = track(server.loadHallMonth);
 export const searchGuests = track(server.searchGuests);
 export const reservationCommand = track(server.reservationCommand);
 export const setTableClosedToday = track(server.setTableClosedToday);
+export const loadReservationHistory = track(server.loadReservationHistory);
 /** Карточка гостя в мини-карточке резерва (`useGuestCard`): действия базы гостей, учтённые в шлюзе. */
 export const guestCardActions: GuestCardActions = {
   loadGuest: track(guests.loadGuest),
   saveGuest: track(guests.saveGuest),
   uploadGuestPhoto: track(guests.uploadGuestPhoto),
 };
+
+/** Предзагрузка карточки гостя при наведении на его имя (`prefetchGuest`). */
+export function prefetchHallGuest(venueId: string, guestId: string) {
+  prefetchGuest(guestCardActions, venueId, guestId);
+}

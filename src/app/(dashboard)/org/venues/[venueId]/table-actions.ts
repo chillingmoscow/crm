@@ -4,7 +4,10 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { DUPLICATE_TABLE_CODE_MESSAGE, venueTableSchema, type VenueTableInput } from "@/lib/hall/schema";
+import {
+  DUPLICATE_QUICKRESTO_TABLE_MESSAGE, DUPLICATE_TABLE_CODE_MESSAGE, venueTableSchema, type VenueTableInput,
+} from "@/lib/hall/schema";
+import { readVenueQuickRestoTables, type QuickRestoTablesResult } from "@/lib/hall/quickresto-tables";
 import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
 
@@ -31,7 +34,9 @@ async function scope(venueId: string) {
 }
 
 function dbError(error: { code?: string; message: string }): never {
-  if (error.code === "23505") throw new Error(DUPLICATE_TABLE_CODE_MESSAGE);
+  if (error.code === "23505") {
+    throw new Error(error.message.includes("venue_tables_quickresto") ? DUPLICATE_QUICKRESTO_TABLE_MESSAGE : DUPLICATE_TABLE_CODE_MESSAGE);
+  }
   throw new Error(error.message);
 }
 
@@ -53,7 +58,7 @@ export async function saveVenueTable(
     const row = {
       hall_id: v.hallId, code: v.code, name: v.name,
       comfort_guests: v.comfortGuests, max_guests: v.maxGuests,
-      seating_note: v.seatingNote, description: v.description,
+      seating_note: v.seatingNote, description: v.description, quickresto_table_id: v.quickrestoTableId,
       console: v.console, is_vip: v.isVip, vip_hour_price: v.isVip ? v.vipHourPrice : null,
     };
     const { data: hall } = await supabase
@@ -69,7 +74,7 @@ export async function saveVenueTable(
 
     if (v.id) {
       const { data: current } = await supabase
-        .from("venue_tables").select("hall_id, code, name, comfort_guests, max_guests, seating_note, description, console, is_vip, vip_hour_price")
+        .from("venue_tables").select("hall_id, code, name, comfort_guests, max_guests, seating_note, description, quickresto_table_id, console, is_vip, vip_hour_price")
         .eq("id", v.id).eq("venue_id", venueId).maybeSingle();
       const moved = !!current && current.hall_id !== v.hallId;
       // Что поменялось — для строки журнала «Изменено: номер, вместимость».
@@ -106,6 +111,14 @@ export async function saveVenueTable(
     revalidate(venueId);
     return { id };
   }, FALLBACK);
+}
+
+/** Столы схемы Quick Resto этого заведения — для выбора «Стол в Quick Resto» в форме стола. */
+export async function listQuickRestoTables(venueId: string): Promise<ActionResult<QuickRestoTablesResult>> {
+  return actionResult(async () => {
+    const { accountId } = await scope(venueId);
+    return readVenueQuickRestoTables(accountId, venueId);
+  }, "Не удалось получить столы из Quick Resto");
 }
 
 async function setArchived(venueId: string, rawId: string, archive: boolean): Promise<void> {

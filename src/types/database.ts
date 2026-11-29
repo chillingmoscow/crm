@@ -4123,6 +4123,7 @@ export type Database = {
           max_guests: number
           min_guests: number
           name: string
+          quickresto_table_id: number | null
           seating_note: string | null
           sort_order: number
           updated_at: string
@@ -4146,6 +4147,7 @@ export type Database = {
           max_guests: number
           min_guests?: number
           name: string
+          quickresto_table_id?: number | null
           seating_note?: string | null
           sort_order?: number
           updated_at?: string
@@ -4169,6 +4171,7 @@ export type Database = {
           max_guests?: number
           min_guests?: number
           name?: string
+          quickresto_table_id?: number | null
           seating_note?: string | null
           sort_order?: number
           updated_at?: string

@@ -4,7 +4,7 @@ import { venueTableSchema, reservationInputSchema } from "./schema.ts";
 
 const table = {
   hallId: "11111111-1111-4111-8111-111111111111", code: "1", name: "Стол 1",
-  comfortGuests: 3, maxGuests: 4, seatingNote: "  ", description: null,
+  comfortGuests: 3, maxGuests: 4, seatingNote: "  ", description: null, quickrestoTableId: 7,
   console: null, isVip: false, vipHourPrice: null,
 };
 

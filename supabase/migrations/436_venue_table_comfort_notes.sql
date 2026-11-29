@@ -1,4 +1,5 @@
--- Столы: вместимость «комфортно / максимум» вместо «от–до», подсказка при рассадке и описание.
+-- Столы: вместимость «комфортно / максимум» вместо «от–до», подсказка при рассадке, описание
+-- и связь со столом Quick Resto.
 --
 -- «От» у стола не имело смысла: за стол на четверых можно посадить и одного, если
 -- других мест нет (Павел, 29.11.2026). Вместо нижней границы — комфортная вместимость:
@@ -15,15 +16,22 @@ alter table public.venue_tables
  add column comfort_guests integer check(comfort_guests between 1 and 60),
  add column seating_note text check(length(seating_note)<=300),
  add column description text check(length(description)<=2000),
+ add column quickresto_table_id integer check(quickresto_table_id>0),
  add constraint venue_tables_comfort_le_max check(comfort_guests is null or comfort_guests<=max_guests);
+
+-- Стол в Quick Resto — по его id в схеме столов (front.tablemanagement): id стабилен, номер
+-- стола там могут переименовать. Чек Quick Resto ссылается на стол этим id (table.id) —
+-- по нему потом выручка и время за столом. Один стол QR — одному живому столу заведения.
+create unique index venue_tables_quickresto on public.venue_tables(venue_id,quickresto_table_id)
+ where archived_at is null and quickresto_table_id is not null;
 
 update public.venue_tables set min_guests=1 where min_guests<>1;
 
-grant insert(comfort_guests,seating_note,description) on public.venue_tables to authenticated;
-grant update(comfort_guests,seating_note,description) on public.venue_tables to authenticated;
+grant insert(comfort_guests,seating_note,description,quickresto_table_id) on public.venue_tables to authenticated;
+grant update(comfort_guests,seating_note,description,quickresto_table_id) on public.venue_tables to authenticated;
 
 do $$declare c text;begin
- foreach c in array array['comfort_guests','seating_note','description'] loop
+ foreach c in array array['comfort_guests','seating_note','description','quickresto_table_id'] loop
   if not has_column_privilege('authenticated','public.venue_tables',c,'insert')
    or not has_column_privilege('authenticated','public.venue_tables',c,'update') then
    raise exception 'Права на колонку столов не применились: %',c;

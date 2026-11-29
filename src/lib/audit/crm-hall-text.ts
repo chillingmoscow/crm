@@ -50,6 +50,7 @@ const TABLE_FIELDS: Record<string, string> = {
   max_guests: "вместимость",
   seating_note: "подсказка при рассадке",
   description: "описание",
+  quickresto_table_id: "стол в Quick Resto",
   console: "приставка",
   is_vip: "VIP-комната",
   vip_hour_price: "цена часа",

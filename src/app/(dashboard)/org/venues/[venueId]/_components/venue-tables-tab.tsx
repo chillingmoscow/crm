@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
 import { ArchiveRestore, ArrowDown, ArrowUp, Archive, Pencil, Plus, Trash2 } from "lucide-react";
@@ -23,10 +23,12 @@ import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState } from "@/
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
 import { capacityText } from "@/lib/hall/capacity";
-import { DUPLICATE_TABLE_CODE_MESSAGE } from "@/lib/hall/schema";
+import type { QuickRestoTableOption } from "@/lib/hall/quickresto-tables-parse";
+import { DUPLICATE_QUICKRESTO_TABLE_MESSAGE, DUPLICATE_TABLE_CODE_MESSAGE } from "@/lib/hall/schema";
 import {
   archiveVenueTable,
   deleteVenueTable,
+  listQuickRestoTables,
   reorderVenueTables,
   restoreVenueTable,
   saveVenueTable,
@@ -44,6 +46,7 @@ export type VenueTableRow = {
   maxGuests: number;
   seatingNote: string | null;
   description: string | null;
+  quickrestoTableId: number | null;
   console: "ps4" | "ps5" | null;
   isVip: boolean;
   vipHourPrice: number | null;
@@ -101,6 +104,8 @@ type Draft = {
   maxGuests: string;
   seatingNote: string;
   description: string;
+  /** id стола Quick Resto строкой; "" — не связан. */
+  quickrestoTableId: string;
   console: string;
   isVip: boolean;
   vipHourPrice: string;
@@ -110,7 +115,7 @@ function draftOf(row: VenueTableRow | null, hallId: string): Draft {
   if (!row) {
     return {
       hallId, code: "", name: "", comfortGuests: "4", maxGuests: "4", seatingNote: "", description: "",
-      console: "", isVip: false, vipHourPrice: "",
+      quickrestoTableId: "", console: "", isVip: false, vipHourPrice: "",
     };
   }
   return {
@@ -122,6 +127,7 @@ function draftOf(row: VenueTableRow | null, hallId: string): Draft {
     maxGuests: String(row.maxGuests),
     seatingNote: row.seatingNote ?? "",
     description: row.description ?? "",
+    quickrestoTableId: row.quickrestoTableId == null ? "" : String(row.quickrestoTableId),
     console: row.console ?? "",
     isVip: row.isVip,
     vipHourPrice: row.vipHourPrice == null ? "" : String(row.vipHourPrice),
@@ -132,10 +138,13 @@ export function VenueTablesTab({
   venueId,
   halls,
   tables,
+  quickResto,
 }: {
   venueId: string;
   halls: VenueHallRow[];
   tables: VenueTableRow[];
+  /** Заведение импортировано из Quick Resto: столы можно связать со столами его схемы. */
+  quickResto: boolean;
 }) {
   const router = useRouter();
   const st = useTableState({ tableId: "venue-tables.v5", columns: COLUMNS });
@@ -152,6 +161,23 @@ export function VenueTablesTab({
   const [deleteHallError, setDeleteHallError] = useState<string | null>(null);
   const [archiveRow, setArchiveRow] = useState<VenueTableRow | null>(null);
   const [deleteRow, setDeleteRow] = useState<VenueTableRow | null>(null);
+  // Столы схемы Quick Resto — читаются один раз, при первом открытии формы стола.
+  const [qrTables, setQrTables] = useState<QuickRestoTableOption[] | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const drawerOpen = draft !== null;
+  useEffect(() => {
+    if (!drawerOpen || !quickResto || qrTables !== null) return;
+    let alive = true;
+    void listQuickRestoTables(venueId).then((res) => {
+      if (!alive) return;
+      if (!res.ok) setQrError(res.error);
+      else if (res.data.tables) setQrTables(res.data.tables);
+      else setQrError(res.data.reason);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [drawerOpen, quickResto, qrTables, venueId]);
 
   const hallName_ = (id: string) => halls.find((h) => h.id === id)?.name ?? "Зал";
 
@@ -373,6 +399,7 @@ export function VenueTablesTab({
             maxGuests: num(draft.maxGuests),
             seatingNote: draft.seatingNote,
             description: draft.description,
+            quickrestoTableId: draft.quickrestoTableId ? Number(draft.quickrestoTableId) : null,
             console: draft.console === "ps4" || draft.console === "ps5" ? draft.console : null,
             isVip: draft.isVip,
             vipHourPrice: draft.isVip && draft.vipHourPrice.trim() !== "" ? num(draft.vipHourPrice) : null,
@@ -448,6 +475,40 @@ export function VenueTablesTab({
   };
 
   const codeError = draftError && draftError === DUPLICATE_TABLE_CODE_MESSAGE ? draftError : undefined;
+  const qrDuplicateError = draftError && draftError === DUPLICATE_QUICKRESTO_TABLE_MESSAGE ? draftError : undefined;
+
+  // Выбор стола Quick Resto: группы по залам схемы; столы, уже связанные с другими
+  // живыми столами, видны, но недоступны.
+  const qrGroups = (() => {
+    if (!draft || !qrTables) return [];
+    const takenBy = new Map(
+      tables.filter((t) => !t.archived && t.id !== draft.id && t.quickrestoTableId != null)
+        .map((t) => [t.quickrestoTableId as number, t.code]),
+    );
+    const byHall = new Map<string, { value: string; label: string; disabled?: boolean }[]>();
+    for (const t of qrTables) {
+      const taken = takenBy.get(t.id);
+      byHall.set(t.hall, [
+        ...(byHall.get(t.hall) ?? []),
+        { value: String(t.id), label: taken ? `${t.title} · связан со столом ${taken}` : t.title, disabled: Boolean(taken) },
+      ]);
+    }
+    return [...byHall].map(([label, options]) => ({ label, options }));
+  })();
+  const qrOptions = [
+    { value: "", label: "Не связан" },
+    // Связанный стол, которого нет в списке: схема не загрузилась (связь остаётся) или
+    // стол удалили в Quick Resto — показываем по id.
+    ...(draft?.quickrestoTableId && !qrTables?.some((t) => String(t.id) === draft.quickrestoTableId)
+      ? [{ value: draft.quickrestoTableId, label: `id ${draft.quickrestoTableId}${qrTables ? " — нет в схеме" : ""}` }]
+      : []),
+  ];
+  // Подсказка «подходит по номеру»: стол Quick Resto с тем же номером, ещё ни с чем не связанный.
+  const qrByCode = draft && !draft.quickrestoTableId && qrTables
+    ? qrTables.find((t) =>
+        t.title.trim().toLowerCase() === draft.code.trim().toLowerCase()
+        && !tables.some((x) => !x.archived && x.id !== draft.id && x.quickrestoTableId === t.id))
+    : undefined;
 
   return (
     <div className="flex flex-col gap-4">
@@ -614,6 +675,35 @@ export function VenueTablesTab({
                 />
               )}
             </Field>
+            {quickResto ? (
+              <Field
+                label="Стол в Quick Resto"
+                error={qrDuplicateError}
+                hint={
+                  qrError ?? (qrByCode ? (
+                    <button
+                      type="button"
+                      className="text-brand hover:underline"
+                      onClick={() => patch({ quickrestoTableId: String(qrByCode.id) })}
+                    >
+                      Подходит по номеру: {qrByCode.title} ({qrByCode.hall}) — связать
+                    </button>
+                  ) : "По нему чеки Quick Resto относятся к этому столу")
+                }
+              >
+                {(control) => (
+                  <OptionSelect
+                    {...control}
+                    value={draft.quickrestoTableId}
+                    onValueChange={(v) => patch({ quickrestoTableId: v })}
+                    options={qrOptions}
+                    groups={qrGroups}
+                    disabled={qrTables === null && !qrError}
+                    placeholder={qrTables === null && !qrError ? "Загружаем столы…" : "Не связан"}
+                  />
+                )}
+              </Field>
+            ) : null}
             <Field label="Приставка">
               {(control) => (
                 <OptionSelect {...control} value={draft.console} onValueChange={(v) => patch({ console: v })} options={CONSOLE_OPTIONS} />
@@ -630,7 +720,7 @@ export function VenueTablesTab({
                 )}
               </Field>
             ) : null}
-            {draftError && !codeError ? (
+            {draftError && !codeError && !qrDuplicateError ? (
               <p role="alert" className="text-sm text-destructive">
                 {draftError}
               </p>

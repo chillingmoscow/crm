@@ -77,6 +77,8 @@ export const venueTableSchema = z.object({
   maxGuests: z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей"),
   seatingNote: z.string().trim().max(300, "Подсказка длиннее 300 знаков").transform((s) => s || null).nullable(),
   description: z.string().trim().max(2000, "Описание длиннее 2000 знаков").transform((s) => s || null).nullable(),
+  /** id стола в схеме Quick Resto; null — не связан. */
+  quickrestoTableId: z.number().int().positive("Проверьте стол Quick Resto").nullable(),
   console: z.enum(["ps4", "ps5"]).nullable(),
   isVip: z.boolean(),
   vipHourPrice: z.number({ message: "Проверьте цену часа" }).min(0, "Проверьте цену часа").max(1_000_000, "Проверьте цену часа").nullable(),
@@ -85,3 +87,5 @@ export type VenueTableInput = z.input<typeof venueTableSchema>;
 
 /** Текст ошибки повторного номера стола: сервер бросает его, форма привязывает к полю «Номер». */
 export const DUPLICATE_TABLE_CODE_MESSAGE = "Стол с таким номером уже есть";
+/** Стол Quick Resto уже связан с другим столом заведения. */
+export const DUPLICATE_QUICKRESTO_TABLE_MESSAGE = "Этот стол Quick Resto уже связан с другим столом";

@@ -26,8 +26,8 @@ function Unit({ children }: { children: ReactNode }) {
 export function HallOverview() {
   const { scope, nowMin, day, isToday } = useHall();
   const o = useMemo(
-    () => hallOverview(scope.tables, scope.reservations, nowMin, day.dayStartHour),
-    [scope, nowMin, day.dayStartHour],
+    () => hallOverview(scope.tables, scope.reservations, nowMin, day.dayStartHour, day.reservations),
+    [scope, nowMin, day.dayStartHour, day.reservations],
   );
 
   return (

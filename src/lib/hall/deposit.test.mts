@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { depositFor, depositForTables, depositStintHours } from "./deposit.ts";
+import { depositFor, depositStintHours } from "./deposit.ts";
 import type { HallTable } from "./types.ts";
 
 const t = (id: string, vip: boolean, price: number | null): HallTable => ({
@@ -29,29 +29,13 @@ test("deposit stint hours: shared vectors (same as the SQL test)", () => {
   for (const v of vectors) assert.equal(depositStintHours(v.start, v.dur, v.since, v.released), v.hours, v.name);
 });
 
-test("deposit by tables: booked time on VIP before a move is kept, VIP after a move counts from the move", () => {
-  const vip = t("v", true, 3000);
-  const reg = t("r", false, null);
+test("deposit stint hours: booked time on VIP before a move is kept, VIP after a move counts from the move", () => {
   // VIP 3 ч, пересадили на обычный через 1 ч 10 мин: 2 начатых часа за VIP.
-  assert.equal(depositForTables({ startMin: 0, durationMin: 180 }, [
-    { table: vip, sinceMin: null, releasedMin: 70 }, { table: reg, sinceMin: 70, releasedMin: null }]), 6000);
+  assert.equal(depositStintHours(0, 180, null, 70), 2);
   // VIP 2 ч, пересадили через 1 ч 10 мин: всё равно 2 начатых часа.
-  assert.equal(depositForTables({ startMin: 0, durationMin: 120 }, [
-    { table: vip, sinceMin: null, releasedMin: 70 }, { table: reg, sinceMin: 70, releasedMin: null }]), 6000);
+  assert.equal(depositStintHours(0, 120, null, 70), 2);
   // Обычный 3 ч, на VIP через 1 ч: 2 часа с момента пересадки.
-  assert.equal(depositForTables({ startMin: 0, durationMin: 180 }, [
-    { table: reg, sinceMin: null, releasedMin: 60 }, { table: vip, sinceMin: 60, releasedMin: null }]), 6000);
-});
-
-test("deposit after a move off VIP does not depend on arrival", () => {
-  const vip = t("v", true, 3000);
-  const reg = t("r", false, null);
-  // VIP 18:00–21:00, пришли в 18:40, пересадили в 19:10: за VIP — 18:00–19:10, 2 часа.
-  assert.equal(depositForTables({ startMin: 18 * 60, durationMin: 180 }, [
-    { table: vip, sinceMin: null, releasedMin: 19 * 60 + 10 }, { table: reg, sinceMin: 19 * 60 + 10, releasedMin: null }]), 6000);
-  // VIP 18:00–20:00, пришли в 17:00, пересадили в 19:30: за VIP — 18:00–19:30, 2 часа (не 3).
-  assert.equal(depositForTables({ startMin: 18 * 60, durationMin: 120 }, [
-    { table: vip, sinceMin: null, releasedMin: 19 * 60 + 30 }, { table: reg, sinceMin: 19 * 60 + 30, releasedMin: null }]), 6000);
-  // Без пересадки — часы брони, как бы ни пришли.
-  assert.equal(depositForTables({ startMin: 18 * 60, durationMin: 120 }, [{ table: vip, sinceMin: null, releasedMin: null }]), 6000);
+  assert.equal(depositStintHours(0, 180, 60, null), 2);
+  // VIP 18:00–20:00, пересадили в 19:30: за VIP — 18:00–19:30, 2 часа, как бы ни пришли.
+  assert.equal(depositStintHours(18 * 60, 120, null, 19 * 60 + 30), 2);
 });

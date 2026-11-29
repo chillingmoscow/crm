@@ -86,25 +86,12 @@ export function lateness(startMin: number, arrivedMin: number, channel: Channel)
   return Math.max(0, arrivedMin - startMin);
 }
 
-/** Доля занятых столов (без закрытых) в момент atMin; многостольная бронь считается по каждому столу. */
-export function occupancyAt(tables: HallTable[], rs: HallReservation[], atMin: number, nowMin: number): number {
-  const open = tables.filter((t) => !t.closedToday);
-  if (open.length === 0) return 0;
-  let busy = 0;
-  for (const t of open) {
-    const taken = rs.some((r) => {
-      if (!isActive(r) || !r.tableIds.includes(t.id)) return false;
-      let end = r.startMin + r.durationMin;
-      if (r.state === "seated") end = Math.max(end, nowMin); // засиделись — стол всё ещё занят
-      return r.startMin <= atMin && atMin < end;
-    });
-    if (taken) busy++;
-  }
-  return busy / open.length;
-}
-
-/** Отрезок занятости стола бронью. `overstay` — засиделись: стол занят до «сейчас» включительно, конца нет. */
-export type BusySpan = { reservationId: string; from: number; to: number; overstay: boolean };
+/**
+ * Отрезок занятости стола бронью. `overstay` — засиделись: стол занят до «сейчас»
+ * включительно, конца нет. `current` — текущий стол брони; false — прежний стол,
+ * отпущенный пересадкой (отрезок до момента пересадки, история).
+ */
+export type BusySpan = { reservationId: string; tableId: string; from: number; to: number; overstay: boolean; current: boolean };
 
 /**
  * Когда бронь занимает стол — так же, как база (ограничение пересечений и
@@ -126,14 +113,25 @@ export function busySpans(r: HallReservation, tableId: string, nowMin?: number):
     rows = [{ from: b.from, to: b.to, current: true, overstay: false }];
   }
   return rows.map((row) => {
+    const base = { reservationId: r.id, tableId, from: row.from, current: row.current };
     // Засиделись — по признаку базы (часы устройства могут отставать от её «сейчас»)
     // или, если зал не обновлялся, когда время брони вышло уже на экране.
     const seatedNow = r.state === "seated" && row.current && nowMin !== undefined;
     if (row.overstay || (seatedNow && row.to <= nowMin)) {
-      return { reservationId: r.id, from: row.from, to: nowMin === undefined ? row.to : Math.max(row.to, nowMin), overstay: true };
+      return { ...base, to: nowMin === undefined ? row.to : Math.max(row.to, nowMin), overstay: true };
     }
-    return { reservationId: r.id, from: row.from, to: row.to, overstay: false };
+    return { ...base, to: row.to, overstay: false };
   });
+}
+
+/** Столы, которые бронь занимала в этот день: строки базы (и прежние столы после пересадки) или текущие столы. */
+export function reservationTableIds(r: HallReservation): string[] {
+  return r.stints ? [...new Set(r.stints.map((s) => s.tableId))] : r.tableIds;
+}
+
+/** Вся занятость брони за день, по всем её столам (`busySpans`). */
+export function reservationSpans(r: HallReservation, nowMin?: number): BusySpan[] {
+  return reservationTableIds(r).flatMap((id) => busySpans(r, id, nowMin));
 }
 
 /** Пересекается ли занятость с промежутком [start, end): засидевшиеся держат и момент «сейчас». */

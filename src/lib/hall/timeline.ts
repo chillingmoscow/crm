@@ -1,5 +1,5 @@
-import { chartHours, occupiedSpan } from "./overview.ts";
-import { fitsTable, reservationStatus } from "./status.ts";
+import { chartHours } from "./overview.ts";
+import { busySpans, fitsTable, reservationStatus } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -54,39 +54,49 @@ export type BarKind = "seated" | "booked" | "late" | "done";
 
 export type TimelineBar<R extends HallReservation = HallReservation> = {
   r: R;
-  /** Отрезок плашки: сидят — с прихода до конца брони или до «сейчас», ушли — до ухода. */
+  /**
+   * Отрезок плашки — занятость стола по строкам базы (`busySpans`): сидят — с
+   * прихода (на новом столе после пересадки — с пересадки) до конца брони или до
+   * «сейчас», ушли — до ухода.
+   */
   from: number;
   to: number;
   kind: BarKind;
   /** Сидят сверх брони: с этой минуты плашка заштрихована; иначе null. */
   overFrom: number | null;
+  /** Прежний стол брони: гостей пересадили, отрезок — до пересадки (серая плашка). */
+  moved: boolean;
 };
 
 /**
- * Плашки стола: брони, где этот стол есть (многостольная бронь рисуется на
- * каждом своём столе). Отмены и неявки не рисуются.
+ * Плашки стола — по одной на каждый отрезок занятости этого стола бронью
+ * (`busySpans`, строки `stints` из `crm_hall_day`): многостольная бронь
+ * рисуется на каждом своём столе, пересаженная — на новом столе с момента
+ * пересадки и серым отрезком на прежнем. Отмены и неявки стол не занимают и
+ * не рисуются.
  */
 export function tableBars<R extends HallReservation>(
   t: HallTable, rs: R[], nowMin: number, isToday: boolean,
 ): TimelineBar<R>[] {
-  const now = isToday ? nowMin : -Infinity;
+  // У другого дня «сейчас» нет: засидевшихся до текущего момента не тянем.
+  const now = isToday ? nowMin : undefined;
   const bars: TimelineBar<R>[] = [];
   for (const r of rs) {
-    if (!r.tableIds.includes(t.id)) continue;
-    const span = occupiedSpan(r, now);
-    if (!span) continue;
     const end = r.startMin + r.durationMin;
-    let kind: BarKind = "booked";
-    if (r.state === "seated") kind = "seated";
-    else if (r.state === "finished") kind = "done";
-    else if (isToday && LATE.has(reservationStatus(r, nowMin, false).status)) kind = "late";
-    bars.push({
-      r,
-      from: span[0],
-      to: Math.max(span[0], span[1]),
-      kind,
-      overFrom: r.state === "seated" && isToday && nowMin > end ? end : null,
-    });
+    for (const span of busySpans(r, t.id, now)) {
+      let kind: BarKind = "booked";
+      if (!span.current || r.state === "finished") kind = "done";
+      else if (r.state === "seated") kind = "seated";
+      else if (isToday && LATE.has(reservationStatus(r, nowMin, false).status)) kind = "late";
+      bars.push({
+        r,
+        from: span.from,
+        to: Math.max(span.from, span.to),
+        kind,
+        overFrom: span.current && r.state === "seated" && isToday && span.overstay ? Math.max(span.from, end) : null,
+        moved: !span.current,
+      });
+    }
   }
   return bars.sort((a, b) => a.from - b.from);
 }

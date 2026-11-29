@@ -56,6 +56,8 @@ const NO_BARS: ViewBar[] = [];
  * шире — по броням), красная линия «сейчас» (только сегодня). Плашки по
  * статусу: сидят — тёмные, бронь — голубая, опаздывают — янтарная, ушли —
  * серая; переработка заштрихована; бронь на несколько столов — на каждом.
+ * Плашки — по занятости столов из базы (`stints`): пересаженные гости — на
+ * новом столе с момента пересадки, на прежнем — серый отрезок до пересадки.
  * Наведение на свободное место — пунктирная заготовка «+ 21:30» (шаг 30 мин),
  * клик бронирует ровно её («Новая бронь» с этим столом и временем); нет
  * заготовки — клик ничего не делает. Клик по плашке — выбор брони.
@@ -78,7 +80,7 @@ export function TimelineView() {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
       map.set(t.id, tableBars(t, day.reservations, nowMin, isToday).map((b) => ({
-        ...b, status: reservationBadge(b.r, day.reservations, nowMin, isToday).label,
+        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, day.reservations, nowMin, isToday).label,
       })));
     }
     return map;
@@ -134,9 +136,10 @@ export function TimelineView() {
     if (here && here.startMin === visibleSlot.startMin) openBooking({ tableIds: [t.id], startMin: visibleSlot.startMin });
   }, [openBooking]);
 
+  // Из подбора — с его условиями: время, гости, продолжительность, PlayStation, VIP.
   const bookFit = useCallback(
-    (t: HallTable) => openBooking({ tableIds: [t.id], startMin: finder.startMin }),
-    [openBooking, finder.startMin],
+    (t: HallTable) => openBooking({ tableIds: [t.id], ...finder }),
+    [openBooking, finder],
   );
 
   // Задержка появления плашек — сквозная по всем строкам.
@@ -327,7 +330,7 @@ const TimelineRow = memo(function TimelineRow({
       >
         {bars.map((bar, i) => (
           <Bar
-            key={bar.r.id}
+            key={`${bar.r.id}:${bar.from}`}
             bar={bar}
             range={range}
             delay={barDelay + i}

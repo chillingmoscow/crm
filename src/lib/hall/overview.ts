@@ -1,11 +1,12 @@
-import { reservationStatus } from "./status.ts";
+import { busySpans, reservationSpans, reservationStatus } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
  * Обзор экрана «Зал»: показатели и загрузка по часам выбранного зала.
- * Считается по фактам броней: сидят — с прихода до конца брони (засидевшиеся
- * держат стол до «сейчас»), ушли — с прихода до ухода, ждём — по времени брони.
- * Отменённые и неявки стол не занимают.
+ * Занятость столов — по строкам базы (`busySpans`, `stints` из `crm_hall_day`):
+ * сидят — с прихода (на новом столе после пересадки — с пересадки), засидевшиеся
+ * держат стол до «сейчас», прежний стол — до пересадки. Отменённые и неявки стол
+ * не занимают.
  */
 
 export type HourBar = {
@@ -69,28 +70,13 @@ export function hallGroups(
   ].filter((g) => g.tables.length > 0);
 }
 
-/** Отрезок, когда бронь занимает стол: [from, to); не занимает — null. */
-export function occupiedSpan(r: HallReservation, nowMin: number): [number, number] | null {
-  const end = r.startMin + r.durationMin;
-  switch (r.state) {
-    case "booked": return [r.startMin, end];
-    case "seated": return [r.arrivedMin ?? r.startMin, Math.max(end, nowMin)];
-    case "finished": return [r.arrivedMin ?? r.startMin, r.finishedMin ?? end];
-    default: return null;
-  }
-}
-
-/** Доля столов в работе, занятых в минуту atMin. */
-export function loadAt(tables: HallTable[], rs: HallReservation[], atMin: number, nowMin: number): number {
+/** Доля столов в работе, занятых в минуту atMin (по `busySpans`: строки базы, засидевшиеся — до «сейчас»). */
+export function loadAt(tables: HallTable[], rs: HallReservation[], atMin: number, nowMin?: number): number {
   const live = tables.filter(isLiveTable);
   if (live.length === 0) return 0;
   let busy = 0;
   for (const t of live) {
-    const taken = rs.some((r) => {
-      if (!r.tableIds.includes(t.id)) return false;
-      const span = occupiedSpan(r, nowMin);
-      return span !== null && span[0] <= atMin && atMin < span[1];
-    });
+    const taken = rs.some((r) => busySpans(r, t.id, nowMin).some((b) => b.from <= atMin && atMin < b.to));
     if (taken) busy++;
   }
   return busy / live.length;
@@ -113,11 +99,10 @@ export function chartHours(rs: HallReservation[], nowMin: number, dayStartHour: 
   const dayTo = dayFrom + 1440;
   let from = DEFAULT_FROM;
   let to = DEFAULT_TO;
-  for (const r of rs) {
-    const span = occupiedSpan(r, nowMin);
-    if (!span) continue;
-    from = Math.min(from, Math.floor(span[0] / 60) * 60);
-    to = Math.max(to, Math.ceil(span[1] / 60) * 60);
+  const now = Number.isFinite(nowMin) ? nowMin : undefined;
+  for (const span of rs.flatMap((r) => reservationSpans(r, now))) {
+    from = Math.min(from, Math.floor(span.from / 60) * 60);
+    to = Math.max(to, Math.ceil(span.to / 60) * 60);
   }
   if (nowMin >= dayFrom && nowMin < dayTo) {
     from = Math.min(from, Math.floor(nowMin / 60) * 60);
@@ -130,8 +115,14 @@ export function chartHours(rs: HallReservation[], nowMin: number, dayStartHour: 
   return hours;
 }
 
+/**
+ * `occupancy` — брони, чья занятость идёт в загрузку по часам (по умолчанию `rs`):
+ * экран передаёт все брони дня, чтобы прежний стол брони, пересаженной в другой
+ * зал, остался в загрузке этого зала до пересадки.
+ */
 export function hallOverview(
   tables: HallTable[], rs: HallReservation[], nowMin: number, dayStartHour: number,
+  occupancy: HallReservation[] = rs,
 ): HallOverview {
   const live = tables.filter(isLiveTable);
   const seated = rs.filter((r) => r.state === "seated");
@@ -142,7 +133,7 @@ export function hallOverview(
   const hours = chartHours(rs, nowMin, dayStartHour);
   const bars: HourBar[] = hours.map((h) => ({
     hourMin: h,
-    share: loadAt(tables, rs, h + 30, nowMin),
+    share: loadAt(tables, occupancy, h + 30, nowMin),
     phase: h + 60 <= nowMin ? "past" : h <= nowMin ? "now" : "ahead",
   }));
 
@@ -154,7 +145,7 @@ export function hallOverview(
     const ahead = Math.max(rangeFrom, Math.ceil(nowMin / 30) * 30);
     const start = ahead < rangeTo ? ahead : rangeFrom;
     for (let m = start; m < rangeTo; m += 30) {
-      const share = loadAt(tables, rs, m, nowMin);
+      const share = loadAt(tables, occupancy, m, nowMin);
       if (share > 0 && (!peak || share > peak.share)) peak = { atMin: m, share };
     }
   }

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chartHours, hallGroups, hallOccupancy, hallOverview, hallScope, loadAt, occupiedSpan } from "./overview.ts";
+import { chartHours, hallGroups, hallOccupancy, hallOverview, hallScope, loadAt } from "./overview.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
@@ -13,14 +13,41 @@ const res = (id: string, extra: Partial<HallReservation> = {}): HallReservation 
   channel: "call", lateMin: null, ...extra,
 });
 
-test("occupied span follows facts", () => {
-  assert.deepEqual(occupiedSpan(res("a"), 1000), [1200, 1320]);
-  assert.deepEqual(occupiedSpan(res("a", { state: "seated", arrivedMin: 1190 }), 1250), [1190, 1320]);
-  // засидевшиеся держат стол до «сейчас»
-  assert.deepEqual(occupiedSpan(res("a", { state: "seated", arrivedMin: 1200 }), 1400), [1200, 1400]);
-  assert.deepEqual(occupiedSpan(res("a", { state: "finished", arrivedMin: 1205, finishedMin: 1280 }), 1400), [1205, 1280]);
-  assert.equal(occupiedSpan(res("a", { state: "cancelled" }), 1000), null);
-  assert.equal(occupiedSpan(res("a", { state: "no_show" }), 1000), null);
+test("load follows the database stints: a seated move holds the new table from the move, the old one until it", () => {
+  const ts = [table("t1"), table("t2")];
+  // Пришли в 20:00 за t1, в 20:50 пересадили за t2; бронь до 22:00.
+  const moved = res("m", {
+    state: "seated", tableIds: ["t2"], arrivedMin: 1200, startMin: 1200, durationMin: 120,
+    stints: [
+      { tableId: "t1", fromMin: 1200, toMin: 1250, current: false },
+      { tableId: "t2", fromMin: 1250, toMin: 1320, current: true },
+    ],
+  });
+  assert.equal(loadAt(ts, [moved], 1220, 1260), 0.5); // до пересадки — t1
+  assert.equal(loadAt(ts, [moved], 1260, 1260), 0.5); // после — t2, t1 свободен
+  assert.equal(loadAt([table("t1")], [moved], 1260, 1260), 0, "the old table is free after the move");
+  assert.equal(loadAt([table("t2")], [moved], 1220, 1260), 0, "the new table was not taken before the move");
+  // Засиделись: текущий стол — до «сейчас».
+  const over = res("o", { state: "seated", arrivedMin: 1200, durationMin: 60, stints: [{ tableId: "t1", fromMin: 1200, toMin: 1300, current: true, overstay: true }] });
+  assert.equal(loadAt([table("t1")], [over], 1290, 1300), 1);
+  // Отмена стол не занимает (строк базы нет).
+  assert.equal(loadAt([table("t1")], [res("c", { state: "cancelled", stints: [] })], 1250, 1000), 0);
+});
+
+test("overview load of a hall keeps the old table of a booking moved to another hall", () => {
+  const ts = [table("t1"), table("t2", { hallId: "h2" })];
+  const moved = res("m", {
+    state: "seated", tableIds: ["t2"], arrivedMin: 1200, startMin: 1200, durationMin: 120,
+    stints: [
+      { tableId: "t1", fromMin: 1200, toMin: 1250, current: false },
+      { tableId: "t2", fromMin: 1250, toMin: 1320, current: true },
+    ],
+  });
+  const scope = hallScope(ts, [moved], "h1");
+  assert.equal(scope.reservations.length, 0, "the booking is now in the other hall");
+  const o = hallOverview(scope.tables, scope.reservations, 1300, 9, [moved]);
+  assert.equal(o.bars.find((b) => b.hourMin === 1200)?.share, 1, "20:00–21:00 the guests sat at t1");
+  assert.equal(o.guestsNow, 0);
 });
 
 test("finished bookings still count in past load", () => {

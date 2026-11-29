@@ -95,7 +95,7 @@ test("bars: a booking on two tables is drawn on each of them", () => {
 });
 
 test("barBox clamps a bar running past the axis", () => {
-  const box = barBox({ r: res(), from: 1560, to: 1700, kind: "booked", overFrom: null }, RANGE);
+  const box = barBox({ r: res(), from: 1560, to: 1700, kind: "booked", overFrom: null, moved: false }, RANGE);
   assert.ok(Math.abs(box.left + box.width - 100) < 1e-9);
 });
 
@@ -149,4 +149,48 @@ test("slot: overstaying guests end at now — slot starts right after, never far
     const slot = slotAt(p, t, [over], { nowMin: 1207, isToday: true, range: RANGE });
     if (slot) assert.ok(slot.startMin - p <= 30, `pointer ${p} → ${slot.startMin}`);
   }
+});
+
+test("bars: a seated move shows the guests on the new table from the move and a muted stint on the old one", () => {
+  // Пришли в 20:00 за t1, в 20:50 пересадили за t2; бронь 20:00–22:00.
+  const moved = res({
+    id: "m", state: "seated", tableIds: ["t2"], startMin: 1200, arrivedMin: 1200, durationMin: 120,
+    stints: [
+      { tableId: "t1", fromMin: 1200, toMin: 1250, current: false },
+      { tableId: "t2", fromMin: 1250, toMin: 1320, current: true },
+    ],
+  });
+  // За t2 раньше вечером сидели другие и ушли в 20:40 — плашки не накладываются.
+  const left = res({
+    id: "left", state: "finished", tableIds: ["t2"], startMin: 1080, arrivedMin: 1080, finishedMin: 1240, durationMin: 180,
+    stints: [{ tableId: "t2", fromMin: 1080, toMin: 1240, current: true }],
+  });
+  const t2 = tableBars(table("t2"), [moved, left], 1270, true);
+  assert.deepEqual(t2.map((b) => [b.r.id, b.from, b.to, b.kind, b.moved]), [
+    ["left", 1080, 1240, "done", false],
+    ["m", 1250, 1320, "seated", false],
+  ]);
+  const t1 = tableBars(table("t1"), [moved, left], 1270, true);
+  assert.deepEqual(t1.map((b) => [b.r.id, b.from, b.to, b.kind, b.moved]), [["m", 1200, 1250, "done", true]]);
+});
+
+test("bars: moved there and back draws two stints on the same table", () => {
+  const r = res({
+    id: "b", state: "seated", tableIds: ["t1"], startMin: 1200, arrivedMin: 1200, durationMin: 180,
+    stints: [
+      { tableId: "t1", fromMin: 1200, toMin: 1230, current: false },
+      { tableId: "t2", fromMin: 1230, toMin: 1260, current: false },
+      { tableId: "t1", fromMin: 1260, toMin: 1380, current: true },
+    ],
+  });
+  assert.deepEqual(tableBars(table("t1"), [r], 1270, true).map((b) => [b.from, b.to, b.moved]), [[1200, 1230, true], [1260, 1380, false]]);
+});
+
+test("bars: the server overstay flag hatches the tail even if the device clock lags", () => {
+  const r = res({
+    state: "seated", startMin: 1080, arrivedMin: 1080, durationMin: 120,
+    stints: [{ tableId: "t1", fromMin: 1080, toMin: 1262, current: true, overstay: true }],
+  });
+  const [bar] = tableBars(table(), [r], 1199, true); // часы устройства отстают
+  assert.deepEqual([bar.from, bar.to, bar.overFrom], [1080, 1262, 1200]);
 });

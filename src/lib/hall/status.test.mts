@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  reservationStatus, tableState, statusLabel, statusTone, lateness, occupancyAt, fitsTable,
+  reservationStatus, tableState, statusLabel, statusTone, lateness, fitsTable, reservationSpans, reservationTableIds,
 } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -106,11 +106,18 @@ test("fitsTable closed / console / vip", () => {
   assert.equal((fitsTable(table("t1"), [], { ...q, console: true }) as { reason: string }).reason, "no_console");
   assert.equal((fitsTable(table("t1"), [], { ...q, vip: true }) as { reason: string }).reason, "not_vip");
 });
-test("occupancyAt counts multi-table booking once per table", () => {
-  const tables = [table("t1"), table("t2"), table("t3"), table("t4")];
-  const r = res({ tableIds: ["t1", "t2"] });
-  assert.equal(occupancyAt(tables, [r], 1250, 1000), 0.5);
-  assert.equal(occupancyAt(tables, [r], 1000, 1000), 0);
+test("reservation spans: every table the booking held this day, the old table marked not current", () => {
+  const r = res({
+    state: "seated", tableIds: ["t2"], startMin: 1200, arrivedMin: 1200, durationMin: 120,
+    stints: [
+      { tableId: "t1", fromMin: 1200, toMin: 1250, current: false },
+      { tableId: "t2", fromMin: 1250, toMin: 1320, current: true },
+    ],
+  });
+  assert.deepEqual(reservationTableIds(r), ["t1", "t2"]);
+  assert.deepEqual(reservationSpans(r).map((b) => [b.tableId, b.from, b.to, b.current]), [["t1", 1200, 1250, false], ["t2", 1250, 1320, true]]);
+  // Без строк базы — текущие столы брони.
+  assert.deepEqual(reservationTableIds(res({ tableIds: ["t1", "t3"] })), ["t1", "t3"]);
 });
 
 test("fitsTable respects overstay", () => {

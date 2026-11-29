@@ -15,24 +15,16 @@ export function depositStintHours(startMin: number, durationMin: number, sinceMi
   return Math.ceil(Math.max(0, to - b.from) / 60);
 }
 
-/** Стол брони для депозита: с какого момента взят и когда отпущен пересадкой (null — текущий). */
-export type DepositTableRow = { table: HallTable; sinceMin: number | null; releasedMin: number | null };
-
 /**
- * Депозит — как `private.crm_reservation_deposit` (425): по каждому столу брони за
- * VIP — цена часа × начатые часы его отрезка (`depositStintHours`). Пересадка с VIP
- * оставляет часы брони за VIP до пересадки, на VIP — считает с момента пересадки.
+ * Депозит новой брони — как `private.crm_reservation_deposit` (425) без пересадок:
+ * по каждому VIP-столу цена часа × начатые часы брони (`depositStintHours`).
+ * Депозит после пересадки клиент не предсказывает — его считает база.
  */
-export function depositForTables(booking: { startMin: number; durationMin: number }, rows: DepositTableRow[]): number {
+export function depositFor(tables: HallTable[], durationMin: number): number {
   let sum = 0;
-  for (const row of rows) {
-    if (!row.table.isVip || row.table.vipHourPrice == null) continue;
-    sum += row.table.vipHourPrice * depositStintHours(booking.startMin, booking.durationMin, row.sinceMin, row.releasedMin);
+  for (const table of tables) {
+    if (!table.isVip || table.vipHourPrice == null) continue;
+    sum += table.vipHourPrice * depositStintHours(0, durationMin, null, null);
   }
   return sum;
-}
-
-/** Депозит новой брони: все столы — на всё её время. */
-export function depositFor(tables: HallTable[], durationMin: number): number {
-  return depositForTables({ startMin: 0, durationMin }, tables.map((table) => ({ table, sinceMin: null, releasedMin: null })));
 }

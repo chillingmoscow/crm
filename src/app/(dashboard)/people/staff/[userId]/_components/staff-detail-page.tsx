@@ -140,7 +140,6 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import {
-  CardAsideToggle,
   CardBody,
   CardLayoutFrame,
   SummaryAction,
@@ -1169,7 +1168,6 @@ export function StaffDetailPage({
         <CardBody aside={staffAside} initialHidden={asideHidden}>
         <ProfileHeader
           name={displayName}
-          actions={<CardAsideToggle />}
           avatarUrl={avatarUrl}
           flightId={profile.id}
           avatarBadge={

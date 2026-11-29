@@ -12,7 +12,6 @@ import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import {
-  CardAsideToggle,
   CardBody,
   CardLayoutFrame,
   SummaryAction,
@@ -237,15 +236,12 @@ export function VenueDetailPage({
               </div>
             }
             actions={
-              <div className="flex items-center gap-2">
-                {isArchived && isOwner ? (
-                  <Button variant="outline" size="sm" onClick={() => setRestoreOpen(true)}>
-                    <RotateCcw className="size-4" />
-                    Восстановить
-                  </Button>
-                ) : null}
-                <CardAsideToggle />
-              </div>
+              isArchived && isOwner ? (
+                <Button variant="outline" size="sm" onClick={() => setRestoreOpen(true)}>
+                  <RotateCcw className="size-4" />
+                  Восстановить
+                </Button>
+              ) : undefined
             }
           >
             {context ? <span className="text-sm text-muted-foreground">{context}</span> : null}

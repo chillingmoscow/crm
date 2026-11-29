@@ -1,5 +1,5 @@
 "use client";
-import { CardAsideToggle, CardBody, SummaryAction, SummaryCard, SummaryRow } from "@/components/shared/card-layout";
+import { CardBody, SummaryAction, SummaryCard, SummaryRow } from "@/components/shared/card-layout";
 import { unwrapAction } from "@/lib/actions/result";
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
@@ -388,7 +388,6 @@ export function DayScreen({
       <CardBody aside={dayAside} initialHidden={asideHidden}>
       <ProfileHeader
         name={title}
-        actions={<CardAsideToggle />}
         avatar={
           <div
             aria-hidden

@@ -1,16 +1,13 @@
 "use client";
 
 import {
-  createContext,
   useCallback,
-  useContext,
   useState,
   type HTMLAttributes,
   type ReactNode,
 } from "react";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { CARD_ASIDE_COOKIE } from "./card-layout-cookie";
 import { PageFrame } from "./page-frame";
@@ -19,16 +16,14 @@ import { PageFrame } from "./page-frame";
  * ПРОБА раскладки карточки сущности на широком экране (29.11.2026):
  * слева шапка, вкладки и содержимое, справа закреплённая боковая панель со
  * сводкой, которой нет в формах (итоги месяца, «О сотруднике», последние
- * события). Панель скрывается кнопкой в шапке, тогда содержимое плавно
- * встаёт по центру. Пробные экраны: сотрудник, заведение, смена, права должности.
+ * события). Панель сворачивается «»» в её заголовке в узкую полоску,
+ * содержимое плавно встаёт по центру. Пробные экраны: сотрудник, заведение, смена, права должности.
  * Остальные карточки живут по-старому (`ProfilePageFrame`, колонка 720px)
  * до решения.
  *
  * Метка `data-card-layout` на рамке: по ней общие компоненты (вкладки,
  * журнал, расчёт оплаты) не центрируются в 720px.
  */
-const AsideContext = createContext<{ hidden: boolean; toggle: () => void } | null>(null);
-
 /** Рамка пробной карточки: `PageFrame` на всю ширину. */
 export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
@@ -42,15 +37,15 @@ export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivE
 
 /**
  * Тело карточки: основная колонка (`children`: шапка, вкладки, содержимое)
- * и боковая панель (`aside`). С компьютера (от 1280px) панель справа и
- * закреплена при прокрутке; уже — под основной колонкой.
+ * и боковая панель «Сводка» (`aside`). С компьютера (от 1280px) панель справа
+ * и закреплена при прокрутке; уже — под основной колонкой, без сворачивания.
  *
- * Скрытие хранится в cookie (`CARD_ASIDE_COOKIE`): сервер сразу рисует
- * страницу и её скелетон в нужном виде (`initialHidden`), поэтому шапка не
- * прыгает после загрузки и аватар перелетает из списка точно на своё место.
- * Панель сворачивается по ширине и гаснет (открытие 400 мс, закрытие 200 мс,
- * `--ease-soft`); основная колонка не шире 1088px и при скрытой панели
- * плавно встаёт по центру.
+ * Сворачивание — на самой панели: «»» в её заголовке. Свёрнутая панель
+ * сжимается в узкую полоску у правого края с ««» на том же месте, откуда
+ * её разворачивают; содержимое плавно встаёт по центру (ширина 400 мс при
+ * открытии, 200 мс при закрытии, `--ease-soft`). Состояние — в cookie
+ * (`CARD_ASIDE_COOKIE`): сервер сразу рисует страницу и скелетон в нужном
+ * виде, шапка не прыгает и аватар перелетает из списка точно на место.
  */
 export function CardBody({
   aside,
@@ -68,55 +63,77 @@ export function CardBody({
       return !prev;
     });
   }, []);
-  const open = Boolean(aside) && !hidden;
+  const open = !hidden;
   return (
-    <AsideContext.Provider value={aside ? { hidden, toggle } : null}>
-      <div className="flex min-w-0 flex-col gap-6 xl:flex-row xl:items-start xl:gap-0">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-col gap-6 xl:mx-auto xl:max-w-[1088px]">
-            {children}
-          </div>
-        </div>
-        {aside ? (
-          <div
-            data-open={open}
-            inert={!open}
+    <div className="flex min-w-0 flex-col gap-6 xl:flex-row xl:items-start xl:gap-0">
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-col gap-6 xl:mx-auto xl:max-w-[1088px]">{children}</div>
+      </div>
+      {aside ? (
+        <div
+          data-open={open}
+          className={cn(
+            "relative min-w-0",
+            "xl:sticky xl:top-6 xl:w-[372px] xl:shrink-0 xl:overflow-hidden",
+            "xl:transition-[width] xl:duration-[400ms] xl:ease-[var(--ease-soft)]",
+            "xl:data-[open=false]:w-12 xl:data-[open=false]:duration-200",
+          )}
+        >
+          <aside
+            aria-label="Сводка"
+            inert={hidden}
             className={cn(
-              "min-w-0 data-[open=false]:max-xl:hidden",
-              "xl:sticky xl:top-6 xl:w-[372px] xl:shrink-0 xl:overflow-hidden",
-              "xl:transition-[width,opacity] xl:duration-[400ms] xl:ease-[var(--ease-soft)]",
-              "xl:data-[open=false]:w-0 xl:data-[open=false]:opacity-0 xl:data-[open=false]:duration-200",
+              "flex flex-col gap-4 xl:ml-8 xl:w-[340px]",
+              "xl:transition-opacity xl:duration-300 xl:ease-[var(--ease-soft)]",
+              hidden && "xl:pointer-events-none xl:opacity-0 xl:duration-150",
             )}
           >
-            <aside aria-label="Сводка" className="flex flex-col gap-4 xl:ml-8 xl:w-[340px]">
-              {aside}
-            </aside>
+            <div className="hidden h-9 items-center justify-between xl:flex">
+              <span className="text-[13px] font-medium text-muted-foreground">Сводка</span>
+              <AsideButton label="Свернуть сводку" onClick={toggle}>
+                <ChevronsRight />
+              </AsideButton>
+            </div>
+            {aside}
+          </aside>
+          <div
+            inert={open}
+            className={cn(
+              "absolute right-0 top-0 hidden xl:block",
+              "transition-opacity duration-300 ease-[var(--ease-soft)]",
+              open ? "pointer-events-none opacity-0 duration-150" : "opacity-100 delay-100",
+            )}
+          >
+            <AsideButton label="Показать сводку" onClick={toggle}>
+              <ChevronsLeft />
+            </AsideButton>
           </div>
-        ) : null}
-      </div>
-    </AsideContext.Provider>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
-/** Кнопка «Скрыть / показать панель» — в `actions` шапки карточки. */
-export function CardAsideToggle() {
-  const aside = useContext(AsideContext);
-  if (!aside) return null;
-  const label = aside.hidden ? "Показать панель" : "Скрыть панель";
-  const Icon = aside.hidden ? PanelRightOpen : PanelRightClose;
+/** Тихая кнопка сворачивания сводки: 36px, без рамки, серая иконка. */
+function AsideButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
     <IconTooltip label={label}>
-      <Button
+      <button
         type="button"
-        variant="outline"
-        size="sm"
-        onClick={aside.toggle}
+        onClick={onClick}
         aria-label={label}
-        aria-pressed={!aside.hidden}
-        className="w-9 px-0 text-muted-foreground hover:text-foreground"
+        className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-200 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]"
       >
-        <Icon />
-      </Button>
+        {children}
+      </button>
     </IconTooltip>
   );
 }

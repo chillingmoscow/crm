@@ -1,5 +1,7 @@
 "use client";
 
+import { profileSectionsClassName } from "@/components/shared/page-frame";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
@@ -213,7 +215,7 @@ export function CounterpartyRequisites({
 
   return (
     <form
-      className="flex flex-col gap-5"
+      className={profileSectionsClassName}
       onSubmit={(event) => {
         event.preventDefault();
         if (!readOnly && dirty && !saving && !nameMissing) void save();

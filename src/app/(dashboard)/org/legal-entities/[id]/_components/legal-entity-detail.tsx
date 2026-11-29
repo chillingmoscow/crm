@@ -161,7 +161,7 @@ export function LegalEntityDetailClient({
             <TabsContent
               value="main"
               forceMount
-              className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden"
+              className="flex flex-col gap-5 data-[state=inactive]:hidden"
             >
               {isArchived ? (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">

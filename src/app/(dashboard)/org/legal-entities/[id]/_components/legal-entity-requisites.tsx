@@ -1,5 +1,7 @@
 "use client";
 
+import { profileSectionsClassName } from "@/components/shared/page-frame";
+
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
@@ -202,7 +204,7 @@ export function LegalEntityRequisites({
 
   return (
     <form
-      className="flex flex-col gap-5"
+      className={profileSectionsClassName}
       onSubmit={(e) => {
         e.preventDefault();
         if (!readOnly && dirty && !saving && form.name.trim()) void save();

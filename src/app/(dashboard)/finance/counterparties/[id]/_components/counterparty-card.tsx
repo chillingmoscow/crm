@@ -224,7 +224,7 @@ export function CounterpartyCard({
 
             {/* Смонтирована всегда: правка не теряется при переходе на другую
                 вкладку, полоса сохранения видна везде. */}
-            <TabsContent value="main" forceMount className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden">
+            <TabsContent value="main" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
               {archived ? (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                   Контрагент в архиве и не предлагается в новых операциях. История операций и документы сохранены

@@ -140,7 +140,7 @@ import { pendingEarnedHint } from "@/lib/payroll/pay-sheet";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { SaveBarScope, SaveBarSection } from "@/components/shared/save-bar";
 
 type TabKey = "pay" | "main" | "documents" | "history" | "activity" | "danger";
@@ -1183,15 +1183,15 @@ export function StaffDetailPage({
           <TabsContent
             value="main"
             forceMount
-            className="max-w-[720px] data-[state=inactive]:hidden"
+            className="data-[state=inactive]:hidden"
           >
-            <div className="flex flex-col gap-5">
+            <div className={profileSectionsClassName}>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 if (canEdit && isDirty) void saveMain();
               }}
-              className="flex flex-col gap-5"
+              className="contents"
             >
               {/* Enter в поле сохраняет форму: без кнопки отправки форма
                   с несколькими полями по Enter не отправляется. Видимая

@@ -1,5 +1,7 @@
 "use client";
 
+import { profileSectionsClassName } from "@/components/shared/page-frame";
+
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -124,7 +126,7 @@ export function VenueMainSections({
 
   return (
     <form
-      className="flex flex-col gap-5"
+      className={profileSectionsClassName}
       onSubmit={(e) => {
         e.preventDefault();
         if (!readOnly && dirty && !saving && !nameError) void save();

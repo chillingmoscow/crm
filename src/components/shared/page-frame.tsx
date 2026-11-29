@@ -8,6 +8,14 @@ export function PageFrame({ className, ...props }: HTMLAttributes<HTMLDivElement
 }
 
 /**
+ * Контейнер секций формы в широкой карточке: одна колонка до 720px, а на
+ * широком экране — две колонки секций. Прямые дети — секции
+ * (`ProfileSection` / `FormSection`); вложенную `<form>` делают `contents`,
+ * чтобы её секции встали в общий поток.
+ */
+export const profileSectionsClassName = s.profileSections;
+
+/**
  * Рамка карточки сущности.
  *
  * - `layout="column"` (по умолчанию): `PageFrame` и одна колонка 720px по
@@ -31,7 +39,7 @@ export function ProfilePageFrame({
     return (
       <PageFrame
         data-profile-layout="wide"
-        className={cn("flex min-w-0 flex-col gap-6", className)}
+        className={cn(s.profileWide, "flex min-w-0 flex-col gap-6", className)}
         {...props}
       >
         {children}

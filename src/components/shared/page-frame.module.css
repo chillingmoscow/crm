@@ -2,3 +2,16 @@
 @media (min-width: 1500px) { .frame { padding-top: 45px; } }
 @media (max-width: 1150px) { .frame { padding: 30px 26px 18px; } }
 @media (max-width: 480px) { .frame { padding: 27px 16px 18px; } }
+
+/* Широкая карточка сущности: по ширине рамки решаем, сколько колонок секций. */
+.profileWide { container: profile / inline-size; }
+
+/* Секции форм карточки: одна колонка до 720px, а когда в рамке хватает места
+   на две колонки по ~520px и больше, секции раскладываются в две колонки
+   (поток сверху вниз, как газетные колонки). Секция не рвётся между колонками. */
+.profileSections { display: flex; flex-direction: column; gap: 20px; width: 100%; min-width: 0; max-width: 720px; }
+@container profile (min-width: 1060px) {
+  .profileSections { display: block; columns: 2; column-gap: 20px; max-width: none; }
+  .profileSections > *, .profileSections > form > * { break-inside: avoid; margin-bottom: 20px; }
+  .profileSections > form { margin-bottom: 0; }
+}

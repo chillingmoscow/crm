@@ -87,6 +87,12 @@ export type PayoutRowView = PlannedRow & {
    * переплата. Не прыгает после выдачи: выданное уже в «выплачено».
    */
   leftAfter: number | null;
+  /**
+   * Сотрудника больше нет в графике плана (уволен или переведён «Переводом»):
+   * цифры строки — снимок на момент формирования, в итоги «Останется» и «Ко
+   * второй выплате» она не входит.
+   */
+  outOfSchedule?: boolean;
 };
 export type PayoutPlanView = {
   schedule: PayoutScheduleCode;
@@ -184,6 +190,7 @@ async function planView(s: PayrollScope, schedule: PayoutScheduleCode, firstCtx:
         dayManual: row.pay_date_manual,
         ceilingNow: freshBy.get(row.employee_id)?.breakdown.ceiling ?? null,
         leftAfter: leftAfter(now, row.amount - row.issued),
+        outOfSchedule: !fb,
         paidNow: fb?.paid ?? row.breakdown.paid,
         outside: false,
         shiftDays: shiftDays(row.employee_id),

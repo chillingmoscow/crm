@@ -57,3 +57,12 @@ export function parseSchedulePrefs(values: {
 export function writeSchedulePrefCookie(kind: SchedulePrefKind, venueId: string, userId: string, value: string) {
   document.cookie = `${schedulePrefCookieName(kind, venueId, userId)}=${encodeURIComponent(value)}; path=/; max-age=31536000; samesite=lax`;
 }
+
+/**
+ * Вид для сотрудника без права планирования (Павел, 29.11.2026): у него два
+ * вида — «Список» и «Задачи», с телефона. Запомненная сетка («По сотрудникам»,
+ * «По шаблонам») или вид из старой ссылки открывается списком.
+ */
+export function employeeView(value: unknown): "list" | "tasks" {
+  return value === "tasks" ? "tasks" : "list";
+}

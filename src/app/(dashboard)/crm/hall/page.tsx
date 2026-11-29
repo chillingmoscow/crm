@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { Lock, Store } from "lucide-react";
 import { PageFrame } from "@/components/shared/page-frame";
@@ -14,6 +15,7 @@ import {
 import { readOverviewOpen } from "@/lib/ui/overview-pref-server";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import type { GuestHit } from "@/lib/hall/map";
+import { HALL_COLUMNS_COOKIE, hallHallsCookieName, parseHallColumns, parseHallIds } from "@/lib/hall/view-prefs";
 import { loadHallDay, searchGuests } from "./actions";
 import { HallClient } from "./_components/hall-client";
 
@@ -48,9 +50,10 @@ export default async function HallPage({
     );
   // Без даты в адресе — рабочий день заведения сейчас (бронь на 01:00 — ещё вечер).
   const explicit = query.date && validDate(query.date) ? query.date : null;
-  const [date, overviewOpen] = await Promise.all([
+  const [date, overviewOpen, store] = await Promise.all([
     explicit ?? venueBusinessDateNow(venueId),
     readOverviewOpen(OVERVIEW_KEYS.hall),
+    cookies(),
   ]);
   const day = unwrapAction(await loadHallDay(date));
   // Бронь для гостя по ссылке (`?create=reservation&guest=<id>`): гостя ищем здесь,
@@ -68,6 +71,8 @@ export default async function HallPage({
       initial={day}
       venueId={venueId}
       initialOverviewOpen={overviewOpen}
+      initialHallIds={parseHallIds(store.get(hallHallsCookieName(venueId))?.value)}
+      initialColumns={parseHallColumns(store.get(HALL_COLUMNS_COOKIE)?.value)}
       canEditTables={Boolean(can("org.manage_venues"))}
       canViewGuests={Boolean(can("crm.view_guests"))}
       bookingGuest={bookingGuest}

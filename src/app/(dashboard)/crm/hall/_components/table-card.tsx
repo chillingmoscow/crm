@@ -23,6 +23,10 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * и статус словом; ниже — главное, на одной высоте во всех карточках; внизу —
  * следующая бронь. Вместимость и приставка на карточке не показываются.
  *
+ * Свободный стол — минимальная карточка: шапка и одна тихая строка, только
+ * если есть что сказать (ближайшая бронь, итог подбора). «Разместить» и
+ * «Резерв» появляются на её месте при наведении или фокусе.
+ *
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
  * Кнопки действий видны только на широком экране: телефон — только просмотр.
@@ -77,18 +81,11 @@ export function TableCard({
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
 
-  const nextLine = following ? <NextLine r={following} /> : null;
-  let info: ReactNode = nextLine;
-  // Подсказка о действии — только там, где действия есть (не на телефоне).
-  let infoDesktopOnly = false;
+  let info: ReactNode = following ? <NextLine r={following} free={free} /> : null;
   let actions: ReactNode = null;
   let hoverActions: ReactNode = null;
 
   if (free && canAct) {
-    if (!following) {
-      info = <FooterLine icon={<CalendarPlus />}>{isToday ? "Разместить или забронировать" : "Забронировать"}</FooterLine>;
-      infoDesktopOnly = true;
-    }
     hoverActions = (
       <>
         {isToday && (
@@ -99,7 +96,7 @@ export function TableCard({
         )}
         <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
           <CalendarPlus />
-          Забронировать
+          Резерв
         </Button>
       </>
     );
@@ -136,7 +133,7 @@ export function TableCard({
       hoverActions = (
         <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
           <CalendarPlus />
-          Забронировать на {fitRange.split("–")[0]}
+          Резерв на {fitRange.split("–")[0]}
         </Button>
       );
     }
@@ -149,7 +146,7 @@ export function TableCard({
       // Фокус возвращается сюда, когда закрывается окно посадки, а кнопки «Разместить» уже нет.
       tabIndex={-1}
       // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Разместить» /
-      // «Забронировать» внизу (появляются при фокусе), без кнопки внутри кнопки.
+      // «Резерв» (появляются при фокусе), без кнопки внутри кнопки.
       onClick={clickable ? activate : open ?? undefined}
       className={cn(
         // Строки карточки — строки сетки «Столов» (subgrid, см. tables-view): шапка, гости, низ.
@@ -179,11 +176,17 @@ export function TableCard({
         </StatusBadge>
       </div>
 
-      <div className="flex flex-col p-4">
-        <CardBody model={model} onOpen={open} />
-      </div>
-
-      <CardFooter info={info} infoDesktopOnly={infoDesktopOnly} actions={actions} hoverActions={hoverActions} />
+      {free ? (
+        // Свободный: строка-подсказка и кнопки при наведении на одном месте, без нижней полосы.
+        <FreeSlot info={info} hoverActions={hoverActions} />
+      ) : (
+        <>
+          <div className="flex flex-col p-4">
+            <CardBody model={model} onOpen={open} />
+          </div>
+          <CardFooter info={info} actions={actions} hoverActions={hoverActions} />
+        </>
+      )}
     </div>
   );
 }
@@ -196,18 +199,8 @@ function stop(fn: () => void) {
 }
 
 function CardBody({ model, onOpen }: { model: TableCardModel<HallDayReservation>; onOpen: (() => void) | null }) {
-  const { kind, main, timer, free } = model;
+  const { kind, main, timer } = model;
   if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
-  if (kind === "free" && free) {
-    return (
-      <div>
-        <div className="text-xl font-semibold tabular-nums tracking-tight">{free.title}</div>
-        <div className="mt-1 text-[13px] text-muted-foreground">
-          {free.sub ?? (free.dayCount ? `${countRu(free.dayCount, "бронь", "брони", "броней")} за день` : "броней нет")}
-        </div>
-      </div>
-    );
-  }
   if (!main) return null;
   const guest = main.guest;
 
@@ -272,10 +265,42 @@ function CardBody({ model, onOpen }: { model: TableCardModel<HallDayReservation>
   );
 }
 
-/** Нижняя строка: сведения, постоянные кнопки (ждём гостей) или кнопки при наведении (свободен). */
-function CardFooter({ info, infoDesktopOnly, actions, hoverActions }: {
+/**
+ * Тело свободного стола: тихая строка (ближайшая бронь, «Подходит на …») или
+ * ничего; при наведении и фокусе на её месте — «Разместить» и «Резерв».
+ * Место под кнопки держится, только когда они есть (на телефоне их нет).
+ */
+function FreeSlot({ info, hoverActions }: { info: ReactNode; hoverActions: ReactNode }) {
+  if (!info && !hoverActions) return <div aria-hidden className="pb-4" />;
+  return (
+    <div className={cn("relative flex items-center px-4 pb-4 pt-2.5 text-[13px] text-muted-foreground", !info && "max-md:hidden")}>
+      <div
+        className={cn(
+          "flex h-8 min-w-0 items-center transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
+          hoverActions && "md:group-focus-within:-translate-y-1 md:group-focus-within:opacity-0 md:group-hover:-translate-y-1 md:group-hover:opacity-0",
+        )}
+      >
+        {info}
+      </div>
+      {hoverActions && (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-3 bottom-4 hidden translate-y-1 items-center gap-2 opacity-0 md:flex",
+            "transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
+            "group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100",
+            "group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100",
+          )}
+        >
+          {hoverActions}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Нижняя строка занятого стола: сведения, постоянные кнопки (ждём гостей) или кнопка при наведении (подбор). */
+function CardFooter({ info, actions, hoverActions }: {
   info: ReactNode;
-  infoDesktopOnly: boolean;
   actions: ReactNode;
   hoverActions: ReactNode;
 }) {
@@ -291,7 +316,7 @@ function CardFooter({ info, infoDesktopOnly, actions, hoverActions }: {
     );
   }
   return (
-    <div className={cn(base, (!info || infoDesktopOnly) && "max-md:hidden")}>
+    <div className={cn(base, !info && "max-md:hidden")}>
       <div
         className={cn(
           "flex min-w-0 transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
@@ -325,10 +350,11 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
   );
 }
 
-function NextLine({ r }: { r: HallDayReservation }) {
+/** Следующая бронь стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …». */
+function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
   return (
     <FooterLine icon={<Clock />}>
-      Дальше <b className="font-semibold tabular-nums text-foreground">{formatClock(r.startMin)}</b> ·{" "}
+      {free ? "Резерв в" : "Дальше"} <b className="font-semibold tabular-nums text-foreground">{formatClock(r.startMin)}</b> ·{" "}
       {firstName(r.guest)}, {guestCount(r.partySize)}
     </FooterLine>
   );

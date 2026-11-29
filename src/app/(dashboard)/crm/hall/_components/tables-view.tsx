@@ -8,6 +8,7 @@ import type { GuestHit } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
@@ -38,7 +39,7 @@ export function TablesView() {
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
 
-  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
+  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
 
   const highlight = useCallback((tableId: string) => {
     window.clearTimeout(flashTimer.current);
@@ -72,8 +73,16 @@ export function TablesView() {
           {/* Карточка — три строки сетки (шапка / гости / низ) через subgrid: если в одной
               карточке длинный статус перенёсся на вторую строку, шапки всего ряда растут вместе
               и блоки гостей остаются на одной высоте. Отступ между рядами — нижним полем
-              карточки (gap сетки лёг бы и между её строками). */}
-          <div key={hall.hallId ?? "all"} className="-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4">
+              карточки (gap сетки лёг бы и между её строками). Столов в ряд — по ширине экрана
+              или выбор в «Залы и раскладка» (с 1024px; уже — по ширине). */}
+          <div
+            key={hall.hallIds?.join(",") ?? "all"}
+            className={cn(
+              "-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4",
+              hall.columns && "lg:grid-cols-[repeat(var(--hall-columns),minmax(0,1fr))]",
+            )}
+            style={hall.columns ? ({ "--hall-columns": hall.columns } as CSSProperties) : undefined}
+          >
             {g.tables.map((t, i) => {
               const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
               const card = (

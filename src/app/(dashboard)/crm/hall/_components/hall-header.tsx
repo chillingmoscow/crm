@@ -3,22 +3,25 @@
 import { useState } from "react";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { CalendarDays, Check, ChevronDown, LayoutGrid, Plus, Wand2 } from "lucide-react";
+import { CalendarDays, ChevronDown, LayoutGrid, Plus, Wand2 } from "lucide-react";
 import { PeriodStepper, periodTriggerClass } from "@/components/shared/period-stepper";
+import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { TableIconButton, TablePageHeader, TablePopoverButton } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
+import { HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
 
 /**
  * Шапка «Зала» (DS → «Page header», страница с периодом): заголовок, день со
- * стрелками и «Сегодня»; справа «Залы», «Подобрать стол» и «Новая бронь».
+ * стрелками и «Сегодня»; справа «Залы и раскладка», «Подобрать стол» и «Новый резерв».
  * На телефоне (уже 768px, тот же порог, что у всех действий «Зала» — `useWideScreen`)
  * — только просмотр: без подбора и брони.
  */
@@ -73,7 +76,7 @@ export function HallHeader() {
       }
       actions={
         <>
-          <HallsMenu />
+          <ViewMenu />
           <span className="hidden md:inline-flex">
             {/* Без столов подбирать нечего: кнопка неактивна, подсказка говорит почему. */}
             <TableIconButton
@@ -90,7 +93,7 @@ export function HallHeader() {
           {hall.day.canManage && !noTables && (
             <Button size="sm" className="hidden md:inline-flex" onClick={() => hall.openBooking()}>
               <Plus size={16} />
-              Новая бронь
+              Новый резерв
             </Button>
           )}
         </>
@@ -99,60 +102,104 @@ export function HallHeader() {
   );
 }
 
-/** «Залы»: все или один зал, у каждого «занято N из M»; выбранный зал — кнопка в активном виде, как фильтр. */
-function HallsMenu() {
+/**
+ * «Залы и раскладка»: какие залы показывать (несколько сразу — например, без
+ * летней веранды) и, в «Столах», сколько столов в ряд. Выбор запоминается в
+ * браузере. У зала — «занято N из M» (сегодня) или число броней (другой день).
+ * Кнопка в активном виде, когда показаны не все залы.
+ */
+function ViewMenu() {
   const hall = useHall();
   const [open, setOpen] = useState(false);
   const { halls, tables, reservations } = hall.day;
-  if (halls.length < 2) return null;
-  const current = halls.find((h) => h.id === hall.hallId)?.name ?? "все";
-  const options = [{ id: null, name: "Все залы" }, ...halls].map((h) => {
-    const scope = hallScope(tables, reservations, h.id);
+  const pickHalls = halls.length >= 2;
+  const pickColumns = hall.view === "cards";
+  if (!pickHalls && !pickColumns) return null;
+  const hallIds = hall.hallIds;
+  const count = (ids: string[] | null) => {
+    const scope = hallScope(tables, reservations, ids);
     if (hall.isToday) {
       // Занято — по общей занятости зала (`hall.occupancy`: и гости прошлых дней, чей стол не закрыли).
-      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, h.id).reservations);
-      return { ...h, count: `занято ${busy} из ${total}` };
+      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, ids).reservations);
+      return `занято ${busy} из ${total}`;
     }
     // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.
     const booked = scope.reservations.filter((r) => r.state !== "cancelled" && r.state !== "no_show").length;
-    return { ...h, count: countRu(booked, "бронь", "брони", "броней") };
-  });
-  const label = `Залы: ${current}`;
+    return countRu(booked, "бронь", "брони", "броней");
+  };
+  const shownNames = hallIds ? halls.filter((h) => hallIds.includes(h.id)).map((h) => h.name).join(", ") : "все";
+  const label = pickHalls ? `Залы и раскладка · залы: ${shownNames}` : "Раскладка";
 
   return (
     <TablePopoverButton
       icon={<LayoutGrid />}
       label={label}
-      active={!!hall.hallId}
+      active={!!hallIds}
       open={open}
       onOpenChange={setOpen}
-      contentClassName="w-64 rounded-[10px] p-1 shadow-md"
-      contentLabel="Залы"
+      contentClassName="w-72 rounded-[10px] p-1 shadow-md"
+      contentLabel={pickHalls ? "Залы и раскладка" : "Раскладка"}
     >
-        {options.map((o) => {
-          const selected = o.id === hall.hallId;
-          return (
-            <button
-              key={o.id ?? "all"}
-              type="button"
-              aria-pressed={selected}
-              onClick={() => {
-                hall.setHallId(o.id);
-                setOpen(false);
-              }}
-              className={cn(
-                "flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent",
-                selected && "bg-accent",
-              )}
-            >
-              <span className={cn("min-w-0 truncate", selected && "font-medium")}>{o.name}</span>
-              <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-muted-foreground">
-                {o.count}
-                <Check className={cn("size-3.5 text-foreground", !selected && "invisible")} />
-              </span>
-            </button>
-          );
-        })}
+      {pickHalls && (
+        <div role="group" aria-label="Залы">
+          <p className="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">Залы</p>
+          <HallRow
+            name="Все залы"
+            count={count(null)}
+            checked={hallIds ? "indeterminate" : true}
+            onToggle={() => hall.setHallIds(null)}
+          />
+          {halls.map((h) => (
+            <HallRow
+              key={h.id}
+              name={h.name}
+              count={count([h.id])}
+              checked={!hallIds || hallIds.includes(h.id)}
+              // Последний выбранный зал не снимается — пустой экран ни к чему.
+              locked={hallIds?.length === 1 && hallIds[0] === h.id}
+              onToggle={() => hall.setHallIds(toggleHallId(hallIds, h.id, halls))}
+            />
+          ))}
+        </div>
+      )}
+      {pickColumns && (
+        <div className={cn("px-3 pb-3 pt-2", pickHalls && "mt-1 border-t border-border/60")}>
+          <p className="pb-2 text-xs font-medium text-muted-foreground">Столов в ряд</p>
+          <SegmentSwitch<number>
+            ariaLabel="Столов в ряд"
+            value={hall.columns ?? 0}
+            options={[{ value: 0, label: "Авто" }, ...HALL_COLUMN_OPTIONS.map((n) => ({ value: n, label: String(n) }))]}
+            onChange={(v) => hall.setColumns(v === 0 ? null : (v as HallColumns))}
+          />
+        </div>
+      )}
     </TablePopoverButton>
+  );
+}
+
+function HallRow({ name, count, checked, locked = false, onToggle }: {
+  name: string;
+  count: string;
+  checked: boolean | "indeterminate";
+  locked?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <label
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-accent has-[:focus-visible]:bg-accent",
+        locked && "cursor-default",
+      )}
+      data-tip={locked ? "Хотя бы один зал остаётся на экране" : undefined}
+    >
+      <Checkbox
+        checked={checked}
+        disabled={locked}
+        onCheckedChange={() => onToggle()}
+        className="disabled:cursor-default disabled:opacity-100"
+      />
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{count}</span>
+    </label>
   );
 }

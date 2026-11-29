@@ -91,7 +91,7 @@ export function TimelineView() {
     return timelineRange([...drawn.values()], nowMin, day.dayStartHour, isToday);
   }, [barsByTable, nowMin, day.dayStartHour, isToday]);
   const hours = useMemo(() => rangeHours(range), [range]);
-  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
+  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
   const nowVisible = isToday && nowMin >= range.from && nowMin <= range.to;
   const nowShare = pct(nowMin, range) / 100;
 
@@ -189,7 +189,7 @@ export function TimelineView() {
           </div>
         </div>
 
-        <div key={hall.hallId ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и брони по времени">
+        <div key={hall.hallIds?.join(",") ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и брони по времени">
           {/* Линия «сейчас» — первой (последним в списке остаётся стол, у него нет нижней
               границы) и под плашками: подписи броней она не перечёркивает. */}
           {nowVisible && (

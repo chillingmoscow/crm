@@ -200,9 +200,10 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         phone: "", rulesAck: false, cars: initialCars, newCars: [],
         hookah: false, channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "",
       });
-      // Бронь на экране: если выбран другой зал — показать зал стола.
-      if (made.date === screenDate && hall.hallId && !made.tables.some((t) => t.hallId === hall.hallId)) {
-        hall.setHallId(made.tables[0].hallId);
+      // Бронь на экране: если зал стола скрыт — добавить его к выбранным.
+      const shownHalls = hall.hallIds;
+      if (made.date === screenDate && shownHalls && !made.tables.some((t) => shownHalls.includes(t.hallId))) {
+        hall.setHallIds([...shownHalls, made.tables[0].hallId]);
       }
       setStep(4);
       top.current?.scrollIntoView({ block: "start" });
@@ -355,7 +356,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
           if (created) skip();
           else guard(onClose);
         }}
-        title={created ? "Бронь создана" : "Новая бронь"}
+        title={created ? "Резерв создан" : "Новый резерв"}
         description={subtitle}
         onEscapeKeyDown={(e) => {
           // Esc закрыл раскрытый список (время, поиск гостя) — панель остаётся.

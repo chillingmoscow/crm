@@ -97,10 +97,9 @@ const nextConfig: NextConfig = {
     ],
   },
   async redirects() {
-    // 301-redirects from pre-block-restructure URLs to the new
-    // block-namespaced paths (docs/MERGE_PLAN.md §6 Этап 1).
-    // Remove these once external bookmarks and search index have
-    // refreshed (~2 weeks after deployment).
+    // 301-redirects from old URLs to the current paths. The block
+    // restructure ones come from docs/MERGE_PLAN.md §6 Этап 1; keep them —
+    // users still have old bookmarks and in-app links.
     return [
       ...["tasks", "templates"].map((section) => ({
         source: "/schedule",
@@ -115,7 +114,7 @@ const nextConfig: NextConfig = {
       { source: "/knowledge/analytics",          destination: "/knowledge/overview",           permanent: true },
       { source: "/knowledge/analytics/:slug*",   destination: "/knowledge/overview/:slug*",    permanent: true },
       // KB: отдельный журнал убран — общий журнал с фильтром раздела.
-      { source: "/knowledge/audit",              destination: "/org/audit?types=kb_page",      permanent: true },
+      { source: "/knowledge/audit",              destination: "/org/audit?sections=kb",        permanent: true },
       // Правила допродаж переехали вкладкой в карточку подразделения.
       { source: "/sales/additional/rules",   destination: "/people/departments", permanent: true },
       // Рабочий экран «Зарплаты» жил под адресом прототипа. Query (?month,

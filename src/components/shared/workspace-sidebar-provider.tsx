@@ -19,7 +19,7 @@ import {
  * знаний. В базе меню по умолчанию свёрнуто в иконки, чтобы дереву
  * страниц и тексту хватало места; выбор «развернуть» там запоминается
  * отдельно и не трогает настройку меню в остальных разделах
- * (docs/superpowers/specs/2026-11-27-kb-redesign-design.md, «Раскладка»).
+ * (docs/design-system.md, раздел «База знаний»).
  */
 export function WorkspaceSidebarProvider({
   appDefaultOpen,

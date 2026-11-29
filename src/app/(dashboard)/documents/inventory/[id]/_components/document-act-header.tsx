@@ -13,8 +13,7 @@ import { ProfileTabsList, Tabs, TabsTrigger } from "@/components/ui/tabs";
 type Tab = "overview" | "form" | "results" | "history" | "danger";
 
 /**
- * Шапка карточки акта инвентаризации (design-system § «Detail-страница со
- * табами»):
+ * Шапка карточки акта инвентаризации (design-system § «Карточка сущности»):
  *  - путь в топ-баре «Документы / Акты инвентаризации / Акт № …»;
  *  - `ProfileHeader`: плитка-иконка вместо фото, «Акт № …» 28px, под ним
  *    серая строка контекста (склад · дата) и бейджи статуса;

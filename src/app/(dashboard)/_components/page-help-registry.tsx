@@ -65,7 +65,7 @@ export const PAGE_HELP_ENTRIES: PageHelpEntry[] = [
   { match: p => p === "/settings/integrations/quickresto", title: "Quick Resto", Content: QuickRestoHelp },
   { match: p => p === "/settings/integrations/office-codes", title: "Коды замка", Content: OfficeCodesHelp },
   // Список и карточка раздела делят одну справку (docs/design-system.md,
-  // «Top bar → Когда что показывать»).
+  // «Верхняя панель → Когда что показывать»).
   { match: p => p === "/people/staff" || p.startsWith("/people/staff/"), title: "Сотрудники", Content: StaffHelp },
   { match: p => p === "/people/candidates" || p.startsWith("/people/candidates/"), title: "Кандидаты", Content: CandidatesHelp },
   { match: p => p === "/people/roles" || p.startsWith("/people/roles/"), title: "Должности", Content: RolesHelp },

@@ -78,9 +78,3 @@
 - Видят сотрудники с правом смотреть операции в финансах.
 - Связывать расходы могут те, кто может изменять любые операции.
 - Настраивать источник и запускать обновление — владелец аккаунта.
-
-## Где в коде
-
-- `src/app/(dashboard)/documents/supplies/`
-- `src/lib/supplies/`
-- `supabase/migrations/293_supply_invoices.sql`, `294_supply_payment_links.sql`

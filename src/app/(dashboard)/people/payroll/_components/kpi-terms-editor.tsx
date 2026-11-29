@@ -113,7 +113,7 @@ export function RoleKpiTerms({ roleId, roleName }: { roleId: string; roleName: s
       <div className={s.card}>
         <CompensationRow
           title="KPI"
-          hint={latest ? `Действуют с ${sinceLabel(latest.valid_from)}` : "Премия за выполненные задачи месяца"}
+          hint={latest ? `Действуют с ${sinceLabel(latest.valid_from)}` : "Надбавка за выполненные задачи месяца"}
           icon={<Target size={20} />}
           onEdit={canConfigure ? edit : undefined}
         >

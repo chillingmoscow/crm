@@ -11,7 +11,7 @@ import { TableControlPin } from "./table-control-pin";
 import { TableSortSettings } from "./table-sort-settings";
 
 /**
- * Ряд условий списка (design-system § «List-страница»): сортировка →
+ * Ряд условий списка (design-system § «Страница-список и таблица»): сортировка →
  * разделитель → фильтры → поиск → «Очистить все». Правила видимости зашиты
  * здесь, чтобы списки их не повторяли:
  *

@@ -1,7 +1,7 @@
 # Supabase Upgrade Runbook (self-hosted via Coolify)
 
 Operational guide for upgrading the CRM Supabase stack on production.
-Compiled from the 2026-05-06 upgrade session (Apr/2025 versions → latest).
+Compiled from the 2026-05-06 upgrade session; prod incidents after it are in «Pinned versions and settings» below.
 
 ---
 
@@ -9,14 +9,14 @@ Compiled from the 2026-05-06 upgrade session (Apr/2025 versions → latest).
 
 | Item | Value |
 |---|---|
-| Server | `185.178.44.60` (`ssh root@185.178.44.60`) |
+| Server | `woord-vps` (195.80.51.195, `ssh woord-vps`; с 3 ноября 2026, прежний 185.178.44.60 выключен) |
 | Coolify version | 4.0.0 (note: known volume-prefix bug, see below) |
 | Coolify project | `my-first-project` |
 | Service Coolify ID | `jk8o8os4wowowg088ksckcc4` |
 | Compose path | `/data/coolify/services/jk8o8os4wowowg088ksckcc4/docker-compose.yml` |
 | Public domain | `https://supabase.sheerly.app` |
 | Postgres data volume (current) | `jk8o8os4wowowg088ksckcc4_jk8o8os4wowowg088ksckcc4-supabase-db-data` |
-| Reference stack used in 2026-05 | Woord (`q24gc87hd6op291zogvgf5yr`) — also self-hosted on same server |
+| Reference stack used in 2026-05 | Woord (`q24gc87hd6op291zogvgf5yr`) — since removed; use Option A/C below |
 
 ---
 
@@ -34,7 +34,7 @@ After 2 paste/saves: triple prefix. Etc.
 ### 2. Apply changes by direct file edit + docker compose CLI
 
 ```bash
-ssh root@185.178.44.60
+ssh woord-vps
 cd /data/coolify/services/jk8o8os4wowowg088ksckcc4
 # edit docker-compose.yml with sed/python/vim
 docker compose -p jk8o8os4wowowg088ksckcc4 up -d
@@ -295,7 +295,7 @@ chmod +x /data/coolify/services/$TARGET_ID/volumes/api/kong-entrypoint.sh
 2. Patch compose. The nested quoting in the old entrypoint defeats `sed`, use Python via stdin:
 
 ```bash
-cat <<'PYEOF' | ssh root@185.178.44.60 'python3 -'
+cat <<'PYEOF' | ssh woord-vps 'python3 -'
 path = "/data/coolify/services/jk8o8os4wowowg088ksckcc4/docker-compose.yml"
 with open(path) as f: content = f.read()
 
@@ -386,7 +386,7 @@ This trick can be repeated as many times as needed — the source volume isn't m
 
 ```bash
 # === Connect ===
-ssh root@185.178.44.60
+ssh woord-vps
 cd /data/coolify/services/jk8o8os4wowowg088ksckcc4
 
 # === Inspect stack ===
@@ -454,7 +454,7 @@ curl -sI https://supabase.sheerly.app/rest/v1/
 
 Paste the contents of this file into chat at the start of a Supabase upgrade session. Then say something like:
 
-> Here's our Supabase upgrade runbook from last time. We're starting another upgrade. Verify the server state, identify a current reference stack, and let's go through the order. Last time the reference was Woord — check if it's still current or if we need to spin up a temporary one.
+> Here's our Supabase upgrade runbook from last time. We're starting another upgrade. Verify the server state, identify a current reference stack, and let's go through the order. The Woord reference stack no longer exists — pick a reference via Option A or C.
 
 Claude can then:
 1. SSH and inspect current image versions
@@ -464,31 +464,17 @@ Claude can then:
 
 ---
 
-## Backups taken in 2026-05-06 session (kept on server)
+## Pinned versions and settings (check before and after every upgrade)
 
-- `/root/crm-supabase-pre-upgrade-20260506-0415.sql.gz` — full pg_dumpall before any changes (1.3 MB)
-- `/data/coolify/services/jk8o8os4wowowg088ksckcc4/docker-compose.yml.bak-*` — compose snapshots
-- `/data/coolify/services/jk8o8os4wowowg088ksckcc4/volumes/logs/vector.yml.bak-*` — original vector config
+Current versions — always from the server, not from this file:
 
-These can be deleted after a few weeks of stable operation.
+```bash
+ssh woord-vps "docker ps --format '{{.Names}}\t{{.Image}}' | grep jk8o8os4wowowg088ksckcc4"
+```
 
----
+Constraints learned from incidents:
 
-## Final image versions after 2026-05-06 upgrade
-
-| Service | Version |
-|---|---|
-| postgres | `15.8.1.085` |
-| studio | `2026.03.16-sha-5528817` |
-| logflare | `1.31.2` |
-| vector | `0.53.0-alpine` |
-| postgrest | `v14.6` |
-| gotrue | `v2.186.0` |
-| storage-api | `v1.44.2` |
-| imgproxy | `v3.30.1` |
-| postgres-meta | `v0.95.2` |
-| edge-runtime | `v1.71.2` |
-| supavisor | `2.7.4` |
-| kong | `kong/kong:3.9.1` |
-| realtime | `v2.76.5` |
-| supabase-minio | `RELEASE.2025-10-15T17-29-55Z` |
+- **GoTrue (`supabase-auth`) ≥ v2.186.0.** The `auth` schema is already migrated to the v2.186.0 shape (OAuth 2.1: `auth.oauth_clients`, new `auth.sessions` columns). An older binary 500s on every `refresh_token` → users get «random logouts». After an image change the boot log must say «Migrations already up to date». Set the tag **in the Coolify UI too**, not only in the compose file — a UI Redeploy regenerates compose from Coolify's DB.
+- **`GOTRUE_DB_MAX_IDLE_POOL_SIZE=10`** must stay on the auth service (Coolify env + `/data/coolify/services/jk8o8os4wowowg088ksckcc4/.env`). Without it GoTrue opens ~5 new Postgres connections per `/auth/v1/user` (~100 ms per request instead of ~3 ms). Check: `docker inspect supabase-auth-jk8o8os4wowowg088ksckcc4 | grep IDLE_POOL`.
+- **PostgREST on prod is v12.2.12** (older than local CLI). It fails `update().or().select()` with «column … does not exist» (42703); app code avoids `.or()` in conditional updates that return rows. If PostgREST is upgraded, this restriction can be re-checked, not assumed.
+- **`PGRST_DB_PRE_REQUEST` is not set** on `supabase-rest` — the session-context fast path of migration 237 stays inert until it is.

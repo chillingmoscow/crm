@@ -9,7 +9,7 @@ const Checkbox = React.forwardRef<
   React.ElementRef<typeof CheckboxPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof CheckboxPrimitive.Root>
 >(({ className, ...props }, ref) => (
-  // Отмеченный и частичный — brand, не primary (DS «Аватары и цвет»).
+  // Отмеченный и частичный — brand, не primary (DS «Поля формы»).
   <CheckboxPrimitive.Root
     ref={ref}
     className={cn(

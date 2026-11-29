@@ -132,7 +132,7 @@ export async function MyTasksBlock() {
     );
   }
   return (
-    <HomeSection title="Мои задачи" action={<SectionLink href="/schedule?showTasks=1" label="Все задачи" />}>
+    <HomeSection title="Мои задачи" action={<SectionLink href="/schedule?view=tasks" label="Все задачи" />}>
       {tasks.length === 0 ? (
         <BlockEmpty>Открытых задач нет</BlockEmpty>
       ) : (

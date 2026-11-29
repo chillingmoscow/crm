@@ -8,7 +8,7 @@ const Switch = React.forwardRef<
   React.ElementRef<typeof SwitchPrimitives.Root>,
   React.ComponentPropsWithoutRef<typeof SwitchPrimitives.Root>
 >(({ className, ...props }, ref) => (
-  // Включённое состояние — brand, не primary (DS «Аватары и цвет»). Фокус —
+  // Включённое состояние — brand, не primary (DS «Поля формы»). Фокус —
   // тот же мягкий halo, что у полей, без смещения.
   <SwitchPrimitives.Root
     className={cn(

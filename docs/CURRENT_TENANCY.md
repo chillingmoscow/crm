@@ -1,8 +1,8 @@
 # Текущая модель мультитенантности в crm
 
-> Статус на 20 мая 2026 (актуальные миграции 001–204).
+> Сверено с кодом 29.11.2026 (миграции до 430). Номер последней миграции — `ls supabase/migrations | tail -1`.
 >
-> Документ описывает **что есть сейчас**, без планов и предложений. Используется как референс для дальнейшей работы.
+> Документ описывает **что есть сейчас**, без планов. Чек-листы для новых таблиц — [`CONVENTIONS.md`](CONVENTIONS.md).
 
 ---
 
@@ -44,13 +44,15 @@ profiles (
   photo_url       text
   active_venue_id uuid → venues             -- какое venue сейчас активно
   created_at      timestamptz
-  -- расширенные поля из миграции 011: gender, birth_date, telegram_id,
-  --   address, employment_date, avatar_url, medical_book_*, passport_photos
-  -- и из 030: terminal_pin
+  -- личные поля из 011/024: gender, birth_date, telegram_id, address, avatar_url
 )
 ```
 
 Создаётся **автоматически** триггером `handle_new_user` при появлении записи в `auth.users` (миграция 004).
+
+- **HR-данные работодателя** (дата трудоустройства, медкнижка, паспорт) с миграции 132 лежат не в `profiles`, а в `staff_account_details` (PK `account_id, user_id`).
+- **`terminal_pin`** с 132 — в `user_venue_roles` (PIN свой на каждое заведение).
+- **Чтение — по списку колонок** (миграция 360): у `anon`/`authenticated` нет SELECT на таблицу целиком, `phone`, `telegram_id`, `birth_date`, `address` закрыты. Чужие контакты — через `get_venue_staff` или карточку сотрудника за `people.view_staff_details`; новая колонка читаема только после явного `grant select (<колонка>)`.
 
 ### `accounts`
 **Это НЕ юридическое лицо.** Это **«аккаунт владельца»** — тенант-контейнер для одного человека и его заведений.
@@ -127,14 +129,22 @@ roles (
 **История**: до миграции 170 роли были account-scoped (общие на весь аккаунт). Stages A-D (миграции 166-170) клонировали их на каждый venue и переподключили UVR/invitations. Один аккаунт с N venues = N независимых наборов ролей.
 
 ### `permissions`
-Реестр прав. Каталог разбит на модули, источник истины — `INSERT INTO public.permissions` в миграциях: 002 (исходный seed), 034 (greenfield wipe + people.*), 042 (finance.*), 055/068–076/080 (kb.*), 154/172 (org.*). UI-группировка по модулям для редактора прав — [permission-modules.ts](src/app/(dashboard)/people/roles/[roleId]/_components/permission-modules.ts).
+Реестр прав. Каталог разбит на модули, источник истины — `INSERT INTO public.permissions` в миграциях: 002 (исходный seed), 034 (greenfield wipe + people.*), 042 (finance.*), 055/068–076/080 (kb.*), 154/172 (org.*). UI-группировка по модулям для редактора прав — [permission-modules.ts](../src/app/(dashboard)/people/roles/[roleId]/_components/permission-modules.ts).
 
 | Модуль | Назначение |
 |---|---|
-| `people.*` | Сотрудники, должности, подразделения, приглашения |
-| `finance.*` | Транзакции, счета, контрагенты, категории, юрлица |
-| `kb.*` | База знаний: чтение, редактирование, обязательное прочтение |
+| `people.*` | Сотрудники, должности, подразделения, приглашения, кандидаты |
+| `schedule.*` | График, шаблоны смен, задачи и чек-листы, замены |
+| `payroll.*` | Зарплата, удержания, план выплат |
+| `sales.*` | Смены продаж, статистика, план, настройки сверки |
+| `inventory.*` | Акты инвентаризации, ингредиенты, склады, удержания |
+| `finance.*` | Транзакции, счета, контрагенты, статьи, юрлица, правила, повторяющиеся платежи |
+| `crm.*` | Гости |
+| `kb.*` | База знаний: чтение, редактирование, обязательное прочтение, аналитика |
 | `org.*` | Аккаунт, заведения, журнал событий |
+| `settings.*` | Интеграции и прочие настройки аккаунта |
+
+В редакторе роли права собраны в уровни по модулям («Нет доступа / Просмотр / Работа / Полный» и т.п.) — список и состав уровней в `permission-modules.ts`.
 
 `platform.*` из исходной миграции 002 был полностью вычищен в миграции 034 (см. memory `permissions_wipe_policy.md`) — права теперь живут в доменных модулях.
 
@@ -166,8 +176,7 @@ user_venue_roles (
   status      text     -- 'active', 'fired', ... (из миграции 012)
   fired_at    timestamptz
   invited_by  uuid → profiles
-  -- + расширенные поля из миграции 011 (для employees)
-  employment_date, address и т.д.
+  terminal_pin text            -- PIN Quick Resto (с 132)
   created_at  timestamptz
   UNIQUE (user_id, venue_id)
 )
@@ -215,6 +224,8 @@ has_permission(code) = есть user_venue_roles.role_id (status='active',
                        venue = get_active_venue_id()), у которой
                        в role_permissions granted=true
 ```
+
+**Быстрый путь `has_permission`** (миграция 237): если в транзакции выставлен GUC `app.ctx_ready = '1'`, права читаются из `app.perms`, иначе выполняется тот же запрос по `user_venue_roles → role_permissions`. На проде путь не включён, пока в Coolify не задан `PGRST_DB_PRE_REQUEST`.
 
 **Следствия:**
 1. Все RLS-политики проверяют `account_id = get_active_account_id()` или `venue_id = get_active_venue_id()` — отсюда тенантная изоляция.
@@ -349,6 +360,17 @@ Smart-defaults в UI (`/catalog/ingredients`): для single-venue аккаун�
 
 Все KB-таблицы (`kb_pages`, `kb_collections`, `kb_comments`, `kb_threads`, `kb_page_versions`, `kb_page_links`, `kb_templates` и все user-mention/read-tracking таблицы) **account-scoped**. Документация компании — общая на бренд. Venue-разрез делать не планируется: «инструкция по обращению с эспрессо-машиной» нужна и в кофейне, и в кафе сети, и стоимость поддержки двух копий перевешивает гипотетическую гибкость.
 
+#### Операционные модули
+
+| Сущность | Scope | Заметка |
+|---|---|---|
+| `schedule_shifts`, шаблоны, задачи | venue | своё видит каждый; опубликованный график команды — через SECURITY DEFINER RPC `schedule_team_shifts` (358), не расширением RLS |
+| `sales_days`, `sales_settings` | account + venue | один день продаж на заведение и дату; включено одно заведение на аккаунт |
+| `payroll_employees` и вся зарплата | account + venue | композитные FK `(account_id, venue_id, …)` |
+| `candidates` | account | кандидат принимается в конкретное заведение при найме (`hired_venue_id`) |
+| гости CRM (`private.crm_guests`, 292) | account + venue | композитный FK на `venues(account_id, id)` |
+| `stores` | account + venue | с архивом (365) |
+
 #### Контейнер / журнал / интеграции
 
 | Сущность | Scope |
@@ -441,7 +463,7 @@ Stage A–D (миграции 166–172) по переводу roles/departments
 - ✅ Роли и подразделения — **venue-scoped** (Stage D, миграции 166–172).
 - ✅ Финансовые справочники (контрагенты, категории) — account-scoped; счета и транзакции — account + legal_entity + опционально venue.
 - ✅ RLS через helper-функции `get_active_*` и `has_permission`; SECURITY DEFINER функции защищены явным tenant-guard.
-- ✅ Права в модулях `people.*`, `finance.*`, `kb.*`, `org.*`; легаси `platform.*` вычищен в 034.
+- ✅ Права в доменных модулях (`people`, `schedule`, `payroll`, `sales`, `inventory`, `finance`, `crm`, `kb`, `org`, `settings`); легаси `platform.*` вычищен в 034.
 - ✅ Глобальный audit log (`audit_logs`, миграция 035 + расширения 154/158/172).
 - ✅ Триггеры автосоздания profile, RPC для онбординга и приглашений.
 
@@ -451,5 +473,3 @@ Stage A–D (миграции 166–172) по переводу roles/departments
 - ❌ Поддержки нескольких аккаунтов у одного человека на уровне UI.
 - ❌ Сводной валюты компании (только per-venue `currency`).
 - ❌ M2M-таблиц venue-частных подмножеств account-справочников (пока не требуется).
-
-Эти пробелы и закрывает план слияния `MERGE_PLAN.md`.

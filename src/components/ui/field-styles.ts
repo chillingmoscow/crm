@@ -1,5 +1,5 @@
 /**
- * Общие классы полей формы (DS «Form States»). Одни на все поля: `Input`,
+ * Общие классы полей формы (DS «Поля формы»). Одни на все поля: `Input`,
  * `Textarea`, `SelectTrigger`/`OptionSelect`, `DatePicker`, `TimePicker`,
  * `MonthPicker variant="field"`, `Combobox`.
  *

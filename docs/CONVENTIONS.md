@@ -9,7 +9,8 @@
 часы рефакторинга позже.
 
 История боли — в [`docs/CURRENT_TENANCY.md`](CURRENT_TENANCY.md) и
-комментариях миграций 122 / 150 / 185–198.
+комментариях миграций 122 / 150 / 185–198. Третья тема — внешние денежные
+действия (§3).
 
 ---
 
@@ -95,10 +96,11 @@ archived_by uuid NULL references public.profiles(id) on delete set null
 
 | Таблица | Колонка | Когда | Почему остаётся |
 |---|---|---|---|
-| `bank_accounts` / `counterparties` / `transactions` / `kb_pages` / `kb_threads` / `kb_comments` | `deleted_at` | finance/KB-стадии | Не мигрируем (cosmetic-only churn по ~30 файлам). Адаптер-слой нормализует чтение. |
-| `legal_entities` | `is_active` | до миграции конвенции | Будет мигрировано в `archived_at` (Pass B). `is_active` теряет timestamp/by — антипаттерн. |
-| `inventory_products` (ingredients) | `archived_at` | миграция 186 — первый явный outlier | Совпадает с конвенцией; добавить `archived_by` в Pass C. |
-| `notifications` | `archived_at` | органически выбрано | Совпадает с конвенцией. |
+| `transactions` / `kb_pages` / `kb_threads` / `kb_comments` | `deleted_at` | finance/KB-стадии | Не мигрируем (косметический churn по ~30 файлам). У KB своя корзина — `src/lib/knowledge/trash.ts`. |
+| `ingredients` (бывш. `inventory_products`, переименована в 189–193) | `archived_at` + `archived_reason` | миграция 216 | Это **не** пользовательский архив: флаг ставит синхронизация, когда позиция удалена в Quick Resto (без `archived_by`, триплета и архив-страницы). |
+| `notifications` | `archived_at` | органически | Совпадает с конвенцией. |
+
+`legal_entities`, `counterparties`, `bank_accounts`, `finance_categories` переведены на конвенцию миграциями 199–202 (`is_active` у юрлиц удалён в 200; в `src/types/database.ts` колонка ещё лежит — артефакт regen).
 
 ### Фильтр archived_at в коде — обязателен
 
@@ -338,23 +340,29 @@ disabled с подсказкой как разблокировать.
 - [`src/app/(dashboard)/org/venues/archive/page.tsx`](../src/app/(dashboard)/org/venues/archive/page.tsx)
   — архив-страница.
 
-### Roadmap применения к остальным модулям
+### Где конвенция применена
 
-Pass A (этот PR) — только venues + конвенция + reusable. Дальше — по
-одному модулю за PR, после прод-наката предыдущего:
+- **venues** — миграция 198, эталон.
+- **finance:** counterparties, legal_entities, bank_accounts, finance_categories — 199–202. `legal_entities` и `bank_accounts` — archive-only (hard-delete блокирован FK от транзакций, UI скрывает кнопку с подсказкой).
+- **people:** departments, roles — 203. System-роли (`venue_id IS NULL`) не архивируются, гард в action. `venue_halls` сознательно остались с hard-delete.
+- **stores** — 365, с осознанными отступлениями (описаны в шапке миграции): без RLS-сплита (акты архивного склада показывают его название), без «удалить навсегда» (склад вернётся с синхронизацией Quick Resto), архивирует `inventory.manage_stores`, архив — переключатель в ряду инструментов `/org/stores`, а не отдельная страница.
 
-- **Pass B (finance):** counterparties, legal_entities (мигрировать
-  `is_active`), bank_accounts, finance_categories. `legal_entities` +
-  `bank_accounts` — archive-only (hard-delete блокирован FK от
-  транзакций, UI скрывает кнопку с tooltip).
-- **Pass C (inventory):** ingredients (добавить `archived_by`),
-  ingredient_groups, documents. **stores — сделано миграцией 365** с
-  осознанными отступлениями (описаны в её шапке): без RLS-сплита (акты
-  архивного склада показывают его название), без «удалить навсегда»
-  (склад вернётся с синхронизацией Quick Resto), архивирует
-  `inventory.manage_stores`, архив — переключатель в ряду инструментов
-  `/org/stores`, а не отдельная страница.
-- **Pass D (knowledge):** kb_collections, kb_pages — переписать
-  bespoke `kb-soft-delete-page.ts` на конвенционный триплет.
-- **Pass E (people):** departments, roles, venue_halls. Для roles —
-  system-роли (`venue_id IS NULL`) НЕ архивируемы, гард в action.
+Не сделано:
+- **inventory:** ingredients, ingredient_groups, documents — пользовательского архива нет (см. зоопарк).
+- **knowledge:** kb_collections, kb_pages живут на `deleted_at` + корзине (`kb-soft-delete-page.ts`, `trash.ts`); перевод на триплет не планируется, пока корзина устраивает.
+
+Осознанные отступления в новых сущностях фиксируй в шапке миграции и в спеке (пример — правила разнесения финансов без архива: удаление правила не трогает уже разнесённые операции).
+
+---
+
+## 3. Внешние денежные действия
+
+Любое действие, которое двигает деньги или бонусы во внешней системе (Quick Resto `accountDebit`/`accountCredit`, банк, Adesk), строится так:
+
+- **Outbox.** Сначала строка намерения в своей таблице (что, кому, сколько, устойчивый исходный ID), потом внешний вызов воркером. Никаких внешних денежных вызовов прямо из пользовательского действия.
+- **Атомарный захват.** Воркер забирает строку SECURITY DEFINER-функцией захвата (`for update skip locked` / compare-and-swap статуса), чтобы два воркера не отправили одно и то же. Ограничения по счёту и объекту — в той же функции.
+- **История попыток и подтверждение провайдера** — на каждую строку; возврат исходной операции — единственный.
+- **Обрыв POST — неизвестный результат.** Таймаут, пустой или непонятный ответ после отправки не значит «не прошло». Строка уходит в «требует сверки», дальше — чтение внешней системы и решение по факту. Слепой retry запрещён: он даёт двойное списание.
+- **Флаг включения.** Новый исполнитель сначала работает в режиме сравнения или под env-флагом (пример — `PAYROLL_BONUS_WRITES_ENABLED`) и становится единственным владельцем только после выключения старого и сверки.
+
+Прецедент — `src/lib/payroll/bonus-worker.ts` (захват `payroll_claim_bonus_operation`, ответ без подтверждения → «Результат Quick Resto требует сверки»).

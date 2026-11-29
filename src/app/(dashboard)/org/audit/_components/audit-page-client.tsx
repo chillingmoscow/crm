@@ -124,7 +124,7 @@ export function AuditPageClient({
 
   // ── Conditions row ────────────────────────────────────────────
   // Скрыт по умолчанию, открывается кнопкой фильтров; выбранный фильтр
-  // виден всегда (design-system → «List-страница»).
+  // виден всегда (design-system → «Страница-список и таблица»).
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const hasDate = Boolean(urlFrom || urlTo);

@@ -166,8 +166,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (d.walkIn === true) {
         return { text: `посадил(а) гостей без брони ${za(tables)}`.trim(), lines };
       }
+      // Опоздание — только записанное (больше 15 минут и подтверждено хостес); хостес
+      // выбрала «Пришли вовремя» там, где опоздание считалось бы, — так и пишем.
       const late = obj(d.after).late_min;
-      const tail = typeof late === "number" && late > 0 ? `, опоздание ${late} мин` : "";
+      const tail = typeof late === "number" && late > 0 ? `, опоздание ${late} мин` : d.onTime === true ? ", пришли вовремя" : "";
       return { text: `посадил(а) гостей ${za(tables)}`.trim() + tail, lines };
     }
     case "moved": {

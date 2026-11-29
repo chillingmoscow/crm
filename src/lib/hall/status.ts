@@ -80,6 +80,28 @@ export function statusLabel(s: DisplayStatus, minutes: number): string {
   }
 }
 
+/**
+ * Столько минут стол держат за гостем: такое опоздание не опоздание. Единственное
+ * место порога на клиенте; зеркало — `private.crm_recorded_late` (425), общие
+ * примеры — `lateness.vectors.json`. Статусы карточки («Опаздывают» с 5 минут,
+ * красным с 15) от него не зависят.
+ */
+export const LATE_GRACE_MIN = 15;
+
+/** «Пришли» спрашивает хостес, опоздали ли гости: опоздание больше 15 минут. */
+export function lateNeedsChoice(rawMin: number): boolean {
+  return rawMin > LATE_GRACE_MIN;
+}
+
+/**
+ * Записанное опоздание: до 15 минут — 0; больше — только если хостес
+ * подтвердила («Опоздали на N мин», `confirmed: true`). «Пришли вовремя,
+ * отмечаю позже» (`false`) и отсутствие выбора (`null`) — 0.
+ */
+export function recordedLateness(rawMin: number, confirmed: boolean | null): number {
+  return lateNeedsChoice(rawMin) && confirmed === true ? rawMin : 0;
+}
+
 /** Опоздание в минутах: 0 для walk-in и для раннего прихода. */
 export function lateness(startMin: number, arrivedMin: number, channel: Channel): number {
   if (channel === "walk_in") return 0;

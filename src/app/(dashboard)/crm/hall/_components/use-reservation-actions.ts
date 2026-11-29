@@ -4,6 +4,7 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { lateNeedsChoice } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
@@ -50,6 +51,19 @@ const tablesText = (tables: HallTable[]) =>
   tables.length > 1 ? `столами ${tables.map((t) => t.code).join(", ")}` : `столом ${tables[0]?.code ?? ""}`;
 
 /**
+ * Вопрос «Пришли» при опоздании больше 15 минут (`lateNeedsChoice`): «Опоздали
+ * на N мин» или «Пришли вовремя, отмечаю позже». Окно — `LateArrivalDialog`.
+ */
+export type LateAsk = {
+  r: HallDayReservation;
+  /** Опоздание по часам экрана — для вопроса; записывает своё база. */
+  lateMin: number;
+  busy: boolean;
+  choose: (late: boolean) => void;
+  cancel: () => void;
+};
+
+/**
  * Ключи запросов команд брони: один и тот же ключ на одно и то же действие
  * (`action:id:revision[:ввод]`) — повтор после ошибки сети база узнаёт. `forget`
  * — после успеха.
@@ -70,7 +84,9 @@ export function useRequestKeys() {
 
 /**
  * «Пришли», «Закрыть стол» и «Отменить» из уведомления — общие для видов
- * «Столы», «Резервы» и мини-карточки брони.
+ * «Столы», «Резервы» и мини-карточки брони. «Пришли» при опоздании больше 15
+ * минут сначала спрашивает хостес (`lateAsk` — отрисуйте `LateArrivalDialog`):
+ * до 15 минут опоздания нет, а «Пришли» могли нажать позже, чем гости пришли.
  *
  * Ключ запроса на действие с бронью (действие + бронь + ревизия) живёт в
  * `requestFor`: повтор после сетевой ошибки уходит с тем же ключом, и база
@@ -107,22 +123,22 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [hall, onDone, requestFor, forget]);
 
-  /** «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». */
-  const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+  /** Посадка брони: `late` — выбор хостес при опоздании больше 15 минут. */
+  const seat = useCallback(async (r: HallDayReservation, tables: HallTable[], onError: ((text: string) => void) | undefined, late: boolean | undefined) => {
     if (inFlight.current.has(r.id)) return false;
     track(r.id, true);
-    const key = `seat:${r.id}:${r.revision}`;
+    const key = `seat:${r.id}:${r.revision}${late === undefined ? "" : `:${late}`}`;
     const flashId = tables[0]?.id ?? r.tableIds[0];
     try {
       const result = await hall.apply(await reservationCommand("seat", {
-        id: r.id, revision: r.revision, request: requestFor(key), input: {},
+        id: r.id, revision: r.revision, request: requestFor(key), input: late === undefined ? {} : { late },
       }));
       forget(key);
       onDone?.(flashId);
-      // Опоздание — то, что записала база (её «сейчас»), а не часы экрана.
-      const late = result.lateMin ?? 0;
+      // Опоздание — то, что записала база (её «сейчас»), а не часы экрана; не записано — ни слова о нём.
+      const lateMin = result.lateMin ?? 0;
       toast.success(
-        `${firstName(r.guest)} за ${tablesText(tables)}${late > 0 ? ` · опоздание ${late} мин записано в историю` : ""}`,
+        `${firstName(r.guest)} за ${tablesText(tables)}${lateMin > 0 ? ` · опоздание ${lateMin} мин записано в историю` : ""}`,
         { duration: UNDO_TOAST_MS, action: { label: "Отменить", onClick: () => void undo(result, flashId) } },
       );
       return true;
@@ -135,6 +151,47 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       track(r.id, false);
     }
   }, [track, hall, onDone, undo, requestFor, forget]);
+
+  // Открытый вопрос об опоздании и чем закончить ожидание `arrive`.
+  const [asking, setAsking] = useState<{ r: HallDayReservation; tables: HallTable[]; onError?: (text: string) => void; lateMin: number } | null>(null);
+  const [askBusy, setAskBusy] = useState(false);
+  const settle = useRef<((ok: boolean) => void) | null>(null);
+
+  /**
+   * «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». Опоздание
+   * больше 15 минут — сначала вопрос хостес; промис ждёт её ответа (закрыли окно — false).
+   */
+  const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+    if (inFlight.current.has(r.id) || settle.current) return false;
+    const lateMin = Math.max(0, hall.nowMin - r.startMin);
+    if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
+    return new Promise<boolean>((resolve) => {
+      settle.current = resolve;
+      setAsking({ r, tables, onError, lateMin });
+    });
+  }, [hall.nowMin, seat]);
+
+  const finishAsk = useCallback((ok: boolean) => {
+    settle.current?.(ok);
+    settle.current = null;
+    setAsking(null);
+  }, []);
+  const lateAsk: LateAsk | null = asking && {
+    r: asking.r,
+    lateMin: asking.lateMin,
+    busy: askBusy,
+    choose: (late: boolean) => {
+      if (askBusy) return;
+      setAskBusy(true);
+      void seat(asking.r, asking.tables, asking.onError, late).then((ok) => {
+        setAskBusy(false);
+        finishAsk(ok);
+      });
+    },
+    cancel: () => {
+      if (!askBusy) finishAsk(false);
+    },
+  };
 
   /**
    * «Закрыть стол»: сидят → ушли, уведомление «Стол N свободен» с «Отменить».
@@ -173,5 +230,5 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [track, hall, onDone, undo, requestFor, forget]);
 
-  return { arriving, arrive, finish, undo, requestFor, forget };
+  return { arriving, arrive, lateAsk, finish, undo, requestFor, forget };
 }

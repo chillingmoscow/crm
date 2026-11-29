@@ -219,6 +219,15 @@ create function private.crm_business_date(ts timestamptz,tz text,day_start integ
  select ((ts at time zone tz)-make_interval(hours=>day_start))::date
 $$;
 revoke all on function private.crm_business_date(timestamptz,text,integer) from public,anon,authenticated,service_role;
+-- Записанное опоздание. 15 минут стол держат за гостем: столько опозданием не считается.
+-- Больше — только если хостес подтвердила («Опоздали на N мин»): «Пришли» могли нажать
+-- позже, чем гости пришли. Без подтверждения опоздание не записывается. Единственное место
+-- порога в базе; зеркало — recordedLateness (src/lib/hall/status.ts), общие примеры —
+-- src/lib/hall/lateness.vectors.json.
+create function private.crm_recorded_late(raw integer,confirmed boolean) returns integer language sql immutable set search_path=public,pg_catalog as $$
+ select case when raw>15 and confirmed is true then raw else 0 end
+$$;
+revoke all on function private.crm_recorded_late(integer,boolean) from public,anon,authenticated,service_role;
 
 -- Единственное правило «какой период бронь держит на столе» (зеркало —
 -- src/lib/hall/table-period.ts, общие примеры — src/lib/hall/table-period.vectors.json):
@@ -406,7 +415,7 @@ declare
  old_tables uuid[];tables uuid[];tables_changed boolean:=false;act boolean;msg text;
  nxt timestamptz;verb text;extra jsonb:='{}';result jsonb;actor text;
  k text;gg private.crm_guests;g_before jsonb;new_cars text[];amount numeric;reason text;other_name text;
- bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;cn text;cars_dropped integer:=0;today date;
+ bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;cn text;cars_dropped integer:=0;today date;raw_late integer;
 begin
  if not private.crm_hall_device_allowed() then raise exception 'Брони меняются только с рабочей станции заведения';end if;
  if p_request is null or p_action is null or p_action not in('create','walk_in','update','details','deposit','seat','move','extend','finish','cancel','no_show','revert')
@@ -560,15 +569,21 @@ begin
    if reason is null then raise exception 'Укажите причину';end if;
    n.deposit:=r.deposit||jsonb_build_object('final',trim_scale(amount),'reason',reason,'changedBy',actor,'changedById',uid,'changedAt',now());
   when 'seat' then
-   if i<>'{}' then raise exception 'Проверьте поля брони';end if;
+   -- late — выбор хостес, когда опоздание больше 15 минут: true — «Опоздали на N мин»,
+   -- false — «Пришли вовремя, отмечаю позже». Без него опоздание не записывается.
+   if i-'late'<>'{}' or(i?'late' and jsonb_typeof(i->'late')<>'boolean') then raise exception 'Проверьте поля брони';end if;
    if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
    -- Сажаем только бронь текущего рабочего дня и не раньше чем за 3 часа до начала.
    if r.business_date>private.crm_business_date(now(),tz,dsh) or now()<r.starts_at-interval '3 hours' then raise exception 'Рано сажать: бронь на %',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
    if r.business_date<private.crm_business_date(now(),tz,dsh) then raise exception 'Бронь была на % — отметьте неявку или посадите гостей без брони',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
    if now()>=r.starts_at+make_interval(mins=>r.duration_min) then raise exception 'Время брони уже закончилось — продлите бронь перед посадкой';end if;
    n.state:='seated';n.arrived_at:=now();
-   -- src/lib/hall/status.ts lateness: минуты от начала, раньше времени — 0.
-   n.late_min:=greatest(0,floor(extract(epoch from date_trunc('minute',now())-date_trunc('minute',r.starts_at))/60))::integer;
+   -- src/lib/hall/status.ts lateness: минуты от начала, раньше времени — 0; записывается
+   -- по правилу crm_recorded_late. Приход — «сейчас» при любом выборе.
+   raw_late:=greatest(0,floor(extract(epoch from date_trunc('minute',now())-date_trunc('minute',r.starts_at))/60))::integer;
+   n.late_min:=private.crm_recorded_late(raw_late,(i->>'late')::boolean);
+   -- Хостес выбрала «Пришли вовремя» там, где опоздание считалось бы: журнал так и скажет.
+   if i->'late'='false'::jsonb and private.crm_recorded_late(raw_late,true)>0 then extra:=jsonb_build_object('onTime',true,'lateBy',raw_late);end if;
   when 'move' then
    if i-'tableIds'<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
@@ -917,7 +932,7 @@ do $$declare f text;t text;begin
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию зала не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_hall_device_allowed()','private.crm_hall_access(uuid,text)','private.crm_hall_clock(uuid)','private.crm_business_date(timestamp with time zone,text,integer)',
-  'private.crm_hall_table_bounds(text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,timestamp with time zone)','private.crm_deposit_stint_hours(timestamp with time zone,integer,timestamp with time zone,timestamp with time zone)','private.crm_reservation_deposit(jsonb,uuid,timestamp with time zone,integer)',
+  'private.crm_hall_table_bounds(text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,timestamp with time zone)','private.crm_recorded_late(integer,boolean)','private.crm_deposit_stint_hours(timestamp with time zone,integer,timestamp with time zone,timestamp with time zone)','private.crm_reservation_deposit(jsonb,uuid,timestamp with time zone,integer)',
   'private.crm_hall_conflict(uuid,uuid,uuid[],tstzrange,text)','private.crm_guest_stats_many(uuid,uuid[])','private.crm_guest_stats(uuid,uuid)','private.crm_hall_int(jsonb,text,integer,integer,text)',
   'private.crm_hall_ts(jsonb)','private.crm_hall_table_ids(jsonb)','private.crm_hall_check_tables(uuid,uuid,uuid[],date)','private.crm_hall_wants(jsonb)','private.crm_hall_text(jsonb,integer,text)',
   'private.crm_hall_guest(uuid,uuid,jsonb,uuid)','private.crm_hall_occupied(uuid,uuid[])',

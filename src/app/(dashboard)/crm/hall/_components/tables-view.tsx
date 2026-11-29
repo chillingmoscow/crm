@@ -9,6 +9,7 @@ import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall } from "./hall-context";
+import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
 import { TableCard, firstName, guestCount } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
@@ -45,7 +46,7 @@ export function TablesView() {
     flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
   }, []);
 
-  const { arriving, arrive, undo } = useReservationActions({ onDone: highlight });
+  const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -115,6 +116,7 @@ export function TablesView() {
           </div>
         </section>
       ))}
+      <LateArrivalDialog ask={lateAsk} />
     </div>
   );
 }

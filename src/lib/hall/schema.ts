@@ -55,7 +55,8 @@ export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
     final: z.number({ message: "Проверьте сумму депозита" }).min(0, "Проверьте сумму депозита"),
     reason: reason.optional(),
   }).strict(),
-  seat: z.object({}).strict(),
+  /** `late` — выбор хостес при опоздании больше 15 минут: true — опоздали, false — пришли вовремя. */
+  seat: z.object({ late: z.boolean().optional() }).strict(),
   move: z.object({ tableIds }).strict(),
   extend: z.object({ durationMin }).strict(),
   /** `finishedAt` — время ухода, только для стола прошедшего рабочего дня (закрыть задним числом). */

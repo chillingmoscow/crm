@@ -52,6 +52,11 @@ const seatedDetails = { action: "seat", state: "seated", tables: ["4"], after: {
 test("посадка: стол и опоздание; без брони — без опоздания", () => {
   assert.equal(reservationPhrase("crm.reservation.seated", seatedDetails).text, "посадил(а) гостей за стол 4, опоздание 12 мин");
   assert.equal(reservationPhrase("crm.reservation.seated", { ...seatedDetails, after: { late_min: 0 } }).text, "посадил(а) гостей за стол 4");
+  // Опоздание больше 15 минут, хостес выбрала «Пришли вовремя, отмечаю позже».
+  assert.equal(
+    reservationPhrase("crm.reservation.seated", { ...seatedDetails, after: { late_min: 0 }, onTime: true, lateBy: 27 }).text,
+    "посадил(а) гостей за стол 4, пришли вовремя",
+  );
   assert.equal(
     reservationPhrase("crm.reservation.seated", { action: "walk_in", walkIn: true, tables: ["4", "5"] }).text,
     "посадил(а) гостей без брони за столы 4 и 5",

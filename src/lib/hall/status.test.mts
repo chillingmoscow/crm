@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
-  reservationStatus, tableState, statusLabel, statusTone, lateness, fitsTable, reservationSpans, reservationTableIds,
+  reservationStatus, tableState, statusLabel, statusTone, lateness, lateNeedsChoice, recordedLateness, LATE_GRACE_MIN, fitsTable, reservationSpans, reservationTableIds,
 } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -144,4 +145,22 @@ test("status boundaries", () => {
 test("fitsTable refuses archived table", () => {
   const r = fitsTable(table("t1", { archived: true }), [], { startMin: 1230, durationMin: 60, partySize: 2 });
   assert.deepEqual(r, { ok: false, reason: "closed" });
+});
+
+// Те же примеры проверяет supabase/tests/hall-reservations.sql для private.crm_recorded_late.
+type LateVector = { name: string; raw: number; confirmed: boolean | null; late: number };
+const lateVectors = JSON.parse(readFileSync(new URL("./lateness.vectors.json", import.meta.url), "utf8")) as LateVector[];
+
+test("recorded lateness: shared vectors with the database", () => {
+  assert.equal(lateVectors.length, 8); // пустой или обрезанный файл не проходит молча (SQL ждёт столько же)
+  for (const v of lateVectors) assert.equal(recordedLateness(v.raw, v.confirmed), v.late, v.name);
+});
+
+test("arrive asks only over the 15-minute hold; card statuses keep their thresholds", () => {
+  assert.equal(LATE_GRACE_MIN, 15);
+  assert.equal(lateNeedsChoice(15), false);
+  assert.equal(lateNeedsChoice(16), true);
+  // «Опаздывают» жёлтым с 5 минут и красным с 15 — как раньше.
+  assert.equal(statusLabel(reservationStatus(res({ startMin: 1200 }), 1205, false).status, 5), "Опаздывают 5 мин");
+  assert.equal(reservationStatus(res({ startMin: 1200 }), 1215, false).status, "late_red");
 });

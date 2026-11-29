@@ -66,6 +66,20 @@ declare x jsonb;got integer;base timestamptz:='2026-01-01 00:00+00';n integer:=0
  raise notice 'PASS: deposit stint vectors shared with the client';
 end $$;
 
+-- Recorded lateness: the same vectors as src/lib/hall/status.test.mts.
+\set lateness_vectors `cat src/lib/hall/lateness.vectors.json`
+create temp table lateness_vectors as select :'lateness_vectors'::jsonb v;
+do $$
+declare x jsonb;got integer;n integer:=0;begin
+ for x in select jsonb_array_elements(v) from lateness_vectors loop
+  n:=n+1;
+  got:=private.crm_recorded_late((x->>'raw')::integer,(x->>'confirmed')::boolean);
+  if got<>(x->>'late')::integer then raise exception 'Lateness vector "%" got %, want %',x->>'name',got,x->>'late';end if;
+ end loop;
+ if n<>8 then raise exception 'Lateness vectors: loaded %, want 8',n;end if;
+ raise notice 'PASS: lateness vectors shared with the client';
+end $$;
+
 -- Fixtures: seed owner in venue A, Moscow time, day starts at 09:00; a user with view+manage only.
 do $$
 declare u uuid;a uuid;va uuid;h uuid;rm uuid;m uuid;d date;begin
@@ -137,24 +151,52 @@ declare d date:=current_setting('test.d')::date;r jsonb;begin
  raise notice 'PASS: multi-table booking blocks both tables';
 end $$;
 
--- seat early stores late 0; seat late stores minutes
+-- seat early stores late 0; up to 15 minutes is not late; over 15 only when the hostess confirms
 do $$
-declare r jsonb;g uuid;begin
+declare r jsonb;g uuid;x jsonb;l1 uuid;l2 uuid;l3 uuid;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)
+  select account_id,venue_id,hall_id,c,'QA late '||c,1,4,o from public.venue_tables,(values('L1',51),('L2',52),('L3',53))v(c,o) where id=pg_temp.tbl('1');
  r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Early'),'startsAt',now()+interval '20 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
  perform pg_temp.cmd('seat',(r->>'id')::uuid,'{}');
  if (select state||'/'||late_min||'/'||(arrived_at=now()) from public.reservations where id=(r->>'id')::uuid)<>'seated/0/true' then raise exception 'Early seat not stored with late 0';end if;
  if (select period from public.reservation_tables where reservation_id=(r->>'id')::uuid)<>tstzrange(now(),now()+interval '140 minutes') then raise exception 'Early seat must start the period at arrival and keep the end';end if;
+ -- 12 minutes: the venue holds the table for 15 — not late, nothing asked.
  r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Late'),'startsAt',now()-interval '12 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('4')),'channel','call'));
- -- The seat answer carries the stored lateness (the hostess toast shows it, not the device clock).
- if (pg_temp.cmd('seat',(r->>'id')::uuid,'{}')->>'lateMin')::integer is distinct from 12 then raise exception 'Seat answer lacks the stored lateness';end if;
- if (select late_min from public.reservations where id=(r->>'id')::uuid) is distinct from 12 then raise exception 'Late seat did not store 12 minutes';end if;
+ if (pg_temp.cmd('seat',(r->>'id')::uuid,'{}')->>'lateMin')::integer is distinct from 0 then raise exception 'Seat within 15 minutes recorded lateness';end if;
+ if (select late_min from public.reservations where id=(r->>'id')::uuid) is distinct from 0 then raise exception 'Seat within 15 minutes stored lateness';end if;
  g:=pg_temp.guest_of((r->>'id')::uuid);
- if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":1,"avgLate":12,"noshow":0,"cancel":0}'::jsonb then raise exception 'Late stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
- -- crm_guest_search now carries the same stats.
- if (public.crm_guest_search(current_setting('test.va')::uuid,'QA Late')->0->'stats'->>'late')::integer is distinct from 1 then raise exception 'crm_guest_search lost stats';end if;
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":0,"avgLate":0,"noshow":0,"cancel":0}'::jsonb then raise exception 'Stats count a 12-minute arrival: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',r->>'id','{}'),'Бронь уже');
- raise notice 'PASS: seat early stores late 0; seat late stores minutes';
+ -- 23 minutes, the hostess confirms «Опоздали на 23 мин»: recorded, in the answer, stats and audit.
+ r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Really late'),'startsAt',now()-interval '23 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('L1')),'channel','call'));
+ l1:=(r->>'id')::uuid;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',l1,'{"late":"yes"}'),'Проверьте поля брони');
+ if (pg_temp.cmd('seat',l1,'{"late":true}')->>'lateMin')::integer is distinct from 23 then raise exception 'Confirmed lateness missing from the seat answer';end if;
+ if (select late_min||'/'||(arrived_at=now()) from public.reservations where id=l1)<>'23/true' then raise exception 'Confirmed lateness not stored';end if;
+ g:=pg_temp.guest_of(l1);
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":1,"avgLate":23,"noshow":0,"cancel":0}'::jsonb then raise exception 'Late stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ if (public.crm_guest_search(current_setting('test.va')::uuid,'QA Really late')->0->'stats'->>'late')::integer is distinct from 1 then raise exception 'crm_guest_search lost stats';end if;
+ select details into x from public.audit_logs where entity_id=l1 and action_code='crm.reservation.seated';
+ if x->'after'->>'late_min'<>'23' or x?'onTime' then raise exception 'Confirmed lateness audit: %',x;end if;
+ -- 27 minutes, «Пришли вовремя, отмечаю позже»: arrival is now, lateness 0, the audit says so.
+ l2:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA On time'),'startsAt',now()-interval '27 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('L2')),'channel','call'))->>'id')::uuid;
+ if (pg_temp.cmd('seat',l2,'{"late":false}')->>'lateMin')::integer is distinct from 0 then raise exception 'On-time choice answered a lateness';end if;
+ if (select late_min||'/'||(arrived_at=now()) from public.reservations where id=l2)<>'0/true' then raise exception 'On-time choice stored lateness';end if;
+ if private.crm_guest_stats(current_setting('test.a')::uuid,pg_temp.guest_of(l2))->>'late'<>'0' then raise exception 'Stats count an on-time choice';end if;
+ select details into x from public.audit_logs where entity_id=l2 and action_code='crm.reservation.seated';
+ if x->>'onTime' is distinct from 'true' or x->>'lateBy'<>'27' then raise exception 'On-time audit: %',x;end if;
+ -- Over 15 without the hostess's choice: not counted silently.
+ l3:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA No choice'),'startsAt',now()-interval '20 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('L3')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',l3,'{}');
+ if (select late_min from public.reservations where id=l3) is distinct from 0 then raise exception 'Lateness over 15 recorded without a choice';end if;
+ if (select details from public.audit_logs where entity_id=l3 and action_code='crm.reservation.seated')?'onTime' then raise exception 'No choice must not read as on time';end if;
+ -- Undo works as before; a late seat again with the choice.
+ perform pg_temp.cmd('revert',l1,'{}');
+ if (select state||'/'||coalesce(late_min::text,'-') from public.reservations where id=l1)<>'booked/-' then raise exception 'Undo of a confirmed late seat failed';end if;
+ perform pg_temp.cmd('seat',l1,'{"late":true}');
+ foreach g in array array[l1,l2,l3] loop perform pg_temp.cmd('finish',g,'{}');end loop;
+ raise notice 'PASS: seat early stores late 0; up to 15 minutes not late; over 15 only when confirmed';
 end $$;
 
 -- extend into next booking rejected; deposit recalculated on extend; deposit override needs reason

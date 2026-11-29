@@ -15,6 +15,7 @@ import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
+import { LateArrivalDialog } from "./late-arrival-dialog";
 import { GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
 
@@ -285,7 +286,7 @@ export function ReservationsView() {
   const { scope, day, isToday, isPast, selectedReservationId, selectReservation } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arriving, arrive } = useReservationActions();
+  const { arriving, arrive, lateAsk } = useReservationActions();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
 
   const tableById = useMemo(() => new Map(day.tables.map((t) => [t.id, t])), [day.tables]);
@@ -339,6 +340,7 @@ export function ReservationsView() {
         }}
         mobile={{ label: "Брони дня", nameColumn: "guest", statusColumn: "status" }}
       />
+      <LateArrivalDialog ask={lateAsk} />
     </ListActionsContext.Provider>
   );
 }

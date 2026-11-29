@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
+import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
 import { CHANNEL } from "./reservations-view";
 import { firstName, GuestAvatar, guestCount, NO_GUEST } from "./table-card";
@@ -107,7 +108,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, onBack: toView, onMoved: toView });
-  const { arriving, arrive, finish, undo, requestFor, forget } = useReservationActions();
+  const { arriving, arrive, lateAsk, finish, undo, requestFor, forget } = useReservationActions();
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
@@ -440,6 +441,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
         </div>
       </EditDrawer>
       {dialog}
+      <LateArrivalDialog ask={lateAsk} />
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(o) => { if (!o) setConfirm(null); }}

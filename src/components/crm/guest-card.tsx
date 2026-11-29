@@ -245,6 +245,10 @@ export type GuestCard = {
   close: () => void;
   title: string;
   titleAccessory?: ReactNode;
+  /** Аватар слева от имени (просмотр). */
+  titleLeading?: ReactNode;
+  /** Под именем: группа и скидка (просмотр). */
+  description?: string;
   footer?: ReactNode;
   body: ReactNode;
   /** Окна подтверждений (не сохранять, в архив, восстановить) — положить рядом с панелью. */
@@ -480,6 +484,12 @@ export function useGuestCard({
 
   const title = editing ? (detail ? "Редактировать гостя" : "Новый гость") : (detail?.data.name ?? "Гость");
   const titleAccessory = detail?.archived ? <DrawerStatus label="В архиве" /> : undefined;
+  // Шапка просмотра — как у мини-карточки резерва: аватар слева, имя, под ним группа.
+  const titleLeading = !editing && detail ? <GuestAvatar guest={detail} zoom /> : undefined;
+  const description =
+    !editing && detail
+      ? `${detail.data.groupTitle ?? "Без группы"}${detail.data.discountPercent != null ? ` · скидка ${detail.data.discountPercent}%` : ""}`
+      : undefined;
   const back = onBack ? (
     <Button variant="ghost" className="mr-auto" disabled={saving} onClick={onBack}>
       <ChevronLeft />
@@ -650,28 +660,13 @@ export function useGuestCard({
     </fieldset>
   ) : detail ? (
     <>
-      {/* Имя — в заголовке панели; здесь фото, группа и последний визит. */}
-      <div className="flex items-center gap-3">
-        <GuestAvatar guest={detail} large zoom />
-        <div className="min-w-0 space-y-1 text-sm">
-          <p>
-            {detail.data.groupTitle ?? "Без группы"}
-            {detail.data.discountPercent != null ? ` · скидка ${detail.data.discountPercent}%` : ""}
-          </p>
-          {/* Визиты считаются по резервам: гостей из Quick Resto без резервов строка не касается. */}
-          {lastVisit && (
-            <p className="text-muted-foreground">
-              Последний визит: <span className="text-foreground">{lastVisit}</span>
-            </p>
-          )}
-        </div>
-      </div>
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="grid w-full grid-cols-2">
           <TabsTrigger value="details">Детали</TabsTrigger>
           <TabsTrigger value="history">История</TabsTrigger>
         </TabsList>
         <TabsContent value="details" className="mt-5 text-sm">
+          {lastVisit && <Value label="Последний визит">{lastVisit}</Value>}
           <Value label="День рождения">{guestBirthday(detail)}</Value>
           <Value label="Постоянный гость">
             {detail.data.regular == null ? "Не указан" : show(detail.data.regular)}
@@ -809,6 +804,8 @@ export function useGuestCard({
     close,
     title,
     titleAccessory,
+    titleLeading,
+    description,
     footer,
     body,
     dialogs,

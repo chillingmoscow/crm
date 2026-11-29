@@ -52,6 +52,7 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  onOpenGuest,
   variant = "classic",
   onReopen,
   reopening = false,
@@ -77,6 +78,8 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  /** Открыть полную карточку гостя (клик по имени); нет — имя открывает резерв. */
+  onOpenGuest?: (r: HallDayReservation) => void;
   /** Вид карточки — временный выбор варианта (`HALL_CARD_VARIANTS`). */
   variant?: HallCardVariant;
   /** Закрытый на сегодня стол — снова в работу. */
@@ -89,6 +92,8 @@ export function TableCard({
   const clickable = interactive && free;
   const activate = canSeat ? onSeat : onBook;
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
+  // Имя гостя (синеет при наведении) — сразу карточка гостя; остальная карточка — резерв.
+  const openName = open && main?.guest && onOpenGuest ? () => onOpenGuest(main) : open;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
   const fitLine = fitOk ? (
@@ -182,8 +187,8 @@ export function TableCard({
 
       <div className={cn("min-w-0 px-4", variant === "compact" ? "h-[58px] pt-2.5" : "h-[92px] pt-3.5")}>
         {variant === "compact"
-          ? <CompactBody model={model} onOpen={open} following={free ? following : null} />
-          : <CardBody model={model} onOpen={open} following={free ? following : null} bar={variant === "bar"} reason={table.closedReason} />}
+          ? <CompactBody model={model} onOpen={openName} following={free ? following : null} />
+          : <CardBody model={model} onOpen={openName} following={free ? following : null} bar={variant === "bar"} reason={table.closedReason} />}
       </div>
 
       <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
@@ -422,7 +427,7 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   return <PersonAvatar name={guest.name} src={guest.photoUrl} />;
 }
 
-/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает мини-карточку резерва. */
+/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
 function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
   const label = guest?.name ?? NO_GUEST;
   return (

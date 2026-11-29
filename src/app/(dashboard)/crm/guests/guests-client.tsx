@@ -679,6 +679,8 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
           if (!o) card.requestClose();
         }}
         title={card.title}
+        description={card.description}
+        titleLeading={card.titleLeading}
         titleAccessory={card.titleAccessory}
         footer={card.footer}
       >

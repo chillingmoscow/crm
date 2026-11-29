@@ -112,6 +112,28 @@ function TimeCell({ r }: { r: HallDayReservation }) {
   );
 }
 
+/** Имя гостя в строке: с доступом к базе гостей — сразу полная карточка гостя (как на карточке стола). */
+function GuestNameCell({ r }: { r: HallDayReservation }) {
+  const { canViewGuests, selectReservation } = useHall();
+  const g = r.guest;
+  const className = cn("truncate font-medium", r.state === "cancelled" && "text-muted-foreground line-through");
+  if (!g || !canViewGuests) return <span className={className} data-tip={g?.name}>{g?.name ?? NO_GUEST}</span>;
+  return (
+    <button
+      type="button"
+      data-tip={g.name}
+      className={cn(className, "min-w-0 rounded-sm text-left outline-none transition-colors duration-200 hover:text-brand focus-visible:ring-2 focus-visible:ring-ring")}
+      onClick={(e) => {
+        // Строка открывает резерв; имя — карточку гостя.
+        e.stopPropagation();
+        selectReservation(r.id, "guest");
+      }}
+    >
+      {g.name}
+    </button>
+  );
+}
+
 function TablesCell({ r }: { r: HallDayReservation }) {
   const ts = useListActions().tablesOf(r);
   if (ts.length === 0) return <>—</>;
@@ -184,12 +206,7 @@ const COLUMN_DEFS: ColumnDef<HallDayReservation>[] = [
           <GuestAvatar guest={g} />
           <span className="min-w-0 flex-1">
             <span className="flex min-w-0 items-center gap-1.5">
-              <span
-                className={cn("truncate font-medium", r.state === "cancelled" && "text-muted-foreground line-through")}
-                data-tip={g?.name}
-              >
-                {g?.name ?? NO_GUEST}
-              </span>
+              <GuestNameCell r={r} />
               {g && <GuestMarks guest={g} />}
             </span>
             <span className="block truncate text-xs tabular-nums text-muted-foreground">

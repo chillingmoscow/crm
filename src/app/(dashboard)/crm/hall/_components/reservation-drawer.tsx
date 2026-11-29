@@ -288,6 +288,8 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
       setExtendOpen(true);
     } else if ((intent === "cancel" || intent === "no_show") && (canAct || pastAct) && r.state === "booked") {
       openConfirm(intent);
+    } else if (intent === "guest" && r.guest && hall.canViewGuests) {
+      openGuestCard(r.guest.id);
     }
     // Только при открытии панели: дальше шаги переключают кнопки.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -445,6 +447,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   };
   const guestParts: PanelParts = {
     title: card.title,
+    description: card.description,
     body: card.body,
     footer: card.footer,
     dirty: card.dirty,
@@ -494,7 +497,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
           )
         }
         description={parts.description}
-        titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : undefined}
+        titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : shownMode === "guest" ? card.titleLeading : undefined}
         titleAccessory={
           shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : shownMode === "guest" ? card.titleAccessory : undefined
         }

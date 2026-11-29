@@ -179,7 +179,7 @@ export function EntityAuditTab(props: EntityAuditTabProps) {
 
   if (!canView) {
     return (
-      <div className="mx-auto w-full max-w-[720px]">
+      <div className="mx-auto w-full max-w-[720px] [[data-card-layout]_&]:mx-0 [[data-card-layout]_&]:max-w-none">
         <EmptyState
           icon={ScrollText}
           title="Нет доступа"
@@ -199,7 +199,7 @@ export function EntityAuditTab(props: EntityAuditTabProps) {
         : "Здесь появятся события по этому объекту";
     const Icon = props.mode === "actor" ? Activity : ScrollText;
     return (
-      <div className="mx-auto w-full max-w-[720px]">
+      <div className="mx-auto w-full max-w-[720px] [[data-card-layout]_&]:mx-0 [[data-card-layout]_&]:max-w-none">
         <EmptyState icon={Icon} title={emptyTitle} description={emptyDesc} />
       </div>
     );
@@ -210,7 +210,7 @@ export function EntityAuditTab(props: EntityAuditTabProps) {
   const hideEntity = props.mode === "entity";
 
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
+    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 [[data-card-layout]_&]:mx-0 [[data-card-layout]_&]:max-w-none">
       {filterable && (
         <div
           className="flex flex-wrap items-center gap-2"

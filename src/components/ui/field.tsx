@@ -89,7 +89,7 @@ export function Field({
     // content-start: в двухколоночной форме поле растягивается по высоте
     // соседа с подсказкой, и без него сетка раздавала лишнее место между
     // подписью и контролом — поля «съезжали» относительно друг друга.
-    <div className={cn("grid min-w-0 content-start gap-2", className)}>
+    <div className={cn("grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-2", className)}>
       <Label htmlFor={id}>
         {label}
         {required && <RequiredMark />}

@@ -75,9 +75,3 @@
 - Суммы в разных валютах складываются без пересчёта курса.
 - Перевод между двумя юрлицами при фильтре по одному юрлицу не считается его
   доходом или расходом.
-
-## Где в коде
-
-- `src/app/(dashboard)/finance/(overview)/`
-- `src/lib/finance/statistics.ts`, `dashboard-flow.ts`, `dashboard-period.ts`,
-  `dashboard-compare.ts`

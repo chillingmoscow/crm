@@ -206,11 +206,3 @@
   следующего срока, а текущую карточку пропустите и внесите операцию вручную.
 - Операции из банка пока не сопоставляются с ожидаемыми платежами: каждый
   платёж нужно провести вручную.
-
-## Где в коде
-
-- `src/app/(dashboard)/finance/recurring/` — список, панель, архив
-- `src/app/(dashboard)/finance/inbox/` — очередь «На разбор»
-- `src/lib/finance/official-inbox.ts`, `src/lib/payroll/official-review.ts` — карточки официальной части
-- `src/lib/finance/recurring.ts`, `src/lib/finance/recurring-schedule.ts`
-- `src/app/api/cron/finance-recurring/route.ts` — ежедневное появление сроков

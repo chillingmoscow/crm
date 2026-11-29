@@ -20,7 +20,7 @@ Notification-инфра общая на весь app. Bell в topbar читае�
 |---|---|---|
 | `user_id` | recipient | Для кого notif. RLS гейтит select/update по `user_id = auth.uid()`. |
 | `type` | `kb.mention_in_page`, `finance.transaction_pending_approval`, … | `<category>.<event>` convention. |
-| `category` | `'kb' / 'finance' / 'schedule' / 'staff' / 'system'` | Module-prefix. Для filter-chips в bell'е. |
+| `category` | `'kb' / 'finance' / 'schedule' / 'staff' / 'inventory' / 'crm' / 'system'` | Раздел: фильтр в колокольчике и цвет иконки. Список — `NotificationCategory` в `registry.ts`. |
 | `actor_user_id` | юзер-инициатор | NULL для system-emit'ов (cron, миграции). Bell рендерит `<actor> <verb> <entity>`. |
 | `entity_type` | `'kb_page' / 'finance_transaction' / …` | Discriminator. |
 | `entity_id` | UUID сущности | Для дедупа и группировки. |
@@ -51,6 +51,11 @@ dispatch-key для будущего action-registry на client'е (пока н
 ---
 
 ## 2. Эмиттер (как писать)
+
+Два способа:
+
+- **SQL** — триггер или RPC в миграции (KB-упоминания, обязательное чтение, медкнижки, дни рождения). Правила ниже про permission gate и membership относятся прежде всего к ним.
+- **Сервер (TS)** — `insert` в `notifications` admin-клиентом из server action, воркера или cron-маршрута. Получателей по праву собирает `permissionRecipients(admin, venueId, codes)` из `src/lib/notifications/recipients.ts` (активные сотрудники заведения, у чьей должности есть одно из прав). Примеры: `src/lib/payroll/payout-check.ts`, `src/app/(dashboard)/inventory/_actions/assignment.ts`, `src/app/api/cron/birthday-notifications/route.ts`. Сбой записи уведомления не должен ронять основное действие — логировать и идти дальше.
 
 ### Idempotency
 
@@ -120,14 +125,16 @@ Permission denied / no-eligible-recipients = 0.
 ```ts
 "finance.transaction_pending_approval": {
   category: "finance",
-  icon: ReceiptText,         // lucide-react
-  iconColor: "text-emerald-500",
+  icon: ReceiptText,          // lucide-react
   verb: "ожидает подтверждения",
+  stack: ["операция ждёт", "операции ждут", "операций ждут"], // опц., для стопки
 },
 ```
 
+Цвет иконки задаёт не тип, а раздел: `CATEGORY_TONES` (тоны `StatusBadge`). Разделы различаются цветом, типы внутри раздела — иконкой. `stack` — формы слова для стопки однотипных уведомлений одного дня («13 новых анкет»); без них стопка подписывается «N уведомлений».
+
 Bell автоматически:
-- Подберёт icon + color.
+- Подберёт иконку и цвет раздела.
 - Соберёт title как `<actor.full_name> <verb> «<entity_name>»` если
   `actor_user_id` есть.
 - Применит filter-chips на category (если в active scope ≥2 categories).
@@ -142,6 +149,10 @@ INSERT прилетает мгновенно, bell prepend'ит в state.
 
 Никаких дополнительных шагов на стороне эмиттера не требуется.
 
+### Web Push
+
+Подписки браузеров — `push_subscriptions` (миграция 214), ключи VAPID — `src/lib/push/`. Вставки в `notifications` идут из многих мест (в том числе SQL), поэтому push не подвешен к коду создания: `/api/cron/push-dispatch` периодически забирает строки с `pushed_at IS NULL` атомарным `UPDATE … RETURNING` и рассылает свежие (at-most-once, упавшую отправку не повторяет). Пользователь настраивает уведомления в колокольчике (`notification-settings.tsx`).
+
 ---
 
 ## 5. Auto-archive
@@ -150,8 +161,7 @@ INSERT прилетает мгновенно, bell prepend'ит в state.
 (`archived_at IS NOT NULL`) через
 `public.auto_archive_old_notifications()` (миграция 099). Cron
 trigger'ится через `/api/cron/auto-archive-notifications` —
-external scheduler (Coolify scheduled-task / системный crontab)
-POST'ит ежедневно с `X-Cron-Secret` header'ом.
+внешний планировщик POST'ит ежедневно с заголовком `X-Cron-Secret`.
 
 Никаких action'ов от emitter'а не требуется — read=true rows
 автоматом уйдут в архив через 30 дней.
@@ -172,6 +182,7 @@ POST'ит ежедневно с `X-Cron-Secret` header'ом.
    правильные fields → у recipient'а bell-counter +1 без F5 → click
    → переход на link.
 
-Готовых reference-эмиттеров: см. KB-эмиттеры в миграции 100
+Готовые образцы: SQL — миграции 083, 090, 093, 100
 (`kb_notify_required_reading`, `kb_notify_comment_added`,
-`kb_emit_page_mentions`, `kb_emit_comment_mentions`).
+`kb_emit_page_mentions`, `kb_emit_comment_mentions`); сервер —
+`src/lib/payroll/payout-check.ts`.

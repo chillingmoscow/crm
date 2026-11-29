@@ -28,7 +28,7 @@ type Props = {
   "aria-label"?: string;
   /** Связь с подсказкой и ошибкой, которые рисует `Field`. */
   "aria-describedby"?: string;
-  /** Ошибка значения: красная рамка поля (DS «Form States»). */
+  /** Ошибка значения: красная рамка поля (DS «Поля формы»). */
   "aria-invalid"?: boolean;
 };
 

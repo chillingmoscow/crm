@@ -17,8 +17,14 @@
 
 ## Что и когда выполняется
 
+Сервер — `woord-vps` (195.80.51.195; с 3 ноября 2026, прежний 185.178.44.60 выключен).
 Скрипты лежат в репозитории (`scripts/`), на сервере — копии в `/usr/local/bin/`.
 Конфиг — `/root/.crm-backup-env` (режим 600), в репозиторий не попадает.
+
+> **Не проверено после переезда хоста:** что crontab, копии скриптов в
+> `/usr/local/bin/` и `/root/.crm-backup-env` перенесены на новый сервер. Проверить
+> `crontab -l` и свежесть `/var/lib/crm-backup/last-success` на `woord-vps`, после
+> чего убрать эту пометку.
 
 | Когда (UTC) | Что | Лог |
 | --- | --- | --- |
@@ -139,11 +145,11 @@ docker exec supabase-db-jk8o8os4wowowg088ksckcc4 \
 ## Проверить руками
 
 ```bash
-ssh root@185.178.44.60 /usr/local/bin/prod-backup.sh
+ssh woord-vps /usr/local/bin/prod-backup.sh
 ```
 
 ```bash
-ssh root@185.178.44.60 /usr/local/bin/prod-backup-verify.sh
+ssh woord-vps /usr/local/bin/prod-backup-verify.sh
 ```
 
 Проверить, что канал оповещений жив, проще всего подменив отметку об успехе:

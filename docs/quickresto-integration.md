@@ -10,8 +10,6 @@
 > |---|---|---|---|---|
 > | **Public API** | `<layer>.quickresto.ru/platform/online/api` | `Authorization: Basic` (API login + API password) | API-юзер аккаунта (у нас — `nx815`) | Чтение справочников (`list`/`read`/`update`) — синхронизация QR → наша система. |
 > | **Backoffice** | `<layer>.quickresto.ru/platform/data/...` | `Authorization: Bearer <access_token>` из Keycloak (OIDC) | Backoffice-пользователь, чья учётка использовалась в login (у нас — **`sheerly@bot.ru`**) | Запись и проведение документов: `items/update`, `document.v2/action` (provesti), и т.п. |
->
-> Ссылка на официальную документацию QR API: **_TBD — добавить ссылку, пользователь пришлёт_**.
 
 ---
 
@@ -96,8 +94,8 @@ backoffice-слой (см. ниже).
 
 > **У нас backoffice-юзер всегда `sheerly@bot.ru`** (поле
 > `integration_connections.backoffice_login` + `backoffice_password_*`).
-> Свой собственный аккаунт владельца (`chillingmoscow@gmail.com`) мы НЕ кладём,
-> чтобы интеграция работала через выделенного бот-пользователя.
+> Учётку владельца аккаунта QR мы НЕ кладём, чтобы интеграция работала через
+> выделенного бот-пользователя.
 
 **Хранение токена**: в `integration_connections.backoffice_cookie_{encrypted,iv,tag}`
 (историческое имя колонок, миграция не нужна) лежит зашифрованный JSON
@@ -211,6 +209,7 @@ Content-Type: application/json; charset=utf-8
 | Изменить факт | `warehouse.inventory.items/update` | POST | см. `updateInventoryItemBackOffice` |
 | Удалить позицию | `warehouse.inventory.items/remove` | **DELETE с телом** | обязательны `ownerContextId`, `regTime`, `hash` строки. Без тела — `Object doesn't exist`, POST — 405, `/delete` — 404 |
 | Удалить акт | `warehouse.inventory.document.v2/remove` | **DELETE с телом** | обязательны `regTime`, `contextModule=warehouse.inventory.items`. Удаление мягкое: прямое чтение по id отдаёт объект с `deleted:true`, повторный remove — 200. Тело — акт из back-office `read` (с `version`). Акт с позициями удаляется целиком |
+| Сменить дату акта | `warehouse.inventory.document.v2/update` | POST | тело — акт из back-office `read`, а не из нашей копии. `timeZone` — смещение пояса заведения (`backOfficeTimeZoneParam` в `src/lib/inventory/act-date.ts`, Москва = −180): с `timeZone=0` из UTC-контейнера `invoiceDate` уезжает на −3 ч. Действие — `inventory/_actions/document-date.ts` |
 | Провести акт | `warehouse.inventory.document.v2/action` | POST | `{actionName:"process", ids:[id], data:{…}}`, нужен Keycloak Bearer. С `timeZone=0` дата **в ответе** приходит сдвинутой на +3 ч, но хранимая `invoiceDate` не меняется — back-office `read` после проведения показывает исходную (проверено 2026-11-28, тестовые акты 10975 и 10977) |
 | Отменить проведение | `warehouse.inventory.document.v2/action` | POST | `{actionName:"unprocess", …}` — то же тело, право `action_cancel` (у Sheerly Bot есть); Sheerly шлёт `timeZone` пояса заведения (−180), дата не меняется. Сразу после ответа акт `processed:false` и `processingState:"CANCELLING"`, через ~1 с — `UNPROCESSED`; удалять — только после этого. Остатки Quick Resto пересчитывает сам. Проверено 2026-11-27 на пустом тестовом акте (process → unprocess → remove) |
 
@@ -241,7 +240,8 @@ Wrappers `listBackOfficeInventoryItemsWithSession` и
 |---|---|
 | [`src/lib/integrations/quickresto/client.ts`](../src/lib/integrations/quickresto/client.ts) | Все низкоуровневые QR-вызовы (public API + backoffice). |
 | [`src/app/(dashboard)/inventory/actions-shared.ts`](../src/app/(dashboard)/inventory/actions-shared.ts) | Хелперы для backoffice с auth-retry (`getBackOfficeAuth`, `refreshBackOfficeAuth`, `*WithSession`-обёртки). |
-| [`src/app/(dashboard)/inventory/actions.ts`](../src/app/(dashboard)/inventory/actions.ts) | Server actions, использующие QR (sync, finalize и т.п.). |
+| [`src/app/(dashboard)/inventory/_actions/`](../src/app/(dashboard)/inventory/_actions/) | Server actions актов по доменам: `sync`, `create`, `documents`, `document-date`, `results`, `recount`, `draft` и др. |
+| [`src/lib/inventory/quickresto-sync.ts`](../src/lib/inventory/quickresto-sync.ts), [`nomenclature-sync.ts`](../src/lib/inventory/nomenclature-sync.ts) | Синк номенклатуры, складов и открытых актов (раз в 3 часа и кнопкой «Синхронизировать»). |
 | [`src/app/(dashboard)/settings/integrations/quickresto/page.tsx`](../src/app/(dashboard)/settings/integrations/quickresto/page.tsx) | UI настройки интеграции (creds). |
 | [`src/app/(onboarding)/onboarding/actions.ts`](../src/app/(onboarding)/onboarding/actions.ts) | Онбординг — первичная настройка интеграции. |
 
@@ -251,7 +251,18 @@ Wrappers `listBackOfficeInventoryItemsWithSession` и
 | --- | --- | --- |
 | Проверка подключения, импорт заведений, должностей и сотрудников | `/platform/online/api` | API-логин и пароль, Basic |
 | Синхронизация номенклатуры, складов и актов; чтение акта перед отправкой и после проведения | `/platform/online/api` | API-логин и пароль, Basic |
-| Чтение и изменение строк акта, создание акта (панель «Создать акт» и акт пересчёта), перенос позиций и проведение | `/platform/data` | Выделенный back-office пользователь, Keycloak Bearer |
+| Чтение и изменение строк акта, создание акта (панель «Создать акт» и акт пересчёта), смена даты, перенос позиций и проведение | `/platform/data` | Выделенный back-office пользователь, Keycloak Bearer |
+
+### Другие пользователи API
+
+| Модуль | Что читает или пишет | Код |
+| --- | --- | --- |
+| Продажи (смены, статистика, допродажи) | `report.datasources.sales`, кассовые смены и движения | `src/lib/sales/quickresto.ts`, `sync.ts`, `statistics-sync.ts`, `additional-sync.ts` |
+| Зарплата | `personnel.salary.workshift`, `front.encashment`, `report.datasources.sales` | `src/lib/payroll/source.ts` |
+| Бонусные операции зарплаты | `crm.accounting.account` (`accountDebit` / `accountCredit`) | `src/lib/payroll/bonus-worker.ts`, `bonus-executor.ts` |
+| Кандидаты и сотрудники: заведение, увольнение, восстановление | `personnel.employee`, `warehouse.store.employee`, `crm.customer`, `crm.customer.contacts`, `crm.accounting.account` | `src/lib/candidates/provision.ts`, `src/lib/people/termination-remote.ts`, `restore-remote.ts`, `src/lib/payroll/casual-quickresto.ts` |
+| Списания | `warehouse.documents.discard` | `src/lib/stock/writeoff-sync.ts` |
+| Фото блюд | `warehouse.nomenclature.dish` | `src/lib/integrations/quickresto/dish-photo.ts`, `src/lib/inventory/dish-photo-sync.ts` |
 
 Переход n8n с cookie-сессии на Keycloak не доказывает отключение отдельного
 Basic-доступа `/platform/online/api`. Перед его заменой требуется контрольный
@@ -265,8 +276,8 @@ Basic-доступа `/platform/online/api`. Перед его заменой т
 1. **403 на `/action` при валидном токене** — у backoffice-пользователя
    (`sheerly@bot.ru`) **не выдана должность с нужными правами** в QR. Лечится
    только в QR-админке (выдать роль), не кодом. **Подтверждено и закрыто
-   2026-06-02** (в дожspring-эру): blueprint Make ходит под владельцем
-   `chillingmoscow@gmail.com`, у которого право есть; после выдачи боту
+   2026-06-02**: blueprint Make ходил под владельцем аккаунта,
+   у которого право есть; после выдачи боту
    системной роли на проведение инвентаризации `/action` стал отдавать 200.
 2. **401 на `/action`** — токен протух/невалиден → автоматический re-login
    и retry (см. Auth-retry). Если рефреш не помогает — смотри тело ответа.
@@ -290,7 +301,16 @@ Basic-доступа `/platform/online/api`. Перед его заменой т
    `mtr -r -c 10 id.quickresto.ru`, `curl -sv --max-time 5 https://id.quickresto.ru/`.
    Альтернативных хостов Keycloak на стороне QR нет
    (`keycloak/sso/auth.quickresto.ru` → `.254` — другой сервис).
-7. **Исторические грабли больше не актуальны** (оставлены для контекста):
+7. **Номер приходной накладной — не ключ.** В истории поставок один номер
+   встречался 141 раз у разных документов. Связь — только по ID документа
+   Quick Resto; поставщика сопоставлять по ID контрагента, а не по названию.
+8. **Склад одного аккаунта — только в одном источнике.** Пересечение складов
+   между разными подключениями или заведениями одного аккаунта запрещено:
+   иначе одни и те же движения считаются дважды.
+9. **Запись в бэк-офис — с поясом заведения.** Любой `update`/`action`,
+   который несёт дату, шлёт `timeZone` пояса заведения, а тело берёт из
+   свежего back-office `read`, не из нашей копии.
+10. **Исторические грабли больше не актуальны** (оставлены для контекста):
    CookieTheft/remember-me (Spring cookie-сессии), 401 при Basic-only на
    `/action` — всё это из до-Keycloak эпохи.
 
@@ -304,4 +324,3 @@ Basic-доступа `/platform/online/api`. Перед его заменой т
 - Память: `quickresto_backoffice_auth.md` — кейсы 401/403 и CookieTheft
   до-Keycloak эпохи (исторический контекст).
 - Make-сценарии пользователя — исторический pattern login+action (PR #471 → #475).
-- Официальная документация Quick Resto API: **_TBD — добавить ссылку_**.

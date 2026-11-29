@@ -20,7 +20,7 @@ import { personAvatarSize, type PersonAvatarSize } from "./person-avatar-size";
  * A public original passed as `src` is shrunk automatically (`avatarThumbUrl`):
  * the circle loads a 96px copy, the hover card and a failed copy use the original.
  *
- * Метки на аватаре (DS → «Аватары и цвет»): `onShift` — зелёная точка
+ * Метки на аватаре (DS → «Аватары и изображения»): `onShift` — зелёная точка
  * справа внизу «Сейчас на смене», `noAccount` — значок замка слева внизу
  * «Без аккаунта». У каждой своя подсказка. `flightId` — id сотрудника для
  * перелёта аватара в шапку карточки (`src/lib/people/avatar-flight.ts`).

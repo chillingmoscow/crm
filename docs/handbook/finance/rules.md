@@ -85,10 +85,3 @@
 - Условия «назначение платежа», «ИНН и счёт плательщика из банка» и действия
   «не загружать операцию», «сделать переводом» появятся вместе с банковскими
   интеграциями.
-
-## Где в коде
-
-- Страница: `src/app/(dashboard)/finance/rules/`
-- Логика правил: `src/lib/finance/posting-rules/`
-- Подстановка в форме операции: `src/app/(dashboard)/finance/transactions/_components/use-posting-rule-autofill.tsx`
-- Таблица и права: `supabase/migrations/375_finance_posting_rules.sql`

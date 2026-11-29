@@ -9,7 +9,7 @@ const Input = React.forwardRef<HTMLInputElement, React.ComponentProps<"input">>(
       <input
         type={type}
         className={cn(
-          // Состояния поля по DS «Form States»: фокус — border swap на brand +
+          // Состояния поля по DS «Поля формы»: фокус — border swap на brand +
           // halo без смещения; ошибка — красная рамка по aria-invalid.
           // ReadOnly остаётся фокусируемым для скринридеров, но без halo и с
           // приглушённым фоном: значение нельзя поменять. Disabled под

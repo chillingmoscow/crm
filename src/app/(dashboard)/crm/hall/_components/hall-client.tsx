@@ -71,7 +71,7 @@ import { validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
 import {
-  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type TableFit,
+  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type ReservationIntent, type TableFit,
 } from "./hall-context";
 import { BookingDrawer } from "./booking-drawer";
 import { actionGate } from "./hall-actions";
@@ -253,11 +253,14 @@ export function HallClient({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Каждое открытие мини-карточки — с чистого просмотра (key), закрытая доигрывает уход.
   const [selectSeq, setSelectSeq] = useState(0);
+  // Шаг, с которым открыть мини-карточку (меню действий); живёт до следующего выбора.
+  const [selectIntent, setSelectIntent] = useState<ReservationIntent | undefined>(undefined);
   // Гость прошлого дня (`carryOver`): стол закрывают в том дне со временем ухода —
   // экран переходит в тот день и открывает бронь, когда он загрузится.
   const [pendingOpen, setPendingOpen] = useState<{ id: string; date: string } | null>(null);
   const carryOver = day.carryOver;
-  const selectReservation = useCallback((id: string | null) => {
+  const selectReservation = useCallback((id: string | null, intent?: ReservationIntent) => {
+    setSelectIntent(intent);
     const carried = id === null ? undefined : carryOver.find((r) => r.id === id);
     if (carried?.carriedFrom) {
       setPendingOpen({ id: carried.id, date: carried.carriedFrom });
@@ -458,6 +461,7 @@ export function HallClient({
           key={selectSeq}
           open={selectedReservationId !== null}
           reservationId={shownReservation}
+          intent={selectIntent}
           onClose={closeReservation}
         />
       )}

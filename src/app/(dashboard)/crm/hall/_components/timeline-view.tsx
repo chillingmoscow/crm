@@ -15,7 +15,9 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { useHall, type TableFit } from "./hall-context";
 import { NO_GUEST, firstName, guestCount } from "./table-card";
-import { useWideScreen } from "./use-reservation-actions";
+import { usePointerMenu, useReservationMenu } from "./action-menu";
+import { useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { LateArrivalDialog } from "./late-arrival-dialog";
 
 /** Ширина колонки столов: на телефоне уже, таймлайн там прокручивается вбок внутри себя. */
 const LABEL_VAR = "[--tl-label:112px] md:[--tl-label:200px]";
@@ -74,6 +76,17 @@ export function TimelineView() {
   // В режиме подбора бронирует только подходящий отрезок подбора.
   const pointerBooking = canBook && fits === null;
   const [hover, setHover] = useState<Hover | null>(null);
+  const { arrive, finish, lateAsk } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish });
+  const pointer = usePointerMenu();
+  // Правая кнопка по плашке — те же действия, что в «Списке» и на карточке стола.
+  const onBarMenu = (e: MouseEvent<HTMLDivElement>) => {
+    if (!wide) return;
+    const id = (e.target as Element).closest<HTMLElement>("[data-reservation-id]")?.dataset.reservationId;
+    const r = id ? hall.occupancy.find((x) => x.id === id) : undefined;
+    if (!r || r.carriedFrom) return;
+    pointer.open(e, menuOf(r, day.tables.filter((t) => r.tableIds.includes(t.id))));
+  };
 
   // Плашки по столам — на минуту «сейчас»; ось — по тем же броням, что нарисованы.
   const barsByTable = useMemo(() => {
@@ -189,7 +202,13 @@ export function TimelineView() {
           </div>
         </div>
 
-        <div key={hall.hallIds?.join(",") ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и резервы по времени">
+        <div
+          key={hall.hallIds?.join(",") ?? "all"}
+          className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0"
+          role="list"
+          aria-label="Столы и резервы по времени"
+          onContextMenu={onBarMenu}
+        >
           {/* Линия «сейчас» — первой (последним в списке остаётся стол, у него нет нижней
               границы) и под плашками: подписи броней она не перечёркивает. */}
           {nowVisible && (
@@ -242,6 +261,8 @@ export function TimelineView() {
           ))}
         </div>
       </div>
+      <LateArrivalDialog ask={lateAsk} />
+      {pointer.element}
     </div>
   );
 }
@@ -431,7 +452,7 @@ function Bar({
   const sub = `${guestCount(r.partySize)} · ${status}`;
   if (!interactive) {
     return (
-      <div data-bar className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>
+      <div data-bar data-reservation-id={r.id} className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>
         {content}
       </div>
     );
@@ -440,6 +461,7 @@ function Bar({
     <button
       type="button"
       data-bar
+      data-reservation-id={r.id}
       className={className}
       style={style}
       data-tip={tip}

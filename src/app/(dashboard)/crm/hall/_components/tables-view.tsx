@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard } from "@/lib/hall/card";
@@ -9,6 +9,7 @@ import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
+import { freeTableMenu, usePointerMenu, useReservationMenu } from "./action-menu";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
@@ -47,7 +48,9 @@ export function TablesView() {
     flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
   }, []);
 
-  const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const { arriving, arrive, finish, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const menuOf = useReservationMenu({ arrive, finish });
+  const pointer = usePointerMenu();
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -115,6 +118,10 @@ export function TablesView() {
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
                   onBook={() => book(t)}
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
+                  // Правая кнопка — те же действия, что на карточке и в мини-карточке резерва.
+                  onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free"
+                    ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
+                    : model.main && model.kind !== "closed" ? menuOf(model.main, [t]) : []) : undefined}
                 >
                   {card}
                 </SeatAnchor>
@@ -124,6 +131,7 @@ export function TablesView() {
         </section>
       ))}
       <LateArrivalDialog ask={lateAsk} />
+      {pointer.element}
     </div>
   );
 }
@@ -137,6 +145,7 @@ function SeatAnchor({
   defaultParty,
   onBook,
   onSeated,
+  onContextMenu,
   children,
 }: {
   table: HallTable;
@@ -146,6 +155,7 @@ function SeatAnchor({
   defaultParty: number;
   onBook: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  onContextMenu?: (e: MouseEvent) => void;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -161,7 +171,7 @@ function SeatAnchor({
   }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor ref={anchor} className="table-row-in mb-4" style={style}>
+      <PopoverAnchor ref={anchor} className="table-row-in mb-4" style={style} onContextMenu={onContextMenu}>
         {children}
       </PopoverAnchor>
       <PopoverContent

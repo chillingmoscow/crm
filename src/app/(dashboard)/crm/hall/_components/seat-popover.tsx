@@ -31,8 +31,9 @@ export type SeatedResult = { id: string; revision: number; lateMin?: number };
 /**
  * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
- * следующей брони, «Забронировать» / «Разместить» (посадка без брони). Ошибка базы («Стол ещё
- * занят…») — здесь же, над кнопками.
+ * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Описания
+ * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы
+ * («Стол ещё занят…») — здесь же, над кнопками.
  */
 export function SeatPopover({
   table,
@@ -104,7 +105,6 @@ export function SeatPopover({
         <div className="min-w-0">
           <h3 className="text-base font-semibold tracking-tight">Разместить за столом {table.code}</h3>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{sub}</p>
-          {table.description ? <TableDescription text={table.description} /> : null}
         </div>
         <Button variant="ghost" size="icon" className="-mr-2 -mt-1 ml-auto size-8 shrink-0" aria-label="Закрыть" onClick={onClose}>
           <X />
@@ -212,24 +212,6 @@ function Note({ warn = false, icon, children }: { warn?: boolean; icon: ReactNod
       {icon}
       <div>{children}</div>
     </div>
-  );
-}
-
-/** Описание зоны: две строки, по нажатию — целиком (у VIP-комнат оно длинное). */
-function TableDescription({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={() => setOpen((v) => !v)}
-      className={cn(
-        "mt-1.5 block w-full whitespace-pre-line text-left text-[13px] text-muted-foreground hover:text-foreground",
-        !open && "line-clamp-2",
-      )}
-    >
-      {text}
-    </button>
   );
 }
 

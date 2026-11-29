@@ -35,6 +35,9 @@ export type BookingPrefill = {
   guestNotFound?: boolean;
 };
 
+/** С каким шагом открыть мини-карточку резерва (меню действий): правка, пересадка, продление, подтверждение. */
+export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show";
+
 /** Подходит ли стол под условия подбора (`fitsTable`). */
 export type TableFit = ReturnType<typeof fitsTable>;
 
@@ -92,7 +95,8 @@ export type HallContextValue = HallDayState & {
    * своём дне: экран переходит туда и открывает бронь, когда день загрузится.
    */
   selectedReservationId: string | null;
-  selectReservation: (id: string | null) => void;
+  /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
+  selectReservation: (id: string | null, intent?: ReservationIntent) => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

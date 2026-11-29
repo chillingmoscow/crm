@@ -6,6 +6,7 @@ import {
 } from "@/lib/supabase/server";
 import { listAuditEvents } from "@/lib/audit/list";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import { RoleDetailPage } from "./_components/role-detail-page";
 
 export const metadata: Metadata = { title: "Должность" };
@@ -137,6 +138,23 @@ export default async function RoleDetailServerPage({
         : Promise.resolve({ data: [] as { id: string; name: string }[] }),
     ]);
 
+  // Сотрудники на должности — для боковой панели (проба раскладки). Тот же
+  // список, что в «Сотрудниках»; без доступа к нему панель просто без блока.
+  const staffVenue = (role.venue_id ?? activeVenueId) as string | null;
+  const staffResult = staffVenue
+    ? await supabase.rpc("get_venue_staff", { p_venue_id: staffVenue })
+    : null;
+  const roleStaff =
+    staffResult && !staffResult.error
+      ? (staffResult.data ?? [])
+          .filter((s) => s.role_id === roleId)
+          .map((s) => ({
+            id: s.user_id,
+            name: [s.first_name, s.last_name].filter(Boolean).join(" ") || s.email,
+            avatarUrl: s.avatar_url,
+          }))
+      : null;
+
   const visibility = activeVenueId
     ? await asLooseDb(supabase).from("schedule_hidden_roles").select("role_id")
       .eq("venue_id", activeVenueId).eq("role_id", roleId).maybeSingle()
@@ -158,6 +176,8 @@ export default async function RoleDetailServerPage({
       canViewAudit={Boolean(canViewAudit)}
       initialAuditEvents={auditResult.events}
       initialAuditHasMore={auditResult.hasMore}
+      roleStaff={roleStaff}
+      asideHidden={await readCardAsideHidden()}
     />
   );
 }

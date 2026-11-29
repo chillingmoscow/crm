@@ -1,6 +1,14 @@
 "use client";
 
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import Link from "next/link";
+import {
+  CardBody,
+  CardLayoutFrame,
+  SummaryAction,
+  SummaryCard,
+} from "@/components/shared/card-layout";
+import { PersonAvatar } from "@/components/people/person-avatar";
+import { countRu } from "@/lib/format/plural";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -33,10 +41,7 @@ import { RolePermissionsTab } from "./role-permissions-tab";
 import { IconPicker } from "../../_components/icon-picker";
 import { iconForRole } from "../../_components/role-icons";
 import { paletteText, type PaletteColor } from "@/lib/palette";
-import {
-  PageHeaderActions,
-} from "@/components/shared/page-header-actions";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
+import { EntityInfoList } from "@/components/shared/entity-info-popover";
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import type { AuditEvent } from "@/lib/audit/list";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -93,6 +98,10 @@ type Props = {
   canViewAudit: boolean;
   initialAuditEvents: AuditEvent[];
   initialAuditHasMore: boolean;
+  /** Сотрудники на должности — для боковой панели; `null` — нет доступа. */
+  roleStaff?: { id: string; name: string; avatarUrl: string | null }[] | null;
+  /** Боковая панель скрыта (cookie) — первая отрисовка без прыжка. */
+  asideHidden?: boolean;
 };
 
 type TabKey = "main" | "permissions" | "compensation" | "history" | "danger";
@@ -113,6 +122,8 @@ export function RoleDetailPage({
   canViewAudit,
   initialAuditEvents,
   initialAuditHasMore,
+  roleStaff = null,
+  asideHidden = false,
 }: Props) {
   const router = useRouter();
   const [rolePermissions, setRolePerms] = useState(initialRolePerms);
@@ -229,6 +240,68 @@ export function RoleDetailPage({
 
   // ── Render ─────────────────────────────────────────────────
 
+  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  const shownStaff = roleStaff?.slice(0, 6) ?? [];
+  const roleAside = (
+    <>
+      {roleStaff && (
+        <SummaryCard title={roleStaff.length ? `Сотрудники · ${roleStaff.length}` : "Сотрудники"}>
+          {roleStaff.length ? (
+            <ul className="flex flex-col gap-2.5">
+              {shownStaff.map((person) => (
+                <li key={person.id}>
+                  <Link
+                    href={`/people/staff/${person.id}`}
+                    className="flex min-w-0 items-center gap-2.5 text-sm transition-colors duration-200 hover:text-brand"
+                  >
+                    <PersonAvatar src={person.avatarUrl} name={person.name} size="md" interactive={false} />
+                    <span className="truncate">{person.name}</span>
+                  </Link>
+                </li>
+              ))}
+              {roleStaff.length > shownStaff.length && (
+                <li className="text-[13px] text-muted-foreground">
+                  и ещё {countRu(roleStaff.length - shownStaff.length, "сотрудник", "сотрудника", "сотрудников")}
+                </li>
+              )}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">На этой должности пока никого нет</p>
+          )}
+        </SummaryCard>
+      )}
+      {canViewAudit && (
+        <SummaryCard
+          title="Последние события"
+          action={<SummaryAction onClick={() => setActiveTab("history")}>Весь журнал</SummaryAction>}
+        >
+          {initialAuditEvents.length ? (
+            <EntityAuditTab
+              mode="entity"
+              entityType="role"
+              entityId={role.id}
+              canView
+              filterable={false}
+              initialEvents={initialAuditEvents.slice(0, 3)}
+              initialHasMore={false}
+            />
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Событий пока нет</p>
+          )}
+        </SummaryCard>
+      )}
+      <SummaryCard title="О должности">
+        <EntityInfoList
+          id={role.id}
+          createdAt={role.created_at}
+          createdByName={createdByName}
+          updatedAt={role.updated_at}
+          updatedByName={updatedByName}
+        />
+      </SummaryCard>
+    </>
+  );
+
   return (
     <div className="flex-1 flex flex-col">
       {/* Breadcrumb in layout's top bar (left side) */}
@@ -240,20 +313,10 @@ export function RoleDetailPage({
         ]}
       />
 
-      {/* Info popover in layout's top bar (right side, next to bell) */}
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О должности"
-          id={role.id}
-          createdAt={role.created_at}
-          createdByName={createdByName}
-          updatedAt={role.updated_at}
-          updatedByName={updatedByName}
-        />
-      </PageHeaderActions>
 
       {/* Page body */}
-      <ProfilePageFrame>
+      <CardLayoutFrame>
+        <CardBody aside={roleAside} initialHidden={asideHidden}>
         {(() => {
           // 56px плитка с иконкой должности вместо фото: сущность не человек.
           const HeaderIcon = iconForRole(role.code, iconValue);
@@ -472,7 +535,8 @@ export function RoleDetailPage({
           onSave={() => void handleSave()}
           onReset={resetDetails}
         />
-      </ProfilePageFrame>
+        </CardBody>
+      </CardLayoutFrame>
 
       <ConfirmDialog
         open={confirmDeleteOpen}

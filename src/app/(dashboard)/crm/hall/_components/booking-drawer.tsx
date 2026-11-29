@@ -208,7 +208,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       setStep(4);
       top.current?.scrollIntoView({ block: "start" });
     } catch (e) {
-      setError(errorText(e, "Не удалось создать бронь. Проверьте соединение и повторите"));
+      setError(errorText(e, "Не удалось создать резерв. Проверьте соединение и повторите"));
       if (!sameDay) void loadOther(when.date);
     } finally {
       setPending(false);
@@ -222,7 +222,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
 
   const doneToast = (c: Created) => {
     const name = guest?.kind === "existing" ? firstName(guest.guest) : guestName(guest).split(" ")[0];
-    toast.success(`Бронь ${dayLabel(c.date, today)} на ${formatClock(c.startMin)} · ${tablesLabel(c.tables)} · ${name}`);
+    toast.success(`Резерв ${dayLabel(c.date, today)} на ${formatClock(c.startMin)} · ${tablesLabel(c.tables)} · ${name}`);
   };
 
   // Детали, уже записанные в бронь: повтор «Готово» после ошибки депозита их не шлёт.
@@ -252,7 +252,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         if (res.carsDropped) {
           toast.info(`В карточке гостя уже 20 машин: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в бронь`);
         } else if (res.carsCapped) {
-          toast.info("Не все номера машин поместились в карточку гостя — они записаны в бронь");
+          toast.info("Не все номера машин поместились в карточку гостя — они записаны в резерв");
         }
         // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
         setCreated((c) => (c ? { ...c, revision } : c));
@@ -269,7 +269,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       doneToast(created);
       onClose();
     } catch (e) {
-      setError(errorText(e, "Не удалось сохранить детали брони. Проверьте соединение и повторите"));
+      setError(errorText(e, "Не удалось сохранить детали резерва. Проверьте соединение и повторите"));
       setPending(false);
     }
   };
@@ -280,7 +280,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   };
 
   const dirty = !created && (guest !== null || step > 1);
-  const { guard, dialog } = useDiscardGuard(dirty, "Введённые данные брони будут потеряны.");
+  const { guard, dialog } = useDiscardGuard(dirty, "Введённые данные резерва будут потеряны.");
 
   // Подзаголовок копит выбранное: гость · когда · гостей · стол.
   const subtitle = (() => {
@@ -328,7 +328,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
             onClick={() => void create()}
           >
             <Check />
-            {selectedTables.length ? `Забронировать ${tablesLabel(selectedTables)}` : "Забронировать"}
+            {selectedTables.length ? `Зарезервировать ${tablesLabel(selectedTables)}` : "Зарезервировать"}
           </Button>
         </>
       );
@@ -366,7 +366,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         headerBottom={
           <WizardSteps
             labels={STEPS}
-            label="Шаги брони"
+            label="Шаги резерва"
             current={step}
             isDone={(n) => n < step || (!!created && n < 4)}
             canGo={(n) => !created && n !== step && n < 4 && canGo(n as Step)}
@@ -411,7 +411,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
           {step === 4 && created && details && guest && (
             <BookingStepDetails
               banner={{
-                title: `${created.tables.length > 1 ? `Столы ${created.tables.map((t) => t.code).join(", ")} забронированы` : `Стол ${created.tables[0].code} забронирован`}`,
+                title: `${created.tables.length > 1 ? `Столы ${created.tables.map((t) => t.code).join(", ")} зарезервированы` : `Стол ${created.tables[0].code} зарезервирован`}`,
                 line: `${dayLabel(created.date, today).replace(/^./, (c) => c.toUpperCase())}, ${formatClock(created.startMin)}–${formatClock(created.startMin + created.durationMin)} · ${guestCount(created.partySize)} · ${guestName(guest)}`,
               }}
               guest={guest}

@@ -58,7 +58,7 @@ export const CHANNEL: Record<Channel, { label: string; icon: ReactNode }> = {
   telegram: { label: "Telegram", icon: <Send /> },
   whatsapp: { label: "WhatsApp", icon: <MessageCircle /> },
   instagram: { label: "Instagram", icon: <Instagram /> },
-  walk_in: { label: "Без брони", icon: <Footprints /> },
+  walk_in: { label: "Без резерва", icon: <Footprints /> },
 };
 
 const visitsText = (n: number) => countRu(n, "визит", "визита", "визитов");
@@ -99,7 +99,7 @@ function TimeCell({ r }: { r: HallDayReservation }) {
     <button
       type="button"
       className="rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={`Бронь на ${formatClock(r.startMin)}: ${r.guest?.name ?? NO_GUEST}`}
+      aria-label={`Резерв на ${formatClock(r.startMin)}: ${r.guest?.name ?? NO_GUEST}`}
       aria-pressed={selectedReservationId === r.id}
       onClick={() => selectReservation(r.id)}
     >
@@ -320,7 +320,7 @@ export function ReservationsView() {
     <ListActionsContext.Provider value={actions}>
       <DataTable
         table={table}
-        label="Брони дня"
+        label="Резервы дня"
         labels={LABELS}
         onColumnSizingChange={st.setColumnSizing}
         numeric={["party"]}
@@ -328,7 +328,7 @@ export function ReservationsView() {
         // И на телефоне: карточка брони там только для просмотра.
         onRowClick={(row) => selectReservation(row.original.id)}
         rowClassName={(row) => (listGroup(row.original) === "closed" ? "text-muted-foreground" : undefined)}
-        empty={isToday ? "На сегодня броней нет" : "На этот день броней нет"}
+        empty={isToday ? "На сегодня резервов нет" : "На этот день резервов нет"}
         groups={{
           key: (r) => listGroup(r),
           header: (groupRows, key) => (
@@ -338,7 +338,7 @@ export function ReservationsView() {
             </span>
           ),
         }}
-        mobile={{ label: "Брони дня", nameColumn: "guest", statusColumn: "status" }}
+        mobile={{ label: "Резервы дня", nameColumn: "guest", statusColumn: "status" }}
       />
       <LateArrivalDialog ask={lateAsk} />
     </ListActionsContext.Provider>

@@ -46,7 +46,7 @@ export function BookingStepGuest({
   onContinue,
   tables,
   notFound = false,
-  title = "Кто бронирует",
+  title = "Кто резервирует",
   hint = "Начните вводить имя, телефон или логин. Если гостя нет в базе, в подсказках появится «Новый гость».",
   autoFocus = true,
 }: {

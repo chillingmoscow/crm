@@ -189,7 +189,7 @@ export function TimelineView() {
           </div>
         </div>
 
-        <div key={hall.hallIds?.join(",") ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и брони по времени">
+        <div key={hall.hallIds?.join(",") ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и резервы по времени">
           {/* Линия «сейчас» — первой (последним в списке остаётся стол, у него нет нижней
               границы) и под плашками: подписи броней она не перечёркивает. */}
           {nowVisible && (
@@ -344,7 +344,7 @@ const TimelineRow = memo(function TimelineRow({
           <SlotBox
             left={fitBox.left}
             width={fitBox.right - fitBox.left}
-            label={`+ бронь ${formatClock(finderStart)}`}
+            label={`+ резерв ${formatClock(finderStart)}`}
             onClick={canBookFit ? () => onBookFit(table) : undefined}
           />
         )}
@@ -403,7 +403,7 @@ function Bar({
   const name = r.guest?.name ?? NO_GUEST;
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;
   const label = [
-    r.guest ? firstName(r.guest) : "Без брони",
+    r.guest ? firstName(r.guest) : "Без резерва",
     String(r.partySize),
     kind === "seated" ? formatTimer(nowMin - (r.arrivedMin ?? r.startMin)) : null,
     kind === "late" ? "опаздывают" : null,

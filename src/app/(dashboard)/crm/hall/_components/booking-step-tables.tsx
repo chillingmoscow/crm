@@ -235,7 +235,7 @@ function FitTableRow({ row, on, onClick }: { row: FitRow; on: boolean; onClick: 
           {guestsOf(t)}
           {vipPrice(t)} ·{" "}
           <span className={cn(row.tight && "text-amber-700 dark:text-amber-400")}>
-            {row.nextStartMin !== null ? `дальше бронь в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
+            {row.nextStartMin !== null ? `дальше резерв в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
           </span>
           {/* Тесно — подсказка стола: «подставить стул», «развернуть диван с Камина». */}
           {row.fit === "crowded" && t.seatingNote ? (

@@ -202,8 +202,8 @@ export function BookingStepDetails({
 
       {deposit && <DepositSection id={id} deposit={deposit} value={value} onChange={onChange} />}
 
-      <DrawerSection title="Откуда бронь">
-        <div role="group" aria-label="Откуда бронь" className="flex flex-wrap gap-2">
+      <DrawerSection title="Откуда резерв">
+        <div role="group" aria-label="Откуда резерв" className="flex flex-wrap gap-2">
           {CHANNELS.map((c) => (
             <Chip key={c} on={value.channel === c} onClick={() => onChange({ channel: c })}>
               {CHANNEL[c].icon}

@@ -21,8 +21,12 @@ const RING_WARN_MIN = 15;
 export type SeatedTimer = {
   /** Сколько сидят: «1:23». */
   elapsed: string;
-  /** «ещё 1:45» или «+0:45 сверх брони». */
+  /** «ещё 1:45» или «+0:45 сверх резерва». */
   rest: string;
+  /** Конец резерва: «01:30». */
+  until: string;
+  /** Сверх резерва: «+0:45»; не вышло — null. */
+  overBy: string | null;
   over: boolean;
   /** До конца брони ≤ 15 мин. */
   ending: boolean;
@@ -42,7 +46,7 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   /** Бронь нижней строки «Дальше …». */
   following: R | null;
   timer: SeatedTimer | null;
-  /** Ждём — «бронь на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, бронь до 23:00». */
+  /** Ждём — «резерв на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, резерв до 23:00». */
   waitText: string | null;
   /** Свободен: крупная строка и подпись (у другого дня подписи нет — `dayCount`). */
   free: { title: string; sub: string | null; dayCount: number } | null;
@@ -71,7 +75,9 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
   const progress = r.durationMin > 0 ? (nowMin - r.startMin) / r.durationMin : 1;
   return {
     elapsed: formatTimer(nowMin - since),
-    rest: over ? `+${formatTimer(-remaining)} сверх брони` : `ещё ${formatTimer(remaining)}`,
+    rest: over ? `+${formatTimer(-remaining)} сверх резерва` : `ещё ${formatTimer(remaining)}`,
+    until: formatClock(end),
+    overBy: over ? `+${formatTimer(-remaining)}` : null,
     over,
     ending: !over && remaining <= RING_WARN_MIN,
     progress: over ? 1 : Math.min(1, Math.max(0, progress)),
@@ -143,8 +149,8 @@ export function tableCard<R extends HallReservation>(
       main,
       following: booked.find((r) => r !== main) ?? null,
       waitText: main.state === "seated"
-        ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, бронь до ${end}`
-        : `бронь на ${formatClock(main.startMin)}`,
+        ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
+        : `резерв на ${formatClock(main.startMin)}`,
     };
   }
 
@@ -167,7 +173,7 @@ export function tableCard<R extends HallReservation>(
       alert: alertOf(base.tone),
       main: next,
       following: booked.find((r) => r !== next) ?? null,
-      waitText: waiting ? `бронь на ${formatClock(next.startMin)}` : `через ${Math.max(1, -late)} мин`,
+      waitText: waiting ? `резерв на ${formatClock(next.startMin)}` : `через ${Math.max(1, -late)} мин`,
     };
   }
 

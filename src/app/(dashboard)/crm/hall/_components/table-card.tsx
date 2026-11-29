@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, Phone, ScanFace, UserRound } from "lucide-react";
+import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -13,26 +13,28 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
 
-export const NO_GUEST = "Гость без брони";
+export const NO_GUEST = "Гость без резерва";
 
 export const guestCount = (n: number) => countRu(n, "гость", "гостя", "гостей");
 export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
 
 /**
- * Карточка стола (вид «Столы», прототип `hostess-floor.html`): номер, название
- * и статус словом; ниже — главное, на одной высоте во всех карточках; внизу —
- * следующая бронь. Вместимость и приставка на карточке не показываются.
+ * Карточка стола (вид «Столы», прототип `hostess-floor.html`). Все карточки одной
+ * высоты, что бы на них ни было: шапка (номер, название, статус в одну строку),
+ * тело (гость или ближайший резерв) и нижняя строка — у всех одинаковые.
  *
- * Свободный стол — минимальная карточка: шапка и одна тихая строка, только
- * если есть что сказать (ближайшая бронь, итог подбора). «Разместить» и
- * «Резерв» появляются на её месте при наведении или фокусе.
+ * - Сидят: кольцо времени вокруг аватара, имя целиком, «3 гостя · 22:30–01:30»
+ *   (засиделись — «+0:05» красным); крупного таймера нет — кольцо и статус
+ *   говорят то же.
+ * - Ждём / опаздывают / скоро: гость и «резерв на 23:37 · 2 гостя».
+ * - Пожелания — третьей строкой тела; следующий резерв стола — в нижней строке,
+ *   поэтому они не вытесняют друг друга.
+ * - Свободен: в теле — ближайший резерв (если есть), внизу при наведении —
+ *   «Разместить» и «Резерв».
  *
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
  * Кнопки действий видны только на широком экране: телефон — только просмотр.
- * Стол с гостями (сидят, ждём, скоро придут) по нажатию открывает
- * мини-карточку брони (`onOpen`) — и на телефоне, там она только для
- * просмотра; с клавиатуры — кнопка-имя гостя.
  */
 export function TableCard({
   table,
@@ -55,7 +57,7 @@ export function TableCard({
   fit: TableFit | undefined;
   /** «22:00–01:00» — промежуток подбора для подписи «Подходит на …». */
   fitRange: string;
-  /** Есть право менять брони: кнопки рисуются (на телефоне их скрывает CSS). */
+  /** Есть право менять резервы: кнопки рисуются (на телефоне их скрывает CSS). */
   canAct: boolean;
   /** Карточка и окно посадки откликаются на нажатие: широкий экран, после гидратации. */
   interactive: boolean;
@@ -69,7 +71,7 @@ export function TableCard({
   onSeat: () => void;
   onBook: () => void;
   onArrive: (r: HallDayReservation) => void;
-  /** Открыть мини-карточку брони в теле карточки. */
+  /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
 }) {
   const { kind, main, following } = model;
@@ -80,9 +82,16 @@ export function TableCard({
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
+  const fitLine = fitOk ? (
+    <FooterLine icon={<Check />} className="font-medium text-brand">
+      Подходит на {fitRange}
+    </FooterLine>
+  ) : null;
 
-  let info: ReactNode = following ? <NextLine r={following} free={free} /> : null;
-  let actions: ReactNode = null;
+  // Нижняя строка: что показано всегда (`info`), постоянная кнопка (`action`) и
+  // кнопки, которые появляются при наведении (`hoverActions`).
+  const info: ReactNode = free ? fitLine : fitLine ?? (following ? <NextLine r={following} free={false} /> : null);
+  let action: ReactNode = null;
   let hoverActions: ReactNode = null;
 
   if (free && canAct) {
@@ -102,41 +111,20 @@ export function TableCard({
     );
   }
   if (kind === "waiting" && main && canAct) {
-    const phone = main.guest?.phone;
-    actions = (
-      <>
-        <Button size="sm" className="h-8 flex-1" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
-          <Check />
-          Пришли
-        </Button>
-        {phone && (
-          <Button size="sm" variant="outline" className="h-8 flex-1" asChild>
-            <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} onClick={(e) => e.stopPropagation()}>
-              <Phone />
-              Позвонить
-            </a>
-          </Button>
-        )}
-      </>
+    action = (
+      <Button size="sm" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
+        <Check />
+        Пришли
+      </Button>
     );
   }
-  if (kind === "soon" && main?.wishes) {
-    info = <FooterLine icon={<MessageSquare />}>{main.wishes}</FooterLine>;
-  }
-  if (fitOk) {
-    info = (
-      <FooterLine icon={<Check />} className="font-medium text-brand">
-        Подходит на {fitRange}
-      </FooterLine>
+  if (fitOk && canAct && !free) {
+    hoverActions = (
+      <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
+        <CalendarPlus />
+        Резерв на {fitRange.split("–")[0]}
+      </Button>
     );
-    if (canAct && !free) {
-      hoverActions = (
-        <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
-          <CalendarPlus />
-          Резерв на {fitRange.split("–")[0]}
-        </Button>
-      );
-    }
   }
 
   return (
@@ -149,8 +137,7 @@ export function TableCard({
       // «Резерв» (появляются при фокусе), без кнопки внутри кнопки.
       onClick={clickable ? activate : open ?? undefined}
       className={cn(
-        // Строки карточки — строки сетки «Столов» (subgrid, см. tables-view): шапка, гости, низ.
-        "group relative row-span-3 grid grid-rows-subgrid rounded-lg border bg-card shadow-sm",
+        "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
         "outline-none",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
@@ -165,28 +152,20 @@ export function TableCard({
         flash && "ring-4 ring-brand/30",
       )}
     >
-      {/* Длинный статус («Опаздывают 136 мин · не пришли?») не режет название стола:
-          не помещается в строку — переносится под номер, прижатый вправо. Шапки ряда
-          растут вместе (subgrid), содержимое шапки прижато кверху. */}
-      <div className="flex flex-wrap content-start items-center gap-x-2 gap-y-1.5 px-4 pt-4">
-        <span className="min-w-5 text-xl font-bold leading-none tracking-tight">{table.code}</span>
-        <span className="min-w-0 truncate text-sm text-muted-foreground">{table.name}</span>
-        <StatusBadge tone={model.tone} className="ml-auto shrink-0">
+      {/* Шапка всегда в одну строку: название стола уступает место статусу. */}
+      <div className="flex h-11 items-end gap-2 px-4">
+        <span className="min-w-5 shrink-0 text-xl font-bold leading-none tracking-tight">{table.code}</span>
+        <span className="min-w-0 flex-1 truncate text-sm leading-none text-muted-foreground">{table.name}</span>
+        <StatusBadge tone={model.tone} className="shrink-0 whitespace-nowrap">
           {model.label}
         </StatusBadge>
       </div>
 
-      {free ? (
-        // Свободный: строка-подсказка и кнопки при наведении на одном месте, без нижней полосы.
-        <FreeSlot info={info} hoverActions={hoverActions} />
-      ) : (
-        <>
-          <div className="flex flex-col p-4">
-            <CardBody model={model} onOpen={open} />
-          </div>
-          <CardFooter info={info} actions={actions} hoverActions={hoverActions} />
-        </>
-      )}
+      <div className="h-[92px] min-w-0 px-4 pt-3.5">
+        <CardBody model={model} onOpen={open} following={free ? following : null} />
+      </div>
+
+      <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
     </div>
   );
 }
@@ -198,67 +177,60 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen }: { model: TableCardModel<HallDayReservation>; onOpen: (() => void) | null }) {
+function CardBody({ model, onOpen, following }: {
+  model: TableCardModel<HallDayReservation>;
+  onOpen: (() => void) | null;
+  /** Свободный стол: ближайший резерв — тихой строкой. */
+  following: HallDayReservation | null;
+}) {
   const { kind, main, timer } = model;
   if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
+  if (kind === "free") {
+    return following ? <p className="text-[13px] text-muted-foreground"><NextLine r={following} free /></p> : null;
+  }
   if (!main) return null;
   const guest = main.guest;
 
+  let avatar: ReactNode;
+  let meta: ReactNode;
   if (kind === "seated" && timer) {
     const ring = timer.over ? "danger" : timer.ending ? "warning" : "normal";
-    return (
-      <div className="flex min-w-0 items-center gap-3">
-        <TimeRing progress={timer.progress} tone={ring}>
-          <GuestAvatar guest={guest} />
-        </TimeRing>
-        <div className="min-w-0 flex-1">
-          <GuestName guest={guest} onOpen={onOpen} />
-          <p className="truncate text-[13px] text-muted-foreground">
-            {guestCount(main.partySize)} · с {formatClock(main.arrivedMin ?? main.startMin)}
-          </p>
-        </div>
-        <div className="shrink-0 text-right">
-          <div
-            className={cn("text-xl font-semibold leading-tight tracking-tight tabular-nums", timer.over && "text-destructive")}
-            aria-label={`Сидят ${timer.elapsed}`}
-          >
-            {timer.elapsed}
-          </div>
-          <div
-            className={cn(
-              "text-xs tabular-nums text-muted-foreground",
-              timer.ending && "text-amber-700 dark:text-amber-400",
-              timer.over && "text-destructive",
-            )}
-          >
-            {timer.rest}
-          </div>
-        </div>
-      </div>
+    avatar = (
+      <TimeRing progress={timer.progress} tone={ring}>
+        <GuestAvatar guest={guest} />
+      </TimeRing>
     );
+    meta = (
+      <>
+        {guestCount(main.partySize)} ·{" "}
+        <span className={cn("tabular-nums", timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
+          {formatClock(main.arrivedMin ?? main.startMin)}–{timer.until}
+          {timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}
+        </span>
+      </>
+    );
+  } else {
+    avatar = (
+      <span className="flex size-11 shrink-0 items-center justify-center">
+        <GuestAvatar guest={guest} />
+      </span>
+    );
+    meta = <>{model.waitText} · {guestCount(main.partySize)}</>;
   }
 
-  // Ждём / опаздывают / скоро придут.
-  const late = guest?.flags.oftenLate;
-  const avgLate = Math.round(guest?.stats.avgLate ?? 0);
-  // Строка гостя — та же, что у сидящих (аватар и две строки): имя на одной высоте во всех
-  // карточках; «обычно опаздывает» — отдельной строкой ниже.
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-3">
-        <span className="flex size-11 shrink-0 items-center justify-center">
-          <GuestAvatar guest={guest} />
-        </span>
+        {avatar}
         <div className="min-w-0 flex-1">
           <GuestName guest={guest} onOpen={onOpen} />
-          <p className="truncate text-[13px] text-muted-foreground">
-            {model.waitText} · {guestCount(main.partySize)}
-          </p>
+          <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
         </div>
       </div>
-      {late && (
-        <p className="mt-1 truncate pl-14 text-[13px] text-amber-700 dark:text-amber-400">
-          {avgLate > 0 ? `обычно опаздывает на ${avgLate} мин` : "часто опаздывает"}
+      {main.wishes && (
+        <p className="mt-1.5 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] text-muted-foreground" data-tip={main.wishes}>
+          <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
+          <span className="truncate">{main.wishes}</span>
         </p>
       )}
     </div>
@@ -266,57 +238,26 @@ function CardBody({ model, onOpen }: { model: TableCardModel<HallDayReservation>
 }
 
 /**
- * Тело свободного стола: тихая строка (ближайшая бронь, «Подходит на …») или
- * ничего; при наведении и фокусе на её месте — «Разместить» и «Резерв».
- * Место под кнопки держится, только когда они есть (на телефоне их нет).
+ * Нижняя строка — одной высоты у всех карточек: постоянная кнопка «Пришли» и
+ * сведения (следующий резерв, итог подбора), кнопки при наведении поверх.
+ * `quiet` — свободный стол: без черты, пока строка пустая.
  */
-function FreeSlot({ info, hoverActions }: { info: ReactNode; hoverActions: ReactNode }) {
-  if (!info && !hoverActions) return <div aria-hidden className="pb-4" />;
-  return (
-    <div className={cn("relative flex items-center px-4 pb-4 pt-2.5 text-[13px] text-muted-foreground", !info && "max-md:hidden")}>
-      <div
-        className={cn(
-          "flex h-8 min-w-0 items-center transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
-          hoverActions && "md:group-focus-within:-translate-y-1 md:group-focus-within:opacity-0 md:group-hover:-translate-y-1 md:group-hover:opacity-0",
-        )}
-      >
-        {info}
-      </div>
-      {hoverActions && (
-        <div
-          className={cn(
-            "pointer-events-none absolute inset-x-3 bottom-4 hidden translate-y-1 items-center gap-2 opacity-0 md:flex",
-            "transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
-            "group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100",
-            "group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100",
-          )}
-        >
-          {hoverActions}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Нижняя строка занятого стола: сведения, постоянные кнопки (ждём гостей) или кнопка при наведении (подбор). */
-function CardFooter({ info, actions, hoverActions }: {
+function CardFooter({ info, action, hoverActions, quiet }: {
   info: ReactNode;
-  actions: ReactNode;
+  action: ReactNode;
   hoverActions: ReactNode;
+  quiet: boolean;
 }) {
-  if (!info && !actions && !hoverActions) return null;
-  const base = "relative flex h-12 items-center gap-2 overflow-hidden border-t border-border/60 px-4 text-[13px] text-muted-foreground";
-  if (actions) {
-    return (
-      // На телефоне вместо кнопок — следующая бронь (или ничего).
-      <div className={cn(base, !info && "max-md:hidden", "md:px-3")}>
-        <div className="hidden w-full items-center gap-2 md:flex">{actions}</div>
-        <div className="flex min-w-0 md:hidden">{info}</div>
-      </div>
-    );
-  }
+  const empty = !info && !action;
   return (
-    <div className={cn(base, !info && "max-md:hidden")}>
+    <div
+      className={cn(
+        "relative mt-auto flex h-12 shrink-0 items-center gap-3 overflow-hidden border-t px-4 text-[13px] text-muted-foreground",
+        quiet && empty ? "border-transparent md:group-hover:border-border/60 md:group-focus-within:border-border/60" : "border-border/60",
+        action && "md:pl-3",
+      )}
+    >
+      {action && <div className="hidden md:flex">{action}</div>}
       <div
         className={cn(
           "flex min-w-0 transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
@@ -350,7 +291,7 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
   );
 }
 
-/** Следующая бронь стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …». */
+/** Следующий резерв стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …». */
 function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
   return (
     <FooterLine icon={<Clock />}>
@@ -371,7 +312,7 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   return <PersonAvatar name={guest.name} interactive={false} />;
 }
 
-/** Имя и значки: постоянный, день рождения, Face ID. Имя открывает мини-карточку брони. */
+/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает мини-карточку резерва. */
 function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
   const label = guest?.name ?? NO_GUEST;
   return (
@@ -379,21 +320,29 @@ function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() =>
       {onOpen ? (
         <button
           type="button"
+          data-tip={label}
           onClick={stop(onOpen)}
           className="min-w-0 truncate rounded-sm text-left text-sm font-semibold outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
         >
           {label}
         </button>
       ) : (
-        <span className="truncate text-sm font-semibold">{label}</span>
+        <span className="truncate text-sm font-semibold" data-tip={label}>{label}</span>
       )}
-      {guest && <GuestMarks guest={guest} />}
+      {guest && <GuestMarks guest={guest} late />}
     </div>
   );
 }
 
-export function GuestMarks({ guest }: { guest: HallGuest }) {
+export function GuestMarks({ guest, late = false }: { guest: HallGuest; /** Показать и «часто опаздывает». */ late?: boolean }) {
   const marks: { key: string; label: string; icon: ReactNode; className: string }[] = [];
+  if (late && guest.flags.oftenLate) {
+    const avg = Math.round(guest.stats.avgLate ?? 0);
+    marks.push({
+      key: "late", label: avg > 0 ? `Обычно опаздывает на ${avg} мин` : "Часто опаздывает",
+      icon: <Timer />, className: "text-amber-700 dark:text-amber-400",
+    });
+  }
   if (guest.flags.birthdayToday) marks.push({ key: "bday", label: "День рождения сегодня", icon: <Cake />, className: "text-brand" });
   if (guest.flags.regular) marks.push({ key: "regular", label: "Постоянный гость", icon: <Gem />, className: "text-violet-700 dark:text-violet-400" });
   if (guest.flags.faceId) marks.push({ key: "face", label: "Проходит по Face ID", icon: <ScanFace />, className: "text-emerald-700 dark:text-emerald-400" });
@@ -409,7 +358,7 @@ export function GuestMarks({ guest }: { guest: HallGuest }) {
   );
 }
 
-/** Кольцо времени брони вокруг аватара: обычное → жёлтое за 15 мин до конца → красное после. */
+/** Кольцо времени резерва вокруг аватара: обычное → жёлтое за 15 мин до конца → красное после. */
 function TimeRing({ progress, tone, children }: { progress: number; tone: "normal" | "warning" | "danger"; children: ReactNode }) {
   return (
     <span className="relative flex size-11 shrink-0 items-center justify-center">

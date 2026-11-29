@@ -309,7 +309,7 @@ export function HallClient({
     }
     // Тот же порог, что у кнопок «Новая бронь»: на телефоне «Зал» — только просмотр.
     if (!isWideScreen()) {
-      toast.info("Бронь создаётся на планшете или компьютере — на телефоне «Резервы» только для просмотра");
+      toast.info("Резерв создаётся на планшете или компьютере — на телефоне «Резервы» только для просмотра");
       return;
     }
     if (bookingGuest === "missing") openBooking({ guestNotFound: true });
@@ -362,7 +362,7 @@ export function HallClient({
             role="alert"
             className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
           >
-            <span>Заведение сменилось — обновите страницу. Пока на экране прежний зал, брони здесь не меняются.</span>
+            <span>Заведение сменилось — обновите страницу. Пока на экране прежний зал, резервы здесь не меняются.</span>
             <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
               Обновить
             </Button>
@@ -423,7 +423,7 @@ export function HallClient({
                 tabs={
                   <TabsList aria-label="Вид зала">
                     <TabsTrigger value="cards">Столы</TabsTrigger>
-                    <TabsTrigger value="list">Брони · {scope.reservations.length}</TabsTrigger>
+                    <TabsTrigger value="list">Список · {scope.reservations.length}</TabsTrigger>
                     <TabsTrigger value="timeline">Таймлайн</TabsTrigger>
                   </TabsList>
                 }
@@ -465,7 +465,7 @@ export function HallClient({
   );
 }
 
-const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Брони", timeline: "Таймлайн" };
+const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Список", timeline: "Таймлайн" };
 
 /** Место вида в оболочке; содержимое — «Столы», «Резервы», «Таймлайн». */
 function HallViewSlot({ view, children }: { view: HallView; children?: ReactNode }) {

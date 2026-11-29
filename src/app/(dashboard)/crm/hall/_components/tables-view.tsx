@@ -70,10 +70,8 @@ export function TablesView() {
       {groups.map((g) => (
         <section key={g.id} aria-label={g.name ?? undefined}>
           {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}
-          {/* Карточка — три строки сетки (шапка / гости / низ) через subgrid: если в одной
-              карточке длинный статус перенёсся на вторую строку, шапки всего ряда растут вместе
-              и блоки гостей остаются на одной высоте. Отступ между рядами — нижним полем
-              карточки (gap сетки лёг бы и между её строками). Столов в ряд — по ширине экрана
+          {/* Карточки одной высоты (раскладка — в `TableCard`). Отступ между рядами —
+              нижним полем обёртки карточки. Столов в ряд — по ширине экрана
               или выбор в «Залы и раскладка» (с 1024px; уже — по ширине). */}
           <div
             key={hall.hallIds?.join(",") ?? "all"}
@@ -163,7 +161,7 @@ function SeatAnchor({
   }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor ref={anchor} className="table-row-in row-span-3 mb-4 grid grid-rows-subgrid" style={style}>
+      <PopoverAnchor ref={anchor} className="table-row-in mb-4" style={style}>
         {children}
       </PopoverAnchor>
       <PopoverContent

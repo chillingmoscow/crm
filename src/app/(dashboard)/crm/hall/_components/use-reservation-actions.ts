@@ -42,8 +42,8 @@ export type UndoWhat = "seat" | "finish" | "cancel" | "no_show";
 const UNDO_TEXT: Record<UndoWhat, { done: string; failed: string }> = {
   seat: { done: "Посадка отменена", failed: "Не удалось отменить посадку" },
   finish: { done: "Гости снова за столом", failed: "Не удалось вернуть гостей за стол" },
-  cancel: { done: "Бронь восстановлена", failed: "Не удалось вернуть бронь" },
-  no_show: { done: "Неявка отменена, бронь снова ждёт гостей", failed: "Не удалось отменить неявку" },
+  cancel: { done: "Резерв восстановлен", failed: "Не удалось вернуть резерв" },
+  no_show: { done: "Неявка отменена, резерв снова ждёт гостей", failed: "Не удалось отменить неявку" },
 };
 
 /** «за столом 3» / «за столами 3, 4» — для уведомлений. */
@@ -186,7 +186,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     if (!asking || askBusyRef.current) return;
     if (askedLive && askedLive.revision === asking.r.revision && askedLive.state === "booked") return;
     finishAsk(false);
-    toast.info(askedLive?.state === "booked" ? "Бронь изменили — посмотрите её ещё раз" : "Бронь уже в другом состоянии");
+    toast.info(askedLive?.state === "booked" ? "Резерв изменили — посмотрите его ещё раз" : "Резерв уже в другом состоянии");
   }, [asking, askedLive, finishAsk]);
   const lateAsk: LateAsk | null = asking && {
     r: asking.r,

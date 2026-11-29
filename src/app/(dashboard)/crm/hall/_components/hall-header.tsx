@@ -125,7 +125,7 @@ function ViewMenu() {
     }
     // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.
     const booked = scope.reservations.filter((r) => r.state !== "cancelled" && r.state !== "no_show").length;
-    return countRu(booked, "бронь", "брони", "броней");
+    return countRu(booked, "резерв", "резерва", "резервов");
   };
   const shownNames = hallIds ? halls.filter((h) => hallIds.includes(h.id)).map((h) => h.name).join(", ") : "все";
   const label = pickHalls ? `Залы и раскладка · залы: ${shownNames}` : "Раскладка";

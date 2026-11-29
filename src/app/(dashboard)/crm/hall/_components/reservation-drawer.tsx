@@ -4,13 +4,12 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import Link from "next/link";
 import {
-  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, Sparkles, UserX,
+  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { formatRub } from "@/components/shared/money";
-import { TableRowMenu } from "@/components/shared/table";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
 import { DrawerSection, DrawerStatus, DrawerSummary, DrawerSummaryItem } from "@/components/ui/drawer-blocks";
@@ -50,12 +49,12 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
  * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
  *
- * Действия — только в подвале и только на широком экране, с правом: бронь —
- * «Не пришли», «Изменить», «Пересадить», «Пришли» (и «Отменить бронь» в меню
- * ⋯); сидят — «Пересадить», «Продлить», «Закрыть стол». «Изменить» и
- * «Пересадить» меняют содержимое этой же панели (`reservation-edit.tsx`).
- * В прошедшем дне — только закрыть оставшееся: бронь «ждём» — «Отменить
- * бронь» и «Не пришли» (право отмены), стол «сидят» — «Закрыть стол» со
+ * Действия — только в подвале и только на широком экране, с правом: резерв —
+ * «Отменить резерв», «Не пришли», «Изменить», «Пришли» (пересаживают только
+ * сидящих, стол резерва меняют в «Изменить»); сидят — «Пересадить», «Продлить»,
+ * «Закрыть стол». «Изменить» и «Пересадить» меняют содержимое этой же панели
+ * (`reservation-edit.tsx`). В прошедшем дне — только закрыть оставшееся:
+ * резерв «ждём» — «Отменить резерв» и «Не пришли» (право отмены), стол «сидят» — «Закрыть стол» со
  * временем ухода (право менять брони). Отказ базы показывается здесь же.
  */
 export function ReservationDrawer({ open, reservationId, onClose }: { open: boolean; reservationId: string; onClose: () => void }) {
@@ -142,7 +141,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
     if (!confirm || confirmBusy) return;
     if (r.revision === confirm.revision && r.state === "booked") return;
     setConfirm(null);
-    toast.info(r.state === "booked" ? "Бронь изменили — посмотрите её ещё раз" : "Бронь уже в другом состоянии");
+    toast.info(r.state === "booked" ? "Резерв изменили — посмотрите его ещё раз" : "Резерв уже в другом состоянии");
   }, [confirm, confirmBusy, r.revision, r.state]);
   const closeBooking = async (c: Confirm) => {
     if (confirmBusy) return;
@@ -166,13 +165,13 @@ function ReservationPanel({ r, gone, open, onClose }: {
       } catch (e) {
         forget(key);
         setSent((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)));
-        setConfirmError(errorText(e, action === "cancel" ? "Не удалось отменить бронь" : "Не удалось отметить неявку"));
+        setConfirmError(errorText(e, action === "cancel" ? "Не удалось отменить резерв" : "Не удалось отметить неявку"));
         return;
       }
       forget(key);
       // Как посадку и закрытие стола, отмену и неявку можно вернуть своим действием в течение 5 минут.
       toast.success(action === "cancel"
-        ? `Бронь на ${formatClock(r.startMin)} отменена · ${firstName(guest)}`
+        ? `Резерв на ${formatClock(r.startMin)} отменён · ${firstName(guest)}`
         : `Неявка записана · ${firstName(guest)}, ${formatClock(r.startMin)}`, {
         duration: UNDO_TOAST_MS,
         action: { label: "Отменить", onClick: () => void undo(done, null, action) },
@@ -196,10 +195,10 @@ function ReservationPanel({ r, gone, open, onClose }: {
     setExtendError(null);
     try {
       await hall.apply(await reservationCommand("extend", { id: r.id, revision: r.revision, request: requestFor(key), input: { durationMin } }));
-      toast.success(`Бронь продлена до ${formatClock(r.startMin + durationMin)}`);
+      toast.success(`Резерв продлён до ${formatClock(r.startMin + durationMin)}`);
       setExtendOpen(false);
     } catch (e) {
-      setExtendError(errorText(e, "Не удалось продлить бронь"));
+      setExtendError(errorText(e, "Не удалось продлить резерв"));
     } finally {
       setExtendPending(null);
     }
@@ -248,7 +247,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
     if (pastAct && r.state === "booked") {
       return (
         <>
-          <Button variant="outline" disabled={busy} onClick={() => openConfirm("cancel")}>Отменить бронь</Button>
+          <Button variant="outline" disabled={busy} onClick={() => openConfirm("cancel")}>Отменить резерв</Button>
           <Button disabled={busy} onClick={() => openConfirm("no_show")}>
             <UserX />
             Не пришли
@@ -312,9 +311,10 @@ function ReservationPanel({ r, gone, open, onClose }: {
       return (
         <>
           {/* Неявку база принимает только после начала брони — до него кнопки нет. */}
+          {/* Пересаживают только тех, кто уже сидит; стол резерва меняют в «Изменить». */}
+          <Button variant="outline" disabled={busy} onClick={() => openConfirm("cancel")}>Отменить резерв</Button>
           {isToday && nowMin >= r.startMin && <Button variant="outline" disabled={busy} onClick={() => openConfirm("no_show")}>Не пришли</Button>}
           <Button variant="outline" disabled={busy} onClick={() => { edit.begin(); setMode("edit"); }}>Изменить</Button>
-          <Button variant="outline" disabled={busy} onClick={() => { move.begin(); setMode("move"); }}>Пересадить</Button>
           {isToday && (
             <Button
               disabled={busy}
@@ -363,7 +363,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
               onCustom={setCustom}
               pending={extendPending}
               error={extendError}
-              nextText={nextBooking ? `дальше на ${nextBooking.tableIds.length > 1 ? "этих столах" : "этом столе"} бронь в ${formatClock(nextBooking.startMin)} · ${firstName(nextBooking.guest)}` : "дальше на этом столе броней нет"}
+              nextText={nextBooking ? `дальше на ${nextBooking.tableIds.length > 1 ? "этих столах" : "этом столе"} резерв в ${formatClock(nextBooking.startMin)} · ${firstName(nextBooking.guest)}` : "дальше на этом столе броней нет"}
               deposit={r.deposit !== null && tables.some((t) => t.isVip)}
               onExtend={(m) => void extendTo(m)}
             />
@@ -395,7 +395,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
     dirty: false,
   };
   const parts = shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : viewParts;
-  const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения брони не сохранятся.");
+  const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения резерва не сохранятся.");
   backGuard.current = guard;
   // Окно подтверждения уходит с прежними текстами (после «Отменить бронь» не мелькает «неявка»).
   const shownConfirm = useExitValue(confirm?.kind ?? null);
@@ -409,9 +409,6 @@ function ReservationPanel({ r, gone, open, onClose }: {
     field?.focus({ preventScroll: true });
   }, [switched, shownMode, stepKey]);
 
-  const menu = canAct && shownMode === "view" && r.state === "booked" && !attach
-    ? <TableRowMenu label="Действия с бронью" actions={[{ label: "Отменить бронь", icon: <Ban />, destructive: true, onSelect: () => openConfirm("cancel") }]} />
-    : undefined;
 
   const who = `${firstName(guest)}, ${dayLabel(day.businessDate, today)} в ${formatClock(r.startMin)}`;
 
@@ -427,7 +424,6 @@ function ReservationPanel({ r, gone, open, onClose }: {
         titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : undefined}
         titleAccessory={shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : undefined}
         headerMeta={shownMode === "view" && guest && hall.canViewGuests ? <GuestLink id={guest.id} /> : undefined}
-        headerActions={menu}
         headerBottom={parts.headerBottom}
         onEscapeKeyDown={(e) => {
           // Esc закрыл раскрытый список (время, поиск гостя) — панель остаётся.
@@ -447,8 +443,8 @@ function ReservationPanel({ r, gone, open, onClose }: {
         onOpenChange={(o) => { if (!o) setConfirm(null); }}
         tone="destructive"
         icon={shownConfirm === "no_show" ? UserX : Ban}
-        title={shownConfirm === "cancel" ? `Отменить бронь: ${who}?` : `Отметить неявку: ${who}?`}
-        confirmLabel={shownConfirm === "cancel" ? "Отменить бронь" : "Отметить неявку"}
+        title={shownConfirm === "cancel" ? `Отменить резерв: ${who}?` : `Отметить неявку: ${who}?`}
+        confirmLabel={shownConfirm === "cancel" ? "Отменить резерв" : "Отметить неявку"}
         consequences={[
           ...(tables.length && !isPast
             ? [{ text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0].code} освободится`, kind: "keep" as const }]
@@ -456,7 +452,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
           ...(guest ? [{ text: shownConfirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
           { text: "Ошиблись — нажмите «Отменить» в уведомлении сразу после этого", kind: "info" as const },
         ]}
-        restriction={day.canCancel ? undefined : "Нет права отменять брони. Попросите управляющего"}
+        restriction={day.canCancel ? undefined : "Нет права отменять резервы. Попросите управляющего"}
         busy={confirmBusy}
         error={confirmError}
         onConfirm={() => confirm && void closeBooking(confirm)}
@@ -513,7 +509,7 @@ function ViewBody({
   /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
   attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
 }) {
-  const { day, nowMin, isToday, isPast, today } = useHall();
+  const { day, nowMin, isToday, today } = useHall();
   const guest = r.guest;
   const details = day.canSeeDetails;
   const cars = details ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
@@ -558,7 +554,7 @@ function ViewBody({
           {error}
         </p>
       )}
-      <DrawerSummary label="Бронь">
+      <DrawerSummary label="Резерв">
         <DrawerSummaryItem icon={<Clock />} label={timeLabel}>{timeValue}</DrawerSummaryItem>
         <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
           {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
@@ -598,12 +594,6 @@ function ViewBody({
       {guest && <GuestChips guest={guest} />}
       {guest && <WhatToKnow guest={guest} tables={day.tables} />}
       {guest && hasHistory(guest) && <HistoryStrip guest={guest} />}
-      {guest && guest.stats.visits === 0 && !isPast && (r.state === "booked" || r.state === "seated") && (
-        <p className="flex items-start gap-2.5 rounded-lg border bg-muted/40 p-3 text-sm [&_svg]:mt-0.5 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
-          <Sparkles />
-          <span>Первый визит. Расскажите хостес на смене, что гость новый, и заполните «Что важно знать» после визита.</span>
-        </p>
-      )}
       {attach && (
         <BookingStepGuest
           title="Кто это"
@@ -728,7 +718,7 @@ function DepartureForm({
       <div>
         <p className="text-sm font-semibold">Когда ушли гости</p>
         <p className="text-[13px] text-muted-foreground">
-          Пришли в {formatClock(r.arrivedMin ?? r.startMin)} · бронь до {formatClock(r.startMin + r.durationMin)}
+          Пришли в {formatClock(r.arrivedMin ?? r.startMin)} · резерв до {formatClock(r.startMin + r.durationMin)}
         </p>
       </div>
       <TimeCombobox
@@ -786,7 +776,7 @@ function ExtendForm({
   return (
     <div className="flex flex-col gap-3">
       <div>
-        <p className="text-sm font-semibold">Продлить бронь</p>
+        <p className="text-sm font-semibold">Продлить резерв</p>
         <p className="text-[13px] text-muted-foreground">
           {min > r.durationMin ? `Время вышло в ${formatClock(end)}` : `Сейчас до ${formatClock(end)}`} · {nextText}
         </p>

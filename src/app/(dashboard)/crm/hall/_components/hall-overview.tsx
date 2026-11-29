@@ -45,10 +45,10 @@ function DayMetrics({ o }: { o: HallOverviewData }) {
       <Metric
         label="Пик загрузки"
         value={<AnimatedNumber value={o.peak ? percent(o.peak.share) : 0} format={formatPercent} />}
-        hint={o.peak ? `в ${formatClock(o.peak.atMin)}` : "броней нет"}
+        hint={o.peak ? `в ${formatClock(o.peak.atMin)}` : "резервов нет"}
       />
       <Metric
-        label="Броней на день"
+        label="Резервов на день"
         value={<AnimatedNumber value={o.dayTotal.count} />}
         hint={countRu(o.dayTotal.guests, "гость", "гостя", "гостей")}
       />
@@ -69,7 +69,7 @@ function TurnoverMetric({ o }: { o: HallOverviewData }) {
       }
       hint={
         o.avgSeatMin === null
-          ? "броней пока нет"
+          ? "резервов пока нет"
           : `в среднем ${formatDuration(Math.round(o.avgSeatMin))} за столом`
       }
     />
@@ -92,14 +92,14 @@ function TodayMetrics({ o }: { o: HallOverviewData }) {
       <Metric
         label="Загрузка"
         value={<AnimatedNumber value={o.loadNow === null ? null : percent(o.loadNow)} format={formatPercent} />}
-        hint={o.peak ? `пик в ${formatClock(o.peak.atMin)}: ${percent(o.peak.share)} %` : "дальше броней нет"}
+        hint={o.peak ? `пик в ${formatClock(o.peak.atMin)}: ${percent(o.peak.share)} %` : "дальше резервов нет"}
       />
       <Metric
         label="Ждём сегодня"
         value={
           <>
             <AnimatedNumber value={o.waiting.count} />
-            <Unit>{pluralRu(o.waiting.count, "бронь", "брони", "броней")}</Unit>
+            <Unit>{pluralRu(o.waiting.count, "резерв", "резерва", "резервов")}</Unit>
           </>
         }
         hint={
@@ -142,7 +142,7 @@ function HourlyLoad({ bars }: { bars: HourBar[] }) {
           <i className={cn("inline-block size-2 rounded-[2px]", PHASE_BAR.past)} />
           было
           <i className={cn("ml-1.5 inline-block size-2 rounded-[2px]", PHASE_BAR.ahead)} />
-          по броням
+          по резервам
         </span>
       </div>
       <div role="img" aria-label={summary} className="flex h-[88px] items-stretch gap-1">

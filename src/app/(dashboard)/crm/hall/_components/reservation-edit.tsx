@@ -68,11 +68,11 @@ const fieldList = (fields: EditField[]) => {
  */
 function theirsText(taken: EditField[], kept: EditField[]): string {
   const parts: string[] = [];
-  if (taken.length) parts.push(`${fieldList(taken)} — как сейчас в брони`);
+  if (taken.length) parts.push(`${fieldList(taken)} — как сейчас в резерве`);
   if (kept.length) parts.push(`${fieldList(kept)} — изменили и там, оставлено ваше`);
   return parts.length
-    ? `Бронь изменили с другого устройства: ${parts.join("; ")}. Проверьте и сохраните.`
-    : "Бронь изменили с другого устройства. Ваши правки остались, проверьте и сохраните.";
+    ? `Резерв изменили с другого устройства: ${parts.join("; ")}. Проверьте и сохраните.`
+    : "Резерв изменили с другого устройства. Ваши правки остались, проверьте и сохраните.";
 }
 
 /**
@@ -128,14 +128,14 @@ export function useReservationEdit({
   useEffect(() => {
     if (!active || pending || !base || !when) return;
     if (gone) {
-      toast.info("Бронь перенесли на другой день или удалили — правка закрыта");
+      toast.info("Резерв перенесли на другой день или удалили — правка закрыта");
       setBase(null);
       onClosed();
       return;
     }
     if (r.revision === base.revision) return;
     if (r.state !== "booked") {
-      toast.info(r.state === "seated" ? "Гостей уже посадили — правка брони закрыта" : "Бронь уже закрыли — правка не сохранится");
+      toast.info(r.state === "seated" ? "Гостей уже посадили — правка резерва закрыта" : "Резерв уже закрыли — правка не сохранится");
       setBase(null);
       onClosed();
       return;
@@ -221,10 +221,10 @@ export function useReservationEdit({
     try {
       await hall.apply(await reservationCommand("update", { id: r.id, revision: base.revision, request: requestFor(key), input }));
       const moved = "startsAt" in input;
-      toast.success(moved ? `Бронь перенесена на ${dayLabel(next.date, today)}, ${formatClock(next.startMin)}` : "Бронь изменена");
+      toast.success(moved ? `Резерв перенесён на ${dayLabel(next.date, today)}, ${formatClock(next.startMin)}` : "Резерв изменён");
       onSaved();
     } catch (e) {
-      setError(errorText(e, "Не удалось изменить бронь. Проверьте соединение и повторите"));
+      setError(errorText(e, "Не удалось изменить резерв. Проверьте соединение и повторите"));
       if (!sameDay) void loadOther(next.date);
     } finally {
       setPending(false);
@@ -242,12 +242,12 @@ export function useReservationEdit({
   };
 
   const parts: PanelParts = {
-    title: "Правка брони",
+    title: "Правка резерва",
     description: [r.guest?.name ?? NO_GUEST, summary].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase()),
     headerBottom: (
       <WizardSteps
         labels={EDIT_STEPS}
-        label="Шаги правки брони"
+        label="Шаги правки резерва"
         current={step}
         isDone={(n) => n < step}
         canGo={(n) => n === 1 || canTables}
@@ -353,14 +353,14 @@ export function useReservationMove({
   useEffect(() => {
     if (!active || pending || !base) return;
     if (gone) {
-      toast.info("Бронь перенесли на другой день или удалили — пересадка закрыта");
+      toast.info("Резерв перенесли на другой день или удалили — пересадка закрыта");
       setBase(null);
       onClosed();
       return;
     }
     if (r.revision === base.revision) return;
     if (r.state !== "booked" && r.state !== "seated") {
-      toast.info("Бронь уже закрыли — пересадка закрыта");
+      toast.info("Резерв уже закрыли — пересадка закрыта");
       setBase(null);
       onClosed();
       return;
@@ -370,9 +370,9 @@ export function useReservationMove({
       setTableIds([]);
       setNotice(r.state !== base.state
         ? "Гостей посадили с другого устройства. Выберите стол заново."
-        : `Бронь пересадили с другого устройства${now.length ? `: сейчас ${tablesLabel(now)}` : ""}. Выберите стол заново.`);
+        : `Резерв пересадили с другого устройства${now.length ? `: сейчас ${tablesLabel(now)}` : ""}. Выберите стол заново.`);
     } else {
-      setNotice("Бронь изменили с другого устройства. Проверьте выбранный стол.");
+      setNotice("Резерв изменили с другого устройства. Проверьте выбранный стол.");
     }
     setError(null);
     setBase({ revision: r.revision, tableIds: r.tableIds, state: r.state });
@@ -407,7 +407,7 @@ export function useReservationMove({
     try {
       await hall.apply(await reservationCommand("move", { id: r.id, revision, request: requestFor(key), input: { tableIds: ids } }));
       const where = selected.length > 1 ? `за столами ${selected.map((t) => t.code).join(", ")}` : `за столом ${selected[0].code}`;
-      toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Бронь перенесена на ${tablesLabel(selected)}`);
+      toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Резерв перенесён на ${tablesLabel(selected)}`);
       onMoved();
     } catch (e) {
       setError(errorText(e, "Не удалось пересадить. Проверьте соединение и повторите"));

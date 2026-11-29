@@ -162,22 +162,22 @@ export function SeatPopover({
           gap !== null && gap <= 0 ? (
             // Время брони уже наступило (гости опаздывают): стол ждёт их.
             <Note warn icon={<AlertTriangle />}>
-              Здесь ждут бронь на {formatClock(next.startMin)}: {firstName(nextGuest)}, {guestCount(next.partySize)} — сначала
+              Здесь ждут гостей к {formatClock(next.startMin)}: {firstName(nextGuest)}, {guestCount(next.partySize)} — сначала
               отметьте приход или неявку.
             </Note>
           ) : gap !== null && gap < WALK_IN_MIN_GAP ? (
             <Note warn icon={<AlertTriangle />}>
-              В {formatClock(next.startMin)} здесь бронь: {firstName(nextGuest)}, {guestCount(next.partySize)}. До неё меньше{" "}
+              В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. До него меньше{" "}
               {WALK_IN_MIN_GAP} минут — без брони здесь не разместить.
             </Note>
           ) : (
             <Note warn={gap !== null && gap < SHORT_VISIT_MIN} icon={<Clock />}>
-              В {formatClock(next.startMin)} здесь бронь: {firstName(nextGuest)}, {guestCount(next.partySize)}. У гостей{" "}
+              В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. У гостей{" "}
               {formatDuration(walkInMinutes(gap))}.
             </Note>
           )
         ) : (
-          <Note icon={<Check />}>Броней на стол больше нет: разместим на 3 ч.</Note>
+          <Note icon={<Check />}>Резервов на стол больше нет: разместим на 3 ч.</Note>
         )}
 
         {error && (
@@ -190,7 +190,7 @@ export function SeatPopover({
       <div className="flex gap-2 border-t px-4 py-3">
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
           <CalendarPlus />
-          Забронировать
+          Резерв
         </Button>
         <Button size="sm" className="flex-1" disabled={blocked} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           <Armchair />

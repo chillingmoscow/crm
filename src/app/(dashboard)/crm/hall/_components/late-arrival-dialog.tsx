@@ -52,7 +52,7 @@ export function LateArrivalDialog({ ask }: { ask: LateAsk | null }) {
       tone="warning"
       icon={Clock}
       title={`Гости опоздали на ${shown.lateMin} мин?`}
-      description={`${firstName(shown.r.guest)}, бронь на ${formatClock(shown.r.startMin)}. До ${LATE_GRACE_MIN} минут опоздание не считается.`}
+      description={`${firstName(shown.r.guest)}, резерв на ${formatClock(shown.r.startMin)}. До ${LATE_GRACE_MIN} минут опоздание не считается.`}
       confirmLabel="Отметить приход"
       confirmDisabled={choice === null}
       busy={shown.busy}

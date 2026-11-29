@@ -65,7 +65,7 @@ const sameTipForm = (a: TipForm, b: TipForm) => {
  */
 export function PayrollSettings({ venueId }: { venueId: string }) {
   return (
-    <div className="mx-auto w-full max-w-3xl">
+    <div className="mx-auto w-full max-w-3xl [[data-card-layout]_&]:mx-0 [[data-card-layout]_&]:max-w-none">
       <SaveBarScope>
         <PayrollSettingsSections venueId={venueId} />
       </SaveBarScope>

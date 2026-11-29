@@ -11,14 +11,21 @@ import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import {
+  CardAsideToggle,
+  CardBody,
+  CardLayoutFrame,
+  SummaryAction,
+  SummaryCard,
+  SummaryRow,
+} from "@/components/shared/card-layout";
+import { EntityInfoList } from "@/components/shared/entity-info-popover";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { SaveBarScope } from "@/components/shared/save-bar";
 import type { AuditEvent } from "@/lib/audit/list";
 import { venueTypeLabel } from "@/lib/org/venue-labels";
-import type { WorkingHours } from "@/types/database";
+import type { WorkingHours, WorkingHoursDay } from "@/types/database";
+import { countRu } from "@/lib/format/plural";
 import { PayrollSettings } from "@/app/(dashboard)/people/payroll/_components/payroll-settings";
 import { restoreVenue, type VenueArchiveImpact } from "../../actions";
 import { RecountThresholdsSection } from "./recount-thresholds-section";
@@ -136,6 +143,72 @@ export function VenueDetailPage({
 
   const kept = (key: TabKey) => visited.has(key);
 
+  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  const today = todayHours(venue.working_hours, venue.timezone);
+  const seats = tables.reduce((sum, t) => sum + t.maxGuests, 0);
+  const aside = (
+    <>
+      <SummaryCard title={`Сегодня, ${today.weekday}`}>
+        <p className="text-[22px] font-semibold leading-tight tabular-nums">
+          {today.hours ?? "Выходной"}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {today.hours ? "Часы работы по графику заведения" : "По графику заведение сегодня закрыто"}
+        </p>
+      </SummaryCard>
+      {available.tables && (
+        <SummaryCard
+          title="Залы и столы"
+          action={<SummaryAction onClick={() => openTab("tables")}>Открыть</SummaryAction>}
+        >
+          {tables.length ? (
+            <dl className="flex flex-col gap-2">
+              <SummaryRow label="Залы">{halls.length}</SummaryRow>
+              <SummaryRow label="Столы">{tables.length}</SummaryRow>
+              <SummaryRow label="Вместимость">{`до ${seats} гостей`}</SummaryRow>
+            </dl>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">
+              {halls.length
+                ? `${countRu(halls.length, "зал", "зала", "залов")}, столов пока нет`
+                : "Залов и столов пока нет"}
+            </p>
+          )}
+        </SummaryCard>
+      )}
+      <SummaryCard title="О заведении">
+        <EntityInfoList
+          id={venue.id}
+          createdLabel="Создано"
+          createdAt={venue.created_at}
+          createdByName={null}
+          updatedAt={null}
+          updatedByName={null}
+        />
+      </SummaryCard>
+      {canViewAudit && (
+        <SummaryCard
+          title="Последние события"
+          action={<SummaryAction onClick={() => openTab("audit")}>Весь журнал</SummaryAction>}
+        >
+          {initialAuditEvents.length ? (
+            <EntityAuditTab
+              mode="entity"
+              entityType="venue"
+              entityId={venue.id}
+              canView
+              filterable={false}
+              initialEvents={initialAuditEvents.slice(0, 5)}
+              initialHasMore={false}
+            />
+          ) : (
+            <p className="text-[13px] text-muted-foreground">Событий пока нет</p>
+          )}
+        </SummaryCard>
+      )}
+    </>
+  );
+
   return (
     <div className="flex flex-1 flex-col">
       <Breadcrumbs
@@ -145,20 +218,10 @@ export function VenueDetailPage({
           { label: venue.name },
         ]}
       />
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О заведении"
-          id={venue.id}
-          createdLabel="Создано"
-          createdAt={venue.created_at}
-          createdByName={null}
-          updatedAt={null}
-          updatedByName={null}
-        />
-      </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <CardLayoutFrame>
         <SaveBarScope>
+        <CardBody aside={aside}>
           <ProfileHeader
             name={venue.name}
             wrapName
@@ -171,12 +234,15 @@ export function VenueDetailPage({
               </div>
             }
             actions={
-              isArchived && isOwner ? (
-                <Button variant="outline" size="sm" onClick={() => setRestoreOpen(true)}>
-                  <RotateCcw className="size-4" />
-                  Восстановить
-                </Button>
-              ) : undefined
+              <div className="flex items-center gap-2">
+                {isArchived && isOwner ? (
+                  <Button variant="outline" size="sm" onClick={() => setRestoreOpen(true)}>
+                    <RotateCcw className="size-4" />
+                    Восстановить
+                  </Button>
+                ) : null}
+                <CardAsideToggle />
+              </div>
             }
           >
             {context ? <span className="text-sm text-muted-foreground">{context}</span> : null}
@@ -285,8 +351,9 @@ export function VenueDetailPage({
               </TabsContent>
             )}
           </Tabs>
+        </CardBody>
         </SaveBarScope>
-      </ProfilePageFrame>
+      </CardLayoutFrame>
 
       <ConfirmDialog
         icon={ArchiveRestore}
@@ -305,4 +372,28 @@ export function VenueDetailPage({
       />
     </div>
   );
+}
+
+const WEEKDAYS: { key: keyof WorkingHours; label: string }[] = [
+  { key: "sun", label: "воскресенье" },
+  { key: "mon", label: "понедельник" },
+  { key: "tue", label: "вторник" },
+  { key: "wed", label: "среда" },
+  { key: "thu", label: "четверг" },
+  { key: "fri", label: "пятница" },
+  { key: "sat", label: "суббота" },
+];
+
+/** Часы работы на сегодня по часовому поясу заведения. */
+function todayHours(hours: WorkingHours | null, timeZone: string) {
+  const name = new Intl.DateTimeFormat("en-US", { weekday: "short", timeZone })
+    .format(new Date())
+    .toLowerCase()
+    .slice(0, 3);
+  const day = WEEKDAYS.find((d) => d.key === name) ?? WEEKDAYS[0];
+  const value: WorkingHoursDay | undefined = hours?.[day.key];
+  return {
+    weekday: day.label,
+    hours: value && !value.closed && value.open && value.close ? `${value.open}–${value.close}` : null,
+  };
 }

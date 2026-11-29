@@ -5,139 +5,105 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useRef,
   useState,
   type HTMLAttributes,
   type ReactNode,
 } from "react";
+import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageFrame } from "./page-frame";
 
 /**
- * ПРОБА раскладок карточки сущности на широком экране (29.11.2026).
+ * ПРОБА раскладки карточки сущности на широком экране (29.11.2026):
+ * слева шапка, вкладки и содержимое, справа закреплённая боковая панель со
+ * сводкой, которой нет в формах (итоги месяца, «О сотруднике», последние
+ * события). Панель скрывается кнопкой в шапке, тогда содержимое встаёт по
+ * центру. Пробные экраны: сотрудник, заведение, смена, права должности.
+ * Остальные карточки живут по-старому (`ProfilePageFrame`, колонка 720px)
+ * до решения.
  *
- * Три варианта сравниваются на одних и тех же экранах (сотрудник, заведение,
- * смена, права должности), переключатель внизу экрана — только на локальном
- * стенде. Остальные карточки живут по-старому (`ProfilePageFrame`, колонка
- * 720px) до решения.
- *
- * - `sidebar`  — слева вкладки и содержимое, справа закреплённая сводка;
- * - `rows`     — секции строками: слева название и пояснение, справа поля;
- * - `overview` — первая вкладка «Обзор» со сводкой, формы — строками.
+ * Метка `data-card-layout` на рамке: по ней общие компоненты (вкладки,
+ * журнал, расчёт оплаты) не центрируются в 720px.
  */
-export type CardLayout = "sidebar" | "rows" | "overview";
+const STORAGE_KEY = "card-aside-hidden";
+const AsideContext = createContext<{ hidden: boolean; toggle: () => void } | null>(null);
 
-const LAYOUTS: { value: CardLayout; label: string }[] = [
-  { value: "sidebar", label: "Боковая панель" },
-  { value: "rows", label: "Строки" },
-  { value: "overview", label: "Обзор" },
-];
-const STORAGE_KEY = "card-layout-trial";
-const LayoutContext = createContext<CardLayout | null>(null);
-
-/** Вариант раскладки карточки; `null` — карточка вне пробы. */
-export function useCardLayout(): CardLayout | null {
-  return useContext(LayoutContext);
-}
-
-/**
- * Рамка пробной карточки: `PageFrame` на всю ширину, вариант раскладки в
- * контексте и метка `data-card-layout` — по ней общие компоненты
- * (вкладки, журнал, расчёт оплаты) перестают центрироваться в 720px.
- */
-export function CardLayoutFrame({
-  className,
-  children,
-  ...props
-}: Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
-  children: ReactNode | ((layout: CardLayout) => ReactNode);
-}) {
-  const [layout, setLayout] = useState<CardLayout>("sidebar");
-  useEffect(() => {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === "sidebar" || saved === "rows" || saved === "overview") setLayout(saved);
-  }, []);
-  const pick = useCallback((next: CardLayout) => {
-    window.localStorage.setItem(STORAGE_KEY, next);
-    setLayout(next);
-  }, []);
+/** Рамка пробной карточки: `PageFrame` на всю ширину. */
+export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <LayoutContext.Provider value={layout}>
-      <PageFrame
-        data-card-layout={layout}
-        className={cn("flex min-w-0 flex-col gap-6", className)}
-        {...props}
-      >
-        {typeof children === "function" ? children(layout) : children}
-      </PageFrame>
-      {process.env.NODE_ENV !== "production" && (
-        <LayoutSwitcher value={layout} onChange={pick} />
-      )}
-    </LayoutContext.Provider>
+    <PageFrame
+      data-card-layout="sidebar"
+      className={cn("flex min-w-0 flex-col gap-6", className)}
+      {...props}
+    />
   );
 }
 
-function LayoutSwitcher({
-  value,
-  onChange,
-}: {
-  value: CardLayout;
-  onChange: (value: CardLayout) => void;
-}) {
+/**
+ * Тело карточки: основная колонка (`children`: шапка, вкладки, содержимое)
+ * и боковая панель (`aside`). С компьютера (от 1280px) панель справа и
+ * закреплена при прокрутке; на узком экране она идёт после основной колонки.
+ * Скрытая панель запоминается в браузере; основная колонка тогда стоит по
+ * центру той же ширины, что и рядом с панелью.
+ */
+export function CardBody({ aside, children }: { aside?: ReactNode; children: ReactNode }) {
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    setHidden(window.localStorage.getItem(STORAGE_KEY) === "1");
+  }, []);
+  const toggle = useCallback(() => {
+    setHidden((prev) => {
+      window.localStorage.setItem(STORAGE_KEY, prev ? "0" : "1");
+      return !prev;
+    });
+  }, []);
+  const showAside = Boolean(aside) && !hidden;
   return (
-    <div
-      role="radiogroup"
-      aria-label="Раскладка карточки (проба)"
-      className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-full border bg-background/95 p-1 text-[13px] shadow-lg backdrop-blur"
-    >
-      <span className="px-2 text-muted-foreground">Раскладка</span>
-      {LAYOUTS.map((item) => (
-        <button
-          key={item.value}
-          type="button"
-          role="radio"
-          aria-checked={value === item.value}
-          onClick={() => onChange(item.value)}
+    <AsideContext.Provider value={aside ? { hidden, toggle } : null}>
+      <div
+        className={cn(
+          "grid min-w-0 items-start gap-6",
+          showAside && "xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-8",
+        )}
+      >
+        <div
           className={cn(
-            "rounded-full px-3 py-1.5 font-medium transition-colors",
-            value === item.value
-              ? "bg-foreground text-background"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            "flex min-w-0 flex-col gap-6",
+            !showAside && aside && "mx-auto w-full max-w-[1088px]",
           )}
         >
-          {item.label}
-        </button>
-      ))}
-    </div>
+          {children}
+        </div>
+        {showAside && (
+          <aside aria-label="Сводка" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6">
+            {aside}
+          </aside>
+        )}
+      </div>
+    </AsideContext.Provider>
   );
 }
 
-/**
- * Тело карточки под шапкой. В варианте `sidebar` — две колонки: основное
- * содержимое и закреплённая справа сводка (`aside`); на узком экране сводка
- * стоит над вкладками, чтобы цифры были видны сразу. В остальных вариантах сводка не показывается: её содержимое живёт в
- * «Обзоре» или во вкладках.
- */
-export function CardBody({
-  aside,
-  children,
-}: {
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
-  const layout = useCardLayout();
-  if (layout !== "sidebar" || !aside) return <>{children}</>;
+/** Кнопка «Скрыть / показать панель» — в `actions` шапки карточки. */
+export function CardAsideToggle() {
+  const aside = useContext(AsideContext);
+  if (!aside) return null;
+  const label = aside.hidden ? "Показать панель" : "Скрыть панель";
+  const Icon = aside.hidden ? PanelRightOpen : PanelRightClose;
   return (
-    <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-8">
-      <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6 xl:order-2">
-        {aside}
-      </aside>
-      <div className="min-w-0 xl:order-1">{children}</div>
-    </div>
+    <button
+      type="button"
+      onClick={aside.toggle}
+      aria-label={label}
+      data-tip={label}
+      className="hidden size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex"
+    >
+      <Icon className="size-[18px]" />
+    </button>
   );
 }
 
-/** Карточка сводки: заголовок 13px серым и содержимое. */
+/** Карточка панели: заголовок 13px серым и содержимое. */
 export function SummaryCard({
   title,
   action,
@@ -160,17 +126,7 @@ export function SummaryCard({
   );
 }
 
-/** Строка «подпись — значение» в сводке. */
-export function SummaryRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 text-sm">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right font-medium tabular-nums">{children}</dd>
-    </div>
-  );
-}
-
-/** Крупная цифра сводки (смены, часы, начислено). */
+/** Крупная цифра панели (смены, часы, начислено). */
 export function SummaryStat({
   label,
   value,
@@ -202,16 +158,21 @@ export function SummaryStat({
   );
 }
 
-/**
- * Сообщает карточке о смене варианта раскладки (например, чтобы сразу
- * загрузить данные сводки). Вызывается после монтирования и при каждой смене.
- */
-export function CardLayoutWatch({ onChange }: { onChange: (layout: CardLayout) => void }) {
-  const layout = useCardLayout();
-  const latest = useRef(onChange);
-  latest.current = onChange;
-  useEffect(() => {
-    if (layout) latest.current(layout);
-  }, [layout]);
-  return null;
+/** Ссылка в шапке карточки панели («Весь журнал»). */
+export function SummaryAction({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="text-[13px] font-medium text-brand hover:underline">
+      {children}
+    </button>
+  );
+}
+
+/** Строка «подпись — значение» в карточке панели. */
+export function SummaryRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 text-[13px]">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate text-right font-medium tabular-nums">{children}</dd>
+    </div>
+  );
 }

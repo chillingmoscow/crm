@@ -43,6 +43,23 @@ export function TablesView() {
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
 
+  // Сколько карточек минимальной ширины помещается в ряд — меню «Столов в ряд» не
+  // предлагает больше (иначе выбрано 5, а на экране 4).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { setFitColumns } = hall;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => setFitColumns(Math.max(1, Math.floor((el.clientWidth + 16) / (HALL_CARD_MIN_PX + 16))));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      setFitColumns(null);
+    };
+  }, [setFitColumns]);
+
   const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
 
   const highlight = useCallback((tableId: string) => {
@@ -108,7 +125,7 @@ export function TablesView() {
   }, [setClosed]);
 
   return (
-    <div className="space-y-8">
+    <div ref={rootRef} className="space-y-8">
       {groups.map((g) => (
         <section key={g.id} aria-label={g.name ?? undefined}>
           {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}

@@ -224,6 +224,7 @@ export function HallClient({
     writePrefCookie(HALL_COLUMNS_COOKIE, next === null ? null : String(next));
     setColumnsState(next);
   }, []);
+  const [fitColumns, setFitColumns] = useState<number | null>(null);
   const [cardVariant, setCardVariantState] = useState<HallCardVariant>(initialCardVariant);
   const setCardVariant = useCallback((next: HallCardVariant) => {
     writePrefCookie(HALL_CARD_COOKIE, next);
@@ -343,12 +344,12 @@ export function HallClient({
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, cardVariant, setCardVariant, scope, occupancy,
+    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, cardVariant, setCardVariant, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   ]);

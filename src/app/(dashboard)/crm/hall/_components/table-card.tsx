@@ -189,7 +189,7 @@ export function TableCard({
         <CardBody model={model} onOpen={open} following={free ? following : null} />
       </div>
 
-      <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} infoEnd={info === passLine && passLine !== null} />
+      <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
     </div>
   );
 }
@@ -266,13 +266,11 @@ function CardBody({ model, onOpen, following }: {
  * сведения (следующий резерв, итог подбора), кнопки при наведении поверх.
  * `quiet` — свободный стол: без черты, пока строка пустая.
  */
-function CardFooter({ info, action, hoverActions, quiet, infoEnd = false }: {
+function CardFooter({ info, action, hoverActions, quiet }: {
   info: ReactNode;
   action: ReactNode;
   hoverActions: ReactNode;
   quiet: boolean;
-  /** Сведения — заметкой в правом конце строки (пропуск), а не сразу за кнопкой. */
-  infoEnd?: boolean;
 }) {
   const empty = !info && !action;
   return (
@@ -287,7 +285,6 @@ function CardFooter({ info, action, hoverActions, quiet, infoEnd = false }: {
       <div
         className={cn(
           "flex min-w-0 transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
-          infoEnd && "ml-auto justify-end",
           hoverActions && "md:group-focus-within:-translate-y-2 md:group-focus-within:opacity-0 md:group-hover:-translate-y-2 md:group-hover:opacity-0",
         )}
       >
@@ -319,7 +316,7 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
 }
 
 /**
- * Пропуск — заметка в правом конце нижней строки, в одну строку, не теснит «Пришли».
+ * Пропуск — заметка в нижней строке (сведения слева), в одну строку, не теснит «Пришли».
  * Не заказан — янтарный чип с маленьким квадратиком: «Заказать пропуск · А123ВС77»
  * (номера обрезаются первыми, целиком — в подсказке); нажатие отмечает «заказан».
  * Заказан — тихая серая заметка «✓ Пропуск заказан» без номеров; нажатие снимает

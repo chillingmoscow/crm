@@ -24,6 +24,11 @@ export type HallDayState = {
   nowMin: number;
   /** Рабочая дата «сегодня» по часам сервера — для кнопки «Сегодня». */
   today: string;
+  /**
+   * Сервер отдал день другого заведения (его сменили в другой вкладке): экран
+   * остаётся на прежних данных, команды закрыты — нужно обновить страницу.
+   */
+  venueChanged: boolean;
   loading: boolean;
   /**
    * Последнее чтение не удалось: на экране данные на `updatedAt` — если
@@ -85,6 +90,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const [nowMin, setNowMin] = useState(initial.nowMin);
   const [today, setToday] = useState(() => businessDate(initial.now, initial.timezone, initial.dayStartHour));
   const [stale, setStale] = useState(false);
+  const [venueChanged, setVenueChanged] = useState(false);
   // День, который не удалось загрузить: экран перестаёт «грузиться» и показывает
   // ошибку с повтором, а не висит приглушённым.
   const [failedDate, setFailedDate] = useState<string | null>(null);
@@ -113,6 +119,12 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     try {
       const next = unwrapAction(await loadHallDay(wanted));
       if (id !== seq.current || wanted !== dateRef.current) return;
+      // Активное заведение сервер берёт из профиля: сменили в другой вкладке — день
+      // чужого заведения под каналом и столами этого не показываем.
+      if (next.venueId && next.venueId !== venueId) {
+        setVenueChanged(true);
+        return;
+      }
       clock.current = clockOf(next, Date.now());
       setDay((prev) => (sameDay(prev, next) ? prev : next));
       setStale(false);
@@ -125,7 +137,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       setStale(true);
       setFailedDate(wanted);
     }
-  }, []);
+  }, [venueId]);
 
   // Запросы не наслаиваются: событие во время чтения — ещё одно чтение после.
   const refresh = useCallback(async () => {
@@ -196,8 +208,10 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void refresh(), DEBOUNCE_MS);
     };
+    // Своя тема на каждую подписку: realtime-js на ту же тему отдаёт уже существующий
+    // канал, а removeChannel прежнего ещё не закончился — новый эффект получил бы уходящий.
     const channel = supabase
-      .channel(`hall:${venueId}`)
+      .channel(`hall:${venueId}:${crypto.randomUUID()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "reservations", filter: `venue_id=eq.${venueId}` },
@@ -235,7 +249,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
 
   const loading = wanted !== day.businessDate && failedDate !== wanted;
   return useMemo(
-    () => ({ day, nowMin, today, loading, stale, updatedAt, refresh, apply }),
-    [day, nowMin, today, loading, stale, updatedAt, refresh, apply],
+    () => ({ day, nowMin, today, venueChanged, loading, stale, updatedAt, refresh, apply }),
+    [day, nowMin, today, venueChanged, loading, stale, updatedAt, refresh, apply],
   );
 }

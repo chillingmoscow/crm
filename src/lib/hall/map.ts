@@ -46,6 +46,8 @@ export type HallDayReservation = HallReservation & {
 };
 
 export type HallDay = {
+  /** Заведение, чей это день: экран сверяет его со своим (сменили заведение в другой вкладке). */
+  venueId: string;
   now: string;
   businessDate: string;
   timezone: string;
@@ -215,6 +217,7 @@ export function mapHallDay(raw: unknown): HallDay {
   });
 
   return {
+    venueId: String(r.venueId ?? ""),
     now, businessDate, timezone,
     dayStartHour: num(r.dayStartHour),
     nowMin: toDayMinutes(now, businessDate, timezone),

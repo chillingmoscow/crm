@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createActionGate, createUrlQueue, type ParamsPatch, type Timers } from "./action-gate.ts";
+import {
+  ACTION_CEILING_MS, IDLE_MAX_WAIT_MS, createActionGate, createUrlQueue, type ParamsPatch, type Timers,
+} from "./action-gate.ts";
 
 /** Ручные часы: `tick(ms)` запускает созревшие таймеры. */
 function fakeTimers() {
@@ -69,13 +71,16 @@ test("a hung action stops counting after the ceiling", () => {
   assert.deepEqual(s.writes, [{ view: "list" }], "next write is not delayed by the hung action");
 });
 
-test("the write does not wait longer than 10 s", () => {
+test("the write waits for an action longer than 10 s, but not past the ceiling", () => {
+  assert.ok(IDLE_MAX_WAIT_MS >= ACTION_CEILING_MS, "max wait is never shorter than the action ceiling");
   const s = setup();
-  s.gate.begin();
+  s.gate.begin(); // слабый Wi-Fi: действие идёт 12 с
   s.queue.schedule({ view: "list" });
-  s.tick(9_999);
+  s.tick(11_999);
+  assert.equal(s.writes.length, 0, "no write in the middle of a slow action");
+  s.tick(3_000);
   assert.equal(s.writes.length, 0);
-  s.tick(1);
+  s.tick(1_000); // 15 с: потолок действия
   assert.deepEqual(s.writes, [{ view: "list" }]);
 });
 

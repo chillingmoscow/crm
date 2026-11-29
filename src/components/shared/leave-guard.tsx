@@ -2,7 +2,7 @@
 
 import { Undo2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 
@@ -23,7 +23,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
  * Возвращает диалог подтверждения: его нужно отрендерить.
  */
 export function useLeaveGuard(active: boolean): ReactNode {
-  const router = useRouter();
+  const router = useAppRouter();
   const [pendingHref, setPendingHref] = useState<string | null>(null);
 
   useEffect(() => {

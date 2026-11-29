@@ -15,7 +15,7 @@ const reservation = (startsAt: string, g: unknown, extra: Record<string, unknown
   guest: g, ...extra,
 });
 const day = (reservations: unknown[], canSeeDetails = true) => ({
-  now: "2026-11-28T18:00:00Z", businessDate: "2026-11-28", timezone: "Europe/Moscow", dayStartHour: 9,
+  venueId: "v1", now: "2026-11-28T18:00:00Z", businessDate: "2026-11-28", timezone: "Europe/Moscow", dayStartHour: 9,
   halls: [{ id: "h", name: "Зал", sortOrder: 0 }],
   tables: [{ id: "t1", hallId: "h", code: "1", name: "Стол 1", minGuests: 1, maxGuests: 4, console: null,
     isVip: false, vipHourPrice: null, sortOrder: 0, closedOn: null, closedToday: false, archived: false }],
@@ -27,6 +27,8 @@ test("maps after-midnight start to minutes > 1440", () => {
   const out = mapHallDay(day([reservation("2026-11-28T22:30:00Z", guest({}))]));
   assert.equal(out.reservations[0].startMin, 1530);
   assert.equal(out.nowMin, 21 * 60);
+  // Чьё заведение — экран сверяет со своим (сменили в другой вкладке).
+  assert.equal(out.venueId, "v1");
 });
 
 test("oftenLate: 30% of visits, and only with at least 3 visits", () => {

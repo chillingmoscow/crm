@@ -9,7 +9,7 @@ import {
   useTransition,
   useContext,
 } from "react";
-import { useRouter } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Archive, Bell, CheckCheck, ListFilter, MoreHorizontal, X } from "lucide-react";
@@ -109,7 +109,7 @@ export function NotificationBell({
 } = {}) {
   const isInbox = mode === "inbox";
   const modern = useWorkspaceAppearance();
-  const router = useRouter();
+  const router = useAppRouter();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("all");
 

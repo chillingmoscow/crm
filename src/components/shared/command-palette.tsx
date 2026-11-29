@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { anotherDialogOpen } from "@/lib/dom/open-dialog";
 import { Command as CommandPrimitive } from "cmdk";
@@ -195,7 +196,7 @@ function Palette({
   activeRoleCode: string | null;
   onClose: () => void;
 }) {
-  const router = useRouter();
+  const router = useAppRouter();
   const { open: openKbSearch } = useKbSearch();
   const { resolvedTheme, setTheme } = useTheme();
   const perms = useMemo(() => new Set(userPermissions), [userPermissions]);
@@ -205,9 +206,8 @@ function Palette({
   const go = useCallback(
     (href: string) => {
       onClose();
-      // Экраны с отложенной записью адреса («Зал») сбрасывают её: иначе она
-      // совпала бы с этим переходом и Next отбросил бы переход.
-      window.dispatchEvent(new Event("app:navigate"));
+      // router из useAppRouter объявляет переход (app:navigate): «Зал» сбрасывает
+      // отложенную запись адреса, иначе Next отбросил бы этот переход.
       router.push(href);
     },
     [onClose, router],

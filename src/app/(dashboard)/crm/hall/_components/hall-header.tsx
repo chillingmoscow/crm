@@ -20,7 +20,8 @@ import { useHall } from "./hall-context";
 /**
  * Шапка «Зала» (DS → «Page header», страница с периодом): заголовок, день со
  * стрелками и «Сегодня»; справа «Залы», «Подобрать стол» и «Новая бронь».
- * На телефоне — только просмотр: без подбора и брони.
+ * На телефоне (уже 768px, тот же порог, что у всех действий «Зала» — `useWideScreen`)
+ * — только просмотр: без подбора и брони.
  */
 export function HallHeader() {
   const hall = useHall();
@@ -73,7 +74,7 @@ export function HallHeader() {
       actions={
         <>
           <HallsMenu />
-          <span className="hidden sm:inline-flex">
+          <span className="hidden md:inline-flex">
             <TableIconButton
               label={hall.finderOpen ? "Скрыть подбор стола" : "Подобрать стол"}
               active={hall.finderOpen}
@@ -84,7 +85,7 @@ export function HallHeader() {
             </TableIconButton>
           </span>
           {hall.day.canManage && (
-            <Button size="sm" className="hidden sm:inline-flex" onClick={() => hall.openBooking()}>
+            <Button size="sm" className="hidden md:inline-flex" onClick={() => hall.openBooking()}>
               <Plus size={16} />
               Новая бронь
             </Button>

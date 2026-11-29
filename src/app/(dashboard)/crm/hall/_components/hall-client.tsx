@@ -56,7 +56,9 @@ import { hallScope } from "@/lib/hall/overview";
 import { createUrlQueue, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
 import { useHallDay } from "@/lib/hall/use-hall-day";
+import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
+import { toast } from "sonner";
 import { validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
@@ -72,6 +74,7 @@ import { TableFinder } from "./table-finder";
 import { ReservationsView } from "./reservations-view";
 import { TablesView } from "./tables-view";
 import { TimelineView } from "./timeline-view";
+import { isWideScreen } from "./use-reservation-actions";
 
 /** Текущий адрес с изменёнными параметрами. */
 function withParams(patch: ParamsPatch): URL {
@@ -123,7 +126,8 @@ export function HallClient({
   // - действий в полёте нет — пишем сразу, в том же обработчике;
   // - есть — запись ждёт их конца. Ожидающая запись сбрасывается при уходе со
   //   страницы, «Назад», переходе снаружи, клике по ссылке внутри приложения,
-  //   переходе из палитры (`app:navigate`) и `pagehide`: она не должна совпасть
+  //   программном переходе из общих элементов (`app:navigate`, `useAppRouter`:
+  //   палитра, колокольчик, переключатель заведения) и `pagehide`: она не должна совпасть
   //   с переходом (RESTORE отбросил бы и его).
   const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam));
   const lastWritten = useRef<string | null>(null);
@@ -150,12 +154,12 @@ export function HallClient({
     };
     window.addEventListener("popstate", drop);
     window.addEventListener("pagehide", drop);
-    window.addEventListener("app:navigate", drop);
+    window.addEventListener(APP_NAVIGATE_EVENT, drop);
     document.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("popstate", drop);
       window.removeEventListener("pagehide", drop);
-      window.removeEventListener("app:navigate", drop);
+      window.removeEventListener(APP_NAVIGATE_EVENT, drop);
       document.removeEventListener("click", onClick, true);
       drop();
     };
@@ -174,7 +178,12 @@ export function HallClient({
 
   const { date } = nav;
   const live = useHallDay(initial, date, venueId);
-  const { day, today } = live;
+  const { today, venueChanged } = live;
+  // Заведение сменили в другой вкладке: показываем прежний день, команды закрыты.
+  const day = useMemo(
+    () => (venueChanged ? { ...live.day, canManage: false, canCancel: false } : live.day),
+    [venueChanged, live.day],
+  );
 
   const view = nav.view;
   const hallId = nav.hall && day.halls.some((h) => h.id === nav.hall) ? nav.hall : null;
@@ -242,6 +251,11 @@ export function HallClient({
     if (!createRequested) return;
     writeParams({ create: null, guest: null });
     if (!canManage) return;
+    // Тот же порог, что у кнопок «Новая бронь»: на телефоне «Зал» — только просмотр.
+    if (!isWideScreen()) {
+      toast.info("Бронь создаётся на планшете или компьютере — на телефоне «Зал» только для просмотра");
+      return;
+    }
     if (bookingGuest === "missing") openBooking({ guestNotFound: true });
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
   }, [createRequested, bookingGuest, canManage, openBooking, writeParams]);
@@ -255,14 +269,14 @@ export function HallClient({
   }, [finderOpen, scope.tables, day.reservations, finder, nowMin]);
 
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, venueId, canEditTables, canViewGuests,
+    ...live, day, venueId, canEditTables, canViewGuests,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   }), [
-    live, venueId, canEditTables, canViewGuests, date, setDate, day.businessDate, today, view, setView, hallId, setHallId, scope,
+    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallId, setHallId, scope,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   ]);
@@ -279,7 +293,18 @@ export function HallClient({
             <TableFinder />
           </ExpandPanel>
         )}
-        {live.stale && (
+        {venueChanged && (
+          <div
+            role="alert"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
+          >
+            <span>Заведение сменилось — обновите страницу. Пока на экране прежний зал, брони здесь не меняются.</span>
+            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+              Обновить
+            </Button>
+          </div>
+        )}
+        {live.stale && !venueChanged && (
           // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
           <div
             role="status"
@@ -288,7 +313,7 @@ export function HallClient({
             <span>
               {day.businessDate !== (date ?? today)
                 ? `Не удалось открыть этот день. На экране — ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
-                : `Не удалось обновить зал. Показано на ${new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}.`}
+                : `Не удалось обновить зал. Показано на ${new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: day.timezone })}.`}
             </span>
             <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
               Повторить

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import { Building2, Check, ChevronsUpDown } from "lucide-react";
 import {
   SidebarMenu,
@@ -84,7 +84,7 @@ export function VenueSwitcher({ venues, activeVenueId }: Props) {
   const modern = useWorkspaceAppearance();
   const [isOpen, setIsOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
-  const router = useRouter();
+  const router = useAppRouter();
   const { state, isMobile } = useSidebar();
   // collapsed (→ поповер открывается сбоку, side="right") — только на
   // десктопе. На мобильном сайдбар — выезжающий Sheet; side="right" уводил

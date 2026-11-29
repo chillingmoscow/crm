@@ -48,7 +48,7 @@ export function StaffPayPanel({
   // Расчёт идёт весь день (смены, допродажи): пока вкладка открыта, суммы
   // обновляются сами раз в минуту.
   const autoRefresh = useAutoRefresh(reload, 60000);
-  const shell = "mx-auto flex w-full max-w-[720px] flex-col gap-5";
+  const shell = "mx-auto flex w-full max-w-[720px] flex-col gap-5 [[data-profile-layout=wide]_&]:mx-0";
   if (error)
     return (
       <div className={shell}>
@@ -108,7 +108,7 @@ export function StaffPayPanel({
   return (
     <>
       {autoRefresh.failed && (
-        <RefreshFailedNotice {...autoRefresh} className="mx-auto mb-4 w-full max-w-[720px]" />
+        <RefreshFailedNotice {...autoRefresh} className="mx-auto mb-4 w-full max-w-[720px] [[data-profile-layout=wide]_&]:mx-0" />
       )}
       <StaffPaySheet
         data={data}

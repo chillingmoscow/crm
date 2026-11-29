@@ -8,16 +8,36 @@ export function PageFrame({ className, ...props }: HTMLAttributes<HTMLDivElement
 }
 
 /**
- * Рамка карточки сущности: `PageFrame` и одна колонка 720px по центру.
- * В колонке стоят шапка, вкладки и содержимое всех вкладок, поэтому
- * ширина не меняется при переключении. См. docs/design-system.md,
- * «Ширина контента».
+ * Рамка карточки сущности.
+ *
+ * - `layout="column"` (по умолчанию): `PageFrame` и одна колонка 720px по
+ *   центру. В колонке стоят шапка, вкладки и содержимое всех вкладок,
+ *   поэтому ширина не меняется при переключении.
+ * - `layout="wide"` (проба, 29.11.2026): шапка и вкладки на всю ширину
+ *   `PageFrame` и прижаты влево, как у страниц-списков. Таблицы во вкладках
+ *   идут на всю ширину, формы — колонкой `max-w-[720px]` по левому краю
+ *   (класс ставит сама вкладка). Рамка помечена `data-profile-layout="wide"`:
+ *   по этой метке `ProfileTabsList` и общий журнал перестают центрироваться.
+ *
+ * См. docs/design-system.md, «Ширина контента».
  */
 export function ProfilePageFrame({
   className,
   children,
+  layout = "column",
   ...props
-}: HTMLAttributes<HTMLDivElement>) {
+}: HTMLAttributes<HTMLDivElement> & { layout?: "column" | "wide" }) {
+  if (layout === "wide") {
+    return (
+      <PageFrame
+        data-profile-layout="wide"
+        className={cn("flex min-w-0 flex-col gap-6", className)}
+        {...props}
+      >
+        {children}
+      </PageFrame>
+    );
+  }
   return (
     <PageFrame {...props}>
       <div

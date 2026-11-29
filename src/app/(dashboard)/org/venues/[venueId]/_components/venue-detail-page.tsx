@@ -157,7 +157,7 @@ export function VenueDetailPage({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame layout="wide">
         <SaveBarScope>
           <ProfileHeader
             name={venue.name}
@@ -201,7 +201,7 @@ export function VenueDetailPage({
             <TabsContent
               value="main"
               forceMount
-              className="flex flex-col gap-5 data-[state=inactive]:hidden"
+              className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden"
             >
               {isArchived ? (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
@@ -238,7 +238,7 @@ export function VenueDetailPage({
               <TabsContent
                 value="payroll"
                 forceMount
-                className="data-[state=inactive]:hidden"
+                className="max-w-[720px] data-[state=inactive]:hidden"
               >
                 <PayrollSettings venueId={venue.id} />
               </TabsContent>
@@ -248,7 +248,7 @@ export function VenueDetailPage({
               <TabsContent
                 value="inventory"
                 forceMount
-                className="flex flex-col gap-5 data-[state=inactive]:hidden"
+                className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden"
               >
                 <RecountThresholdsSection
                   key={`${venue.inventory_recount_threshold_sum}|${venue.inventory_recount_threshold_percent}`}
@@ -276,7 +276,7 @@ export function VenueDetailPage({
             )}
 
             {available.danger && (
-              <TabsContent value="danger">
+              <TabsContent value="danger" className="max-w-[720px]">
                 <VenueDangerZone
                   venueId={venue.id}
                   venueName={venue.name}

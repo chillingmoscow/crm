@@ -122,7 +122,7 @@ export function LegalEntityDetailClient({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame layout="wide">
         <SaveBarScope>
           <ProfileHeader
             name={title}
@@ -161,7 +161,7 @@ export function LegalEntityDetailClient({
             <TabsContent
               value="main"
               forceMount
-              className="flex flex-col gap-5 data-[state=inactive]:hidden"
+              className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden"
             >
               {isArchived ? (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
@@ -178,7 +178,7 @@ export function LegalEntityDetailClient({
               />
             </TabsContent>
 
-            <TabsContent value="venues">
+            <TabsContent value="venues" className="max-w-[720px]">
               <LegalEntityVenues
                 legalEntityId={row.id}
                 venues={venues}
@@ -201,7 +201,7 @@ export function LegalEntityDetailClient({
             )}
 
             {showDanger && (
-              <TabsContent value="danger">
+              <TabsContent value="danger" className="max-w-[720px]">
                 <LegalEntityDangerZone
                   legalEntityId={row.id}
                   legalEntityName={row.name}

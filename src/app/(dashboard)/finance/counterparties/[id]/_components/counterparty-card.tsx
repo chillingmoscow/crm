@@ -180,7 +180,7 @@ export function CounterpartyCard({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame layout="wide">
         <SaveBarScope>
           <ProfileHeader
             name={row.name}
@@ -224,7 +224,7 @@ export function CounterpartyCard({
 
             {/* Смонтирована всегда: правка не теряется при переходе на другую
                 вкладку, полоса сохранения видна везде. */}
-            <TabsContent value="main" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
+            <TabsContent value="main" forceMount className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden">
               {archived ? (
                 <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                   Контрагент в архиве и не предлагается в новых операциях. История операций и документы сохранены
@@ -240,7 +240,7 @@ export function CounterpartyCard({
               />
             </TabsContent>
 
-            <TabsContent value="documents" className="flex flex-col gap-5">
+            <TabsContent value="documents" className="flex max-w-[720px] flex-col gap-5">
               <CounterpartyCertificates
                 counterpartyId={row.id}
                 certificates={certificates}
@@ -266,13 +266,13 @@ export function CounterpartyCard({
             </TabsContent>
 
             {showPurchases && purchases && (
-              <TabsContent value="purchases">
+              <TabsContent value="purchases" className="max-w-[720px]">
                 <CounterpartyPurchases purchases={purchases} failed={purchasesFailed} />
               </TabsContent>
             )}
 
             {canViewTransactions && (
-              <TabsContent value="operations">
+              <TabsContent value="operations" className="max-w-[720px]">
                 <CounterpartyOperations
                   counterpartyId={row.id}
                   activity={activity}
@@ -297,7 +297,7 @@ export function CounterpartyCard({
             )}
 
             {showDanger && (
-              <TabsContent value="danger">
+              <TabsContent value="danger" className="max-w-[720px]">
                 <CounterpartyDangerZone
                   counterpartyId={row.id}
                   counterpartyName={row.name}

@@ -241,6 +241,16 @@ export function PayoutPlan({
               </span>
             );
           }
+          if (id === "left" && r.outOfSchedule)
+            return (
+              <span
+                className="text-muted-foreground"
+                data-tip="Сотрудника больше нет в графике выплат"
+                data-tip-sub="Уволен или переведён после формирования плана: в итог не входит"
+              >
+                —
+              </span>
+            );
           if (id === "left")
             return r.leftAfter === null ? <span className="text-muted-foreground">—</span> : (
               <span
@@ -365,7 +375,7 @@ export function PayoutPlan({
             amount: <Money value={visible.reduce((s, r) => s + r.amount, 0)} className="font-semibold" />,
             paid: <Money value={visible.reduce((s, r) => s + r.paidNow, 0)} />,
             official: <Money value={-visible.reduce((s, r) => s + r.breakdown.official, 0)} signed />,
-            left: <Money value={visible.reduce((s, r) => s + (r.leftAfter ?? 0), 0)} />,
+            left: <Money value={visible.reduce((s, r) => s + (r.outOfSchedule ? 0 : r.leftAfter ?? 0), 0)} />,
           })}
         />
       )}

@@ -1208,7 +1208,7 @@ function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
   const window = view?.window;
   const state = view?.plan?.state === "approved" ? "утверждён" : view?.plan?.state === "draft" ? "черновик" : "не сформирован";
   // Вне плана (по счёту) тоже входят: им платим ко второй выплате.
-  const outlook = view && view.payoutNo !== 2 ? secondPayoutOutlook(view.rows) : null;
+  const outlook = view && view.payoutNo !== 2 ? secondPayoutOutlook(view.rows.filter((r) => !r.outOfSchedule)) : null;
   const title = window ? `${view?.payoutNo === 2 ? "Вторая" : "Первая"} выплата за ${PLAN_MONTHS[Number(window.month.slice(5, 7)) - 1]}` : "План выплат";
   return (
     <MetricStrip label="Итоги плана выплат">
@@ -1233,8 +1233,8 @@ function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
         <Metric
           label={
             <span
-              data-tip="Прогноз до конца месяца"
-              data-tip-sub={`Начислено и ожидаемые смены минус выданное и эта выплата.${outlook.overpaid ? ` Переплаты (${formatRub(outlook.overpaid)}) не уменьшают сумму — их вычтут в следующем месяце.` : ""}`}
+              data-tip="Сколько понадобится за месяц после этой выплаты"
+              data-tip-sub={`Наличными — начислено и прогноз оставшихся смен минус выданное и эта выплата; по счёту и клинерам — по начисленному на сегодня. Надбавки KPI ещё не подведены и не входят.${outlook.overpaid ? ` Переплаты (${formatRub(outlook.overpaid)}) не уменьшают сумму — их вычтут в следующем месяце.` : ""}`}
             >
               Ко второй выплате
             </span>

@@ -363,9 +363,12 @@ export function ScheduleClient({
   // Сотрудник без права планирования смотрит с телефона: у него два вида —
   // «Список» и «Задачи», переключаются одной кнопкой (Павел, 29.11.2026).
   // Сетки по сотрудникам и по шаблонам — у тех, кто планирует.
-  const planner = initial.permissions.includes("schedule.view_all");
+  const planner = data.permissions.includes("schedule.view_all");
   const fitView = (next: string) => (planner ? next : employeeView(next));
-  const [view, setView] = useState<string>(() => fitView(initialView ?? initialPrefs.view ?? "week"));
+  // Вид выводится из выбора и права на каждом рендере: если право поменялось,
+  // пока страница открыта, вид и шапка не разойдутся.
+  const [chosenView, setView] = useState<string>(initialView ?? initialPrefs.view ?? "week");
+  const view = fitView(chosenView);
   // Выбранный вид запоминается на устройстве: «Список» открывается списком и
   // при следующем заходе. Вид из адреса важнее.
   useEffect(() => {
@@ -373,11 +376,11 @@ export function ScheduleClient({
     try {
       const saved = localStorage.getItem(schedulePrefStorageKey("view", initial.venueId, initial.userId));
       if (isScheduleView(saved)) {
-        setView(planner ? saved : employeeView(saved));
+        setView(saved);
         writeSchedulePrefCookie("view", initial.venueId, initial.userId, saved);
       }
     } catch {}
-  }, [initialView, initial.venueId, initial.userId, planner]);
+  }, [initialView, initial.venueId, initial.userId]);
   const changeView = (wanted: string) => {
     const next = fitView(wanted);
     if (next !== "tasks") serverTasksWeek.current = null;

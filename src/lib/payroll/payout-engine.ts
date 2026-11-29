@@ -245,10 +245,13 @@ export async function planRows(s: VenueHandle, planId: string) {
  * смене, пропущенной выдаче. Вызывается при открытии плана и перед выдачей,
  * поэтому и экран, и автовыдача в 14:00 видят дни по текущему графику.
  * Запись — с проверкой прежнего дня (параллельная правка не затирается),
- * журнал — одной строкой от системы. Возвращает число перенесённых строк.
+ * журнал — одной строкой от системы. Заодно дописывает в план сотрудников,
+ * попавших в график выплат после его формирования (`addLateRows`).
+ * Возвращает число перенесённых строк.
  */
 export async function followPlanDays(s: VenueHandle, ctx: Context, plan: PlanRecord): Promise<number> {
   if (plan.state === "cancelled") return 0;
+  await addLateRows(s, ctx, plan);
   if (ctx.settings.schedules[plan.schedule]?.method !== "cash") return 0;
   const moves = followScheduleDays(await planRows(s, plan.id), ctx.shifts, ctx.today, {
     from: plan.window_from,
@@ -276,6 +279,47 @@ export async function followPlanDays(s: VenueHandle, ctx: Context, plan: PlanRec
     });
   }
   return done.length;
+}
+
+/**
+ * План — снимок на момент формирования. Сотрудник, который попал в график
+ * выплат позже (переведён из подменных в штат, вернулся, сменил график),
+ * дописывается в идущий план сам — с суммой и днём по текущему расчёту
+ * (Павел, 29.11.2026). Строка, которую база не приняла (например, сумма больше
+ * заработанного), пропускается: остальные дописываются. Журнал — одной
+ * строкой на план от системы.
+ */
+async function addLateRows(s: VenueHandle, ctx: Context, plan: PlanRecord): Promise<void> {
+  if (plan.window_to < ctx.today) return;
+  const existing = new Set((await planRows(s, plan.id)).map((row) => row.employee_id));
+  const late = cashPlan(ctx, plan.schedule, plan.month, plan.payout_no).filter((row) => !existing.has(row.employee_id));
+  if (!late.length) return;
+  const added: { employee_id: string; employee_name: string; amount: number; pay_date: string | null }[] = [];
+  const names = new Map(ctx.data.employees.map((e) => [e.id, e.name]));
+  for (const row of late) {
+    const r = await s.admin.rpc("payroll_payout_row_add_system", {
+      p_account: s.accountId,
+      p_venue: s.venueId,
+      p_plan: plan.id,
+      p_employee: row.employee_id,
+      p_amount: row.amount,
+      p_pay_date: row.pay_date,
+      p_breakdown: row.breakdown,
+    });
+    if (r.error) {
+      console.error(`[payout-plan] строка ${row.employee_id} не дописана: ${r.error.message}`);
+      continue;
+    }
+    if (r.data)
+      added.push({
+        employee_id: row.employee_id,
+        employee_name: names.get(row.employee_id) ?? "Сотрудник",
+        amount: row.amount,
+        pay_date: row.pay_date,
+      });
+  }
+  if (added.length)
+    await payoutAudit(s, null, "payroll.payout_plan.rows_added", plan.id, { month: plan.month, rows: added });
 }
 
 export async function issuedToday(s: VenueHandle, today: string) {

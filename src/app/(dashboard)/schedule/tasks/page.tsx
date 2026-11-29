@@ -20,7 +20,7 @@ export default async function TasksPage() {
       "schedule.checklist_edit",
     ].some((p) => permissions.includes(p))
   )
-    redirect("/schedule?showTasks=1");
+    redirect("/schedule?view=tasks");
   const tasks = unwrapAction(await loadTasks());
   return <ScheduleTasksTab key={tasks.venueId} initial={tasks} />;
 }

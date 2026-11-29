@@ -78,6 +78,9 @@ export type NavSection = {
   /** Match the active state strictly (only exact pathname). Same
    *  semantic as NavItem.exact. Used together with href. */
   exact?: boolean;
+  /** Главная страница раздела: раскрытие раздела в меню сразу открывает её.
+   *  Не задано или пункт скрыт правами — первый видимый пункт. */
+  main?: string;
 };
 
 // Permission-mapping для каждого пункта. См. supabase/migrations/*
@@ -196,6 +199,8 @@ export const NAV_SECTIONS: NavSection[] = [
     // finance.view_*; manage-уровень — на самих страницах.
     label: "Финансы",
     icon: Wallet,
+    // Основной экран — операции, а не очередь разбора (Павел, 29.11.2026).
+    main: "/finance/transactions",
     items: [
       // Очередь ожидаемых платежей; бейдж — сколько ждут разбора.
       {

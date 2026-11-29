@@ -249,6 +249,7 @@ async function loadScheduleImpl(
     options,
     team,
     teamDepartments,
+    teamTemplates,
     swaps,
   ] = await Promise.all([
     loadShifts(),
@@ -290,6 +291,13 @@ async function loadScheduleImpl(
     planner
       ? Promise.resolve({ data: [] as { id: string; name: string }[], error: null })
       : (asLooseDb(db).rpc("schedule_team_departments") as Promise<LooseResult<{ id: string; name: string }[]>>),
+    // Шаблоны таблица отдаёт только тем, кто планирует или настраивает график;
+    // сотруднику для вида «По шаблонам» — schedule_team_templates() (430).
+    // Сбой (миграция ещё не применена) не мешает расписанию: вид будет пустым.
+    planner
+      ? Promise.resolve({ data: [] as ScheduleData["templates"], error: null })
+      : (asLooseDb(db).rpc("schedule_team_templates") as Promise<LooseResult<ScheduleData["templates"]>>)
+          .then((r) => (r.error ? { data: [] as ScheduleData["templates"], error: null } : r)),
     asLooseDb(db)
       .from<ShiftSwap[]>("schedule_shift_swaps")
       .select(SWAP_COLUMNS)
@@ -347,7 +355,8 @@ async function loadScheduleImpl(
     ),
     swaps: swaps.data ?? [],
     candidateTrials: (candidateTrials.data ?? []) as CandidateCalendarTrial[],
-    templates: templates.data ?? [],
+    templates: (templates.data?.length ? templates.data : null) ??
+      (teamTemplates.data ?? []).map((t) => ({ ...t, checklist_ids: [] })),
     checklists: checklists.data ?? [],
     runs: runs.data ?? [],
     qualifications: qualifications.data ?? [],
@@ -382,6 +391,8 @@ type TeamShiftRow = {
   ends_at: string;
   version: number;
   updated_at: string;
+  /** С миграции 430; до неё поля нет. */
+  template_id?: string | null;
 };
 /** Чужая опубликованная смена для сетки: служебные поля пустые. */
 function teamShift(row: TeamShiftRow, venueId: string): Shift {
@@ -393,7 +404,7 @@ function teamShift(row: TeamShiftRow, venueId: string): Shift {
     payroll_model_id: null,
     role_id: row.role_id,
     department_id: row.department_id,
-    template_id: null,
+    template_id: row.template_id ?? null,
     title: row.title,
     color: row.color,
     starts_at: row.starts_at,

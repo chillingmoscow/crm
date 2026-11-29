@@ -1,4 +1,4 @@
-// KPI старших: пункты условий должности, итог месяца и основание премии.
+// KPI старших: пункты условий должности, итог месяца и основание надбавки.
 // Чистые функции — их гоняет node --test; сервер считает итог ими же.
 
 import { employeeAtDate } from "./calculate.ts";
@@ -143,7 +143,7 @@ export function kpiReviewOutdated(review: { termsId: string; items: unknown }, c
   return review.termsId !== current.id || JSON.stringify(review.items) !== JSON.stringify(current.items);
 }
 
-/** Основание премии: «KPI за ноябрь 2026: Инвентаризация до 20-го, Сезонные позиции ×2». */
+/** Основание надбавки: «KPI за ноябрь 2026: Инвентаризация до 20-го, Сезонные позиции ×2». */
 export function kpiReason(month: string, lines: KpiLine[]): string {
   const parts = lines.filter((l) => l.counted).map((l) => (l.type === "each" && l.note ? `${l.label} ${l.note}` : l.label));
   return `KPI за ${transferMonthLabel(month)}: ${parts.length ? parts.join(", ") : "без выполненных пунктов"}`;

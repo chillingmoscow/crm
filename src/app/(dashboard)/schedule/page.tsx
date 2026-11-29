@@ -31,7 +31,15 @@ export default async function SchedulePage({
     parsedDate.toISOString().slice(0, 10) === params.date
       ? params.date
       : undefined;
-  const urlTasks = params.showTasks === undefined ? undefined : params.showTasks === "1";
+  // Задачи — вид «Задачи» (`?view=tasks`); старые ссылки `?showTasks=1`
+  // (сообщения в Telegram) ведут туда же.
+  const urlView =
+    params.view === "templates" || params.view === "list" || params.view === "week" || params.view === "tasks"
+      ? params.view
+      : params.showTasks === "1"
+        ? "tasks"
+        : undefined;
+  const urlTasks = urlView === "tasks";
   const pinnedWeek = initialDate ? weekStart(initialDate) : null;
   const tasksRange = (week: string) => ({ from: week, to: addDays(week, 6) });
   const loadTasks = (week: string) =>
@@ -50,7 +58,7 @@ export default async function SchedulePage({
   const week = pinnedWeek ?? weekStart(today);
   const prefs = await readSchedulePrefs(data.venueId, data.userId);
   const canPlan = data.permissions.includes("schedule.view_all");
-  const showTasks = urlTasks ?? prefs.showTasks ?? !canPlan;
+  const showTasks = (urlView ?? prefs.view) === "tasks";
   const canViewAttendance = canPlan && data.permissions.includes("payroll.view");
   const attentionMonths = [today.slice(0, 7), week.slice(0, 7), addDays(week, 6).slice(0, 7)];
   const [calendarTasks, attendance, attention] = await Promise.all([
@@ -72,7 +80,6 @@ export default async function SchedulePage({
       key={data.venueId}
       initial={data}
       initialCalendarTasks={calendarTasks}
-      initialShowTasks={urlTasks}
       initialPrefs={prefs}
       initialAttendance={attendance}
       initialAttention={attention}
@@ -81,11 +88,7 @@ export default async function SchedulePage({
       initialDate={initialDate}
       initialSwap={/^[0-9a-f-]{36}$/i.test(params.swap ?? "") ? params.swap : undefined}
       initialTask={urlTasks && /^[0-9a-f-]{36}$/i.test(params.task ?? "") ? params.task : undefined}
-      initialView={
-        params.view === "templates" || params.view === "list" || params.view === "week"
-          ? params.view
-          : undefined
-      }
+      initialView={urlView}
     />
   );
 }

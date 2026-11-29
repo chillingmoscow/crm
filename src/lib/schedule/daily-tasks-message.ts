@@ -48,7 +48,7 @@ export function dailyTasksMessage(
   baseUrl: string,
 ): string {
   const base = baseUrl.replace(/\/$/, "");
-  const dayUrl = `${base}/schedule?showTasks=1&date=${encodeURIComponent(date)}`;
+  const dayUrl = `${base}/schedule?view=tasks&date=${encodeURIComponent(date)}`;
   const title = `✅ <b>Задачи на ${html(businessDayLabel(date))}</b>`;
   const footer = `<a href="${html(dayUrl)}">Все задачи дня в расписании</a>`;
 

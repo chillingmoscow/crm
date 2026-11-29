@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { RotateCcw } from "lucide-react";
+import { CalendarPlus, RotateCcw } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard } from "@/lib/hall/card";
 import type { GuestHit } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
-import { cn } from "@/lib/utils";
+import { HALL_CARD_AUTO_PX, HALL_CARD_MIN_PX } from "@/lib/hall/view-prefs";
 import { freeTableMenu, usePointerMenu, useReservationMenu } from "./action-menu";
 import { errorText } from "@/lib/actions/error-text";
 import { setTableClosedToday } from "./hall-actions";
@@ -113,15 +113,17 @@ export function TablesView() {
         <section key={g.id} aria-label={g.name ?? undefined}>
           {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}
           {/* Карточки одной высоты (раскладка — в `TableCard`). Отступ между рядами —
-              нижним полем обёртки карточки. Столов в ряд — по ширине экрана
-              или выбор в «Залы и раскладка» (с 1024px; уже — по ширине). */}
+              нижним полем обёртки карточки. Столов в ряд — «Авто» или выбор в «Залы и раскладка». */}
           <div
             key={hall.hallIds?.join(",") ?? "all"}
-            className={cn(
-              "-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4",
-              hall.columns && "lg:grid-cols-[repeat(var(--hall-columns),minmax(0,1fr))]",
-            )}
-            style={hall.columns ? ({ "--hall-columns": hall.columns } as CSSProperties) : undefined}
+            className="-mb-4 grid gap-x-4"
+            // «Авто» — сколько влезает карточек комфортной ширины; выбранное число — потолок,
+            // уже `HALL_CARD_MIN_PX` карточка не сжимается (ряд тогда короче).
+            style={{
+              gridTemplateColumns: hall.columns
+                ? `repeat(auto-fill, minmax(max(min(100%, ${HALL_CARD_MIN_PX}px), calc((100% - ${hall.columns - 1} * 1rem) / ${hall.columns})), 1fr))`
+                : `repeat(auto-fill, minmax(min(100%, ${HALL_CARD_AUTO_PX}px), 1fr))`,
+            }}
           >
             {g.tables.map((t, i) => {
               const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
@@ -165,7 +167,11 @@ export function TablesView() {
                     ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
                     : model.kind === "closed"
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
-                      : model.main ? menuOf(model.main, [t]) : []) : undefined}
+                      : [
+                        // Подбор: занятый сейчас стол подходит на время подбора — резерв на это время.
+                        ...(fits?.get(t.id)?.ok ? [{ label: `Резерв на ${formatClock(finder.startMin)}`, icon: <CalendarPlus />, onSelect: () => book(t) }] : []),
+                        ...(model.main ? menuOf(model.main, [t]) : []),
+                      ]) : undefined}
                   onCloseToday={async (reason) => {
                     await setClosed(t, true, reason);
                     setSeatId(null);
@@ -241,7 +247,7 @@ function SeatAnchor({
           // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
           e.preventDefault();
           if (viaPointer.current) return;
-          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"]');
+          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"], [role="button"]');
           target?.focus();
         }}
       >

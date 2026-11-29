@@ -64,7 +64,7 @@ export type HallContextValue = HallDayState & {
   /** Столов в ряд в «Столах» (запоминается в браузере); null — по ширине экрана. */
   columns: HallColumns;
   setColumns: (columns: HallColumns) => void;
-  /** Вид карточки стола — временный выбор варианта (см. `HALL_CARD_VARIANTS`). */
+  /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
   cardVariant: HallCardVariant;
   setCardVariant: (variant: HallCardVariant) => void;
   /**

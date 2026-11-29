@@ -120,7 +120,7 @@ export function HallClient({
   initialHallIds: string[] | null;
   /** Столов в ряд, выбранных в этом браузере (cookie); null — по ширине экрана. */
   initialColumns: HallColumns;
-  /** Вид карточки стола (временный выбор варианта). */
+  /** Вид карточки стола из cookie: «Классика» или «Акцент». */
   initialCardVariant: HallCardVariant;
   canEditTables: boolean;
   canViewGuests: boolean;

@@ -30,11 +30,20 @@ export const AUDIT_MODULES: {
     name: "Номенклатура и склад",
     prefixes: ["catalog.", "store.", "inventory.", "stock."],
   },
-  { id: "guests", name: "Гости", prefixes: ["crm."] },
+  // Гости и брони «Зала»; столы и залы заведения правят в карточке заведения —
+  // они в «Организации», рядом с остальными правками заведения.
+  { id: "guests", name: "Гости", prefixes: ["crm.guest.", "crm.reservation."] },
   {
     id: "org",
     name: "Организация",
-    prefixes: ["account.", "venue.", "legal_entity.", "integration."],
+    prefixes: [
+      "account.",
+      "venue.",
+      "legal_entity.",
+      "integration.",
+      "crm.venue_table.",
+      "crm.venue_hall.",
+    ],
   },
   { id: "kb", name: "База знаний", prefixes: ["kb_page.", "kb_thread."] },
 ];

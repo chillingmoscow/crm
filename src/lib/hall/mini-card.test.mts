@@ -7,7 +7,7 @@ import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
-  id: `t${code}`, hallId: "h1", code, name: `Стол ${code}`, minGuests: 1, maxGuests: 4, console: null,
+  id: `t${code}`, hallId: "h1", code, name: `Стол ${code}`, comfortGuests: 4, maxGuests: 4, seatingNote: null, description: null, console: null,
   isVip: false, vipHourPrice: null, sortOrder: Number(code) || 0, closedToday: false, archived: false, ...over,
 });
 const res = (id: string, over: Partial<HallReservation> = {}): HallReservation => ({

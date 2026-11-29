@@ -321,12 +321,13 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    // Зал — ежедневный экран хостес, поэтому первым; база гостей нужна реже.
-    label: "Гости",
+    // Резервы — ежедневный экран хостес, поэтому первым и главным; база гостей нужна реже.
+    label: "CRM",
     icon: UserRound,
+    main: "/crm/hall",
     items: [
-      { title: "Зал", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
-      { title: "База гостей", href: "/crm/guests", icon: Users, permission: "crm.view_guests" },
+      { title: "Резервы", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
+      { title: "Гости", href: "/crm/guests", icon: Users, permission: "crm.view_guests" },
     ],
   },
   {

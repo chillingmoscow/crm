@@ -4,7 +4,7 @@ import { formatTimer, seatedTimer, tableCard, walkInMinutes } from "./card.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
-  id, hallId: "h", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
+  id, hallId: "h", code: id, name: id, comfortGuests: 4, maxGuests: 4, seatingNote: null, description: null, console: null,
   isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false, ...extra,
 });
 const res = (extra: Partial<HallReservation> = {}): HallReservation => ({

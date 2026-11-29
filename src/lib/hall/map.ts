@@ -198,7 +198,10 @@ export function mapHallDay(raw: unknown): HallDay {
     const t = obj(x);
     return {
       id: String(t.id), hallId: String(t.hallId), code: String(t.code), name: String(t.name),
-      minGuests: num(t.minGuests, 1), maxGuests: num(t.maxGuests, 1),
+      maxGuests: num(t.maxGuests, 1),
+      comfortGuests: Math.min(num(t.comfortGuests, num(t.maxGuests, 1)), num(t.maxGuests, 1)),
+      seatingNote: typeof t.seatingNote === "string" && t.seatingNote.trim() ? t.seatingNote.trim() : null,
+      description: typeof t.description === "string" && t.description.trim() ? t.description.trim() : null,
       console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
       isVip: t.isVip === true,
       vipHourPrice: typeof t.vipHourPrice === "number" ? t.vipHourPrice : null,

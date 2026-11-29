@@ -296,7 +296,7 @@ export const CATEGORY_LABELS: Record<string, string> = {
   schedule: "График",
   staff: "Команда",
   inventory: "Инвентаризация",
-  crm: "Гости",
+  crm: "CRM",
   system: "Прочее",
 };
 

@@ -17,7 +17,7 @@ const reservation = (startsAt: string, g: unknown, extra: Record<string, unknown
 const day = (reservations: unknown[], canSeeDetails = true) => ({
   venueId: "v1", now: "2026-11-28T18:00:00Z", businessDate: "2026-11-28", timezone: "Europe/Moscow", dayStartHour: 9,
   halls: [{ id: "h", name: "Зал", sortOrder: 0 }],
-  tables: [{ id: "t1", hallId: "h", code: "1", name: "Стол 1", minGuests: 1, maxGuests: 4, console: null,
+  tables: [{ id: "t1", hallId: "h", code: "1", name: "Стол 1", comfortGuests: 4, maxGuests: 4, seatingNote: null, description: null, console: null,
     isVip: false, vipHourPrice: null, sortOrder: 0, closedOn: null, closedToday: false, archived: false }],
   reservations, canManage: true, canCancel: false, canSeeDetails,
 });

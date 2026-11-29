@@ -4,7 +4,7 @@ import { chartHours, hallGroups, hallOccupancy, hallOverview, hallScope, loadAt 
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
-  id, hallId: "h1", code: id, name: id, minGuests: 1, maxGuests: 4, console: null,
+  id, hallId: "h1", code: id, name: id, comfortGuests: 4, maxGuests: 4, seatingNote: null, description: null, console: null,
   isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false, ...extra,
 });
 const res = (id: string, extra: Partial<HallReservation> = {}): HallReservation => ({

@@ -51,7 +51,9 @@ export async function saveVenueTable(
     const { supabase, user, accountId } = await scope(venueId);
     if (v.isVip && v.vipHourPrice == null) throw new Error("Укажите цену часа VIP-стола");
     const row = {
-      hall_id: v.hallId, code: v.code, name: v.name, min_guests: v.minGuests, max_guests: v.maxGuests,
+      hall_id: v.hallId, code: v.code, name: v.name,
+      comfort_guests: v.comfortGuests, max_guests: v.maxGuests,
+      seating_note: v.seatingNote, description: v.description,
       console: v.console, is_vip: v.isVip, vip_hour_price: v.isVip ? v.vipHourPrice : null,
     };
     const { data: hall } = await supabase
@@ -67,7 +69,7 @@ export async function saveVenueTable(
 
     if (v.id) {
       const { data: current } = await supabase
-        .from("venue_tables").select("hall_id, code, name, min_guests, max_guests, console, is_vip, vip_hour_price")
+        .from("venue_tables").select("hall_id, code, name, comfort_guests, max_guests, seating_note, description, console, is_vip, vip_hour_price")
         .eq("id", v.id).eq("venue_id", venueId).maybeSingle();
       const moved = !!current && current.hall_id !== v.hallId;
       // Что поменялось — для строки журнала «Изменено: номер, вместимость».

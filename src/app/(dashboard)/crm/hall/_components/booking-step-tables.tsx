@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { formatRub } from "@/components/shared/money";
 import { countRu } from "@/lib/format/plural";
 import type { FitRow, TablePair, TableRanking, UnfitRow } from "@/lib/hall/booking";
+import { capacityText } from "@/lib/hall/capacity";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -141,6 +142,8 @@ function Warning({ children }: { children: ReactNode }) {
 }
 
 const guestsUpTo = (n: number) => `до ${countRu(n, "гостя", "гостей", "гостей")}`;
+/** «гостей 3 · до 4» — комфортно и максимум. */
+const guestsOf = (t: HallTable) => `гостей ${capacityText(t)}`;
 
 function TableFeatures({ table }: { table: HallTable }) {
   return (
@@ -229,20 +232,24 @@ function FitTableRow({ row, on, onClick }: { row: FitRow; on: boolean; onClick: 
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
       sub={
         <>
-          {guestsUpTo(t.maxGuests)}
+          {guestsOf(t)}
           {vipPrice(t)} ·{" "}
           <span className={cn(row.tight && "text-amber-700 dark:text-amber-400")}>
             {row.nextStartMin !== null ? `дальше бронь в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
           </span>
+          {/* Тесно — подсказка стола: «подставить стул», «развернуть диван с Камина». */}
+          {row.fit === "crowded" && t.seatingNote ? (
+            <span className="block text-amber-700 dark:text-amber-400">{t.seatingNote}</span>
+          ) : null}
         </>
       }
       aside={
-        (row.favourite || row.sized) && (
-          <span className="flex shrink-0 flex-wrap justify-end gap-1">
-            {row.favourite && <StatusBadge tone="info">любимый стол</StatusBadge>}
-            {row.sized && <StatusBadge tone="success">по размеру</StatusBadge>}
-          </span>
-        )
+        <span className="flex shrink-0 flex-wrap justify-end gap-1">
+          {row.favourite && <StatusBadge tone="info">любимый стол</StatusBadge>}
+          {row.fit === "sized" && <StatusBadge tone="success">по размеру</StatusBadge>}
+          {row.fit === "crowded" && <StatusBadge tone="warning">тесно</StatusBadge>}
+          {row.fit === "roomy" && <StatusBadge tone="neutral">большой стол</StatusBadge>}
+        </span>
       }
     />
   );
@@ -288,7 +295,7 @@ function UnfitTableRow({ row, reservations }: { row: UnfitRow; reservations: Hal
       disabled
       code={t.code}
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
-      sub={`${guestsUpTo(t.maxGuests)} · ${unfitText(row, reservations)}`}
+      sub={`${guestsOf(t)} · ${unfitText(row, reservations)}`}
     />
   );
 }

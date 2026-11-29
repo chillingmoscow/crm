@@ -15,12 +15,14 @@ import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { ArchiveConfirmDialog } from "@/components/shared/archive-confirm-dialog";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { HardDeleteConfirmDialog } from "@/components/shared/hard-delete-confirm-dialog";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState } from "@/components/shared/table";
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
+import { capacityText } from "@/lib/hall/capacity";
 import { DUPLICATE_TABLE_CODE_MESSAGE } from "@/lib/hall/schema";
 import {
   archiveVenueTable,
@@ -38,8 +40,10 @@ export type VenueTableRow = {
   hallId: string;
   code: string;
   name: string;
-  minGuests: number;
+  comfortGuests: number;
   maxGuests: number;
+  seatingNote: string | null;
+  description: string | null;
   console: "ps4" | "ps5" | null;
   isVip: boolean;
   vipHourPrice: number | null;
@@ -50,28 +54,29 @@ export type VenueTableRow = {
 const LABELS: Record<string, string> = {
   code: "Номер",
   name: "Название",
-  capacity: "Вместимость",
-  console: "Приставка",
-  vip: "VIP-комната",
+  capacity: "Гостей",
+  features: "Оснащение",
+  note: "При рассадке",
   closed: "Закрыт сегодня",
 };
 
+// Приставка и VIP — один столбец «Оснащение»: раньше это были два столбца из прочерков.
 const COLUMNS = [
-  { id: "code", defaultSize: 100 },
-  { id: "name", defaultSize: 220 },
-  { id: "capacity", defaultSize: 130 },
-  { id: "console", defaultSize: 130 },
-  { id: "vip", defaultSize: 170 },
+  { id: "code", defaultSize: 90 },
+  { id: "name", defaultSize: 300 },
+  { id: "capacity", defaultSize: 110 },
+  { id: "features", defaultSize: 190 },
+  { id: "note", defaultSize: 260 },
   { id: "closed", defaultSize: 150 },
 ];
 
 // Столбец не уже своего заголовка (DS «Ширина столбца не уже его заголовка»).
 const MIN_SIZE: Record<string, number> = {
   code: 80,
-  name: 100,
-  capacity: 112,
-  console: 96,
-  vip: 130,
+  name: 120,
+  capacity: 80,
+  features: 110,
+  note: 120,
   closed: 140,
 };
 
@@ -92,8 +97,10 @@ type Draft = {
   hallId: string;
   code: string;
   name: string;
-  minGuests: string;
+  comfortGuests: string;
   maxGuests: string;
+  seatingNote: string;
+  description: string;
   console: string;
   isVip: boolean;
   vipHourPrice: string;
@@ -101,23 +108,25 @@ type Draft = {
 
 function draftOf(row: VenueTableRow | null, hallId: string): Draft {
   if (!row) {
-    return { hallId, code: "", name: "", minGuests: "1", maxGuests: "4", console: "", isVip: false, vipHourPrice: "" };
+    return {
+      hallId, code: "", name: "", comfortGuests: "4", maxGuests: "4", seatingNote: "", description: "",
+      console: "", isVip: false, vipHourPrice: "",
+    };
   }
   return {
     id: row.id,
     hallId: row.hallId,
     code: row.code,
     name: row.name,
-    minGuests: String(row.minGuests),
+    comfortGuests: String(row.comfortGuests),
     maxGuests: String(row.maxGuests),
+    seatingNote: row.seatingNote ?? "",
+    description: row.description ?? "",
     console: row.console ?? "",
     isVip: row.isVip,
     vipHourPrice: row.vipHourPrice == null ? "" : String(row.vipHourPrice),
   };
 }
-
-const capacityText = (t: VenueTableRow) =>
-  t.minGuests === t.maxGuests ? String(t.maxGuests) : `${t.minGuests}–${t.maxGuests}`;
 
 export function VenueTablesTab({
   venueId,
@@ -129,7 +138,7 @@ export function VenueTablesTab({
   tables: VenueTableRow[];
 }) {
   const router = useRouter();
-  const st = useTableState({ tableId: "venue-tables.v4", columns: COLUMNS });
+  const st = useTableState({ tableId: "venue-tables.v5", columns: COLUMNS });
   const [pending, startTransition] = useTransition();
   const [showArchived, setShowArchived] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -194,9 +203,14 @@ export function VenueTablesTab({
         header: LABELS.name,
         minSize: MIN_SIZE.name,
         cell: ({ row }) => (
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate">{row.original.name}</span>
-            {row.original.archived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
+          <span className="flex min-w-0 flex-col">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{row.original.name}</span>
+              {row.original.archived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
+            </span>
+            {row.original.description ? (
+              <span className="truncate text-[13px] text-muted-foreground">{row.original.description}</span>
+            ) : null}
           </span>
         ),
       },
@@ -204,30 +218,37 @@ export function VenueTablesTab({
         id: "capacity",
         header: LABELS.capacity,
         minSize: MIN_SIZE.capacity,
-        cell: ({ row }) => <span className="tabular-nums">{capacityText(row.original)}</span>,
+        cell: ({ row }) => <span className="whitespace-nowrap tabular-nums">{capacityText(row.original)}</span>,
       },
       {
-        id: "console",
-        header: LABELS.console,
-        minSize: MIN_SIZE.console,
-        cell: ({ row }) => (row.original.console ? row.original.console.toUpperCase() : "—"),
-      },
-      {
-        id: "vip",
-        header: LABELS.vip,
-        minSize: MIN_SIZE.vip,
-        cell: ({ row }) =>
-          row.original.isVip ? (
-            <span className="flex items-center gap-2">
-              <StatusBadge tone="accent">VIP</StatusBadge>
-              {row.original.vipHourPrice != null ? (
-                <span className="whitespace-nowrap tabular-nums text-muted-foreground">
-                  {row.original.vipHourPrice.toLocaleString("ru-RU")} ₽/ч
+        id: "features",
+        header: LABELS.features,
+        minSize: MIN_SIZE.features,
+        cell: ({ row }) => {
+          const t = row.original;
+          if (!t.isVip && !t.console) return <span className="text-muted-foreground">—</span>;
+          return (
+            <span className="flex min-w-0 items-center gap-1.5">
+              {t.isVip ? <StatusBadge tone="accent">VIP</StatusBadge> : null}
+              {t.console ? <StatusBadge tone="neutral">{t.console.toUpperCase()}</StatusBadge> : null}
+              {t.isVip && t.vipHourPrice != null ? (
+                <span className="truncate whitespace-nowrap tabular-nums text-muted-foreground">
+                  {t.vipHourPrice.toLocaleString("ru-RU")} ₽/ч
                 </span>
               ) : null}
             </span>
+          );
+        },
+      },
+      {
+        id: "note",
+        header: LABELS.note,
+        minSize: MIN_SIZE.note,
+        cell: ({ row }) =>
+          row.original.seatingNote ? (
+            <span className="block truncate" data-tip={row.original.seatingNote}>{row.original.seatingNote}</span>
           ) : (
-            "—"
+            <span className="text-muted-foreground">—</span>
           ),
       },
       {
@@ -348,8 +369,10 @@ export function VenueTablesTab({
             hallId: draft.hallId,
             code: draft.code,
             name: draft.name,
-            minGuests: num(draft.minGuests),
+            comfortGuests: num(draft.comfortGuests),
             maxGuests: num(draft.maxGuests),
+            seatingNote: draft.seatingNote,
+            description: draft.description,
             console: draft.console === "ps4" || draft.console === "ps5" ? draft.console : null,
             isVip: draft.isVip,
             vipHourPrice: draft.isVip && draft.vipHourPrice.trim() !== "" ? num(draft.vipHourPrice) : null,
@@ -498,6 +521,11 @@ export function VenueTablesTab({
           onColumnSizingChange={st.setColumnSizing}
           empty={null}
           controlColumns={["actions"]}
+          onRowClick={(row) => {
+            if (row.original.archived) return;
+            setDraftError(null);
+            setDraft(draftOf(row.original, row.original.hallId));
+          }}
           groups={{
             key: (r) => r.hallId,
             header: (groupRows, key) => (
@@ -553,17 +581,39 @@ export function VenueTablesTab({
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Вместимость от" required>
+              <Field label="Комфортно, гостей" required hint="Сажаем без вопросов">
                 {(control) => (
-                  <Input {...control} inputMode="numeric" value={draft.minGuests} onChange={(e) => patch({ minGuests: e.target.value })} />
+                  <Input {...control} inputMode="numeric" value={draft.comfortGuests} onChange={(e) => patch({ comfortGuests: e.target.value })} />
                 )}
               </Field>
-              <Field label="Вместимость до" required>
+              <Field label="Максимум, гостей" required hint="Если потесниться">
                 {(control) => (
                   <Input {...control} inputMode="numeric" value={draft.maxGuests} onChange={(e) => patch({ maxGuests: e.target.value })} />
                 )}
               </Field>
             </div>
+            <Field label="При рассадке" hint="Покажем, когда гостей больше комфортного">
+              {(control) => (
+                <Input
+                  {...control}
+                  value={draft.seatingNote}
+                  maxLength={300}
+                  placeholder="Подставить стул"
+                  onChange={(e) => patch({ seatingNote: e.target.value })}
+                />
+              )}
+            </Field>
+            <Field label="Описание" hint="Чем зона хороша и кому подходит — для хостес">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  rows={5}
+                  value={draft.description}
+                  maxLength={2000}
+                  onChange={(e) => patch({ description: e.target.value })}
+                />
+              )}
+            </Field>
             <Field label="Приставка">
               {(control) => (
                 <OptionSelect {...control} value={draft.console} onValueChange={(v) => patch({ console: v })} options={CONSOLE_OPTIONS} />

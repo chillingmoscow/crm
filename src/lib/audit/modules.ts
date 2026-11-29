@@ -32,7 +32,7 @@ export const AUDIT_MODULES: {
   },
   // Гости и брони «Зала»; столы и залы заведения правят в карточке заведения —
   // они в «Организации», рядом с остальными правками заведения.
-  { id: "guests", name: "Гости", prefixes: ["crm.guest.", "crm.reservation."] },
+  { id: "guests", name: "CRM", prefixes: ["crm.guest.", "crm.reservation."] },
   {
     id: "org",
     name: "Организация",

@@ -90,7 +90,7 @@ export default async function VenueDetailServerPage({
         .order("created_at"),
       supabase
         .from("venue_tables")
-        .select("id, hall_id, code, name, min_guests, max_guests, console, is_vip, vip_hour_price, sort_order, closed_on, archived_at")
+        .select("id, hall_id, code, name, comfort_guests, max_guests, seating_note, description, console, is_vip, vip_hour_price, sort_order, closed_on, archived_at")
         .eq("venue_id", venueId)
         .order("sort_order")
         .order("code"),
@@ -102,8 +102,10 @@ export default async function VenueDetailServerPage({
       hallId: t.hall_id,
       code: t.code,
       name: t.name,
-      minGuests: t.min_guests,
+      comfortGuests: Math.min(t.comfort_guests ?? t.max_guests, t.max_guests),
       maxGuests: t.max_guests,
+      seatingNote: t.seating_note,
+      description: t.description,
       console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
       isVip: t.is_vip,
       vipHourPrice: t.vip_hour_price == null ? null : Number(t.vip_hour_price),

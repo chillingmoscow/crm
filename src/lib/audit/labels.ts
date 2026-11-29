@@ -67,7 +67,7 @@ const SECTIONS: Record<string, string> = {
   role: "Должности", department: "Подразделения", venue: "Заведения",
   legal_entity: "Юрлица", account: "Аккаунт", invitation: "Приглашения",
   kb_page: "База знаний", kb_thread: "База знаний",
-  candidate: "Кандидаты", crm:"Гости",
+  candidate: "Кандидаты", crm:"CRM",
   catalog: "Номенклатура", store: "Склады", schedule: "Расписание",
   cash: "Финансы", stock: "Склад",
 };

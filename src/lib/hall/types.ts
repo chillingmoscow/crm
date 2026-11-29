@@ -7,8 +7,13 @@ export type HallTable = {
   hallId: string;
   code: string;
   name: string;
-  minGuests: number;
+  /** Комфортная вместимость: до неё сажаем без вопросов. Не больше `maxGuests`. */
+  comfortGuests: number;
   maxGuests: number;
+  /** Подсказка при рассадке сверх комфортной: «подставить стул». */
+  seatingNote: string | null;
+  /** Описание зоны для хостес. */
+  description: string | null;
   console: "ps4" | "ps5" | null;
   isVip: boolean;
   vipHourPrice: number | null;

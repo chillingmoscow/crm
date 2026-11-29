@@ -99,7 +99,7 @@ const FULL = "Полный доступ";
 
 const CRM: PermissionSectionDef = {
   id: "crm",
-  label: "Гости",
+  label: "CRM",
   icon: CircleUserRound,
   modules: ["crm"],
   levels: cumulative([

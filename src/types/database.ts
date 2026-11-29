@@ -4124,6 +4124,7 @@ export type Database = {
           archived_at: string | null
           archived_by: string | null
           closed_on: string | null
+          closed_reason: string | null
           code: string
           comfort_guests: number | null
           console: string | null
@@ -4148,6 +4149,7 @@ export type Database = {
           archived_at?: string | null
           archived_by?: string | null
           closed_on?: string | null
+          closed_reason?: string | null
           code: string
           comfort_guests?: number | null
           console?: string | null
@@ -4172,6 +4174,7 @@ export type Database = {
           archived_at?: string | null
           archived_by?: string | null
           closed_on?: string | null
+          closed_reason?: string | null
           code?: string
           comfort_guests?: number | null
           console?: string | null
@@ -4395,6 +4398,10 @@ export type Database = {
       }
       crm_hall_day: { Args: { p_date: string; p_venue: string }; Returns: Json }
       crm_hall_month_load: { Args: { p_month: string; p_venue: string }; Returns: Json }
+      crm_table_set_closed_today: {
+        Args: { p_closed: boolean; p_reason: string; p_table: string; p_venue: string }
+        Returns: Json
+      }
       crm_reservation_command: {
         Args: {
           p_action: string

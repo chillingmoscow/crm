@@ -217,6 +217,7 @@ export function mapHallDay(raw: unknown): HallDay {
       vipHourPrice: typeof t.vipHourPrice === "number" ? t.vipHourPrice : null,
       sortOrder: num(t.sortOrder),
       closedToday: t.closedToday === true,
+      closedReason: t.closedToday === true && typeof t.closedReason === "string" && t.closedReason.trim() ? t.closedReason.trim() : null,
       archived: t.archived === true,
     };
   });

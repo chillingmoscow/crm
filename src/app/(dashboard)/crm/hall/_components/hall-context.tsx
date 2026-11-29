@@ -5,7 +5,7 @@ import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
-import type { HallColumns } from "@/lib/hall/view-prefs";
+import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
 
 /** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
 export type HallView = "cards" | "list" | "timeline";
@@ -35,6 +35,9 @@ export type BookingPrefill = {
   guestNotFound?: boolean;
 };
 
+/** С каким шагом открыть мини-карточку резерва (меню действий): правка, пересадка, продление, подтверждение. */
+export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show";
+
 /** Подходит ли стол под условия подбора (`fitsTable`). */
 export type TableFit = ReturnType<typeof fitsTable>;
 
@@ -61,6 +64,12 @@ export type HallContextValue = HallDayState & {
   /** Столов в ряд в «Столах» (запоминается в браузере); null — по ширине экрана. */
   columns: HallColumns;
   setColumns: (columns: HallColumns) => void;
+  /** Сколько карточек не уже `HALL_CARD_MIN_PX` помещается в ряд сейчас (меряет «Столы»); null — не мерили. */
+  fitColumns: number | null;
+  setFitColumns: (n: number | null) => void;
+  /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
+  cardVariant: HallCardVariant;
+  setCardVariant: (variant: HallCardVariant) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).
@@ -92,7 +101,8 @@ export type HallContextValue = HallDayState & {
    * своём дне: экран переходит туда и открывает бронь, когда день загрузится.
    */
   selectedReservationId: string | null;
-  selectReservation: (id: string | null) => void;
+  /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
+  selectReservation: (id: string | null, intent?: ReservationIntent) => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

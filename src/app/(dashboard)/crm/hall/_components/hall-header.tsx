@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { CalendarDays, ChevronDown, LayoutGrid, Plus, Wand2 } from "lucide-react";
+import { CalendarDays, ChevronDown, LayoutGrid, Loader2, Plus, Wand2 } from "lucide-react";
 import { PeriodStepper, periodTriggerClass } from "@/components/shared/period-stepper";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { TableIconButton, TablePageHeader, TablePopoverButton } from "@/components/shared/table";
@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
-import { HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
+import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
@@ -46,8 +46,9 @@ export function HallHeader() {
           >
             <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
               <PopoverTrigger asChild>
-                <button type="button" className={periodTriggerClass} aria-label="Выбрать день">
-                  <CalendarDays className="size-4 shrink-0" />
+                <button type="button" className={periodTriggerClass} aria-label="Выбрать день" aria-busy={hall.loading || undefined}>
+                  {/* Пока день грузится — вместо календаря крутится индикатор. */}
+                  {hall.loading ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CalendarDays className="size-4 shrink-0" />}
                   <span className="whitespace-nowrap">{label}</span>
                   <ChevronDown className="size-3 shrink-0" />
                 </button>
@@ -106,7 +107,8 @@ export function HallHeader() {
  * «Залы и раскладка»: какие залы показывать (несколько сразу — например, без
  * летней веранды) и, в «Столах», сколько столов в ряд. Выбор запоминается в
  * браузере. У зала — «занято N из M» (сегодня) или число броней (другой день).
- * Кнопка в активном виде, когда показаны не все залы.
+ * Кнопка не подсвечивается: выбор залов — постоянная настройка, а не временный фильтр.
+ * «Столов в ряд» не предлагает больше, чем помещается на экране (`fitColumns`).
  */
 function ViewMenu() {
   const hall = useHall();
@@ -116,6 +118,7 @@ function ViewMenu() {
   const pickColumns = hall.view === "cards";
   if (!pickHalls && !pickColumns) return null;
   const hallIds = hall.hallIds;
+  const fit = hall.fitColumns;
   const count = (ids: string[] | null) => {
     const scope = hallScope(tables, reservations, ids);
     if (hall.isToday) {
@@ -134,10 +137,9 @@ function ViewMenu() {
     <TablePopoverButton
       icon={<LayoutGrid />}
       label={label}
-      active={!!hallIds}
       open={open}
       onOpenChange={setOpen}
-      contentClassName="w-72 rounded-[10px] p-1 shadow-md"
+      contentClassName="w-80 rounded-[10px] p-1 shadow-md"
       contentLabel={pickHalls ? "Залы и раскладка" : "Раскладка"}
     >
       {pickHalls && (
@@ -167,9 +169,28 @@ function ViewMenu() {
           <p className="pb-2 text-xs font-medium text-muted-foreground">Столов в ряд</p>
           <SegmentSwitch<number>
             ariaLabel="Столов в ряд"
-            value={hall.columns ?? 0}
-            options={[{ value: 0, label: "Авто" }, ...HALL_COLUMN_OPTIONS.map((n) => ({ value: n, label: String(n) }))]}
+            // Выбрано больше, чем влезает, — на экране меньше: показываем то, что видно.
+            value={hall.columns === null ? 0 : fit !== null ? Math.min(hall.columns, fit) : hall.columns}
+            options={[
+              { value: 0, label: "Авто" },
+              ...HALL_COLUMN_OPTIONS.map((n) => ({ value: n, label: String(n), disabled: fit !== null && n > fit })),
+            ]}
             onChange={(v) => hall.setColumns(v === 0 ? null : (v as HallColumns))}
+            className="flex h-8 w-full"
+            buttonClassName="flex-1 px-2 text-[13px] tabular-nums"
+          />
+          {fit !== null && fit < HALL_COLUMN_OPTIONS[HALL_COLUMN_OPTIONS.length - 1] && (
+            <p className="pt-1.5 text-xs text-muted-foreground">На этом экране помещается до {fit} в ряд</p>
+          )}
+          {/* Вид карточки стола — выбор сотрудника в этом браузере. */}
+          <p className="pb-2 pt-3 text-xs font-medium text-muted-foreground">Вид карточки</p>
+          <SegmentSwitch
+            ariaLabel="Вид карточки"
+            value={hall.cardVariant}
+            options={HALL_CARD_VARIANTS}
+            onChange={hall.setCardVariant}
+            className="flex h-8 w-full"
+            buttonClassName="flex-1 px-2 text-[13px]"
           />
         </div>
       )}

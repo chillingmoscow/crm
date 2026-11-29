@@ -1014,15 +1014,18 @@ declare va uuid:=current_setting('test.va')::uuid;b uuid;w uuid;s uuid;today dat
  b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Guarded'),'startsAt',now()+interval '1 hour','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('G1')),'channel','call'))->>'id')::uuid;
  set local role authenticated;
  perform pg_temp.fails(format('update public.venue_tables set archived_at=now() where id=%L',pg_temp.tbl('G1')),'На стол G1 есть брони (1)');
- perform pg_temp.fails(format('update public.venue_tables set closed_on=%L where id=%L',today,pg_temp.tbl('G1')),'На стол G1 есть брони (1)');
- -- Closing another day without bookings is fine.
+ -- «Не используется сегодня» — только командой (437): прямая запись closed_on закрыта.
+ perform pg_temp.fails(format('select public.crm_table_set_closed_today(%L,%L,true,%L)',va,pg_temp.tbl('G1'),'QA'),'На стол G1 есть брони (1)');
+ perform pg_temp.fails(format('select public.crm_table_set_closed_today(%L,%L,true,%L)',va,pg_temp.tbl('G1'),' '),'Укажите причину');
+ perform pg_temp.fails(format('update public.venue_tables set closed_on=null where id=%L',pg_temp.tbl('G1')),'permission denied');
+ reset role;
+ -- Closing another day without bookings is fine (the guard checks the closed day only).
  update public.venue_tables set closed_on=today+30 where id=pg_temp.tbl('G1');
  update public.venue_tables set closed_on=null where id=pg_temp.tbl('G1');
- reset role;
  w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('G2')),'partySize',2))->>'id')::uuid;
  set local role authenticated;
  perform pg_temp.fails(format('update public.venue_tables set archived_at=now() where id=%L',pg_temp.tbl('G2')),'За столом G2 сидят гости');
- perform pg_temp.fails(format('update public.venue_tables set closed_on=%L where id=%L',today,pg_temp.tbl('G2')),'За столом G2 сидят гости');
+ perform pg_temp.fails(format('select public.crm_table_set_closed_today(%L,%L,true,%L)',va,pg_temp.tbl('G2'),'QA'),'За столом G2 сидят гости');
  reset role;
  perform pg_temp.cmd('finish',w,'{}');
  -- The table was closed for today behind the guard's back (an old row): seat refuses.

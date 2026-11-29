@@ -36,6 +36,8 @@ const ProfileTabsList = React.forwardRef<
     ref={ref}
     className={cn(
       "justify-start overflow-x-auto [&>button]:shrink-0 [&>button:first-child]:ml-auto [&>button:last-child]:mr-auto",
+      // В карточке сущности (`data-card-layout`, card-layout.tsx) вкладки прижаты влево.
+      "[[data-card-layout]_&>button:first-child]:ml-0 [[data-card-layout]_&>button:last-child]:mr-0",
       // Нижняя линия — внутренняя тень, а не рамка, и вкладки не сдвигаются
       // на неё `-mb-px`. Иначе содержимое выше строки на 1px, и прокручиваемая
       // строка показывает вертикальную полосу прокрутки. Подчёркивание

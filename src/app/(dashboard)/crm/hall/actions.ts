@@ -2,11 +2,12 @@
 
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { writeAuditEvent } from "@/lib/audit/write";
 import { mapGuestHit, mapHallDay, type GuestHit, type HallDay } from "@/lib/hall/map";
 import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
-import { createClient, getCachedPermissions } from "@/lib/supabase/server";
+import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 
 async function activeVenue() {
@@ -49,6 +50,35 @@ export async function searchGuests(query: string): Promise<ActionResult<GuestHit
       .map((row) => mapGuestHit(row, details))
       .filter((hit): hit is GuestHit => hit !== null);
   }, "Не удалось найти гостей");
+}
+
+/**
+ * «Не используется сегодня»: стол закрыт на текущую рабочую дату заведения (или снова
+ * открыт). Право — «менять брони»; сидящих гостей и брони на сегодня проверяет база.
+ */
+export async function setTableClosedToday(tableId: string, closed: boolean, reason = ""): Promise<ActionResult> {
+  return actionResult(async () => {
+    const id = z.string().uuid("Стол не найден").parse(tableId);
+    const { supabase, venueId } = await activeVenue();
+    const why = z.string().trim().max(200, "Причина — не длиннее 200 символов").parse(reason);
+    if (closed && !why) throw new Error("Укажите причину, почему стол не используется");
+    const { data, error } = await supabase.rpc("crm_table_set_closed_today", {
+      p_venue: venueId, p_table: id, p_closed: closed, p_reason: closed ? why : "",
+    });
+    if (error) throw new Error(error.message);
+    const { changed, ...out } = z.object({
+      code: z.string(), name: z.string(), closedOn: z.string().nullable(), reason: z.string().nullable(), changed: z.boolean(),
+    }).parse(data);
+    // Ничего не поменялось (повторное нажатие) — в журнал не пишем.
+    if (!changed) return;
+    const [user, accountId] = await Promise.all([getCachedUser(), getCachedActiveAccountId()]);
+    if (user && accountId) {
+      await writeAuditEvent({
+        accountId, venueId, userId: user.id, actionCode: "crm.venue_table.updated",
+        entityType: "venue_table", entityId: id, details: out,
+      });
+    }
+  }, closed ? "Не удалось закрыть стол на сегодня" : "Не удалось вернуть стол");
 }
 
 const commandSchema = z.object({

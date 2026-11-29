@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -11,6 +11,7 @@ import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
+import type { HallCardVariant } from "@/lib/hall/view-prefs";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
 
@@ -39,13 +40,14 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * - Ждём / опаздывают / скоро: гость и «резерв на 23:37 · 2 гостя».
  * - Пожелания — третьей строкой тела; следующий резерв стола — в нижней строке,
  *   поэтому они не вытесняют друг друга.
- * - Свободен: в теле — ближайший резерв (если есть), внизу при наведении —
- *   «Разместить» и «Резерв».
+ * - Свободен: шапка, внизу — ближайший резерв (если есть). Кнопок на карточке
+ *   нет: нажатие открывает «Разместить за столом N» (другой день — новый резерв),
+ *   правая кнопка — меню «Разместить» / «Резерв». С клавиатуры свободная
+ *   карточка сама кнопка: Tab, Enter или пробел.
  * - За 10 минут до резерва с машинами нижняя строка вместо «Дальше …» напоминает
- *   «Заказать пропуск: А123ВС77» с галочкой «Пропуск заказан» (`pass`). Пока
- *   пропуск не заказан, карточка подсвечена: янтарная рамка, лёгкий фон и
- *   пульсирующий ореол. Рамка опоздания и «время вышло» главнее — тогда пропуск
- *   остаётся только строкой.
+ *   «☐ Заказать пропуск · А123ВС77» (`pass`). Пока пропуск не заказан, карточка
+ *   подсвечена: янтарный ореол с пульсацией, в «Классике» — ещё рамка и фон. Рамка
+ *   опоздания и «время вышло» главнее — тогда пропуск остаётся только строкой.
  *
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
@@ -66,6 +68,9 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  variant = "classic",
+  onReopen,
+  reopening = false,
   pass = null,
 }: {
   table: HallTable;
@@ -89,6 +94,11 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  /** Вид карточки: «Классика» или «Акцент» (`HALL_CARD_VARIANTS`). */
+  variant?: HallCardVariant;
+  /** Закрытый на сегодня стол — снова в работу. */
+  onReopen?: () => void;
+  reopening?: boolean;
   /** Пора заказать пропуск гостям этого стола; null — не нужно. */
   pass?: CardPass | null;
 }) {
@@ -109,60 +119,45 @@ export function TableCard({
     </FooterLine>
   ) : null;
 
-  // Нижняя строка: что показано всегда (`info`), постоянная кнопка (`action`) и
-  // кнопки, которые появляются при наведении (`hoverActions`).
+  // Нижняя строка: сведения (`info`) и постоянная кнопка (`action`). Кнопок при наведении
+  // нет: стол нажимают (окно посадки или мини-карточка) или правой кнопкой — меню действий.
   // Пропуск важнее следующего резерва: тот виден в мини-карточке и в «Резервах».
   const passLine = pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null;
-  const info: ReactNode = free ? fitLine : fitLine ?? passLine ?? (following ? <NextLine r={following} free={false} /> : null);
+  const info: ReactNode = fitLine ?? passLine ?? (following ? <NextLine r={following} free={free} /> : null);
   let action: ReactNode = null;
-  let hoverActions: ReactNode = null;
 
-  if (free && canAct) {
-    hoverActions = (
-      <>
-        {isToday && (
-          <Button size="sm" className="h-8 flex-1" onClick={stop(onSeat)}>
-            <Armchair />
-            Разместить
-          </Button>
-        )}
-        <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
-          <CalendarPlus />
-          Резерв
-        </Button>
-      </>
+  if (kind === "closed" && canAct && isToday && onReopen) {
+    action = (
+      <Button size="sm" variant="outline" className="h-8 shrink-0" status={reopening ? "pending" : undefined} onClick={stop(onReopen)}>
+        Вернуть в работу
+      </Button>
     );
   }
   if (kind === "waiting" && main && canAct) {
     action = (
-      <Button size="sm" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
-        <Check />
+      <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
         Пришли
-      </Button>
-    );
-  }
-  if (fitOk && canAct && !free) {
-    hoverActions = (
-      <Button size="sm" variant="outline" className="h-8 flex-1" onClick={stop(onBook)}>
-        <CalendarPlus />
-        Резерв на {fitRange.split("–")[0]}
       </Button>
     );
   }
 
   return (
     <div
-      role="group"
-      aria-label={`Стол ${table.code}`}
-      // Фокус возвращается сюда, когда закрывается окно посадки, а кнопки «Разместить» уже нет.
-      tabIndex={-1}
-      // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Разместить» /
-      // «Резерв» (появляются при фокусе), без кнопки внутри кнопки.
+      role={clickable ? "button" : "group"}
+      aria-label={clickable ? `Стол ${table.code}, ${model.label.toLowerCase()} — ${canSeat ? "разместить" : "резерв"}` : `Стол ${table.code}`}
+      // Свободный стол — кнопка (внутри кнопок нет); остальные — группа, фокус возвращается
+      // сюда, когда закрывается окно посадки.
+      tabIndex={clickable ? 0 : -1}
       onClick={clickable ? activate : open ?? undefined}
+      onKeyDown={clickable ? (e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        activate();
+      } : undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
-        "outline-none",
+        "outline-none focus-visible:ring-2 focus-visible:ring-ring",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         clickable && dim && "md:cursor-pointer",
@@ -170,15 +165,19 @@ export function TableCard({
         model.alert === "warning" && "border-amber-500/50",
         model.alert === "danger" && "border-destructive/40",
         kind === "closed" && "border-dashed bg-transparent shadow-none",
-        passAlert && "hall-pass-attention border-amber-500/60 bg-amber-500/[0.04]",
+        // «Акцент»: занятый стол подкрашен цветом статуса, слева — полоса.
+        variant === "accent" && !free && kind !== "closed" && ACCENT[model.tone],
+        // Пропуск не заказан: ореол всегда, рамка и фон — только в «Классике» (в «Акценте» фон — цвет статуса).
+        passAlert && "hall-pass-attention",
+        passAlert && variant !== "accent" && "border-amber-500/60 bg-amber-500/[0.04]",
         (fitOk || selected) && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
         flash && "ring-4 ring-brand/30",
       )}
     >
       {/* Шапка всегда в одну строку: название стола уступает место статусу. */}
-      <div className="flex h-11 items-end gap-2 px-4">
-        <span className="min-w-5 shrink-0 text-xl font-bold leading-none tracking-tight">{table.code}</span>
+      <div className={cn("flex items-end gap-2 px-4", variant === "accent" ? "h-12" : "h-11")}>
+        <span className={cn("min-w-5 shrink-0 font-bold leading-none tracking-tight", variant === "accent" ? "text-2xl" : "text-xl")}>{table.code}</span>
         <span className="min-w-0 flex-1 truncate text-sm leading-none text-muted-foreground">{table.name}</span>
         <StatusBadge tone={model.tone} className="shrink-0 whitespace-nowrap">
           {model.label}
@@ -186,10 +185,10 @@ export function TableCard({
       </div>
 
       <div className="h-[92px] min-w-0 px-4 pt-3.5">
-        <CardBody model={model} onOpen={open} following={free ? following : null} />
+        <CardBody model={model} onOpen={open} reason={table.closedReason} />
       </div>
 
-      <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
+      <CardFooter info={info} action={action} quiet={free} />
     </div>
   );
 }
@@ -201,17 +200,22 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen, following }: {
+function CardBody({ model, onOpen, reason }: {
   model: TableCardModel<HallDayReservation>;
   onOpen: (() => void) | null;
-  /** Свободный стол: ближайший резерв — тихой строкой. */
-  following: HallDayReservation | null;
+  /** Почему стол сегодня не используется. */
+  reason?: string | null;
 }) {
   const { kind, main, timer } = model;
-  if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
-  if (kind === "free") {
-    return following ? <p className="text-[13px] text-muted-foreground"><NextLine r={following} free /></p> : null;
+  if (kind === "closed") {
+    return (
+      <div className="text-[13px] text-muted-foreground">
+        <p>Сегодня стол закрыт</p>
+        {reason ? <p className="mt-1 line-clamp-2 text-foreground">{reason}</p> : null}
+      </div>
+    );
   }
+  if (kind === "free") return null;
   if (!main) return null;
   const guest = main.guest;
 
@@ -261,47 +265,33 @@ function CardBody({ model, onOpen, following }: {
   );
 }
 
+/** «Акцент»: мягкий фон и полоса слева цветом статуса. */
+const ACCENT: Record<TableCardModel["tone"], string> = {
+  success: "",
+  neutral: "border-l-[3px] border-l-foreground/60",
+  info: "border-l-[3px] border-l-brand bg-brand/[0.04]",
+  warning: "border-l-[3px] border-l-amber-500 bg-amber-500/[0.05]",
+  danger: "border-l-[3px] border-l-destructive bg-destructive/[0.04]",
+};
+
 /**
- * Нижняя строка — одной высоты у всех карточек: постоянная кнопка «Пришли» и
- * сведения (следующий резерв, итог подбора), кнопки при наведении поверх.
+ * Нижняя строка — одной высоты у всех карточек: сведения слева (следующий резерв,
+ * итог подбора), постоянная кнопка («Пришли», «Вернуть в работу») — справа.
  * `quiet` — свободный стол: без черты, пока строка пустая.
  */
-function CardFooter({ info, action, hoverActions, quiet }: {
-  info: ReactNode;
-  action: ReactNode;
-  hoverActions: ReactNode;
-  quiet: boolean;
-}) {
+function CardFooter({ info, action, quiet }: { info: ReactNode; action: ReactNode; quiet: boolean }) {
   const empty = !info && !action;
   return (
     <div
       className={cn(
-        "relative mt-auto flex h-12 shrink-0 items-center gap-3 overflow-hidden border-t px-4 text-[13px] text-muted-foreground",
-        quiet && empty ? "border-transparent md:group-hover:border-border/60 md:group-focus-within:border-border/60" : "border-border/60",
-        action && "md:pl-3",
+        "mt-auto flex h-12 shrink-0 items-center gap-3 overflow-hidden border-t px-4 text-[13px] text-muted-foreground",
+        quiet && empty ? "border-transparent" : "border-border/60",
+        action && "md:pr-3",
       )}
     >
-      {action && <div className="hidden md:flex">{action}</div>}
-      <div
-        className={cn(
-          "flex min-w-0 transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
-          hoverActions && "md:group-focus-within:-translate-y-2 md:group-focus-within:opacity-0 md:group-hover:-translate-y-2 md:group-hover:opacity-0",
-        )}
-      >
-        {info}
-      </div>
-      {hoverActions && (
-        <div
-          className={cn(
-            "pointer-events-none absolute inset-0 hidden translate-y-2 items-center gap-2 px-3 opacity-0 md:flex",
-            "transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
-            "group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100",
-            "group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100",
-          )}
-        >
-          {hoverActions}
-        </div>
-      )}
+      {/* Сведения слева, постоянная кнопка — в правом конце строки. */}
+      <div className="flex min-w-0 flex-1">{info}</div>
+      {action && <div className="hidden shrink-0 md:flex">{action}</div>}
     </div>
   );
 }

@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
+// Подгрузка соседних дней — без учёта в шлюзе действий (`actionGate`): её результат
+// только кладётся в кэш, а запись адреса ждать фоновых чтений не должна.
+import { loadHallDay as prefetchHallDay } from "@/app/(dashboard)/crm/hall/actions";
+import { addDays } from "@/lib/sales/time";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/client";
 import { sameHallDay, type HallDay } from "./map";
@@ -17,6 +21,12 @@ const POLL_MS = 20_000;
 const SLOW_POLL_MS = 60_000;
 /** Пачку событий одной команды (бронь + её столы) перечитываем одним запросом. */
 const DEBOUNCE_MS = 250;
+/**
+ * Сколько живёт день в кэше: в пределах этого срока стрелки показывают его сразу,
+ * а свежая копия догружается следом (через доли секунды поправит, если что-то
+ * поменялось). Поэтому события канала и свои команды кэш не сбрасывают.
+ */
+const CACHE_MS = 120_000;
 
 export type HallDayState = {
   /** День на экране. Пока грузится другой день, здесь прежний, а `loading` = true. */
@@ -99,6 +109,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const dateRef = useRef(wanted);
   dateRef.current = wanted;
   const seq = useRef(0);
+  // Загруженные и подгруженные заранее дни (ключ — рабочая дата): стрелки «вчера /
+  // завтра» показывают день сразу, без ожидания сервера.
+  const cache = useRef(new Map<string, { day: HallDay; at: number }>());
   const inFlight = useRef<Promise<void> | null>(null);
   const again = useRef(false);
 
@@ -121,6 +134,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         setVenueChanged(true);
         return;
       }
+      cache.current.set(next.businessDate, { day: next, at: Date.now() });
       clock.current = clockOf(next, Date.now());
       setDay((prev) => (sameHallDay(prev, next) ? prev : next));
       setStale(false);
@@ -183,9 +197,33 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
 
   // Другой день — загрузить. Прежний день остаётся на экране до ответа.
   // Ушли с дня, который не открылся, обратно на показанный — перечитать, чтобы снять ошибку.
+  // Есть копия в кэше — сразу показать её, а настоящую догрузить следом.
   useEffect(() => {
-    if (wanted !== day.businessDate || (failedDate !== null && failedDate !== wanted)) void refresh();
-  }, [wanted, day.businessDate, failedDate, refresh]);
+    if (wanted === day.businessDate && (failedDate === null || failedDate === wanted)) return;
+    const hit = cache.current.get(wanted);
+    if (hit && Date.now() - hit.at < CACHE_MS && (!hit.day.venueId || hit.day.venueId === venueId)) {
+      setDay(hit.day);
+      setFailedDate(null);
+    }
+    void refresh();
+  }, [wanted, day.businessDate, failedDate, refresh, venueId]);
+
+  // Открыли день — в фоне подгрузить вчера и завтра: стрелки переключат без ожидания.
+  useEffect(() => {
+    const shown = day.businessDate;
+    const timer = window.setTimeout(() => {
+      for (const d of [addDays(shown, -1), addDays(shown, 1)]) {
+        const hit = cache.current.get(d);
+        if (hit && Date.now() - hit.at < CACHE_MS) continue;
+        void prefetchHallDay(d).then((res) => {
+          if (res.ok && (!res.data.venueId || res.data.venueId === venueId)) {
+            cache.current.set(res.data.businessDate, { day: res.data, at: Date.now() });
+          }
+        }).catch(() => {});
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [day.businessDate, venueId]);
 
   // Сервер прислал свежую разметку (router.refresh, переход с тем же днём) — принять её.
   useEffect(() => {

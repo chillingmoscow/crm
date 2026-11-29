@@ -261,7 +261,7 @@ export function StaffPaySheet({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
+    <div className="flex w-full flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PeriodStepper
           previous="Предыдущий месяц"

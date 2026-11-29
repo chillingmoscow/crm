@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { CalendarPlus, RotateCcw } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard } from "@/lib/hall/card";
 import type { GuestHit } from "@/lib/hall/map";
@@ -9,7 +10,10 @@ import { hallGroups } from "@/lib/hall/overview";
 import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
-import { cn } from "@/lib/utils";
+import { HALL_CARD_AUTO_PX, HALL_CARD_MIN_PX } from "@/lib/hall/view-prefs";
+import { freeTableMenu, usePointerMenu, useReservationMenu } from "./action-menu";
+import { errorText } from "@/lib/actions/error-text";
+import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
@@ -41,6 +45,23 @@ export function TablesView() {
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
 
+  // Сколько карточек минимальной ширины помещается в ряд — меню «Столов в ряд» не
+  // предлагает больше (иначе выбрано 5, а на экране 4).
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { setFitColumns } = hall;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => setFitColumns(Math.max(1, Math.floor((el.clientWidth + 16) / (HALL_CARD_MIN_PX + 16))));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      setFitColumns(null);
+    };
+  }, [setFitColumns]);
+
   const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
 
   const highlight = useCallback((tableId: string) => {
@@ -49,7 +70,9 @@ export function TablesView() {
     flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
   }, []);
 
-  const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const { arriving, arrive, finish, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const menuOf = useReservationMenu({ arrive, finish });
+  const pointer = usePointerMenu();
   const passMark = usePassMark();
 
   const book = useCallback((t: HallTable) => {
@@ -68,21 +91,59 @@ export function TablesView() {
     });
   }, [highlight, undo]);
 
+  // «Не используется сегодня» — из окна посадки (закрыть) и с карточки закрытого стола (вернуть).
+  const [reopening, setReopening] = useState<ReadonlySet<string>>(new Set());
+  // Уведомление «не используется» с «Отменить»: когда стол вернули, оно уже не нужно.
+  const closedToasts = useRef(new Map<string, string | number>());
+  const setClosed = useCallback(async (t: HallTable, closed: boolean, reason = ""): Promise<void> => {
+    await hall.apply(await setTableClosedToday(t.id, closed, reason));
+    highlight(t.id);
+    const shown = closedToasts.current.get(t.id);
+    if (shown !== undefined) toast.dismiss(shown);
+    closedToasts.current.delete(t.id);
+    if (closed) {
+      closedToasts.current.set(t.id, toast.success(`Стол ${t.code} не используется сегодня`, {
+        duration: UNDO_TOAST_MS,
+        action: { label: "Отменить", onClick: () => void reopen(t) },
+      }));
+    } else {
+      toast.success(`Стол ${t.code} снова в работе`);
+    }
+    // reopen объявлен ниже и стабилен через useCallback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hall, highlight]);
+  const reopen = useCallback(async (t: HallTable) => {
+    setReopening((s) => new Set(s).add(t.id));
+    try {
+      await setClosed(t, false);
+    } catch (e) {
+      toast.error(errorText(e, "Не удалось вернуть стол"));
+    } finally {
+      setReopening((s) => {
+        const next = new Set(s);
+        next.delete(t.id);
+        return next;
+      });
+    }
+  }, [setClosed]);
+
   return (
-    <div className="space-y-8">
+    <div ref={rootRef} className="space-y-8">
       {groups.map((g) => (
         <section key={g.id} aria-label={g.name ?? undefined}>
           {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}
           {/* Карточки одной высоты (раскладка — в `TableCard`). Отступ между рядами —
-              нижним полем обёртки карточки. Столов в ряд — по ширине экрана
-              или выбор в «Залы и раскладка» (с 1024px; уже — по ширине). */}
+              нижним полем обёртки карточки. Столов в ряд — «Авто» или выбор в «Залы и раскладка». */}
           <div
             key={hall.hallIds?.join(",") ?? "all"}
-            className={cn(
-              "-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4",
-              hall.columns && "lg:grid-cols-[repeat(var(--hall-columns),minmax(0,1fr))]",
-            )}
-            style={hall.columns ? ({ "--hall-columns": hall.columns } as CSSProperties) : undefined}
+            className="-mb-4 grid gap-x-4"
+            // «Авто» — сколько влезает карточек комфортной ширины; выбранное число — потолок,
+            // уже `HALL_CARD_MIN_PX` карточка не сжимается (ряд тогда короче).
+            style={{
+              gridTemplateColumns: hall.columns
+                ? `repeat(auto-fill, minmax(max(min(100%, ${HALL_CARD_MIN_PX}px), calc((100% - ${hall.columns - 1} * 1rem) / ${hall.columns})), 1fr))`
+                : `repeat(auto-fill, minmax(min(100%, ${HALL_CARD_AUTO_PX}px), 1fr))`,
+            }}
           >
             {g.tables.map((t, i) => {
               const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
@@ -112,6 +173,9 @@ export function TablesView() {
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  variant={hall.cardVariant}
+                  onReopen={() => void reopen(t)}
+                  reopening={reopening.has(t.id)}
                   pass={pass}
                 />
               );
@@ -129,6 +193,20 @@ export function TablesView() {
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
                   onBook={() => book(t)}
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
+                  // Правая кнопка — те же действия, что на карточке и в мини-карточке резерва.
+                  onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free"
+                    ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
+                    : model.kind === "closed"
+                      ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
+                      : [
+                        // Подбор: занятый сейчас стол подходит на время подбора — резерв на это время.
+                        ...(fits?.get(t.id)?.ok ? [{ label: `Резерв на ${formatClock(finder.startMin)}`, icon: <CalendarPlus />, onSelect: () => book(t) }] : []),
+                        ...(model.main ? menuOf(model.main, [t]) : []),
+                      ]) : undefined}
+                  onCloseToday={async (reason) => {
+                    await setClosed(t, true, reason);
+                    setSeatId(null);
+                  }}
                 >
                   {card}
                 </SeatAnchor>
@@ -138,6 +216,7 @@ export function TablesView() {
         </section>
       ))}
       <LateArrivalDialog ask={lateAsk} />
+      {pointer.element}
     </div>
   );
 }
@@ -151,6 +230,8 @@ function SeatAnchor({
   defaultParty,
   onBook,
   onSeated,
+  onContextMenu,
+  onCloseToday,
   children,
 }: {
   table: HallTable;
@@ -160,6 +241,8 @@ function SeatAnchor({
   defaultParty: number;
   onBook: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  onContextMenu?: (e: MouseEvent) => void;
+  onCloseToday: (reason: string) => Promise<void>;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -175,7 +258,7 @@ function SeatAnchor({
   }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor ref={anchor} className="table-row-in mb-4" style={style}>
+      <PopoverAnchor ref={anchor} className="table-row-in mb-4" style={style} onContextMenu={onContextMenu}>
         {children}
       </PopoverAnchor>
       <PopoverContent
@@ -195,7 +278,7 @@ function SeatAnchor({
           // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
           e.preventDefault();
           if (viaPointer.current) return;
-          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"]');
+          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"], [role="button"]');
           target?.focus();
         }}
       >
@@ -205,6 +288,7 @@ function SeatAnchor({
           onBook={onBook}
           onClose={() => onOpenChange(false)}
           onSeated={onSeated}
+          onCloseToday={onCloseToday}
         />
       </PopoverContent>
     </Popover>

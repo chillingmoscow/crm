@@ -14,6 +14,9 @@ export const CRM_RESERVATION_VERBS = [
   "cancelled",
   "no_show",
   "reverted",
+  // Пропуск на парковку (`crm_reservation_pass`, миграция 437).
+  "pass_ordered",
+  "pass_cleared",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
   "created",
@@ -200,6 +203,13 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         return { text: `закрыл(а) ${what} задним числом${left ? `: ушли в ${left}` : ""}`, lines };
       }
       return { text: `закрыл(а) ${what}`, lines };
+    }
+    case "pass_ordered":
+    case "pass_cleared": {
+      // Номеров машин в журнале нет: его читают и без права на подробности гостя.
+      const line = [when(d), tablesText(tables)].filter(Boolean).join(" · ");
+      if (line) lines.push(line);
+      return { text: verb === "pass_ordered" ? "заказал(а) пропуск на парковку" : "снял(а) отметку о пропуске на парковку", lines };
     }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);

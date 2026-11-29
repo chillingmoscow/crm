@@ -130,6 +130,15 @@ test("создание, закрытие, отмена, неявка, возвр
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "no_show" }).text, "снял(а) отметку о неявке по брони");
 });
 
+test("пропуск на парковку", () => {
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.pass_ordered", { date: "2026-11-29", start: "20:00", end: "23:00", tables: ["4"] }),
+    { text: "заказал(а) пропуск на парковку", lines: ["29.11, 20:00–23:00 · стол 4"] },
+  );
+  assert.equal(reservationPhrase("crm.reservation.pass_cleared", {}).text, "снял(а) отметку о пропуске на парковку");
+  assert.deepEqual(reservationPhrase("crm.reservation.pass_cleared", {}).lines, []);
+});
+
 test("справочник столов", () => {
   assert.equal(venueTablePhrase("crm.venue_table.created", { code: "4", name: "Диван у бара" }).text, "добавил(а) стол 4 «Диван у бара»");
   assert.equal(venueTablePhrase("crm.venue_table.updated", { code: "4", name: "", closedOn: "2026-11-29" }).text, "закрыл(а) на сегодня стол 4");

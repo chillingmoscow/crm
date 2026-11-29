@@ -1,12 +1,14 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Armchair, CalendarPlus, Cake, Car, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { TableCardModel } from "@/lib/hall/card";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
@@ -14,6 +16,15 @@ import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
 
 export const NO_GUEST = "Гость без резерва";
+
+/** Напоминание о пропуске на парковку в нижней строке карточки (`showPassReminder`). */
+export type CardPass = {
+  r: HallDayReservation;
+  plates: string[];
+  ordered: boolean;
+  busy: boolean;
+  onToggle: (ordered: boolean) => void;
+};
 
 export const guestCount = (n: number) => countRu(n, "гость", "гостя", "гостей");
 export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
@@ -31,6 +42,8 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  *   поэтому они не вытесняют друг друга.
  * - Свободен: в теле — ближайший резерв (если есть), внизу при наведении —
  *   «Разместить» и «Резерв».
+ * - За 10 минут до резерва с машинами нижняя строка вместо «Дальше …» напоминает
+ *   «Заказать пропуск: А123ВС77» с галочкой «Пропуск заказан» (`pass`).
  *
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
@@ -51,6 +64,7 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  pass = null,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -73,6 +87,8 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  /** Пора заказать пропуск гостям этого стола; null — не нужно. */
+  pass?: CardPass | null;
 }) {
   const { kind, main, following } = model;
   const free = kind === "free";
@@ -90,7 +106,9 @@ export function TableCard({
 
   // Нижняя строка: что показано всегда (`info`), постоянная кнопка (`action`) и
   // кнопки, которые появляются при наведении (`hoverActions`).
-  const info: ReactNode = free ? fitLine : fitLine ?? (following ? <NextLine r={following} free={false} /> : null);
+  // Пропуск важнее следующего резерва: тот виден в мини-карточке и в «Резервах».
+  const passLine = pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null;
+  const info: ReactNode = free ? fitLine : fitLine ?? passLine ?? (following ? <NextLine r={following} free={false} /> : null);
   let action: ReactNode = null;
   let hoverActions: ReactNode = null;
 
@@ -288,6 +306,43 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
       {icon}
       <span className="truncate">{children}</span>
     </span>
+  );
+}
+
+/**
+ * «Заказать пропуск: А123ВС77» с галочкой. Без права или на телефоне — только
+ * текст: не заказан — жёлтым с машиной, заказан — галочкой.
+ */
+function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
+  const text = passText(pass.plates, pass.ordered);
+  if (!canToggle) {
+    return (
+      <FooterLine
+        icon={pass.ordered ? <Check /> : <Car />}
+        className={cn(!pass.ordered && "font-medium text-amber-700 dark:text-amber-400")}
+      >
+        <span data-tip={text}>{text}</span>
+      </FooterLine>
+    );
+  }
+  return (
+    // Клик по строке ставит галочку и не открывает мини-карточку резерва.
+    <label
+      className={cn(
+        "flex min-w-0 cursor-pointer items-center gap-2",
+        !pass.ordered && "font-medium text-amber-700 dark:text-amber-400",
+      )}
+      data-tip={text}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Checkbox
+        checked={pass.ordered}
+        disabled={pass.busy}
+        aria-label={pass.ordered ? "Пропуск заказан" : "Отметить: пропуск заказан"}
+        onCheckedChange={(v) => pass.onToggle(v === true)}
+      />
+      <span className="truncate">{text}</span>
+    </label>
   );
 }
 

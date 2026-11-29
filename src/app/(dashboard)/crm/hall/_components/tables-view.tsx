@@ -6,13 +6,15 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { tableCard } from "@/lib/hall/card";
 import type { GuestHit } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
+import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
-import { TableCard, firstName, guestCount } from "./table-card";
+import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
+import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
 const FLASH_MS = 1400;
@@ -48,6 +50,7 @@ export function TablesView() {
   }, []);
 
   const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const passMark = usePassMark();
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -83,6 +86,16 @@ export function TablesView() {
           >
             {g.tables.map((t, i) => {
               const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
+              // Пропуск — гостям, которых ждём за этим столом (или следующим за сидящими).
+              const passFor = model.kind === "free" ? null
+                : [model.main, model.following].find((x) => x && showPassReminder(x, nowMin, isToday)) ?? null;
+              const pass: CardPass | null = passFor && {
+                r: passFor,
+                plates: passPlates(passFor),
+                ordered: passMark.ordered(passFor),
+                busy: passMark.busy(passFor),
+                onToggle: (next) => void passMark.toggle(passFor, next),
+              };
               const card = (
                 <TableCard
                   table={t}
@@ -99,6 +112,7 @@ export function TablesView() {
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  pass={pass}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

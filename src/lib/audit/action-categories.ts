@@ -101,6 +101,9 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".no_show",
     ".reverted",
     ".reordered",
+    // Пропуск на парковку у резерва (`crm.reservation.pass_ordered` / `pass_cleared`).
+    ".pass_ordered",
+    ".pass_cleared",
   ],
   deleted: [".deleted", ".archived", ".cancelled"],
   restored: [".restored"],

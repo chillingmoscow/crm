@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import Link from "next/link";
 import {
-  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, UserX,
+  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, SquareParking, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -12,6 +12,7 @@ import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { formatRub } from "@/components/shared/money";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DrawerSection, DrawerStatus, DrawerSummary, DrawerSummaryItem } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
@@ -26,8 +27,9 @@ import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary, type DepartureWindow,
 } from "@/lib/hall/mini-card";
+import { passPlates, passText, showPassReminder } from "@/lib/hall/pass";
 import { reservationBadge } from "@/lib/hall/reservations";
-import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
+import { dayMinutesToIso, formatClock, formatDuration, parseDuration, toDayMinutes } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
@@ -37,6 +39,7 @@ import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
 import { CHANNEL } from "./reservations-view";
 import { firstName, GuestAvatar, guestCount, NO_GUEST } from "./table-card";
+import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
 /**
@@ -45,7 +48,8 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * «Резервах» или «Таймлайне» (`selectReservation`).
  *
  * Шапка: гость, статус, телефон и группа, «Карточка гостя ›». Сводка: сидят
- * (таймер и полоска срока) или время, стол, депозит, откуда, машины,
+ * (таймер и полоска срока) или время, стол, депозит, откуда, машины, пропуск
+ * на парковку (за 10 минут до резерва с машинами — галочка «Пропуск заказан»),
  * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
  * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
  *
@@ -509,9 +513,15 @@ function ViewBody({
   /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
   attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
 }) {
-  const { day, nowMin, isToday, today } = useHall();
+  const { day, nowMin, isToday, isPast, today } = useHall();
+  const wide = useWideScreen();
+  const passMark = usePassMark();
   const guest = r.guest;
   const details = day.canSeeDetails;
+  const showPass = showPassReminder(r, nowMin, isToday);
+  const passOrdered = passMark.ordered(r);
+  // Галочка — с правом менять резервы и на широком экране, как остальные действия.
+  const canPass = day.canManage && !isPast && wide;
   const cars = details ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
   const channel = CHANNEL[r.channel];
   const seatedNow = r.state === "seated" && isToday;
@@ -583,6 +593,31 @@ function ViewBody({
         {cars.length > 0 && (
           <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Машины" : "Машина"}>
             <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
+          </DrawerSummaryItem>
+        )}
+        {showPass && (
+          <DrawerSummaryItem icon={<SquareParking />} label="Пропуск">
+            {canPass ? (
+              <label className="flex cursor-pointer items-center gap-2">
+                <Checkbox
+                  checked={passOrdered}
+                  disabled={passMark.busy(r)}
+                  onCheckedChange={(v) => void passMark.toggle(r, v === true)}
+                />
+                <span className={cn(!passOrdered && "font-medium text-amber-700 dark:text-amber-400")}>
+                  {passOrdered ? "Пропуск заказан" : passText(passPlates(r), false)}
+                </span>
+              </label>
+            ) : (
+              <span className={cn(!passOrdered && "font-medium text-amber-700 dark:text-amber-400")}>
+                {passText(passPlates(r), passOrdered)}
+              </span>
+            )}
+            {r.pass && passOrdered && (
+              <span className="block text-[13px] text-muted-foreground">
+                {[r.pass.by, formatClock(toDayMinutes(r.pass.orderedAt, day.businessDate, day.timezone))].filter(Boolean).join(" · ")}
+              </span>
+            )}
           </DrawerSummaryItem>
         )}
         {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}

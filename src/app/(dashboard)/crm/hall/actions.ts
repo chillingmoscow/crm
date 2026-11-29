@@ -93,3 +93,18 @@ export async function reservationCommand(
     };
   }, "Не удалось сохранить резерв");
 }
+
+/**
+ * «Пропуск заказан» у резерва с машинами (отметку можно снять). Ревизию резерва не
+ * меняет; повтор того же состояния база не записывает. Журнал пишет база.
+ */
+export async function reservationPass(id: string, ordered: boolean): Promise<ActionResult<{ id: string; ordered: boolean }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const on = z.boolean().parse(ordered);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_reservation_pass", { p_venue: venueId, p_id: rid, p_ordered: on });
+    if (error) throw new Error(error.message);
+    return z.object({ id: z.string(), ordered: z.boolean() }).parse(data);
+  }, "Не удалось сохранить отметку пропуска");
+}

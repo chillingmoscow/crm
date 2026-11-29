@@ -28,3 +28,4 @@ export const loadHallDay = track(server.loadHallDay);
 export const loadHallMonth = track(server.loadHallMonth);
 export const searchGuests = track(server.searchGuests);
 export const reservationCommand = track(server.reservationCommand);
+export const reservationPass = track(server.reservationPass);

@@ -60,6 +60,15 @@ async function hallScope(db: Awaited<ReturnType<typeof createClient>>, hallId: s
   return { accountId, venueId: row.venue_id, name: row.name };
 }
 
+/** Заведение активного аккаунта — до записи, как `scope()` в table-actions: не нашлось —
+ *  отказ, а не запись без строки журнала. */
+async function venueScope(db: Awaited<ReturnType<typeof createClient>>, venueId: string) {
+  const accountId = await getCachedActiveAccountId();
+  if (!accountId) return null;
+  const { data } = await db.from("venues").select("id").eq("id", venueId).eq("account_id", accountId).maybeSingle();
+  return data ? { accountId, venueId: data.id as string } : null;
+}
+
 // ── Hall CRUD ────────────────────────────────────────────────
 
 export async function getVenueHalls(venueId: string): Promise<Hall[]> {
@@ -85,6 +94,8 @@ export async function createVenueHall(
 
   const { db, user } = await getAuthDb();
   if (!user) return { hall: null, error: "Не авторизован" };
+  const scope = await venueScope(db, venueId);
+  if (!scope) return { hall: null, error: "Заведение не найдено" };
 
   // Compute next sort_order
   const { data: existing } = await db
@@ -105,13 +116,10 @@ export async function createVenueHall(
 
   if (error) return { hall: null, error: error.message };
   const hall = data as Hall;
-  const scope = await hallScope(db, hall.id);
-  if (scope) {
-    await writeAuditEvent({
-      accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.created",
-      entityType: "venue_hall", entityId: hall.id, details: { name: hall.name },
-    });
-  }
+  await writeAuditEvent({
+    accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.created",
+    entityType: "venue_hall", entityId: hall.id, details: { name: hall.name },
+  });
   return { hall, error: null };
 }
 
@@ -205,6 +213,8 @@ export async function saveHallLayout(
 ): Promise<{ updated_at: string | null; error: string | null }> {
   const { db, user } = await getAuthDb();
   if (!user) return { updated_at: null, error: "Не авторизован" };
+  const scope = await hallScope(db, hallId);
+  if (!scope) return { updated_at: null, error: "Зал не найден" };
 
   const now = new Date().toISOString();
 
@@ -224,12 +234,9 @@ export async function saveHallLayout(
     .single();
 
   if (error) return { updated_at: null, error: error.message };
-  const scope = await hallScope(db, hallId);
-  if (scope) {
-    await writeAuditEvent({
-      accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.layout_updated",
-      entityType: "venue_hall", entityId: hallId, details: { name: scope.name, objects: payload.objects.length },
-    });
-  }
+  await writeAuditEvent({
+    accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.layout_updated",
+    entityType: "venue_hall", entityId: hallId, details: { name: scope.name, objects: payload.objects.length },
+  });
   return { updated_at: data.updated_at as string, error: null };
 }

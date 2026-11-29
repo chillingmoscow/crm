@@ -152,3 +152,20 @@ test("залы", () => {
   assert.equal(venueHallPhrase("crm.venue_hall.deleted", { name: "Веранда" }).text, "удалил(а) зал «Веранда»");
   assert.deepEqual(venueHallPhrase("crm.venue_hall.layout_updated", { name: "Основной", objects: 12 }).lines, ["Объектов на схеме: 12"]);
 });
+
+test("залы: заведение и аккаунт известны до записи — строка журнала не пропускается", () => {
+  // Действия залов — server actions с Supabase, без моков их не вызвать; проверяем форму:
+  // в каждом изменяющем действии scope разрешается до записи, а журнал пишется без условия.
+  const src = read("src/app/(dashboard)/org/venues/[venueId]/hall-actions.ts");
+  assert.ok(!/if \(scope\)/.test(src), "журнал залов пишется только при найденном scope");
+  const fns = src.split(/(?=export async function )/).filter((f) => /\.(insert|update|delete|upsert)\(/.test(f));
+  assert.equal(fns.length, 4, "создание, переименование, удаление, схема");
+  for (const fn of fns) {
+    const name = /export async function (\w+)/.exec(fn)?.[1];
+    const scopeAt = fn.search(/Scope\(db,/);
+    const writeAt = fn.search(/\.(insert|update|delete|upsert)\(/);
+    assert.ok(scopeAt >= 0 && scopeAt < writeAt, `${name}: scope до записи`);
+    assert.ok(/if \(!scope\) return/.test(fn), `${name}: отказ без scope`);
+    assert.ok(fn.indexOf("writeAuditEvent") > writeAt, `${name}: журнал после записи`);
+  }
+});

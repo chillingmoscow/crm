@@ -132,6 +132,7 @@ export function TablesView() {
         </section>
       ))}
       <LateArrivalDialog ask={lateAsk} />
+      {drag.dialog}
     </div>
   );
 }

@@ -21,14 +21,15 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
 /**
  * Перетаскивание карточки в виде «Столы» (`TablesView`, правила — `src/lib/hall/drag.ts`).
  * `source` — эту карточку тащат; `target` — куда можно бросить то, что тащат:
- * «ok» — рамка, «refused» — карточка гаснет; `overlay` — плашка поверх карточки
+ * «ok» — синяя рамка, «soon» — можно, но скоро чужой резерв (янтарная рамка, бросок
+ * спросит подтверждение), «refused» — карточка гаснет; `overlay` — плашка поверх карточки
  * под указателем («Пересадить сюда», «Занят 21:00–23:00») или отказ базы после броска.
  */
 export type CardDrag = {
   draggable: boolean;
   source: boolean;
-  target: "ok" | "refused" | null;
-  overlay: { tone: "ok" | "refused" | "error"; text: string } | null;
+  target: "ok" | "soon" | "refused" | null;
+  overlay: { tone: "ok" | "soon" | "refused" | "error"; text: string } | null;
   onDragStart: (e: DragEvent<HTMLDivElement>) => void;
   onDragEnd: () => void;
   onDragOver: (e: DragEvent<HTMLDivElement>) => void;
@@ -178,6 +179,7 @@ export function TableCard({
         kind === "closed" && "border-dashed bg-transparent shadow-none",
         drag?.draggable && "md:cursor-grab md:active:cursor-grabbing",
         ((fitOk && !dragging) || selected || drag?.target === "ok") && "border-brand ring-2 ring-brand/15",
+        drag?.target === "soon" && "border-amber-500 ring-2 ring-amber-500/20",
         dim && "opacity-40 shadow-none",
         flash && "ring-4 ring-brand/30",
       )}
@@ -205,14 +207,16 @@ export function TableCard({
  * Плашка поверх карточки (как «тень» и запрет в графике, docs/design-system.md «Перетаскивание
  * в сетке»): лежит поверх, высота карточки не меняется. Отказ базы — `role="alert"`.
  */
-function DropOverlay({ tone, text }: { tone: "ok" | "refused" | "error"; text: string }) {
+function DropOverlay({ tone, text }: { tone: "ok" | "soon" | "refused" | "error"; text: string }) {
   return (
     <div
       role={tone === "error" ? "alert" : undefined}
       aria-hidden={tone === "error" ? undefined : true}
       className={cn(
         "pointer-events-none absolute inset-1.5 z-[1] flex items-center justify-center rounded-md border-2 border-dashed bg-background/90 px-4 text-center text-sm font-medium leading-snug",
-        tone === "ok" ? "border-brand/70 text-brand" : "border-destructive/60 text-destructive",
+        tone === "ok" ? "border-brand/70 text-brand"
+          : tone === "soon" ? "border-amber-500/70 text-amber-700 dark:text-amber-400"
+            : "border-destructive/60 text-destructive",
         tone === "error" && "motion-step-in",
       )}
     >

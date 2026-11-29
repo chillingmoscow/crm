@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
 import type { TableCardModel } from "@/lib/hall/card";
 import { dragSource, dropTargets, refusalText } from "@/lib/hall/drag";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
-import { firstName, type CardDrag } from "./table-card";
+import { firstName, guestCount, type CardDrag } from "./table-card";
 import { UNDO_TOAST_MS, useRequestKeys } from "./use-reservation-actions";
 
 /** Тип данных переноса: чужое (файл, текст) карточка не принимает. */
@@ -27,7 +29,9 @@ type Dragging = { r: HallDayReservation; fromIds: string[] };
  * правила «Пересадить»), в рамке, остальные гаснут; над столом — плашка
  * «Пересадить сюда» или почему нельзя. Без подтверждения: после броска —
  * уведомление с «Отменить» (обратный `move` на прежний стол: «Отменить» базы
- * пересадку не возвращает). Отказ базы — плашкой на карточке, куда бросили.
+ * пересадку не возвращает). Стол, к которому скоро придут по чужому резерву
+ * («Скоро придут»), — янтарная рамка, и бросок сначала спрашивает подтверждение
+ * (`dialog` — отрисовать в виде). Отказ базы — плашкой на карточке, куда бросили.
  * Данные после действия перечитывает `hall.apply` (серверным действием, см.
  * CLAUDE.md про запись адреса во время действия). `enabled` — широкий экран и
  * право менять резервы; иначе карточки не тащатся.
@@ -35,6 +39,7 @@ type Dragging = { r: HallDayReservation; fromIds: string[] };
 export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (tableId: string) => void }) {
   const hall = useHall();
   const { requestFor, forget } = useRequestKeys();
+  const { confirm, dialog } = useConfirm();
   const [dragging, setDragging] = useState<Dragging | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set());
@@ -120,14 +125,17 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
     const draggable = source !== null && !moving.has(source.id);
     const verdict = verdicts?.get(t.id);
     const isSource = dragging !== null && dragging.fromIds.includes(t.id);
-    const target = !dragging || !verdict || isSource ? null : verdict.ok ? "ok" : "refused";
+    const target = !dragging || !verdict || isSource ? null : verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused";
     let overlay: CardDrag["overlay"] = null;
     if (dragging && over === t.id && verdict && !isSource) {
       const text = verdict.ok
         // Без имени: «Пересадить Марина» не склоняется.
         ? dragging.r.state === "seated" ? `Пересадить за стол ${t.code}` : `Перенести резерв на стол ${t.code}`
         : refusalText(verdict);
-      if (text) overlay = { tone: verdict.ok ? "ok" : "refused", text };
+      const soonText = verdict.ok && verdict.soon
+        ? ` · в ${formatClock(verdict.soon.startMin)} резерв`
+        : "";
+      if (text) overlay = { tone: verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused", text: text + soonText };
     } else if (!dragging && failed?.tableId === t.id) {
       overlay = { tone: "error", text: failed.text };
     }
@@ -172,10 +180,26 @@ export function useTableDrag({ enabled, onDone }: { enabled: boolean; onDone: (t
           toast.info("Резерв изменили — посмотрите его ещё раз");
           return;
         }
-        void move(r, t);
+        void (async () => {
+          // На столе скоро чужой резерв — сначала спросить. Пока окно открыто, стол могли занять:
+          // тогда откажет база, и отказ появится на карточке.
+          const soon = verdict.soon;
+          if (soon) {
+            const seated = r.state === "seated";
+            const who = soon.guest ? `${firstName(soon.guest)}, ${guestCount(soon.partySize)}` : guestCount(soon.partySize);
+            const ok = await confirm({
+              tone: "warning",
+              title: seated ? `Пересадить за стол ${t.code}?` : `Перенести резерв на стол ${t.code}?`,
+              description: `За столом ${t.code} в ${formatClock(soon.startMin)} резерв: ${who}.`,
+              confirmLabel: seated ? "Пересадить" : "Перенести",
+            });
+            if (!ok) return;
+          }
+          await move(r, t);
+        })();
       },
     };
   };
 
-  return { cardDrag, dragging: dragging !== null };
+  return { cardDrag, dragging: dragging !== null, dialog };
 }

@@ -1,6 +1,7 @@
 import type { TableCardModel } from "./card.ts";
 import { formatClock } from "./time.ts";
 import { moveRanking } from "./mini-card.ts";
+import { tableState } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -22,8 +23,12 @@ export function dragSource<R extends HallReservation>(model: TableCardModel<R>):
 }
 
 export type DropRefusal = "same" | "closed" | "small" | "busy" | "no_console" | "not_vip";
-export type DropVerdict =
-  | { ok: true }
+export type DropVerdict<R extends HallReservation = HallReservation> =
+  /**
+   * `soon` — на столе скоро чужой резерв (статус «Скоро придут», до него ≤ 30 минут):
+   * бросить можно, но сначала хостес подтверждает.
+   */
+  | { ok: true; soon?: R }
   | { ok: false; reason: DropRefusal; busy?: { from: number; to: number; overstay: boolean } };
 
 /**
@@ -31,21 +36,35 @@ export type DropVerdict =
  * на новом месте, и вмещает гостей — те же правила, что у «Пересадить»
  * (`moveRanking`, а он — правило базы `tableBounds`). Свой стол — «same»
  * (бросок туда ничего не делает), закрытые и архивные — «closed». Пары
- * столов не предлагаются: бросок — всегда один стол.
+ * столов не предлагаются: бросок — всегда один стол. Подходящий стол, к
+ * которому скоро придут по чужому резерву (`soonOnTable`), — с `soon`.
  */
-export function dropTargets(
-  tables: HallTable[], rs: HallReservation[], r: HallReservation, nowMin: number,
-): Map<string, DropVerdict> {
+export function dropTargets<R extends HallReservation>(
+  tables: HallTable[], rs: R[], r: HallReservation, nowMin: number,
+): Map<string, DropVerdict<R>> {
   const ranking = moveRanking(tables, rs, r, nowMin);
-  const out = new Map<string, DropVerdict>();
+  const out = new Map<string, DropVerdict<R>>();
   for (const t of tables) out.set(t.id, { ok: false, reason: r.tableIds.includes(t.id) ? "same" : "closed" });
-  for (const row of ranking.fit) out.set(row.table.id, { ok: true });
+  const others = rs.filter((o) => o.id !== r.id);
+  for (const row of ranking.fit) {
+    const soon = soonOnTable(row.table, others, nowMin);
+    out.set(row.table.id, soon ? { ok: true, soon } : { ok: true });
+  }
   for (const row of ranking.unfit) {
     out.set(row.table.id, row.busy
       ? { ok: false, reason: row.reason, busy: { from: row.busy.from, to: row.busy.to, overstay: row.busy.overstay } }
       : { ok: false, reason: row.reason });
   }
   return out;
+}
+
+/**
+ * Чужой резерв, по которому к столу скоро придут: статус стола «Скоро придут»
+ * (`tableState`, до резерва ≤ 30 минут). null — такого нет.
+ */
+export function soonOnTable<R extends HallReservation>(t: HallTable, rs: R[], nowMin: number): R | null {
+  const s = tableState(t, rs, nowMin);
+  return s.status === "soon" && s.next ? (s.next as R) : null;
 }
 
 /** Подпись на погашенной карточке под указателем: почему сюда нельзя. null — подписи нет (свой стол). */

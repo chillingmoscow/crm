@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tableCard } from "./card.ts";
-import { dragSource, dropTargets, refusalText } from "./drag.ts";
+import { dragSource, dropTargets, refusalText, soonOnTable } from "./drag.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
@@ -78,4 +78,30 @@ test("drop targets: a booking needs the new table for its own time, not from now
   const v = dropTargets(tables, [r, day, late], r, NOW);
   assert.deepEqual(v.get("t2"), { ok: true });
   assert.equal(v.get("t3")?.ok, false);
+});
+
+test("drop targets: a table where guests are coming soon is allowed but flagged", () => {
+  const tables = [table("1"), table("2"), table("3")];
+  // Засиделись: резерв кончился в 20:00, сейчас 20:30 — новому столу они нужны лишь «сейчас».
+  const r = res("r", { state: "seated", startMin: 18 * 60, arrivedMin: 18 * 60, durationMin: 120 });
+  // К столу 2 придут в 20:50 (через 20 минут) — «Скоро придут».
+  const soon = res("s", { tableIds: ["t2"], startMin: 20 * 60 + 50, durationMin: 120 });
+  // К столу 3 — в 21:30, это ещё не «скоро».
+  const later = res("l", { tableIds: ["t3"], startMin: 21 * 60 + 30, durationMin: 120 });
+  const v = dropTargets(tables, [r, soon, later], r, NOW);
+  const t2 = v.get("t2");
+  assert.ok(t2?.ok);
+  assert.equal(t2.ok && t2.soon?.id, "s");
+  assert.deepEqual(v.get("t3"), { ok: true });
+  assert.equal(soonOnTable(tables[1], [soon], NOW)?.id, "s");
+  assert.equal(soonOnTable(tables[2], [later], NOW), null);
+});
+
+test("drop targets: a soon booking that overlaps the moved one stays a refusal", () => {
+  const tables = [table("1"), table("2")];
+  const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 180 });
+  const soon = res("s", { tableIds: ["t2"], startMin: 20 * 60 + 50, durationMin: 120 });
+  const v = dropTargets(tables, [r, soon], r, NOW);
+  assert.equal(v.get("t2")?.ok, false);
+  assert.equal(refusalText(v.get("t2")!), "Занят 20:50–22:50");
 });

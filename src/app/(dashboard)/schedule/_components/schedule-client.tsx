@@ -127,6 +127,7 @@ import {
 } from "./grid-row-person";
 import { toast } from "sonner";
 import { TemplateList } from "./template-list";
+import { TaskListView } from "./task-list-view";
 import { TemplateSortMenu, ViewMenu } from "./view-menu";
 import { DEFAULT_TEMPLATE_SORT, isTemplateSort, sortTemplates, type TemplateSort } from "@/lib/schedule/template-order";
 import { ScheduleImageMenu } from "./schedule-image-menu";
@@ -882,11 +883,6 @@ export function ScheduleClient({
           },
         )
       : [];
-  // Вид «Задачи»: строки только тех, у кого на неделе есть задачи, — пустые
-  // строки смен там лишние.
-  const gridStaff = showTasks
-    ? staff.filter((person) => weekTasks.some((task) => taskRowId(task) === person.user_id))
-    : staff;
   const taskCard = (task: TaskOccurrence, compact = true) => (
     <button
       key={task.id}
@@ -2069,7 +2065,7 @@ export function ScheduleClient({
                     (department === "all" || template.department_id === department)), templateSort)}
                   shifts={weekDateShifts}
                   visibleShifts={weekShifts}
-                  tasks={weekTasks}
+                  tasks={[]}
                   showVacancies={!search && publication === "all"}
                   onAssign={can("shift_create") && can("shift_assign")
                     ? (day, template) => create(day, null, template, true)
@@ -2087,18 +2083,35 @@ export function ScheduleClient({
                   renderTask={(task) => taskCard(task)}
                   empty={noData(Layers, "Нет смен по выбранным условиям", "Проверьте шаблоны смен или сбросьте фильтры.")}
                 />
-              ) : showTasks && calendarTasksWeek === week && calendarTasks && !weekTasks.length ? (
-                noData(
-                  ListChecks,
-                  "На этой неделе задач нет",
-                  canPlan
-                    ? "Задачи появляются у сотрудника в день смены. Настроить их можно в разделе «Задачи»."
-                    : "Задачи появляются у сотрудника в день смены.",
-                )
+              ) : showTasks ? (
+                // Вид «Задачи» — список по дням: смена, задача, ответственный,
+                // статус (Павел, 29.11.2026). Пока задачи недели грузятся — пусто.
+                calendarTasks && calendarTasksWeek === week ? (
+                  <TaskListView
+                    days={days}
+                    today={today}
+                    timezone={data.timezone}
+                    tasks={weekTasks}
+                    shifts={data.shifts}
+                    templates={templatesById}
+                    person={(id) => {
+                      const p = id ? roster.find((r) => r.user_id === id) : undefined;
+                      return p ? { name: name(p.user_id), avatar: p.avatar_url ?? null } : null;
+                    }}
+                    userId={data.userId}
+                    onOpen={setSelectedTask}
+                    empty={noData(
+                      ListChecks,
+                      "На этой неделе задач нет",
+                      canPlan
+                        ? "Задачи появляются у сотрудника в день смены. Настроить их можно в разделе «Задачи»."
+                        : "Задачи появляются у сотрудника в день смены.",
+                    )}
+                  />
+                ) : null
               ) : !staff.length &&
               !openShifts.length &&
-              !weekTrials.length &&
-              !weekTasks.length ? (
+              !weekTrials.length ? (
                 noData(
                   Users,
                   "Нет сотрудников для выбранных условий",
@@ -2126,7 +2139,7 @@ export function ScheduleClient({
                             {/* Сетка недели собрана вручную, поэтому подсказки у
                                 заголовков — через data-tip, как у иконок. */}
                             <span data-tip="Сотрудники в графике на этой неделе с учётом поиска и подразделения">
-                              Сотрудники · {gridStaff.length}
+                              Сотрудники · {staff.length}
                             </span>
                           </th>
                           {days.map((d) => (
@@ -2143,25 +2156,21 @@ export function ScheduleClient({
                             </th>
                           ))}
                           <th scope="col" className="w-16 border-b border-l p-2 text-xs font-medium">
-                            {showTasks ? (
-                              <span data-tip="Задачи сотрудника на этой неделе">Задачи</span>
-                            ) : (
-                              <span data-tip="Сумма часов смен сотрудника за неделю — по сменам, которые видны с текущими фильтрами, включая черновики">
-                                Часы
-                              </span>
-                            )}
+                            <span data-tip="Сумма часов смен сотрудника за неделю — по сменам, которые видны с текущими фильтрами, включая черновики">
+                              Часы
+                            </span>
                           </th>
                         </tr>
                       </thead>
                       <tbody>
                         {[
-                          ...gridStaff.map((s) => ({
+                          ...staff.map((s) => ({
                             id: s.user_id,
                             label: name(s.user_id),
                             role: s.role_name,
                             avatar: s.avatar_url,
                           })),
-                          ...(canPlan && ((!showTasks && openShifts.length > 0) || weekTasks.some((task) => !taskRowId(task)))
+                          ...(canPlan && openShifts.length > 0
                             ? [
                                 {
                                   id: null,
@@ -2202,22 +2211,8 @@ export function ScheduleClient({
                               >
                                 {dropGhost(d, s.id)}
                                 <div className="grid gap-1.5">
-                                  {showTasks
-                                    ? personShifts(s.id, d).map((shift) => (
-                                        // Вид «Задачи»: смена — только тихой строкой времени.
-                                        <span key={shift.id} className="px-0.5 text-xs tabular-nums text-muted-foreground">
-                                          {timeInZone(shift.starts_at, data.timezone)}–{timeInZone(shift.ends_at, data.timezone)}
-                                        </span>
-                                      ))
-                                    : personShifts(s.id, d).map((shift) => card(shift))}
-                                  {weekTasks
-                                    .filter(
-                                      (task) =>
-                                        task.business_date === d &&
-                                        taskRowId(task) === s.id,
-                                    )
-                                    .map((task) => taskCard(task))}
-                                  {can("shift_create") && !showTasks && !occupied(s.id, d) && (
+                                  {personShifts(s.id, d).map((shift) => card(shift))}
+                                  {can("shift_create") && !occupied(s.id, d) && (
                                     <Button
                                       variant="ghost"
                                       size="sm"
@@ -2281,7 +2276,6 @@ export function ScheduleClient({
                               </ContextMenu>
                             ))}
                             <td className="border-b border-l text-center text-xs font-medium tabular-nums">
-                              {showTasks ? weekTasks.filter((task) => taskRowId(task) === s.id).length : <>
                               {personShifts(s.id)
                                 .reduce(
                                   (sum, s) =>
@@ -2293,11 +2287,10 @@ export function ScheduleClient({
                                   0,
                                 )
                                 .toLocaleString("ru", { maximumFractionDigits: 1 })}{" "}ч
-                              </>}
                             </td>
                           </tr>
                         ))}
-                        {!showTasks && trialCandidates.length > 0 && (
+                        {trialCandidates.length > 0 && (
                           <tr className="bg-muted/50">
                             <th
                               colSpan={9}
@@ -2307,7 +2300,7 @@ export function ScheduleClient({
                             </th>
                           </tr>
                         )}
-                        {!showTasks && trialCandidates.map((candidate) => (
+                        {trialCandidates.map((candidate) => (
                             // Строка стажировки устроена как строка сотрудника:
                             // аватар, имя 13px, подпись 12px, те же отступы ячеек.
                             <tr
@@ -2357,8 +2350,6 @@ export function ScheduleClient({
                       {/* Итоги прижаты к низу окна сетки: при длинном списке
                           последняя строка не обрезается контейнером, а строки
                           прокручиваются под ней (как под закреплённой шапкой). */}
-{/* В виде «Задачи» часов нет — итоги смен там лишние. */}
-                      {!showTasks && (
                       <tfoot className="sticky bottom-0 z-20 [&_td]:shadow-[0_-1px_0_hsl(var(--border))] [&_th]:shadow-[0_-1px_0_hsl(var(--border))]">
                         <tr className="bg-muted">
                           <th scope="row" className="sticky left-0 z-10 bg-muted px-4 py-3 text-left text-xs font-medium">
@@ -2402,7 +2393,6 @@ export function ScheduleClient({
                           </td>
                         </tr>
                       </tfoot>
-                      )}
                     </table>
                   </div>
                   <div
@@ -2433,7 +2423,7 @@ export function ScheduleClient({
                               month: "long",
                             })}
                           </h3>
-                          {can("shift_create") && !showTasks && (
+                          {can("shift_create") && (
                             <Button
                               variant="ghost"
                               size="icon"
@@ -2447,7 +2437,7 @@ export function ScheduleClient({
                           )}
                         </div>
                         <div className="space-y-2 p-3">
-                          {!showTasks && (() => {
+                          {(() => {
                             // По началу смены: оптимистично добавленная или
                             // перенесённая смена иначе оказывается в конце, и
                             // линия «сейчас» встаёт не туда.
@@ -2462,10 +2452,7 @@ export function ScheduleClient({
                             const at = next === -1 ? items.length : next;
                             return [...items.slice(0, at), <NowLine key="now" time={nowTime} />, ...items.slice(at)];
                           })()}
-                          {weekTasks
-                            .filter((task) => task.business_date === d)
-                            .map((task) => taskCard(task, false))}
-                          {!showTasks && weekTrials
+                          {weekTrials
                             .filter((trial) => trialDay(trial) === d)
                             .map((trial) => (
                               <CandidateTrialCard
@@ -2476,21 +2463,17 @@ export function ScheduleClient({
                                 linked={canOpenCandidates}
                               />
                             ))}
-                          {showTasks
-                            ? !weekTasks.some((task) => task.business_date === d) && (
-                                <p className="text-sm text-muted-foreground">Задач нет</p>
-                              )
-                            : !weekShifts.some(
-                                (s) =>
-                                  dateInZone(s.starts_at, data.timezone) === d,
-                              ) &&
-                              !weekTrials.some(
-                                (trial) => trialDay(trial) === d,
-                              ) && (
-                                <p className="text-sm text-muted-foreground">
-                                  Смен нет
-                                </p>
-                              )}
+                          {!weekShifts.some(
+                              (s) =>
+                                dateInZone(s.starts_at, data.timezone) === d,
+                          ) &&
+                            !weekTrials.some(
+                              (trial) => trialDay(trial) === d,
+                            ) && (
+                              <p className="text-sm text-muted-foreground">
+                                Смен нет
+                              </p>
+                            )}
                           {/* Место под тень: появляется у всех дней сразу при
                               начале переноса, поэтому при движении ничего не
                               прыгает; тень — в дне под курсором. */}

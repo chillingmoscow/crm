@@ -1,4 +1,4 @@
-import { busySpans, reservationSpans, reservationStatus } from "./status.ts";
+import { displaySpans, reservationDisplaySpans, reservationStatus } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -70,13 +70,16 @@ export function hallGroups(
   ].filter((g) => g.tables.length > 0);
 }
 
-/** Доля столов в работе, занятых в минуту atMin (по `busySpans`: строки базы, засидевшиеся — до «сейчас»). */
+/**
+ * Доля столов в работе, занятых в минуту atMin — для показа (`displaySpans`:
+ * строки базы, засидевшиеся — до «сейчас», ушедшие засидевшиеся — до ухода).
+ */
 export function loadAt(tables: HallTable[], rs: HallReservation[], atMin: number, nowMin?: number): number {
   const live = tables.filter(isLiveTable);
   if (live.length === 0) return 0;
   let busy = 0;
   for (const t of live) {
-    const taken = rs.some((r) => busySpans(r, t.id, nowMin).some((b) => b.from <= atMin && atMin < b.to));
+    const taken = rs.some((r) => displaySpans(r, t.id, nowMin).some((b) => b.from <= atMin && atMin < b.to));
     if (taken) busy++;
   }
   return busy / live.length;
@@ -100,7 +103,7 @@ export function chartHours(rs: HallReservation[], nowMin: number, dayStartHour: 
   let from = DEFAULT_FROM;
   let to = DEFAULT_TO;
   const now = Number.isFinite(nowMin) ? nowMin : undefined;
-  for (const span of rs.flatMap((r) => reservationSpans(r, now))) {
+  for (const span of rs.flatMap((r) => reservationDisplaySpans(r, now))) {
     from = Math.min(from, Math.floor(span.from / 60) * 60);
     to = Math.max(to, Math.ceil(span.to / 60) * 60);
   }

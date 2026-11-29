@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { barBox, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange } from "./timeline.ts";
+import { fitsTable } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
@@ -193,4 +194,20 @@ test("bars: the server overstay flag hatches the tail even if the device clock l
   });
   const [bar] = tableBars(table(), [r], 1199, true); // часы устройства отстают
   assert.deepEqual([bar.from, bar.to, bar.overFrom], [1080, 1262, 1200]);
+});
+
+test("bars: departed overstayers are drawn until they left, hatched past the booking end", () => {
+  // Бронь 18:00–20:00, засиделись, стол закрыли в 20:40: база держит стол до 20:00.
+  const r = res({
+    id: "late-leave", state: "finished", startMin: 1080, arrivedMin: 1080, durationMin: 120, finishedMin: 1240,
+    stints: [{ tableId: "t1", fromMin: 1080, toMin: 1200, current: true }],
+  });
+  const [bar] = tableBars(table(), [r], 1300, true);
+  assert.deepEqual([bar.from, bar.to, bar.overFrom, bar.kind], [1080, 1240, 1200, "done"]);
+  // Проверки столов — по базе: с 20:00 стол свободен.
+  assert.equal(fitsTable(table(), [r], { startMin: 1200, durationMin: 60, partySize: 2 }).ok, true);
+  // Ушли раньше конца брони — без штриховки.
+  const early = res({ state: "finished", startMin: 1080, arrivedMin: 1080, durationMin: 120, finishedMin: 1150,
+    stints: [{ tableId: "t1", fromMin: 1080, toMin: 1150, current: true }] });
+  assert.deepEqual(tableBars(table(), [early], 1300, true).map((b) => [b.to, b.overFrom]), [[1150, null]]);
 });

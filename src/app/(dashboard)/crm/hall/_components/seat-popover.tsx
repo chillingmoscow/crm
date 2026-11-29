@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
+import { randomUuid } from "@/lib/hall/uuid";
 import type { GuestHit } from "@/lib/hall/map";
 import { tableState } from "@/lib/hall/status";
 import { formatClock, formatDuration } from "@/lib/hall/time";
@@ -51,7 +52,7 @@ export function SeatPopover({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды.
-  const [request] = useState(() => crypto.randomUUID());
+  const [request] = useState(() => randomUuid());
 
   // Следующая бронь стола — от «сейчас», а не от момента открытия окна.
   const state = tableState(table, hall.day.reservations, hall.nowMin);

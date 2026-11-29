@@ -57,12 +57,21 @@ function editValueOf(r: HallDayReservation, date: string): EditValue {
   };
 }
 
-/** «Бронь изменили с другого устройства: время и стол» — что подменилось живой бронью. */
-function theirsText(fields: EditField[]): string {
+const fieldList = (fields: EditField[]) => {
   const names = fields.map((f) => EDIT_FIELD_LABEL[f]);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} и ${names.at(-1)}` : names[0];
-  return names.length
-    ? `Бронь изменили с другого устройства: ${list} — как сейчас в брони. Ваши правки остались, проверьте и сохраните.`
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} и ${names.at(-1)}` : names[0];
+};
+
+/**
+ * «Бронь изменили с другого устройства: время — как сейчас в брони; число гостей
+ * изменили и там, оставлено ваше» — что подменилось живой бронью и где осталась правка хостес.
+ */
+function theirsText(taken: EditField[], kept: EditField[]): string {
+  const parts: string[] = [];
+  if (taken.length) parts.push(`${fieldList(taken)} — как сейчас в брони`);
+  if (kept.length) parts.push(`${fieldList(kept)} — изменили и там, оставлено ваше`);
+  return parts.length
+    ? `Бронь изменили с другого устройства: ${parts.join("; ")}. Проверьте и сохраните.`
     : "Бронь изменили с другого устройства. Ваши правки остались, проверьте и сохраните.";
 }
 
@@ -132,12 +141,12 @@ export function useReservationEdit({
       return;
     }
     const live = editValueOf(r, screenDate);
-    const { value, theirs } = rebaseEdit(base.value, { ...when, tableIds }, live);
+    const { value, taken, kept } = rebaseEdit(base.value, { ...when, tableIds }, live);
     setBase({ value: live, revision: r.revision });
     setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
     setTableIds(value.tableIds);
     setError(null);
-    setNotice(theirsText(theirs));
+    setNotice(theirsText(taken, kept));
   }, [active, gone, pending, base, when, tableIds, r, screenDate, onClosed]);
 
   // Другой день: его столы и брони читаем при входе на шаг «Стол».

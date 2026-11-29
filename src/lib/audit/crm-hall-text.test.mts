@@ -116,6 +116,9 @@ test("создание, закрытие, отмена, неявка, возвр
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "seat" }).text, "отменил(а) посадку по брони");
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "finish", tables: ["4"] }).text, "вернул(а) гостей за стол 4");
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "create" }).text, "отменил(а) только что созданную бронь");
+  // Возврат отменённой брони и снятие неявки — не «удалил бронь».
+  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "cancel" }).text, "вернул(а) отменённую бронь");
+  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "no_show" }).text, "снял(а) отметку о неявке по брони");
 });
 
 test("справочник столов", () => {

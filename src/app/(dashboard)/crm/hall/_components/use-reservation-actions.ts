@@ -4,6 +4,7 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
@@ -57,7 +58,7 @@ export function useRequestKeys() {
   const requestFor = useCallback((key: string) => {
     let request = requests.current.get(key);
     if (!request) {
-      request = crypto.randomUUID();
+      request = randomUuid();
       requests.current.set(key, request);
     }
     return request;

@@ -1,5 +1,5 @@
 import { chartHours } from "./overview.ts";
-import { busySpans, fitsTable, reservationStatus } from "./status.ts";
+import { displaySpans, fitsTable, reservationStatus } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -55,14 +55,14 @@ export type BarKind = "seated" | "booked" | "late" | "done";
 export type TimelineBar<R extends HallReservation = HallReservation> = {
   r: R;
   /**
-   * Отрезок плашки — занятость стола по строкам базы (`busySpans`): сидят — с
+   * Отрезок плашки — занятость стола по строкам базы (`displaySpans`): сидят — с
    * прихода (на новом столе после пересадки — с пересадки) до конца брони или до
-   * «сейчас», ушли — до ухода.
+   * «сейчас», ушли — до ухода (засидевшиеся — со штриховкой сверх брони).
    */
   from: number;
   to: number;
   kind: BarKind;
-  /** Сидят сверх брони: с этой минуты плашка заштрихована; иначе null. */
+  /** Сидят (или сидели, если ушли) сверх брони: с этой минуты плашка заштрихована; иначе null. */
   overFrom: number | null;
   /** Прежний стол брони: гостей пересадили, отрезок — до пересадки (серая плашка). */
   moved: boolean;
@@ -83,7 +83,8 @@ export function tableBars<R extends HallReservation>(
   const bars: TimelineBar<R>[] = [];
   for (const r of rs) {
     const end = r.startMin + r.durationMin;
-    for (const span of busySpans(r, t.id, now)) {
+    // Показ: ушедшие засидевшиеся — до ухода (`displaySpans`), сверх брони — штриховка.
+    for (const span of displaySpans(r, t.id, now)) {
       let kind: BarKind = "booked";
       if (!span.current || r.state === "finished") kind = "done";
       else if (r.state === "seated") kind = "seated";
@@ -93,7 +94,8 @@ export function tableBars<R extends HallReservation>(
         from: span.from,
         to: Math.max(span.from, span.to),
         kind,
-        overFrom: span.current && r.state === "seated" && isToday && span.overstay ? Math.max(span.from, end) : null,
+        overFrom: span.current && ((r.state === "seated" && isToday && span.overstay) || (r.state === "finished" && span.to > end))
+          ? Math.max(span.from, end) : null,
         moved: !span.current,
       });
     }

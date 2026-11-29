@@ -166,19 +166,29 @@ export type EditDraft = Omit<EditValue, "startMin"> & { startMin: number | null 
 /**
  * «Изменить» после чужой правки брони: перенести правку на живую бронь. Поля,
  * которые хостес уже поменяла (отличаются от `base` — брони на момент
- * «Изменить»), остаются её; остальные берутся из живой брони. `theirs` — что
- * изменили с другого устройства (живая бронь против `base`), для подсказки.
+ * «Изменить»), остаются её; остальные берутся из живой брони. Для подсказки:
+ * `taken` — изменённое с другого устройства и взятое из живой брони, `kept` —
+ * изменённое и там, и хостес: оставлено её значение.
  * Сохраняется потом с ревизией живой брони и `updateInput(live, value)`.
  */
-export function rebaseEdit(base: EditValue, draft: EditDraft, live: EditValue): { value: EditDraft; theirs: EditField[] } {
+export function rebaseEdit(
+  base: EditValue, draft: EditDraft, live: EditValue,
+): { value: EditDraft; taken: EditField[]; kept: EditField[] } {
   const timeOf = (v: EditDraft) => `${v.date}|${v.startMin}`;
   const wantsOf = (v: EditDraft) => `${v.console}|${v.vip}`;
-  const mine = {
+  const mine: Record<EditField, boolean> = {
     time: timeOf(draft) !== timeOf(base),
     duration: draft.durationMin !== base.durationMin,
     party: draft.partySize !== base.partySize,
     tables: !sameSet(draft.tableIds, base.tableIds),
     wants: wantsOf(draft) !== wantsOf(base),
+  };
+  const theirs: Record<EditField, boolean> = {
+    time: timeOf(live) !== timeOf(base),
+    duration: live.durationMin !== base.durationMin,
+    party: live.partySize !== base.partySize,
+    tables: !sameSet(live.tableIds, base.tableIds),
+    wants: wantsOf(live) !== wantsOf(base),
   };
   const value: EditDraft = {
     date: mine.time ? draft.date : live.date,
@@ -189,11 +199,10 @@ export function rebaseEdit(base: EditValue, draft: EditDraft, live: EditValue): 
     console: mine.wants ? draft.console : live.console,
     vip: mine.wants ? draft.vip : live.vip,
   };
-  const theirs: EditField[] = [];
-  if (timeOf(live) !== timeOf(base)) theirs.push("time");
-  if (live.durationMin !== base.durationMin) theirs.push("duration");
-  if (live.partySize !== base.partySize) theirs.push("party");
-  if (!sameSet(live.tableIds, base.tableIds)) theirs.push("tables");
-  if (wantsOf(live) !== wantsOf(base)) theirs.push("wants");
-  return { value, theirs };
+  const fields = Object.keys(mine) as EditField[];
+  return {
+    value,
+    taken: fields.filter((f) => theirs[f] && !mine[f]),
+    kept: fields.filter((f) => theirs[f] && mine[f]),
+  };
 }

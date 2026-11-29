@@ -201,7 +201,11 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
             ? `вернул(а) гостей ${za(tables)}`.trim()
             : what === "walk_in"
               ? "отменил(а) посадку без брони"
-              : "отменил(а) только что созданную бронь";
+              : what === "cancel"
+                ? "вернул(а) отменённую бронь"
+                : what === "no_show"
+                  ? "снял(а) отметку о неявке по брони"
+                  : "отменил(а) только что созданную бронь";
       return { text, lines };
     }
     case "updated": {

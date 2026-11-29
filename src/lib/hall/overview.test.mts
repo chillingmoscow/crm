@@ -133,3 +133,12 @@ test("hall groups: one group for a chosen hall or a single hall, else per hall w
   ]);
   assert.deepEqual(hallGroups([...halls, { id: "h3", name: "Пусто" }], ts.slice(0, 2), null).map((g) => g.id), ["h1", "h2"]);
 });
+
+test("overview load shows departed overstayers until they left", () => {
+  const r = res("late-leave", {
+    state: "finished", startMin: 1080, arrivedMin: 1080, durationMin: 120, finishedMin: 1240,
+    stints: [{ tableId: "t1", fromMin: 1080, toMin: 1200, current: true }],
+  });
+  assert.equal(loadAt([table("t1")], [r], 1220, 1300), 1, "20:20 — guests still sat there");
+  assert.equal(loadAt([table("t1")], [r], 1240, 1300), 0);
+});

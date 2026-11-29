@@ -6,6 +6,7 @@ import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/client";
 import type { HallDay } from "./map";
 import { businessDate } from "./time";
+import { randomUuid } from "./uuid";
 
 /** Опрос, пока живой канал не подключён, упал или последнее чтение не удалось. */
 const POLL_MS = 20_000;
@@ -47,6 +48,7 @@ export type HallDayState = {
 };
 
 type Clock = { serverMs: number; baseMin: number; at: number };
+
 
 function clockOf(day: HallDay, at: number): Clock {
   return { serverMs: Date.parse(day.now), baseMin: day.nowMin, at };
@@ -210,8 +212,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     };
     // Своя тема на каждую подписку: realtime-js на ту же тему отдаёт уже существующий
     // канал, а removeChannel прежнего ещё не закончился — новый эффект получил бы уходящий.
+    // randomUuid — и без защищённого контекста (станция по http в сети заведения).
     const channel = supabase
-      .channel(`hall:${venueId}:${crypto.randomUUID()}`)
+      .channel(`hall:${venueId}:${randomUuid()}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "reservations", filter: `venue_id=eq.${venueId}` },

@@ -382,7 +382,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
             ? [{ text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0].code} освободится`, kind: "keep" as const }]
             : []),
           ...(guest ? [{ text: shownConfirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
-          { text: "Ошиблись — «Отменить» в уведомлении вернёт бронь в течение 5 минут", kind: "info" as const },
+          { text: "Ошиблись — нажмите «Отменить» в уведомлении сразу после этого", kind: "info" as const },
         ]}
         restriction={day.canCancel ? undefined : "Нет права отменять брони. Попросите управляющего"}
         busy={confirmBusy}

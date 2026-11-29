@@ -124,6 +124,24 @@ export function busySpans(r: HallReservation, tableId: string, nowMin?: number):
   });
 }
 
+/**
+ * Отрезки для показа (таймлайн, «Обзор»): как `busySpans`, но ушедшие
+ * засидевшиеся — до фактического ухода. База держит стол за ушедшими не дольше
+ * брони, и проверки столов идут по `busySpans`; а на экране хвост сверх брони
+ * виден (штриховкой), чтобы разбор вечера не показывал стол свободным, пока
+ * за ним сидели.
+ */
+export function displaySpans(r: HallReservation, tableId: string, nowMin?: number): BusySpan[] {
+  const finished = r.state === "finished" ? r.finishedMin : null;
+  return busySpans(r, tableId, nowMin).map((b) =>
+    b.current && finished !== null && finished > b.to ? { ...b, to: finished } : b);
+}
+
+/** Вся показываемая занятость брони за день, по всем её столам (`displaySpans`). */
+export function reservationDisplaySpans(r: HallReservation, nowMin?: number): BusySpan[] {
+  return reservationTableIds(r).flatMap((id) => displaySpans(r, id, nowMin));
+}
+
 /** Столы, которые бронь занимала в этот день: строки базы (и прежние столы после пересадки) или текущие столы. */
 export function reservationTableIds(r: HallReservation): string[] {
   return r.stints ? [...new Set(r.stints.map((s) => s.tableId))] : r.tableIds;

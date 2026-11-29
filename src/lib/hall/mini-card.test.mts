@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, seatedSummary, updateInput, type EditValue,
+  editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
 import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -194,4 +194,26 @@ test("edit: a kept table with an empty period still keeps its since", () => {
   // в stints строки нет, но since приходит отдельно. Продлевают до 22:00.
   const r = res("r", { startMin: 18 * 60, durationMin: 120, tableIds: ["t2"], stints: [], tableSinceMin: { t2: 20 * 60 + 30 } });
   assert.deepEqual(editPeriodFor(r, { startMin: 18 * 60, durationMin: 240 }, 20 * 60 + 40)("t2"), { startMin: 20 * 60 + 30, endMin: 22 * 60 });
+});
+
+test("edit after someone else's change: keeps what the hostess edited, takes the live rest, says what changed", () => {
+  const base: EditValue = { date: "2026-11-28", startMin: 1200, durationMin: 120, partySize: 2, tableIds: ["t1"], console: false, vip: false };
+  // Хостес поменяла гостей (4) и время (20:30); на другом устройстве — продолжительность и стол.
+  const draft = { ...base, startMin: 1230, partySize: 4 };
+  const live: EditValue = { ...base, durationMin: 180, tableIds: ["t2"] };
+  const { value, theirs } = rebaseEdit(base, draft, live);
+  assert.deepEqual(value, { ...base, startMin: 1230, partySize: 4, durationMin: 180, tableIds: ["t2"] });
+  assert.deepEqual(theirs, ["duration", "tables"]);
+  // Сохранение — от живой брони: уходят только поля хостес.
+  assert.deepEqual(Object.keys(updateInput(live, { ...value, startMin: 1230 }, "Europe/Moscow")).sort(), ["businessDate", "partySize", "startsAt"]);
+});
+
+test("edit after someone else's change of the same field: the hostess's value wins", () => {
+  const base: EditValue = { date: "2026-11-28", startMin: 1200, durationMin: 120, partySize: 2, tableIds: ["t1"], console: false, vip: false };
+  const { value, theirs } = rebaseEdit(base, { ...base, partySize: 5 }, { ...base, partySize: 3, vip: true });
+  assert.equal(value.partySize, 5);
+  assert.equal(value.vip, true, "untouched wants come from the live booking");
+  assert.deepEqual(theirs, ["party", "wants"]);
+  // Время ещё не выбрано (стёрли) — это правка хостес, живое время его не подменяет.
+  assert.equal(rebaseEdit(base, { ...base, startMin: null }, { ...base, startMin: 1260 }).value.startMin, null);
 });

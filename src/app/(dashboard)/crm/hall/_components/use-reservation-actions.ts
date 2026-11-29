@@ -4,7 +4,6 @@ import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
-import { lateness } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
@@ -14,6 +13,7 @@ import { firstName } from "./table-card";
 /** «Отменить» в уведомлении: база разрешает вернуть своё действие 5 минут, кнопка живёт 15 с. */
 export const UNDO_TOAST_MS = 15_000;
 
+/** Один порог для всех действий «Зала» (кнопки, окна, ссылка `?create=reservation`): уже — только просмотр. */
 const WIDE_QUERY = "(min-width: 768px)";
 const subscribeWide = (onChange: () => void) => {
   const mql = window.matchMedia(WIDE_QUERY);
@@ -26,8 +26,22 @@ const subscribeWide = (onChange: () => void) => {
  * на сервере — false: тап на телефоне до запуска эффектов ничего не откроет.
  */
 export function useWideScreen(): boolean {
-  return useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE_QUERY).matches, () => false);
+  return useSyncExternalStore(subscribeWide, isWideScreen, () => false);
 }
+
+/** Широкий ли экран сейчас — для эффектов, которым нельзя ждать гидратации `useWideScreen`. */
+export function isWideScreen(): boolean {
+  return typeof window !== "undefined" && window.matchMedia(WIDE_QUERY).matches;
+}
+
+/** Что отменяет «Отменить» в уведомлении. */
+export type UndoWhat = "seat" | "finish" | "cancel" | "no_show";
+const UNDO_TEXT: Record<UndoWhat, { done: string; failed: string }> = {
+  seat: { done: "Посадка отменена", failed: "Не удалось отменить посадку" },
+  finish: { done: "Гости снова за столом", failed: "Не удалось вернуть гостей за стол" },
+  cancel: { done: "Бронь восстановлена", failed: "Не удалось вернуть бронь" },
+  no_show: { done: "Неявка отменена, бронь снова ждёт гостей", failed: "Не удалось отменить неявку" },
+};
 
 /** «за столом 3» / «за столами 3, 4» — для уведомлений. */
 const tablesText = (tables: HallTable[]) =>
@@ -65,29 +79,36 @@ export function useRequestKeys() {
  */
 export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
   const hall = useHall();
-  const [arriving, setArriving] = useState<string | null>(null);
+  // Брони, у которых сейчас идёт «Пришли» или «Закрыть стол»: у каждой своя кнопка, и
+  // действие у одного стола не глушит другой (повтор той же брони — пропускается).
+  const [arriving, setArriving] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlight = useRef(new Set<string>());
+  const track = useCallback((id: string, on: boolean) => {
+    if (on) inFlight.current.add(id);
+    else inFlight.current.delete(id);
+    setArriving(new Set(inFlight.current));
+  }, []);
   const { requestFor, forget } = useRequestKeys();
 
-  /** «Отменить» в уведомлении: вернуть посадку или закрытие стола (`revert`). */
-  const undo = useCallback(async (result: SeatedResult, tableId: string, what: "seat" | "finish" = "seat") => {
+  /** «Отменить» в уведомлении: вернуть посадку, закрытие стола, отмену брони или неявку (`revert`). */
+  const undo = useCallback(async (result: SeatedResult, tableId: string | null, what: UndoWhat = "seat") => {
     const key = `revert:${result.id}:${result.revision}`;
     try {
       await hall.apply(await reservationCommand("revert", {
         id: result.id, revision: result.revision, request: requestFor(key), input: {},
       }));
       forget(key);
-      onDone?.(tableId);
-      toast.success(what === "finish" ? "Гости снова за столом" : "Посадка отменена");
+      if (tableId) onDone?.(tableId);
+      toast.success(UNDO_TEXT[what].done);
     } catch (e) {
-      toast.error(errorText(e, what === "finish" ? "Не удалось вернуть гостей за стол" : "Не удалось отменить посадку"));
+      toast.error(errorText(e, UNDO_TEXT[what].failed));
     }
   }, [hall, onDone, requestFor, forget]);
 
   /** «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». */
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
-    if (arriving) return false;
-    setArriving(r.id);
-    const late = lateness(r.startMin, hall.nowMin, r.channel);
+    if (inFlight.current.has(r.id)) return false;
+    track(r.id, true);
     const key = `seat:${r.id}:${r.revision}`;
     const flashId = tables[0]?.id ?? r.tableIds[0];
     try {
@@ -96,6 +117,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       }));
       forget(key);
       onDone?.(flashId);
+      // Опоздание — то, что записала база (её «сейчас»), а не часы экрана.
+      const late = result.lateMin ?? 0;
       toast.success(
         `${firstName(r.guest)} за ${tablesText(tables)}${late > 0 ? ` · опоздание ${late} мин записано в историю` : ""}`,
         { duration: UNDO_TOAST_MS, action: { label: "Отменить", onClick: () => void undo(result, flashId) } },
@@ -107,14 +130,14 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       else toast.error(text);
       return false;
     } finally {
-      setArriving(null);
+      track(r.id, false);
     }
-  }, [arriving, hall, onDone, undo, requestFor, forget]);
+  }, [track, hall, onDone, undo, requestFor, forget]);
 
   /** «Закрыть стол»: сидят → ушли, уведомление «Стол N свободен» с «Отменить». */
   const finish = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
-    if (arriving) return false;
-    setArriving(r.id);
+    if (inFlight.current.has(r.id)) return false;
+    track(r.id, true);
     const key = `finish:${r.id}:${r.revision}`;
     const flashId = tables[0]?.id ?? r.tableIds[0];
     try {
@@ -135,9 +158,9 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       else toast.error(text);
       return false;
     } finally {
-      setArriving(null);
+      track(r.id, false);
     }
-  }, [arriving, hall, onDone, undo, requestFor, forget]);
+  }, [track, hall, onDone, undo, requestFor, forget]);
 
   return { arriving, arrive, finish, undo, requestFor, forget };
 }

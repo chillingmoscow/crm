@@ -17,6 +17,7 @@ import { depositFor } from "@/lib/hall/deposit";
 import type { HallDay } from "@/lib/hall/map";
 import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { BookingStepDetails, depositAmountValue, needsPhone, type BookingChannel, type DetailsValue } from "./booking-step-details";
@@ -73,7 +74,11 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     const date = hall.isPast ? today : screenDate;
     const start = prefill.startMin;
     const ok = start !== undefined && !hall.isPast && startAllowed(start, date === today ? nowToday : null);
-    return { date, startMin: ok ? start : null, durationMin: DEFAULT_DURATION_MIN, partySize: 2, console: false, vip: false };
+    // «Подобрать стол» → «Забронировать»: условия подбора переходят в бронь.
+    return {
+      date, startMin: ok ? start : null, durationMin: prefill.durationMin ?? DEFAULT_DURATION_MIN, partySize: prefill.partySize ?? 2,
+      console: prefill.console ?? false, vip: prefill.vip ?? false,
+    };
   });
   const [tableIds, setTableIds] = useState<string[]>(prefill.tableIds ?? []);
   const [created, setCreated] = useState<Created | null>(null);
@@ -243,6 +248,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         }));
         revision = res.revision;
         sentDetails.current = detailsJson;
+        if (res.carsDropped) {
+          toast.info(`В карточке гостя уже 20 машин: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в бронь`);
+        }
         // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
         setCreated((c) => (c ? { ...c, revision } : c));
       }
@@ -339,6 +347,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         open={open}
         onOpenChange={(next) => {
           if (next) return;
+          // Пока бронь создаётся (или пишутся детали), панель не закрывается: бронь всё
+          // равно создалась бы, а хостес не увидела бы ни уведомления, ни «Деталей».
+          if (pending) return;
           if (created) skip();
           else guard(onClose);
         }}
@@ -463,7 +474,9 @@ export function WizardSteps({
           </>
         );
         return (
-          <li key={text} className="contents">
+          // Пункт — сам элемент списка (без display: contents: часть браузеров тогда теряет
+          // роль пункта); линия к шагу — внутри пункта и растягивает его.
+          <li key={text} className={cn("flex items-center gap-2", i > 0 && "min-w-0 flex-1")}>
             {i > 0 && <span aria-hidden className="h-px min-w-3 flex-1 bg-border" />}
             {clickable ? (
               <button

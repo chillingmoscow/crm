@@ -66,7 +66,8 @@ type ListActions = {
   /** Ширина экрана позволяет действия (≥ 768px, после гидратации). */
   wide: boolean;
   canAct: boolean;
-  arriving: string | null;
+  /** Брони, у которых сейчас идёт «Пришли». */
+  arriving: ReadonlySet<string>;
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   tablesOf: (r: HallDayReservation) => HallTable[];
 };
@@ -153,7 +154,7 @@ function ArriveCell({ r }: { r: HallDayReservation }) {
         size="sm"
         variant="outline"
         className="h-8"
-        status={arriving === r.id ? "pending" : undefined}
+        status={arriving.has(r.id) ? "pending" : undefined}
         onClick={(e) => {
           e.stopPropagation();
           if (wide) void arrive(r, tablesOf(r));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import Link from "next/link";
 import {
@@ -35,7 +35,7 @@ import { useHall } from "./hall-context";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
 import { CHANNEL } from "./reservations-view";
 import { firstName, GuestAvatar, guestCount, NO_GUEST } from "./table-card";
-import { useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
 /**
  * Мини-карточка брони — панель «Просмотр» (DS «Боковая панель», тип Б;
@@ -61,14 +61,25 @@ export function ReservationDrawer({ open, reservationId, onClose }: { open: bool
   if (live) last.current = live;
   const r = live ?? last.current;
   if (!r) return null;
-  return <ReservationPanel r={r} open={open && live !== null} onClose={onClose} />;
+  return <ReservationPanel r={r} gone={live === null} open={open && live !== null} onClose={onClose} />;
 }
 
 type Mode = "view" | "edit" | "move";
 const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
-type Confirm = "no_show" | "cancel";
+type ConfirmKind = "no_show" | "cancel";
+/** Открытое подтверждение: что и по какой ревизии брони (её видела хостес, открывая окно). */
+type Confirm = { kind: ConfirmKind; revision: number };
 
-function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: boolean; onClose: () => void }) {
+/** Первое поле шага — фокус после «Изменить», «Пересадить» и смены шага (кнопка, по которой нажали, пропала). */
+const FIRST_FIELD = 'input:not([disabled]), textarea:not([disabled]), [role="combobox"]:not([aria-disabled="true"]), [role="radio"], button:not([disabled])';
+
+function ReservationPanel({ r, gone, open, onClose }: {
+  r: HallDayReservation;
+  /** Брони больше нет в этом дне (перенесли на другой день, удалили): на экране — последняя копия. */
+  gone: boolean;
+  open: boolean;
+  onClose: () => void;
+}) {
   const hall = useHall();
   const { day, nowMin, isToday, isPast, today } = hall;
   const wide = useWideScreen();
@@ -89,9 +100,9 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   const toView = () => setMode("view");
   // «Назад» из правки с изменениями спрашивает, как и закрытие панели (`guard` — ниже).
   const backGuard = useRef<(action: () => void) => void>((action) => action());
-  const edit = useReservationEdit({ r, onBack: () => backGuard.current(toView), onSaved: toView });
+  const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, onBack: toView, onMoved: toView });
-  const { arriving, arrive, finish, requestFor, forget } = useReservationActions();
+  const { arriving, arrive, finish, undo, requestFor, forget } = useReservationActions();
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
@@ -103,7 +114,8 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   const [reason, setReason] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
-  const openConfirm = (c: Confirm) => {
+  const openConfirm = (kind: ConfirmKind) => {
+    const c = { kind, revision: r.revision };
     setReason("");
     // Попытка с неизвестным исходом ещё не разрешена — сказать, почему причина закреплена.
     setConfirmError(sent[confirmKey(c)] ? FROZEN_TEXT : null);
@@ -115,25 +127,36 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   // отказом значит «ничего не записано»: закреплённое снимается, следующая попытка —
   // с новым ключом и тем, что введено.
   const [sent, setSent] = useState<Record<string, { reason: string | null }>>({});
-  const confirmKey = (c: Confirm) => `${c}:${r.id}:${r.revision}`;
+  const confirmKey = (c: Confirm) => `${c.kind}:${r.id}:${c.revision}`;
   const frozen = confirm ? sent[confirmKey(confirm)] : undefined;
-  const closeBooking = async (action: Confirm) => {
+  // Бронь изменилась, пока окно открыто (посадили с другого устройства, или попытка с
+  // неизвестным исходом на самом деле прошла): окно закрывается — команда ушла бы не к
+  // той брони, что видела хостес.
+  useEffect(() => {
+    if (!confirm || confirmBusy) return;
+    if (r.revision === confirm.revision && r.state === "booked") return;
+    setConfirm(null);
+    toast.info(r.state === "booked" ? "Бронь изменили — посмотрите её ещё раз" : "Бронь уже в другом состоянии");
+  }, [confirm, confirmBusy, r.revision, r.state]);
+  const closeBooking = async (c: Confirm) => {
     if (confirmBusy) return;
-    const key = confirmKey(action);
+    const action = c.kind;
+    const key = confirmKey(c);
     const input = sent[key] ?? { reason: reason.trim() || null };
     setConfirmBusy(true);
     setConfirmError(null);
     try {
       let result;
       try {
-        result = await reservationCommand(action, { id: r.id, revision: r.revision, request: requestFor(key), input });
+        result = await reservationCommand(action, { id: r.id, revision: c.revision, request: requestFor(key), input });
       } catch {
         setSent((m) => ({ ...m, [key]: input }));
         setConfirmError(FROZEN_TEXT);
         return;
       }
+      let done: { id: string; revision: number };
       try {
-        await hall.apply(result);
+        done = await hall.apply(result);
       } catch (e) {
         forget(key);
         setSent((m) => Object.fromEntries(Object.entries(m).filter(([k]) => k !== key)));
@@ -141,9 +164,13 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
         return;
       }
       forget(key);
+      // Как посадку и закрытие стола, отмену и неявку можно вернуть своим действием в течение 5 минут.
       toast.success(action === "cancel"
         ? `Бронь на ${formatClock(r.startMin)} отменена · ${firstName(guest)}`
-        : `Неявка записана · ${firstName(guest)}, ${formatClock(r.startMin)}`);
+        : `Неявка записана · ${firstName(guest)}, ${formatClock(r.startMin)}`, {
+        duration: UNDO_TOAST_MS,
+        action: { label: "Отменить", onClick: () => void undo(done, null, action) },
+      });
       setConfirm(null);
       onClose();
     } finally {
@@ -196,7 +223,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
     }
   };
 
-  const busy = arriving !== null || attachPending;
+  const busy = arriving.has(r.id) || attachPending;
   const viewFooter = (() => {
     if (!canAct) return undefined;
     if (attach) {
@@ -213,13 +240,14 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
     if (r.state === "booked") {
       return (
         <>
-          {isToday && <Button variant="outline" disabled={busy} onClick={() => openConfirm("no_show")}>Не пришли</Button>}
+          {/* Неявку база принимает только после начала брони — до него кнопки нет. */}
+          {isToday && nowMin >= r.startMin && <Button variant="outline" disabled={busy} onClick={() => openConfirm("no_show")}>Не пришли</Button>}
           <Button variant="outline" disabled={busy} onClick={() => { edit.begin(); setMode("edit"); }}>Изменить</Button>
           <Button variant="outline" disabled={busy} onClick={() => { move.begin(); setMode("move"); }}>Пересадить</Button>
           {isToday && (
             <Button
               disabled={busy}
-              status={arriving === r.id ? "pending" : undefined}
+              status={arriving.has(r.id) ? "pending" : undefined}
               onClick={() => void arrive(r, tables, setError).then((ok) => ok && onClose())}
             >
               <Check />
@@ -246,7 +274,17 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
           <PopoverTrigger asChild>
             <Button variant="outline" disabled={busy}>Продлить</Button>
           </PopoverTrigger>
-          <PopoverContent side="top" align="end" sideOffset={8} className="w-80 p-4">
+          <PopoverContent
+            side="top"
+            align="end"
+            sideOffset={8}
+            className="w-80 p-4"
+            onEscapeKeyDown={(e) => {
+              // Esc закрыл раскрытый список «Своей продолжительности» — окно «Продлить» остаётся.
+              const target = e.target instanceof Element ? e.target : null;
+              if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
+            }}
+          >
             <ExtendForm
               r={r}
               nowMin={isToday ? nowMin : null}
@@ -262,7 +300,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
         </Popover>
         <Button
           disabled={busy}
-          status={arriving === r.id ? "pending" : undefined}
+          status={arriving.has(r.id) ? "pending" : undefined}
           onClick={() => void finish(r, tables, setError).then((ok) => ok && onClose())}
         >
           Закрыть стол
@@ -289,7 +327,16 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
   const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения брони не сохранятся.");
   backGuard.current = guard;
   // Окно подтверждения уходит с прежними текстами (после «Отменить бронь» не мелькает «неявка»).
-  const shownConfirm = useExitValue(confirm);
+  const shownConfirm = useExitValue(confirm?.kind ?? null);
+
+  // «Изменить», «Пересадить», шаг правки: нажатая кнопка пропала — фокус на первое поле шага.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stepKey = `${shownMode}:${parts.stepKey ?? ""}`;
+  useEffect(() => {
+    if (!switched || shownMode === "view") return;
+    const field = bodyRef.current?.querySelector<HTMLElement>(FIRST_FIELD);
+    field?.focus({ preventScroll: true });
+  }, [switched, shownMode, stepKey]);
 
   const menu = canAct && shownMode === "view" && r.state === "booked" && !attach
     ? <TableRowMenu label="Действия с бронью" actions={[{ label: "Отменить бронь", icon: <Ban />, destructive: true, onSelect: () => openConfirm("cancel") }]} />
@@ -318,7 +365,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
         }}
         footer={parts.footer}
       >
-        <div key={shownMode} className={cn("flex flex-col gap-5", switched && shownMode === "view" && "motion-step-in")}>
+        <div ref={bodyRef} key={shownMode} className={cn("flex flex-col gap-5", switched && shownMode === "view" && "motion-step-in")}>
           {parts.body}
         </div>
       </EditDrawer>
@@ -335,7 +382,7 @@ function ReservationPanel({ r, open, onClose }: { r: HallDayReservation; open: b
             ? [{ text: tables.length > 1 ? `Столы ${tables.map((t) => t.code).join(", ")} освободятся` : `Стол ${tables[0].code} освободится`, kind: "keep" as const }]
             : []),
           ...(guest ? [{ text: shownConfirm === "cancel" ? "Отмена попадёт в историю гостя" : "Неявка попадёт в историю гостя", kind: "info" as const }] : []),
-          { text: "Вернуть бронь нельзя", kind: "irreversible" },
+          { text: "Ошиблись — «Отменить» в уведомлении вернёт бронь в течение 5 минут", kind: "info" as const },
         ]}
         restriction={day.canCancel ? undefined : "Нет права отменять брони. Попросите управляющего"}
         busy={confirmBusy}

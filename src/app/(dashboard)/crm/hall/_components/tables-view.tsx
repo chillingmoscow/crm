@@ -49,8 +49,9 @@ export function TablesView() {
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
-    hall.openBooking({ tableIds: [t.id], startMin: hall.finderOpen ? finder.startMin : undefined });
-  }, [hall, finder.startMin]);
+    // Из подбора — с его условиями: время, гости, продолжительность, PlayStation, VIP.
+    hall.openBooking(hall.finderOpen ? { tableIds: [t.id], ...finder } : { tableIds: [t.id] });
+  }, [hall, finder]);
 
   const seated = useCallback((t: HallTable, result: SeatedResult, party: number, guest: GuestHit | null) => {
     setSeatId(null);
@@ -85,7 +86,7 @@ export function TablesView() {
                   isToday={isToday}
                   flash={flash === t.id}
                   selected={interactive && isToday && seatId === t.id}
-                  arriving={model.main !== null && arriving === model.main.id}
+                  arriving={model.main !== null && arriving.has(model.main.id)}
                   onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}

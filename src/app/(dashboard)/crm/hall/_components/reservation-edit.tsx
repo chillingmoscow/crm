@@ -8,7 +8,9 @@ import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
 import type { HallDay, HallDayReservation } from "@/lib/hall/map";
-import { editPeriodFor, moveRanking, updateInput, type EditValue } from "@/lib/hall/mini-card";
+import {
+  EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
+} from "@/lib/hall/mini-card";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { WizardSteps } from "./booking-drawer";
@@ -38,6 +40,8 @@ export type PanelParts = {
   footer: ReactNode;
   /** Есть несохранённые правки: закрытие панели спрашивает. */
   dirty: boolean;
+  /** Сменился шаг внутри режима: фокус уходит на первое поле нового шага. */
+  stepKey?: string | number;
 };
 
 const EDIT_STEPS = ["Когда", "Стол"] as const;
@@ -46,8 +50,44 @@ function tablesOf(day: HallDay, ids: readonly string[]): HallTable[] {
   return ids.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
 }
 
-/** «Изменить»: время, продолжительность, гости и стол брони (`update`). */
-export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservation; onBack: () => void; onSaved: () => void }) {
+function editValueOf(r: HallDayReservation, date: string): EditValue {
+  return {
+    date, startMin: r.startMin, durationMin: r.durationMin, partySize: r.partySize,
+    tableIds: r.tableIds, console: r.wants.console !== null, vip: r.wants.vip,
+  };
+}
+
+/** «Бронь изменили с другого устройства: время и стол» — что подменилось живой бронью. */
+function theirsText(fields: EditField[]): string {
+  const names = fields.map((f) => EDIT_FIELD_LABEL[f]);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} и ${names.at(-1)}` : names[0];
+  return names.length
+    ? `Бронь изменили с другого устройства: ${list} — как сейчас в брони. Ваши правки остались, проверьте и сохраните.`
+    : "Бронь изменили с другого устройства. Ваши правки остались, проверьте и сохраните.";
+}
+
+/**
+ * «Изменить»: время, продолжительность, гости и стол брони (`update`).
+ *
+ * Бронь изменили, пока открыта правка (вторая хостес, «Детали»): правка
+ * переносится на живую бронь (`rebaseEdit`) — поля, которые хостес уже
+ * поменяла, остаются её, остальные берутся из живой брони, сохранение идёт с
+ * её ревизией; подсказка в шаге говорит, что изменилось. Бронь ушла из
+ * «ждём» (посадили, отменили) — правка закрывается с объяснением (`onClosed`).
+ */
+export function useReservationEdit({
+  r, active, gone, onBack, onSaved, onClosed,
+}: {
+  r: HallDayReservation;
+  /** Правка открыта на экране: только тогда она следит за живой бронью. */
+  active: boolean;
+  /** Брони больше нет в этом дне — правка закрывается. */
+  gone: boolean;
+  onBack: () => void;
+  onSaved: () => void;
+  /** Бронь больше нельзя править: вернуться в просмотр (текст уже показан). */
+  onClosed: () => void;
+}) {
   const hall = useHall();
   const { day, today } = hall;
   const screenDate = day.businessDate;
@@ -56,6 +96,8 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
 
   // Значения и ревизия брони на момент «Изменить»: правка идёт от них.
   const [base, setBase] = useState<{ value: EditValue; revision: number } | null>(null);
+  // Подсказка после переноса правки на изменённую бронь.
+  const [notice, setNotice] = useState<string | null>(null);
   const [step, setStep] = useState<1 | 2>(1);
   const [when, setWhen] = useState<WhenValue | null>(null);
   const [tableIds, setTableIds] = useState<string[]>([]);
@@ -63,16 +105,40 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
   const [error, setError] = useState<string | null>(null);
 
   const begin = useCallback(() => {
-    const value: EditValue = {
-      date: screenDate, startMin: r.startMin, durationMin: r.durationMin, partySize: r.partySize,
-      tableIds: r.tableIds, console: r.wants.console !== null, vip: r.wants.vip,
-    };
+    const value = editValueOf(r, screenDate);
     setBase({ value, revision: r.revision });
     setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
     setTableIds(r.tableIds);
     setStep(1);
     setError(null);
+    setNotice(null);
   }, [r, screenDate]);
+
+  // Чужая правка брони, пока открыта эта: перенести введённое на живую бронь. Своё
+  // сохранение (pending) не в счёт — после него правка закрывается.
+  useEffect(() => {
+    if (!active || pending || !base || !when) return;
+    if (gone) {
+      toast.info("Бронь перенесли на другой день или удалили — правка закрыта");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    if (r.revision === base.revision) return;
+    if (r.state !== "booked") {
+      toast.info(r.state === "seated" ? "Гостей уже посадили — правка брони закрыта" : "Бронь уже закрыли — правка не сохранится");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    const live = editValueOf(r, screenDate);
+    const { value, theirs } = rebaseEdit(base.value, { ...when, tableIds }, live);
+    setBase({ value: live, revision: r.revision });
+    setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
+    setTableIds(value.tableIds);
+    setError(null);
+    setNotice(theirsText(theirs));
+  }, [active, gone, pending, base, when, tableIds, r, screenDate, onClosed]);
 
   // Другой день: его столы и брони читаем при входе на шаг «Стол».
   const [other, setOther] = useState<{ date: string; day: HallDay } | null>(null);
@@ -181,6 +247,11 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
     ),
     body: (
       <div key={step} className="motion-step-in flex flex-col gap-5">
+        {notice && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {notice}
+          </p>
+        )}
         {step === 1 && when && (
           <BookingStepWhen
             value={when}
@@ -221,6 +292,7 @@ export function useReservationEdit({ r, onBack, onSaved }: { r: HallDayReservati
       </>
     ),
     dirty: changed,
+    stepKey: step,
   };
   return { begin, parts };
 }

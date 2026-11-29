@@ -149,3 +149,51 @@ export function updateInput(
   }
   return input;
 }
+
+/** Что правка показывает в «бронь изменили с другого устройства». */
+export type EditField = "time" | "duration" | "party" | "tables" | "wants";
+export const EDIT_FIELD_LABEL: Record<EditField, string> = {
+  time: "время",
+  duration: "продолжительность",
+  party: "число гостей",
+  tables: "стол",
+  wants: "пожелания к столу",
+};
+
+/** Правка в работе: время может быть ещё не выбрано. */
+export type EditDraft = Omit<EditValue, "startMin"> & { startMin: number | null };
+
+/**
+ * «Изменить» после чужой правки брони: перенести правку на живую бронь. Поля,
+ * которые хостес уже поменяла (отличаются от `base` — брони на момент
+ * «Изменить»), остаются её; остальные берутся из живой брони. `theirs` — что
+ * изменили с другого устройства (живая бронь против `base`), для подсказки.
+ * Сохраняется потом с ревизией живой брони и `updateInput(live, value)`.
+ */
+export function rebaseEdit(base: EditValue, draft: EditDraft, live: EditValue): { value: EditDraft; theirs: EditField[] } {
+  const timeOf = (v: EditDraft) => `${v.date}|${v.startMin}`;
+  const wantsOf = (v: EditDraft) => `${v.console}|${v.vip}`;
+  const mine = {
+    time: timeOf(draft) !== timeOf(base),
+    duration: draft.durationMin !== base.durationMin,
+    party: draft.partySize !== base.partySize,
+    tables: !sameSet(draft.tableIds, base.tableIds),
+    wants: wantsOf(draft) !== wantsOf(base),
+  };
+  const value: EditDraft = {
+    date: mine.time ? draft.date : live.date,
+    startMin: mine.time ? draft.startMin : live.startMin,
+    durationMin: mine.duration ? draft.durationMin : live.durationMin,
+    partySize: mine.party ? draft.partySize : live.partySize,
+    tableIds: mine.tables ? draft.tableIds : live.tableIds,
+    console: mine.wants ? draft.console : live.console,
+    vip: mine.wants ? draft.vip : live.vip,
+  };
+  const theirs: EditField[] = [];
+  if (timeOf(live) !== timeOf(base)) theirs.push("time");
+  if (live.durationMin !== base.durationMin) theirs.push("duration");
+  if (live.partySize !== base.partySize) theirs.push("party");
+  if (!sameSet(live.tableIds, base.tableIds)) theirs.push("tables");
+  if (wantsOf(live) !== wantsOf(base)) theirs.push("wants");
+  return { value, theirs };
+}

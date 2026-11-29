@@ -705,7 +705,10 @@ begin
    'was',case when bf.id is not null and(bf.starts_at,bf.duration_min) is distinct from(r.starts_at,r.duration_min) then jsonb_build_object('date',bf.business_date,
     'start',to_char(bf.starts_at at time zone tz,'HH24:MI'),'end',to_char((bf.starts_at+make_interval(mins=>bf.duration_min)) at time zone tz,'HH24:MI')) end,
    'guest',(select private.crm_guest_name(g,p_venue) from private.crm_guests g where g.id=r.guest_id))||extra);
- result:=jsonb_build_object('id',r.id,'revision',r.revision)||case when cars_dropped>0 then jsonb_build_object('carsDropped',cars_dropped) else '{}' end;
+ -- Посадка отдаёт записанное опоздание (уведомление хостес), «Детали» — сколько номеров
+ -- машин не вошло в карточку гостя (там до 20).
+ result:=jsonb_build_object('id',r.id,'revision',r.revision)||case when cars_dropped>0 then jsonb_build_object('carsDropped',cars_dropped) else '{}' end
+  ||case when p_action='seat' then jsonb_build_object('lateMin',r.late_min) else '{}' end;
  insert into private.crm_reservation_requests(id,account_id,venue_id,actor_id,action,reservation_id,input_hash,result,before_state)
   values(p_request,a,p_venue,uid,p_action,r.id,hash,result,case when bf.id is not null then to_jsonb(bf) end);
  return result;

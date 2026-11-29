@@ -23,6 +23,11 @@ export type FinderQuery = {
 export type BookingPrefill = {
   tableIds?: string[];
   startMin?: number;
+  /** Условия «Подобрать стол» (бронь из подбора): гостей, продолжительность, PlayStation, VIP. */
+  partySize?: number;
+  durationMin?: number;
+  console?: boolean;
+  vip?: boolean;
   /** Гость, уже найденный вызывающим (карточка гостя): шаг «Гость» пропускается. */
   guest?: GuestHit;
   /** По ссылке `?create=reservation&guest=<id>` гостя не нашли — сказать об этом на шаге «Гость». */

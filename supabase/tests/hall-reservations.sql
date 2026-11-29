@@ -146,7 +146,8 @@ declare r jsonb;g uuid;begin
  if (select state||'/'||late_min||'/'||(arrived_at=now()) from public.reservations where id=(r->>'id')::uuid)<>'seated/0/true' then raise exception 'Early seat not stored with late 0';end if;
  if (select period from public.reservation_tables where reservation_id=(r->>'id')::uuid)<>tstzrange(now(),now()+interval '140 minutes') then raise exception 'Early seat must start the period at arrival and keep the end';end if;
  r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Late'),'startsAt',now()-interval '12 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('4')),'channel','call'));
- perform pg_temp.cmd('seat',(r->>'id')::uuid,'{}');
+ -- The seat answer carries the stored lateness (the hostess toast shows it, not the device clock).
+ if (pg_temp.cmd('seat',(r->>'id')::uuid,'{}')->>'lateMin')::integer is distinct from 12 then raise exception 'Seat answer lacks the stored lateness';end if;
  if (select late_min from public.reservations where id=(r->>'id')::uuid) is distinct from 12 then raise exception 'Late seat did not store 12 minutes';end if;
  g:=pg_temp.guest_of((r->>'id')::uuid);
  if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":1,"avgLate":12,"noshow":0,"cancel":0}'::jsonb then raise exception 'Late stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;

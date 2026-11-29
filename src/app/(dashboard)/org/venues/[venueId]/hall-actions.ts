@@ -1,5 +1,6 @@
 "use server";
 
+import { errorText } from "@/lib/actions/error-text";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
 
@@ -114,7 +115,7 @@ export async function createVenueHall(
     .select("id, venue_id, name, sort_order")
     .single();
 
-  if (error) return { hall: null, error: error.message };
+  if (error) return { hall: null, error: errorText(error, "Не удалось создать зал") };
   const hall = data as Hall;
   await writeAuditEvent({
     accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.created",
@@ -142,7 +143,7 @@ export async function renameVenueHall(
     .update({ name: trimmed, updated_at: new Date().toISOString() })
     .eq("id", hallId)
     .select("id");
-  if (error) return { error: error.message };
+  if (error) return { error: errorText(error, "Не удалось переименовать зал") };
   if (!data?.length) return { error: "Не удалось переименовать зал: нет прав или зал удалён" };
   if (scope.name !== trimmed) {
     await writeAuditEvent({
@@ -171,7 +172,7 @@ export async function deleteVenueHall(
         : "В зале остались архивные столы — сначала удалите их навсегда",
     };
   }
-  if (error) return { error: error.message };
+  if (error) return { error: errorText(error, "Не удалось удалить зал") };
   if (!data?.length) return { error: "Не удалось удалить зал: нет прав или зал уже удалён" };
   await writeAuditEvent({
     accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.deleted",
@@ -233,7 +234,7 @@ export async function saveHallLayout(
     .select("updated_at")
     .single();
 
-  if (error) return { updated_at: null, error: error.message };
+  if (error) return { updated_at: null, error: errorText(error, "Не удалось сохранить схему зала") };
   await writeAuditEvent({
     accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.layout_updated",
     entityType: "venue_hall", entityId: hallId, details: { name: scope.name, objects: payload.objects.length },

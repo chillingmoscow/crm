@@ -23,7 +23,8 @@ import { firstName, GuestMarks, guestCount } from "./table-card";
 const SHORT_VISIT_MIN = 180;
 const CYRILLIC = /[а-яё]/i;
 
-export type SeatedResult = { id: string; revision: number };
+/** Ответ команды брони: ревизия для «Отменить»; у посадки — опоздание, записанное базой. */
+export type SeatedResult = { id: string; revision: number; lateMin?: number };
 
 /**
  * «Посадить за стол N» — окно у карточки свободного стола (спека, «Экран
@@ -149,7 +150,13 @@ export function SeatPopover({
               : "За столом уже сидят гости — сначала закройте стол или выберите другой."}
           </Note>
         ) : next ? (
-          gap !== null && gap < WALK_IN_MIN_GAP ? (
+          gap !== null && gap <= 0 ? (
+            // Время брони уже наступило (гости опаздывают): стол ждёт их.
+            <Note warn icon={<AlertTriangle />}>
+              Здесь ждут бронь на {formatClock(next.startMin)}: {firstName(nextGuest)}, {guestCount(next.partySize)} — сначала
+              отметьте приход или неявку.
+            </Note>
+          ) : gap !== null && gap < WALK_IN_MIN_GAP ? (
             <Note warn icon={<AlertTriangle />}>
               В {formatClock(next.startMin)} здесь бронь: {firstName(nextGuest)}, {guestCount(next.partySize)}. До неё меньше{" "}
               {WALK_IN_MIN_GAP} минут — без брони сюда не посадить.
@@ -203,11 +210,14 @@ const visitsText = (g: GuestHit) => (g.stats.visits ? countRu(g.stats.visits, "�
 
 /**
  * Поиск гостя по телефону или имени (`searchGuests`, от 2 символов). Enter —
- * первый найденный. У часто опаздывающих — метка «Часто опаздывает».
+ * первый найденный по тому, что сейчас в поле (пока ответ на новый ввод не
+ * пришёл, Enter ничего не выбирает). У часто опаздывающих — метка «Часто опаздывает».
  */
 export function GuestSearch({ onPick, placeholder = "Телефон или имя" }: { onPick: (g: GuestHit) => void; placeholder?: string }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<GuestHit[] | null>(null);
+  // Для какого запроса пришли `hits`: Enter не берёт находку прежнего ввода.
+  const [hitsFor, setHitsFor] = useState("");
   const [failed, setFailed] = useState(false);
   const seq = useRef(0);
 
@@ -224,6 +234,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
         const found = unwrapAction(await searchGuests(q));
         if (id !== seq.current) return;
         setHits(found.slice(0, 5));
+        setHitsFor(q);
         setFailed(false);
       } catch {
         if (id !== seq.current) return;
@@ -242,7 +253,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && hits?.[0]) {
+            if (e.key === "Enter" && hits?.[0] && hitsFor === query.trim()) {
               e.preventDefault();
               onPick(hits[0]);
             }

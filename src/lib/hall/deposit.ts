@@ -3,7 +3,7 @@ import type { HallTable } from "./types.ts";
 
 /**
  * Начатые часы отрезка брони за столом для депозита — зеркало
- * `private.crm_deposit_stint_hours` (425), общие примеры — `deposit.vectors.json`.
+ * `private.crm_deposit_stint_hours` (432), общие примеры — `deposit.vectors.json`.
  * Отрезок — по правилу периода стола (`tableBounds`) в его «бронь»-прочтении: от
  * начала брони или с момента, когда стол взят (`sinceMin`), до конца брони, а у
  * стола, отпущенного пересадкой, — не дольше пересадки (`releasedMin`). От прихода
@@ -16,7 +16,7 @@ export function depositStintHours(startMin: number, durationMin: number, sinceMi
 }
 
 /**
- * Депозит новой брони — как `private.crm_reservation_deposit` (425) без пересадок:
+ * Депозит новой брони — как `private.crm_reservation_deposit` (432) без пересадок:
  * по каждому VIP-столу цена часа × начатые часы брони (`depositStintHours`).
  * Депозит после пересадки клиент не предсказывает — его считает база.
  */

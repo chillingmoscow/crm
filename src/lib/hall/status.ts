@@ -82,7 +82,7 @@ export function statusLabel(s: DisplayStatus, minutes: number): string {
 
 /**
  * Столько минут стол держат за гостем: такое опоздание не опоздание. Единственное
- * место порога на клиенте; зеркало — `private.crm_recorded_late` (425), общие
+ * место порога на клиенте; зеркало — `private.crm_recorded_late` (432), общие
  * примеры — `lateness.vectors.json`. Статусы карточки («Опаздывают» с 5 минут,
  * красным с 15) от него не зависят.
  */

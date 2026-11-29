@@ -11,11 +11,11 @@ const read = (path: string) => readFileSync(new URL(path, root), "utf8");
 
 test("у каждого кода «Зала» из базы и действий есть фраза", () => {
   // Команда броней пишет 'crm.reservation.'||verb — глаголы берём из её case.
-  const sql = read("supabase/migrations/421_hall_reservations.sql");
+  const sql = read("supabase/migrations/425_hall_reservations.sql");
   const verbCase = /verb:=case p_action([\s\S]*?end);/.exec(sql)?.[1] ?? "";
   const sqlVerbs = [...verbCase.matchAll(/then '([a-z_]+)'/g)].map((m) => m[1]);
   const fallback = /else '([a-z_]+)' end/.exec(verbCase)?.[1];
-  assert.ok(sqlVerbs.length >= 8 && fallback, "case глаголов в 421 не найден");
+  assert.ok(sqlVerbs.length >= 8 && fallback, "case глаголов в 425 не найден");
   const fromSql = [...new Set([...sqlVerbs, fallback!])].map((v) => `crm.reservation.${v}`);
   const actions = read("src/app/(dashboard)/org/venues/[venueId]/table-actions.ts");
   const fromActions = [...actions.matchAll(/"(crm\.venue_table\.[a-z_]+)"/g)].map((m) => m[1]);

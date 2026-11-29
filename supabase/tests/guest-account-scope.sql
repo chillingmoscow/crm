@@ -1,4 +1,4 @@
--- Account-level guests (migration 420). Every fixture rolls back; no provider calls.
+-- Account-level guests (migration 424). Every fixture rolls back; no provider calls.
 begin;
 -- Publishing runs in parts (crm_guest_publish + crm_guest_publish_next); the helper drives it to the end.
 create function pg_temp.publish_all(j uuid,lease uuid,facts jsonb,provider text,groups jsonb) returns jsonb language plpgsql as $f$

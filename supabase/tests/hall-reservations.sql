@@ -1,4 +1,4 @@
--- Venue tables and reservations (migration 421). Every fixture rolls back.
+-- Venue tables and reservations (migration 425). Every fixture rolls back.
 begin;
 -- Helpers: act as a user, run a reservation command with a fresh request, expect an error text.
 create function pg_temp.as_user(u text) returns void language sql as $f$
@@ -744,7 +744,7 @@ declare f text;begin
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Internal hall function exposed: %',f;end if;
  end loop;
  -- No live call as anon: SET ROLE anon + a caught privilege error inside DO crashes the local
- -- Postgres backend (reproduces with 420 functions too), so grants are checked by catalog.
+ -- Postgres backend (reproduces with 424 functions too), so grants are checked by catalog.
  raise notice 'PASS: anon cannot execute';
 end $$;
 rollback;

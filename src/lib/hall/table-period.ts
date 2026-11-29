@@ -2,7 +2,7 @@ import type { ReservationState } from "./types.ts";
 
 /**
  * Какой период бронь держит на столе — зеркало `private.crm_hall_table_bounds`
- * (421). Одно правило для базы и клиента; общие примеры —
+ * (425). Одно правило для базы и клиента; общие примеры —
  * `table-period.vectors.json` (их проверяют и `table-period.test.mts`, и
  * `supabase/tests/hall-reservations.sql`).
  *

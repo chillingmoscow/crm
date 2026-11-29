@@ -327,7 +327,7 @@ grant execute on function public.crm_guest_find_or_create(uuid,text,text,text,uu
 
 -- Поиск гостя для брони: до 6 гостей аккаунта по имени, телефону (от 2 цифр) или логину.
 -- Телефон в ответе и поиск по части номера или логина — только с правом на подробности.
--- Статистику подставит миграция 421.
+-- Статистику подставит миграция 425.
 create function public.crm_guest_search(p_venue uuid,p_query text) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.view_reservations','crm.manage_reservations']);q text:=lower(trim(coalesce(p_query,'')));d text;lq text;exact text;today date;details boolean:=public.has_permission('crm.view_guest_details');rows jsonb;begin
  if length(q)>120 then raise exception 'Слишком длинный запрос';end if;

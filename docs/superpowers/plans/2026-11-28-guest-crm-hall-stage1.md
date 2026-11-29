@@ -4,7 +4,7 @@
 
 **Goal:** Хостес ведёт брони и рассадку на экране «Зал» (столы / резервы / таймлайн, обзор, посадка без брони, бронь в 4 шага, мини-карточка гостя); гость — один на всю сеть, с историей визитов и опозданий.
 
-**Architecture:** Гость переводится с заведения на аккаунт (миграция 420): связь с клиентом Quick Resto уходит в отдельную таблицу ссылок по заведениям, дубли ловятся по ключу телефона. Столы и брони — миграция 421: справочник `venue_tables`, `reservations` + `reservation_tables` с исключающим ограничением по времени на каждый стол, одна SECURITY DEFINER команда броней с идемпотентным ключом и одна функция чтения дня. Статусы, таймеры, загрузка и депозит считаются чистыми функциями `src/lib/hall/*.ts`, которыми пользуются и экран, и тесты. Экран — `/crm/hall`, клиентские компоненты поверх серверных действий.
+**Architecture:** Гость переводится с заведения на аккаунт (миграция 424): связь с клиентом Quick Resto уходит в отдельную таблицу ссылок по заведениям, дубли ловятся по ключу телефона. Столы и брони — миграция 425: справочник `venue_tables`, `reservations` + `reservation_tables` с исключающим ограничением по времени на каждый стол, одна SECURITY DEFINER команда броней с идемпотентным ключом и одна функция чтения дня. Статусы, таймеры, загрузка и депозит считаются чистыми функциями `src/lib/hall/*.ts`, которыми пользуются и экран, и тесты. Экран — `/crm/hall`, клиентские компоненты поверх серверных действий.
 
 **Tech Stack:** Next.js 15 server actions, Supabase Postgres (plpgsql, `btree_gist`), React 19, shadcn/ui, node:test.
 
@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Номера миграций: 420 и 421 — следующие после `git ls-tree --name-only origin/main supabase/migrations/ | tail -1` (сейчас 419); перепроверить перед мержем.
+- Номера миграций: 424 и 425 — следующие после `git ls-tree --name-only origin/main supabase/migrations/ | tail -1` (на 29.11.2026 — 423; сначала были 420 и 421, перенумерованы после слияния main); перепроверить перед мержем.
 - Функции в миграциях: `set search_path = public, pg_catalog` (у существующих функций гостей — `''`, их стиль сохраняем при `create or replace`); `revoke … from public, anon` и явный `grant … to authenticated`/`service_role`; в конце миграции проверка `has_function_privilege('anon', …, 'execute')` → `raise exception`; RLS с `(select …)`; композитные FK с композитными индексами; без `CONCURRENTLY`.
 - Тексты `raise exception` — по-русски; действия из браузера — `actionResult(fn, "<русский fallback>")`, клиент — `unwrapAction`.
 - Права: `crm.view_reservations` — видеть «Зал»; `crm.manage_reservations` — создать, посадить, изменить, пересадить, продлить, закрыть; `crm.cancel_reservation` — отменить, «не пришли». Подробности гостя (телефон, заметки) — только с `crm.view_guest_details`. Справочник столов — `org.manage_venues`. Роль «Хостес» (`custom_hostess`) уже получает все шесть прав сидом 167 — не меняем.
@@ -97,10 +97,10 @@ git add src/lib/hall
 git commit -m "Зал: статусы, время, депозит и ключ телефона — чистые функции"
 ```
 
-### Task 2: Миграция 420 — гость на уровне аккаунта
+### Task 2: Миграция 424 — гость на уровне аккаунта
 
 **Files:**
-- Create: `supabase/migrations/420_guest_account_scope.sql`, `supabase/tests/guest-account-scope.sql`
+- Create: `supabase/migrations/424_guest_account_scope.sql`, `supabase/tests/guest-account-scope.sql`
 - Modify: `supabase/tests/guest-crm.sql`, `supabase/tests/guest-notifications.sql` (под новую модель), `src/lib/guests/types.ts`, `src/types/database.ts` (точечно)
 
 **Interfaces:**
@@ -132,14 +132,14 @@ Expected: no `ERROR`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add supabase/migrations/420_guest_account_scope.sql supabase/tests src/lib/guests/types.ts src/types/database.ts
-git commit -m "Миграция 420: гость один на всю сеть, связи с Quick Resto по заведениям"
+git add supabase/migrations/424_guest_account_scope.sql supabase/tests src/lib/guests/types.ts src/types/database.ts
+git commit -m "Миграция 424: гость один на всю сеть, связи с Quick Resto по заведениям"
 ```
 
-### Task 3: Миграция 421 — столы и брони
+### Task 3: Миграция 425 — столы и брони
 
 **Files:**
-- Create: `supabase/migrations/421_hall_reservations.sql`, `supabase/tests/hall-reservations.sql`
+- Create: `supabase/migrations/425_hall_reservations.sql`, `supabase/tests/hall-reservations.sql`
 - Modify: `src/types/database.ts` (точечно)
 
 **Interfaces:**
@@ -175,8 +175,8 @@ Expected: no `ERROR`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add supabase/migrations/421_hall_reservations.sql supabase/tests/hall-reservations.sql src/types/database.ts
-git commit -m "Миграция 421: столы заведения и брони — пересечения, опоздания, депозит"
+git add supabase/migrations/425_hall_reservations.sql supabase/tests/hall-reservations.sql src/types/database.ts
+git commit -m "Миграция 425: столы заведения и брони — пересечения, опоздания, депозит"
 ```
 
 ### Task 4: Серверные действия зала и столов

@@ -1,7 +1,7 @@
 import { CardBody, CardLayoutFrame } from "@/components/shared/card-layout";
 import { Skeleton } from "@/components/ui/skeleton";
 
-/** Скелетон карточки заведения в раскладке с боковой панелью (проба). */
+/** Скелетон карточки заведения в раскладке с боковой панелью. */
 export default function OrgVenuesVenueidLoading() {
   return (
     <CardLayoutFrame aria-label="Загружаем заведение" aria-busy>

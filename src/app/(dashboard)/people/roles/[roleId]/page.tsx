@@ -137,7 +137,7 @@ export default async function RoleDetailServerPage({
         : Promise.resolve({ data: [] as { id: string; name: string }[] }),
     ]);
 
-  // Сотрудники на должности — для боковой панели (проба раскладки). Тот же
+  // Сотрудники на должности — для боковой панели. Тот же
   // список, что в «Сотрудниках»; без доступа к нему панель просто без блока.
   const staffVenue = (role.venue_id ?? activeVenueId) as string | null;
   const staffResult = staffVenue

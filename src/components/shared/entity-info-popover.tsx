@@ -160,7 +160,7 @@ export function EntityInfoPopover(props: EntityInfoPopoverProps) {
 
 /**
  * Те же строки, что в попапе, но прямо на странице — для боковой панели
- * карточки (проба раскладки, `card-layout.tsx`): там «О сотруднике» стоит
+ * карточки (`card-layout.tsx`): там «О сотруднике» стоит
  * блоком, а не кнопкой в шапке.
  */
 export function EntityInfoList({

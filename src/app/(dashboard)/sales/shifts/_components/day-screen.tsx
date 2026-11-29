@@ -301,7 +301,7 @@ export function DayScreen({
     </div>
   );
 
-  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  // ── Боковая панель ───────
   // Только то, чего нет в форме: производные показатели и последние правки.
   const share = (part: number | null | undefined) =>
     part != null && original.turnover ? `${Math.round((part / original.turnover) * 100)}%` : "—";

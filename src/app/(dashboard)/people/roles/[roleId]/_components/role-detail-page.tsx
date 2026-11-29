@@ -237,7 +237,7 @@ export function RoleDetailPage({
 
   // ── Render ─────────────────────────────────────────────────
 
-  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  // ── Боковая панель ───────
   const shownStaff = roleStaff?.slice(0, 6) ?? [];
   const roleAside = (
     <>

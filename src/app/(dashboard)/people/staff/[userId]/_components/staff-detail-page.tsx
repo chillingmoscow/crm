@@ -1002,7 +1002,7 @@ export function StaffDetailPage({
     }
   };
 
-  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  // ── Боковая панель ───────
   // Последние события в панели видны сразу, без открытия «Журнала».
   useEffect(() => {
     if (canViewAudit) loadJournal("history");

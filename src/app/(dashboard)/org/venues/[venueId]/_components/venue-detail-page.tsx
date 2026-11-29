@@ -142,7 +142,7 @@ export function VenueDetailPage({
 
   const kept = (key: TabKey) => visited.has(key);
 
-  // ── Боковая панель (проба раскладки, card-layout.tsx) ───────
+  // ── Боковая панель ───────
   const today = todayHours(venue.working_hours, venue.timezone);
   const seats = tables.reduce((sum, t) => sum + t.maxGuests, 0);
   const aside = (

@@ -98,10 +98,15 @@ create unique index crm_guests_phone on private.crm_guests(account_id,phone_key)
 -- 3. Представление гостя из заведения v.
 -- Данные источника — ссылка текущего заведения; если её нет — любая ссылка без
 -- группы и скидки (имя, контакты, дата рождения одни на человека).
-create function private.crm_guest_data(g private.crm_guests,v uuid) returns jsonb language sql stable set search_path='' as $$
+-- Единственное правило «какая ссылка Quick Resto представляет гостя в заведении v»:
+-- им пользуются карточка (crm_guest_data), список гостей и поиск гостя для брони.
+create function private.crm_guest_source(g private.crm_guests,v uuid) returns jsonb language sql stable set search_path='' as $$
  select coalesce((select case when l.venue_id=v then l.source_data||case when l.missing then '{"sourceMissing":true}'::jsonb else '{}'::jsonb end else l.source_data-array['groupId','groupTitle','discountPercent','issues'] end
   from private.crm_guest_links l where l.account_id=g.account_id and l.guest_id=g.id order by l.venue_id<>v,l.missing,l.updated_at desc,l.venue_id,l.qr_id limit 1),'{}')
-  ||g.local_data||jsonb_build_object('logins',g.logins,'cars',to_jsonb(g.cars),'faceId',g.face_id)
+$$;
+revoke all on function private.crm_guest_source(private.crm_guests,uuid) from public,anon,authenticated,service_role;
+create function private.crm_guest_data(g private.crm_guests,v uuid) returns jsonb language sql stable set search_path='' as $$
+ select private.crm_guest_source(g,v)||g.local_data||jsonb_build_object('logins',g.logins,'cars',to_jsonb(g.cars),'faceId',g.face_id)
 $$;
 revoke all on function private.crm_guest_data(private.crm_guests,uuid) from public,anon,authenticated,service_role;
 create function private.crm_guest_projection(g private.crm_guests,v uuid,detailed boolean) returns jsonb language sql stable set search_path='' as $$
@@ -120,6 +125,24 @@ create function private.crm_guest_name(g private.crm_guests,v uuid) returns text
  select coalesce(nullif(trim(private.crm_guest_data(g,v)->>'name'),''),'без имени')
 $$;
 revoke all on function private.crm_guest_name(private.crm_guests,uuid) from public,anon,authenticated,service_role;
+-- Пояс и начало рабочего дня заведения (зеркало — src/lib/hall/time.ts businessDate).
+-- Единственное место: «сегодня» гостей (день рождения в списке и поиске), «Зала» и
+-- «Не используется сегодня» в карточке заведения (crm_venue_business_date, 432).
+create function private.crm_hall_clock(v uuid,out tz text,out day_start integer) language sql stable set search_path=public,pg_catalog as $$
+ select coalesce(s.timezone,ven.timezone,'Europe/Moscow'),coalesce(s.day_start_hour,9)
+ from public.venues ven left join public.sales_settings s on s.venue_id=ven.id where ven.id=v
+$$;
+revoke all on function private.crm_hall_clock(uuid) from public,anon,authenticated,service_role;
+-- Рабочая дата момента: до day_start по местному времени — ещё предыдущий день.
+create function private.crm_business_date(ts timestamptz,tz text,day_start integer) returns date language sql immutable set search_path=public,pg_catalog as $$
+ select ((ts at time zone tz)-make_interval(hours=>day_start))::date
+$$;
+revoke all on function private.crm_business_date(timestamptz,text,integer) from public,anon,authenticated,service_role;
+-- Рабочая дата заведения сейчас.
+create function private.crm_venue_today(v uuid) returns date language sql stable set search_path=public,pg_catalog as $$
+ select private.crm_business_date(now(),c.tz,c.day_start) from private.crm_hall_clock(v)c
+$$;
+revoke all on function private.crm_venue_today(uuid) from public,anon,authenticated,service_role;
 -- Блокировки телефонов. Чтение Quick Resto (десятки тысяч клиентов) берёт одну
 -- исключительную блокировку аккаунта и ни одной на номер: блокировка на каждый номер
 -- переполняет таблицу блокировок и в порядке фактов может взаимно заблокировать два
@@ -205,11 +228,11 @@ end $$;
 create or replace function public.crm_guest_list(p_venue uuid,p_search text default '',p_group text default '',p_birthday text default '',p_archived boolean default false,p_page integer default 0,p_size integer default 25,p_sort text default 'name',p_desc boolean default false) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups jsonb;today date;can_details boolean:=public.has_permission('crm.view_guest_details');begin
  if length(p_search)>120 or length(p_group)>500 or p_birthday not in ('','today','upcoming') or p_page not between 0 and 100000 or p_size not in (25,50,100) or p_sort not in ('name','birthday','group','updated') then raise exception 'Проверьте фильтры гостей';end if;
- select (now() at time zone coalesce(s.timezone,'Europe/Moscow'))::date into today from public.venues v left join public.sales_settings s on s.account_id=v.account_id and s.venue_id=v.id where v.id=p_venue;
+ -- «Сегодня» — рабочая дата заведения, как в «Зале».
+ today:=private.crm_venue_today(p_venue);
  -- The list deliberately projects no contact/preferences fields.
  with candidates as(
-  select g.id,g.updated_at,coalesce(src.d,'{}')||g.local_data data from private.crm_guests g
-  left join lateral(select case when l.venue_id=p_venue then l.source_data else l.source_data-array['groupId','groupTitle','discountPercent','issues'] end d from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id order by l.venue_id<>p_venue,l.missing,l.updated_at desc,l.venue_id,l.qr_id limit 1)src on true
+  select g.id,g.updated_at,private.crm_guest_source(g,p_venue)||g.local_data data from private.crm_guests g
   where g.account_id=a and (g.archived_at is not null)=p_archived
  ),filtered as(
   select *,private.crm_next_birthday((data->>'day')::integer,(data->>'month')::integer,today) next_birthday from candidates
@@ -331,8 +354,9 @@ exception when unique_violation then
  if cn='crm_guests_phone' then raise exception 'Гость с таким телефоном уже есть';end if;
  raise;
 end $$;
-revoke all on function public.crm_guest_find_or_create(uuid,text,text,text,uuid) from public,anon,service_role;
-grant execute on function public.crm_guest_find_or_create(uuid,text,text,text,uuid) to authenticated;
+-- Вызывается только внутри команды броней (crm_reservation_command, 432): прямой вызов
+-- завёл бы карточку гостя вне «Зала» и в обход проверки рабочей станции.
+revoke all on function public.crm_guest_find_or_create(uuid,text,text,text,uuid) from public,anon,authenticated,service_role;
 
 -- Поиск гостя для брони: до 6 гостей аккаунта по имени, телефону (от 2 цифр) или логину.
 -- Телефон в ответе и поиск по части номера или логина — только с правом на подробности.
@@ -342,10 +366,10 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.view_guests','crm.vi
  if length(q)>120 then raise exception 'Слишком длинный запрос';end if;
  if q='' then return '[]';end if;
  d:=regexp_replace(q,'[^0-9]','','g');lq:=ltrim(q,'@');exact:=private.crm_phone_key(q);
- select (now() at time zone coalesce(s.timezone,'Europe/Moscow'))::date into today from public.venues v left join public.sales_settings s on s.account_id=v.account_id and s.venue_id=v.id where v.id=p_venue;
+ -- «Сегодня» — рабочая дата заведения, как в «Зале».
+ today:=private.crm_venue_today(p_venue);
  with c as(
-  select g.id,g.phone_key,g.face_id,g.logins,coalesce(src.d,'{}')||g.local_data data from private.crm_guests g
-  left join lateral(select case when l.venue_id=p_venue then l.source_data else l.source_data-array['groupId','groupTitle','discountPercent','issues'] end d from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id order by l.venue_id<>p_venue,l.missing,l.updated_at desc,l.venue_id,l.qr_id limit 1)src on true
+  select g.id,g.phone_key,g.face_id,g.logins,private.crm_guest_source(g,p_venue)||g.local_data data from private.crm_guests g
   where g.account_id=a and g.archived_at is null
  ),m as(
   select *,case when exact is not null and phone_key=exact then 0 when left(lower(coalesce(data->>'name','')),length(q))=q then 1 else 2 end rank from c
@@ -619,13 +643,14 @@ alter policy crm_guest_photo_insert on storage.objects with check(bucket_id='crm
 
 -- 6. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;begin
- foreach f in array array['public.crm_guest_find_or_create(uuid,text,text,text,uuid)','public.crm_guest_search(uuid,text)','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean)','public.crm_guest_detail(uuid,uuid,bigint)','public.crm_guest_command(uuid,text,uuid,integer,uuid,jsonb,text)'] loop
+ foreach f in array array['public.crm_guest_search(uuid,text)','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean)','public.crm_guest_detail(uuid,uuid,bigint)','public.crm_guest_command(uuid,text,uuid,integer,uuid,jsonb,text)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
  foreach f in array array['public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_publish_next(uuid,uuid,boolean)','public.crm_guest_fail(uuid,uuid,text,integer)','public.crm_guest_import_legacy(uuid,text,uuid,jsonb,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['private.crm_phone_key(text)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid,text)','private.crm_guest_phone_lock(uuid,text)','private.crm_guest_access(uuid,text[])'] loop
+ foreach f in array array['private.crm_phone_key(text)','private.crm_first_phone_key(text)','private.crm_guest_data(private.crm_guests,uuid)','private.crm_guest_projection(private.crm_guests,uuid,boolean)','private.crm_guest_phone_of(uuid)','private.crm_guest_name(private.crm_guests,uuid)','private.crm_guest_set_key(uuid,uuid,boolean,boolean)','private.crm_guest_note_conflict(uuid,uuid,uuid,text)','private.crm_guest_phone_lock(uuid,text)','private.crm_guest_access(uuid,text[])',
+  'private.crm_guest_source(private.crm_guests,uuid)','private.crm_hall_clock(uuid)','private.crm_business_date(timestamp with time zone,text,integer)','private.crm_venue_today(uuid)','public.crm_guest_find_or_create(uuid,text,text,text,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;
  if has_table_privilege('anon','private.crm_guest_links','select') or has_table_privilege('authenticated','private.crm_guest_links','select') or has_table_privilege('service_role','private.crm_guest_links','select') then raise exception 'Ссылки гостей на Quick Resto доступны снаружи';end if;

@@ -4344,19 +4344,17 @@ export type Database = {
         Args: { p_source_role_id: string; p_target_role_id: string }
         Returns: undefined
       }
-      crm_guest_find_or_create: {
-        Args: {
-          p_venue: string
-          p_name: string
-          p_contact_kind: string | null
-          p_contact: string | null
-          p_request: string
-        }
-        Returns: Json
-      }
       venue_tables_reorder: {
         Args: { p_ids: string[]; p_venue: string }
         Returns: undefined
+      }
+      has_venue_permission: {
+        Args: { p_venue_id: string; p_permission_code: string }
+        Returns: boolean
+      }
+      crm_venue_business_date: {
+        Args: { p_venue: string }
+        Returns: string
       }
       crm_guest_search: {
         Args: { p_venue: string; p_query: string }

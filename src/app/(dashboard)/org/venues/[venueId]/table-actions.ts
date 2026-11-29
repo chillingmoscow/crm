@@ -6,7 +6,7 @@ import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { DUPLICATE_TABLE_CODE_MESSAGE, venueTableSchema, type VenueTableInput } from "@/lib/hall/schema";
 import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
-import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
+import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
 
 const FALLBACK = "Не удалось сохранить стол";
 const idSchema = z.string().uuid("Стол не найден");
@@ -18,12 +18,15 @@ async function scope(venueId: string) {
   } = await supabase.auth.getUser();
   const accountId = await getCachedActiveAccountId();
   if (!user || !accountId) throw new Error("Нет доступа к столам");
-  if (!(await getCachedPermissions()).includes("org.manage_venues")) {
-    throw new Error("Недостаточно прав для изменения столов");
-  }
   const { data: venue } = await supabase
     .from("venues").select("id").eq("id", venueId).eq("account_id", accountId).maybeSingle();
   if (!venue) throw new Error("Заведение не найдено");
+  // Право — в этом заведении, а не в активном: карточку правят из списка заведений.
+  // Тот же помощник стоит в политиках столов и залов (миграция 432).
+  const { data: allowed } = await supabase.rpc("has_venue_permission", {
+    p_venue_id: venueId, p_permission_code: "org.manage_venues",
+  });
+  if (!allowed) throw new Error("Недостаточно прав для изменения столов");
   return { supabase, user, accountId, venueId: venue.id as string };
 }
 

@@ -393,10 +393,29 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  raise notice 'PASS: failed publish part resumes from its cursor, gives up after 5 retries';
 end $$;
 
+-- One representative Quick Resto link and one «today» for card, list and search.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;vb uuid:=current_setting('test.vb')::uuid;g uuid:=current_setting('test.g2')::uuid;x jsonb;t date;begin
+ perform set_config('request.jwt.claim.sub',current_setting('test.u'),true);perform set_config('app.ctx_ready','0',true);
+ -- The newcomer has only a venue A link: the card in A and the list/search in A show the same name.
+ x:=public.crm_guest_list(va,'QA QR newcomer');
+ if x->'rows'->0->'data'->>'name' is distinct from (public.crm_guest_detail(va,g)->'data'->>'name') or (x->>'total')::integer<>1 then raise exception 'List and card disagree on the source link: %',x;end if;
+ if (select e->>'name' from jsonb_array_elements(public.crm_guest_search(va,'newcomer'))e where e->>'id'=g::text) is distinct from 'QA QR newcomer' then raise exception 'Search does not find the guest by the source name';end if;
+ -- Business date: with the day starting 12 hours from now, «today» is yesterday's calendar date for list and hall alike.
+ update public.sales_settings set timezone='Europe/Moscow',day_start_hour=(extract(hour from now() at time zone 'Europe/Moscow')::integer+12)%24 where venue_id=va;
+ t:=private.crm_business_date(now(),'Europe/Moscow',(extract(hour from now() at time zone 'Europe/Moscow')::integer+12)%24);
+ if (public.crm_guest_list(va)->>'today')::date is distinct from t or private.crm_venue_today(va) is distinct from t then raise exception 'Guest list «today» is not the venue business date';end if;
+ update public.sales_settings set day_start_hour=9 where venue_id=va;
+ raise notice 'PASS: one source link and one business «today» for card, list and search';
+end $$;
+
 -- anon cannot execute; private storage stays closed.
 do $$begin
  if has_function_privilege('anon','public.crm_guest_find_or_create(uuid,text,text,text,uuid)','execute') or has_function_privilege('anon','public.crm_guest_search(uuid,text)','execute') then raise exception 'anon can execute new guest functions';end if;
- if not has_function_privilege('authenticated','public.crm_guest_find_or_create(uuid,text,text,text,uuid)','execute') or not has_function_privilege('authenticated','public.crm_guest_search(uuid,text)','execute') then raise exception 'authenticated lost new guest functions';end if;
+ if not has_function_privilege('authenticated','public.crm_guest_search(uuid,text)','execute') then raise exception 'authenticated lost new guest functions';end if;
+ -- Guest cards from a booking are made only inside the reservation command (the hall, the workstation check).
+ if has_function_privilege('authenticated','public.crm_guest_find_or_create(uuid,text,text,text,uuid)','execute') then raise exception 'find_or_create callable outside the reservation command';end if;
+ if has_function_privilege('authenticated','private.crm_guest_source(private.crm_guests,uuid)','execute') or has_function_privilege('authenticated','private.crm_venue_today(uuid)','execute') then raise exception 'Guest source/today helpers exposed';end if;
  if has_table_privilege('authenticated','private.crm_guest_links','select') or has_table_privilege('anon','private.crm_guest_links','select') or has_function_privilege('authenticated','private.crm_phone_key(text)','execute') then raise exception 'Guest links or helpers exposed';end if;
  raise notice 'PASS: anon cannot execute';
 end $$;

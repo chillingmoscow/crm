@@ -54,6 +54,7 @@ export function VenueDetailPage({
   importedFromQuickResto,
   legalEntities,
   canManage,
+  canManageTables,
   isOwner,
   canHardDelete,
   canViewAudit,
@@ -71,6 +72,8 @@ export function VenueDetailPage({
   legalEntities: { id: string; name: string }[];
   /** Право правки заведения (org.manage_venues). */
   canManage: boolean;
+  /** Столы и залы — право в этом заведении, а не в активном. */
+  canManageTables: boolean;
   /** Архив, восстановление и удаление — только владелец аккаунта. */
   isOwner: boolean;
   canHardDelete: boolean;
@@ -88,7 +91,7 @@ export function VenueDetailPage({
   const isArchived = !!venue.archived_at;
   const available: Record<TabKey, boolean> = {
     main: true,
-    tables: canManage && !isArchived,
+    tables: canManageTables && !isArchived,
     payroll: canConfigurePayroll && !isArchived,
     inventory: canViewStockRules && !isArchived,
     audit: canViewAudit,

@@ -58,7 +58,14 @@ async function hallScope(db: Awaited<ReturnType<typeof createClient>>, hallId: s
   if (!row) return null;
   const venue = Array.isArray(row.venues) ? row.venues[0] : row.venues;
   if (venue?.account_id !== accountId) return null;
+  if (!(await canManageVenue(db, row.venue_id))) return null;
   return { accountId, venueId: row.venue_id, name: row.name };
+}
+
+/** Право на заведение — в нём самом, а не в активном (как политики залов, миграция 432). */
+async function canManageVenue(db: Awaited<ReturnType<typeof createClient>>, venueId: string) {
+  const { data } = await db.rpc("has_venue_permission", { p_venue_id: venueId, p_permission_code: "org.manage_venues" });
+  return data === true;
 }
 
 /** Заведение активного аккаунта — до записи, как `scope()` в table-actions: не нашлось —
@@ -67,7 +74,8 @@ async function venueScope(db: Awaited<ReturnType<typeof createClient>>, venueId:
   const accountId = await getCachedActiveAccountId();
   if (!accountId) return null;
   const { data } = await db.from("venues").select("id").eq("id", venueId).eq("account_id", accountId).maybeSingle();
-  return data ? { accountId, venueId: data.id as string } : null;
+  if (!data || !(await canManageVenue(db, venueId))) return null;
+  return { accountId, venueId: data.id as string };
 }
 
 // ── Hall CRUD ────────────────────────────────────────────────
@@ -96,7 +104,7 @@ export async function createVenueHall(
   const { db, user } = await getAuthDb();
   if (!user) return { hall: null, error: "Не авторизован" };
   const scope = await venueScope(db, venueId);
-  if (!scope) return { hall: null, error: "Заведение не найдено" };
+  if (!scope) return { hall: null, error: "Заведение не найдено или нет права менять его залы" };
 
   // Compute next sort_order
   const { data: existing } = await db
@@ -135,7 +143,7 @@ export async function renameVenueHall(
   if (!user) return { error: "Не авторизован" };
 
   const scope = await hallScope(db, hallId);
-  if (!scope) return { error: "Зал не найден" };
+  if (!scope) return { error: "Зал не найден или нет права менять залы" };
   // RLS без права на правку молча обновит 0 строк: без .select("id") журнал записал бы
   // переименование, которого не было.
   const { data, error } = await db
@@ -161,7 +169,7 @@ export async function deleteVenueHall(
   if (!user) return { error: "Не авторизован" };
 
   const scope = await hallScope(db, hallId);
-  if (!scope) return { error: "Зал не найден" };
+  if (!scope) return { error: "Зал не найден или нет права менять залы" };
   const { data, error } = await db.from("venue_halls").delete().eq("id", hallId).select("id");
   if (error?.code === "23503") {
     const { count } = await db
@@ -215,7 +223,7 @@ export async function saveHallLayout(
   const { db, user } = await getAuthDb();
   if (!user) return { updated_at: null, error: "Не авторизован" };
   const scope = await hallScope(db, hallId);
-  if (!scope) return { updated_at: null, error: "Зал не найден" };
+  if (!scope) return { updated_at: null, error: "Зал не найден или нет права менять залы" };
 
   const now = new Date().toISOString();
 

@@ -437,11 +437,15 @@ end $$;
 -- device check blocks writes
 do $$begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
- create or replace function private.crm_hall_device_allowed() returns boolean language sql stable set search_path=public,pg_catalog as $f$ select false $f$;
+ create or replace function private.crm_hall_device_allowed(p_venue uuid) returns boolean language sql stable set search_path=public,pg_catalog as $f$ select false $f$;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',current_setting('test.walk'),'{}'),'только с рабочей станции');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('4')),'partySize',2)),'только с рабочей станции');
  if (public.crm_hall_day(current_setting('test.va')::uuid,null)->>'canManage')::boolean then raise exception 'canManage true off the workstation';end if;
- create or replace function private.crm_hall_device_allowed() returns boolean language sql stable set search_path=public,pg_catalog as $f$ select true $f$;
+ -- The right is checked before the device: without it the answer is «нет права», not «только со станции».
+ perform pg_temp.as_user(current_setting('test.m'));
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',current_setting('test.r1'),'{}'),'Нет права отменять брони');
+ perform pg_temp.as_user(current_setting('test.u'));
+ create or replace function private.crm_hall_device_allowed(p_venue uuid) returns boolean language sql stable set search_path=public,pg_catalog as $f$ select true $f$;
  raise notice 'PASS: device check blocks writes';
 end $$;
 
@@ -937,6 +941,8 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  today_seat:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y4')),'partySize',2))->>'id')::uuid;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',today_seat,jsonb_build_object('finishedAt',now())),'только для стола прошлого дня');
  perform pg_temp.cmd('finish',today_seat,'{}');
+ -- Without a departure time the close would record «now», days after the guests left.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,'{}'),'во сколько ушли гости');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',now()-interval '15 hours')),'раньше, чем пришли');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',now()+interval '1 minute')),'ещё не наступило');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,'{"finishedAt":"вчера"}'),'Проверьте время ухода');
@@ -971,6 +977,60 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  delete from public.reservations where id in(old,gone);
  delete from public.venues where id=vb;
  raise notice 'PASS: left-over bookings and tables of past days; carryOver and occupied agree';
+end $$;
+
+-- an edit without a new time keeps the business date (day start changed meanwhile)
+do $$
+declare d date:=current_setting('test.d')::date;r uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
+ r:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Day start'),'startsAt',pg_temp.at(d,'21:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
+ -- The venue now starts its day at 22:00: 21:00 would belong to the previous business date.
+ update public.sales_settings set day_start_hour=22 where venue_id=current_setting('test.va')::uuid;
+ perform pg_temp.cmd('update',r,'{"partySize":3}');
+ if (select business_date||'/'||party_size from public.reservations where id=r) is distinct from d||'/3' then raise exception 'Edit without a new time moved the booking: %',(select business_date from public.reservations where id=r);end if;
+ perform pg_temp.cmd('update',r,jsonb_build_object('startsAt',pg_temp.at(d,'21:00')));
+ if (select business_date from public.reservations where id=r) is distinct from d-1 then raise exception 'A new time did not recompute the business date';end if;
+ perform pg_temp.clock(false);
+ perform pg_temp.cmd('cancel',r,'{}');
+ raise notice 'PASS: business date recomputed only with a new time';
+end $$;
+
+-- a table with guests or bookings is not archived or closed for the day; seat re-checks the table
+do $$
+declare va uuid:=current_setting('test.va')::uuid;b uuid;w uuid;s uuid;today date;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ today:=private.crm_venue_today(va);
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)
+  select account_id,venue_id,hall_id,c,'QA guard '||c,1,4,o from public.venue_tables,(values('G1',61),('G2',62),('G3',63))v(c,o) where id=pg_temp.tbl('1');
+ b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Guarded'),'startsAt',now()+interval '1 hour','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('G1')),'channel','call'))->>'id')::uuid;
+ set local role authenticated;
+ perform pg_temp.fails(format('update public.venue_tables set archived_at=now() where id=%L',pg_temp.tbl('G1')),'На стол G1 есть брони (1)');
+ perform pg_temp.fails(format('update public.venue_tables set closed_on=%L where id=%L',today,pg_temp.tbl('G1')),'На стол G1 есть брони (1)');
+ -- Closing another day without bookings is fine.
+ update public.venue_tables set closed_on=today+30 where id=pg_temp.tbl('G1');
+ update public.venue_tables set closed_on=null where id=pg_temp.tbl('G1');
+ reset role;
+ w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('G2')),'partySize',2))->>'id')::uuid;
+ set local role authenticated;
+ perform pg_temp.fails(format('update public.venue_tables set archived_at=now() where id=%L',pg_temp.tbl('G2')),'За столом G2 сидят гости');
+ perform pg_temp.fails(format('update public.venue_tables set closed_on=%L where id=%L',today,pg_temp.tbl('G2')),'За столом G2 сидят гости');
+ reset role;
+ perform pg_temp.cmd('finish',w,'{}');
+ -- The table was closed for today behind the guard's back (an old row): seat refuses.
+ s:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Seat closed'),'startsAt',now()+interval '20 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('G3')),'channel','call'))->>'id')::uuid;
+ alter table public.venue_tables disable trigger venue_tables_guard_bookings;
+ update public.venue_tables set closed_on=today where id=pg_temp.tbl('G3');
+ alter table public.venue_tables enable trigger venue_tables_guard_bookings;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',s,'{}'),'Стол G3 не используется в этот день');
+ alter table public.venue_tables disable trigger venue_tables_guard_bookings;
+ update public.venue_tables set closed_on=null where id=pg_temp.tbl('G3');
+ alter table public.venue_tables enable trigger venue_tables_guard_bookings;
+ perform pg_temp.cmd('cancel',s,'{}');perform pg_temp.cmd('cancel',b,'{}');
+ -- Cancelled bookings no longer hold the table: it goes to the archive and back.
+ update public.venue_tables set archived_at=now() where id=pg_temp.tbl('G1');
+ update public.venue_tables set archived_at=null where venue_id=va and code='G1' and archived_at is not null;
+ perform pg_temp.clock(false);
+ raise notice 'PASS: tables with guests or bookings are guarded; seat re-checks the table';
 end $$;
 
 -- car plates are details: not readable from the table without crm.view_guest_details; live tables are not deleted directly
@@ -1085,7 +1145,7 @@ declare f text;begin
   if has_function_privilege('anon',f,'execute') then raise exception 'anon can execute %',f;end if;
   if not has_function_privilege('authenticated',f,'execute') then raise exception 'authenticated cannot execute %',f;end if;
  end loop;
- foreach f in array array['private.crm_hall_device_allowed()','private.crm_guest_stats(uuid,uuid)'] loop
+ foreach f in array array['private.crm_hall_device_allowed(uuid)','private.crm_guest_stats(uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Internal hall function exposed: %',f;end if;
  end loop;
  -- No live call as anon: SET ROLE anon + a caught privilege error inside DO crashes the local

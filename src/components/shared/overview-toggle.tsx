@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { overviewCookieName } from "@/lib/ui/overview-pref";
 
 /**
- * Открыт ли «Обзор» страницы (design-system, «Page header»): по умолчанию
+ * Открыт ли «Обзор» страницы (design-system, «Шапка страницы-списка»): по умолчанию
  * открыт, выбор запоминается в браузере под ключом `storageKey`
  * («payroll.overview», «people.overview.staff»…) — в localStorage и в cookie.
  *

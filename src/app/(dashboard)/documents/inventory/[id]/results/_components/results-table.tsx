@@ -1658,7 +1658,7 @@ export function InventoryResultsTable({
         </div>
       ) : null}
 
-      {/* Ряд условий — общий TableConditions (DS «List-страница»): правила
+      {/* Ряд условий — общий TableConditions (DS «Страница-список и таблица»): правила
           видимости зашиты в нём, один поиск ряд не открывает. Выбранный
           фильтр виден и при свёрнутом ряде. */}
       <TableConditions

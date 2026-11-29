@@ -19,7 +19,7 @@ Still inside `kb-gallery-block.tsx`:
 
 - `KbGalleryBlock` (~680 lines, orchestrator)
 - `GalleryToExternalHTML` (BlockNote export)
-- `runWithConcurrency` and `uploadResultToUrl` helpers used by the upload pipeline
+- `uploadResultToUrl` helper used by the upload pipeline (`runWithConcurrency` is imported from `src/lib/run-with-concurrency.ts`)
 - `kbGalleryBlockSpec` export
 
 ## Data flow

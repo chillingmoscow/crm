@@ -9,7 +9,7 @@ const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
     return (
       <textarea
         className={cn(
-          // Те же состояния, что у Input (DS «Form States»). resize-none по
+          // Те же состояния, что у Input (DS «Поля формы»). resize-none по
           // дефолту — ручное растягивание ломает компоновку формы; для
           // редкого случая передайте className="resize-y". На телефоне 16px
           // (как у Input), иначе iOS увеличивает страницу при фокусе.

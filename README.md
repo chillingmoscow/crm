@@ -1,26 +1,18 @@
 # Sheerly 🍸
 
-Multi-tenant CRM для HoReCa: учёт сотрудников / должностей / прав, финансы (счета, транзакции, контрагенты, категории), управление заведениями и юрлицами, внутренняя база знаний (Notion-style редактор поверх BlockNote/TipTap), уведомления.
+Мультиаккаунтная CRM для заведений HoReCa. Модули: люди (сотрудники, кандидаты, зарплата, должности, подразделения), график работы, продажи (смены, статистика, допродажи), организация (юрлица, заведения, склады, журнал событий), финансы (счета, операции, «На разбор», повторяющиеся платежи, правила разнесения, статьи, контрагенты), номенклатура и документы учёта (акты инвентаризации, приходные накладные, списания), гости, база знаний (редактор в стиле Notion на BlockNote), уведомления. Основная внешняя интеграция — Quick Resto.
 
 ## Стек
 
 - **Next.js 15** App Router (RSC + Server Actions) + **React 19** + **TypeScript 5 strict**
-- **Supabase**: self-hosted на проде (185.178.44.60), локально через Supabase CLI / Docker. Auth, Postgres, Storage, Realtime через `@supabase/ssr`
+- **Supabase**: self-hosted на проде, локально через Supabase CLI / Docker. Auth, Postgres, Storage, Realtime через `@supabase/ssr`
 - **UI**: shadcn/ui + Radix + Tailwind v3, иконки `lucide-react`
 - **Редактор знаний**: BlockNote 0.49 поверх TipTap 3 / ProseMirror
 - **Формы**: `react-hook-form` + `zod`
-- **AI**: DeepSeek (KB slash-команды) + SiliconFlow embeddings (BAAI/bge-m3) — только серверно, через `openai` SDK с custom baseURL
+- **AI**: DeepSeek (KB slash-команды) + SiliconFlow embeddings (`Qwen/Qwen3-Embedding-0.6B`) — только серверно, через `openai` SDK с custom baseURL
 - **DaData**: юрлица и адреса по ИНН — только серверно
 - **Менеджер пакетов**: pnpm 9
-- **Тесты**: нативный `node:test` (Node 22), файлы рядом с кодом `*.test.mts`
-
-## Тенантность
-
-Трёхуровневая модель **Account → LegalEntity → Venue**:
-
-- Active account — RPC `get_active_account_id`
-- Права — RPC `list_my_permissions` с override-таблицей `account_role_permissions` (умеет и добавлять, и отзывать роли)
-- Подробности: [`docs/CURRENT_TENANCY.md`](docs/CURRENT_TENANCY.md), [`docs/MERGE_PLAN.md`](docs/MERGE_PLAN.md)
+- **Тесты**: нативный `node:test` (Node 22), файлы рядом с кодом `*.test.mts`; скрипт-тесты инвариантов в `scripts/test-*`; SQL-тесты в `supabase/tests/`
 
 ## Разработка
 
@@ -32,27 +24,27 @@ Multi-tenant CRM для HoReCa: учёт сотрудников / должнос
 | Type-check | `pnpm exec tsc --noEmit` |
 | Локальный Supabase (Docker) | `pnpm db:start` / `pnpm db:stop` / `pnpm db:status` |
 | Сброс локальной БД (миграции + `supabase/seed.sql`) | `pnpm db:reset` |
-| Новая миграция | `pnpm db:migrate <name>` (потом ручное переименование в `NNN_<name>.sql`) |
+| Новая миграция | `pnpm db:migrate <name>` (потом переименовать в `NNN_<name>.sql`) |
+| Регенерация TS-типов | `pnpm regen:types` |
 | Запуск одного теста | `node --test --experimental-strip-types <file>.test.mts` |
 
-`.env.local` копируется из [`.env.local.example`](.env.local.example). CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) гоняет `tsc --noEmit` + `pnpm lint` — это и есть обязательный набор перед push'ем.
+`.env.local` копируется из [`.env.local.example`](.env.local.example). CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) гоняет `tsc --noEmit`, `pnpm lint` и тесты инвариантов — это обязательный набор перед push'ем.
 
 ## Деплой
 
-- **Coolify** автоматически деплоит Next.js приложение по push'у в `main` через GitHub webhook
-- **Миграции БД не катятся автоматически** — пушатся вручную по SSH в self-hosted Supabase-контейнер (`supabase-db-jk8o8os4wowowg088ksckcc4` на `185.178.44.60`)
-- Сейчас завязаны на «допрод» — без stage/canary
-
-## Источник правды по дизайну
-
-`sheerly.pen` (node `Q4FzoZ`) в редакторе Pencil + текстовое зеркало [`docs/design-system.md`](docs/design-system.md). Токены / размеры / отступы / скругления не выдумываются — берутся из этих двух источников.
+- Приложение собирается и выкатывается в **Coolify вручную** (Redeploy). Мерж в `main` прод не выкатывает.
+- **Миграции БД не катятся автоматически** — применяются вручную по SSH в self-hosted Supabase после мержа.
+- Отдельного stage-окружения нет.
 
 ## Документация
 
-- [`CLAUDE.md`](CLAUDE.md) — стек, команды, архитектура для AI-агентов (Claude Code, Codex)
-- [`docs/handbook/`](docs/handbook/) — пользовательская справка по модулям (обязательно обновлять при user-visible PR)
-- [`docs/CURRENT_TENANCY.md`](docs/CURRENT_TENANCY.md) — действующая модель аккаунтов / юрлиц / заведений
-- [`docs/design-system.md`](docs/design-system.md) — текстовое зеркало `sheerly.pen`
+Карта всей документации — [`docs/README.md`](docs/README.md). Главное:
+
+- [`CLAUDE.md`](CLAUDE.md) — архитектура, конвенции и грабли для разработчиков и AI-агентов
+- [`docs/handbook/`](docs/handbook/) — пользовательская справка по модулям (обновлять в каждом PR с видимыми изменениями)
+- [`docs/design-system.md`](docs/design-system.md) — источник истины по дизайну; токены, размеры и отступы не выдумываются
+- [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md) — чек-листы для новых сущностей (тенантность, архив)
+- [`docs/CURRENT_TENANCY.md`](docs/CURRENT_TENANCY.md) — модель Account → LegalEntity → Venue и права
 - [`BACKLOG.md`](BACKLOG.md) — отложенные фичи и решения
 
 ## Структура
@@ -60,29 +52,22 @@ Multi-tenant CRM для HoReCa: учёт сотрудников / должнос
 ```
 src/
 ├── app/
-│   ├── (auth)/           # login / register / forgot-password / set-password
+│   ├── (auth)/           # вход, регистрация, восстановление пароля
 │   ├── (onboarding)/     # первый вход: создание аккаунта, инвайты
-│   ├── (dashboard)/      # основное приложение под аутентификацией
-│   │   ├── crm/
-│   │   ├── finance/
-│   │   ├── knowledge/
-│   │   ├── notifications/
-│   │   ├── people/       # staff, roles
-│   │   ├── org/          # account, venues, legal-entities
-│   │   ├── settings/
-│   │   ├── profile/
-│   │   └── dashboard/
-│   ├── api/              # cron, dadata proxy, finance transactions
-│   ├── invite/           # приём приглашения сотрудника
-│   └── middleware.ts     # обновление Supabase-сессии на каждом запросе
-├── components/           # shared UI (shadcn/ui + кастом)
-├── lib/                  # supabase, knowledge, notifications, finance helpers
-└── types/                # database.ts (с supabase gen types), knowledge.ts, finance.ts
+│   ├── (dashboard)/      # приложение под аутентификацией, по модулю на папку
+│   ├── api/              # cron, вебхуки, медиа, прокси DaData
+│   └── invite/           # приём приглашения сотрудника
+├── components/           # shared UI (shadcn/ui + свои компоненты)
+├── lib/                  # доменная логика модулей, интеграции, supabase-клиенты
+├── middleware.ts         # обновление Supabase-сессии на каждом запросе
+└── types/                # database.ts (supabase gen types) и доменные типы
 
+scripts/                  # фоновые воркеры, импорты, скрипт-тесты, бэкапы
 supabase/
-├── migrations/           # линейная нумерация 001_*.sql … 137_*.sql
+├── migrations/           # линейная нумерация NNN_*.sql
 ├── seed.sql              # тестовые данные для pnpm db:reset
-└── tests/                # SQL-тесты (legal_entities, finance_module)
+└── tests/                # SQL-тесты по модулям
+docs/                     # документация, см. docs/README.md
 ```
 
-Парадигма данных — server actions для всех мутаций (публичного API нет, см. [`BACKLOG.md`](BACKLOG.md) про триггеры возврата к этому вопросу).
+Мутации — через server actions; публичного API нет (см. [`BACKLOG.md`](BACKLOG.md) про условия, при которых к нему вернёмся).

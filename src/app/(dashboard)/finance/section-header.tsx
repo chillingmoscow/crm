@@ -21,7 +21,7 @@ const WITHOUT_HEADER = [
 
 export function FinanceSectionHeader({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
-  // Страницы, приведённые к эталону (DS «Page header»), рисуют свою шапку и
+  // Страницы, приведённые к эталону (DS «Шапка страницы-списка»), рисуют свою шапку и
   // хлебные крошки; второй заголовок «Финансы» над ними лишний. Дашборд —
   // точным совпадением: префикс «/finance/» спрятал бы шапку везде.
   if (

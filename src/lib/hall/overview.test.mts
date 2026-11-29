@@ -142,3 +142,17 @@ test("overview load shows departed overstayers until they left", () => {
   assert.equal(loadAt([table("t1")], [r], 1220, 1300), 1, "20:20 — guests still sat there");
   assert.equal(loadAt([table("t1")], [r], 1240, 1300), 0);
 });
+
+test("«В зале сейчас» counts guests carried over from a past day; waiting and turnover do not", () => {
+  const carried = res("c", {
+    state: "seated", startMin: -120, arrivedMin: -115, durationMin: 180, partySize: 3, carriedFrom: "2026-11-28",
+    stints: [{ tableId: "t1", fromMin: -115, toMin: 1215, current: true, overstay: true }],
+  });
+  const booked = res("b", { tableIds: ["t2"], startMin: 1290 });
+  const o = hallOverview([table("t1"), table("t2")], [booked], 1215, 9, [booked], [carried]);
+  assert.equal(o.guestsNow, 3);
+  assert.equal(o.busyTables, 1);
+  assert.equal(o.waiting.count, 1);
+  assert.equal(o.dayTotal.count, 1);
+  assert.equal(hallOccupancy([table("t1"), table("t2")], [booked, carried]).busy, 1);
+});

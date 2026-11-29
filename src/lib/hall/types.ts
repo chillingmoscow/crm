@@ -57,6 +57,12 @@ export type HallReservation = {
    * с начала брони), минуты рабочего дня — и для стола с пустым периодом.
    */
   tableSinceMin?: Record<string, number | null>;
+  /**
+   * Гости прошлого рабочего дня, которые по базе ещё сидят (стол не закрыли):
+   * рабочая дата той брони. Только у `carryOver` сегодняшнего экрана — стол
+   * занят и сегодня (`stints` до «сейчас»), закрывают его в том дне.
+   */
+  carriedFrom?: string;
 };
 
 export type DisplayStatus =

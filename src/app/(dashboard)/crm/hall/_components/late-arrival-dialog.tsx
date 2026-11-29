@@ -75,14 +75,15 @@ export function LateArrivalDialog({ ask }: { ask: LateAsk | null }) {
               className={cn(
                 "flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left text-sm outline-none transition-colors",
                 "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-                selected && "border-brand bg-accent",
+                // Выбранная плитка — как плитки выбора DS: рамка brand и `bg-brand/10`.
+                selected && "border-brand bg-brand/10 hover:bg-brand/10",
               )}
             >
               <span className="min-w-0">
                 <span className="block font-medium">{o.label}</span>
                 <span className="block text-[13px] text-muted-foreground">{o.hint}</span>
               </span>
-              <Check aria-hidden className={cn("size-3.5 shrink-0", !selected && "invisible")} />
+              <Check aria-hidden className={cn("size-3.5 shrink-0 text-brand", !selected && "invisible")} />
             </button>
           );
         })}

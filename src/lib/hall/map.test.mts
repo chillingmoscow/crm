@@ -131,3 +131,20 @@ test("hall day stints: table occupancy rows in day minutes, overstay and table s
   assert.equal(bare.stints, undefined);
   assert.equal(bare.tableSinceMin, undefined);
 });
+
+test("carryOver: yesterday's open seating is mapped apart from the day, with its business date", () => {
+  const seated = reservation("2026-11-27T19:00:00Z", guest({}), {
+    id: "c1", state: "seated", arrivedAt: "2026-11-27T19:05:00Z", businessDate: "2026-11-27",
+    stints: [{ tableId: "t1", from: "2026-11-27T19:05:00Z", to: "2026-11-28T18:00:00Z", current: true, overstay: true }],
+  });
+  const out = mapHallDay({ ...day([]), carryOver: [seated] });
+  assert.equal(out.reservations.length, 0);
+  assert.equal(out.carryOver.length, 1);
+  const c = out.carryOver[0];
+  assert.equal(c.carriedFrom, "2026-11-27");
+  assert.equal(c.arrivedMin, 22 * 60 + 5 - 1440); // 22:05 вчера — минуты сегодняшнего дня
+  assert.deepEqual(c.stints?.[0], { tableId: "t1", fromMin: -115, toMin: 21 * 60, current: true, overstay: true });
+  // Брони дня — без carriedFrom; без массива в ответе — пусто.
+  assert.equal(mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}))])).reservations[0].carriedFrom, undefined);
+  assert.deepEqual(mapHallDay(day([])).carryOver, []);
+});

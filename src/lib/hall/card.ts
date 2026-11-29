@@ -83,7 +83,9 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
  * него есть «сейчас»; у другого дня карточка показывает план (сидящих — как
  * есть, остальное — «До 21:30» / «Весь вечер» и число броней). В прошедшем
  * дне (`isPast`) стол, где осталась бронь «сидят» или «ждём», — незакрытый
- * (`unclosed`): гость брони и её статус, без таймера.
+ * (`unclosed`): гость брони и её статус, без таймера. Так же и сегодня стол, за
+ * которым по базе ещё сидят гости прошлого дня (`carriedFrom`, `carryOver`):
+ * «Сидят — стол не закрыт · с 28.11, 22:05»; закрывают его в том дне.
  */
 export function tableCard<R extends HallReservation>(
   t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false,
@@ -114,6 +116,20 @@ export function tableCard<R extends HallReservation>(
   }
 
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
+
+  if (current?.carriedFrom) {
+    const [, m, d] = current.carriedFrom.split("-");
+    return {
+      ...base,
+      kind: "unclosed",
+      label: UNCLOSED_LABEL.seated,
+      tone: "warning",
+      alert: "warning",
+      main: current,
+      following: next,
+      waitText: `с ${d}.${m}, ${formatClock(current.arrivedMin ?? current.startMin)}`,
+    };
+  }
 
   if (isPast && (current || next)) {
     const main = (current ?? next) as R;
@@ -176,10 +192,10 @@ export function tableCard<R extends HallReservation>(
   };
 }
 
-/** Посадка без брони: на сколько посадим (как в базе — до следующей брони, от 30 мин до 3 ч). */
+/** Без брони: на сколько разместим (как в базе — до следующей брони, от 30 мин до 3 ч). */
 export function walkInMinutes(gapMin: number | null): number {
   return Math.max(30, Math.min(180, gapMin ?? 180));
 }
 
-/** Посадить без брони нельзя: до следующей брони меньше 30 минут (база откажет). */
+/** Разместить без брони нельзя: до следующей брони меньше 30 минут (база откажет). */
 export const WALK_IN_MIN_GAP = 30;

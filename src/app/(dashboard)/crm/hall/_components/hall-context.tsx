@@ -56,8 +56,17 @@ export type HallContextValue = HallDayState & {
   /** Выбранный зал (`?hall=`); null — все залы. */
   hallId: string | null;
   setHallId: (hallId: string | null) => void;
-  /** Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём). */
-  scope: { tables: HallTable[]; reservations: HallDayReservation[] };
+  /**
+   * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
+   * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).
+   */
+  scope: { tables: HallTable[]; reservations: HallDayReservation[]; carryOver: HallDayReservation[] };
+  /**
+   * Занятость столов: брони дня и, сегодня, гости прошлых дней, которые по базе ещё
+   * сидят (`day.carryOver`). Всё, что решает «свободен ли стол» (карточка, подбор,
+   * «Разместить», таймлайн, пересадка), берёт брони отсюда, а не из `day.reservations`.
+   */
+  occupancy: HallDayReservation[];
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;
@@ -74,7 +83,8 @@ export type HallContextValue = HallDayState & {
   /**
    * Выбранная бронь (id) — карточка стола, строка «Резервов» или плашка
    * «Таймлайна»; по ней открыта мини-карточка брони (`ReservationDrawer`).
-   * null — ничего не выбрано.
+   * null — ничего не выбрано. Гость прошлого дня (`carryOver`) открывается в
+   * своём дне: экран переходит туда и открывает бронь, когда день загрузится.
    */
   selectedReservationId: string | null;
   selectReservation: (id: string | null) => void;

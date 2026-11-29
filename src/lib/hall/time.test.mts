@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  businessDate, toDayMinutes, parseClock, parseDuration, formatClock, formatDuration, dayMinutesToIso,
+  businessDate, businessDayEndMin, toDayMinutes, parseClock, parseDuration, formatClock, formatDuration, dayMinutesToIso,
 } from "./time.ts";
 
 const TZ = "Europe/Moscow";
@@ -71,4 +71,11 @@ test("dayMinutesToIso is the inverse of toDayMinutes", () => {
   // Перевод часов: 22:00 по Берлину до и после перехода на зимнее время.
   assert.equal(dayMinutesToIso("2026-10-24", 1320, "Europe/Berlin"), "2026-10-24T20:00:00.000Z");
   assert.equal(dayMinutesToIso("2026-10-25", 1320, "Europe/Berlin"), "2026-10-25T21:00:00.000Z");
+});
+
+test("business day ends where the next one starts (as crm_business_day_end)", () => {
+  assert.equal(businessDayEndMin(9), 33 * 60); // 09:00 следующего утра
+  assert.equal(formatClock(businessDayEndMin(9) - 1), "08:59");
+  // Последняя минута дня ещё его: «0859» при начале дня в 9 — этот же рабочий день.
+  assert.equal(parseClock("0859", 9), businessDayEndMin(9) - 1);
 });

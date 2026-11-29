@@ -121,7 +121,7 @@ export type BusySpan = { reservationId: string; tableId: string; from: number; t
  * правилу `tableBounds` (`table-period.ts`, зеркало `crm_hall_table_bounds`;
  * отмена и неявка стол не занимают). С `nowMin` текущий стол
  * сидящих занят и после конца брони — до «сейчас» включительно (`overstay`):
- * сажать туда нельзя, пока стол не закрыт.
+ * размещать туда нельзя, пока стол не закрыт.
  */
 export function busySpans(r: HallReservation, tableId: string, nowMin?: number): BusySpan[] {
   let rows: { from: number; to: number; current: boolean; overstay: boolean }[];

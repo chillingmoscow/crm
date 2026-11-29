@@ -56,6 +56,12 @@ export type HallDay = {
   halls: { id: string; name: string }[];
   tables: HallTable[];
   reservations: HallDayReservation[];
+  /**
+   * Сегодня: гости прошлых дней, которые по базе ещё сидят (`crm_hall_open_seats`,
+   * любой давности), с `carriedFrom`. Не брони дня — в счётчики дня не входят, но
+   * их столы заняты до «сейчас» (`stints`). Другой день — пусто.
+   */
+  carryOver: HallDayReservation[];
   canManage: boolean;
   canCancel: boolean;
   canSeeDetails: boolean;
@@ -184,7 +190,7 @@ export function mapHallDay(raw: unknown): HallDay {
     };
   });
 
-  const reservations: HallDayReservation[] = (Array.isArray(r.reservations) ? r.reservations : []).map((x) => {
+  const mapReservation = (x: unknown): HallDayReservation => {
     const v = obj(x);
     const guest = mapGuest(v.guest, canSeeDetails);
     const rawGuest = obj(v.guest);
@@ -226,8 +232,11 @@ export function mapHallDay(raw: unknown): HallDay {
         console: obj(v.wants).console === "ps4" || obj(v.wants).console === "ps5" ? (obj(v.wants).console as "ps4" | "ps5") : null,
         vip: obj(v.wants).vip === true,
       },
+      ...(typeof v.businessDate === "string" ? { carriedFrom: v.businessDate } : {}),
     };
-  });
+  };
+  const reservations = (Array.isArray(r.reservations) ? r.reservations : []).map(mapReservation);
+  const carryOver = (Array.isArray(r.carryOver) ? r.carryOver : []).map(mapReservation);
 
   return {
     venueId: String(r.venueId ?? ""),
@@ -235,7 +244,7 @@ export function mapHallDay(raw: unknown): HallDay {
     dayStartHour: num(r.dayStartHour),
     nowMin: toDayMinutes(now, businessDate, timezone),
     halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name) })),
-    tables, reservations,
+    tables, reservations, carryOver,
     canManage: r.canManage === true,
     canCancel: r.canCancel === true,
     canSeeDetails,

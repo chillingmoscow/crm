@@ -89,6 +89,8 @@ create table public.reservations (
 create index reservations_day on public.reservations(account_id,venue_id,business_date);
 create index reservations_guest on public.reservations(account_id,guest_id);
 create index reservations_creator on public.reservations(created_by);
+-- «Гости ещё сидят» (crm_hall_open_seats) — сидящие брони заведения любой давности.
+create index reservations_seated on public.reservations(account_id,venue_id) where state='seated' and not voided;
 
 -- Период занятости стола: booked — [начало, конец); seated — [пришли, конец);
 -- finished — укорочен до ухода. active=false у отменённых, неявок и voided.
@@ -219,6 +221,12 @@ create function private.crm_business_date(ts timestamptz,tz text,day_start integ
  select ((ts at time zone tz)-make_interval(hours=>day_start))::date
 $$;
 revoke all on function private.crm_business_date(timestamptz,text,integer) from public,anon,authenticated,service_role;
+-- Конец рабочей даты: начало следующего рабочего дня по местному времени (исключительно).
+-- Зеркало на экране — businessDayEndMin (src/lib/hall/time.ts).
+create function private.crm_business_day_end(d date,tz text,day_start integer) returns timestamptz language sql immutable set search_path=public,pg_catalog as $$
+ select ((d+1)::timestamp+make_interval(hours=>day_start)) at time zone tz
+$$;
+revoke all on function private.crm_business_day_end(date,text,integer) from public,anon,authenticated,service_role;
 -- Записанное опоздание. 15 минут стол держат за гостем: столько опозданием не считается.
 -- Больше — только если хостес подтвердила («Опоздали на N мин»): «Пришли» могли нажать
 -- позже, чем гости пришли. Без подтверждения опоздание не записывается. Единственное место
@@ -284,14 +292,23 @@ create function private.crm_hall_conflict(v uuid,p_reservation uuid,tables uuid[
  order by lower(x.period),t.sort_order,t.code limit 1
 $$;
 revoke all on function private.crm_hall_conflict(uuid,uuid,uuid[],tstzrange,text) from public,anon,authenticated,service_role;
+-- «Гости ещё сидят»: столы заведения, за которыми сидят гости незакрытой брони — любой
+-- рабочей даты (стол, который забыли закрыть вчера, занят и сегодня). Единственное
+-- правило: им пользуются «ещё занят» (crm_hall_occupied), гости с прошлых дней на
+-- сегодняшнем экране (carryOver в crm_hall_day) и строка «не закрыто».
+create function private.crm_hall_open_seats(p_account uuid,p_venue uuid) returns table(reservation_id uuid,table_id uuid,business_date date) language sql stable set search_path=public,pg_catalog as $$
+ select x.reservation_id,x.table_id,r.business_date from public.reservations r join public.reservation_tables x on x.reservation_id=r.id
+ where r.account_id=p_account and r.venue_id=p_venue and r.state='seated' and not r.voided and x.active and x.released_at is null
+$$;
+revoke all on function private.crm_hall_open_seats(uuid,uuid) from public,anon,authenticated,service_role;
 -- Стол, за которым ещё сидят другие гости (засиделись после конца брони — период их
--- уже не держит, но сажать туда нельзя, пока стол не закрыт).
-create function private.crm_hall_occupied(p_reservation uuid,tables uuid[]) returns text language sql stable set search_path=public,pg_catalog as $$
- select t.code from public.reservation_tables x join public.reservations r on r.id=x.reservation_id join public.venue_tables t on t.id=x.table_id
- where x.table_id=any(tables) and x.active and x.released_at is null and r.state='seated' and not r.voided and r.id is distinct from p_reservation
+-- уже не держит, но размещать туда нельзя, пока стол не закрыт).
+create function private.crm_hall_occupied(p_account uuid,p_venue uuid,p_reservation uuid,tables uuid[]) returns text language sql stable set search_path=public,pg_catalog as $$
+ select t.code from private.crm_hall_open_seats(p_account,p_venue)o join public.venue_tables t on t.id=o.table_id
+ where o.table_id=any(tables) and o.reservation_id is distinct from p_reservation
  order by t.sort_order,t.code limit 1
 $$;
-revoke all on function private.crm_hall_occupied(uuid,uuid[]) from public,anon,authenticated,service_role;
+revoke all on function private.crm_hall_occupied(uuid,uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
 -- Периоды столов брони после команды (читаются до записи): оставшиеся столы — со
 -- своим since; новые при пересадке или правке брони (moved) — не раньше «сейчас»
 -- (прошлое за новым столом бронь не занимала); при создании — от начала брони.
@@ -457,7 +474,7 @@ begin
   n.business_date:=private.crm_business_date(n.starts_at,tz,dsh);
   -- Клиент шлёт рабочую дату, которую видел: время «0730» при начале дня в 9 — ночь, а не утро.
   if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
-  -- Бронь на прошедший рабочий день не записываем: посадить её уже нельзя.
+  -- Бронь на прошедший рабочий день не записываем: разместить гостей по ней уже нельзя.
   if n.business_date<today then raise exception 'Этот день уже прошёл — выберите сегодня или позже';end if;
   perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);
   n.guest_id:=private.crm_hall_guest(p_venue,a,i->'guest',p_request);
@@ -575,7 +592,7 @@ begin
    if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
    -- Сажаем только бронь текущего рабочего дня и не раньше чем за 3 часа до начала.
    if r.business_date>private.crm_business_date(now(),tz,dsh) or now()<r.starts_at-interval '3 hours' then raise exception 'Рано сажать: бронь на %',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
-   if r.business_date<private.crm_business_date(now(),tz,dsh) then raise exception 'Бронь была на % — отметьте неявку или посадите гостей без брони',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
+   if r.business_date<private.crm_business_date(now(),tz,dsh) then raise exception 'Бронь была на % — отметьте неявку или разместите гостей без брони',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
    if now()>=r.starts_at+make_interval(mins=>r.duration_min) then raise exception 'Время брони уже закончилось — продлите бронь перед посадкой';end if;
    n.state:='seated';n.arrived_at:=now();
    -- src/lib/hall/status.ts lateness: минуты от начала, раньше времени — 0; записывается
@@ -602,8 +619,9 @@ begin
    if r.state<>'seated' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
    n.state:='finished';n.finished_at:=now();
    -- Стол прошлого рабочего дня, который забыли закрыть, закрывают задним числом: со
-   -- временем ухода (не раньше прихода и пересадки, не позже «сейчас»). Сегодня время
-   -- ухода — всегда «сейчас». Период стола от ухода — по общему правилу (ниже).
+   -- временем ухода (не раньше прихода и пересадки, не позже «сейчас» и конца рабочего
+   -- дня брони — время вводят часами того дня; те же границы у экрана, departureWindow).
+   -- Сегодня время ухода — всегда «сейчас». Период стола от ухода — по общему правилу (ниже).
    if i?'finishedAt' then
     if r.business_date>=today then raise exception 'Время ухода указывают только для стола прошлого дня';end if;
     if jsonb_typeof(i->'finishedAt') is distinct from 'string' or length(i->>'finishedAt')>40 then raise exception 'Проверьте время ухода';end if;
@@ -611,6 +629,8 @@ begin
     -- Экран выбирает время с точностью до минуты: минута прихода (пересадки) — допустима.
     if n.finished_at<date_trunc('minute',r.arrived_at) then raise exception 'Гости не могли уйти раньше, чем пришли (%)',to_char(r.arrived_at at time zone tz,'HH24:MI');end if;
     if n.finished_at>now() then raise exception 'Время ухода ещё не наступило';end if;
+    if n.finished_at>=private.crm_business_day_end(r.business_date,tz,dsh) then
+     raise exception 'Время ухода — не позже конца рабочего дня брони (%)',to_char(private.crm_business_day_end(r.business_date,tz,dsh) at time zone tz,'DD.MM HH24:MI');end if;
     select max(x.since) into nxt from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null;
     if n.finished_at<date_trunc('minute',nxt) then raise exception 'Гостей пересадили за этот стол в % — уйти раньше они не могли',to_char(nxt at time zone tz,'HH24:MI');end if;
     n.finished_at:=greatest(n.finished_at,r.arrived_at,nxt);
@@ -660,7 +680,7 @@ begin
   for tid in select t from unnest(tables)t order by t loop
    perform pg_advisory_xact_lock(hashtextextended('crm-hall-table:'||tid::text,0));
   end loop;
-  msg:=private.crm_hall_occupied(n.id,tables);
+  msg:=private.crm_hall_occupied(a,p_venue,n.id,tables);
   if msg is not null then raise exception 'Стол % ещё занят: закройте стол предыдущих гостей',msg;end if;
  end if;
  -- Пересадка сидящих: новые столы заняты с «сейчас», прежний стол освобождается.
@@ -762,21 +782,29 @@ grant execute on function public.crm_reservation_command(uuid,text,uuid,integer,
 -- Телефон, заметка и предпочтения гостя — только с правом на подробности.
 create function public.crm_hall_day(p_venue uuid,p_date date) returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text;dsh integer;d date;details boolean:=public.has_permission('crm.view_guest_details');
- device boolean:=private.crm_hall_device_allowed();rows jsonb;tbls jsonb;halls jsonb;today date;unclosed jsonb;
+ device boolean:=private.crm_hall_device_allowed();rows jsonb;carry jsonb;tbls jsonb;halls jsonb;today date;unclosed jsonb;
  can_manage boolean:=public.has_permission('crm.manage_reservations');can_cancel boolean:=public.has_permission('crm.cancel_reservation');begin
  select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue)c;
  today:=private.crm_business_date(now(),tz,dsh);
  d:=coalesce(p_date,today);
- -- Незакрытое с прошлых дней — строка на сегодняшнем экране: брони «ждём» (закрыть —
- -- право отмены) и столы «сидят» (право менять брони) за 7 рабочих дней до сегодня.
- -- Только тем, кто может их закрыть; переход — на самый ранний такой день.
+ -- Незакрытое с прошлых дней — строка на сегодняшнем экране: брони «ждём» за 7 рабочих
+ -- дней (закрыть — право отмены) и гости, которые ещё сидят с любого прошлого дня
+ -- (crm_hall_open_seats; закрыть стол — право менять брони). Только тем, кто может их
+ -- закрыть; переход — на самый ранний такой день.
  if d=today and device and(can_manage or can_cancel) then
   select case when count(*)>0 then jsonb_build_object('count',count(*),'firstDate',min(r.business_date)) end into unclosed
-  from public.reservations r where r.account_id=a and r.venue_id=p_venue and r.business_date between d-7 and d-1 and not r.voided
-   and((r.state='booked' and can_cancel) or(r.state='seated' and can_manage));
+  from public.reservations r where r.account_id=a and r.venue_id=p_venue and r.business_date<d and not r.voided
+   and((r.state='booked' and can_cancel and r.business_date>=d-7)
+    or(can_manage and r.id in(select o.reservation_id from private.crm_hall_open_seats(a,p_venue)o)));
  end if;
+ -- Брони дня (carry=false) и, на сегодняшнем экране, гости прошлых дней, которые ещё
+ -- сидят (carry=true, crm_hall_open_seats, без ограничения давности): их стол занят и
+ -- сегодня. Отдаются отдельным массивом carryOver — в брони дня они не входят.
  with rs as(
-  select * from public.reservations r where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided
+  select r.*,false carry from public.reservations r where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided
+  union all
+  select r.*,true from public.reservations r where d=today and r.account_id=a and r.venue_id=p_venue and r.business_date<d
+   and r.id in(select o.reservation_id from private.crm_hall_open_seats(a,p_venue)o)
  ),tabs as(
   -- Текущие столы брони: строки, закрытые пересадкой, — история, не стол гостей.
   -- stints — занятость столов, как её держит ограничение базы (сидят — с прихода,
@@ -805,7 +833,8 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
  ),fav as(
   select * from private.crm_guest_fav_tables(a,p_venue,array(select distinct guest_id from rs where guest_id is not null))
  )
- select coalesce(jsonb_agg(jsonb_build_object(
+ select coalesce(jsonb_agg(o.j order by o.s,o.id)filter(where not o.carry),'[]'),coalesce(jsonb_agg(o.j order by o.s,o.id)filter(where o.carry),'[]') into rows,carry
+ from(select rs.carry,rs.starts_at s,rs.id,jsonb_build_object(
    'id',rs.id,'revision',rs.revision,'tableIds',coalesce(tabs.ids,'[]'),'stints',coalesce(tabs.stints,'[]'),'tableSince',coalesce(tabs.since,'{}'),'guestId',rs.guest_id,'startsAt',rs.starts_at,'durationMin',rs.duration_min,
    'partySize',rs.party_size,'state',rs.state,'confirmed',rs.confirmed,'arrivedAt',rs.arrived_at,'finishedAt',rs.finished_at,'channel',rs.channel,
    'lateMin',rs.late_min,'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,'hookah',rs.hookah,'rulesAck',rs.rules_ack,
@@ -829,17 +858,19 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
     'favTables',coalesce(fav.ids,'[]'),
     'cars',case when details then to_jsonb(gs.cars) else '[]' end,
     'mixes',null) end)
-  order by rs.starts_at,rs.id),'[]') into rows
- from rs left join tabs on tabs.reservation_id=rs.id left join gs on gs.id=rs.guest_id left join st on st.guest_id=rs.guest_id left join fav on fav.guest_id=rs.guest_id;
- -- Столы: живые и архивные, на которых есть брони этого дня.
+   -- Гость с прошлого дня: его рабочая дата — экран открывает бронь в том дне.
+   ||case when rs.carry then jsonb_build_object('businessDate',rs.business_date) else '{}' end j
+  from rs left join tabs on tabs.reservation_id=rs.id left join gs on gs.id=rs.guest_id left join st on st.guest_id=rs.guest_id left join fav on fav.guest_id=rs.guest_id)o;
+ -- Столы: живые и архивные, на которых есть брони этого дня (и гости с прошлых дней).
  select coalesce(jsonb_agg(jsonb_build_object('id',t.id,'hallId',t.hall_id,'code',t.code,'name',t.name,'minGuests',t.min_guests,'maxGuests',t.max_guests,
    'console',t.console,'isVip',t.is_vip,'vipHourPrice',trim_scale(t.vip_hour_price),'sortOrder',t.sort_order,'closedOn',t.closed_on,
    'closedToday',t.closed_on is not distinct from d,'archived',t.archived_at is not null) order by h.sort_order,h.created_at,t.sort_order,t.code),'[]') into tbls
  from public.venue_tables t join public.venue_halls h on h.id=t.hall_id
  where t.account_id=a and t.venue_id=p_venue and(t.archived_at is null or t.id in(
-  select x.table_id from public.reservation_tables x join public.reservations r on r.id=x.reservation_id where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided));
+  select x.table_id from public.reservation_tables x join public.reservations r on r.id=x.reservation_id where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided)
+  or(d=today and t.id in(select o.table_id from private.crm_hall_open_seats(a,p_venue)o)));
  select coalesce(jsonb_agg(jsonb_build_object('id',h.id,'name',h.name,'sortOrder',h.sort_order) order by h.sort_order,h.created_at),'[]') into halls from public.venue_halls h where h.venue_id=p_venue;
- return jsonb_build_object('venueId',p_venue,'now',now(),'businessDate',d,'timezone',tz,'dayStartHour',dsh,'halls',halls,'tables',tbls,'reservations',rows,
+ return jsonb_build_object('venueId',p_venue,'now',now(),'businessDate',d,'timezone',tz,'dayStartHour',dsh,'halls',halls,'tables',tbls,'reservations',rows,'carryOver',carry,
   'canManage',device and can_manage,'canCancel',device and can_cancel,'canSeeDetails',details,'unclosed',unclosed);
 end $$;
 revoke all on function public.crm_hall_day(uuid,date) from public,anon,service_role;
@@ -935,7 +966,7 @@ do $$declare f text;t text;begin
   'private.crm_hall_table_bounds(text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,timestamp with time zone)','private.crm_recorded_late(integer,boolean)','private.crm_deposit_stint_hours(timestamp with time zone,integer,timestamp with time zone,timestamp with time zone)','private.crm_reservation_deposit(jsonb,uuid,timestamp with time zone,integer)',
   'private.crm_hall_conflict(uuid,uuid,uuid[],tstzrange,text)','private.crm_guest_stats_many(uuid,uuid[])','private.crm_guest_stats(uuid,uuid)','private.crm_hall_int(jsonb,text,integer,integer,text)',
   'private.crm_hall_ts(jsonb)','private.crm_hall_table_ids(jsonb)','private.crm_hall_check_tables(uuid,uuid,uuid[],date)','private.crm_hall_wants(jsonb)','private.crm_hall_text(jsonb,integer,text)',
-  'private.crm_hall_guest(uuid,uuid,jsonb,uuid)','private.crm_hall_occupied(uuid,uuid[])',
+  'private.crm_hall_guest(uuid,uuid,jsonb,uuid)','private.crm_hall_occupied(uuid,uuid,uuid,uuid[])','private.crm_hall_open_seats(uuid,uuid)','private.crm_business_day_end(date,text,integer)',
   'private.crm_hall_table_periods(uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean)',
   'private.crm_hall_tables_conflict(uuid,uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean,text)','private.crm_guest_fav_tables(uuid,uuid,uuid[])','public.venue_tables_touch()',
   'public.venues_purge_reservations()'] loop

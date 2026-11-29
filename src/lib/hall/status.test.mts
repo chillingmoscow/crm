@@ -164,3 +164,18 @@ test("arrive asks only over the 15-minute hold; card statuses keep their thresho
   assert.equal(statusLabel(reservationStatus(res({ startMin: 1200 }), 1205, false).status, 5), "Опаздывают 5 мин");
   assert.equal(reservationStatus(res({ startMin: 1200 }), 1215, false).status, "late_red");
 });
+
+test("carryOver holds its table through busySpans: no free slot now, «Разместить» blocked, a later booking fits", () => {
+  // Вчерашние гости по базе ещё сидят: отрезок с прихода вчера до «сейчас» (overstay).
+  const carried = res({
+    id: "c", state: "seated", startMin: -120, arrivedMin: -115, durationMin: 180, carriedFrom: "2026-11-28",
+    stints: [{ tableId: "t1", fromMin: -115, toMin: 1215, current: true, overstay: true }],
+  });
+  const st = tableState(table("t1"), [carried], 1215);
+  assert.equal(st.current?.id, "c"); // окно «Разместить» видит, что за столом сидят
+  const now = fitsTable(table("t1"), [carried], { startMin: 1215, durationMin: 60, partySize: 2, nowMin: 1215 });
+  assert.equal(now.ok, false);
+  // Как в базе: бронь на вечер с занятым сейчас столом не пересекается (период её не держит).
+  const later = fitsTable(table("t1"), [carried], { startMin: 1260, durationMin: 60, partySize: 2, nowMin: 1215 });
+  assert.equal(later.ok, true);
+});

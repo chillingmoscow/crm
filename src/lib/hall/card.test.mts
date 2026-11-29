@@ -130,3 +130,18 @@ test("walk-in length mirrors the database", () => {
   assert.equal(walkInMinutes(300), 180);
   assert.equal(walkInMinutes(10), 30);
 });
+
+test("today: a table still held by yesterday's open seating reads «Сидят — стол не закрыт» with that day", () => {
+  const carried = res({
+    id: "c", state: "seated", startMin: -120, arrivedMin: -115, durationMin: 180, carriedFrom: "2026-11-28",
+    stints: [{ tableId: "t1", fromMin: -115, toMin: 1215, current: true, overstay: true }],
+  });
+  const next = res({ id: "n", startMin: 1290 });
+  const c = tableCard(table(), [next, carried], 1215, true);
+  assert.equal(c.kind, "unclosed");
+  assert.equal(c.label, "Сидят — стол не закрыт");
+  assert.equal(c.waitText, "с 28.11, 22:05");
+  assert.equal(c.main?.id, "c");
+  assert.equal(c.following?.id, "n");
+  assert.equal(c.timer, null);
+});

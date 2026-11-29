@@ -852,9 +852,10 @@ declare b uuid;begin
 end $$;
 
 -- left over from a past business day: a booking is cancelled or marked no-show, a table is
--- closed with a departure time; today's screen counts what is left (7 business days back)
+-- closed with a departure time; today's screen counts what is left (bookings — 7 business
+-- days back, open seatings — any age) and carries open seatings over (carryOver)
 do $$
-declare va uuid:=current_setting('test.va')::uuid;bk uuid;st uuid;old uuid;today_seat uuid;y date;today date;dsh integer;
+declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;bk uuid;st uuid;old uuid;old_seat uuid;gone uuid;vb uuid;today_seat uuid;y date;today date;dsh integer;
  x jsonb;lo timestamptz;hi timestamptz;per tstzrange;left_at timestamptz;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  dsh:=(select day_start_hour from public.sales_settings where venue_id=va);
@@ -863,7 +864,7 @@ declare va uuid:=current_setting('test.va')::uuid;bk uuid;st uuid;old uuid;today
  y:=private.crm_business_date(now()-interval '13 hours','Europe/Moscow',dsh);
  if y<>today-1 then raise exception 'Fixture: yesterday is %, today %',y,today;end if;
  insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)
-  select account_id,venue_id,hall_id,c,'QA left over '||c,1,4,o from public.venue_tables,(values('Y1',41),('Y2',42),('Y3',43),('Y4',44))v(c,o) where id=pg_temp.tbl('1');
+  select account_id,venue_id,hall_id,c,'QA left over '||c,1,4,o from public.venue_tables,(values('Y1',41),('Y2',42),('Y3',43),('Y4',44),('Y5',45),('Y6',46))v(c,o) where id=pg_temp.tbl('1');
  -- Nothing left over yet.
  if public.crm_hall_day(va,null)->'unclosed'<>'null'::jsonb then raise exception 'Unclosed before any left-over: %',public.crm_hall_day(va,null)->'unclosed';end if;
  -- A booking still «ждём» yesterday (moved there directly: the command does not create it).
@@ -878,17 +879,47 @@ declare va uuid:=current_setting('test.va')::uuid;bk uuid;st uuid;old uuid;today
  old:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Left long ago'),'startsAt',now()+interval '21 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('Y3')),'channel','call'))->>'id')::uuid;
  update public.reservations set starts_at=now()-interval '8 days 13 hours',business_date=today-8 where id=old;
  update public.reservation_tables set period=tstzrange(now()-interval '8 days 13 hours',now()-interval '8 days 12 hours') where reservation_id=old;
+ -- A seating forgotten 9 days ago: no age limit — it still holds its table today.
+ old_seat:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y5')),'partySize',3))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '9 days 14 hours',arrived_at=now()-interval '9 days 14 hours',duration_min=60,business_date=today-9 where id=old_seat;
+ update public.reservation_tables set period=tstzrange(now()-interval '9 days 14 hours',now()-interval '9 days 13 hours') where reservation_id=old_seat;
+ -- Not counted and not carried over: a voided seating, and another venue's left-overs.
+ gone:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y6')),'partySize',2))->>'id')::uuid;
+ update public.reservations set starts_at=now()-interval '14 hours',arrived_at=now()-interval '14 hours',duration_min=60,business_date=y,voided=true where id=gone;
+ update public.reservation_tables set period=tstzrange(now()-interval '14 hours',now()-interval '13 hours'),active=false where reservation_id=gone;
+ insert into public.venues(account_id,name)values(a,'QA left-over other venue')returning id into vb;
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state)values(a,vb,y,now()-interval '13 hours',60,2,'call','booked');
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state,arrived_at)values(a,vb,y,now()-interval '13 hours',60,2,'call','seated',now()-interval '13 hours');
 
  x:=public.crm_hall_day(va,null)->'unclosed';
- if x is distinct from jsonb_build_object('count',2,'firstDate',y) then raise exception 'Unclosed for the owner: %',x;end if;
+ if x is distinct from jsonb_build_object('count',3,'firstDate',today-9) then raise exception 'Unclosed for the owner: %',x;end if;
  -- Only on today's screen; a user without the cancel right sees only tables to close.
  if public.crm_hall_day(va,y)->'unclosed'<>'null'::jsonb then raise exception 'Unclosed shown on a past day';end if;
  perform pg_temp.as_user(current_setting('test.m'));
  x:=public.crm_hall_day(va,null)->'unclosed';
- if x is distinct from jsonb_build_object('count',1,'firstDate',y) then raise exception 'Unclosed without the cancel right: %',x;end if;
+ if x is distinct from jsonb_build_object('count',2,'firstDate',today-9) then raise exception 'Unclosed without the cancel right: %',x;end if;
  perform pg_temp.as_user(current_setting('test.u'));
- -- Yesterday's open table still holds it today: nobody is seated there.
+ -- carryOver: today's screen carries the open seatings of any past day (not in reservations),
+ -- each with its stints held up to now; a past day's screen does not.
+ x:=public.crm_hall_day(va,null);
+ if (select array_agg((e->>'id')::uuid order by e->>'id') from jsonb_array_elements(x->'carryOver')e)<>(select array_agg(i order by i::text) from unnest(array[st,old_seat])i)
+  then raise exception 'carryOver: %',x->'carryOver';end if;
+ if exists(select 1 from jsonb_array_elements(x->'reservations')e where (e->>'id')::uuid in(st,old_seat)) then raise exception 'carryOver mixed into the day';end if;
+ if (select e->>'businessDate' from jsonb_array_elements(x->'carryOver')e where (e->>'id')::uuid=old_seat)<>(today-9)::text
+  or (select e->'stints'->0->>'overstay' from jsonb_array_elements(x->'carryOver')e where (e->>'id')::uuid=st)<>'true'
+  or (select (e->'stints'->0->>'to')::timestamptz from jsonb_array_elements(x->'carryOver')e where (e->>'id')::uuid=st)<>now()
+  then raise exception 'carryOver entries lack the day or the held stint: %',x->'carryOver';end if;
+ if not exists(select 1 from jsonb_array_elements(x->'tables')e where (e->>'id')::uuid=pg_temp.tbl('Y5')) then raise exception 'carryOver table missing from the day tables';end if;
+ if jsonb_array_length(public.crm_hall_day(va,y)->'carryOver')<>0 then raise exception 'carryOver on a past day';end if;
+ -- crm_hall_occupied agrees with carryOver: exactly those tables are «ещё занят».
+ if (select array_agg(c order by c) from(select jsonb_array_elements_text(e->'tableIds')::uuid c from jsonb_array_elements(x->'carryOver')e)q)
+  is distinct from (select array_agg(o.table_id order by o.table_id) from private.crm_hall_open_seats(a,va)o where o.business_date<today)
+  then raise exception 'carryOver and open seats disagree';end if;
+ if private.crm_hall_occupied(a,va,null,array[pg_temp.tbl('Y5')]) is distinct from 'Y5' or private.crm_hall_occupied(a,va,null,array[pg_temp.tbl('Y6'),pg_temp.tbl('Y3')]) is not null
+  then raise exception 'crm_hall_occupied disagrees with carryOver';end if;
+ -- Yesterday's (and the 9-day-old) open table still holds it today: nobody is seated there.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2)),'Стол Y2 ещё занят');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y5')),'partySize',2)),'Стол Y5 ещё занят');
 
  -- The booking: no «Пришли», no «Изменить»; cancel and no-show work, and undo returns it.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',bk,'{}'),'Бронь была на');
@@ -910,6 +941,12 @@ declare va uuid:=current_setting('test.va')::uuid;bk uuid;st uuid;old uuid;today
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',now()+interval '1 minute')),'ещё не наступило');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,'{"finishedAt":"вчера"}'),'Проверьте время ухода');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,'{"finishedAt":90}'),'Проверьте время ухода');
+ -- Not after the end of the booking's business day (the screen has the same bound).
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',private.crm_business_day_end(y,'Europe/Moscow',dsh))),'не позже конца рабочего дня');
+ -- Not before the guests were moved to this table.
+ update public.reservation_tables set since=now()-interval '13 hours 40 minutes' where reservation_id=st;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','finish',st,jsonb_build_object('finishedAt',now()-interval '13 hours 50 minutes')),'уйти раньше они не могли');
+ update public.reservation_tables set since=null where reservation_id=st;
  if (select state from public.reservations where id=st)<>'seated' then raise exception 'Refused departure changed the table';end if;
  -- Left half an hour into the booking: the period ends at the departure by the one rule.
  left_at:=now()-interval '13 hours 30 minutes';
@@ -925,11 +962,15 @@ declare va uuid:=current_setting('test.va')::uuid;bk uuid;st uuid;old uuid;today
  perform pg_temp.cmd('revert',st,'{}');
  if (select state||'/'||coalesce(finished_at::text,'-') from public.reservations where id=st)<>'seated/-' then raise exception 'Undo of a backdated close failed';end if;
  perform pg_temp.cmd('finish',st,jsonb_build_object('finishedAt',left_at));
+ if (select array_agg((e->>'id')::uuid) from jsonb_array_elements(public.crm_hall_day(va,null)->'carryOver')e)<>array[old_seat] then raise exception 'Closed table still carried over';end if;
+ perform pg_temp.cmd('finish',old_seat,jsonb_build_object('finishedAt',now()-interval '9 days 13 hours 30 minutes'));
+ if jsonb_array_length(public.crm_hall_day(va,null)->'carryOver')<>0 then raise exception 'carryOver after closing everything';end if;
  if public.crm_hall_day(va,null)->'unclosed'<>'null'::jsonb then raise exception 'Unclosed after closing everything: %',public.crm_hall_day(va,null)->'unclosed';end if;
  today_seat:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2))->>'id')::uuid;
  perform pg_temp.cmd('finish',today_seat,'{}');
- delete from public.reservations where id=old;
- raise notice 'PASS: left-over bookings and tables of past days';
+ delete from public.reservations where id in(old,gone);
+ delete from public.venues where id=vb;
+ raise notice 'PASS: left-over bookings and tables of past days; carryOver and occupied agree';
 end $$;
 
 -- car plates are details: not readable from the table without crm.view_guest_details; live tables are not deleted directly

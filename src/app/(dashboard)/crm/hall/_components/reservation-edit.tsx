@@ -322,8 +322,8 @@ export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservati
 
   const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
   const ranking = useMemo(
-    () => moveRanking(day.tables, day.reservations, r, hall.nowMin, favIds),
-    [day.tables, day.reservations, r, hall.nowMin, favIds],
+    () => moveRanking(day.tables, hall.occupancy, r, hall.nowMin, favIds),
+    [day.tables, hall.occupancy, r, hall.nowMin, favIds],
   );
   // Стол, который тем временем заняли, снимается; другой сам не подставляется.
   useEffect(() => {

@@ -232,10 +232,28 @@ export function HallClient({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Каждое открытие мини-карточки — с чистого просмотра (key), закрытая доигрывает уход.
   const [selectSeq, setSelectSeq] = useState(0);
+  // Гость прошлого дня (`carryOver`): стол закрывают в том дне со временем ухода —
+  // экран переходит в тот день и открывает бронь, когда он загрузится.
+  const [pendingOpen, setPendingOpen] = useState<{ id: string; date: string } | null>(null);
+  const carryOver = day.carryOver;
   const selectReservation = useCallback((id: string | null) => {
+    const carried = id === null ? undefined : carryOver.find((r) => r.id === id);
+    if (carried?.carriedFrom) {
+      setPendingOpen({ id: carried.id, date: carried.carriedFrom });
+      setDate(carried.carriedFrom);
+      return;
+    }
     if (id !== null) setSelectSeq((n) => n + 1);
     setSelectedId(id);
-  }, []);
+  }, [carryOver, setDate]);
+  useEffect(() => {
+    if (!pendingOpen || live.loading || day.businessDate !== pendingOpen.date) return;
+    setPendingOpen(null);
+    if (day.reservations.some((r) => r.id === pendingOpen.id)) {
+      setSelectSeq((n) => n + 1);
+      setSelectedId(pendingOpen.id);
+    }
+  }, [pendingOpen, live.loading, day.businessDate, day.reservations]);
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
   // Бронь ушла из дня (перенесли на другой день, удалили) — выбор снимается совсем:
   // иначе карточка открылась бы сама, когда хостес перейдёт на тот день.
@@ -264,23 +282,28 @@ export function HallClient({
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
   }, [createRequested, bookingGuest, canManage, openBooking, writeParams]);
 
-  const scope = useMemo(() => hallScope(day.tables, day.reservations, hallId), [day.tables, day.reservations, hallId]);
+  const scope = useMemo(() => ({
+    ...hallScope(day.tables, day.reservations, hallId),
+    carryOver: hallScope(day.tables, day.carryOver, hallId).reservations,
+  }), [day.tables, day.reservations, day.carryOver, hallId]);
+  // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
+  const occupancy = useMemo(() => (day.carryOver.length ? [...day.reservations, ...day.carryOver] : day.reservations), [day.reservations, day.carryOver]);
 
   // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
   const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
     if (!finderOpen) return null;
-    return new Map(scope.tables.map((t) => [t.id, fitsTable(t, day.reservations, { ...finder, nowMin })]));
-  }, [finderOpen, scope.tables, day.reservations, finder, nowMin]);
+    return new Map(scope.tables.map((t) => [t.id, fitsTable(t, occupancy, { ...finder, nowMin })]));
+  }, [finderOpen, scope.tables, occupancy, finder, nowMin]);
 
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallId, setHallId, scope,
+    view, setView, hallId, setHallId, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallId, setHallId, scope,
+    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallId, setHallId, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   ]);

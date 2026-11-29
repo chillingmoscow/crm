@@ -76,6 +76,14 @@ export function parseDuration(input: string): number | null {
   return min >= 30 && min <= 600 ? min : null;
 }
 
+/**
+ * Конец рабочего дня в его минутах (исключительно): начало следующего — 09:00
+ * следующего утра при начале дня в 9 → 1980. Зеркало — `private.crm_business_day_end`.
+ */
+export function businessDayEndMin(dayStartHour: number): number {
+  return dayStartHour * 60 + 1440;
+}
+
 export function formatClock(min: number): string {
   const t = ((Math.round(min) % 1440) + 1440) % 1440;
   return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;

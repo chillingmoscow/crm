@@ -56,3 +56,8 @@ test("badge: past day shows waiting and seated as left unclosed", () => {
   // Будущий день — без изменений.
   assert.equal(reservationBadge(res({ startMin: 1200 }), [], -200, false).label, "Подтверждена");
 });
+
+test("badge: today, a seating carried over from a past day is unclosed", () => {
+  const carried = res({ state: "seated", startMin: -120, arrivedMin: -115, carriedFrom: "2026-11-28" });
+  assert.deepEqual(reservationBadge(carried, [carried], 1215, true), { label: "Сидят — стол не закрыт", tone: "warning" });
+});

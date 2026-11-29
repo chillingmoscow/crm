@@ -2,7 +2,7 @@ import { rankTables, type TableRanking, type TimeOption } from "./booking.ts";
 import { formatTimer, seatedTimer } from "./card.ts";
 import { tableBounds } from "./table-period.ts";
 import type { GuestPrefKind } from "./map.ts";
-import { dayMinutesToIso, formatClock, parseClock } from "./time.ts";
+import { businessDayEndMin, dayMinutesToIso, formatClock, parseClock } from "./time.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 /**
@@ -79,7 +79,8 @@ export function departureWindow(r: HallReservation, nowMin: number, dayStartHour
   if (r.state !== "seated") return null;
   const since = Object.values(r.tableSinceMin ?? {}).filter((m): m is number => m !== null);
   const min = Math.max(r.arrivedMin ?? r.startMin, ...since);
-  const max = Math.min(nowMin, dayStartHour * 60 + 1440 - 1);
+  // Граница — как у базы: раньше конца рабочего дня брони (минутой раньше начала следующего).
+  const max = Math.min(nowMin, businessDayEndMin(dayStartHour) - 1);
   if (min > max) return null;
   const end = r.startMin + r.durationMin;
   const initial = Math.min(max, Math.max(min, end));

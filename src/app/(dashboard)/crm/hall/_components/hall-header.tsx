@@ -106,7 +106,8 @@ function HallsMenu() {
   const options = [{ id: null, name: "Все залы" }, ...halls].map((h) => {
     const scope = hallScope(tables, reservations, h.id);
     if (hall.isToday) {
-      const { busy, total } = hallOccupancy(scope.tables, scope.reservations);
+      // Занято — и гостями прошлых дней, чей стол не закрыли (`carryOver`).
+      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, [...reservations, ...hall.day.carryOver], h.id).reservations);
       return { ...h, count: `занято ${busy} из ${total}` };
     }
     // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.

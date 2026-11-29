@@ -121,22 +121,25 @@ export function chartHours(rs: HallReservation[], nowMin: number, dayStartHour: 
 /**
  * `occupancy` — брони, чья занятость идёт в загрузку по часам (по умолчанию `rs`):
  * экран передаёт все брони дня, чтобы прежний стол брони, пересаженной в другой
- * зал, остался в загрузке этого зала до пересадки.
+ * зал, остался в загрузке этого зала до пересадки. `carryOver` — гости прошлых
+ * дней, которые ещё сидят (сегодняшний экран).
  */
 export function hallOverview(
   tables: HallTable[], rs: HallReservation[], nowMin: number, dayStartHour: number,
-  occupancy: HallReservation[] = rs,
+  occupancy: HallReservation[] = rs, carryOver: HallReservation[] = [],
 ): HallOverview {
   const live = tables.filter(isLiveTable);
-  const seated = rs.filter((r) => r.state === "seated");
-  const { busy } = hallOccupancy(tables, rs);
+  // «В зале сейчас» — и гости прошлого дня, чей стол не закрыли (`carryOver`): по базе
+  // они за столом. Ожидание, оборачиваемость и время за столом — только брони дня.
+  const seated = [...rs, ...carryOver].filter((r) => r.state === "seated");
+  const { busy } = hallOccupancy(tables, [...rs, ...carryOver]);
   const booked = rs.filter((r) => r.state === "booked");
   const counted = rs.filter((r) => r.state === "booked" || r.state === "seated" || r.state === "finished");
 
   const hours = chartHours(rs, nowMin, dayStartHour);
   const bars: HourBar[] = hours.map((h) => ({
     hourMin: h,
-    share: loadAt(tables, occupancy, h + 30, nowMin),
+    share: loadAt(tables, [...occupancy, ...carryOver], h + 30, nowMin),
     phase: h + 60 <= nowMin ? "past" : h <= nowMin ? "now" : "ahead",
   }));
 
@@ -148,7 +151,7 @@ export function hallOverview(
     const ahead = Math.max(rangeFrom, Math.ceil(nowMin / 30) * 30);
     const start = ahead < rangeTo ? ahead : rangeFrom;
     for (let m = start; m < rangeTo; m += 30) {
-      const share = loadAt(tables, occupancy, m, nowMin);
+      const share = loadAt(tables, [...occupancy, ...carryOver], m, nowMin);
       if (share > 0 && (!peak || share > peak.share)) peak = { atMin: m, share };
     }
   }

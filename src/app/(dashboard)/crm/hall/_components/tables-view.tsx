@@ -75,7 +75,7 @@ export function TablesView() {
               карточки (gap сетки лёг бы и между её строками). */}
           <div key={hall.hallId ?? "all"} className="-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4">
             {g.tables.map((t, i) => {
-              const model = tableCard(t, day.reservations, nowMin, isToday, hall.isPast);
+              const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
               const card = (
                 <TableCard
                   table={t}

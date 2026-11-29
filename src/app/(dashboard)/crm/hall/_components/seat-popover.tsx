@@ -55,14 +55,14 @@ export function SeatPopover({
   const [request] = useState(() => randomUuid());
 
   // Следующая бронь стола — от «сейчас», а не от момента открытия окна.
-  const state = tableState(table, hall.day.reservations, hall.nowMin);
+  const state = tableState(table, hall.occupancy, hall.nowMin);
   const next = state.next;
   const gap = next ? next.startMin - hall.nowMin : null;
   // Пока окно открыто, стол могли занять с другого устройства — база всё равно откажет.
   const occupied = state.current !== null;
   const closed = state.status === "closed";
   const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
-  const nextGuest = hall.day.reservations.find((r) => r.id === next?.id)?.guest ?? null;
+  const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
 
   const sub = [
     table.name,

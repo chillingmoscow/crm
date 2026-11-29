@@ -48,12 +48,14 @@ export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
  * Статус брони в списке. Сегодня — как на карточке стола (ждём, опаздывают,
  * сидят, заканчивают, время вышло); бронь впереди и другой день —
  * «Подтверждена» / «Ждёт подтверждения». В прошедшем дне (`isPast`) «ждём»
- * и «сидят» — незакрытое (`UNCLOSED_LABEL`), а не история.
+ * и «сидят» — незакрытое (`UNCLOSED_LABEL`), а не история; так же — гости
+ * прошлого дня на сегодняшнем экране (`carriedFrom`).
  */
 export function reservationBadge(
   r: HallReservation, rs: HallReservation[], nowMin: number, isToday: boolean, isPast = false,
 ): { label: string; tone: StatusTone } {
-  if (isPast && (r.state === "booked" || r.state === "seated")) return { label: UNCLOSED_LABEL[r.state], tone: "warning" };
+  // Прошедший день — незакрытое; сегодня — гости прошлого дня, чей стол не закрыли (`carriedFrom`).
+  if ((isPast || r.carriedFrom) && (r.state === "booked" || r.state === "seated")) return { label: UNCLOSED_LABEL[r.state], tone: "warning" };
   switch (r.state) {
     case "finished": return { label: "Завершена", tone: "neutral" };
     case "cancelled": return { label: "Отменена", tone: "neutral" };

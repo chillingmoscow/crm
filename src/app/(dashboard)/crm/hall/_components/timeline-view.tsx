@@ -79,12 +79,12 @@ export function TimelineView() {
   const barsByTable = useMemo(() => {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
-      map.set(t.id, tableBars(t, day.reservations, nowMin, isToday).map((b) => ({
-        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, day.reservations, nowMin, isToday, isPast).label,
+      map.set(t.id, tableBars(t, hall.occupancy, nowMin, isToday).map((b) => ({
+        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, hall.occupancy, nowMin, isToday, isPast).label,
       })));
     }
     return map;
-  }, [scope.tables, day.reservations, nowMin, isToday, isPast]);
+  }, [scope.tables, hall.occupancy, nowMin, isToday, isPast]);
   const range = useMemo(() => {
     const drawn = new Map<string, HallDayReservation>();
     for (const bars of barsByTable.values()) for (const b of bars) drawn.set(b.r.id, b.r);
@@ -99,13 +99,13 @@ export function TimelineView() {
   const hoverTable = hover ? scope.tables.find((t) => t.id === hover.tableId) : undefined;
   const visibleSlot = useMemo(() => {
     if (!pointerBooking || !hover || !hoverTable) return null;
-    const slot = slotAt(hover.pointerMin, hoverTable, day.reservations, { nowMin, isToday, range });
+    const slot = slotAt(hover.pointerMin, hoverTable, hall.occupancy, { nowMin, isToday, range });
     return slot ? { tableId: hover.tableId, ...slot } : null;
-  }, [pointerBooking, hover, hoverTable, day.reservations, nowMin, isToday, range]);
+  }, [pointerBooking, hover, hoverTable, hall.occupancy, nowMin, isToday, range]);
 
   // Обработчики строк стабильны (строки мемоизированы): свежие данные — через ref.
-  const latest = useRef({ range, reservations: day.reservations, nowMin, isToday, visibleSlot });
-  latest.current = { range, reservations: day.reservations, nowMin, isToday, visibleSlot };
+  const latest = useRef({ range, reservations: hall.occupancy, nowMin, isToday, visibleSlot });
+  latest.current = { range, reservations: hall.occupancy, nowMin, isToday, visibleSlot };
 
   const track = useCallback((t: HallTable, e: MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("[data-bar]")) {

@@ -220,3 +220,13 @@ test("edit after someone else's change of the same field: the hostess's value wi
   // Время ещё не выбрано (стёрли) — это правка хостес, живое время его не подменяет.
   assert.equal(rebaseEdit(base, { ...base, startMin: null }, { ...base, startMin: 1260 }).value.startMin, null);
 });
+
+test("edit: both sides changed a field to the same value - not a conflict", () => {
+  const base: EditValue = { date: "2026-11-28", startMin: 1200, durationMin: 120, partySize: 2, tableIds: ["t1"], console: false, vip: false };
+  const r = rebaseEdit(base, { ...base, partySize: 4, vip: true }, { ...base, partySize: 4, vip: false, durationMin: 150 });
+  assert.equal(r.value.partySize, 4);
+  assert.deepEqual(r.kept, [], "согласие не попадает в «оставлено ваше»");
+  assert.deepEqual(r.taken, ["duration"]);
+  // Разные значения по-прежнему конфликт.
+  assert.deepEqual(rebaseEdit(base, { ...base, partySize: 4 }, { ...base, partySize: 3 }).kept, ["party"]);
+});

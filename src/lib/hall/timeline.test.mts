@@ -211,3 +211,21 @@ test("bars: departed overstayers are drawn until they left, hatched past the boo
     stints: [{ tableId: "t1", fromMin: 1080, toMin: 1150, current: true }] });
   assert.deepEqual(tableBars(table(), [early], 1300, true).map((b) => [b.to, b.overFrom]), [[1150, null]]);
 });
+
+test("overstay tail is clipped at the next booking's start on the same table", () => {
+  const t = table();
+  const a = res({ id: "a", state: "finished", startMin: 18 * 60, durationMin: 120, arrivedMin: 18 * 60, finishedMin: 20 * 60 + 40 });
+  const b = res({ id: "b", startMin: 20 * 60 + 30, durationMin: 90 });
+  const bars = tableBars(t, [a, b], 22 * 60, true);
+  const barA = bars.find((x) => x.r.id === "a")!;
+  assert.equal(barA.to, 20 * 60 + 30);
+  assert.equal(barA.cut, true);
+  assert.equal(barA.overFrom, 20 * 60);
+  const barB = bars.find((x) => x.r.id === "b")!;
+  assert.equal(barB.from, 20 * 60 + 30);
+  assert.equal(barB.cut, false);
+  // Без следующей брони хвост до ухода остаётся целым.
+  const alone = tableBars(t, [a], 22 * 60, true)[0];
+  assert.equal(alone.to, 20 * 60 + 40);
+  assert.equal(alone.cut, false);
+});

@@ -66,6 +66,8 @@ export type TimelineBar<R extends HallReservation = HallReservation> = {
   overFrom: number | null;
   /** Прежний стол брони: гостей пересадили, отрезок — до пересадки (серая плашка). */
   moved: boolean;
+  /** Штриховой хвост обрезан по началу следующей брони на этом столе: рисуем метку обреза. */
+  cut: boolean;
 };
 
 /**
@@ -97,10 +99,22 @@ export function tableBars<R extends HallReservation>(
         overFrom: span.current && ((r.state === "seated" && isToday && span.overstay) || (r.state === "finished" && span.to > end))
           ? Math.max(span.from, end) : null,
         moved: !span.current,
+        cut: false,
       });
     }
   }
-  return bars.sort((a, b) => a.from - b.from);
+  bars.sort((a, b) => a.from - b.from);
+  // Хвост засидевшихся не наезжает на следующую бронь стола: обрезаем по её началу,
+  // чтобы та плашка читалась и нажималась (сама бронь в хвост не входит).
+  for (const bar of bars) {
+    if (bar.overFrom === null) continue;
+    const next = bars.find((o) => o.r.id !== bar.r.id && o.from > bar.overFrom! && o.from < bar.to);
+    if (next) {
+      bar.to = next.from;
+      bar.cut = true;
+    }
+  }
+  return bars;
 }
 
 /** Положение плашки в % дорожки и доля штриховки (% ширины плашки). */

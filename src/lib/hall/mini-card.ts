@@ -200,9 +200,17 @@ export function rebaseEdit(
     vip: mine.wants ? draft.vip : live.vip,
   };
   const fields = Object.keys(mine) as EditField[];
+  // Оба поменяли поле на одно и то же значение — согласие, не конфликт: подсказки не нужно.
+  const same: Record<EditField, boolean> = {
+    time: timeOf(draft) === timeOf(live),
+    duration: draft.durationMin === live.durationMin,
+    party: draft.partySize === live.partySize,
+    tables: sameSet(draft.tableIds, live.tableIds),
+    wants: wantsOf(draft) === wantsOf(live),
+  };
   return {
     value,
     taken: fields.filter((f) => theirs[f] && !mine[f]),
-    kept: fields.filter((f) => theirs[f] && mine[f]),
+    kept: fields.filter((f) => theirs[f] && mine[f] && !same[f]),
   };
 }

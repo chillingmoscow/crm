@@ -424,6 +424,7 @@ function Bar({
     <>
       <span className="relative z-[1] truncate">{label}</span>
       {box.over > 0 && <span aria-hidden className="absolute inset-y-0 right-0" style={{ ...OVER_STYLE, width: `${box.over}%` }} />}
+      {bar.cut && <span aria-hidden className="absolute inset-y-0 right-0 w-0.5 bg-foreground/50" />}
     </>
   );
   const tip = `${name}, ${times}`;

@@ -49,7 +49,6 @@ export type HallDayState = {
 
 type Clock = { serverMs: number; baseMin: number; at: number };
 
-
 function clockOf(day: HallDay, at: number): Clock {
   return { serverMs: Date.parse(day.now), baseMin: day.nowMin, at };
 }

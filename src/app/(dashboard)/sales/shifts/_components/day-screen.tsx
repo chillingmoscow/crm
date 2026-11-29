@@ -1,4 +1,10 @@
 "use client";
+import {
+  profileContainerClassName,
+  profileGridClassName,
+  profileSectionsClassName,
+} from "@/components/shared/page-frame";
+import { cn } from "@/lib/utils";
 import { unwrapAction } from "@/lib/actions/result";
 import { useEffect, useRef, useState } from "react";
 import { CalendarDays } from "lucide-react";
@@ -304,7 +310,7 @@ export function DayScreen({
       ref={screen}
       tabIndex={-1}
       aria-label={title}
-      className="mx-auto w-full max-w-[720px] space-y-6 outline-none"
+      className={cn(profileContainerClassName, "w-full space-y-6 outline-none")}
     >
       <Breadcrumbs
         items={[
@@ -360,7 +366,7 @@ export function DayScreen({
           <TabsTrigger value="comments">Обсуждение</TabsTrigger>
           <TabsTrigger value="history">История</TabsTrigger>
         </ProfileTabsList>
-        <TabsContent value="values" className="space-y-5">
+        <TabsContent value="values" className={profileSectionsClassName}>
           {groups.map((g) => (
             <ProfileSection key={g.title} title={g.title}>
               {canAdjust ? (
@@ -431,7 +437,7 @@ export function DayScreen({
             </p>
           )}
         </TabsContent>
-        <TabsContent value="cash" className="space-y-5">
+        <TabsContent value="cash" className={profileGridClassName}>
           <PanelCard>
             <SettlementPanel venueId={day.venue_id} date={day.business_date} />
           </PanelCard>
@@ -462,7 +468,7 @@ export function DayScreen({
             />
           </PanelCard>
         </TabsContent>
-        <TabsContent value="history" className="space-y-5">
+        <TabsContent value="history" className={profileSectionsClassName}>
           <PanelCard>
             <DrawerSection title="Показатели">
               {historyError ? (

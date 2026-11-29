@@ -1,4 +1,5 @@
 "use client";
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import { useEffect, useState, useTransition } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -52,7 +53,7 @@ export function TelegramSettings({ initial, editable, chats, roles, fines: initi
     {!saved ? <IntegrationSection title="Бот не подключён" description="Создайте бота в @BotFather, добавьте его в рабочий чат и вставьте сюда токен"
       actions={editable ? <Button size="sm" onClick={() => setPanel("bot")}><Plus className="size-4" />Подключить бота</Button> : null}>
       {!editable ? <IntegrationNotice>Подключить бота может владелец организации</IntegrationNotice> : null}
-    </IntegrationSection> : <>
+    </IntegrationSection> : <div className={profileSectionsClassName}>
       <Undelivered initial={undelivered} />
       <IntegrationSection title="Уведомления" description="Какие события и в какой чат отправляет бот">
         <ul className="divide-y">{rows.map(row => <li key={row.key} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
@@ -64,7 +65,7 @@ export function TelegramSettings({ initial, editable, chats, roles, fines: initi
       </IntegrationSection>
       <ScheduleMessages settings={schedule} chats={chats} />
       <TelegramChats chats={chats} roles={roles} />
-    </>}
+    </div>}
     <SettingsPanel panel={panel} saved={saved} fines={fines} onClose={() => setPanel(null)} onSaved={setSaved} onFinesSaved={setFines} />
   </IntegrationLayout>;
 }

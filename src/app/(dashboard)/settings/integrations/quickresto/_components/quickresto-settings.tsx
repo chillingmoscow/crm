@@ -1,4 +1,6 @@
 "use client";
+import { profileSectionsClassName } from "@/components/shared/page-frame";
+import { cn } from "@/lib/utils";
 import { useState, type ReactNode } from "react";
 import { Download, RefreshCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,7 +33,7 @@ export function QuickRestoSettings({ accountId, connection, bot, sync, venues, a
     actions={mode === "view" ? sync : null}>
     <Tabs defaultValue={initialTab}>
       <ProfileTabsList><TabsTrigger value="connection">Подключение</TabsTrigger><TabsTrigger value="employees">Новые сотрудники</TabsTrigger></ProfileTabsList>
-      <TabsContent value="connection" className="mt-6 flex flex-col gap-5">
+      <TabsContent value="connection" className={cn("mt-6", mode === "view" && connection && profileSectionsClassName)}>
         {mode === "view" && connection ? <>
           <IntegrationSection title="Учётные записи" actions={<Button variant="outline" size="sm" onClick={() => setMode("connect")}><RefreshCcw className="size-4" />Переподключить</Button>}>
             <IntegrationFacts items={[

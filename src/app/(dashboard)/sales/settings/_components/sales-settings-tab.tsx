@@ -1,4 +1,5 @@
 "use client";
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import { unwrapAction } from "@/lib/actions/result";
 import { useEffect, useState, type ComponentProps } from "react";
 import Link from "next/link";
@@ -105,7 +106,7 @@ export function SalesSettingsTab({
   };
   const dayStart = String(data.settings?.day_start_hour ?? 9).padStart(2, "0");
   return (
-    <div className="flex flex-col gap-5">
+    <div className={profileSectionsClassName}>
       <ProfileSection
         title="Расчёт смен"
         description="Продажи, чаевые и расходы из Quick Resto."

@@ -24,6 +24,13 @@ export const profileSectionsClassName = s.profileSections;
 export const profileGridClassName = s.profileGrid;
 
 /**
+ * Рамка ширины для раскладки карточки, когда карточка стоит не в
+ * `ProfilePageFrame` (экран дня внутри «Смен»): по ней секции решают, сколько
+ * колонок.
+ */
+export const profileContainerClassName = s.profile;
+
+/**
  * Рамка карточки сущности: `PageFrame` на всю ширину. Шапка и вкладки
  * прижаты влево, как у страниц-списков. Содержимое вкладки занимает всю
  * ширину: несколько секций — две колонки (`profileSectionsClassName`),

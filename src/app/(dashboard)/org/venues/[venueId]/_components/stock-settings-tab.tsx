@@ -446,15 +446,16 @@ export function StockSettingsTab({ venueId }: { venueId: string }) {
     );
   if (!data)
     return (
-      <div className="flex flex-col gap-5" aria-label="Загружаем правила удержаний">
-        <div className="h-40 animate-pulse rounded-[14px] bg-muted" />
+      <>
+        <div className="h-40 animate-pulse rounded-[14px] bg-muted" aria-label="Загружаем правила удержаний" />
         <div className="h-60 animate-pulse rounded-[14px] bg-muted" />
-      </div>
+      </>
     );
+  // Фрагмент: секции встают в раскладку вкладки (две колонки на широком экране).
   return (
-    <div className="flex flex-col gap-5">
+    <>
       <RulesForm key={data.venueId} initial={data} onSaved={setData} />
       <DeductionRecalculate venueId={data.venueId} today={data.today} />
-    </div>
+    </>
   );
 }

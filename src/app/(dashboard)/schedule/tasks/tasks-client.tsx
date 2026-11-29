@@ -1,5 +1,11 @@
 "use client";
 import {
+  profileContainerClassName,
+  profileGridClassName,
+  profileSectionsClassName,
+} from "@/components/shared/page-frame";
+import { cn } from "@/lib/utils";
+import {
   cloneElement,
   isValidElement,
   useEffect,
@@ -276,13 +282,11 @@ function TaskScreen({
   backLabel = "К задачам",
   backHref = "/schedule/tasks",
   showFooterActions = true,
-  wide = false,
 }: {
   title: string;
   backLabel?: string;
   backHref?: string;
   showFooterActions?: boolean;
-  wide?: boolean;
   description?: string;
   onBack: () => void;
   actions?: React.ReactNode;
@@ -350,7 +354,7 @@ function TaskScreen({
     <section
       ref={screen}
       tabIndex={-1}
-      className={wide ? "w-full space-y-6 outline-none" : "mx-auto w-full max-w-[720px] space-y-6 outline-none"}
+      className={cn(profileContainerClassName, "w-full space-y-6 outline-none")}
     >
       <TaskPageTitle title={title} />
       <TaskHeaderActions>{actions}</TaskHeaderActions>
@@ -880,7 +884,7 @@ function DefinitionEditor({
           </div>
         </ProfileSection>
           </TabsContent>
-          <TabsContent value="settings" className="space-y-5">
+          <TabsContent value="settings" className={profileSectionsClassName}>
         <ProfileSection title="Выполнение">
           <Field label="Шаблон смены">
             <TaskSelect
@@ -1213,6 +1217,13 @@ export function TaskReport({
       setBusy(false);
     }
   }
+  // Справа — инструкция и история; если их нет, отчёт идёт на всю ширину.
+  const hasAside = Boolean(
+    o.snapshot.instruction_snapshot ||
+      o.snapshot.instructions ||
+      o.snapshot.source_url ||
+      history.length > 0,
+  );
   return (
     <TaskScreen
       onBack={onClose}
@@ -1267,7 +1278,10 @@ export function TaskReport({
         </div>
       }
     >
-      <div className="max-w-3xl space-y-6">
+      {/* Слева — что сделать и отчёт, справа — инструкция и история
+          (на узком экране одной колонкой). */}
+      <div className={hasAside ? profileGridClassName : undefined}>
+      <div className="min-w-0 space-y-6">
         {o.planned && (
           <p className="text-sm text-muted-foreground">
             Предварительное назначение. Отчёт станет доступен после
@@ -1294,39 +1308,7 @@ export function TaskReport({
             В этот раз: камеры № {o.equipment.join(", ")}
           </p>
         )}
-        {o.snapshot.instruction_snapshot ? (
-          <Disclosure
-            defaultOpen
-            title={`Инструкция: ${o.snapshot.instruction_snapshot.title}`}
-            triggerClassName="text-sm font-medium"
-          >
-            <InstructionBody
-              instruction={o.snapshot.instruction_snapshot}
-              kbAccess={data.permissions.includes("kb.view_pages")}
-            />
-          </Disclosure>
-        ) : (
-          (o.snapshot.instructions || o.snapshot.source_url) && (
-          <Disclosure title="Инструкция" triggerClassName="text-sm font-medium">
-            {o.snapshot.instructions && (
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-                {o.snapshot.instructions}
-              </p>
-            )}
-            {o.snapshot.source_url && (
-              <a
-                href={o.snapshot.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 inline-block text-sm text-primary underline underline-offset-4"
-              >
-                Исходная инструкция с иллюстрациями
-              </a>
-            )}
-          </Disclosure>
-          )
-        )}
-{o.snapshot.items.length > 0 && (
+        {o.snapshot.items.length > 0 && (
         <ProfileSection title="Отчёт">
           {o.snapshot.items.map((i, index) => (
             <div key={i.id} className="space-y-2 border-b pb-4">
@@ -1431,6 +1413,41 @@ export function TaskReport({
             </p>
           </div>
         )}
+      </div>
+      {hasAside && (
+      <div className="min-w-0 space-y-6">
+        {o.snapshot.instruction_snapshot ? (
+          <Disclosure
+            defaultOpen
+            title={`Инструкция: ${o.snapshot.instruction_snapshot.title}`}
+            triggerClassName="text-sm font-medium"
+          >
+            <InstructionBody
+              instruction={o.snapshot.instruction_snapshot}
+              kbAccess={data.permissions.includes("kb.view_pages")}
+            />
+          </Disclosure>
+        ) : (
+          (o.snapshot.instructions || o.snapshot.source_url) && (
+          <Disclosure title="Инструкция" triggerClassName="text-sm font-medium">
+            {o.snapshot.instructions && (
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+                {o.snapshot.instructions}
+              </p>
+            )}
+            {o.snapshot.source_url && (
+              <a
+                href={o.snapshot.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-block text-sm text-primary underline underline-offset-4"
+              >
+                Исходная инструкция с иллюстрациями
+              </a>
+            )}
+          </Disclosure>
+          )
+        )}
         {history.length > 0 && (
           <Disclosure title="История" triggerClassName="text-sm font-medium">
             <div className="mt-3 space-y-3">
@@ -1448,6 +1465,8 @@ export function TaskReport({
             </div>
           </Disclosure>
         )}
+      </div>
+      )}
       </div>
     </TaskScreen>
   );

@@ -1,10 +1,9 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { Armchair, CalendarPlus, Cake, Car, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { TableCardModel } from "@/lib/hall/card";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
@@ -190,7 +189,7 @@ export function TableCard({
         <CardBody model={model} onOpen={open} following={free ? following : null} />
       </div>
 
-      <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
+      <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} infoEnd={info === passLine && passLine !== null} />
     </div>
   );
 }
@@ -267,11 +266,13 @@ function CardBody({ model, onOpen, following }: {
  * сведения (следующий резерв, итог подбора), кнопки при наведении поверх.
  * `quiet` — свободный стол: без черты, пока строка пустая.
  */
-function CardFooter({ info, action, hoverActions, quiet }: {
+function CardFooter({ info, action, hoverActions, quiet, infoEnd = false }: {
   info: ReactNode;
   action: ReactNode;
   hoverActions: ReactNode;
   quiet: boolean;
+  /** Сведения — заметкой в правом конце строки (пропуск), а не сразу за кнопкой. */
+  infoEnd?: boolean;
 }) {
   const empty = !info && !action;
   return (
@@ -286,6 +287,7 @@ function CardFooter({ info, action, hoverActions, quiet }: {
       <div
         className={cn(
           "flex min-w-0 transition-[opacity,transform] duration-300 ease-[var(--ease-soft)]",
+          infoEnd && "ml-auto justify-end",
           hoverActions && "md:group-focus-within:-translate-y-2 md:group-focus-within:opacity-0 md:group-hover:-translate-y-2 md:group-hover:opacity-0",
         )}
       >
@@ -317,39 +319,63 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
 }
 
 /**
- * «Заказать пропуск: А123ВС77» с галочкой. Без права или на телефоне — только
- * текст: не заказан — жёлтым с машиной, заказан — галочкой.
+ * Пропуск — заметка в правом конце нижней строки, в одну строку, не теснит «Пришли».
+ * Не заказан — янтарный чип с маленьким квадратиком: «Заказать пропуск · А123ВС77»
+ * (номера обрезаются первыми, целиком — в подсказке); нажатие отмечает «заказан».
+ * Заказан — тихая серая заметка «✓ Пропуск заказан» без номеров; нажатие снимает
+ * отметку. Без права или на телефоне — тот же вид, но не нажимается.
  */
 function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
-  const text = passText(pass.plates, pass.ordered);
+  const plates = pass.plates.join(", ");
+  const tip = pass.ordered
+    ? `${passText(pass.plates, true)}${canToggle ? " · нажмите, чтобы снять отметку" : ""}`
+    : `${passText(pass.plates, false)}${canToggle ? " · нажмите, когда заказали" : ""}`;
+  const box = (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-3 shrink-0 items-center justify-center rounded-[3px] border",
+        pass.ordered ? "border-transparent" : "border-amber-600/60 dark:border-amber-400/60",
+      )}
+    >
+      {pass.ordered && <Check className="size-3" strokeWidth={2.5} />}
+    </span>
+  );
+  const body = pass.ordered ? (
+    <>
+      {box}
+      <span className="whitespace-nowrap">Пропуск заказан</span>
+    </>
+  ) : (
+    <>
+      {box}
+      <span className="shrink-0 whitespace-nowrap">Заказать пропуск</span>
+      {plates && <span className="min-w-0 truncate tabular-nums opacity-80">· {plates}</span>}
+    </>
+  );
+  const look = pass.ordered
+    ? "gap-1.5 text-xs text-muted-foreground"
+    : "h-7 gap-1.5 rounded-md bg-amber-500/10 px-2 text-xs font-medium text-amber-700 dark:text-amber-400";
   if (!canToggle) {
-    return (
-      <FooterLine
-        icon={pass.ordered ? <Check /> : <Car />}
-        className={cn(!pass.ordered && "font-medium text-amber-700 dark:text-amber-400")}
-      >
-        <span data-tip={text}>{text}</span>
-      </FooterLine>
-    );
+    return <span className={cn("flex min-w-0 items-center", look)} data-tip={tip}>{body}</span>;
   }
   return (
-    // Клик по строке ставит галочку и не открывает мини-карточку резерва.
-    <label
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={pass.ordered}
+      aria-label={pass.ordered ? "Пропуск заказан — снять отметку" : `Отметить: пропуск заказан${plates ? ` (${plates})` : ""}`}
+      data-tip={tip}
+      disabled={pass.busy}
+      onClick={stop(() => pass.onToggle(!pass.ordered))}
       className={cn(
-        "flex min-w-0 cursor-pointer items-center gap-2",
-        !pass.ordered && "font-medium text-amber-700 dark:text-amber-400",
+        "flex min-w-0 items-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/30 disabled:opacity-60",
+        look,
+        pass.ordered ? "hover:text-foreground" : "hover:bg-amber-500/15",
       )}
-      data-tip={text}
-      onClick={(e) => e.stopPropagation()}
     >
-      <Checkbox
-        checked={pass.ordered}
-        disabled={pass.busy}
-        aria-label={pass.ordered ? "Пропуск заказан" : "Отметить: пропуск заказан"}
-        onCheckedChange={(v) => pass.onToggle(v === true)}
-      />
-      <span className="truncate">{text}</span>
-    </label>
+      {body}
+    </button>
   );
 }
 

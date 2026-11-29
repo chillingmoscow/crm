@@ -31,7 +31,7 @@
 | **Номенклатура** | [Ингредиенты, блюда, полуфабрикаты](./catalog/index.md) |
 | **Документы** | [Обзор](./documents/index.md) · [Приходные накладные](./documents/supplies.md) · [Списания](./documents/writeoffs.md) |
 | **Документы → Акты инвентаризации** | [Обзор](./inventory/index.md) · [Список актов](./inventory/documents.md) · [Создание акта](./inventory/create-act.md) · [Статусы](./inventory/statuses.md) · [Пересчёт](./inventory/recount.md) · [Пересорт](./inventory/resort.md) · [Итоги](./inventory/results.md) · [Исключения](./inventory/exclusions.md) · [Удержание по недостаче](./inventory/deduction.md) |
-| **Гости** | [Обзор](./crm/index.md) · [Гости](./crm/guests.md) |
+| **Гости** | [Обзор](./crm/index.md) · [Зал и брони](./crm/hall.md) · [База гостей](./crm/guests.md) |
 | **База знаний** | [База знаний](./knowledge/index.md) |
 | **Настройки** | [Общие настройки и интеграции](./settings/index.md) |
 

@@ -11,9 +11,36 @@
 -- (кто, когда, должность, публикация), переводит уже обработанный день в
 -- `pending`; обработчик зарплаты (раз в минуту) пересчитывает его. Дни без
 -- строки в payroll_source_days (будущие, до начала учёта) и закрытые месяцы не
--- трогаем; день в работе (`loading`) — тоже: его повторит плановая обработка.
+-- трогаем. День, который прямо сейчас считается (`loading`), уже прочитал
+-- прежние смены, а сменить его состояние нельзя — сорвётся аренда обработчика.
+-- Поэтому ему ставится флаг resync_requested: когда обработка закончится,
+-- день сам вернётся в `pending` и посчитается ещё раз.
 
 begin;
+
+alter table public.payroll_source_days
+  add column if not exists resync_requested boolean not null default false;
+
+-- Обработка закончилась, а во время неё смены дня поменялись — ещё раз.
+create or replace function private.payroll_source_day_resync()
+returns trigger
+language plpgsql
+set search_path = public, pg_catalog
+as $$
+begin
+  if old.state = 'loading' and new.state in ('complete', 'error') and old.resync_requested then
+    new.state := 'pending';
+    new.error := null;
+    new.resync_requested := false;
+  end if;
+  return new;
+end $$;
+revoke all on function private.payroll_source_day_resync() from public, anon, authenticated;
+
+drop trigger if exists payroll_source_day_resync on public.payroll_source_days;
+create trigger payroll_source_day_resync
+  before update of state on public.payroll_source_days
+  for each row execute function private.payroll_source_day_resync();
 
 create or replace function private.payroll_requeue_shift_day()
 returns trigger
@@ -46,13 +73,15 @@ begin
      where x.published
   loop
     update public.payroll_source_days d
-       set state = 'pending', error = null
+       set state = case when d.state = 'loading' then d.state else 'pending' end,
+           error = case when d.state = 'loading' then d.error else null end,
+           resync_requested = (d.state = 'loading')
       from public.sales_settings s
      where s.venue_id = rec.venue_id
        and d.venue_id = rec.venue_id
        and d.account_id = s.account_id
        and d.business_date = ((rec.starts_at at time zone s.timezone) - make_interval(hours => s.day_start_hour))::date
-       and d.state in ('complete', 'error')
+       and d.state in ('complete', 'error', 'loading')
        and not exists (
          select 1 from public.payroll_periods p
           where p.venue_id = d.venue_id
@@ -69,5 +98,16 @@ drop trigger if exists payroll_requeue_shift_day on public.schedule_shifts;
 create trigger payroll_requeue_shift_day
   after insert or update or delete on public.schedule_shifts
   for each row execute function private.payroll_requeue_shift_day();
+
+-- REVOKE от роли-не-владельца молча ничего не меняет: проверяем итог.
+do $$
+begin
+  if has_function_privilege('authenticated', 'private.payroll_requeue_shift_day()', 'execute')
+     or has_function_privilege('anon', 'private.payroll_requeue_shift_day()', 'execute')
+     or has_function_privilege('authenticated', 'private.payroll_source_day_resync()', 'execute')
+     or has_function_privilege('anon', 'private.payroll_source_day_resync()', 'execute') then
+    raise exception 'Пересчёт дня по смене: служебные функции доступны пользователю';
+  end if;
+end $$;
 
 commit;

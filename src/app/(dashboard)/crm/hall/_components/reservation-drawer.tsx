@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, ContactRound, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, UserX,
+  Armchair, Ban, Cake, Car, Check, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -20,6 +20,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
 import { formatPhoneDisplay } from "@/lib/format/phone";
+import { lastVisitText } from "@/lib/guests/last-visit";
 import { pluralRu } from "@/lib/format/plural";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
@@ -44,9 +45,10 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * прототип `hostess-floor.html`). Открывается по брони, выбранной в «Столах»,
  * «Резервах» или «Таймлайне» (`selectReservation`).
  *
- * Шапка: гость, статус, телефон и группа, кнопка «Карточка гостя» (и аватар):
- * полная карточка гостя (`useGuestCard`) открывается в этой же панели режимом
- * «guest», «Назад» возвращает к резерву. Сводка: сидят
+ * Шапка: гость, статус, телефон и группа. Имя гостя — кнопка (синеет при наведении,
+ * DS «Кликабельное имя»): полная карточка гостя (`useGuestCard`) открывается в этой
+ * же панели режимом «guest», «Назад» возвращает к резерву. Аватар с фото по
+ * наведению показывает крупное фото. Сводка: сидят
  * (таймер и полоска срока) или время, стол, депозит, откуда, машины,
  * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
  * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
@@ -448,27 +450,24 @@ function ReservationPanel({ r, gone, open, onClose }: {
         onOpenChange={(next) => {
           if (!next) guard(onClose);
         }}
-        title={parts.title}
-        description={parts.description}
-        titleLeading={
-          shownMode !== "view" ? undefined : guest && hall.canViewGuests ? (
+        title={
+          shownMode === "view" && guest && hall.canViewGuests ? (
             <button
               type="button"
-              aria-label={`Карточка гостя: ${guest.name}`}
-              className="block rounded-full outline-none transition-opacity duration-200 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              data-tip="Открыть карточку гостя"
+              className="rounded-sm text-left outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => openGuestCard(guest.id)}
             >
-              <GuestAvatar guest={guest} />
+              {parts.title}
             </button>
           ) : (
-            <GuestAvatar guest={guest} />
+            parts.title
           )
         }
+        description={parts.description}
+        titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : undefined}
         titleAccessory={
           shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : shownMode === "guest" ? card.titleAccessory : undefined
-        }
-        headerMeta={
-          shownMode === "view" && guest && hall.canViewGuests ? <GuestCardButton onClick={() => openGuestCard(guest.id)} /> : undefined
         }
         headerBottom={parts.headerBottom}
         onEscapeKeyDown={(e) => {
@@ -530,17 +529,6 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
   if (canSeeDetails && g.phone) parts.push(formatPhoneDisplay(g.phone));
   if (g.group) parts.push(g.discount ? `${g.group}, скидка ${g.discount}%` : g.group);
   return parts.join(" · ");
-}
-
-/** Вход в полную карточку гостя: открывается в этой же панели. */
-function GuestCardButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button variant="outline" size="sm" className="mt-1.5" onClick={onClick}>
-      <ContactRound />
-      Карточка гостя
-      <ChevronRight className="text-muted-foreground" />
-    </Button>
-  );
 }
 
 function ViewBody({
@@ -639,7 +627,7 @@ function ViewBody({
 
       {guest && <GuestChips guest={guest} />}
       {guest && <WhatToKnow guest={guest} tables={day.tables} />}
-      {guest && hasHistory(guest) && <HistoryStrip guest={guest} />}
+      {guest && (hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
       {attach && (
         <BookingStepGuest
           title="Кто это"
@@ -706,7 +694,10 @@ function WhatToKnow({ guest, tables }: { guest: HallGuest; tables: HallTable[] }
 
 /** «История» — одна полоса: визиты, опоздания (~ среднее), неявки, отмены. */
 function HistoryStrip({ guest }: { guest: HallGuest }) {
+  const { today } = useHall();
   const { visits, late, avgLate, noshow, cancel } = guest.stats;
+  // Повод для разговора у стола: «О, давно не были». Визит раньше дня на экране.
+  const last = guest.lastVisit ? lastVisitText(guest.lastVisit, today) : null;
   const cells = [
     { key: "visits", value: visits, label: pluralRu(visits, "визит", "визита", "визитов"), warn: false },
     {
@@ -733,6 +724,11 @@ function HistoryStrip({ guest }: { guest: HallGuest }) {
           </div>
         ))}
       </dl>
+      {last && (
+        <p className="text-[13px] text-muted-foreground">
+          Последний визит: <span className="text-foreground">{last}</span>
+        </p>
+      )}
     </DrawerSection>
   );
 }

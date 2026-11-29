@@ -96,8 +96,19 @@ async function loadGuestImpl(
       p_before: before ?? null,
     });
   if (r.error) throw Error(r.error.message);
-  return photo(s, r.data as GuestDetail);
+  const g = await photo(s, r.data as GuestDetail);
+  // «Последний визит» — прошлый, раньше сегодняшнего рабочего дня (`crm_guest_visit_extras`);
+  // не получилось — без строки.
+  const visits = await s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [g.id], p_before: null });
+  const v = visitSchema.safeParse(visits.error ? null : visits.data);
+  return v.success
+    ? { ...g, lastVisit: v.data.guests[0]?.lastVisit ?? null, today: v.data.today }
+    : { ...g, lastVisit: null, today: null };
 }
+const visitSchema = z.object({
+  today: z.string(),
+  guests: z.array(z.object({ lastVisit: z.string().nullable() })),
+});
 async function saveGuestImpl(input: {
   venue: string;
   action: "create" | "update" | "archive" | "restore";

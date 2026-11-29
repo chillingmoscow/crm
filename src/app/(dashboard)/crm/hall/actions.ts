@@ -2,11 +2,14 @@
 
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
-import { mapGuestHit, mapHallDay, type GuestHit, type HallDay } from "@/lib/hall/map";
+import {
+  dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
+} from "@/lib/hall/map";
 import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
-import { createClient, getCachedPermissions } from "@/lib/supabase/server";
+import { mediaUrl } from "@/lib/storage/media";
+import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 
 async function activeVenue() {
@@ -22,9 +25,43 @@ export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> 
     const { supabase, venueId } = await activeVenue();
     const { data, error } = await supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: day });
     if (error) throw new Error(error.message);
-    return mapHallDay(data);
+    const hall = mapHallDay(data);
+    return withGuestExtras(hall, await guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate));
   }, "Не удалось загрузить зал");
 }
+
+/**
+ * Фото гостей и их прошлый визит (раньше дня на экране) — `crm_guest_visit_extras`:
+ * крупное фото при наведении на аватар и «Последний визит» в мини-карточке резерва.
+ * Не получилось (функции ещё нет в базе, сбой) — день без них, а не ошибка зала.
+ */
+async function guestExtras(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  venueId: string,
+  ids: string[],
+  before: string,
+): Promise<GuestExtras> {
+  const out = new Map<string, { photoUrl: string | null; lastVisit: string | null }>();
+  if (ids.length === 0) return out;
+  const [res, account] = await Promise.all([
+    supabase.rpc("crm_guest_visit_extras", { p_venue: venueId, p_guests: ids, p_before: before }),
+    getCachedActiveAccountId(),
+  ]);
+  if (res.error) return out;
+  const parsed = extrasSchema.safeParse(res.data);
+  if (!parsed.success) return out;
+  for (const g of parsed.data.guests) {
+    // Фото — только из папки своего аккаунта (как в базе гостей), постоянным адресом.
+    const photoUrl = g.photoPath && account && g.photoPath.startsWith(`${account}/`) ? mediaUrl("crm-guest-photos", g.photoPath) : null;
+    out.set(g.id, { photoUrl, lastVisit: g.lastVisit });
+  }
+  return out;
+}
+
+const extrasSchema = z.object({
+  today: z.string(),
+  guests: z.array(z.object({ id: z.string(), photoPath: z.string().nullable(), lastVisit: z.string().nullable() })),
+});
 
 /** Сколько броней в каждый день месяца (`month` — любой день месяца) — точки в календаре новой брони. */
 export async function loadHallMonth(month: string): Promise<ActionResult<{ date: string; count: number }[]>> {

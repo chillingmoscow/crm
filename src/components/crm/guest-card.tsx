@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { DrawerAvatar, DrawerSection, DrawerStatus, DrawerTimeline, DrawerTimelineItem } from "@/components/ui/drawer-blocks";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,6 +17,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
+import { lastVisitText } from "@/lib/guests/last-visit";
 import { formatGuestBirthday } from "@/lib/guests/source";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { cn } from "@/lib/utils";
@@ -78,9 +80,16 @@ const show = (v: unknown) =>
         ? "—"
         : String(v);
 
-export function GuestAvatar({ guest, large = false }: { guest: Guest; large?: boolean }) {
+export function GuestAvatar({ guest, large = false, zoom = false }: {
+  guest: Guest;
+  large?: boolean;
+  /** С фото: наведение и фокус открывают крупное фото (как `PersonAvatar`). */
+  zoom?: boolean;
+}) {
   const [failed, setFailed] = useState<string | null>(null);
-  return (
+  const [open, setOpen] = useState(false);
+  const photo = guest.photoUrl && failed !== guest.photoUrl ? guest.photoUrl : null;
+  const circle = (
     <span
       className={cn(
         // Без фото — инициалы на bg-muted, как у людей (PersonAvatar).
@@ -99,6 +108,34 @@ export function GuestAvatar({ guest, large = false }: { guest: Guest; large?: bo
         personInitials(guest.data.name)
       )}
     </span>
+  );
+  if (!zoom || !photo) return circle;
+  return (
+    <HoverCard open={open} onOpenChange={setOpen} openDelay={150} closeDelay={80}>
+      <HoverCardTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Увеличить фотографию: ${guest.data.name}`}
+          aria-expanded={open}
+          onClick={() => setOpen(true)}
+          // Только фокус с клавиатуры: программный фокус (открыли карточку) фото не раскрывает.
+          onFocus={(e) => e.currentTarget.matches(":focus-visible") && setOpen(true)}
+          onBlur={() => setOpen(false)}
+          className="shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          {circle}
+        </button>
+      </HoverCardTrigger>
+      <HoverCardContent side="bottom" align="start" collisionPadding={16} className="w-80 max-w-[calc(100vw-32px)] p-2">
+        <img
+          src={photo}
+          alt={`Фотография: ${guest.data.name}`}
+          className="max-h-[60dvh] w-full rounded-md object-contain"
+          width={300}
+          height={360}
+        />
+      </HoverCardContent>
+    </HoverCard>
   );
 }
 export function GuestField({ label, children }: { label: string; children: ReactNode }) {
@@ -435,6 +472,7 @@ export function useGuestCard({
     setEditing(true);
   }
 
+  const lastVisit = detail?.lastVisit && detail.today ? lastVisitText(detail.lastVisit, detail.today) : null;
   const discarding = confirm === "close";
   // Пока окно уходит, заголовок и значок не меняются на «Восстановить».
   const shownConfirm = useExitValue(confirm);
@@ -612,14 +650,20 @@ export function useGuestCard({
     </fieldset>
   ) : detail ? (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <GuestAvatar guest={detail} large />
-        <div className="min-w-0">
-          <p className="truncate font-medium">{detail.data.name}</p>
-          <p className="mt-1 text-sm text-muted-foreground">
+      {/* Имя — в заголовке панели; здесь фото, группа и последний визит. */}
+      <div className="flex items-center gap-3">
+        <GuestAvatar guest={detail} large zoom />
+        <div className="min-w-0 space-y-1 text-sm">
+          <p>
             {detail.data.groupTitle ?? "Без группы"}
             {detail.data.discountPercent != null ? ` · скидка ${detail.data.discountPercent}%` : ""}
           </p>
+          {/* Визиты считаются по резервам: гостей из Quick Resto без резервов строка не касается. */}
+          {lastVisit && (
+            <p className="text-muted-foreground">
+              Последний визит: <span className="text-foreground">{lastVisit}</span>
+            </p>
+          )}
         </div>
       </div>
       <Tabs value={tab} onValueChange={setTab}>

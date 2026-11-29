@@ -70,6 +70,10 @@ export type GuestDetail = Guest & {
   history: GuestHistory[];
   canManage: boolean;
   canDetails: boolean;
+  /** Последний визит по броням, рабочая дата YYYY-MM-DD; null — визитов нет или не прочитан. */
+  lastVisit?: string | null;
+  /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
+  today?: string | null;
 };
 export type GuestFilters = {
   search: string;

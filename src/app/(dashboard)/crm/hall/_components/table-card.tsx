@@ -301,6 +301,10 @@ function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
   );
 }
 
+/**
+ * Аватар гостя: фото (с правом на базу гостей) или инициалы. С фото наведение и
+ * фокус открывают крупное фото (`PersonAvatar`) — новый сотрудник узнает гостя в лицо.
+ */
 export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   if (!guest) {
     return (
@@ -309,7 +313,7 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
       </span>
     );
   }
-  return <PersonAvatar name={guest.name} interactive={false} />;
+  return <PersonAvatar name={guest.name} src={guest.photoUrl} />;
 }
 
 /** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает мини-карточку резерва. */

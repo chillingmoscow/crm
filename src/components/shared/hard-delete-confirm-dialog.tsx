@@ -6,7 +6,7 @@ import { Trash2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { deleteImpactToConsequences } from "@/components/ui/dialog-tone";
+import { deleteImpactToConsequences, type ConsequenceData } from "@/components/ui/dialog-tone";
 
 export type DeleteImpact = {
   label: string;
@@ -38,6 +38,15 @@ type Props = {
    * подтверждения выключена. На сервере проверяется ещё раз.
    */
   restrictedBy: DeleteRestriction[];
+  /**
+   * Проверка того, что мешает удалить, ещё идёт: кнопка выключена, пока
+   * не придёт ответ, иначе удаление можно подтвердить до отказа.
+   */
+  checking?: boolean;
+  /** Пояснение, когда удалить нельзя; по умолчанию — общее про архив. */
+  blockedDescription?: string;
+  /** Дополнительные последствия перед «Удаление нельзя отменить». */
+  notes?: ConsequenceData[];
   /** Возврат `{ error }` оставляет диалог открытым с ошибкой внутри. */
   onConfirm: () => Promise<{ error: string | null } | void>;
 };
@@ -53,6 +62,9 @@ export function HardDeleteConfirmDialog({
   entityName,
   impact,
   restrictedBy,
+  checking = false,
+  blockedDescription,
+  notes = [],
   onConfirm,
 }: Props) {
   const [input, setInput] = useState("");
@@ -74,17 +86,20 @@ export function HardDeleteConfirmDialog({
       onOpenChange={onOpenChange}
       title={`Удалить ${entityGenitive} «${entityName}» навсегда?`}
       description={
-        blocked
-          ? "Сейчас удалить нельзя: к записи привязаны данные, которые без неё потеряют смысл. Архив скроет запись и сохранит историю"
-          : "Если сомневаетесь, отправьте запись в архив."
+        checking
+          ? "Проверяем, что связано с записью…"
+          : blocked
+            ? (blockedDescription ??
+              "Сейчас удалить нельзя: к записи привязаны данные, которые без неё потеряют смысл. Архив скроет запись и сохранит историю")
+            : "Если сомневаетесь, отправьте запись в архив."
       }
       icon={Trash2}
-      consequences={blocked ? undefined : deleteImpactToConsequences(impact)}
+      consequences={checking || blocked ? undefined : withNotes(deleteImpactToConsequences(impact), notes)}
       confirmLabel="Удалить навсегда"
       pendingLabel="Удаляем…"
       destructive
       busy={isPending}
-      confirmDisabled={blocked || !matches}
+      confirmDisabled={checking || blocked || !matches}
       error={error}
       onConfirm={() => {
         setError(null);
@@ -112,6 +127,12 @@ export function HardDeleteConfirmDialog({
       )}
     </ConfirmDialog>
   );
+}
+
+/** Дополнительные строки — перед последней, «Удаление нельзя отменить». */
+function withNotes(consequences: ConsequenceData[], notes: ConsequenceData[]): ConsequenceData[] {
+  if (notes.length === 0) return consequences;
+  return [...consequences.slice(0, -1), ...notes, ...consequences.slice(-1)];
 }
 
 /** Что мешает удалению: жёлтый блок со списком и числом записей. */

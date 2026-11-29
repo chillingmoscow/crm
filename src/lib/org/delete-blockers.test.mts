@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { deleteBlockerPhrase, deleteBlockerSections } from "./delete-blockers.ts";
+import {
+  deleteBlockerPhrase,
+  deleteBlockerSections,
+  roleDeleteRefusal,
+  venueDeleteRefusal,
+} from "./delete-blockers.ts";
 
 test("таблицы сводятся в разделы с суммой записей", () => {
   const sections = deleteBlockerSections([
@@ -10,15 +15,30 @@ test("таблицы сводятся в разделы с суммой запи
     { table_name: "private.payroll_bonus_batches", row_count: "3" },
     { table_name: "public.schedule_task_history", row_count: 4 },
     { table_name: "public.schedule_qualifications", row_count: 5 },
+    { table_name: "public.schedule_runs", row_count: 2 },
     { table_name: "private.supply_payment_links", row_count: 6 },
+    { table_name: "public.cash_control_days", row_count: 1 },
+    { table_name: "public.finance_settlement_days", row_count: 1 },
+    { table_name: "public.reservations", row_count: 3 },
+    { table_name: "private.crm_guest_events", row_count: 2 },
   ]);
   assert.deepEqual(sections, [
     { label: "Зарплата", count: 4 },
     { label: "Продажи", count: 2 },
+    { label: "Касса и сверки", count: 2 },
+    { label: "Брони", count: 3 },
+    { label: "Гости", count: 2 },
     { label: "Задачи графика", count: 4 },
+    { label: "Чек-листы", count: 2 },
     { label: "График", count: 5 },
     { label: "Поставки", count: 6 },
   ]);
+});
+
+test("статья ФОТ в настройках зарплаты — свой раздел с подсказкой", () => {
+  const [section] = deleteBlockerSections([{ table_name: "public.payroll_settings", row_count: 1 }]);
+  assert.equal(section.label, "Настройки зарплаты");
+  assert.match(section.hint ?? "", /выберите там другую/);
 });
 
 test("незнакомая таблица — «Другие данные», а не пропуск", () => {
@@ -43,4 +63,40 @@ test("фраза отказа перечисляет разделы через �
     "зарплата, продажи и график",
   );
   assert.equal(deleteBlockerPhrase([]), "");
+});
+
+test("отказ в удалении заведения: ключ без каскада и проверки истории", () => {
+  const sections = [
+    { label: "Брони", count: 1 },
+    { label: "Продажи", count: 2 },
+  ];
+  const want = "Заведение нельзя удалить навсегда: с ним связаны брони и продажи. Оно останется в архиве";
+  assert.equal(venueDeleteRefusal({ code: "23503", message: "update or delete violates…" }, sections), want);
+  assert.equal(
+    venueDeleteRefusal(
+      { code: "P0001", message: "Удалить заведение навсегда нельзя: в нём есть история броней (1). Оставьте его в архиве" },
+      sections,
+    ),
+    want,
+  );
+  assert.equal(
+    venueDeleteRefusal({ code: "P0001", message: "Удалить заведение навсегда нельзя: в нём есть история. Оно останется в архиве" }, []),
+    "Заведение нельзя удалить навсегда: с ним связаны данные, которые нельзя стереть. Оно останется в архиве",
+  );
+  assert.equal(venueDeleteRefusal({ code: "42501", message: "permission denied" }, sections), null);
+});
+
+test("отказ в удалении должности: только ключ без каскада", () => {
+  assert.equal(
+    roleDeleteRefusal({ code: "23503" }, [{ label: "Кандидаты", count: 1 }]),
+    "Должность нельзя удалить: с ней связаны кандидаты",
+  );
+  assert.equal(
+    roleDeleteRefusal({ code: "23503" }, []),
+    "Должность нельзя удалить: с ней связаны данные, которые нельзя стереть",
+  );
+  assert.equal(
+    roleDeleteRefusal({ code: "P0001", message: "Статья ФОТ должности выбрана в настройках зарплаты." }, []),
+    null,
+  );
 });

@@ -1,4 +1,4 @@
--- Удаление заведения — только из архива (миграция 426). Реальная RLS,
+-- Удаление заведения — только из архива (миграция 433). Реальная RLS,
 -- владелец и сотрудник аккаунта. Всё откатывается.
 -- Запуск: docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/venues-delete-lifecycle.sql
 \set ON_ERROR_STOP on

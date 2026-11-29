@@ -10,8 +10,8 @@ import { writeAuditEvent } from "@/lib/audit/write";
 import { errorText } from "@/lib/actions/error-text";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
-  deleteBlockerPhrase,
   deleteBlockerSections,
+  roleDeleteRefusal,
   type DeleteBlockerSection,
 } from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
@@ -304,8 +304,9 @@ export async function restoreRole(
 /**
  * История, из-за которой должность нельзя удалить навсегда (зарплата,
  * кандидаты, квалификации графика…), по разделам — RPC role_delete_blockers
- * (миграция 427), только владельцу аккаунта. Статья ФОТ должности сюда не
- * входит: при удалении она удаляется или уходит в архив сама.
+ * (миграция 434), только владельцу аккаунта. Статья ФОТ должности сюда
+ * входит, только если она выбрана в настройках зарплаты: иначе при удалении
+ * она удаляется или уходит в архив сама.
  */
 export async function getRoleDeleteBlockers(roleId: string): Promise<DeleteBlockerSection[]> {
   const supabase = await createClient();
@@ -348,7 +349,7 @@ export async function deleteRole(
   // RLS roles_delete_manage отбьёт если venue не в активном аккаунте —
   // молча, 0 строк, поэтому проверяем, что строка правда удалилась.
   // CASCADE: user_venue_roles + invitations + role_permissions (миграция 197).
-  // Статья ФОТ без операций удаляется, с операциями уходит в архив (427).
+  // Статья ФОТ без операций удаляется, с операциями уходит в архив (434).
   const { data: deleted, error } = await supabase
     .from("roles")
     .delete()
@@ -356,14 +357,11 @@ export async function deleteRole(
     .select("id");
   if (error) {
     // 23503 — на должность ссылается история без каскада (зарплата,
-    // кандидаты, квалификации графика…). Такую должность не удалить.
-    if (error.code === "23503") {
-      const phrase = deleteBlockerPhrase(await loadRoleDeleteBlockers(supabase, roleId));
-      return {
-        error: phrase
-          ? `Должность нельзя удалить: с ней связаны ${phrase}`
-          : "Должность нельзя удалить: с ней связаны данные, которые нельзя стереть",
-      };
+    // кандидаты, допуски графика…). Отказ триггера про статью ФОТ
+    // в настройках зарплаты — по-русски, его пропускает errorText.
+    if (roleDeleteRefusal(error, []) !== null) {
+      const sections = await loadRoleDeleteBlockers(supabase, roleId);
+      return { error: roleDeleteRefusal(error, sections) };
     }
     return { error: errorText(error, "Не удалось удалить должность") };
   }

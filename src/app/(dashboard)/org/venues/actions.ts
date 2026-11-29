@@ -5,8 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { errorText } from "@/lib/actions/error-text";
 import {
-  deleteBlockerPhrase,
   deleteBlockerSections,
+  venueDeleteRefusal,
   type DeleteBlockerSection,
 } from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
@@ -206,13 +206,18 @@ export type VenueArchiveImpact = {
   bankAccounts: number;
   /** Столы заведения — удаляются вместе с ним. */
   tables: number;
-  /** Брони заведения — удаляются вместе с ним (миграция 425). */
+  /** Брони заведения — удаляются вместе с ним (миграция 432). */
   reservations: number;
+  /**
+   * Статьи ФОТ должностей: без операций удаляются, с операциями уходят
+   * в архив (миграция 434).
+   */
+  payrollCategories: number;
 };
 
 /**
  * Что мешает удалить заведение навсегда — RPC venue_delete_blockers
- * (миграция 427) с проверкой владельца внутри. При сбое — пусто: удаление
+ * (миграция 434) с проверкой владельца внутри. При сбое — пусто: удаление
  * всё равно проверит база и ответит на 23503.
  */
 async function loadVenueDeleteBlockers(
@@ -241,7 +246,7 @@ export async function getVenueArchiveImpact(
   const zero: VenueArchiveImpact = {
     documents: 0, transactions: 0, staff: 0, departments: 0,
     roles: 0, invitations: 0, halls: 0, stores: 0, bankAccounts: 0,
-    tables: 0, reservations: 0,
+    tables: 0, reservations: 0, payrollCategories: 0,
   };
 
   const supabase = await createClient();
@@ -259,7 +264,7 @@ export async function getVenueArchiveImpact(
   const [
     documents, transactions, staff, departments,
     roles, invitations, halls, stores, bankAccounts,
-    tables, reservations,
+    tables, reservations, payrollCategories,
   ] = await Promise.all([
     db.from("documents").select("id", headOpts).eq("venue_id", id),
     db.from("transactions").select("id", headOpts).eq("venue_id", id),
@@ -272,6 +277,7 @@ export async function getVenueArchiveImpact(
     db.from("bank_accounts").select("id", headOpts).eq("venue_id", id),
     db.from("venue_tables").select("id", headOpts).eq("venue_id", id),
     db.from("reservations").select("id", headOpts).eq("venue_id", id),
+    countPayrollCategories(db, id),
   ]);
 
   return {
@@ -286,7 +292,23 @@ export async function getVenueArchiveImpact(
     bankAccounts: bankAccounts.count ?? zero.bankAccounts,
     tables:       tables.count ?? zero.tables,
     reservations: reservations.count ?? zero.reservations,
+    payrollCategories,
   };
+}
+
+/** Статьи ФОТ должностей заведения (у каждой должности — своя). */
+async function countPayrollCategories(
+  db: ReturnType<typeof asLooseDb>,
+  venueId: string,
+): Promise<number> {
+  const { data: roles } = await db.from("roles").select("id").eq("venue_id", venueId);
+  const ids = ((roles ?? []) as Array<{ id: string }>).map((r) => r.id);
+  if (ids.length === 0) return 0;
+  const { count } = await db
+    .from("finance_categories")
+    .select("id", { count: "exact", head: true })
+    .in("payroll_role_id", ids);
+  return count ?? 0;
 }
 
 /**
@@ -457,7 +479,7 @@ export async function restoreVenue(
 /**
  * Полное удаление заведения с каскадом. Только из архива: живое заведение
  * сначала архивируют (docs/CONVENTIONS.md §2); то же требует политика
- * venues_delete (миграция 426). По миграциям 197+198+425:
+ * venues_delete (миграция 433). По миграциям 197+198+432:
  *   - CASCADE: departments, invitations (с role_id CASCADE), roles
  *     (с role_permissions + UVR + invitations CASCADE), user_venue_roles,
  *     venue_halls (→ hall_layouts), venue_tables, reservations (триггер
@@ -466,11 +488,14 @@ export async function restoreVenue(
  *     notifications.venue_id, profiles.active_venue_id, stores.local_venue_id,
  *     transactions.venue_id.
  *   - Статьи ФОТ должностей: без операций удаляются, с операциями уходят
- *     в архив отвязанными (триггер payroll_role_category_release, 427).
- * Заведение с историей (зарплата, продажи, задачи графика, списания…)
- * удалить нельзя: на него ссылаются ключи без каскада. Окно удаления
- * заранее показывает это по getVenueDeleteBlockers, а действие
- * отказывает по-русски, если история появилась уже после открытия окна.
+ *     в архив отвязанными (триггер payroll_role_category_release, 434).
+ *   - Настройки заведения (зарплата, продажи, списания, задачи графика)
+ *     стирает триггер venues_purge_settings (434).
+ * Заведение с историей (смены, чек-листы, продажи, касса, поставки, гости,
+ * брони, зарплата, списания…) удалить нельзя: держат ключи без каскада
+ * и проверки истории в триггерах (432, 434). Окно удаления заранее
+ * показывает это по getVenueDeleteBlockers, а действие отказывает
+ * по-русски, если история появилась уже после открытия окна.
  */
 export async function deleteVenue(
   id: string,
@@ -504,15 +529,13 @@ export async function deleteVenue(
     .eq("id", id)
     .select("id");
   if (deleteErr) {
-    // 23503 — на заведение или его должности ссылаются данные без каскада
-    // (зарплата, продажи, задачи графика…). Такое заведение остаётся в архиве.
-    if (deleteErr.code === "23503") {
-      const phrase = deleteBlockerPhrase(await loadVenueDeleteBlockers(supabase, id));
-      return {
-        error: phrase
-          ? `Заведение нельзя удалить навсегда: с ним связаны ${phrase}. Оставьте его в архиве`
-          : "Заведение нельзя удалить навсегда: с ним связаны данные, которые нельзя стереть. Оставьте его в архиве",
-      };
+    // 23503 — ссылки без каскада (зарплата, кандидаты…); «Удалить заведение
+    // навсегда нельзя…» — проверки истории в триггерах (брони, смены,
+    // продажи, касса…). Заведение остаётся в архиве; что мешает — по тем же
+    // разделам, что в окне.
+    if (venueDeleteRefusal(deleteErr, []) !== null) {
+      const sections = await loadVenueDeleteBlockers(supabase, id);
+      return { error: venueDeleteRefusal(deleteErr, sections) };
     }
     return { error: errorText(deleteErr, "Не удалось удалить заведение") };
   }

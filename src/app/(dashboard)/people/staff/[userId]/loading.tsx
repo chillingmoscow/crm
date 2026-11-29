@@ -11,7 +11,6 @@ export default function StaffCardLoading() {
   return (
     <CardLayoutFrame aria-label="Загружаем карточку сотрудника" aria-busy>
       <CardBody
-       
         aside={
           <>
             <Skeleton className="h-36 rounded-[14px]" />

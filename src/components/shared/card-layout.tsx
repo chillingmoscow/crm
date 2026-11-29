@@ -2,8 +2,12 @@
 
 import {
   createContext,
+  forwardRef,
   useCallback,
   useContext,
+  useEffect,
+  useId,
+  useRef,
   useState,
   type HTMLAttributes,
   type ReactNode,
@@ -42,11 +46,10 @@ export function CardAsideProvider({
 }) {
   const [hidden, setHidden] = useState(initialHidden);
   const toggle = useCallback(() => {
-    setHidden((prev) => {
-      document.cookie = `${CARD_ASIDE_COOKIE}=${prev ? "0" : "1"}; path=/; max-age=31536000; samesite=lax`;
-      return !prev;
-    });
-  }, []);
+    const next = !hidden;
+    document.cookie = `${CARD_ASIDE_COOKIE}=${next ? "1" : "0"}; path=/; max-age=31536000; samesite=lax`;
+    setHidden(next);
+  }, [hidden]);
   return <AsideState.Provider value={{ hidden, toggle }}>{children}</AsideState.Provider>;
 }
 
@@ -63,8 +66,11 @@ export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivE
 
 /**
  * Тело карточки: основная колонка (`children`: шапка, вкладки, содержимое)
- * и боковая панель «Сводка» (`aside`). С компьютера (от 1280px) панель справа
- * и закреплена при прокрутке; уже — под основной колонкой, без сворачивания.
+ * и боковая панель «Сводка» (`aside`). Когда карточка шире 1100px (основной
+ * колонке остаётся не меньше 720px), панель справа и закреплена при
+ * прокрутке; уже — под основной колонкой, без сворачивания. Порог — по
+ * ширине карточки (контейнерный запрос, `page-frame.module.css`), а не окна:
+ * раскрытое меню слева его сдвигает.
  *
  * Сворачивание — на самой панели: «»» в её заголовке. Свёрнутая панель
  * сжимается в узкую полоску у правого края с ««» на том же месте, откуда
@@ -79,84 +85,90 @@ export function CardBody({ aside, children }: { aside?: ReactNode; children: Rea
   const state = useContext(AsideState);
   const [localHidden, setLocalHidden] = useState(false);
   const hidden = state ? state.hidden : localHidden;
-  const toggle = state ? state.toggle : () => setLocalHidden((prev) => !prev);
+  const asideId = useId();
+  const collapseRef = useRef<HTMLButtonElement>(null);
+  const reopenRef = useRef<HTMLButtonElement>(null);
+  // Нажатая кнопка прячется: фокус переводим на ту, что появилась на её
+  // месте, а не теряем на body. Только после нажатия, не при загрузке.
+  const focusAfter = useRef(false);
+  useEffect(() => {
+    if (!focusAfter.current) return;
+    focusAfter.current = false;
+    (hidden ? reopenRef : collapseRef).current?.focus({ preventScroll: true });
+  }, [hidden]);
+  const toggle = () => {
+    focusAfter.current = true;
+    if (state) state.toggle();
+    else setLocalHidden((prev) => !prev);
+  };
   const open = !hidden;
   return (
-    <div className="flex min-w-0 flex-col gap-6 xl:flex-row xl:items-start xl:gap-0">
-      <div className="min-w-0 flex-1">
-        <div className={cn("flex min-w-0 flex-col gap-6", aside && "xl:mx-auto xl:max-w-[1088px]")}>
-          {children}
-        </div>
-      </div>
-      {aside ? (
-        <div
-          data-open={open}
-          className={cn(
-            "relative min-w-0",
-            "xl:sticky xl:top-6 xl:w-[372px] xl:shrink-0 xl:overflow-hidden",
-            "xl:transition-[width] xl:duration-[400ms] xl:ease-[var(--ease-soft)]",
-            "xl:data-[open=false]:w-12 xl:data-[open=false]:duration-200",
-          )}
-        >
-          {/* Свёрнутая панель скрыта только с компьютера (`xl:invisible` —
-              не в фокусе и не для скринридера); на телефоне кнопок
-              сворачивания нет и сводка всегда под содержимым. */}
-          <aside
-            aria-label="Сводка"
-            className={cn(
-              "flex flex-col gap-4 xl:ml-8 xl:w-[340px]",
-              "xl:transition-[opacity,visibility] xl:duration-300 xl:ease-[var(--ease-soft)]",
-              hidden && "xl:invisible xl:opacity-0 xl:duration-150",
-            )}
-          >
-            <div className="hidden h-9 items-center justify-between xl:flex">
-              <span className="text-[13px] font-medium text-muted-foreground">Сводка</span>
-              <AsideButton label="Свернуть сводку" onClick={toggle}>
-                <ChevronsRight />
-              </AsideButton>
-            </div>
-            {aside}
-          </aside>
-          <div
-            className={cn(
-              "absolute right-0 top-0 hidden xl:block",
-              "transition-[opacity,visibility] duration-300 ease-[var(--ease-soft)]",
-              open ? "invisible opacity-0 duration-150" : "visible opacity-100 delay-100",
-            )}
-          >
-            <AsideButton label="Показать сводку" onClick={toggle}>
-              <ChevronsLeft />
-            </AsideButton>
+    <div className={frameStyles.cardContainer}>
+      <div className={frameStyles.cardBody}>
+        <div className={frameStyles.cardMain}>
+          <div className={frameStyles.cardMainInner} data-has-aside={Boolean(aside)}>
+            {children}
           </div>
         </div>
-      ) : null}
+        {aside ? (
+          <div className={frameStyles.cardAsideWrap} data-open={open}>
+            {/* Свёрнутая панель скрыта только когда стоит сбоку
+                (`visibility: hidden` — не в фокусе и не для скринридера);
+                под содержимым кнопок нет и сводка видна всегда. */}
+            <aside id={asideId} aria-label="Сводка" className={frameStyles.cardAside}>
+              <div className={frameStyles.cardAsideHead}>
+                <span className="text-[13px] font-medium text-muted-foreground">Сводка</span>
+                <AsideButton
+                  ref={collapseRef}
+                  label="Свернуть сводку"
+                  expanded={open}
+                  controls={asideId}
+                  onClick={toggle}
+                >
+                  <ChevronsRight />
+                </AsideButton>
+              </div>
+              {aside}
+            </aside>
+            <div className={frameStyles.cardReopen}>
+              <AsideButton
+                ref={reopenRef}
+                label="Показать сводку"
+                expanded={open}
+                controls={asideId}
+                onClick={toggle}
+              >
+                <ChevronsLeft />
+              </AsideButton>
+            </div>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
 
 /** Тихая кнопка сворачивания сводки: 36px, без рамки, серая иконка. */
-function AsideButton({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
+const AsideButton = forwardRef<
+  HTMLButtonElement,
+  { label: string; expanded: boolean; controls: string; onClick: () => void; children: ReactNode }
+>(function AsideButton({ label, expanded, controls, onClick, children }, ref) {
   return (
     <IconTooltip label={label}>
       <button
+        ref={ref}
         type="button"
         onClick={onClick}
         aria-label={label}
+        aria-expanded={expanded}
+        aria-controls={controls}
         className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors duration-200 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[18px]"
       >
         {children}
       </button>
     </IconTooltip>
   );
-}
+});
 
 /** Карточка панели: заголовок 13px серым и содержимое. */
 export function SummaryCard({

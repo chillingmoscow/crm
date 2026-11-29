@@ -144,7 +144,9 @@ export function VenueDetailPage({
 
   // ── Боковая панель ───────
   const today = todayHours(venue.working_hours, venue.timezone);
-  const seats = tables.reduce((sum, t) => sum + t.maxGuests, 0);
+  // Архивные столы в сводку не входят — как и в списке столов по умолчанию.
+  const liveTables = tables.filter((table) => !table.archived);
+  const seats = liveTables.reduce((sum, table) => sum + table.maxGuests, 0);
   const aside = (
     <>
       <SummaryCard title={`Сегодня, ${today.weekday}`}>
@@ -160,10 +162,10 @@ export function VenueDetailPage({
           title="Залы и столы"
           action={<SummaryAction onClick={() => openTab("tables")}>Открыть</SummaryAction>}
         >
-          {tables.length ? (
+          {liveTables.length ? (
             <dl className="flex flex-col gap-2">
               <SummaryRow label="Залы">{halls.length}</SummaryRow>
-              <SummaryRow label="Столы">{tables.length}</SummaryRow>
+              <SummaryRow label="Столы">{liveTables.length}</SummaryRow>
               <SummaryRow label="Вместимость">{`до ${seats} гостей`}</SummaryRow>
             </dl>
           ) : (

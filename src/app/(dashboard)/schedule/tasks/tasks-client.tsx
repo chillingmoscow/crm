@@ -1218,47 +1218,11 @@ export function TaskReport({
       setBusy(false);
     }
   }
-  // Боковая панель: инструкция и история — рядом с отчётом, на любой высоте.
-  const hasAside = Boolean(
-    o.snapshot.instruction_snapshot ||
-      o.snapshot.instructions ||
-      o.snapshot.source_url ||
-      history.length > 0,
-  );
-  const reportAside = hasAside ? (
+  // Боковая панель — история задачи. Инструкция остаётся в основной колонке
+  // над отчётом: на телефоне сводка стоит под содержимым, а длинная
+  // инструкция не помещалась бы в закреплённую панель.
+  const reportAside = history.length > 0 ? (
     <div className="flex flex-col gap-4 rounded-[14px] border bg-card p-5">
-        {o.snapshot.instruction_snapshot ? (
-          <Disclosure
-            defaultOpen
-            title={`Инструкция: ${o.snapshot.instruction_snapshot.title}`}
-            triggerClassName="text-sm font-medium"
-          >
-            <InstructionBody
-              instruction={o.snapshot.instruction_snapshot}
-              kbAccess={data.permissions.includes("kb.view_pages")}
-            />
-          </Disclosure>
-        ) : (
-          (o.snapshot.instructions || o.snapshot.source_url) && (
-          <Disclosure title="Инструкция" triggerClassName="text-sm font-medium">
-            {o.snapshot.instructions && (
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-                {o.snapshot.instructions}
-              </p>
-            )}
-            {o.snapshot.source_url && (
-              <a
-                href={o.snapshot.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-3 inline-block text-sm text-primary underline underline-offset-4"
-              >
-                Исходная инструкция с иллюстрациями
-              </a>
-            )}
-          </Disclosure>
-          )
-        )}
         {history.length > 0 && (
           <Disclosure title="История" triggerClassName="text-sm font-medium">
             <div className="mt-3 space-y-3">
@@ -1359,6 +1323,38 @@ export function TaskReport({
           <p className="text-sm font-medium">
             В этот раз: камеры № {o.equipment.join(", ")}
           </p>
+        )}
+        {o.snapshot.instruction_snapshot ? (
+          <Disclosure
+            defaultOpen
+            title={`Инструкция: ${o.snapshot.instruction_snapshot.title}`}
+            triggerClassName="text-sm font-medium"
+          >
+            <InstructionBody
+              instruction={o.snapshot.instruction_snapshot}
+              kbAccess={data.permissions.includes("kb.view_pages")}
+            />
+          </Disclosure>
+        ) : (
+          (o.snapshot.instructions || o.snapshot.source_url) && (
+          <Disclosure title="Инструкция" triggerClassName="text-sm font-medium">
+            {o.snapshot.instructions && (
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+                {o.snapshot.instructions}
+              </p>
+            )}
+            {o.snapshot.source_url && (
+              <a
+                href={o.snapshot.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-block text-sm text-primary underline underline-offset-4"
+              >
+                Исходная инструкция с иллюстрациями
+              </a>
+            )}
+          </Disclosure>
+          )
         )}
         {o.snapshot.items.length > 0 && (
         <ProfileSection title="Отчёт">

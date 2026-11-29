@@ -363,9 +363,10 @@ export function StaffDetailPage({
   const [activeTab, setActiveTab] = useState<TabKey>(
     initialTab === "pay" && !canViewPay ? "main" : initialTab,
   );
-  // «Журнал» и «Активность» грузятся при открытии вкладки, а не в рендере
-  // карточки: первая загрузка — скелетон, повторное открытие показывает
-  // прежнюю ленту сразу и тихо обновляет её в фоне.
+  // «Журнал» грузится сразу после открытия карточки (его три последних
+  // события видны в «Сводке»), «Активность» — при открытии вкладки. Первая
+  // загрузка — скелетон, повторное открытие показывает прежнюю ленту сразу и
+  // тихо обновляет её в фоне.
   const [journal, setJournal] = useState<Record<JournalKind, JournalState>>({
     history: EMPTY_JOURNAL,
     activity: EMPTY_JOURNAL,
@@ -406,11 +407,12 @@ export function StaffDetailPage({
     },
     [canViewAudit, profile.id],
   );
-  // Документы, оплата и сохранение карточки пишут в журнал: открытую ленту
-  // обновляем, закрытая обновится при следующем открытии.
+  // Документы, оплата и сохранение карточки пишут в журнал. «Журнал»
+  // перечитываем всегда — его последние события видны в «Сводке»;
+  // «Активность» — только открытую, закрытая обновится при открытии.
   const refreshDocumentHistory = () => {
-    if (activeTab === "history" || activeTab === "activity")
-      loadJournal(activeTab);
+    if (canViewAudit) loadJournal("history");
+    if (activeTab === "activity") loadJournal("activity");
   };
   // Тепловая карта смен — при открытии «Активности», как и лента событий.
   // denied — сервер ответил «нечего показать» (права на график и зарплату
@@ -1009,8 +1011,7 @@ export function StaffDetailPage({
   }, [canViewAudit, loadJournal]);
 
   const heatmapSection = (
-    <section className="flex flex-col gap-4 rounded-[14px] border bg-card p-5">
-      <h2 className="text-base font-semibold leading-tight">Смены за год</h2>
+    <FormSection title="Смены за год">
                       {heatmap.data ? (
                         <ShiftHeatmap hours={heatmap.data.hours} today={heatmap.data.today} />
                       ) : heatmap.denied ? (
@@ -1034,7 +1035,7 @@ export function StaffDetailPage({
                           <Skeleton className="h-[98px] w-full rounded-md" />
                         </div>
                       )}
-    </section>
+    </FormSection>
   );
 
   const recentEvents = canViewAudit ? (

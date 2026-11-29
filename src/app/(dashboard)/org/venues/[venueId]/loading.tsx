@@ -6,7 +6,6 @@ export default function OrgVenuesVenueidLoading() {
   return (
     <CardLayoutFrame aria-label="Загружаем заведение" aria-busy>
       <CardBody
-       
         aside={
           <>
             <Skeleton className="h-28 rounded-[14px]" />

@@ -112,7 +112,10 @@ export default async function RoleDetailServerPage({
     ? await listAuditEvents({ entityType: "role", entityId: roleId })
     : { events: [], hasMore: false, error: null };
 
-  const [permissionsResult, rolePermsResult, importedRoleResult, departmentsResult] =
+  // Сотрудники на должности — для боковой панели. Тот же список, что в
+  // «Сотрудниках»; без доступа к нему панель просто без блока.
+  const staffVenue = (role.venue_id ?? activeVenueId) as string | null;
+  const [permissionsResult, rolePermsResult, importedRoleResult, departmentsResult, staffResult] =
     await Promise.all([
       supabase
         .from("permissions")
@@ -135,14 +138,8 @@ export default async function RoleDetailServerPage({
             .eq("venue_id", activeVenueId as string)
             .order("name")
         : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+      staffVenue ? supabase.rpc("get_venue_staff", { p_venue_id: staffVenue }) : null,
     ]);
-
-  // Сотрудники на должности — для боковой панели. Тот же
-  // список, что в «Сотрудниках»; без доступа к нему панель просто без блока.
-  const staffVenue = (role.venue_id ?? activeVenueId) as string | null;
-  const staffResult = staffVenue
-    ? await supabase.rpc("get_venue_staff", { p_venue_id: staffVenue })
-    : null;
   const roleStaff =
     staffResult && !staffResult.error
       ? (staffResult.data ?? [])

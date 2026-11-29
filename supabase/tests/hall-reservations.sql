@@ -1147,6 +1147,20 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  raise notice 'PASS: tenancy of reservation commands; guest history survives venue delete';
 end $$;
 
+-- the whole account goes away together with its booking history (cascade from accounts)
+do $$
+declare acc uuid;ven uuid;begin
+ perform pg_temp.clock(false);
+ insert into public.accounts(name,owner_id)values('QA cascade hall account',current_setting('test.u')::uuid)returning id into acc;
+ insert into public.venues(account_id,name)values(acc,'QA cascade venue')returning id into ven;
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state,arrived_at,finished_at)
+  values(acc,ven,current_date-3,now()-interval '3 days',60,2,'call','finished',now()-interval '3 days',now()-interval '3 days'+interval '1 hour');
+ perform pg_temp.fails(format('delete from public.venues where id=%L',ven),'история броней');
+ delete from public.accounts where id=acc;
+ if exists(select 1 from public.reservations where account_id=acc) or exists(select 1 from public.venues where id=ven) then raise exception 'Account cascade kept the venue or its bookings';end if;
+ raise notice 'PASS: account cascade removes the venue with its booking history';
+end $$;
+
 -- anon cannot execute
 do $$
 declare f text;begin

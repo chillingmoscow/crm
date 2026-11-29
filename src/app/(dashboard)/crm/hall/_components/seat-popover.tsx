@@ -21,7 +21,11 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { reservationCommand, searchGuests } from "./hall-actions";
 import { useHall } from "./hall-context";
+import { ToggleChip } from "./toggle-chip";
 import { firstName, GuestMarks, guestCount } from "./table-card";
+
+/** Частые причины — в один клик; любую другую пишут в поле. */
+const CLOSE_REASONS = ["Технические работы", "Протечка", "Мероприятие"];
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
@@ -48,10 +52,13 @@ export function SeatPopover({
   onBook: () => void;
   onClose: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
-  /** «Не используется сегодня»: закрыть стол на рабочий день (окно закроется). */
-  onCloseToday: () => Promise<void>;
+  /** «Не используется сегодня»: закрыть стол на рабочий день с причиной (окно закроется). */
+  onCloseToday: (reason: string) => Promise<void>;
 }) {
   const hall = useHall();
+  // «Не используется сегодня»: переключатель раскрывает причину — без неё стол не закрыть.
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [reason, setReason] = useState("");
   const [closing, setClosing] = useState(false);
   const [party, setParty] = useState(defaultParty);
   const [guest, setGuest] = useState<GuestHit | null>(null);
@@ -88,11 +95,11 @@ export function SeatPopover({
   }[fit];
 
   const closeToday = async () => {
-    if (pending || closing) return;
+    if (pending || closing || !reason.trim()) return;
     setClosing(true);
     setError(null);
     try {
-      await onCloseToday();
+      await onCloseToday(reason.trim());
     } catch (e) {
       setError(errorText(e, "Не удалось закрыть стол на сегодня"));
       setClosing(false);
@@ -198,13 +205,49 @@ export function SeatPopover({
         )}
 
         {!closed && (
-          <label className="flex items-center justify-between gap-3 text-[13px]">
-            <span>
-              Не используется сегодня
-              <span className="block text-xs text-muted-foreground">Стол пропадёт из рассадки до конца дня</span>
-            </span>
-            <Switch checked={closing} disabled={pending || closing || occupied} onCheckedChange={(v) => v && void closeToday()} />
-          </label>
+          <div className="flex flex-col gap-2">
+            <label className="flex items-center justify-between gap-3 text-[13px]">
+              <span>
+                Не используется сегодня
+                <span className="block text-xs text-muted-foreground">Стол пропадёт из рассадки до конца дня</span>
+              </span>
+              <Switch checked={closeOpen} disabled={pending || closing || occupied} onCheckedChange={setCloseOpen} />
+            </label>
+            {closeOpen && (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  {CLOSE_REASONS.map((r) => (
+                    <ToggleChip key={r} pressed={reason === r} onClick={() => setReason(r)}>
+                      {r}
+                    </ToggleChip>
+                  ))}
+                </div>
+                <Input
+                  value={reason}
+                  maxLength={200}
+                  autoFocus
+                  placeholder="Причина"
+                  aria-label="Почему стол не используется"
+                  onChange={(e) => setReason(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void closeToday();
+                    }
+                  }}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!reason.trim() || pending}
+                  status={closing ? "pending" : undefined}
+                  onClick={() => void closeToday()}
+                >
+                  Не использовать сегодня
+                </Button>
+              </>
+            )}
+          </div>
         )}
 
         {error && (

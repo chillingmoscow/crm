@@ -193,7 +193,7 @@ export function TableCard({
       </div>
 
       <div className="flex flex-col p-4">
-        <CardBody model={model} onOpen={open} />
+        <CardBody model={model} onOpen={open} reason={table.closedReason} />
       </div>
 
       <CardFooter info={info} infoDesktopOnly={infoDesktopOnly} actions={actions} hoverActions={hoverActions} />
@@ -208,9 +208,21 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen }: { model: TableCardModel<HallDayReservation>; onOpen: (() => void) | null }) {
+function CardBody({ model, onOpen, reason }: {
+  model: TableCardModel<HallDayReservation>;
+  onOpen: (() => void) | null;
+  /** Почему стол сегодня не используется. */
+  reason?: string | null;
+}) {
   const { kind, main, timer, free } = model;
-  if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
+  if (kind === "closed") {
+    return (
+      <div className="text-[13px] text-muted-foreground">
+        <p>Сегодня стол закрыт</p>
+        {reason ? <p className="mt-1 line-clamp-2 text-foreground">{reason}</p> : null}
+      </div>
+    );
+  }
   if (kind === "free" && free) {
     return (
       <div>

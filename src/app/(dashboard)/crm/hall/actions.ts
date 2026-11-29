@@ -56,13 +56,17 @@ export async function searchGuests(query: string): Promise<ActionResult<GuestHit
  * «Не используется сегодня»: стол закрыт на текущую рабочую дату заведения (или снова
  * открыт). Право — «менять брони»; сидящих гостей и брони на сегодня проверяет база.
  */
-export async function setTableClosedToday(tableId: string, closed: boolean): Promise<ActionResult> {
+export async function setTableClosedToday(tableId: string, closed: boolean, reason = ""): Promise<ActionResult> {
   return actionResult(async () => {
     const id = z.string().uuid("Стол не найден").parse(tableId);
     const { supabase, venueId } = await activeVenue();
-    const { data, error } = await supabase.rpc("crm_table_set_closed_today", { p_venue: venueId, p_table: id, p_closed: closed });
+    const why = z.string().trim().max(200, "Причина — не длиннее 200 символов").parse(reason);
+    if (closed && !why) throw new Error("Укажите причину, почему стол не используется");
+    const { data, error } = await supabase.rpc("crm_table_set_closed_today", {
+      p_venue: venueId, p_table: id, p_closed: closed, p_reason: closed ? why : "",
+    });
     if (error) throw new Error(error.message);
-    const out = z.object({ code: z.string(), name: z.string(), closedOn: z.string().nullable() }).parse(data);
+    const out = z.object({ code: z.string(), name: z.string(), closedOn: z.string().nullable(), reason: z.string().nullable() }).parse(data);
     const [user, accountId] = await Promise.all([getCachedUser(), getCachedActiveAccountId()]);
     if (user && accountId) {
       await writeAuditEvent({

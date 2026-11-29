@@ -70,8 +70,8 @@ export function TablesView() {
   const [reopening, setReopening] = useState<ReadonlySet<string>>(new Set());
   // Уведомление «не используется» с «Отменить»: когда стол вернули, оно уже не нужно.
   const closedToasts = useRef(new Map<string, string | number>());
-  const setClosed = useCallback(async (t: HallTable, closed: boolean): Promise<void> => {
-    await hall.apply(await setTableClosedToday(t.id, closed));
+  const setClosed = useCallback(async (t: HallTable, closed: boolean, reason = ""): Promise<void> => {
+    await hall.apply(await setTableClosedToday(t.id, closed, reason));
     highlight(t.id);
     const shown = closedToasts.current.get(t.id);
     if (shown !== undefined) toast.dismiss(shown);
@@ -148,8 +148,8 @@ export function TablesView() {
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
                   onBook={() => book(t)}
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
-                  onCloseToday={async () => {
-                    await setClosed(t, true);
+                  onCloseToday={async (reason) => {
+                    await setClosed(t, true, reason);
                     setSeatId(null);
                   }}
                 >
@@ -184,7 +184,7 @@ function SeatAnchor({
   defaultParty: number;
   onBook: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
-  onCloseToday: () => Promise<void>;
+  onCloseToday: (reason: string) => Promise<void>;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);

@@ -4,28 +4,29 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useState,
   type HTMLAttributes,
   type ReactNode,
 } from "react";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { IconTooltip } from "@/components/ui/icon-tooltip";
+import { CARD_ASIDE_COOKIE } from "./card-layout-cookie";
 import { PageFrame } from "./page-frame";
 
 /**
  * ПРОБА раскладки карточки сущности на широком экране (29.11.2026):
  * слева шапка, вкладки и содержимое, справа закреплённая боковая панель со
  * сводкой, которой нет в формах (итоги месяца, «О сотруднике», последние
- * события). Панель скрывается кнопкой в шапке, тогда содержимое встаёт по
- * центру. Пробные экраны: сотрудник, заведение, смена, права должности.
+ * события). Панель скрывается кнопкой в шапке, тогда содержимое плавно
+ * встаёт по центру. Пробные экраны: сотрудник, заведение, смена, права должности.
  * Остальные карточки живут по-старому (`ProfilePageFrame`, колонка 720px)
  * до решения.
  *
  * Метка `data-card-layout` на рамке: по ней общие компоненты (вкладки,
  * журнал, расчёт оплаты) не центрируются в 720px.
  */
-const STORAGE_KEY = "card-aside-hidden";
 const AsideContext = createContext<{ hidden: boolean; toggle: () => void } | null>(null);
 
 /** Рамка пробной карточки: `PageFrame` на всю ширину. */
@@ -42,43 +43,56 @@ export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivE
 /**
  * Тело карточки: основная колонка (`children`: шапка, вкладки, содержимое)
  * и боковая панель (`aside`). С компьютера (от 1280px) панель справа и
- * закреплена при прокрутке; на узком экране она идёт после основной колонки.
- * Скрытая панель запоминается в браузере; основная колонка тогда стоит по
- * центру той же ширины, что и рядом с панелью.
+ * закреплена при прокрутке; уже — под основной колонкой.
+ *
+ * Скрытие хранится в cookie (`CARD_ASIDE_COOKIE`): сервер сразу рисует
+ * страницу и её скелетон в нужном виде (`initialHidden`), поэтому шапка не
+ * прыгает после загрузки и аватар перелетает из списка точно на своё место.
+ * Панель сворачивается по ширине и гаснет (открытие 400 мс, закрытие 200 мс,
+ * `--ease-soft`); основная колонка не шире 1088px и при скрытой панели
+ * плавно встаёт по центру.
  */
-export function CardBody({ aside, children }: { aside?: ReactNode; children: ReactNode }) {
-  const [hidden, setHidden] = useState(false);
-  useEffect(() => {
-    setHidden(window.localStorage.getItem(STORAGE_KEY) === "1");
-  }, []);
+export function CardBody({
+  aside,
+  initialHidden = false,
+  children,
+}: {
+  aside?: ReactNode;
+  initialHidden?: boolean;
+  children: ReactNode;
+}) {
+  const [hidden, setHidden] = useState(initialHidden);
   const toggle = useCallback(() => {
     setHidden((prev) => {
-      window.localStorage.setItem(STORAGE_KEY, prev ? "0" : "1");
+      document.cookie = `${CARD_ASIDE_COOKIE}=${prev ? "0" : "1"}; path=/; max-age=31536000; samesite=lax`;
       return !prev;
     });
   }, []);
-  const showAside = Boolean(aside) && !hidden;
+  const open = Boolean(aside) && !hidden;
   return (
     <AsideContext.Provider value={aside ? { hidden, toggle } : null}>
-      <div
-        className={cn(
-          "grid min-w-0 items-start gap-6",
-          showAside && "xl:grid-cols-[minmax(0,1fr)_340px] xl:gap-8",
-        )}
-      >
-        <div
-          className={cn(
-            "flex min-w-0 flex-col gap-6",
-            !showAside && aside && "mx-auto w-full max-w-[1088px]",
-          )}
-        >
-          {children}
+      <div className="flex min-w-0 flex-col gap-6 xl:flex-row xl:items-start xl:gap-0">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 flex-col gap-6 xl:mx-auto xl:max-w-[1088px]">
+            {children}
+          </div>
         </div>
-        {showAside && (
-          <aside aria-label="Сводка" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-6">
-            {aside}
-          </aside>
-        )}
+        {aside ? (
+          <div
+            data-open={open}
+            inert={!open}
+            className={cn(
+              "min-w-0 data-[open=false]:max-xl:hidden",
+              "xl:sticky xl:top-6 xl:w-[372px] xl:shrink-0 xl:overflow-hidden",
+              "xl:transition-[width,opacity] xl:duration-[400ms] xl:ease-[var(--ease-soft)]",
+              "xl:data-[open=false]:w-0 xl:data-[open=false]:opacity-0 xl:data-[open=false]:duration-200",
+            )}
+          >
+            <aside aria-label="Сводка" className="flex flex-col gap-4 xl:ml-8 xl:w-[340px]">
+              {aside}
+            </aside>
+          </div>
+        ) : null}
       </div>
     </AsideContext.Provider>
   );
@@ -91,15 +105,19 @@ export function CardAsideToggle() {
   const label = aside.hidden ? "Показать панель" : "Скрыть панель";
   const Icon = aside.hidden ? PanelRightOpen : PanelRightClose;
   return (
-    <button
-      type="button"
-      onClick={aside.toggle}
-      aria-label={label}
-      data-tip={label}
-      className="hidden size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground xl:inline-flex"
-    >
-      <Icon className="size-[18px]" />
-    </button>
+    <IconTooltip label={label}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={aside.toggle}
+        aria-label={label}
+        aria-pressed={!aside.hidden}
+        className="w-9 px-0 text-muted-foreground hover:text-foreground"
+      >
+        <Icon />
+      </Button>
+    </IconTooltip>
   );
 }
 

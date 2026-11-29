@@ -261,6 +261,7 @@ export function VenueMainSections({
 
       <ProfileSection title="Часы работы" locked={locked}>
         <WorkingHoursEditor
+          wide
           value={form.hours}
           onChange={(v) => set("hours", v)}
           disabled={readOnly}

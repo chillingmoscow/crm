@@ -152,6 +152,8 @@ import { SaveBarScope, SaveBarSection } from "@/components/shared/save-bar";
 type TabKey = "pay" | "main" | "documents" | "history" | "activity" | "danger";
 
 interface Props {
+  /** Боковая панель скрыта (cookie) — для первой отрисовки без прыжка. */
+  asideHidden?: boolean;
   candidateId?: string | null;
   doorCode?: ReactNode;
   /** Приглашения в Telegram-чаты должности: статус и «Отправить новые». */
@@ -317,6 +319,7 @@ function JournalPlaceholder({
 
 
 export function StaffDetailPage({
+  asideHidden = false,
   candidateId,
   doorCode,
   chatInvites = null,
@@ -1051,7 +1054,7 @@ export function StaffDetailPage({
             entityId={profile.id}
             canView
             filterable={false}
-            initialEvents={journal.history.page.events.slice(0, 5)}
+            initialEvents={journal.history.page.events.slice(0, 3)}
             initialHasMore={false}
           />
         ) : (
@@ -1107,6 +1110,7 @@ export function StaffDetailPage({
           </div>
         </SummaryCard>
       )}
+      {recentEvents}
       <SummaryCard title="О сотруднике">
         <EntityInfoList
           id={profile.id}
@@ -1118,7 +1122,6 @@ export function StaffDetailPage({
           updatedByName={null}
         />
       </SummaryCard>
-      {recentEvents}
     </>
   );
 
@@ -1163,7 +1166,7 @@ export function StaffDetailPage({
           save={saveMain}
           reset={resetMain}
         />
-        <CardBody aside={staffAside}>
+        <CardBody aside={staffAside} initialHidden={asideHidden}>
         <ProfileHeader
           name={displayName}
           actions={<CardAsideToggle />}

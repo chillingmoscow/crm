@@ -56,6 +56,7 @@ export type VenueTab = "main" | "tables" | "payroll" | "inventory" | "audit";
 type TabKey = VenueTab | "danger";
 
 export function VenueDetailPage({
+  asideHidden = false,
   venue,
   initialTab,
   importedFromQuickResto,
@@ -72,6 +73,8 @@ export function VenueDetailPage({
   initialAuditEvents,
   initialAuditHasMore,
 }: {
+  /** Боковая панель скрыта (cookie) — для первой отрисовки без прыжка. */
+  asideHidden?: boolean;
   venue: VenueDetail;
   initialTab?: VenueTab;
   importedFromQuickResto: boolean;
@@ -176,16 +179,6 @@ export function VenueDetailPage({
           )}
         </SummaryCard>
       )}
-      <SummaryCard title="О заведении">
-        <EntityInfoList
-          id={venue.id}
-          createdLabel="Создано"
-          createdAt={venue.created_at}
-          createdByName={null}
-          updatedAt={null}
-          updatedByName={null}
-        />
-      </SummaryCard>
       {canViewAudit && (
         <SummaryCard
           title="Последние события"
@@ -198,7 +191,7 @@ export function VenueDetailPage({
               entityId={venue.id}
               canView
               filterable={false}
-              initialEvents={initialAuditEvents.slice(0, 5)}
+              initialEvents={initialAuditEvents.slice(0, 3)}
               initialHasMore={false}
             />
           ) : (
@@ -206,6 +199,16 @@ export function VenueDetailPage({
           )}
         </SummaryCard>
       )}
+      <SummaryCard title="О заведении">
+        <EntityInfoList
+          id={venue.id}
+          createdLabel="Создано"
+          createdAt={venue.created_at}
+          createdByName={null}
+          updatedAt={null}
+          updatedByName={null}
+        />
+      </SummaryCard>
     </>
   );
 
@@ -221,7 +224,7 @@ export function VenueDetailPage({
 
       <CardLayoutFrame>
         <SaveBarScope>
-        <CardBody aside={aside}>
+        <CardBody aside={aside} initialHidden={asideHidden}>
           <ProfileHeader
             name={venue.name}
             wrapName

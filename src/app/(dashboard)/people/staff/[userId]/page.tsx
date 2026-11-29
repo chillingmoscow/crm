@@ -1,3 +1,4 @@
+import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
 import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
@@ -377,6 +378,7 @@ export default async function StaffMemberPage({
   return (
     <>
       <StaffDetailPage
+        asideHidden={await readCardAsideHidden()}
         candidateId={candidateLink.data?.id ?? null}
         doorCode={door ? <StaffDoorCode userId={userId} /> : null}
         chatInvites={

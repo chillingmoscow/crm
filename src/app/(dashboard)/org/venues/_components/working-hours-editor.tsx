@@ -40,16 +40,20 @@ export function sameWorkingHours(a: WorkingHours, b: WorkingHours): boolean {
 
 /**
  * Часы работы по дням: переключатель «работает» и интервал. Одна разметка
- * для панели создания и карточки заведения.
+ * для панели создания и карточки заведения. `wide` — для широкой карточки
+ * (проба раскладки): полные названия дней, поля времени растянуты, список
+ * по центру секции.
  */
 export function WorkingHoursEditor({
   value,
   onChange,
   disabled,
+  wide = false,
 }: {
   value: WorkingHours;
   onChange: (next: WorkingHours) => void;
   disabled?: boolean;
+  wide?: boolean;
 }) {
   const setDay = (day: DayKey, patch: Partial<NonNullable<WorkingHours[DayKey]>>) =>
     onChange({
@@ -61,6 +65,57 @@ export function WorkingHoursEditor({
         ...patch,
       },
     });
+
+  if (wide)
+    return (
+      <ul className="mx-auto flex w-full max-w-[680px] flex-col gap-2">
+        {DAYS_OF_WEEK.map(({ key }) => {
+          const day = value[key];
+          const closed = day?.closed ?? false;
+          return (
+            <li
+              key={key}
+              className="grid min-h-10 grid-cols-[minmax(0,1fr)_auto_minmax(0,2fr)] items-center gap-4"
+            >
+              <span className="truncate text-sm font-medium first-letter:uppercase">
+                {FULL_DAY[key]}
+              </span>
+              <Switch
+                checked={!closed}
+                onCheckedChange={(on) => setDay(key, { closed: !on })}
+                disabled={disabled}
+                aria-label={`Рабочий день: ${FULL_DAY[key]}`}
+              />
+              {closed ? (
+                <span className="text-sm text-muted-foreground">Выходной</span>
+              ) : (
+                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                  <TimePicker
+                    value={day?.open ?? "10:00"}
+                    onChange={(v) => setDay(key, { open: v })}
+                    disabled={disabled}
+                    label={`Открытие, ${FULL_DAY[key]}`}
+                    clearable={false}
+                    className="h-9 w-full"
+                  />
+                  <span aria-hidden className="text-sm text-muted-foreground">
+                    –
+                  </span>
+                  <TimePicker
+                    value={day?.close ?? "22:00"}
+                    onChange={(v) => setDay(key, { close: v })}
+                    disabled={disabled}
+                    label={`Закрытие, ${FULL_DAY[key]}`}
+                    clearable={false}
+                    className="h-9 w-full"
+                  />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
 
   return (
     <ul className="flex flex-col gap-2">

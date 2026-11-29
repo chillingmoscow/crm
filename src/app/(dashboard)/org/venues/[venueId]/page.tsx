@@ -1,3 +1,4 @@
+import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
@@ -119,6 +120,7 @@ export default async function VenueDetailServerPage({
 
   return (
     <VenueDetailPage
+      asideHidden={await readCardAsideHidden()}
       key={`${venueId}:${requested ?? "main"}`}
       venue={{ ...venue, working_hours: (venue.working_hours as WorkingHours | null) ?? null }}
       initialTab={requested}

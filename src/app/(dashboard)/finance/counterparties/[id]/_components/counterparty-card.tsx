@@ -11,8 +11,7 @@ import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
+import { AsideEvents, AsideInfo } from "@/components/shared/card-aside";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
@@ -152,6 +151,36 @@ export function CounterpartyCard({
     });
   };
 
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md).
+  const aside = (
+    <>
+      {canViewAudit && (
+        <AsideEvents
+          entityType="counterparty"
+          entityId={row.id}
+          events={initialAuditEvents}
+          onOpenAll={() => setTab("history")}
+        />
+      )}
+      <AsideInfo
+            title="О контрагенте"
+            id={row.id}
+            createdLabel="Добавлен"
+            updatedLabel="Изменён"
+            createdAt={row.created_at}
+            createdByName={createdByName}
+            updatedAt={row.updated_at}
+            updatedByName={updatedByName}
+            extraRows={[
+              {
+                label: "Сверка с ЕГРЮЛ",
+                value: formatDateCell(row.dadata_synced_at),
+              },
+            ]}
+      />
+    </>
+  );
+
   return (
     <div className="flex flex-1 flex-col">
       <Breadcrumbs
@@ -161,26 +190,8 @@ export function CounterpartyCard({
           { label: row.name },
         ]}
       />
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О контрагенте"
-          id={row.id}
-          createdLabel="Добавлен"
-          updatedLabel="Изменён"
-          createdAt={row.created_at}
-          createdByName={createdByName}
-          updatedAt={row.updated_at}
-          updatedByName={updatedByName}
-          extraRows={[
-            {
-              label: "Сверка с ЕГРЮЛ",
-              value: formatDateCell(row.dadata_synced_at),
-            },
-          ]}
-        />
-      </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame aside={aside}>
         <SaveBarScope>
           <ProfileHeader
             name={row.name}

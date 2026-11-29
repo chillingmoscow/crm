@@ -1,4 +1,5 @@
-import type { HTMLAttributes } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
+import { CardBody, CardLayoutFrame } from "./card-layout";
 import { cn } from "@/lib/utils";
 import s from "./page-frame.module.css";
 
@@ -8,26 +9,21 @@ export function PageFrame({ className, ...props }: HTMLAttributes<HTMLDivElement
 }
 
 /**
- * Рамка карточки сущности: `PageFrame` и одна колонка 720px по центру.
- * В колонке стоят шапка, вкладки и содержимое всех вкладок, поэтому
- * ширина не меняется при переключении. См. docs/design-system.md,
- * «Ширина контента».
+ * Рамка карточки сущности: `PageFrame` на всю ширину, основная колонка
+ * (шапка, вкладки, содержимое) не шире 1088px и справа боковая панель
+ * «Сводка» (`aside`) — то, чего нет в формах: последние события, «О …»,
+ * сводные цифры. Панель сворачивается в узкую полоску, без панели колонка
+ * стоит по центру. Устройство и анимация — `card-layout.tsx`, правило —
+ * docs/design-system.md, «Карточка сущности».
  */
 export function ProfilePageFrame({
-  className,
+  aside,
   children,
   ...props
-}: HTMLAttributes<HTMLDivElement>) {
+}: Omit<HTMLAttributes<HTMLDivElement>, "children"> & { aside?: ReactNode; children: ReactNode }) {
   return (
-    <PageFrame {...props}>
-      <div
-        className={cn(
-          "mx-auto flex w-full min-w-0 max-w-[720px] flex-col gap-6",
-          className,
-        )}
-      >
-        {children}
-      </div>
-    </PageFrame>
+    <CardLayoutFrame {...props}>
+      <CardBody aside={aside}>{children}</CardBody>
+    </CardLayoutFrame>
   );
 }

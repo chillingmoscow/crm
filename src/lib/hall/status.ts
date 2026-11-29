@@ -1,6 +1,6 @@
 import { tableBounds } from "./table-period.ts";
 import type {
-  Channel, DisplayStatus, HallReservation, HallTable, StatusTone,
+  DisplayStatus, HallReservation, HallTable, StatusTone,
 } from "./types.ts";
 
 const SOON_MIN = 30; // за сколько минут до начала бронь «скоро придёт»
@@ -102,12 +102,6 @@ export function recordedLateness(rawMin: number, confirmed: boolean | null): num
   return lateNeedsChoice(rawMin) && confirmed === true ? rawMin : 0;
 }
 
-/** Опоздание в минутах: 0 для walk-in и для раннего прихода. */
-export function lateness(startMin: number, arrivedMin: number, channel: Channel): number {
-  if (channel === "walk_in") return 0;
-  return Math.max(0, arrivedMin - startMin);
-}
-
 /**
  * Отрезок занятости стола бронью. `overstay` — засиделись: стол занят до «сейчас»
  * включительно, конца нет. `current` — текущий стол брони; false — прежний стол,
@@ -167,11 +161,6 @@ export function reservationDisplaySpans(r: HallReservation, nowMin?: number): Bu
 /** Столы, которые бронь занимала в этот день: строки базы (и прежние столы после пересадки) или текущие столы. */
 export function reservationTableIds(r: HallReservation): string[] {
   return r.stints ? [...new Set(r.stints.map((s) => s.tableId))] : r.tableIds;
-}
-
-/** Вся занятость брони за день, по всем её столам (`busySpans`). */
-export function reservationSpans(r: HallReservation, nowMin?: number): BusySpan[] {
-  return reservationTableIds(r).flatMap((id) => busySpans(r, id, nowMin));
 }
 
 /** Пересекается ли занятость с промежутком [start, end): засидевшиеся держат и момент «сейчас». */

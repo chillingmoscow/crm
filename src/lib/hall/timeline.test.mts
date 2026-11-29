@@ -11,7 +11,7 @@ const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
 const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
   id: "r", revision: 1, tableIds: ["t1"], guestId: null, startMin: 1230, durationMin: 120,
   partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
-  channel: "call", lateMin: null, ...extra,
+  channel: "call", ...extra,
 });
 const RANGE = { from: 840, to: 1620 }; // 14:00–03:00
 

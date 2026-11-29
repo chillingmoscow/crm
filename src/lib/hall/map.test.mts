@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mapGuestHit, mapHallDay } from "./map.ts";
+import { mapGuestHit, mapHallDay, sameHallDay } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
   flags: { regular: false, faceId: false, birthdayToday: false, rulesAck: true },
   stats: { visits: 0, late: 0, avgLate: 0, noshow: 0, cancel: 0, lastVisit: null, ...stats },
-  note: null, prefs: [], cars: [], mixes: null,
+  note: null, prefs: [], cars: [],
 });
 const reservation = (startsAt: string, g: unknown, extra: Record<string, unknown> = {}) => ({
   id: "r1", revision: 3, tableIds: ["t1"], guestId: "g1", startsAt, durationMin: 120, partySize: 2,
@@ -164,4 +164,16 @@ test("dayOccupancy: the day's bookings plus seatings carried over from past days
   const free = (rs: typeof d.reservations) => rankTables(d.tables, rs, q, []).fit.map((x) => x.table.id);
   assert.deepEqual(free(d.reservations), ["t1"]);
   assert.deepEqual(free(dayOccupancy(d)), []);
+});
+
+test("sameHallDay: only «now» is ignored; carry-over, unclosed, clock count", () => {
+  const base = { ...day([reservation("2026-11-28T17:00:00Z", guest({}))]), carryOver: [reservation("2026-11-27T17:00:00Z", null, { id: "old", state: "seated", arrivedAt: "2026-11-27T17:00:00Z", businessDate: "2026-11-27" })], unclosed: { count: 1, firstDate: "2026-11-27" } };
+  const a = mapHallDay(base);
+  // Следующее чтение через минуту — тот же день: экран не перерисовывается.
+  assert.equal(sameHallDay(a, mapHallDay({ ...base, now: "2026-11-28T18:01:00Z" })), true);
+  // Вчерашний стол закрыли с другого устройства: carryOver и «не закрыто» пустеют.
+  assert.equal(sameHallDay(a, mapHallDay({ ...base, carryOver: [], unclosed: null })), false);
+  assert.equal(sameHallDay(a, mapHallDay({ ...base, unclosed: { count: 2, firstDate: "2026-11-27" } })), false);
+  assert.equal(sameHallDay(a, mapHallDay({ ...base, dayStartHour: 10 })), false);
+  assert.equal(sameHallDay(a, mapHallDay({ ...base, timezone: "Europe/Samara" })), false);
 });

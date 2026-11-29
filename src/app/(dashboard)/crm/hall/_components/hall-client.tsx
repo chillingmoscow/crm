@@ -57,7 +57,7 @@ import { dayOccupancy, type GuestHit, type HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
 import { dayLabel } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
-import { createUrlQueue, type ParamsPatch } from "@/lib/hall/action-gate";
+import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
 import { useHallDay } from "@/lib/hall/use-hall-day";
 import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
@@ -125,13 +125,14 @@ export function HallClient({
   // Адрес пишем обычным `history.replaceState(null, "", url)`: Next 15 сам
   // подхватывает его (ACTION_RESTORE), и `useSearchParams` / `router.refresh`
   // видят новый адрес. Но RESTORE делит очередь с серверными действиями и
-  // переходами и отбрасывает незавершённое — бронь «в полёте» зависала бы.
+  // переходами и отбрасывает незавершённое: ответ брони «в полёте» придёт, а её
+  // обновление разметки — нет; совпавший переход не случится вовсе.
   // Поэтому (`createUrlQueue`, `src/lib/hall/action-gate.ts`):
   // - действий в полёте нет — пишем сразу, в том же обработчике;
   // - есть — запись ждёт их конца. Ожидающая запись сбрасывается при уходе со
   //   страницы, «Назад», переходе снаружи, клике по ссылке внутри приложения,
   //   программном переходе из общих элементов (`app:navigate`, `useAppRouter`:
-  //   палитра, колокольчик, переключатель заведения) и `pagehide`: она не должна совпасть
+  //   сайдбар, палитра, колокольчик, переключатель заведения) и `pagehide`: она не должна совпасть
   //   с переходом (RESTORE отбросил бы и его).
   const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam));
   const lastWritten = useRef<string | null>(null);
@@ -172,10 +173,9 @@ export function HallClient({
   // (хостес уже выбрала дальше); иначе это переход снаружи: он главнее ожидающей записи.
   const search = params.toString();
   useEffect(() => {
-    if (urlQueue.pending()) {
-      if (search === lastWritten.current) return;
-      urlQueue.cancel();
-    }
+    const next = onUrlChange(urlQueue.pending(), search, lastWritten.current);
+    if (next === "ignore") return;
+    if (next === "cancel-and-adopt") urlQueue.cancel();
     setNav(navFrom(viewParam, hallParam, dateParam));
   }, [search, viewParam, hallParam, dateParam, urlQueue]);
   const writeParams = urlQueue.schedule;
@@ -277,10 +277,15 @@ export function HallClient({
   // «Гость» пропускается; панель при открытии серверных действий не вызывает.
   const createRequested = params.get("create") === "reservation";
   const canManage = day.canManage;
+  const noTablesForBooking = day.tables.length === 0;
   useEffect(() => {
     if (!createRequested) return;
     writeParams({ create: null, guest: null });
     if (!canManage) return;
+    if (noTablesForBooking) {
+      toast.info("В заведении пока нет столов — заведите их в карточке заведения, во вкладке «Столы»");
+      return;
+    }
     // Тот же порог, что у кнопок «Новая бронь»: на телефоне «Зал» — только просмотр.
     if (!isWideScreen()) {
       toast.info("Бронь создаётся на планшете или компьютере — на телефоне «Зал» только для просмотра");
@@ -288,7 +293,7 @@ export function HallClient({
     }
     if (bookingGuest === "missing") openBooking({ guestNotFound: true });
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
-  }, [createRequested, bookingGuest, canManage, openBooking, writeParams]);
+  }, [createRequested, bookingGuest, canManage, noTablesForBooking, openBooking, writeParams]);
 
   const scope = useMemo(() => ({
     ...hallScope(day.tables, day.reservations, hallId),

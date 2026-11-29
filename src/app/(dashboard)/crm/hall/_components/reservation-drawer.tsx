@@ -107,7 +107,7 @@ function ReservationPanel({ r, gone, open, onClose }: {
   // «Назад» из правки с изменениями спрашивает, как и закрытие панели (`guard` — ниже).
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
-  const move = useReservationMove({ r, onBack: toView, onMoved: toView });
+  const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
   const { arriving, arrive, lateAsk, finish, undo, requestFor, forget } = useReservationActions();
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);

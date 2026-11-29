@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/client";
-import type { HallDay } from "./map";
+import { sameHallDay, type HallDay } from "./map";
 import { businessDate } from "./time";
 import { randomUuid } from "./uuid";
 
@@ -61,13 +61,6 @@ function minuteAt(clock: Clock, nowMs: number): number {
   return Math.floor(clock.baseMin + (seconds + nowMs - clock.at) / 60_000);
 }
 
-function sameDay(a: HallDay, b: HallDay): boolean {
-  const pick = (d: HallDay) => JSON.stringify([
-    d.businessDate, d.halls, d.tables, d.reservations, d.canManage, d.canCancel, d.canSeeDetails,
-  ]);
-  return pick(a) === pick(b);
-}
-
 /**
  * День зала с живым обновлением.
  *
@@ -97,7 +90,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const [failedDate, setFailedDate] = useState<string | null>(null);
   const staleRef = useRef(false);
   staleRef.current = stale;
-  const [updatedAt, setUpdatedAt] = useState(() => Date.parse(initial.now));
+  // Время последнего удачного чтения — в ref: оно меняется на каждом опросе, а нужно
+  // только в плашке «не удалось обновить» (её показывает смена `stale`).
+  const updatedAt = useRef(Date.parse(initial.now));
   const clock = useRef<Clock>(clockOf(initial, Date.parse(initial.now)));
   // Без выбранной даты экран идёт за «сегодня»: утром, на смене рабочего дня, сам откроет новый.
   const wanted = date ?? today;
@@ -127,10 +122,10 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         return;
       }
       clock.current = clockOf(next, Date.now());
-      setDay((prev) => (sameDay(prev, next) ? prev : next));
+      setDay((prev) => (sameHallDay(prev, next) ? prev : next));
       setStale(false);
       setFailedDate(null);
-      setUpdatedAt(Date.now());
+      updatedAt.current = Date.now();
       const c = clock.current;
       setNowMin(minuteAt(c, c.at));
     } catch {
@@ -196,7 +191,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   useEffect(() => {
     if (initial.businessDate !== dateRef.current) return;
     clock.current = clockOf(initial, Date.now());
-    setDay((prev) => (sameDay(prev, initial) ? prev : initial));
+    setDay((prev) => (sameHallDay(prev, initial) ? prev : initial));
   }, [initial]);
 
   const supabase = useMemo(() => createClient(), []);
@@ -251,7 +246,8 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
 
   const loading = wanted !== day.businessDate && failedDate !== wanted;
   return useMemo(
-    () => ({ day, nowMin, today, venueChanged, loading, stale, updatedAt, refresh, apply }),
-    [day, nowMin, today, venueChanged, loading, stale, updatedAt, refresh, apply],
+    () => ({ day, nowMin, today, venueChanged, loading, stale, updatedAt: updatedAt.current, refresh, apply }),
+    // updatedAt читается из ref: новое значение показывается вместе со сменой stale.
+    [day, nowMin, today, venueChanged, loading, stale, refresh, apply],
   );
 }

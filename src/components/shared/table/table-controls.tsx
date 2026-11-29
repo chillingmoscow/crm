@@ -275,21 +275,34 @@ export function TooltipIconButton({
   );
 }
 
-function TableControlPopoverButton({
+/**
+ * Иконка-кнопка инструментов с поповером (фильтр, колонки, «Залы» в «Зале»).
+ * `open`/`onOpenChange` — когда поповер закрывает выбор внутри него;
+ * `contentClassName` — свои размеры и отступы содержимого (список вариантов).
+ */
+export function TableControlPopoverButton({
   icon,
   active,
   label,
   align = "end",
+  open,
+  onOpenChange,
+  contentClassName,
+  contentLabel,
   children,
 }: {
   icon: ReactNode;
   active?: boolean;
   label: string;
   align?: "start" | "center" | "end";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  contentClassName?: string;
+  contentLabel?: string;
   children: ReactNode;
 }) {
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <Tooltip delayDuration={450}>
         <TooltipTrigger asChild>
           <PopoverTrigger asChild>
@@ -312,7 +325,7 @@ function TableControlPopoverButton({
           {label}
         </TooltipContent>
       </Tooltip>
-      <PopoverContent align={align} collisionPadding={12} tabIndex={-1} onOpenAutoFocus={(event) => {event.preventDefault();if (event.target instanceof HTMLElement) event.target.focus({preventScroll:true});}} className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl p-3 shadow-lg">
+      <PopoverContent align={align} collisionPadding={12} tabIndex={-1} aria-label={contentLabel} onOpenAutoFocus={(event) => {event.preventDefault();if (event.target instanceof HTMLElement) event.target.focus({preventScroll:true});}} className={cn("max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl p-3 shadow-lg", contentClassName)}>
         {children}
       </PopoverContent>
     </Popover>

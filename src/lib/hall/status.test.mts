@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  reservationStatus, tableState, statusLabel, statusTone, lateness, lateNeedsChoice, recordedLateness, LATE_GRACE_MIN, fitsTable, reservationSpans, reservationTableIds,
+  reservationStatus, tableState, statusLabel, statusTone, lateNeedsChoice, recordedLateness, LATE_GRACE_MIN, fitsTable, reservationDisplaySpans, reservationTableIds,
 } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -13,7 +13,7 @@ const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
 const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
   id: "r", revision: 1, tableIds: ["t1"], guestId: null, startMin: 1230, durationMin: 120,
   partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
-  channel: "call", lateMin: null, ...extra,
+  channel: "call", ...extra,
 });
 
 test("soon at 30 min", () => {
@@ -82,13 +82,6 @@ test("statusLabel / tone", () => {
   assert.equal(statusTone("free"), "success");
   assert.equal(statusTone("late_red"), "danger");
 });
-test("early arrival is not late", () => {
-  assert.equal(lateness(1230, 1220, "call"), 0);
-  assert.equal(lateness(1230, 1245, "call"), 15);
-});
-test("walk-in has no lateness", () => {
-  assert.equal(lateness(1230, 1250, "walk_in"), 0);
-});
 test("fitsTable small", () => {
   const r = fitsTable(table("t1"), [], { startMin: 1230, durationMin: 120, partySize: 6 });
   assert.deepEqual(r, { ok: false, reason: "small" });
@@ -116,7 +109,7 @@ test("reservation spans: every table the booking held this day, the old table ma
     ],
   });
   assert.deepEqual(reservationTableIds(r), ["t1", "t2"]);
-  assert.deepEqual(reservationSpans(r).map((b) => [b.tableId, b.from, b.to, b.current]), [["t1", 1200, 1250, false], ["t2", 1250, 1320, true]]);
+  assert.deepEqual(reservationDisplaySpans(r).map((b) => [b.tableId, b.from, b.to, b.current]), [["t1", 1200, 1250, false], ["t2", 1250, 1320, true]]);
   // Без строк базы — текущие столы брони.
   assert.deepEqual(reservationTableIds(res({ tableIds: ["t1", "t3"] })), ["t1", "t3"]);
 });

@@ -5,11 +5,10 @@ import { format } from "date-fns";
 import { ru } from "date-fns/locale";
 import { CalendarDays, Check, ChevronDown, LayoutGrid, Plus, Wand2 } from "lucide-react";
 import { PeriodStepper, periodTriggerClass } from "@/components/shared/period-stepper";
-import { TableIconButton, TablePageHeader } from "@/components/shared/table";
+import { TableIconButton, TablePageHeader, TablePopoverButton } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
@@ -29,6 +28,7 @@ export function HallHeader() {
   const weekday = formatWeekdayDayMonth(shown, new Date(`${hall.today}T12:00:00`)) ?? shown;
   const label = weekday.charAt(0).toUpperCase() + weekday.slice(1);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const noTables = hall.day.tables.length === 0;
 
   return (
     <TablePageHeader
@@ -75,16 +75,19 @@ export function HallHeader() {
         <>
           <HallsMenu />
           <span className="hidden md:inline-flex">
+            {/* Без столов подбирать нечего: кнопка неактивна, подсказка говорит почему. */}
             <TableIconButton
-              label={hall.finderOpen ? "Скрыть подбор стола" : "Подобрать стол"}
-              active={hall.finderOpen}
-              pressed={hall.finderOpen}
+              label={noTables ? "Подобрать стол: в заведении пока нет столов" : hall.finderOpen ? "Скрыть подбор стола" : "Подобрать стол"}
+              active={hall.finderOpen && !noTables}
+              pressed={hall.finderOpen && !noTables}
+              disabled={noTables}
               onClick={() => hall.setFinderOpen(!hall.finderOpen)}
             >
               <Wand2 />
             </TableIconButton>
           </span>
-          {hall.day.canManage && (
+          {/* Без столов брони не на что записать — путь к столам показывает пустой экран. */}
+          {hall.day.canManage && !noTables && (
             <Button size="sm" className="hidden md:inline-flex" onClick={() => hall.openBooking()}>
               <Plus size={16} />
               Новая бронь
@@ -96,7 +99,7 @@ export function HallHeader() {
   );
 }
 
-/** «Залы»: все или один зал, у каждого «занято N из M»; при выбранном зале на иконке точка. */
+/** «Залы»: все или один зал, у каждого «занято N из M»; выбранный зал — кнопка в активном виде, как фильтр. */
 function HallsMenu() {
   const hall = useHall();
   const [open, setOpen] = useState(false);
@@ -106,8 +109,8 @@ function HallsMenu() {
   const options = [{ id: null, name: "Все залы" }, ...halls].map((h) => {
     const scope = hallScope(tables, reservations, h.id);
     if (hall.isToday) {
-      // Занято — и гостями прошлых дней, чей стол не закрыли (`carryOver`).
-      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, [...reservations, ...hall.day.carryOver], h.id).reservations);
+      // Занято — по общей занятости зала (`hall.occupancy`: и гости прошлых дней, чей стол не закрыли).
+      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, h.id).reservations);
       return { ...h, count: `занято ${busy} из ${total}` };
     }
     // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.
@@ -117,35 +120,15 @@ function HallsMenu() {
   const label = `Залы: ${current}`;
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip delayDuration={450}>
-        <TooltipTrigger asChild>
-          <PopoverTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label={label}
-              className={cn(
-                "touch-target relative h-8 w-8 border-border text-muted-foreground hover:border-brand/40 hover:bg-background hover:text-foreground sm:h-9 sm:w-9",
-                "[&_svg]:h-3.5 [&_svg]:w-3.5 sm:[&_svg]:h-4 sm:[&_svg]:w-4",
-                hall.hallId && "text-foreground",
-              )}
-            >
-              <LayoutGrid />
-              <span
-                aria-hidden
-                className={cn(
-                  "absolute right-1 top-1 size-2 rounded-full bg-brand ring-2 ring-background transition-transform duration-300 ease-[var(--ease-soft)]",
-                  hall.hallId ? "scale-100" : "scale-0",
-                )}
-              />
-            </Button>
-          </PopoverTrigger>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6}>{label}</TooltipContent>
-      </Tooltip>
-      <PopoverContent align="end" className="w-64 max-w-[calc(100vw-24px)] p-1" aria-label="Залы">
+    <TablePopoverButton
+      icon={<LayoutGrid />}
+      label={label}
+      active={!!hall.hallId}
+      open={open}
+      onOpenChange={setOpen}
+      contentClassName="w-64 rounded-[10px] p-1 shadow-md"
+      contentLabel="Залы"
+    >
         {options.map((o) => {
           const selected = o.id === hall.hallId;
           return (
@@ -170,7 +153,6 @@ function HallsMenu() {
             </button>
           );
         })}
-      </PopoverContent>
-    </Popover>
+    </TablePopoverButton>
   );
 }

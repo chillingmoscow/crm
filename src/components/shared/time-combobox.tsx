@@ -56,7 +56,11 @@ export function TimeCombobox({
   const [text, setText] = useState(() => (value === null ? "" : format(value)));
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState(false);
-  const [hl, setHl] = useState(-1);
+  // Подсвеченный вариант хранится значением, не номером: список «Придут в» сдвигается
+  // на смене получаса, и номер указал бы на соседний вариант — Enter взял бы не тот.
+  const [hlValue, setHlValue] = useState<number | null>(null);
+  const hl = hlValue === null ? -1 : options.findIndex((o) => o.value === hlValue);
+  const setHl = (index: number) => setHlValue(options[index]?.value ?? null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
@@ -145,7 +149,7 @@ export function TimeCombobox({
                 return;
               }
               setTyped(false);
-              setHl((i) => moveHighlight(i, e.key === "ArrowDown" ? 1 : -1, options.length));
+              setHl(moveHighlight(hl, e.key === "ArrowDown" ? 1 : -1, options.length));
             } else if (e.key === "Enter") {
               if (!open && !typed) return;
               e.preventDefault();

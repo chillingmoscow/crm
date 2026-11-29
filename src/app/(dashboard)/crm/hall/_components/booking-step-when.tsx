@@ -14,6 +14,7 @@ import {
 import { formatClock, formatDuration, parseClock, parseDuration } from "@/lib/hall/time";
 import { cn } from "@/lib/utils";
 import { loadHallMonth } from "./hall-actions";
+import { ToggleChip } from "./toggle-chip";
 
 /** Дальше этого база бронь не примет (`crm_hall_ts`: до 400 дней). */
 const MAX_AHEAD_DAYS = 399;
@@ -154,14 +155,14 @@ export function BookingStepWhen({
 
       <DrawerSection title="Пожелания к столу">
         <div className="flex flex-wrap gap-2">
-          <Toggle pressed={value.console} onClick={() => onChange({ console: !value.console })}>
+          <ToggleChip pressed={value.console} onClick={() => onChange({ console: !value.console })}>
             <Gamepad2 />
             PlayStation
-          </Toggle>
-          <Toggle pressed={value.vip} onClick={() => onChange({ vip: !value.vip })}>
+          </ToggleChip>
+          <ToggleChip pressed={value.vip} onClick={() => onChange({ vip: !value.vip })}>
             <Crown />
             VIP-комната
-          </Toggle>
+          </ToggleChip>
         </div>
       </DrawerSection>
     </>
@@ -193,24 +194,6 @@ function DayButton({
     >
       {children}
     </button>
-  );
-}
-
-function Toggle({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        "transition-colors duration-200",
-        pressed ? "border-brand bg-brand/10 text-brand hover:bg-brand/15 hover:text-brand" : "text-muted-foreground",
-      )}
-    >
-      {children}
-    </Button>
   );
 }
 

@@ -49,7 +49,6 @@ export type HallReservation = {
   arrivedMin: number | null;
   finishedMin: number | null;
   channel: Channel;
-  lateMin: number | null;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];
   /**

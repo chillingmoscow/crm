@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
@@ -155,6 +155,9 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   // Открытый вопрос об опоздании и чем закончить ожидание `arrive`.
   const [asking, setAsking] = useState<{ r: HallDayReservation; tables: HallTable[]; onError?: (text: string) => void; lateMin: number } | null>(null);
   const [askBusy, setAskBusy] = useState(false);
+  // Флаг в ref: двойной клик по ответу приходит раньше перерисовки, и второй вызов
+  // видел бы прежнее «не занято» — закрыл бы окно, пока посадка идёт.
+  const askBusyRef = useRef(false);
   const settle = useRef<((ok: boolean) => void) | null>(null);
 
   /**
@@ -176,20 +179,31 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     settle.current = null;
     setAsking(null);
   }, []);
+  // Бронь изменили, пока открыт вопрос (посадили, отменили, перенесли с другого
+  // устройства): окно закрывается, как окно отмены брони, — ответ ушёл бы не к той брони.
+  const askedLive = asking ? hall.occupancy.find((x) => x.id === asking.r.id) ?? null : null;
+  useEffect(() => {
+    if (!asking || askBusyRef.current) return;
+    if (askedLive && askedLive.revision === asking.r.revision && askedLive.state === "booked") return;
+    finishAsk(false);
+    toast.info(askedLive?.state === "booked" ? "Бронь изменили — посмотрите её ещё раз" : "Бронь уже в другом состоянии");
+  }, [asking, askedLive, finishAsk]);
   const lateAsk: LateAsk | null = asking && {
     r: asking.r,
     lateMin: asking.lateMin,
     busy: askBusy,
     choose: (late: boolean) => {
-      if (askBusy) return;
+      if (askBusyRef.current) return;
+      askBusyRef.current = true;
       setAskBusy(true);
       void seat(asking.r, asking.tables, asking.onError, late).then((ok) => {
+        askBusyRef.current = false;
         setAskBusy(false);
         finishAsk(ok);
       });
     },
     cancel: () => {
-      if (!askBusy) finishAsk(false);
+      if (!askBusyRef.current) finishAsk(false);
     },
   };
 

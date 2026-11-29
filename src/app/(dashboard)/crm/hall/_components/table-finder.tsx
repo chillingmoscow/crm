@@ -1,12 +1,11 @@
 "use client";
 
-import type { ReactNode } from "react";
 import { Crown, Gamepad2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import { countRu, pluralRu } from "@/lib/format/plural";
-import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
+import { ToggleChip } from "./toggle-chip";
 
 const PARTY = [2, 4, 6, 8];
 const DURATIONS = [
@@ -58,14 +57,14 @@ export function TableFinder() {
         onChange={(durationMin) => setFinder({ durationMin })}
       />
       <div className="flex items-center gap-2">
-        <Toggle pressed={finder.console} onClick={() => setFinder({ console: !finder.console })}>
+        <ToggleChip pressed={finder.console} onClick={() => setFinder({ console: !finder.console })}>
           <Gamepad2 />
           PlayStation
-        </Toggle>
-        <Toggle pressed={finder.vip} onClick={() => setFinder({ vip: !finder.vip })}>
+        </ToggleChip>
+        <ToggleChip pressed={finder.vip} onClick={() => setFinder({ vip: !finder.vip })}>
           <Crown />
           VIP
-        </Toggle>
+        </ToggleChip>
       </div>
       <span className="ml-auto text-[13px] font-medium text-brand" aria-live="polite">
         {count
@@ -76,7 +75,7 @@ export function TableFinder() {
   );
 }
 
-/** Чипы-сегменты (как `CompareSwitch`): один выбор из нескольких. */
+/** Подпись и чипы-сегменты: один выбор из нескольких. */
 function Segments({
   label,
   value,
@@ -91,40 +90,7 @@ function Segments({
   return (
     <div className="flex items-center gap-2">
       <span className="text-[13px] text-muted-foreground">{label}</span>
-      <div role="group" aria-label={label} className="inline-flex h-9 items-center gap-1 rounded-md bg-muted/55 p-1">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            aria-pressed={value === o.value}
-            onClick={() => value !== o.value && onChange(o.value)}
-            className={cn(
-              "h-full whitespace-nowrap rounded-[6px] px-3 text-sm tabular-nums text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              value === o.value && "bg-background text-brand shadow-sm hover:text-brand",
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
+      <SegmentSwitch value={value} options={options} onChange={onChange} ariaLabel={label} />
     </div>
-  );
-}
-
-function Toggle({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        "transition-colors duration-200",
-        pressed ? "border-brand bg-brand/10 text-brand hover:bg-brand/15 hover:text-brand" : "text-muted-foreground",
-      )}
-    >
-      {children}
-    </Button>
   );
 }

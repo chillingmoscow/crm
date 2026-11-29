@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ACTION_CEILING_MS, IDLE_MAX_WAIT_MS, createActionGate, createUrlQueue, type ParamsPatch, type Timers,
+  ACTION_CEILING_MS, IDLE_MAX_WAIT_MS, createActionGate, createUrlQueue, onUrlChange, type ParamsPatch, type Timers,
 } from "./action-gate.ts";
 
 /** Ручные часы: `tick(ms)` запускает созревшие таймеры. */
@@ -71,7 +71,7 @@ test("a hung action stops counting after the ceiling", () => {
   assert.deepEqual(s.writes, [{ view: "list" }], "next write is not delayed by the hung action");
 });
 
-test("the write waits for an action longer than 10 s, but not past the ceiling", () => {
+test("the write waits for a slow action (12 s), but not past the 15 s ceiling", () => {
   assert.ok(IDLE_MAX_WAIT_MS >= ACTION_CEILING_MS, "max wait is never shorter than the action ceiling");
   const s = setup();
   s.gate.begin(); // слабый Wi-Fi: действие идёт 12 с
@@ -104,4 +104,14 @@ test("cancel (unmount, Back, outside navigation) drops the queued write and its 
   s.tick(20_000);
   assert.deepEqual(s.writes, []);
   assert.equal(s.size(), 0, "no timers left");
+});
+
+test("URL change: the echo of our own write is ignored while another write waits; anything else wins", () => {
+  // Хостес переключила вид дважды подряд: первая запись ушла, вторая ждёт действия.
+  assert.equal(onUrlChange(true, "view=list", "view=list"), "ignore", "echo of the first write does not roll the screen back");
+  // Переход снаружи (ссылка с другим адресом, «Назад») главнее ожидающей записи.
+  assert.equal(onUrlChange(true, "view=timeline", "view=list"), "cancel-and-adopt");
+  assert.equal(onUrlChange(true, "", null), "cancel-and-adopt");
+  // Без ожидающей записи — просто принять адрес, в том числе и своё эхо.
+  assert.equal(onUrlChange(false, "view=list", "view=list"), "adopt");
 });

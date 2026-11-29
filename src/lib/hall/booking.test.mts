@@ -13,7 +13,7 @@ const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
 });
 const res = (id: string, tableIds: string[], startMin: number, durationMin: number, over: Partial<HallReservation> = {}): HallReservation => ({
   id, revision: 1, tableIds, guestId: null, startMin, durationMin, partySize: 2, state: "booked", confirmed: true,
-  arrivedMin: null, finishedMin: null, channel: "call", lateMin: null, ...over,
+  arrivedMin: null, finishedMin: null, channel: "call", ...over,
 });
 const q = (over = {}) => ({ startMin: 20 * 60, durationMin: 180, partySize: 2, console: false, vip: false, ...over });
 

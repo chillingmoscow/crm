@@ -306,19 +306,77 @@ export function useReservationEdit({
   return { begin, parts };
 }
 
-/** «Пересадить»: другой стол (или столы) на ту же бронь (`move`). */
-export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservation; onBack: () => void; onMoved: () => void }) {
+type MoveBase = { revision: number; tableIds: string[]; state: HallDayReservation["state"] };
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/**
+ * «Пересадить»: другой стол (или столы) на ту же бронь (`move`).
+ *
+ * Как «Изменить»: ревизия, столы и состояние брони запоминаются при открытии, и
+ * команда уходит с этой ревизией — бронь, которую тем временем пересадили с
+ * другого устройства, база не пересадит молча поверх («Бронь уже изменилась»).
+ * Пока пересадка открыта, изменения брони видны сразу: другие столы или посадка —
+ * выбор сбрасывается с подсказкой; бронь закрыли или перенесли в другой день —
+ * пересадка закрывается с объяснением.
+ */
+export function useReservationMove({
+  r, active, gone, onBack, onMoved, onClosed,
+}: {
+  r: HallDayReservation;
+  /** Пересадка открыта на экране: только тогда она следит за живой бронью. */
+  active: boolean;
+  /** Брони больше нет в этом дне — пересадка закрывается. */
+  gone: boolean;
+  onBack: () => void;
+  onMoved: () => void;
+  /** Бронь больше нельзя пересадить: вернуться в просмотр (текст уже показан). */
+  onClosed: () => void;
+}) {
   const hall = useHall();
   const { day } = hall;
   const { requestFor } = useRequestKeys();
+  const [base, setBase] = useState<MoveBase | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [tableIds, setTableIds] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const begin = useCallback(() => {
+    setBase({ revision: r.revision, tableIds: r.tableIds, state: r.state });
     setTableIds([]);
     setError(null);
-  }, []);
+    setNotice(null);
+  }, [r]);
+
+  // Бронь изменили, пока открыта пересадка. Своя команда (pending) не в счёт — после
+  // неё пересадка закрывается.
+  useEffect(() => {
+    if (!active || pending || !base) return;
+    if (gone) {
+      toast.info("Бронь перенесли на другой день или удалили — пересадка закрыта");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    if (r.revision === base.revision) return;
+    if (r.state !== "booked" && r.state !== "seated") {
+      toast.info("Бронь уже закрыли — пересадка закрыта");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    if (r.state !== base.state || !sameIds(r.tableIds, base.tableIds)) {
+      const now = tablesOf(day, r.tableIds);
+      setTableIds([]);
+      setNotice(r.state !== base.state
+        ? "Гостей посадили с другого устройства. Выберите стол заново."
+        : `Бронь пересадили с другого устройства${now.length ? `: сейчас ${tablesLabel(now)}` : ""}. Выберите стол заново.`);
+    } else {
+      setNotice("Бронь изменили с другого устройства. Проверьте выбранный стол.");
+    }
+    setError(null);
+    setBase({ revision: r.revision, tableIds: r.tableIds, state: r.state });
+  }, [active, gone, pending, base, r, day, onClosed]);
 
   const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
   const ranking = useMemo(
@@ -340,13 +398,14 @@ export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservati
   const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
 
   const submit = async () => {
-    if (pending || selected.length === 0) return;
+    if (pending || selected.length === 0 || !base) return;
     const ids = [...tableIds].sort();
-    const key = `move:${r.id}:${r.revision}:${ids.join(",")}`;
+    const revision = base.revision;
+    const key = `move:${r.id}:${revision}:${ids.join(",")}`;
     setPending(true);
     setError(null);
     try {
-      await hall.apply(await reservationCommand("move", { id: r.id, revision: r.revision, request: requestFor(key), input: { tableIds: ids } }));
+      await hall.apply(await reservationCommand("move", { id: r.id, revision, request: requestFor(key), input: { tableIds: ids } }));
       const where = selected.length > 1 ? `за столами ${selected.map((t) => t.code).join(", ")}` : `за столом ${selected[0].code}`;
       toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Бронь перенесена на ${tablesLabel(selected)}`);
       onMoved();
@@ -362,9 +421,15 @@ export function useReservationMove({ r, onBack, onMoved }: { r: HallDayReservati
     description: [r.guest?.name ?? NO_GUEST, current.length ? `сейчас ${tablesLabel(current)}` : null].filter(Boolean).join(" · "),
     body: (
       <div className="motion-step-in flex flex-col gap-5">
+        {notice && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {notice}
+          </p>
+        )}
         <BookingStepTables
           ranking={ranking}
-          reservations={day.reservations}
+          // Занятость с гостями прошлых дней: «Не подходят» называет и их.
+          reservations={hall.occupancy}
           selected={tableIds}
           onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
           onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}

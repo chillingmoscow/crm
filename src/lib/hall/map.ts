@@ -23,7 +23,6 @@ export type HallGuest = {
   cars: string[];
   /** Любимые столы заведения: от двух визитов, чаще — первыми. */
   favTableIds: string[];
-  mixes: null;
 };
 export type GuestHit = HallGuest & {
   /** Телефон записан (сам номер — только с правом на подробности). */
@@ -138,7 +137,6 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     prefs: canSeeDetails ? mapPrefs(g.prefs) : [],
     cars: canSeeDetails ? strs(g.cars) : [],
     favTableIds: strs(g.favTables),
-    mixes: null,
   };
 }
 
@@ -173,6 +171,16 @@ function mapUnclosed(raw: unknown): HallDay["unclosed"] {
   const count = num(u.count);
   const firstDate = str(u.firstDate);
   return count > 0 && firstDate && /^\d{4}-\d{2}-\d{2}$/.test(firstDate) ? { count, firstDate } : null;
+}
+
+/**
+ * Тот же день с точки зрения экрана: всё, кроме «сейчас» (`now`, `nowMin` меняются на
+ * каждом чтении). Гости прошлых дней, «не закрыто», пояс и начало дня входят: стол
+ * вчерашних гостей, закрытый с другого устройства, должен освободиться без перезагрузки.
+ */
+export function sameHallDay(a: HallDay, b: HallDay): boolean {
+  const pick = (d: HallDay) => JSON.stringify({ ...d, now: null, nowMin: null });
+  return pick(a) === pick(b);
 }
 
 /** Ответ `crm_hall_day` → типы экрана «Зал»; время переводится в минуты рабочего дня. */
@@ -217,7 +225,6 @@ export function mapHallDay(raw: unknown): HallDay {
       arrivedMin: min(v.arrivedAt),
       finishedMin: min(v.finishedAt),
       channel: String(v.channel) as Channel,
-      lateMin: typeof v.lateMin === "number" ? v.lateMin : null,
       // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
       stints: Array.isArray(v.stints)
         ? v.stints.flatMap((raw) => {

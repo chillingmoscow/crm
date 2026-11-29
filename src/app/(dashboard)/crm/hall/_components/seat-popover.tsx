@@ -6,6 +6,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
@@ -22,7 +23,6 @@ import { firstName, GuestMarks, guestCount } from "./table-card";
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
-const CYRILLIC = /[а-яё]/i;
 
 /** Ответ команды брони: ревизия для «Отменить»; у посадки — опоздание, записанное базой. */
 export type SeatedResult = { id: string; revision: number; lateMin?: number };
@@ -88,8 +88,7 @@ export function SeatPopover({
       }));
       onSeated(result, party, guest);
     } catch (e) {
-      const message = e instanceof Error ? e.message : "";
-      setError(CYRILLIC.test(message) ? message : "Не удалось разместить гостей. Проверьте соединение и повторите");
+      setError(errorText(e, "Не удалось разместить гостей. Проверьте соединение и повторите"));
       setPending(false);
     }
   };

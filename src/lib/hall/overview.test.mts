@@ -10,7 +10,7 @@ const table = (id: string, extra: Partial<HallTable> = {}): HallTable => ({
 const res = (id: string, extra: Partial<HallReservation> = {}): HallReservation => ({
   id, revision: 1, tableIds: ["t1"], guestId: null, startMin: 1200, durationMin: 120,
   partySize: 2, state: "booked", confirmed: true, arrivedMin: null, finishedMin: null,
-  channel: "call", lateMin: null, ...extra,
+  channel: "call", ...extra,
 });
 
 test("load follows the database stints: a seated move holds the new table from the move, the old one until it", () => {

@@ -902,8 +902,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
       where nullif(trim(p.v),'') is not null group by p.src,p.k)q) else '[]' end,
     'group',gs.data->>'groupTitle','discount',gs.data->'discountPercent',
     'favTables',coalesce(fav.ids,'[]'),
-    'cars',case when details then to_jsonb(gs.cars) else '[]' end,
-    'mixes',null) end)
+    'cars',case when details then to_jsonb(gs.cars) else '[]' end) end)
    -- Гость с прошлого дня: его рабочая дата — экран открывает бронь в том дне.
    ||case when rs.carry then jsonb_build_object('businessDate',rs.business_date) else '{}' end j
   from rs left join tabs on tabs.reservation_id=rs.id left join gs on gs.id=rs.guest_id left join st on st.guest_id=rs.guest_id left join fav on fav.guest_id=rs.guest_id)o;

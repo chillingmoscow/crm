@@ -28,14 +28,14 @@ test("у каждого кода «Зала» из базы и действий 
   }
 });
 
-test("коды «Зала» — в разделе «Гости» и в фильтре действий", () => {
+test("коды «Зала»: брони — в разделе «Гости», столы и залы — в «Организации»; все — в фильтре действий", () => {
   const patterns = Object.fromEntries(
     ["created", "changed", "deleted", "restored", "moved"].map((c) => [c, categoriesToLikePatterns([c])]),
   );
   const like = (pattern: string, code: string) =>
     new RegExp(`^${pattern.split("").map((ch) => (ch === "*" ? ".*" : ch === "_" ? "." : ch.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`).test(code);
   for (const code of CRM_HALL_AUDIT_CODES) {
-    assert.equal(auditModuleOf(code), "guests", code);
+    assert.equal(auditModuleOf(code), code.startsWith("crm.reservation.") ? "guests" : "org", code);
     assert.ok(Object.values(patterns).some((list) => list.some((p) => like(p, code))), `${code} не попадает ни в одну категорию`);
   }
 });

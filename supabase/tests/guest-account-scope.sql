@@ -7,53 +7,19 @@ declare outcome jsonb;begin
  while not (outcome->>'done')::boolean loop outcome:=public.crm_guest_publish_next(j,lease);end loop;
  return outcome;
 end $f$;
--- Phone keys: every vector of src/lib/hall/phone.test.mts against the SQL mirror.
+-- Phone keys: the same vectors as src/lib/hall/phone.test.mts against the SQL mirror.
+-- Run from the repository root (psql reads the vectors file with cat).
+\set phone_vectors `cat src/lib/hall/phone.vectors.json`
+create temp table phone_vectors as select :'phone_vectors'::jsonb v;
 do $$
-declare t text;begin
- -- 1. phoneKey normalizes
- if private.crm_phone_key('8 916 482-42-18') is distinct from '9164824218' then raise exception 'phone_key: 8 916 482-42-18';end if;
- if private.crm_phone_key('+7 (916) 4824218') is distinct from '9164824218' then raise exception 'phone_key: +7 (916) 4824218';end if;
- if private.crm_phone_key('79164824218') is distinct from '9164824218' then raise exception 'phone_key: 79164824218';end if;
- -- 2. phoneKey rejects non-phones
- if private.crm_phone_key('@igor') is not null or private.crm_phone_key('12345') is not null or private.crm_phone_key(null) is not null then raise exception 'phone_key accepted non-phone';end if;
- -- 3. phoneKey rejects over-long
- if private.crm_phone_key('891648242181234') is not null then raise exception 'phone_key accepted over-long';end if;
- -- 4. phoneKey rejects foreign
- if private.crm_phone_key('+44 20 7946 0958') is not null then raise exception 'phone_key accepted foreign';end if;
- -- 5. firstPhoneKey picks first valid
- if private.crm_first_phone_key('Игорь 8 916 482-42-18, жена +7 903 255 55 01') is distinct from '9164824218' then raise exception 'first: picks first valid';end if;
- -- 6. firstPhoneKey none
- if private.crm_first_phone_key('@igor, без телефона') is not null or private.crm_first_phone_key(null) is not null then raise exception 'first: none';end if;
- -- 7. firstPhoneKey splits space-joined groups
- if private.crm_first_phone_key('8 916 482-42-18 8 903 255 55 01') is distinct from '9164824218' then raise exception 'first: two joined numbers';end if;
- if private.crm_first_phone_key('8 916 482-42-18 2 гостя') is distinct from '9164824218' then raise exception 'first: trailing count';end if;
- if private.crm_first_phone_key('стол 5 8 916 482-42-18') is distinct from '9164824218' then raise exception 'first: leading table';end if;
- if private.crm_first_phone_key('891648242181234') is not null then raise exception 'first: over-long';end if;
- -- 8. firstPhoneKey does not build keys from dates, times, amounts
- foreach t in array array['чек 4 850 ₽ 12 03 2026 18 30','12 03 2026 18 30','брони 12 03 2026 1830','15 03 2026 19 00 6 чел','1 2 3 4 5 6 7 8 9 0','12 3456 7890','стол 12 15 человек 2025'] loop
-  if private.crm_first_phone_key(t) is not null then raise exception 'first: key from non-phone %',t;end if;
+declare x jsonb;got text;n integer:=0;begin
+ for x in select jsonb_array_elements(v) from phone_vectors loop
+  n:=n+1;
+  got:=case x->>'fn' when 'phoneKey' then private.crm_phone_key(x->>'input') else private.crm_first_phone_key(x->>'input') end;
+  if got is distinct from x->>'key' then raise exception 'Phone vector % "%" (%) got %, want %',x->>'fn',x->>'name',x->>'input',got,x->>'key';end if;
  end loop;
- -- 9. firstPhoneKey accepts a standalone number among other numbers
- if private.crm_first_phone_key('89164824218 (основной) 2 9031234567') is distinct from '9164824218' then raise exception 'first: standalone among numbers';end if;
- if private.crm_first_phone_key('+7 (916) 482-42-18') is distinct from '9164824218' then raise exception 'first: +7 (916) 482-42-18';end if;
- if private.crm_first_phone_key('916 482 42 18') is distinct from '9164824218' then raise exception 'first: 916 482 42 18';end if;
- if private.crm_first_phone_key('+7(916)482-42-18') is distinct from '9164824218' then raise exception 'first: +7(916)482-42-18';end if;
- -- 10. prefix plus solid mobile
- if private.crm_first_phone_key('+7 9164824218') is distinct from '9164824218' or private.crm_first_phone_key('8 9164824218') is distinct from '9164824218' then raise exception 'first: prefix plus solid';end if;
- -- 11. firstPhoneKey rejects bare 10-digit runs with non-RU first digit
- if private.crm_first_phone_key('чек 1203202618') is not null or private.crm_first_phone_key('заказ 0320261830') is not null then raise exception 'first: bare non-RU run';end if;
- if private.crm_first_phone_key('2 9164824218') is distinct from '9164824218' then raise exception 'first: 2 9164824218';end if;
- if private.crm_first_phone_key('Москва 8 495 123-45-67') is distinct from '4951234567' then raise exception 'first: Москва 8 495';end if;
- -- 12. prefix plus city code group
- if private.crm_first_phone_key('8 495 123-45-67') is distinct from '4951234567' or private.crm_first_phone_key('8 (812) 555-12-34') is distinct from '8125551234' then raise exception 'first: prefix plus city code';end if;
- -- 13. grouped joins need a real layout and prefix for landlines
- foreach t in array array['912 3 4 5 6 7 8','495 123 45 67','Москва 495 123-45-67'] loop
-  if private.crm_first_phone_key(t) is not null then raise exception 'first: grouped join without layout/prefix %',t;end if;
- end loop;
- if private.crm_first_phone_key('8 495 123 45 67') is distinct from '4951234567' then raise exception 'first: 8 495 123 45 67';end if;
- if private.crm_first_phone_key('916 482 4218') is distinct from '9164824218' or private.crm_first_phone_key('916 4824218') is distinct from '9164824218' then raise exception 'first: mobile 3+3+4 / 3+7';end if;
- -- JS \s covers no-break space; the SQL mirror must too.
- if private.crm_first_phone_key('8'||chr(160)||'916'||chr(160)||'482-42-18') is distinct from '9164824218' then raise exception 'first: no-break space';end if;
+ -- An emptied or truncated file must not pass silently (the node test expects the same count).
+ if n<>41 then raise exception 'Phone vectors: loaded %, want 41',n;end if;
  raise notice 'PASS: phone keys mirror src/lib/hall/phone.ts';
 end $$;
 

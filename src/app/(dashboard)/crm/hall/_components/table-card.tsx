@@ -43,7 +43,10 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * - Свободен: в теле — ближайший резерв (если есть), внизу при наведении —
  *   «Разместить» и «Резерв».
  * - За 10 минут до резерва с машинами нижняя строка вместо «Дальше …» напоминает
- *   «Заказать пропуск: А123ВС77» с галочкой «Пропуск заказан» (`pass`).
+ *   «Заказать пропуск: А123ВС77» с галочкой «Пропуск заказан» (`pass`). Пока
+ *   пропуск не заказан, карточка подсвечена: янтарная рамка, лёгкий фон и
+ *   пульсирующий ореол. Рамка опоздания и «время вышло» главнее — тогда пропуск
+ *   остаётся только строкой.
  *
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
@@ -98,6 +101,9 @@ export function TableCard({
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
+  // Пропуск не заказан — карточка зовёт внимание, если её не выделяет что-то важнее
+  // (опоздание, подбор, открытое окно посадки, подсветка после действия).
+  const passAlert = pass !== null && !pass.ordered && model.alert === null && !fitOk && !selected && !dim && !flash;
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       Подходит на {fitRange}
@@ -165,6 +171,7 @@ export function TableCard({
         model.alert === "warning" && "border-amber-500/50",
         model.alert === "danger" && "border-destructive/40",
         kind === "closed" && "border-dashed bg-transparent shadow-none",
+        passAlert && "hall-pass-attention border-amber-500/60 bg-amber-500/[0.04]",
         (fitOk || selected) && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
         flash && "ring-4 ring-brand/30",

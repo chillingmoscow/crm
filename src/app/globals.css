@@ -4555,6 +4555,22 @@ html.theme-transition *::after {
   animation: motion-rise 560ms var(--ease-soft) both;
 }
 
+/* «Резервы»: карточка стола, где пора заказать пропуск на парковку, мягко
+   пульсирует янтарным ореолом вокруг рамки (палитра статусов, amber —
+   «внимание»). Без анимации (prefers-reduced-motion) остаётся ровный ореол. */
+@keyframes hall-pass-glow {
+  0%, 100% { box-shadow: 0 0 0 2px rgb(245 158 11 / 0.12); }
+  50%      { box-shadow: 0 0 0 4px rgb(245 158 11 / 0.28); }
+}
+.hall-pass-attention {
+  box-shadow: 0 0 0 2px rgb(245 158 11 / 0.18);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hall-pass-attention {
+    animation: hall-pass-glow 2.4s ease-in-out infinite;
+  }
+}
+
 /* Всплывающие окна (календарь, сортировка, столбцы, меню, выпадающие
    списки) выезжают из своего угла — от кнопки, которая их открыла:
    масштаб от 0.94 из точки привязки Radix, мягкая кривая; закрываются

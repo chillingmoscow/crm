@@ -123,7 +123,7 @@ export function KpiTab({ month }: { month: string }) {
     <div className="mt-4 space-y-4">
       <MetricStrip label={`Итоги KPI за ${label}`}>
         <Metric primary label="Подведено" value={`${done} из ${view.people.length}`} />
-        <Metric label="Премии KPI" value={<Money value={total} />} hint="Уходят во вторую выплату" />
+        <Metric label="Надбавки KPI" value={<Money value={total} />} hint="Уходят во вторую выплату" />
         {hasPlanItem && (
           <Metric
             label="Доля алкоголя"

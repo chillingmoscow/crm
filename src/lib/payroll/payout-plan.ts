@@ -225,7 +225,7 @@ export function planFirstPayout(input: {
     const official = row.officialExpected?.amount ?? 0;
     // Вторая выплата — остаток месяца: без запаса и прогноза.
     const reserve = mode === "rest" ? 0 : config.reserve;
-    // Премия KPI за M известна только 1-го M+1 и платится второй выплатой:
+    // Надбавка KPI за M известна только 1-го M+1 и платится второй выплатой:
     // в первую (половину или заработанное за 1–15) она не входит, даже если её уже записали.
     const kpiSources = new Set(
       data.adjustments

@@ -122,7 +122,7 @@ export function LegalEntityDetailClient({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame layout="wide">
+      <ProfilePageFrame>
         <SaveBarScope>
           <ProfileHeader
             name={title}
@@ -178,7 +178,7 @@ export function LegalEntityDetailClient({
               />
             </TabsContent>
 
-            <TabsContent value="venues" className="max-w-[720px]">
+            <TabsContent value="venues">
               <LegalEntityVenues
                 legalEntityId={row.id}
                 venues={venues}
@@ -201,7 +201,7 @@ export function LegalEntityDetailClient({
             )}
 
             {showDanger && (
-              <TabsContent value="danger" className="max-w-[720px]">
+              <TabsContent value="danger">
                 <LegalEntityDangerZone
                   legalEntityId={row.id}
                   legalEntityName={row.name}

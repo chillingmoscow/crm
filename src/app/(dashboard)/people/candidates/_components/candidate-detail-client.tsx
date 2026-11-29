@@ -62,7 +62,7 @@ import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { dateLabel, safeLink } from "./fields";
 import { socialLink } from "@/lib/candidates/social-link";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { unwrapAction } from "@/lib/actions/result";
 export function CandidateDetailClient({
   initial,
@@ -234,7 +234,7 @@ export function CandidateDetailClient({
             <TabsTrigger value="communication">Коммуникация</TabsTrigger>
             <TabsTrigger value="history">Журнал</TabsTrigger>
           </ProfileTabsList>
-          <TabsContent value="profile" className="space-y-5">
+          <TabsContent value="profile" className={profileSectionsClassName}>
             <ProfileSection title="Личные данные и контакты">
               <dl className="grid min-w-0 gap-x-8 gap-y-5 sm:grid-cols-2">
                 <ProfileValue label="Телефон">
@@ -408,7 +408,7 @@ export function CandidateDetailClient({
             <CandidateComments candidateId={c.id} comments={data.comments} viewerId={data.viewer_id} editable={canEdit} onSaved={async () => { await refresh(); }} />
           </TabsContent>
           <TabsContent value="communication">
-            <div className="space-y-5">
+            <div className={profileSectionsClassName}>
               <CandidateTimeline candidate={c} events={data.stageEvents} />
               <ProfileSection title="Собеседование">
                   {latestInterview ? <CandidateAppointmentRow appointment={latestInterview} options={options} onOpen={() => setViewing(latestInterview)} />

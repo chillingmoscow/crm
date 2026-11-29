@@ -1,5 +1,6 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import Link from "next/link";
 import { loadEmployeePayroll, loadPayroll, reconcileTips } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
@@ -21,10 +22,13 @@ import { toast } from "sonner";
 export function StaffPayPanel({
   userId,
   initialMonth,
+  extraSections,
 }: {
   userId: string;
   /** Месяц из ссылки «Зарплаты»; вне доступного окна — текущий. */
   initialMonth?: string;
+  /** Секции карточки сотрудника в той же раскладке, что и расчёт. */
+  extraSections?: ReactNode;
 }) {
   const [data, setData] = useState<PayrollData | null>(null),
     [error, setError] = useState(""),
@@ -48,7 +52,7 @@ export function StaffPayPanel({
   // Расчёт идёт весь день (смены, допродажи): пока вкладка открыта, суммы
   // обновляются сами раз в минуту.
   const autoRefresh = useAutoRefresh(reload, 60000);
-  const shell = "mx-auto flex w-full max-w-[720px] flex-col gap-5 [[data-profile-layout=wide]_&]:mx-0";
+  const shell = "flex w-full flex-col gap-5";
   if (error)
     return (
       <div className={shell}>
@@ -61,6 +65,7 @@ export function StaffPayPanel({
             Повторить
           </Button>
         </div>
+        {extraSections}
       </div>
     );
   if (!data)
@@ -75,7 +80,7 @@ export function StaffPayPanel({
   const employee = data.employees.find((e) => e.local_user_id === userId);
   if (!employee)
     return (
-      <div className={shell}>
+      <div className={profileSectionsClassName}>
         <section className="rounded-[14px] border bg-card p-5">
           <h2 className="text-base font-semibold">Расчёта пока нет</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -92,6 +97,7 @@ export function StaffPayPanel({
             )}
           </p>
         </section>
+        {extraSections}
       </div>
     );
   // Открываем текущий месяц заведения, а не месяц начала учёта.
@@ -108,7 +114,7 @@ export function StaffPayPanel({
   return (
     <>
       {autoRefresh.failed && (
-        <RefreshFailedNotice {...autoRefresh} className="mx-auto mb-4 w-full max-w-[720px] [[data-profile-layout=wide]_&]:mx-0" />
+        <RefreshFailedNotice {...autoRefresh} className="mb-4 w-full" />
       )}
       <StaffPaySheet
         data={data}
@@ -118,6 +124,7 @@ export function StaffPayPanel({
         maxMonth={current}
         onMonth={setPicked}
         onChange={reload}
+        extraSections={extraSections}
       />
     </>
   );

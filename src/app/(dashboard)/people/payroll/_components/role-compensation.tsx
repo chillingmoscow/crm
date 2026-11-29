@@ -22,6 +22,7 @@ import { RoleKpiTerms } from "./kpi-terms-editor";
 import form from "@/app/(dashboard)/people/payroll/_components/payroll-payment-form.module.css";
 import { Money, formatRub } from "@/components/shared/money";
 import s from "./role-compensation.module.css";
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 type Panel = "salary" | "base" | "percent" | "extras" | "benefits" | "history" | null;
 const titles = { salary: "Месячный оклад", base: "Выход за смену", percent: "Процент от выручки", extras: "Дополнительные продажи", benefits: "Надбавки и чаевые", history: "История условий" };
 const bases = { none: "Без процента", turnover: "Вся выручка", hookah: "Продажи кальянов", bar: "Продажи бара" };
@@ -105,9 +106,14 @@ export function RoleCompensation({ roleId }: {
     const future = latest && latest.valid_from > today;
     return <div className={s.page}>
   <div className={s.top}><div><h2>Оплата должности</h2><p>{current ? `Действует с ${dateLabel(current.valid_from)}` : "Условия ещё не заданы"}{future ? ` · новая версия с ${dateLabel(latest.valid_from)}` : ""}</p></div><Button variant="outline" size="sm" onClick={() => open("history")}><History className="size-4"/>История условий</Button></div>
+  <div className={profileSectionsClassName}>
+  <div className={s.group}>
+  <div className={s.section}><h3>Оклад</h3><span>Каждый месяц</span></div>
   <div className={s.card}>
    <CompensationRow title="Месячный оклад" hint="По основной должности, независимо от смен подмены" icon={<CalendarDays size={20}/>} onEdit={() => open("salary")}><strong className={s.value}><Money value={effective?.monthly_amount ?? 0} fraction="auto" /></strong><small className={s.subvalue}>за месяц</small></CompensationRow>
   </div>
+  </div>
+  <div className={s.group}>
   <div className={s.section}><h3>За отработанные смены</h3><span>По должности в графике</span></div>
   <div className={s.card}>
    <CompensationRow title="Выход за смену" hint={varying("base") ? "Разные ставки по дням недели" : shiftEnabled ? (model?.role_name === "Мастер" ? "Все мастера за рабочий день" : model?.role_name === "Бармен" ? "Все бармены за рабочий день" : "Фиксированная сумма за выход") : "Сменная часть выключена"} icon={<Clock3 size={20}/>} onEdit={() => open("base")}>{!shiftEnabled ? <strong className={s.value}>Выключено</strong> : varying("base") ? <strong className={s.value}>По дням недели</strong> : <CompensationRates solo={range("base", "1")} team={range("base", "2")}/>}</CompensationRow>
@@ -115,7 +121,9 @@ export function RoleCompensation({ roleId }: {
    {canExtras && <CompensationRow title="Дополнительные продажи" hint="Общие допродажи делятся между сотрудниками за рабочий день" icon={<Layers3 size={20}/>} onEdit={() => open("extras")}><strong className={s.value}>{extrasEnabled ? "Поровну на смену" : "Выключены"}</strong></CompensationRow>}
    <CompensationRow title="Надбавки и чаевые" hint={[effective?.experience ? "Стаж" : null, money("food_amount") ? "Питание" : null, money("cleaner_bonus") ? "Клининг" : null, effective?.tips ? "Чаевые" : null].filter(Boolean).join(" · ") || "Не включены"} icon={<Wallet size={20}/>} onEdit={() => open("benefits")}><strong className={s.value}>{benefitsTotal ? <Money value={benefitsTotal} fraction="auto" /> : effective?.experience ? "По стажу" : effective?.tips ? "Чаевые" : "Не включены"}</strong><small className={s.subvalue}>{benefitsTotal ? `по условиям смены${effective?.experience ? " + стаж" : ""}` : effective?.tips ? "чаевые распределяются поровну" : ""}</small></CompensationRow>
   </div>
+  </div>
   <RoleKpiTerms roleId={roleId} roleName={data.roles?.find(r => r.id === roleId)?.name ?? "Должность"} />
+  </div>
   <PayrollDetailDialog open={Boolean(panel)} onOpenChange={v => { if (!v && !busy)
         setPanel(null); }} title={panel ? titles[panel] : "Оплата должности"} description={data.roles?.find(r => r.id === roleId)?.name ?? "Правила начисления зарплаты"} footer={panel !== "history" ? <><Button variant="outline" disabled={busy} onClick={() => setPanel(null)}>Отмена</Button><Button disabled={busy || !from || reason.trim().length < 3 || Boolean(panel === "benefits" && draft?.config.experience && scaleError)} onClick={() => void save()}>{busy ? "Сохраняем…" : "Сохранить условия"}</Button></> : undefined}>
    {panel === "history" ? <div className={s.history}>{versions.map(r => <button key={r.id} onClick={() => setViewed(viewed?.id === r.id ? null : r)}><span>С {dateLabel(r.valid_from)}</span><strong><Money value={r.monthly_amount ?? model?.monthly_amount ?? 0} fraction="auto" /> / месяц</strong><small>{r.change_reason ?? "Перенесённые условия"} · {new Date(r.created_at).toLocaleString("ru-RU", { timeZone: data.timezone })}{r.created_by ? ` · ${data.staff.find(p => p.user_id === r.created_by)?.name ?? "Пользователь системы"}` : r.change_reason ? " · система" : " · импорт"}</small>{viewed?.id === r.id && <div className={s.version}><p>{bases[r.config.basis ?? model?.basis ?? "none"]}</p>{Object.entries(r.rates).map(([count, days]) => <p key={count}>{count} сотрудника: {Object.entries(days).map(([day, rate]) => `${weekdays[Number(day) - 1]} ${configRub(rate.base)} + ${rate.percent ?? "—"}%`).join("; ")}</p>)}<p>Стаж: {Object.entries(r.experience_steps).map(([m, n]) => `${m} мес. — ${configRub(n)}`).join("; ") || "нет шкалы"}</p><p>Питание: {configRub(r.config.food_amount ?? model?.food_amount ?? 0)} · клининг: {configRub(r.config.cleaner_bonus ?? model?.cleaner_bonus ?? 0)}</p></div>}</button>)}{!versions.length && <p>Первая версия появится после сохранения условий.</p>}</div> : draft && <div className={form.form}>

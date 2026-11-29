@@ -1,5 +1,7 @@
 "use client";
 
+import { profileGridClassName } from "@/components/shared/page-frame";
+
 import { useMemo, useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { Search } from "lucide-react";
 import { toast } from "sonner";
@@ -235,6 +237,7 @@ export function RolePermissionsTab({
         </div>
       ) : null}
 
+      <div className={profileGridClassName}>
       {visibleGroups.map((group) => (
         <ProfileSection key={group.id} title={group.label}>
           <div className="divide-y">
@@ -266,6 +269,7 @@ export function RolePermissionsTab({
           </div>
         </ProfileSection>
       ))}
+      </div>
     </div>
   );
 }

@@ -262,7 +262,7 @@ function JournalPlaceholder({
 }) {
   if (failed) {
     return (
-      <div className="w-full max-w-[720px]">
+      <div className="w-full">
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
@@ -1040,7 +1040,7 @@ export function StaffDetailPage({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame layout="wide">
+      <ProfilePageFrame>
         <SaveBarScope>
         <SaveBarSection
           dirty={canEdit && isDirty}
@@ -1623,16 +1623,19 @@ export function StaffDetailPage({
           {/* ── Оплата ───────────────────────────────────────── */}
           {canViewPay && (
             <TabsContent value="pay">
-              <StaffPayPanel userId={profile.id} initialMonth={initialPayMonth} />
-              {canConfigurePayroll && (
-                <div className="mt-5 w-full max-w-[720px]">
-                  <EmployeeDocuments
-                    target={{ userId: profile.id }}
-                    sections={["uniform"]}
-                    onChanged={refreshDocumentHistory}
-                  />
-                </div>
-              )}
+              <StaffPayPanel
+                userId={profile.id}
+                initialMonth={initialPayMonth}
+                extraSections={
+                  canConfigurePayroll ? (
+                    <EmployeeDocuments
+                      target={{ userId: profile.id }}
+                      sections={["uniform"]}
+                      onChanged={refreshDocumentHistory}
+                    />
+                  ) : undefined
+                }
+              />
             </TabsContent>
           )}
 
@@ -1642,9 +1645,9 @@ export function StaffDetailPage({
           <TabsContent
             value="documents"
             forceMount={documentsVisited || undefined}
-            className="max-w-[720px] data-[state=inactive]:hidden"
+            className="data-[state=inactive]:hidden"
           >
-            <div className="flex flex-col gap-5">
+            <div className={profileSectionsClassName}>
               {candidateId && (
                 <FormSection title="Анкета кандидата">
                   <Link
@@ -1806,8 +1809,7 @@ export function StaffDetailPage({
             <TabsContent value="activity">
               <div className="flex flex-col gap-5">
                 {canViewShiftHeatmap && (
-                  <div className="w-full max-w-[720px]">
-                    <FormSection title="Смены за год">
+                  <FormSection title="Смены за год">
                       {heatmap.data ? (
                         <ShiftHeatmap hours={heatmap.data.hours} today={heatmap.data.today} />
                       ) : heatmap.denied ? (
@@ -1832,7 +1834,6 @@ export function StaffDetailPage({
                         </div>
                       )}
                     </FormSection>
-                  </div>
                 )}
                 {canViewAudit &&
                   (journal.activity.page ? (
@@ -1855,7 +1856,7 @@ export function StaffDetailPage({
 
           {/* ── Опасная зона ────────────────────────────────── */}
           {canFire && (
-            <TabsContent value="danger" className="max-w-[720px]">
+            <TabsContent value="danger">
               <ProfileDangerAction
                 icon={Lock}
                 title="Уволить сотрудника"

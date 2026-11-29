@@ -142,8 +142,10 @@ export function EmployeeDocuments({
     return basic && medical ? (
       <BasicMedicalCard basic={basic} onChanged={onChanged} />
     ) : null;
+  // Фрагмент, а не обёртка: каждая карточка — отдельная секция в раскладке
+  // вкладки (две колонки на широком экране).
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <>
       {medical && (
         <MedicalCard
           key={`${data.employee.id}.${data.person?.version ?? 0}.${data.medicalNumber}.${data.medicalUntil}`}
@@ -152,7 +154,7 @@ export function EmployeeDocuments({
         />
       )}
       {uniform && <UniformCard data={data} reload={refresh} />}
-    </div>
+    </>
   );
 }
 

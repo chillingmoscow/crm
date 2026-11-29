@@ -1,4 +1,4 @@
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileGridClassName } from "@/components/shared/page-frame";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** Скелетон карточки счёта: плитка и название, вкладки, секции. */
@@ -12,11 +12,11 @@ export default function BankAccountCardLoading() {
           <Skeleton className="h-5 w-40 max-w-full" />
         </div>
       </div>
-      <div className="flex justify-center gap-6 border-b pb-3">
+      <div className="flex gap-6 border-b pb-3">
         <Skeleton className="h-5 w-20" />
         <Skeleton className="h-5 w-16" />
       </div>
-      <div className="flex flex-col gap-5">
+      <div className={profileGridClassName}>
         <Skeleton className="h-28 rounded-[14px]" />
         <Skeleton className="h-64 rounded-[14px]" />
       </div>

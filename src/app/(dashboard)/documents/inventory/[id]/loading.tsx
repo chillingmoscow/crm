@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 export default function Loading() {
   return (
     <PageFrame aria-label="Загружаем акт" aria-busy className="flex flex-col gap-6">
-      <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
+      <div className="flex w-full flex-col gap-6">
         <div className="flex items-center gap-4">
           <Skeleton className="size-14 rounded-[14px]" />
           <div className="flex flex-col gap-2">

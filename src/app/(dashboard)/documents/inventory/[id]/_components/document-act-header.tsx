@@ -17,7 +17,7 @@ type Tab = "overview" | "form" | "results" | "history" | "danger";
  *  - путь в топ-баре «Документы / Акты инвентаризации / Акт № …»;
  *  - `ProfileHeader`: плитка-иконка вместо фото, «Акт № …» 28px, под ним
  *    серая строка контекста (склад · дата) и бейджи статуса;
- *  - вкладки `ProfileTabsList` по центру колонки.
+ *  - вкладки `ProfileTabsList` прижаты влево, шапка на всю ширину рамки.
  *
  * Видимость вкладок:
  *  - «Форма» — если canFill (свой акт) или canView;
@@ -85,7 +85,7 @@ export function DocumentActHeader({
   const context = [storeTitle ?? "Склад не указан", invoiceDate].filter(Boolean).join(" · ");
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-[720px] flex-col gap-6">
+    <div className="flex w-full min-w-0 flex-col gap-6">
       <Breadcrumbs
         items={[
           { label: "Документы" },

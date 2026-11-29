@@ -1,6 +1,6 @@
 "use client";
 
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -321,7 +321,7 @@ export function RoleDetailPage({
 
           {/* ── Main (Основное). Info card вынесен в popover в топбаре
                 (см. PageHeaderActions). Сохраняет полоса внизу колонки. */}
-          <TabsContent value="main" className="flex flex-col gap-5">
+          <TabsContent value="main" className={profileSectionsClassName}>
             <ProfileSection
               title="Основное"
               locked={

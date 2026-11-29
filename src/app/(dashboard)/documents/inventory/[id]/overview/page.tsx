@@ -1,3 +1,4 @@
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import { notFound, redirect } from "next/navigation";
 
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -105,7 +106,7 @@ export default async function InventoryDocumentOverviewPage({
   const qrComment = document.comment?.trim() ?? "";
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-[720px] flex-col gap-6">
+    <div className={profileSectionsClassName}>
       <ProfileSection
         title="Сведения"
         actions={

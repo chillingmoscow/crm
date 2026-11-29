@@ -1,4 +1,6 @@
 "use client";
+
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import Link from "next/link";
 import { DisciplineSettings } from "./discipline-settings";
 import { AutomationSettings } from "./automation-settings";
@@ -65,7 +67,7 @@ const sameTipForm = (a: TipForm, b: TipForm) => {
  */
 export function PayrollSettings({ venueId }: { venueId: string }) {
   return (
-    <div className="mx-auto w-full max-w-3xl">
+    <div className="w-full">
       <SaveBarScope>
         <PayrollSettingsSections venueId={venueId} />
       </SaveBarScope>
@@ -107,7 +109,7 @@ function PayrollSettingsSections({ venueId }: { venueId: string }) {
     ),
   );
   return (
-    <div className="space-y-6">
+    <div className={profileSectionsClassName}>
       <PayrollSetup data={data} onChange={reload} />
       <PayrollExperiencePolicy settings={data.settings} onChange={reload} />
       <DisciplineSettings />

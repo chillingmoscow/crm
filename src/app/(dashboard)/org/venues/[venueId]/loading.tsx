@@ -1,10 +1,10 @@
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileGridClassName } from "@/components/shared/page-frame";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** Скелетон карточки: плитка и название, вкладки, секции. */
 export default function OrgVenuesVenueidLoading() {
   return (
-    <ProfilePageFrame layout="wide" aria-label="Загружаем заведение" aria-busy>
+    <ProfilePageFrame aria-label="Загружаем заведение" aria-busy>
       <div className="flex min-w-0 items-center gap-4">
         <Skeleton className="size-14 shrink-0 rounded-[14px]" />
         <div className="flex min-w-0 flex-1 flex-col gap-2">
@@ -17,7 +17,7 @@ export default function OrgVenuesVenueidLoading() {
         <Skeleton className="h-5 w-20" />
         <Skeleton className="h-5 w-16" />
       </div>
-      <div className="flex max-w-[720px] flex-col gap-5">
+      <div className={profileGridClassName}>
         <Skeleton className="h-64 rounded-[14px]" />
         <Skeleton className="h-40 rounded-[14px]" />
       </div>

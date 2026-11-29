@@ -8,54 +8,39 @@ export function PageFrame({ className, ...props }: HTMLAttributes<HTMLDivElement
 }
 
 /**
- * Контейнер секций формы в широкой карточке: одна колонка до 720px, а на
- * широком экране — две колонки секций. Прямые дети — секции
- * (`ProfileSection` / `FormSection`); вложенную `<form>` делают `contents`,
- * чтобы её секции встали в общий поток.
+ * Секции формы карточки: на узком экране одна колонка, а когда в рамке
+ * помещаются две колонки от ~520px — секции идут в две колонки газетным
+ * потоком (секция не рвётся). Прямые дети — секции (`ProfileSection` /
+ * `FormSection`); вложенная `<form>` тоже годится — её секции встают в
+ * общий поток. Ставится на любую вкладку, где секций больше одной.
  */
 export const profileSectionsClassName = s.profileSections;
 
 /**
- * Рамка карточки сущности.
- *
- * - `layout="column"` (по умолчанию): `PageFrame` и одна колонка 720px по
- *   центру. В колонке стоят шапка, вкладки и содержимое всех вкладок,
- *   поэтому ширина не меняется при переключении.
- * - `layout="wide"` (проба, 29.11.2026): шапка и вкладки на всю ширину
- *   `PageFrame` и прижаты влево, как у страниц-списков. Таблицы во вкладках
- *   идут на всю ширину, формы — колонкой `max-w-[720px]` по левому краю
- *   (класс ставит сама вкладка). Рамка помечена `data-profile-layout="wide"`:
- *   по этой метке `ProfileTabsList` и общий журнал перестают центрироваться.
- *
- * См. docs/design-system.md, «Ширина контента».
+ * Те же две колонки, но сеткой по строкам: для блоков, которые раскрываются
+ * (аккордеоны). В газетном потоке раскрытый блок перескакивал бы в соседнюю
+ * колонку.
+ */
+export const profileGridClassName = s.profileGrid;
+
+/**
+ * Рамка карточки сущности: `PageFrame` на всю ширину. Шапка и вкладки
+ * прижаты влево, как у страниц-списков. Содержимое вкладки занимает всю
+ * ширину: несколько секций — две колонки (`profileSectionsClassName`),
+ * один блок (таблица, лента, панель) — во всю ширину. Узких колонок 720px
+ * в карточке нет. См. docs/design-system.md, «Карточка сущности».
  */
 export function ProfilePageFrame({
   className,
   children,
-  layout = "column",
   ...props
-}: HTMLAttributes<HTMLDivElement> & { layout?: "column" | "wide" }) {
-  if (layout === "wide") {
-    return (
-      <PageFrame
-        data-profile-layout="wide"
-        className={cn(s.profileWide, "flex min-w-0 flex-col gap-6", className)}
-        {...props}
-      >
-        {children}
-      </PageFrame>
-    );
-  }
+}: HTMLAttributes<HTMLDivElement>) {
   return (
-    <PageFrame {...props}>
-      <div
-        className={cn(
-          "mx-auto flex w-full min-w-0 max-w-[720px] flex-col gap-6",
-          className,
-        )}
-      >
-        {children}
-      </div>
+    <PageFrame
+      className={cn(s.profile, "flex min-w-0 flex-col gap-6", className)}
+      {...props}
+    >
+      {children}
     </PageFrame>
   );
 }

@@ -35,10 +35,8 @@ const ProfileTabsList = React.forwardRef<
   <TabsList
     ref={ref}
     className={cn(
-      "justify-start overflow-x-auto [&>button]:shrink-0 [&>button:first-child]:ml-auto [&>button:last-child]:mr-auto",
-      // В широкой карточке (`ProfilePageFrame layout="wide"`) вкладки
-      // прижаты влево, как панель у страниц-списков.
-      "[[data-profile-layout=wide]_&>button:first-child]:ml-0 [[data-profile-layout=wide]_&>button:last-child]:mr-0",
+      // Вкладки прижаты влево, как панель у страниц-списков.
+      "justify-start overflow-x-auto [&>button]:shrink-0",
       // Нижняя линия — внутренняя тень, а не рамка, и вкладки не сдвигаются
       // на неё `-mb-px`. Иначе содержимое выше строки на 1px, и прокручиваемая
       // строка показывает вертикальную полосу прокрутки. Подчёркивание

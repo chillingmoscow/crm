@@ -13,7 +13,7 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
 import { PageHeaderActions } from "@/components/shared/page-header-actions";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { SaveBarScope } from "@/components/shared/save-bar";
@@ -180,7 +180,7 @@ export function CounterpartyCard({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame layout="wide">
+      <ProfilePageFrame>
         <SaveBarScope>
           <ProfileHeader
             name={row.name}
@@ -240,7 +240,7 @@ export function CounterpartyCard({
               />
             </TabsContent>
 
-            <TabsContent value="documents" className="flex max-w-[720px] flex-col gap-5">
+            <TabsContent value="documents" className={profileSectionsClassName}>
               <CounterpartyCertificates
                 counterpartyId={row.id}
                 certificates={certificates}
@@ -266,13 +266,13 @@ export function CounterpartyCard({
             </TabsContent>
 
             {showPurchases && purchases && (
-              <TabsContent value="purchases" className="max-w-[720px]">
+              <TabsContent value="purchases">
                 <CounterpartyPurchases purchases={purchases} failed={purchasesFailed} />
               </TabsContent>
             )}
 
             {canViewTransactions && (
-              <TabsContent value="operations" className="max-w-[720px]">
+              <TabsContent value="operations">
                 <CounterpartyOperations
                   counterpartyId={row.id}
                   activity={activity}
@@ -297,7 +297,7 @@ export function CounterpartyCard({
             )}
 
             {showDanger && (
-              <TabsContent value="danger" className="max-w-[720px]">
+              <TabsContent value="danger">
                 <CounterpartyDangerZone
                   counterpartyId={row.id}
                   counterpartyName={row.name}

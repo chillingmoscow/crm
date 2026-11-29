@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -41,7 +42,7 @@ import {
   type DepartmentRole,
 } from "../../actions";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import {
   ProfileSection,
@@ -358,7 +359,7 @@ export function DepartmentDetailPage({
           <TabsContent
             value="main"
             forceMount
-            className="flex flex-col gap-5 data-[state=inactive]:hidden"
+            className={cn(profileSectionsClassName, "data-[state=inactive]:hidden")}
           >
             <ProfileSection
               title="Основное"

@@ -1,4 +1,6 @@
 "use client";
+
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import { useMemo, useState } from "react";
 import { Check, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -285,6 +287,7 @@ export function UpsellRulesTab({
 
   return (
     <div className="flex flex-col gap-5">
+      <div className={profileSectionsClassName}>
       <ProfileSection
         title="Прибавка за продажу"
         description="Рублей за одну проданную позицию. Ставка категории действует на каждую позицию внутри"
@@ -428,6 +431,7 @@ export function UpsellRulesTab({
           </ul>
         </ProfileSection>
       )}
+      </div>
       {bar}
     </div>
   );

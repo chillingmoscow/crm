@@ -897,8 +897,7 @@ export function InventoryDocumentEditor({
 
   return (
     // Поля страницы даёт PageFrame в layout акта — своих отступов нет.
-    // Колонка 720px — форма заполнения (DS «Ширина контента»).
-    <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col">
+    <div className="flex w-full flex-1 flex-col">
       {/* Баннер режима «пересчёт»: акт вернули, исполнитель видит подсказку
           какие именно строки требуют повторного счёта. */}
       {isRecountPending ? (

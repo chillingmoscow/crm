@@ -15,7 +15,7 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
 import { PageHeaderActions } from "@/components/shared/page-header-actions";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { SaveBarScope, SaveBarSection } from "@/components/shared/save-bar";
@@ -182,6 +182,7 @@ export function BankAccountDetail({
                   новых операциях. Прежние операции и баланс сохранены
                 </div>
               ) : null}
+              <div className={profileSectionsClassName}>
               <ProfileSection
                 title="Баланс"
                 description="Складывается из операций по счёту, вручную не меняется"
@@ -259,6 +260,7 @@ export function BankAccountDetail({
                 venues={venues}
                 groups={groups}
               />
+              </div>
             </TabsContent>
 
             {canViewAudit && (

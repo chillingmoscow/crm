@@ -14,7 +14,7 @@ import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
 import { LocalDateTime } from "@/components/shared/local-date-time";
 import { Money } from "@/components/shared/money";
 import { PageHeaderActions } from "@/components/shared/page-header-actions";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { SaveBar } from "@/components/shared/save-bar";
@@ -204,7 +204,7 @@ export function NomenclatureCard({
             <TabsTrigger value="journal">Журнал</TabsTrigger>
           </ProfileTabsList>
 
-          <TabsContent value="overview" className="flex flex-col gap-5">
+          <TabsContent value="overview" className={profileSectionsClassName}>
             <ProfileSection
               title="Данные Quick Resto"
               description="Обновляются при синхронизации. Изменить их можно в Quick Resto"

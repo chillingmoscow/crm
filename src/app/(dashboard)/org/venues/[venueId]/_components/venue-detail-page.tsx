@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "@/lib/utils";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, RotateCcw, ArchiveRestore } from "lucide-react";
@@ -13,7 +14,7 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
 import { PageHeaderActions } from "@/components/shared/page-header-actions";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame, profileSectionsClassName } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { SaveBarScope } from "@/components/shared/save-bar";
 import type { AuditEvent } from "@/lib/audit/list";
@@ -157,7 +158,7 @@ export function VenueDetailPage({
         />
       </PageHeaderActions>
 
-      <ProfilePageFrame layout="wide">
+      <ProfilePageFrame>
         <SaveBarScope>
           <ProfileHeader
             name={venue.name}
@@ -238,7 +239,7 @@ export function VenueDetailPage({
               <TabsContent
                 value="payroll"
                 forceMount
-                className="max-w-[720px] data-[state=inactive]:hidden"
+                className="data-[state=inactive]:hidden"
               >
                 <PayrollSettings venueId={venue.id} />
               </TabsContent>
@@ -248,7 +249,7 @@ export function VenueDetailPage({
               <TabsContent
                 value="inventory"
                 forceMount
-                className="flex max-w-[720px] flex-col gap-5 data-[state=inactive]:hidden"
+                className={cn(profileSectionsClassName, "data-[state=inactive]:hidden")}
               >
                 <RecountThresholdsSection
                   key={`${venue.inventory_recount_threshold_sum}|${venue.inventory_recount_threshold_percent}`}
@@ -276,7 +277,7 @@ export function VenueDetailPage({
             )}
 
             {available.danger && (
-              <TabsContent value="danger" className="max-w-[720px]">
+              <TabsContent value="danger">
                 <VenueDangerZone
                   venueId={venue.id}
                   venueName={venue.name}

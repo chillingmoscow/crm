@@ -108,7 +108,7 @@ export function RoleKpiTerms({ roleId, roleName }: { roleId: string; roleName: s
 
   const doneItems = draft.filter((d) => d.type === "done");
   return (
-    <>
+    <div className={s.group}>
       <div className={s.section}><h3>KPI за месяц</h3><span>Итоги отмечают в течение месяца, план засчитывается после его конца</span></div>
       <div className={s.card}>
         <CompensationRow
@@ -208,6 +208,6 @@ export function RoleKpiTerms({ roleId, roleName }: { roleId: string; roleName: s
           </section>
         )}
       </PayrollDetailDialog>
-    </>
+    </div>
   );
 }

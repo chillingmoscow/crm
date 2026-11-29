@@ -6,6 +6,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronRight, Download, Loader2, Plus, Ban, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { profileSectionsClassName } from "@/components/shared/page-frame";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -88,6 +89,7 @@ export function StaffPaySheet({
   onMonth,
   onChange,
   context = "staff",
+  extraSections,
 }: {
   data: PayrollData;
   employee: PayEmployee;
@@ -99,6 +101,8 @@ export function StaffPaySheet({
   maxMonth: string;
   onMonth: (month: string) => void;
   onChange: () => Promise<void>;
+  /** Секции после «Условий оплаты» в той же раскладке (например, «Форма»). */
+  extraSections?: ReactNode;
 }) {
   const [condition, setCondition] = useState<ConditionMode | null>(null);
   const [payOpen, setPayOpen] = useState(false);
@@ -261,7 +265,7 @@ export function StaffPaySheet({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5 [[data-profile-layout=wide]_&]:mx-0">
+    <div className="flex w-full flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <PeriodStepper
           previous="Предыдущий месяц"
@@ -412,6 +416,7 @@ export function StaffPaySheet({
         )}
       </section>
 
+      <div className={profileSectionsClassName}>
       {empty ? (
         <ProfileSection title={`За ${name} записей нет`}>
           <p className="text-sm text-muted-foreground">
@@ -516,6 +521,8 @@ export function StaffPaySheet({
           onEdit={setCondition}
         />
       </ProfileSection>
+      {extraSections}
+      </div>
 
       {shownCondition && (
         <EmployeeConditionDrawer

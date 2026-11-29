@@ -173,13 +173,14 @@ revoke all on sequence private.crm_reservation_requests_seq_seq from public,anon
 
 -- Право в данном заведении — как has_permission, но для заведения из строки, а не для
 -- активного: карточку любого заведения, которым человек управляет, можно править, не
--- переключая активное. Владелец аккаунта — во всех его заведениях. SECURITY DEFINER:
--- политики user_venue_roles и venues иначе смотрят друг в друга.
+-- переключая активное. Владелец аккаунта — во всех его заведениях. Архивное заведение
+-- не правит никто (как раньше: активное заведение архивным не бывает) — сначала
+-- восстановить. SECURITY DEFINER: политики user_venue_roles и venues иначе смотрят друг в друга.
 create function public.has_venue_permission(p_venue_id uuid,p_permission_code text) returns boolean language sql stable security definer set search_path=public,pg_catalog as $$
- select (select auth.uid()) is not null and(
-  exists(select 1 from public.venues v join public.accounts ac on ac.id=v.account_id where v.id=p_venue_id and ac.owner_id=(select auth.uid()))
+ select (select auth.uid()) is not null and exists(select 1 from public.venues v where v.id=p_venue_id and v.archived_at is null and(
+  exists(select 1 from public.accounts ac where ac.id=v.account_id and ac.owner_id=(select auth.uid()))
   or exists(select 1 from public.user_venue_roles uvr join public.role_permissions rp on rp.role_id=uvr.role_id join public.permissions p on p.id=rp.permission_id
-   where uvr.user_id=(select auth.uid()) and uvr.venue_id=p_venue_id and uvr.status='active' and p.code=p_permission_code and rp.granted))
+   where uvr.user_id=(select auth.uid()) and uvr.venue_id=p_venue_id and uvr.status='active' and p.code=p_permission_code and rp.granted)))
 $$;
 -- authenticated — для политик столов и залов (политика вызывает функцию от имени пользователя).
 revoke all on function public.has_venue_permission(uuid,text) from public,anon,service_role;
@@ -218,13 +219,15 @@ create policy venue_tables_delete on public.venue_tables for delete to authentic
 -- Залы заведения: правка — по тому же праву, что и столы (раньше — по коду системной роли
 -- owner/manager/admin, а с 138 системная роль одна, и управляющий с правом на заведения
 -- зал завести не мог). Видят залы участники заведения и те, кто им управляет.
-alter policy venue_halls_select on public.venue_halls using(
+-- Только authenticated (раньше — public): anon с правом SELECT на таблицу иначе
+-- вычислял бы has_venue_permission без права EXECUTE.
+alter policy venue_halls_select on public.venue_halls to authenticated using(
  exists(select 1 from public.user_venue_roles uvr where uvr.venue_id=venue_halls.venue_id and uvr.user_id=(select auth.uid()) and uvr.status='active')
  or public.has_venue_permission(venue_id,'org.manage_venues'));
-alter policy venue_halls_insert on public.venue_halls with check(public.has_venue_permission(venue_id,'org.manage_venues'));
-alter policy venue_halls_update on public.venue_halls using(public.has_venue_permission(venue_id,'org.manage_venues'))
+alter policy venue_halls_insert on public.venue_halls to authenticated with check(public.has_venue_permission(venue_id,'org.manage_venues'));
+alter policy venue_halls_update on public.venue_halls to authenticated using(public.has_venue_permission(venue_id,'org.manage_venues'))
  with check(public.has_venue_permission(venue_id,'org.manage_venues'));
-alter policy venue_halls_delete on public.venue_halls using(public.has_venue_permission(venue_id,'org.manage_venues'));
+alter policy venue_halls_delete on public.venue_halls to authenticated using(public.has_venue_permission(venue_id,'org.manage_venues'));
 create policy reservations_select on public.reservations for select to authenticated using(
  account_id=(select public.get_active_account_id()) and venue_id=(select public.get_active_venue_id())
  and(select public.has_permission('crm.view_reservations')));
@@ -883,7 +886,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
  from(select rs.carry,rs.starts_at s,rs.id,jsonb_build_object(
    'id',rs.id,'revision',rs.revision,'tableIds',coalesce(tabs.ids,'[]'),'stints',coalesce(tabs.stints,'[]'),'tableSince',coalesce(tabs.since,'{}'),'guestId',rs.guest_id,'startsAt',rs.starts_at,'durationMin',rs.duration_min,
    'partySize',rs.party_size,'state',rs.state,'confirmed',rs.confirmed,'arrivedAt',rs.arrived_at,'finishedAt',rs.finished_at,'channel',rs.channel,
-   'lateMin',rs.late_min,'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,'hookah',rs.hookah,'rulesAck',rs.rules_ack,
+   'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,'hookah',rs.hookah,'rulesAck',rs.rules_ack,
    'deposit',rs.deposit-'changedById','createdAt',rs.created_at,
    'guest',case when gs.id is not null then jsonb_build_object(
     'id',gs.id,'name',coalesce(nullif(trim(gs.data->>'name'),''),'без имени'),
@@ -1047,6 +1050,10 @@ do $$declare f text;t text;begin
  if has_table_privilege('anon','public.venue_tables','select') or has_column_privilege('authenticated','public.venue_tables','account_id','update') or has_column_privilege('authenticated','public.venue_tables','venue_id','update')
   or not has_column_privilege('authenticated','public.venue_tables','name','update') then raise exception 'Права на столы заведения не применились';end if;
  if not has_function_privilege('service_role','public.crm_venue_business_date(uuid)','execute') then raise exception 'Рабочая дата заведения недоступна серверу';end if;
+ -- Политики, которые создаёт или меняет миграция, — только для authenticated (anon до них не доходит).
+ if exists(select 1 from pg_policies where((schemaname='public' and tablename in('venue_tables','venue_halls','reservations','reservation_tables'))
+   or(schemaname='public' and tablename='audit_logs' and policyname='crm_reservation_audit_read')) and roles<>'{authenticated}'::name[]) then
+  raise exception 'Политики столов, залов и броней должны быть только для authenticated';end if;
  -- Политики столов и залов — по праву в заведении строки, не в активном.
  if exists(select 1 from pg_policies where schemaname='public' and tablename in('venue_tables','venue_halls')
    and coalesce(qual,'')||coalesce(with_check,'') not like '%has_venue_permission%') then raise exception 'Политики столов и залов не смотрят право в заведении';end if;

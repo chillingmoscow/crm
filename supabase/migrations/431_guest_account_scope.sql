@@ -653,6 +653,10 @@ do $$declare f text;begin
   'private.crm_guest_source(private.crm_guests,uuid)','private.crm_hall_clock(uuid)','private.crm_business_date(timestamp with time zone,text,integer)','private.crm_venue_today(uuid)','public.crm_guest_find_or_create(uuid,text,text,text,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;
+ -- Политики фото, которые меняет миграция, остаются только для authenticated.
+ if exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname in('crm_guest_photo_read','crm_guest_photo_insert') and roles<>'{authenticated}'::name[])
+  or(select count(*) from pg_policies where schemaname='storage' and tablename='objects' and policyname in('crm_guest_photo_read','crm_guest_photo_insert'))<>2 then
+  raise exception 'Политики фото гостей должны быть только для authenticated';end if;
  if has_table_privilege('anon','private.crm_guest_links','select') or has_table_privilege('authenticated','private.crm_guest_links','select') or has_table_privilege('service_role','private.crm_guest_links','select') then raise exception 'Ссылки гостей на Quick Resto доступны снаружи';end if;
 end $$;
 commit;

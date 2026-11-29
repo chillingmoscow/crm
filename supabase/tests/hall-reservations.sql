@@ -1,4 +1,6 @@
 -- Venue tables and reservations (migration 432). Every fixture rolls back.
+-- Run from the repository root: the shared vectors are read from src/lib/hall/*.vectors.json
+-- (psql `cat` with a relative path), e.g. psql "$DB" -f supabase/tests/hall-reservations.sql.
 begin;
 -- Helpers: act as a user, run a reservation command with a fresh request, expect an error text.
 create function pg_temp.as_user(u text) returns void language sql as $f$

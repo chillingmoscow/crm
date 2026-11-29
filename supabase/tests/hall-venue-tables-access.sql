@@ -113,6 +113,40 @@ declare vb uuid:=current_setting('test.vb')::uuid;n integer;begin
  raise notice 'PASS: account owner manages tables of every venue';
 end $$;
 
+-- An archived venue is managed by nobody (restore it first): tables and halls stay as they are.
+do $$
+declare vb uuid:=current_setting('test.vb')::uuid;n integer;who text;begin
+ update public.venues set archived_at=now() where id=vb;
+ -- The account owner and the manager of B.
+ foreach who in array array[current_setting('test.u'),current_setting('test.mb')] loop
+  perform pg_temp.as_user(who);
+  if public.has_venue_permission(vb,'org.manage_venues') then raise exception 'has_venue_permission true for an archived venue (user %)',who;end if;
+  set local role authenticated;
+  update public.venue_tables set name='QA archived venue edit' where venue_id=vb;
+  get diagnostics n=row_count;if n<>0 then raise exception 'Table of an archived venue changed';end if;
+  update public.venue_halls set name='QA archived venue hall' where venue_id=vb;
+  get diagnostics n=row_count;if n<>0 then raise exception 'Hall of an archived venue changed';end if;
+  begin
+   insert into public.venue_halls(venue_id,name)values(vb,'QA hall in archive');
+   raise exception 'Hall created in an archived venue';
+  exception when insufficient_privilege then null;end;
+  begin
+   insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests)values(current_setting('test.a')::uuid,vb,current_setting('test.hb')::uuid,'B8','QA in archive',1,2);
+   raise exception 'Table created in an archived venue';
+  exception when insufficient_privilege then null;end;
+  reset role;
+ end loop;
+ update public.venues set archived_at=null where id=vb;
+ raise notice 'PASS: archived venue tables and halls are read-only';
+end $$;
+
+-- Policies this PR creates or changes are for signed-in users only (anon never reaches the helper).
+do $$begin
+ if exists(select 1 from pg_policies where schemaname='public' and tablename in('venue_tables','venue_halls','reservations','reservation_tables') and roles<>'{authenticated}'::name[]) then
+  raise exception 'A hall policy is not limited to authenticated';end if;
+ raise notice 'PASS: hall policies only for authenticated';
+end $$;
+
 -- Catalog: the helper is callable by signed-in users only (policies call it), the server date by service_role only.
 do $$begin
  if has_function_privilege('anon','public.has_venue_permission(uuid,text)','execute') or not has_function_privilege('authenticated','public.has_venue_permission(uuid,text)','execute') then raise exception 'has_venue_permission grants wrong';end if;

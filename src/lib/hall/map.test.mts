@@ -10,7 +10,7 @@ const guest = (stats: Record<string, number>, phone: string | null = null) => ({
 });
 const reservation = (startsAt: string, g: unknown, extra: Record<string, unknown> = {}) => ({
   id: "r1", revision: 3, tableIds: ["t1"], guestId: "g1", startsAt, durationMin: 120, partySize: 2,
-  state: "booked", confirmed: true, arrivedAt: null, finishedAt: null, channel: "call", lateMin: null,
+  state: "booked", confirmed: true, arrivedAt: null, finishedAt: null, channel: "call",
   wishes: null, wants: {}, cars: [], hookah: null, rulesAck: false, deposit: null, createdAt: startsAt,
   guest: g, ...extra,
 });

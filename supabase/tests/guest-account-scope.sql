@@ -1,4 +1,6 @@
 -- Account-level guests (migration 431). Every fixture rolls back; no provider calls.
+-- Run from the repository root: the phone vectors are read from src/lib/hall/phone.vectors.json
+-- (psql `cat` with a relative path), e.g. psql "$DB" -f supabase/tests/guest-account-scope.sql.
 begin;
 -- Publishing runs in parts (crm_guest_publish + crm_guest_publish_next); the helper drives it to the end.
 create function pg_temp.publish_all(j uuid,lease uuid,facts jsonb,provider text,groups jsonb) returns jsonb language plpgsql as $f$

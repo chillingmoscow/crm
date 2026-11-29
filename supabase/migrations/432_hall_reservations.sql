@@ -122,6 +122,10 @@ create index reservation_tables_table on public.reservation_tables(account_id,ta
 -- брони держат стол, и порядок каскадов иначе упирается в эту ссылку.
 create function public.venues_purge_reservations() returns trigger language plpgsql security definer set search_path=public,pg_catalog as $$
 declare today date:=coalesce(private.crm_venue_today(old.id),current_date);n integer;begin
+ -- Аккаунт удаляется целиком (каскад от accounts): его строки уже нет — история уходит с ним.
+ if not exists(select 1 from public.accounts where id=old.account_id) then
+  delete from public.reservations where account_id=old.account_id and venue_id=old.id;return old;
+ end if;
  select count(*) into n from public.reservations r where r.account_id=old.account_id and r.venue_id=old.id and not r.voided
   and(r.state<>'booked' or r.business_date<today);
  if n>0 then raise exception 'Удалить заведение навсегда нельзя: в нём есть история броней (%). Оставьте его в архиве',n;end if;

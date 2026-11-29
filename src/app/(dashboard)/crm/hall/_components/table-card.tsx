@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import type { DragEvent, MouseEvent, ReactNode } from "react";
 import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,24 @@ export const guestCount = (n: number) => countRu(n, "гость", "гостя", 
 export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
 
 /**
+ * Перетаскивание карточки в виде «Столы» (`TablesView`, правила — `src/lib/hall/drag.ts`).
+ * `source` — эту карточку тащат; `target` — куда можно бросить то, что тащат:
+ * «ok» — рамка, «refused» — карточка гаснет; `overlay` — плашка поверх карточки
+ * под указателем («Пересадить сюда», «Занят 21:00–23:00») или отказ базы после броска.
+ */
+export type CardDrag = {
+  draggable: boolean;
+  source: boolean;
+  target: "ok" | "refused" | null;
+  overlay: { tone: "ok" | "refused" | "error"; text: string } | null;
+  onDragStart: (e: DragEvent<HTMLDivElement>) => void;
+  onDragEnd: () => void;
+  onDragOver: (e: DragEvent<HTMLDivElement>) => void;
+  onDragLeave: (e: DragEvent<HTMLDivElement>) => void;
+  onDrop: (e: DragEvent<HTMLDivElement>) => void;
+};
+
+/**
  * Карточка стола (вид «Столы», прототип `hostess-floor.html`). Все карточки одной
  * высоты, что бы на них ни было: шапка (номер, название, статус в одну строку),
  * тело (гость или ближайший резерв) и нижняя строка — у всех одинаковые.
@@ -35,6 +53,7 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
  * Кнопки действий видны только на широком экране: телефон — только просмотр.
+ * `drag` — перетаскивание (`CardDrag`); без него карточка не тащится и не принимает брошенное.
  */
 export function TableCard({
   table,
@@ -51,6 +70,7 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  drag,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -73,6 +93,7 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  drag?: CardDrag;
 }) {
   const { kind, main, following } = model;
   const free = kind === "free";
@@ -81,7 +102,9 @@ export function TableCard({
   const activate = canSeat ? onSeat : onBook;
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
   const fitOk = fit?.ok === true;
-  const dim = fit !== undefined && !fitOk;
+  // Пока тащат резерв, подсветка подбора уступает подсветке «куда можно бросить».
+  const dragging = drag?.target != null || drag?.source === true;
+  const dim = dragging ? drag?.target === "refused" || drag?.source === true : fit !== undefined && !fitOk;
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       Подходит на {fitRange}
@@ -136,6 +159,12 @@ export function TableCard({
       // Клик по всей карточке — удобство для мыши; с клавиатуры — кнопки «Разместить» /
       // «Резерв» (появляются при фокусе), без кнопки внутри кнопки.
       onClick={clickable ? activate : open ?? undefined}
+      draggable={drag?.draggable || undefined}
+      onDragStart={drag?.draggable ? drag.onDragStart : undefined}
+      onDragEnd={drag?.draggable ? drag.onDragEnd : undefined}
+      onDragOver={drag?.onDragOver}
+      onDragLeave={drag?.onDragLeave}
+      onDrop={drag?.onDrop}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
@@ -147,7 +176,8 @@ export function TableCard({
         model.alert === "warning" && "border-amber-500/50",
         model.alert === "danger" && "border-destructive/40",
         kind === "closed" && "border-dashed bg-transparent shadow-none",
-        (fitOk || selected) && "border-brand ring-2 ring-brand/15",
+        drag?.draggable && "md:cursor-grab md:active:cursor-grabbing",
+        ((fitOk && !dragging) || selected || drag?.target === "ok") && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
         flash && "ring-4 ring-brand/30",
       )}
@@ -166,6 +196,27 @@ export function TableCard({
       </div>
 
       <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
+      {drag?.overlay && <DropOverlay {...drag.overlay} />}
+    </div>
+  );
+}
+
+/**
+ * Плашка поверх карточки (как «тень» и запрет в графике, docs/design-system.md «Перетаскивание
+ * в сетке»): лежит поверх, высота карточки не меняется. Отказ базы — `role="alert"`.
+ */
+function DropOverlay({ tone, text }: { tone: "ok" | "refused" | "error"; text: string }) {
+  return (
+    <div
+      role={tone === "error" ? "alert" : undefined}
+      aria-hidden={tone === "error" ? undefined : true}
+      className={cn(
+        "pointer-events-none absolute inset-1.5 z-[1] flex items-center justify-center rounded-md border-2 border-dashed bg-background/90 px-4 text-center text-sm font-medium leading-snug",
+        tone === "ok" ? "border-brand/70 text-brand" : "border-destructive/60 text-destructive",
+        tone === "error" && "motion-step-in",
+      )}
+    >
+      {text}
     </div>
   );
 }

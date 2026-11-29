@@ -14,14 +14,16 @@ import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
 import { TableCard, firstName, guestCount } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { useTableDrag } from "./use-table-drag";
 
 const FLASH_MS = 1400;
 
 /**
  * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
  * заголовками залов. Клик по свободному столу — «Разместить за столом N»; у
- * ждущих гостей — «Пришли». После действия — уведомление с «Отменить».
- * На телефоне — только просмотр.
+ * ждущих гостей — «Пришли». Карточку сидящих или ближайшего резерва можно
+ * перетащить на другой стол (`useTableDrag`). После действия — уведомление с
+ * «Отменить». На телефоне — только просмотр.
  */
 export function TablesView() {
   const hall = useHall();
@@ -48,6 +50,11 @@ export function TablesView() {
   }, []);
 
   const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const drag = useTableDrag({ enabled: interactive, onDone: highlight });
+  // Начали тащить — окно посадки закрывается.
+  useEffect(() => {
+    if (drag.dragging) setSeatId(null);
+  }, [drag.dragging]);
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -99,6 +106,7 @@ export function TablesView() {
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  drag={drag.cardDrag(t, model)}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

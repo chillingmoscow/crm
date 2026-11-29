@@ -29,7 +29,14 @@ function clipReason(reason: string): string {
 
 export function formatAdjustmentMessage(row: NotifyRow): string {
   const warning = row.kind === "warning";
-  const category = warning ? "ПРЕДУПРЕЖДЕНИЕ" : row.amount < 0 ? "ШТРАФ" : "ПРЕМИЯ";
+  // Надбавка (ежемесячная, KPI) — не премия (Павел, 29.11.2026).
+  const category = warning
+    ? "ПРЕДУПРЕЖДЕНИЕ"
+    : row.amount < 0
+      ? "ШТРАФ"
+      : row.kind === "allowance"
+        ? "НАДБАВКА"
+        : "ПРЕМИЯ";
   const lines = [
     `<b>${category}</b>`,
     `📅  ${formatDate(row.business_date)}`,

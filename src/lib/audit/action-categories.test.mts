@@ -28,3 +28,10 @@ test("отправленные оповещения кассы и гостей �
   assert.ok(matches("created", "cash.control.alert_sent"));
   assert.ok(matches("created", "crm.guest.notification_sent"));
 });
+
+test("зарплата: дата приёма из карточки — «Изменение», дописанные в план — «Создание»", () => {
+  assert.ok(matches("changed", "payroll.employee.hired_on_synced"));
+  assert.ok(matches("changed", "stock.writeoffs.synced"));
+  assert.ok(matches("created", "payroll.payout_plan.rows_added"));
+  assert.ok(!matches("created", "payroll.adjustment.photo_added"));
+});

@@ -1,26 +1,28 @@
 "use client";
 import { ArrowUpDown, Eye } from "lucide-react";
 import { TEMPLATE_SORTS, TEMPLATE_SORT_LABELS, type TemplateSort } from "@/lib/schedule/template-order";
+import type { ScheduleView } from "@/lib/schedule/view-pref";
 import { ToolbarChoiceMenu } from "./toolbar-choice-menu";
 
-export type ScheduleView = "week" | "templates" | "list";
+export type { ScheduleView };
+
+const VIEWS: { value: ScheduleView; label: string }[] = [
+  { value: "week", label: "По сотрудникам" },
+  { value: "templates", label: "По шаблонам" },
+  { value: "list", label: "Список" },
+  // Задачи — отдельным видом: в сетке смен они раздували строки (Павел, 29.11.2026).
+  { value: "tasks", label: "Задачи" },
+];
 
 /** Иконка-кнопка в тулбаре расписания: выбор раскладки. */
 export function ViewMenu({
   value,
   onChange,
-  canPlan,
 }: {
   value: ScheduleView;
   onChange: (view: ScheduleView) => void;
-  canPlan: boolean;
 }) {
-  const views: { value: ScheduleView; label: string }[] = [
-    { value: "week", label: "По сотрудникам" },
-    ...(canPlan ? [{ value: "templates" as const, label: "По шаблонам" }] : []),
-    { value: "list", label: "Список" },
-  ];
-  return <ToolbarChoiceMenu icon={<Eye />} label="Вид" options={views} value={value} onChange={onChange} />;
+  return <ToolbarChoiceMenu icon={<Eye />} label="Вид" options={VIEWS} value={value} onChange={onChange} />;
 }
 
 /** Порядок строк в виде «По шаблонам» (и на картинке расписания). */

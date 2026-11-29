@@ -28,6 +28,11 @@ test("премия", () => {
   assert.ok(text.includes("💰  500₽"));
 });
 
+test("надбавка — не премия", () => {
+  const text = formatAdjustmentMessage({ ...base, kind: "allowance", amount: 17000 });
+  assert.ok(text.startsWith("<b>НАДБАВКА</b>"));
+});
+
 test("дробная сумма", () => {
   assert.ok(formatAdjustmentMessage({ ...base, amount: -150.5 }).includes("💰  150.5₽"));
 });

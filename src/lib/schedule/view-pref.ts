@@ -1,5 +1,6 @@
-// Выбор вида «Расписания» в этом браузере: вид сетки, показ задач и порядок
-// строк «По шаблонам».
+// Выбор вида «Расписания» в этом браузере: вид сетки (задачи — тоже вид,
+// «tasks») и порядок строк «По шаблонам». Прежний переключатель показа задач
+// (kind "tasks") больше не пишется, его cookie просто игнорируется.
 //
 // Хранится в localStorage и дублируется в cookie: страницу рисует сервер, а
 // localStorage он не видит. Без cookie сервер рисовал вид по умолчанию, и
@@ -9,7 +10,7 @@
 
 import { isTemplateSort, type TemplateSort } from "./template-order.ts";
 
-export type ScheduleView = "week" | "list" | "templates";
+export type ScheduleView = "week" | "list" | "templates" | "tasks";
 export type SchedulePrefKind = "view" | "tasks" | "templateSort";
 
 /** Выбор, прочитанный сервером из cookie; нет cookie — поле не задано. */
@@ -36,7 +37,7 @@ export function schedulePrefCookieName(kind: SchedulePrefKind, venueId: string, 
 }
 
 export function isScheduleView(value: unknown): value is ScheduleView {
-  return value === "week" || value === "list" || value === "templates";
+  return value === "week" || value === "list" || value === "templates" || value === "tasks";
 }
 
 /** Значения cookie (или localStorage) → выбор; мусор и пустота — не задано. */

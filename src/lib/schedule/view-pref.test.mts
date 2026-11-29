@@ -24,5 +24,6 @@ test("значения cookie: годное читается, мусор и пу
     templateSort: "name",
   });
   assert.deepEqual(parseSchedulePrefs({ tasks: "true" }), { showTasks: true });
+  assert.deepEqual(parseSchedulePrefs({ view: "tasks" }), { view: "tasks" });
   assert.deepEqual(parseSchedulePrefs({ view: "month", tasks: "1", templateSort: undefined }), {});
 });

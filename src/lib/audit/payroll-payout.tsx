@@ -167,6 +167,27 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
       );
     },
   },
+  "payroll.payout_plan.rows_added": {
+    icon: CalendarCheck,
+    iconClass: INFO,
+    buildHeadline: () => <>в план выплат добавлены сотрудники</>,
+    buildDetails: (e) => {
+      const rows = Array.isArray(e.details.rows)
+        ? (e.details.rows as { employee_name?: string; amount?: number; pay_date?: string | null }[])
+        : [];
+      return (
+        <div className="space-y-0.5 text-xs text-muted-foreground">
+          {rows.map((r, i) => (
+            <p key={i}>
+              {r.employee_name ?? "Сотрудник"}: {money(Number(r.amount ?? 0))}
+              {r.pay_date ? ` · ${formatDate(r.pay_date)}` : " · без дня"}
+            </p>
+          ))}
+          <p>Попали в график выплат после формирования плана</p>
+        </div>
+      );
+    },
+  },
   "payroll.payout_plan.days_moved": {
     icon: CalendarCheck,
     iconClass: INFO,

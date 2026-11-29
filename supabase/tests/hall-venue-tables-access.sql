@@ -106,7 +106,7 @@ declare vb uuid:=current_setting('test.vb')::uuid;n integer;begin
  set local role authenticated;
  select count(*) into n from public.venue_halls where venue_id=vb;
  if n<1 then raise exception 'Owner does not see B halls';end if;
- update public.venue_tables set closed_on=current_date+60 where venue_id=vb and code='B2';
+ update public.venue_tables set seating_note='QA' where venue_id=vb and code='B2';
  get diagnostics n=row_count;if n<>1 then raise exception 'Owner cannot change a B table';end if;
  perform public.venue_tables_reorder(vb,array(select id from public.venue_tables where venue_id=vb and archived_at is null order by code));
  reset role;

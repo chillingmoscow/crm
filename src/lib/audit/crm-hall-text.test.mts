@@ -134,6 +134,8 @@ test("справочник столов", () => {
   assert.equal(venueTablePhrase("crm.venue_table.created", { code: "4", name: "Диван у бара" }).text, "добавил(а) стол 4 «Диван у бара»");
   assert.equal(venueTablePhrase("crm.venue_table.updated", { code: "4", name: "", closedOn: "2026-11-29" }).text, "закрыл(а) на сегодня стол 4");
   assert.equal(venueTablePhrase("crm.venue_table.updated", { code: "4", name: "", closedOn: null }).text, "снова открыл(а) стол 4");
+  assert.deepEqual(venueTablePhrase("crm.venue_table.updated", { code: "4", name: "", closedOn: "2026-11-29", reason: "Протечка" }).lines,
+    ["Не используется 29.11", "Причина: Протечка"]);
   assert.equal(venueTablePhrase("crm.venue_table.reordered", { hallId: "h1", count: 6 }).text, "изменил(а) порядок столов в зале");
   assert.equal(venueTablePhrase("crm.venue_table.archived", { code: "V1", name: "VIP" }).text, "переместил(а) в архив стол V1 «VIP»");
 });

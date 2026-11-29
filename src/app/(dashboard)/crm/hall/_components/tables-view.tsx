@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { RotateCcw } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard } from "@/lib/hall/card";
 import type { GuestHit } from "@/lib/hall/map";
@@ -10,6 +11,8 @@ import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { freeTableMenu, usePointerMenu, useReservationMenu } from "./action-menu";
+import { errorText } from "@/lib/actions/error-text";
+import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
@@ -68,6 +71,42 @@ export function TablesView() {
     });
   }, [highlight, undo]);
 
+  // «Не используется сегодня» — из окна посадки (закрыть) и с карточки закрытого стола (вернуть).
+  const [reopening, setReopening] = useState<ReadonlySet<string>>(new Set());
+  // Уведомление «не используется» с «Отменить»: когда стол вернули, оно уже не нужно.
+  const closedToasts = useRef(new Map<string, string | number>());
+  const setClosed = useCallback(async (t: HallTable, closed: boolean, reason = ""): Promise<void> => {
+    await hall.apply(await setTableClosedToday(t.id, closed, reason));
+    highlight(t.id);
+    const shown = closedToasts.current.get(t.id);
+    if (shown !== undefined) toast.dismiss(shown);
+    closedToasts.current.delete(t.id);
+    if (closed) {
+      closedToasts.current.set(t.id, toast.success(`Стол ${t.code} не используется сегодня`, {
+        duration: UNDO_TOAST_MS,
+        action: { label: "Отменить", onClick: () => void reopen(t) },
+      }));
+    } else {
+      toast.success(`Стол ${t.code} снова в работе`);
+    }
+    // reopen объявлен ниже и стабилен через useCallback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hall, highlight]);
+  const reopen = useCallback(async (t: HallTable) => {
+    setReopening((s) => new Set(s).add(t.id));
+    try {
+      await setClosed(t, false);
+    } catch (e) {
+      toast.error(errorText(e, "Не удалось вернуть стол"));
+    } finally {
+      setReopening((s) => {
+        const next = new Set(s);
+        next.delete(t.id);
+        return next;
+      });
+    }
+  }, [setClosed]);
+
   return (
     <div className="space-y-8">
       {groups.map((g) => (
@@ -103,6 +142,8 @@ export function TablesView() {
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
                   variant={hall.cardVariant}
+                  onReopen={() => void reopen(t)}
+                  reopening={reopening.has(t.id)}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).
@@ -122,7 +163,13 @@ export function TablesView() {
                   // Правая кнопка — те же действия, что на карточке и в мини-карточке резерва.
                   onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free"
                     ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
-                    : model.main && model.kind !== "closed" ? menuOf(model.main, [t]) : []) : undefined}
+                    : model.kind === "closed"
+                      ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
+                      : model.main ? menuOf(model.main, [t]) : []) : undefined}
+                  onCloseToday={async (reason) => {
+                    await setClosed(t, true, reason);
+                    setSeatId(null);
+                  }}
                 >
                   {card}
                 </SeatAnchor>
@@ -147,6 +194,7 @@ function SeatAnchor({
   onBook,
   onSeated,
   onContextMenu,
+  onCloseToday,
   children,
 }: {
   table: HallTable;
@@ -157,6 +205,7 @@ function SeatAnchor({
   onBook: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
   onContextMenu?: (e: MouseEvent) => void;
+  onCloseToday: (reason: string) => Promise<void>;
   children: ReactNode;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
@@ -202,6 +251,7 @@ function SeatAnchor({
           onBook={onBook}
           onClose={() => onOpenChange(false)}
           onSeated={onSeated}
+          onCloseToday={onCloseToday}
         />
       </PopoverContent>
     </Popover>

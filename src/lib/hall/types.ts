@@ -19,6 +19,8 @@ export type HallTable = {
   vipHourPrice: number | null;
   sortOrder: number;
   closedToday: boolean;
+  /** Почему стол сегодня не используется («протечка») — только у закрытого сегодня. */
+  closedReason?: string | null;
   /** Стол в архиве, но на этот день на нём есть брони. */
   archived: boolean;
 };

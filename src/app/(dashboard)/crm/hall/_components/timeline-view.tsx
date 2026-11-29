@@ -349,6 +349,12 @@ const TimelineRow = memo(function TimelineRow({
         onMouseLeave={tracking ? () => onLeave(table) : undefined}
         onClick={tracking ? (e) => onBook(table, e) : undefined}
       >
+        {/* Надпись — только на пустой полосе: закрыли после завершённых броней — их плашки важнее. */}
+        {closed && bars.length === 0 && (
+          <span className="pointer-events-none absolute inset-y-0 left-3 right-3 flex items-center truncate text-[13px] text-muted-foreground">
+            {table.closedReason ? `Не используется · ${table.closedReason}` : "Не используется"}
+          </span>
+        )}
         {bars.map((bar, i) => (
           <Bar
             key={`${bar.r.id}:${bar.from}`}

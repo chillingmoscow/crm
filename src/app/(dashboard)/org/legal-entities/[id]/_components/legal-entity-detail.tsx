@@ -11,8 +11,7 @@ import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
+import { AsideEvents, AsideInfo } from "@/components/shared/card-aside";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { SaveBarScope } from "@/components/shared/save-bar";
@@ -100,6 +99,30 @@ export function LegalEntityDetailClient({
     });
   };
 
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md).
+  const aside = (
+    <>
+      {canViewAudit && (
+        <AsideEvents
+          entityType="legal_entity"
+          entityId={row.id}
+          events={initialAuditEvents}
+          onOpenAll={() => setTab("history")}
+        />
+      )}
+      <AsideInfo
+            title="О юрлице"
+            id={row.id}
+            createdLabel="Создано"
+            updatedLabel="Изменено"
+            createdAt={row.created_at}
+            createdByName={createdByName}
+            updatedAt={row.updated_at}
+            updatedByName={updatedByName}
+      />
+    </>
+  );
+
   return (
     <div className="flex flex-1 flex-col">
       <Breadcrumbs
@@ -109,20 +132,8 @@ export function LegalEntityDetailClient({
           { label: title },
         ]}
       />
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О юрлице"
-          id={row.id}
-          createdLabel="Создано"
-          updatedLabel="Изменено"
-          createdAt={row.created_at}
-          createdByName={createdByName}
-          updatedAt={row.updated_at}
-          updatedByName={updatedByName}
-        />
-      </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame aside={aside}>
         <SaveBarScope>
           <ProfileHeader
             name={title}

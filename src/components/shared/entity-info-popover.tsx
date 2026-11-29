@@ -121,8 +121,49 @@ type Row = {
   avatarUrl?: string | null;
 };
 
-export function EntityInfoPopover({
-  title,
+export function EntityInfoPopover(props: EntityInfoPopoverProps) {
+  const { title, footer } = props;
+  return (
+    <Popover>
+      <IconTooltip label={title}>
+        <PopoverTrigger asChild>
+          {/* Top-bar button per DS iedpv: 36×36, no border, bg-background,
+              muted icon → foreground on hover. */}
+          <button
+            type="button"
+            aria-label={title}
+            className="inline-flex items-center justify-center size-9 rounded-lg bg-background text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          >
+            <Info className="w-[18px] h-[18px]" />
+          </button>
+        </PopoverTrigger>
+      </IconTooltip>
+      <PopoverContent
+        align="end"
+        side="bottom"
+        sideOffset={8}
+        className="w-[300px] p-5"
+      >
+        <h2 className="text-sm font-semibold mb-3.5">{title}</h2>
+        <div className="h-px bg-border -mx-5 mb-3" />
+        <EntityInfoList {...props} />
+        {footer && (
+          <>
+            <div className="h-px bg-border -mx-5 mt-3.5 mb-3" />
+            {footer}
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * Те же строки, что в попапе, но прямо на странице — для боковой панели
+ * карточки (`card-layout.tsx`): там «О сотруднике» стоит
+ * блоком, а не кнопкой в шапке.
+ */
+export function EntityInfoList({
   id,
   createdAt,
   createdByName,
@@ -137,8 +178,7 @@ export function EntityInfoPopover({
   showTime = false,
   relativeUpdatedAt = false,
   extraRows = [],
-  footer,
-}: EntityInfoPopoverProps) {
+}: Omit<EntityInfoPopoverProps, "title" | "footer">) {
   const candidates: (Omit<Row, "value"> & { value: string | null })[] = [
     { label: "ID", value: id.slice(0, 8) },
     ...extraRows,
@@ -172,28 +212,6 @@ export function EntityInfoPopover({
   );
 
   return (
-    <Popover>
-      <IconTooltip label={title}>
-        <PopoverTrigger asChild>
-          {/* Top-bar button per DS iedpv: 36×36, no border, bg-background,
-              muted icon → foreground on hover. */}
-          <button
-            type="button"
-            aria-label={title}
-            className="inline-flex items-center justify-center size-9 rounded-lg bg-background text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
-          >
-            <Info className="w-[18px] h-[18px]" />
-          </button>
-        </PopoverTrigger>
-      </IconTooltip>
-      <PopoverContent
-        align="end"
-        side="bottom"
-        sideOffset={8}
-        className="w-[300px] p-5"
-      >
-        <h2 className="text-sm font-semibold mb-3.5">{title}</h2>
-        <div className="h-px bg-border -mx-5 mb-3" />
         <dl className="flex flex-col gap-2">
           {rows.map((r) => (
             <div
@@ -216,13 +234,5 @@ export function EntityInfoPopover({
             </div>
           ))}
         </dl>
-        {footer && (
-          <>
-            <div className="h-px bg-border -mx-5 mt-3.5 mb-3" />
-            {footer}
-          </>
-        )}
-      </PopoverContent>
-    </Popover>
   );
 }

@@ -599,10 +599,12 @@ function ExpandedSection({
   // Общий элемент оболочки: переход объявляется (`app:navigate`), иначе отложенная
   // запись адреса «Зала» отбросила бы его (см. src/lib/hall/action-gate.ts).
   const router = useAppRouter();
-  // Раскрытие раздела сразу открывает его главную страницу — ею пользуются
-  // почти всегда (Павел, 29.11.2026). Внутри раздела — только сворачиваем.
-  const mainHref =
-    section.items.find((item) => item.href === section.main)?.href ?? section.items[0]?.href;
+  // Раскрытие раздела сразу открывает его главную страницу — только у разделов
+  // с `main` («Люди», «График работы», «Финансы», «CRM»; Павел, 29.11.2026).
+  // Остальные только раскрываются. Внутри раздела — только сворачиваем.
+  const mainHref = section.main
+    ? (section.items.find((item) => item.href === section.main)?.href ?? section.items[0]?.href)
+    : undefined;
   const toggle = () => {
     if (!isOpen) popNavIcon(icon.current);
     if (!isOpen && !hasActiveChild && mainHref) router.push(mainHref);

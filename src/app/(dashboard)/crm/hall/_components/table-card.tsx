@@ -1,7 +1,7 @@
 "use client";
 
 import type { DragEvent, MouseEvent, ReactNode } from "react";
-import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Armchair, CalendarPlus, Cake, Check, Clock, Gem, MessageSquare, RotateCcw, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -72,6 +72,8 @@ export function TableCard({
   onArrive,
   onOpen,
   drag,
+  onReopen,
+  reopening = false,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -95,6 +97,9 @@ export function TableCard({
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
   drag?: CardDrag;
+  /** Закрытый на сегодня стол — снова в работу. */
+  onReopen?: () => void;
+  reopening?: boolean;
 }) {
   const { kind, main, following } = model;
   const free = kind === "free";
@@ -132,6 +137,14 @@ export function TableCard({
           Резерв
         </Button>
       </>
+    );
+  }
+  if (kind === "closed" && canAct && isToday && onReopen) {
+    action = (
+      <Button size="sm" variant="outline" className="h-8 shrink-0" status={reopening ? "pending" : undefined} onClick={stop(onReopen)}>
+        <RotateCcw />
+        Вернуть в работу
+      </Button>
     );
   }
   if (kind === "waiting" && main && canAct) {
@@ -194,7 +207,7 @@ export function TableCard({
       </div>
 
       <div className="h-[92px] min-w-0 px-4 pt-3.5">
-        <CardBody model={model} onOpen={open} following={free ? following : null} />
+        <CardBody model={model} onOpen={open} following={free ? following : null} reason={table.closedReason} />
       </div>
 
       <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
@@ -232,14 +245,23 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen, following }: {
+function CardBody({ model, onOpen, following, reason }: {
   model: TableCardModel<HallDayReservation>;
   onOpen: (() => void) | null;
   /** Свободный стол: ближайший резерв — тихой строкой. */
   following: HallDayReservation | null;
+  /** Почему стол сегодня не используется. */
+  reason?: string | null;
 }) {
   const { kind, main, timer } = model;
-  if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
+  if (kind === "closed") {
+    return (
+      <div className="text-[13px] text-muted-foreground">
+        <p>Сегодня стол закрыт</p>
+        {reason ? <p className="mt-1 line-clamp-2 text-foreground">{reason}</p> : null}
+      </div>
+    );
+  }
   if (kind === "free") {
     return following ? <p className="text-[13px] text-muted-foreground"><NextLine r={following} free /></p> : null;
   }

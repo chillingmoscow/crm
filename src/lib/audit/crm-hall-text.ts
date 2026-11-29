@@ -271,7 +271,10 @@ export function venueTablePhrase(code: string, d: Details): { text: string; line
     case "updated": {
       if ("closedOn" in d) {
         return d.closedOn
-          ? { text: `закрыл(а) на сегодня ${label}`, lines: [`Не используется ${dayMonth(String(d.closedOn))}`] }
+          ? {
+              text: `закрыл(а) на сегодня ${label}`,
+              lines: [`Не используется ${dayMonth(String(d.closedOn))}`, ...(str(d, "reason") ? [`Причина: ${str(d, "reason")}`] : [])],
+            }
           : { text: `снова открыл(а) ${label}`, lines: [] };
       }
       const changed = fieldList(codes(d.fields), TABLE_FIELDS);

@@ -2,3 +2,45 @@
 @media (min-width: 1500px) { .frame { padding-top: 45px; } }
 @media (max-width: 1150px) { .frame { padding: 30px 26px 18px; } }
 @media (max-width: 480px) { .frame { padding: 27px 16px 18px; } }
+
+/* ── Карточка сущности: основная колонка и боковая панель «Сводка» ──────
+   Колонки решает ширина самой карточки (контейнер), а не окна: рядом с
+   панелью основной колонке остаётся не меньше 720px. Уже — панель стоит
+   под содержимым и не сворачивается. См. card-layout.tsx. */
+.cardContainer { container: card / inline-size; min-width: 0; }
+.cardBody { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.cardMain { min-width: 0; flex: 1 1 0%; }
+.cardMainInner { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.cardAsideWrap { position: relative; min-width: 0; }
+.cardAside { display: flex; flex-direction: column; gap: 16px; }
+.cardAsideHead, .cardReopen { display: none; }
+
+@container card (min-width: 1100px) {
+  .cardBody { flex-direction: row; align-items: flex-start; gap: 0; }
+  .cardMainInner[data-has-aside="true"] { max-width: 1088px; margin-inline: auto; }
+  .cardAsideWrap {
+    position: sticky; top: 24px; flex-shrink: 0; width: 372px; overflow: hidden;
+    transition: width 400ms var(--ease-soft);
+  }
+  .cardAsideWrap[data-open="false"] { width: 48px; transition-duration: 200ms; }
+  /* Видимость переключается мгновенно при показе (иначе кнопка не примет
+     фокус) и после угасания при скрытии; плавная только прозрачность. */
+  .cardAside {
+    margin-left: 32px; width: 340px;
+    transition: opacity 300ms var(--ease-soft), visibility 0s;
+  }
+  .cardAsideWrap[data-open="false"] .cardAside {
+    opacity: 0; visibility: hidden;
+    transition: opacity 150ms var(--ease-soft), visibility 0s linear 150ms;
+  }
+  .cardAsideHead { display: flex; height: 36px; align-items: center; justify-content: space-between; }
+  .cardReopen {
+    display: block; position: absolute; top: 0; right: 0;
+    opacity: 0; visibility: hidden;
+    transition: opacity 150ms var(--ease-soft), visibility 0s linear 150ms;
+  }
+  .cardAsideWrap[data-open="false"] .cardReopen {
+    opacity: 1; visibility: visible;
+    transition: opacity 300ms var(--ease-soft) 100ms, visibility 0s;
+  }
+}

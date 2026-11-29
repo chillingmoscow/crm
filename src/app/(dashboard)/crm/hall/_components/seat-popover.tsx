@@ -6,6 +6,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { capacityText, tableFit } from "@/lib/hall/capacity";
@@ -40,14 +41,21 @@ export function SeatPopover({
   onBook,
   onClose,
   onSeated,
+  onCloseToday,
 }: {
   table: HallTable;
   defaultParty: number;
   onBook: () => void;
   onClose: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  /** «Не используется сегодня»: закрыть стол на рабочий день с причиной (окно закроется). */
+  onCloseToday: (reason: string) => Promise<void>;
 }) {
   const hall = useHall();
+  // «Не используется сегодня»: переключатель раскрывает причину — без неё стол не закрыть.
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [closing, setClosing] = useState(false);
   const [party, setParty] = useState(defaultParty);
   const [guest, setGuest] = useState<GuestHit | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +89,18 @@ export function SeatPopover({
     roomy: { text: "большой стол", warn: false },
     sized: null,
   }[fit];
+
+  const closeToday = async () => {
+    if (pending || closing || !reason.trim()) return;
+    setClosing(true);
+    setError(null);
+    try {
+      await onCloseToday(reason.trim());
+    } catch (e) {
+      setError(errorText(e, "Не удалось закрыть стол на сегодня"));
+      setClosing(false);
+    }
+  };
 
   const submit = async () => {
     if (pending || blocked) return;
@@ -178,6 +198,45 @@ export function SeatPopover({
           )
         ) : (
           <Note icon={<Check />}>Резервов на стол больше нет: разместим на 3 ч.</Note>
+        )}
+
+        {!closed && (
+          <div className="flex flex-col gap-2">
+            <label className="flex items-center justify-between gap-3 text-[13px]">
+              <span>
+                Не используется сегодня
+                <span className="block text-xs text-muted-foreground">Стол пропадёт из рассадки до конца дня</span>
+              </span>
+              <Switch checked={closeOpen} disabled={pending || closing || occupied} onCheckedChange={setCloseOpen} />
+            </label>
+            {closeOpen && (
+              <>
+                <Input
+                  value={reason}
+                  maxLength={200}
+                  autoFocus
+                  placeholder="Почему стол не используется"
+                  aria-label="Почему стол не используется"
+                  onChange={(e) => setReason(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void closeToday();
+                    }
+                  }}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!reason.trim() || pending}
+                  status={closing ? "pending" : undefined}
+                  onClick={() => void closeToday()}
+                >
+                  Не использовать сегодня
+                </Button>
+              </>
+            )}
+          </div>
         )}
 
         {error && (

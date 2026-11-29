@@ -77,7 +77,7 @@ import {
   ProfileSection as FormSection,
   ProfileSectionAddButton,
 } from "@/components/shared/profile-section";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
+import { EntityInfoList } from "@/components/shared/entity-info-popover";
 import { createClient } from "@/lib/supabase/client";
 import { translateError } from "@/lib/i18n/translate-error";
 import { listAuditEvents, type AuditEvent } from "@/lib/audit/list";
@@ -95,7 +95,6 @@ import { saveStaffCard, type StaffCardChanges } from "../save-actions";
 import type { StaffProfile, StaffAccountDetails } from "../../actions";
 import type { OfficialEmploymentData } from "../../official-actions";
 import type { ActionResult } from "@/lib/actions/result";
-import { MetricStrip, Metric } from "@/components/shared/metric-strip";
 import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-money";
 import { ShiftHeatmap, formatHours } from "@/components/people/shift-heatmap";
 import { tenureLabel } from "@/lib/people/staff-activity";
@@ -140,7 +139,13 @@ import { pendingEarnedHint } from "@/lib/payroll/pay-sheet";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { ProfilePageFrame } from "@/components/shared/page-frame";
+import {
+  CardBody,
+  CardLayoutFrame,
+  SummaryAction,
+  SummaryCard,
+  SummaryStat,
+} from "@/components/shared/card-layout";
 import { SaveBarScope, SaveBarSection } from "@/components/shared/save-bar";
 
 type TabKey = "pay" | "main" | "documents" | "history" | "activity" | "danger";
@@ -262,7 +267,7 @@ function JournalPlaceholder({
 }) {
   if (failed) {
     return (
-      <div className="mx-auto w-full max-w-[720px]">
+      <div className="w-full">
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
@@ -278,7 +283,7 @@ function JournalPlaceholder({
   }
   return (
     <div
-      className="mx-auto flex w-full max-w-[720px] flex-col gap-4"
+      className="flex w-full flex-col gap-4"
       aria-busy
       aria-label="Загружаем события"
     >
@@ -358,9 +363,10 @@ export function StaffDetailPage({
   const [activeTab, setActiveTab] = useState<TabKey>(
     initialTab === "pay" && !canViewPay ? "main" : initialTab,
   );
-  // «Журнал» и «Активность» грузятся при открытии вкладки, а не в рендере
-  // карточки: первая загрузка — скелетон, повторное открытие показывает
-  // прежнюю ленту сразу и тихо обновляет её в фоне.
+  // «Журнал» грузится сразу после открытия карточки (его три последних
+  // события видны в «Сводке»), «Активность» — при открытии вкладки. Первая
+  // загрузка — скелетон, повторное открытие показывает прежнюю ленту сразу и
+  // тихо обновляет её в фоне.
   const [journal, setJournal] = useState<Record<JournalKind, JournalState>>({
     history: EMPTY_JOURNAL,
     activity: EMPTY_JOURNAL,
@@ -401,11 +407,12 @@ export function StaffDetailPage({
     },
     [canViewAudit, profile.id],
   );
-  // Документы, оплата и сохранение карточки пишут в журнал: открытую ленту
-  // обновляем, закрытая обновится при следующем открытии.
+  // Документы, оплата и сохранение карточки пишут в журнал. «Журнал»
+  // перечитываем всегда — его последние события видны в «Сводке»;
+  // «Активность» — только открытую, закрытая обновится при открытии.
   const refreshDocumentHistory = () => {
-    if (activeTab === "history" || activeTab === "activity")
-      loadJournal(activeTab);
+    if (canViewAudit) loadJournal("history");
+    if (activeTab === "activity") loadJournal("activity");
   };
   // Тепловая карта смен — при открытии «Активности», как и лента событий.
   // denied — сервер ответил «нечего показать» (права на график и зарплату
@@ -997,6 +1004,124 @@ export function StaffDetailPage({
     }
   };
 
+  // ── Боковая панель ───────
+  // Последние события в панели видны сразу, без открытия «Журнала».
+  useEffect(() => {
+    if (canViewAudit) loadJournal("history");
+  }, [canViewAudit, loadJournal]);
+
+  const heatmapSection = (
+    <FormSection title="Смены за год">
+                      {heatmap.data ? (
+                        <ShiftHeatmap hours={heatmap.data.hours} today={heatmap.data.today} />
+                      ) : heatmap.denied ? (
+                        <p className="text-sm text-muted-foreground">
+                          Смены видны с доступом к графику или к зарплате
+                        </p>
+                      ) : heatmap.failed ? (
+                        <div
+                          role="alert"
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+                        >
+                          Не удалось загрузить смены
+                          <Button type="button" size="sm" variant="outline" onClick={loadHeatmap}>
+                            <RotateCcw className="mr-2 size-3.5" />
+                            Повторить
+                          </Button>
+                        </div>
+                      ) : (
+                        <div aria-busy aria-label="Загружаем смены" className="flex flex-col gap-4">
+                          <Skeleton className="h-4 w-48" />
+                          <Skeleton className="h-[98px] w-full rounded-md" />
+                        </div>
+                      )}
+    </FormSection>
+  );
+
+  const recentEvents = canViewAudit ? (
+    <SummaryCard
+      title="Последние события"
+      action={<SummaryAction onClick={() => setActiveTab("history")}>Весь журнал</SummaryAction>}
+    >
+      {journal.history.page ? (
+        journal.history.page.events.length ? (
+          <EntityAuditTab
+            mode="entity"
+            entityType="staff"
+            entityId={profile.id}
+            canView
+            filterable={false}
+            initialEvents={journal.history.page.events.slice(0, 3)}
+            initialHasMore={false}
+          />
+        ) : (
+          <p className="text-sm text-muted-foreground">Событий пока нет</p>
+        )
+      ) : journal.history.failed ? (
+        <p className="text-sm text-destructive">Не удалось загрузить события</p>
+      ) : (
+        <Skeleton className="h-24 w-full rounded-md" />
+      )}
+    </SummaryCard>
+  ) : null;
+
+  const staffAside = (
+    <>
+      {monthStats && (monthStats.shifts || monthStats.earned !== undefined) && (
+        <SummaryCard title={`Итоги за ${monthName(monthStats.month)}`}>
+          <div className="grid grid-cols-2 gap-4">
+            {monthStats.earned !== undefined && (
+              <div className="col-span-2">
+                <SummaryStat
+                  label="Начислено"
+                  value={<AnimatedMoney value={monthStats.earned} />}
+                  hint={
+                    monthStats.earned === null
+                      ? "Не удалось загрузить начисления"
+                      : (pendingEarnedHint(monthStats.pending ?? []) ?? undefined)
+                  }
+                  onClick={canViewPay ? () => setActiveTab("pay") : undefined}
+                />
+              </div>
+            )}
+            {monthStats.shifts && (
+              <SummaryStat
+                label="Смены"
+                value={<AnimatedNumber value={monthStats.shifts.done} />}
+                hint={
+                  monthStats.shifts.upcoming > 0
+                    ? `ещё ${countRu(monthStats.shifts.upcoming, "смена", "смены", "смен")} по графику`
+                    : "по графику"
+                }
+              />
+            )}
+            {monthStats.shifts && (
+              <SummaryStat
+                label="Часы"
+                value={
+                  <AnimatedNumber value={monthStats.shifts.hours} digits={1} format={formatHours} />
+                }
+                hint="отработано"
+              />
+            )}
+          </div>
+        </SummaryCard>
+      )}
+      {recentEvents}
+      <SummaryCard title="О сотруднике">
+        <EntityInfoList
+          id={profile.id}
+          createdLabel="Аккаунт создан"
+          createdAt={userCreatedAt}
+          createdByName={null}
+          updatedLabel="В заведении с"
+          updatedAt={joinedAt}
+          updatedByName={null}
+        />
+      </SummaryCard>
+    </>
+  );
+
   return (
     <div className="flex-1 flex flex-col">
       <Breadcrumbs
@@ -1028,19 +1153,9 @@ export function StaffDetailPage({
             Восстановить
           </Button>
         )}
-        <EntityInfoPopover
-          title="О сотруднике"
-          id={profile.id}
-          createdLabel="Аккаунт создан"
-          createdAt={userCreatedAt}
-          createdByName={null}
-          updatedLabel="В заведении с"
-          updatedAt={joinedAt}
-          updatedByName={null}
-        />
       </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <CardLayoutFrame>
         <SaveBarScope>
         <SaveBarSection
           dirty={canEdit && isDirty}
@@ -1048,6 +1163,7 @@ export function StaffDetailPage({
           save={saveMain}
           reset={resetMain}
         />
+        <CardBody aside={staffAside}>
         <ProfileHeader
           name={displayName}
           avatarUrl={avatarUrl}
@@ -1112,48 +1228,6 @@ export function StaffDetailPage({
           )}
         </ProfileHeader>
 
-        {monthStats && (monthStats.shifts || monthStats.earned !== undefined) && (
-          <MetricStrip label={`Итоги за ${monthName(monthStats.month)}`}>
-            {monthStats.earned !== undefined && (
-              <Metric
-                primary
-                label={`Начислено за ${monthName(monthStats.month)}`}
-                value={<AnimatedMoney value={monthStats.earned} />}
-                hint={
-                  monthStats.earned === null
-                    ? "Не удалось загрузить начисления"
-                    : (pendingEarnedHint(monthStats.pending ?? []) ?? undefined)
-                }
-                onClick={canViewPay ? () => setActiveTab("pay") : undefined}
-                ariaLabel={canViewPay ? "Начислено за месяц: открыть оплату" : undefined}
-              />
-            )}
-            {monthStats.shifts && (
-              <Metric
-                label="Смены"
-                value={<AnimatedNumber value={monthStats.shifts.done} />}
-                hint={
-                  monthStats.shifts.upcoming > 0
-                    ? `Ещё ${countRu(monthStats.shifts.upcoming, "смена", "смены", "смен")} по графику`
-                    : "По графику"
-                }
-              />
-            )}
-            {monthStats.shifts && (
-              <Metric
-                label="Часы"
-                value={
-                  <AnimatedNumber
-                    value={monthStats.shifts.hours}
-                    digits={1}
-                    format={formatHours}
-                  />
-                }
-                hint="Отработано по графику"
-              />
-            )}
-          </MetricStrip>
-        )}
 
         <Tabs
           value={activeTab}
@@ -1625,7 +1699,7 @@ export function StaffDetailPage({
             <TabsContent value="pay">
               <StaffPayPanel userId={profile.id} initialMonth={initialPayMonth} />
               {canConfigurePayroll && (
-                <div className="mx-auto mt-5 w-full max-w-[720px]">
+                <div className="mt-5 w-full">
                   <EmployeeDocuments
                     target={{ userId: profile.id }}
                     sections={["uniform"]}
@@ -1805,35 +1879,7 @@ export function StaffDetailPage({
           {(canViewAudit || canViewShiftHeatmap) && (
             <TabsContent value="activity">
               <div className="flex flex-col gap-5">
-                {canViewShiftHeatmap && (
-                  <div className="mx-auto w-full max-w-[720px]">
-                    <FormSection title="Смены за год">
-                      {heatmap.data ? (
-                        <ShiftHeatmap hours={heatmap.data.hours} today={heatmap.data.today} />
-                      ) : heatmap.denied ? (
-                        <p className="text-sm text-muted-foreground">
-                          Смены видны с доступом к графику или к зарплате
-                        </p>
-                      ) : heatmap.failed ? (
-                        <div
-                          role="alert"
-                          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-                        >
-                          Не удалось загрузить смены
-                          <Button type="button" size="sm" variant="outline" onClick={loadHeatmap}>
-                            <RotateCcw className="mr-2 size-3.5" />
-                            Повторить
-                          </Button>
-                        </div>
-                      ) : (
-                        <div aria-busy aria-label="Загружаем смены" className="flex flex-col gap-4">
-                          <Skeleton className="h-4 w-48" />
-                          <Skeleton className="h-[98px] w-full rounded-md" />
-                        </div>
-                      )}
-                    </FormSection>
-                  </div>
-                )}
+                {canViewShiftHeatmap && heatmapSection}
                 {canViewAudit &&
                   (journal.activity.page ? (
                     <EntityAuditTab
@@ -1870,8 +1916,9 @@ export function StaffDetailPage({
             </TabsContent>
           )}
         </Tabs>
+        </CardBody>
         </SaveBarScope>
-      </ProfilePageFrame>
+      </CardLayoutFrame>
 
       <ConfirmDialog
         open={Boolean(docToDelete)}

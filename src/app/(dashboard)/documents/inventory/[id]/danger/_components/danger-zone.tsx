@@ -25,7 +25,7 @@ export function DangerZone({
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[720px]">
+    <div className="w-full min-w-0">
       <ProfileDangerAction
         icon={Trash2}
         title="Удалить акт"

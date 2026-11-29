@@ -11,7 +11,6 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { listLegalEntities } from "@/lib/org/legal-entities";
 import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
-import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { getVenueArchiveImpact } from "../actions";
 import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
@@ -81,7 +80,7 @@ export default async function VenueDetailServerPage({
   let halls: VenueHallRow[] = [];
   let tables: VenueTableRow[] = [];
   if (canManageTables && !venue.archived_at) {
-    const [hallsRes, tablesRes, today] = await Promise.all([
+    const [hallsRes, tablesRes] = await Promise.all([
       supabase
         .from("venue_halls")
         .select("id, name")
@@ -90,11 +89,10 @@ export default async function VenueDetailServerPage({
         .order("created_at"),
       supabase
         .from("venue_tables")
-        .select("id, hall_id, code, name, comfort_guests, max_guests, seating_note, description, quickresto_table_id, console, is_vip, vip_hour_price, sort_order, closed_on, archived_at")
+        .select("id, hall_id, code, name, comfort_guests, max_guests, seating_note, description, quickresto_table_id, console, is_vip, vip_hour_price, sort_order, archived_at")
         .eq("venue_id", venueId)
         .order("sort_order")
         .order("code"),
-      venueBusinessDateNow(venueId),
     ]);
     halls = hallsRes.data ?? [];
     tables = (tablesRes.data ?? []).map((t) => ({
@@ -110,7 +108,6 @@ export default async function VenueDetailServerPage({
       console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
       isVip: t.is_vip,
       vipHourPrice: t.vip_hour_price == null ? null : Number(t.vip_hour_price),
-      closedToday: t.closed_on === today,
       archived: t.archived_at != null,
     }));
   }

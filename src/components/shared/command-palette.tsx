@@ -23,8 +23,8 @@ import {
   ClipboardList,
   CornerDownLeft,
   FileBadge2,
+  House,
   Keyboard,
-  LayoutDashboard,
   Moon,
   Receipt,
   Search,
@@ -215,7 +215,7 @@ function Palette({
 
   const pages = useMemo<Entry[]>(() => {
     const list: Entry[] = [
-      { id: "page:/dashboard", title: "Главная", icon: LayoutDashboard, keywords: "сегодня дашборд", run: () => go("/dashboard") },
+      { id: "page:/dashboard", title: "Главная", icon: House, keywords: "сегодня дашборд", run: () => go("/dashboard") },
     ];
     for (const section of NAV_SECTIONS) {
       if (!navSectionVisible(section, perms, activeRoleCode)) continue;

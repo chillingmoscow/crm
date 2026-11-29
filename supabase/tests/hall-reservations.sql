@@ -760,6 +760,7 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  perform pg_temp.cmd('no_show',x,'{}');
  perform pg_temp.cmd('revert',x,'{}');
  if (select state from public.reservations where id=x)<>'booked' or (select active from public.reservation_tables where reservation_id=x) is not true then raise exception 'No-show undo did not restore the booking';end if;
+ if (select details->>'reverted' from public.audit_logs where entity_id=x and action_code='crm.reservation.reverted') is distinct from 'no_show' then raise exception 'No-show undo audit missing';end if;
  -- Older than 5 minutes: refused.
  perform pg_temp.cmd('no_show',x,'{}');
  update private.crm_reservation_requests set created_at=now()-interval '6 minutes' where reservation_id=x and action='no_show' and reverted_at is null;
@@ -769,6 +770,18 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  perform pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Took the table'),'startsAt',now()+interval '30 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(t1),'channel','call'));
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',c,'{}'),'Стол U1 уже занят в это время: QA Took the table');
  if (select state from public.reservations where id=c)<>'cancelled' then raise exception 'Refused undo changed the booking';end if;
+ -- The author lost the cancel right after cancelling: the undo is refused by right, not only by authorship.
+ insert into public.role_permissions(role_id,permission_id,granted)
+  select uvr.role_id,p.id,true from public.user_venue_roles uvr cross join public.permissions p
+  where uvr.user_id=current_setting('test.m')::uuid and uvr.venue_id=v and p.code='crm.cancel_reservation';
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Undo no right'),'startsAt',now()+interval '3 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(t2),'channel','call'))->>'id')::uuid;
+ perform pg_temp.as_user(current_setting('test.m'));
+ perform pg_temp.cmd('cancel',x,'{}');
+ delete from public.role_permissions rp using public.permissions p,public.user_venue_roles uvr
+  where rp.permission_id=p.id and p.code='crm.cancel_reservation' and rp.role_id=uvr.role_id and uvr.user_id=current_setting('test.m')::uuid and uvr.venue_id=v;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',x,'{}'),'Нет права отменять брони');
+ if (select state from public.reservations where id=x)<>'cancelled' then raise exception 'Undo without the right changed the booking';end if;
+ perform pg_temp.as_user(current_setting('test.u'));
  raise notice 'PASS: cancel and no-show undo';
 end $$;
 
@@ -785,6 +798,14 @@ declare b uuid;begin
   business_date=private.crm_business_date(now()-interval '13 hours','Europe/Moscow',(select day_start_hour from public.sales_settings where venue_id=current_setting('test.va')::uuid)) where id=b;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',b,'{"wishes":"У окна"}'),'Этот день уже прошёл');
  perform pg_temp.cmd('no_show',b,'{}');
+ -- A walk-in starts now: always today's business day, the rule does not touch it.
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)
+  select account_id,venue_id,hall_id,'P1','QA walk-in today',1,4,31 from public.venue_tables where id=pg_temp.tbl('1');
+ b:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('P1')),'partySize',2))->>'id')::uuid;
+ if (select state||'/'||business_date from public.reservations where id=b)
+  <>'seated/'||private.crm_business_date(now(),'Europe/Moscow',(select day_start_hour from public.sales_settings where venue_id=current_setting('test.va')::uuid))
+  then raise exception 'Walk-in affected by the past-day rule';end if;
+ perform pg_temp.cmd('finish',b,'{}');
  raise notice 'PASS: past business day refused for bookings';
 end $$;
 
@@ -851,7 +872,7 @@ drop function public.qa_steal_phone();
 -- tenancy: a reservation, a table or a guest of another venue or account is refused
 do $$
 declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;vb uuid;hb uuid;tb uuid;rb uuid;own uuid;
- other uuid;ac uuid;vc uuid;gc uuid;g uuid;hid bigint;begin
+ other uuid;ac uuid;vc uuid;gc uuid;g uuid;hid bigint;rq uuid:=gen_random_uuid();begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  insert into public.venues(account_id,name)values(a,'QA second hall venue')returning id into vb;
  insert into public.venue_halls(venue_id,name)values(vb,'QA hall B')returning id into hb;
@@ -884,10 +905,12 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  -- The guest of the network keeps its history when the venue it was written in is deleted.
  g:=pg_temp.guest_of(own);
  insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,actor_name,reason)values(g,a,vb,'update',1,'QA','Запись в другом заведении')returning id into hid;
- insert into private.crm_guest_requests(id,account_id,venue_id,actor_id,input_hash,result)values(gen_random_uuid(),a,vb,current_setting('test.u')::uuid,'x','{}');
+ insert into private.crm_guest_requests(id,account_id,venue_id,actor_id,input_hash,result)values(rq,a,vb,current_setting('test.u')::uuid,'x','{"id":"kept"}');
  delete from public.venues where id=vb;
  if (select venue_id from private.crm_guest_history where id=hid) is not null or not exists(select 1 from private.crm_guest_history where id=hid) then raise exception 'Guest history lost with the venue';end if;
  if not exists(select 1 from jsonb_array_elements(public.crm_guest_detail(v,g)->'history')e where (e->>'id')::bigint=hid) then raise exception 'Guest card does not show history of a deleted venue';end if;
+ -- The request key survives too, without a venue, and still answers its result.
+ if (select venue_id is null and result->>'id'='kept' from private.crm_guest_requests where id=rq) is not true then raise exception 'Guest request key lost or kept its venue';end if;
  raise notice 'PASS: tenancy of reservation commands; guest history survives venue delete';
 end $$;
 

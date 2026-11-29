@@ -62,7 +62,7 @@ const commandSchema = z.object({
 export async function reservationCommand(
   action: ReservationAction,
   command: ReservationCommandInput,
-): Promise<ActionResult<{ id: string; revision: number; carsDropped?: number; lateMin?: number }>> {
+): Promise<ActionResult<{ id: string; revision: number; carsDropped?: number; carsCapped?: boolean; lateMin?: number }>> {
   return actionResult(async () => {
     if (!Object.hasOwn(reservationInputSchema, action)) throw new Error("Неизвестное действие");
     const schema = reservationInputSchema[action];
@@ -79,13 +79,16 @@ export async function reservationCommand(
     });
     if (error) throw new Error(error.message);
     const out = z.object({
-      id: z.string(), revision: z.number(), carsDropped: z.number().int().optional(), lateMin: z.number().int().optional(),
+      id: z.string(), revision: z.number(), carsDropped: z.number().int().optional(), carsCapped: z.boolean().optional(),
+      lateMin: z.number().int().optional(),
     }).parse(data);
-    // carsDropped — сколько новых номеров машин не вошло в карточку гостя (там до 20);
+    // carsDropped — сколько новых номеров машин не вошло в карточку гостя (там до 20;
+    // число — только с правом на подробности, без него — carsCapped);
     // lateMin — опоздание, записанное при посадке.
     return {
       id: out.id, revision: out.revision,
       ...(out.carsDropped ? { carsDropped: out.carsDropped } : {}),
+      ...(out.carsCapped ? { carsCapped: true } : {}),
       ...(out.lateMin !== undefined ? { lateMin: out.lateMin } : {}),
     };
   }, "Не удалось сохранить бронь");

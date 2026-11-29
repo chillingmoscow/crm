@@ -250,6 +250,8 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         sentDetails.current = detailsJson;
         if (res.carsDropped) {
           toast.info(`В карточке гостя уже 20 машин: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в бронь`);
+        } else if (res.carsCapped) {
+          toast.info("Не все номера машин поместились в карточку гостя — они записаны в бронь");
         }
         // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
         setCreated((c) => (c ? { ...c, revision } : c));

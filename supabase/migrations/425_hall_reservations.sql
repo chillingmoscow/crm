@@ -118,7 +118,7 @@ create index reservation_tables_table on public.reservation_tables(account_id,ta
 -- ссылку. Брони заведения удаляются первыми, до каскада по столам.
 create function public.venues_purge_reservations() returns trigger language plpgsql security definer set search_path=public,pg_catalog as $$
 begin
- delete from public.reservations where venue_id=old.id;
+ delete from public.reservations where account_id=old.account_id and venue_id=old.id;
  return old;
 end $$;
 revoke all on function public.venues_purge_reservations() from public,anon,authenticated,service_role;
@@ -707,7 +707,10 @@ begin
    'guest',(select private.crm_guest_name(g,p_venue) from private.crm_guests g where g.id=r.guest_id))||extra);
  -- Посадка отдаёт записанное опоздание (уведомление хостес), «Детали» — сколько номеров
  -- машин не вошло в карточку гостя (там до 20).
- result:=jsonb_build_object('id',r.id,'revision',r.revision)||case when cars_dropped>0 then jsonb_build_object('carsDropped',cars_dropped) else '{}' end
+ -- Число не вошедших номеров — только с правом на подробности гостя (иначе оно говорит,
+ -- сколько машин у гостя); без права — только признак, что вошли не все.
+ result:=jsonb_build_object('id',r.id,'revision',r.revision)||case when cars_dropped=0 then '{}'
+   when public.has_permission('crm.view_guest_details') then jsonb_build_object('carsDropped',cars_dropped) else '{"carsCapped":true}' end
   ||case when p_action='seat' then jsonb_build_object('lateMin',r.late_min) else '{}' end;
  insert into private.crm_reservation_requests(id,account_id,venue_id,actor_id,action,reservation_id,input_hash,result,before_state)
   values(p_request,a,p_venue,uid,p_action,r.id,hash,result,case when bf.id is not null then to_jsonb(bf) end);

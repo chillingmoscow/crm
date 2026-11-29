@@ -84,9 +84,10 @@ export function useRequestKeys() {
 
 /**
  * «Пришли», «Закрыть стол» и «Отменить» из уведомления — общие для видов
- * «Столы», «Резервы» и мини-карточки брони. «Пришли» при опоздании больше 15
- * минут сначала спрашивает хостес (`lateAsk` — отрисуйте `LateArrivalDialog`):
- * до 15 минут опоздания нет, а «Пришли» могли нажать позже, чем гости пришли.
+ * «Столы», «Резервы» и мини-карточки брони. «Пришли» — одно нажатие: опоздание
+ * больше 15 минут записывается сразу (до 15 минут опоздания нет). Вопрос хостес
+ * (`lateAsk`, `LateArrivalDialog`) сейчас не задаётся — код окна оставлен на случай,
+ * если к нему вернутся.
  *
  * Ключ запроса на действие с бронью (действие + бронь + ревизия) живёт в
  * `requestFor`: повтор после сетевой ошибки уходит с тем же ключом, и база
@@ -161,17 +162,14 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   const settle = useRef<((ok: boolean) => void) | null>(null);
 
   /**
-   * «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». Опоздание
-   * больше 15 минут — сначала вопрос хостес; промис ждёт её ответа (закрыли окно — false).
+   * «Пришли»: резерв → «сидят» одним нажатием, уведомление с опозданием и «Отменить».
+   * Опоздание больше 15 минут записывается сразу (`late: true`), без вопроса хостес
+   * (решение Павла 30.11.2026: лишнее нажатие); ошиблись — «Отменить» в уведомлении.
    */
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
     if (inFlight.current.has(r.id) || settle.current) return false;
     const lateMin = Math.max(0, hall.nowMin - r.startMin);
-    if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
-    return new Promise<boolean>((resolve) => {
-      settle.current = resolve;
-      setAsking({ r, tables, onError, lateMin });
-    });
+    return seat(r, tables, onError, lateNeedsChoice(lateMin) ? true : undefined);
   }, [hall.nowMin, seat]);
 
   const finishAsk = useCallback((ok: boolean) => {

@@ -171,7 +171,7 @@ function ViewMenu() {
             options={[{ value: 0, label: "Авто" }, ...HALL_COLUMN_OPTIONS.map((n) => ({ value: n, label: String(n) }))]}
             onChange={(v) => hall.setColumns(v === 0 ? null : (v as HallColumns))}
           />
-          {/* Временно: сравнить варианты карточки стола на живых данных. */}
+          {/* Вид карточки стола — выбор сотрудника в этом браузере. */}
           <p className="pb-2 pt-3 text-xs font-medium text-muted-foreground">Вид карточки</p>
           <SegmentSwitch
             ariaLabel="Вид карточки"

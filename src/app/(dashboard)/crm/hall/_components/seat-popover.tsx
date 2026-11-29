@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Armchair, CalendarPlus, Check, Clock, Minus, Plus, Search, X } from "lucide-react";
+import { AlertTriangle, Check, Clock, Minus, Plus, Search, X } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -248,11 +248,9 @@ export function SeatPopover({
 
       <div className="flex gap-2 border-t px-4 py-3">
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
-          <CalendarPlus />
           Резерв
         </Button>
         <Button size="sm" className="flex-1" disabled={blocked} status={pending ? "pending" : undefined} onClick={() => void submit()}>
-          <Armchair />
           Разместить
         </Button>
       </div>

@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  createContext,
   useCallback,
+  useContext,
   useState,
   type HTMLAttributes,
   type ReactNode,
@@ -10,7 +12,7 @@ import { ChevronsLeft, ChevronsRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { CARD_ASIDE_COOKIE } from "./card-layout-cookie";
-import { PageFrame } from "./page-frame";
+import frameStyles from "./page-frame.module.css";
 
 /**
  * ПРОБА раскладки карточки сущности на широком экране (29.11.2026):
@@ -24,12 +26,36 @@ import { PageFrame } from "./page-frame";
  * Метка `data-card-layout` на рамке: по ней общие компоненты (вкладки,
  * журнал, расчёт оплаты) не центрируются в 720px.
  */
-/** Рамка пробной карточки: `PageFrame` на всю ширину. */
+const AsideState = createContext<{ hidden: boolean; toggle: () => void } | null>(null);
+
+/**
+ * Свёрнута ли сводка — одно состояние на всё приложение. Раскладка дашборда
+ * читает cookie на сервере и отдаёт сюда, поэтому страница и её скелетон
+ * сразу рисуются в нужном виде, а переходы между карточками его сохраняют.
+ */
+export function CardAsideProvider({
+  initialHidden,
+  children,
+}: {
+  initialHidden: boolean;
+  children: ReactNode;
+}) {
+  const [hidden, setHidden] = useState(initialHidden);
+  const toggle = useCallback(() => {
+    setHidden((prev) => {
+      document.cookie = `${CARD_ASIDE_COOKIE}=${prev ? "0" : "1"}; path=/; max-age=31536000; samesite=lax`;
+      return !prev;
+    });
+  }, []);
+  return <AsideState.Provider value={{ hidden, toggle }}>{children}</AsideState.Provider>;
+}
+
+/** Рамка карточки: `PageFrame` на всю ширину. */
 export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <PageFrame
+    <div
       data-card-layout="sidebar"
-      className={cn("flex min-w-0 flex-col gap-6", className)}
+      className={cn(frameStyles.frame, "flex min-w-0 flex-col gap-6", className)}
       {...props}
     />
   );
@@ -46,28 +72,21 @@ export function CardLayoutFrame({ className, ...props }: HTMLAttributes<HTMLDivE
  * открытии, 200 мс при закрытии, `--ease-soft`). Состояние — в cookie
  * (`CARD_ASIDE_COOKIE`): сервер сразу рисует страницу и скелетон в нужном
  * виде, шапка не прыгает и аватар перелетает из списка точно на место.
+ * Без `aside` (акт, настройки, интеграции) содержимое на всю ширину рамки:
+ * там широкие таблицы и списки.
  */
-export function CardBody({
-  aside,
-  initialHidden = false,
-  children,
-}: {
-  aside?: ReactNode;
-  initialHidden?: boolean;
-  children: ReactNode;
-}) {
-  const [hidden, setHidden] = useState(initialHidden);
-  const toggle = useCallback(() => {
-    setHidden((prev) => {
-      document.cookie = `${CARD_ASIDE_COOKIE}=${prev ? "0" : "1"}; path=/; max-age=31536000; samesite=lax`;
-      return !prev;
-    });
-  }, []);
+export function CardBody({ aside, children }: { aside?: ReactNode; children: ReactNode }) {
+  const state = useContext(AsideState);
+  const [localHidden, setLocalHidden] = useState(false);
+  const hidden = state ? state.hidden : localHidden;
+  const toggle = state ? state.toggle : () => setLocalHidden((prev) => !prev);
   const open = !hidden;
   return (
     <div className="flex min-w-0 flex-col gap-6 xl:flex-row xl:items-start xl:gap-0">
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 flex-col gap-6 xl:mx-auto xl:max-w-[1088px]">{children}</div>
+        <div className={cn("flex min-w-0 flex-col gap-6", aside && "xl:mx-auto xl:max-w-[1088px]")}>
+          {children}
+        </div>
       </div>
       {aside ? (
         <div

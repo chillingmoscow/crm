@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
+import { CardAsideProvider } from "@/components/shared/card-layout";
+import { CARD_ASIDE_COOKIE } from "@/components/shared/card-layout-cookie";
 import { getCachedUser, getCachedActiveAccountId, getCachedPermissions, createClient } from "@/lib/supabase/server";
 import { SidebarInset } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -177,6 +179,7 @@ export default async function DashboardLayout({
     // Должно совпадать с вложенным TooltipProvider в SidebarProvider
     // (components/ui/sidebar.tsx), иначе значение оттуда перекрывает это.
     <WorkspaceAppearance>
+    <CardAsideProvider initialHidden={cookieStore.get(CARD_ASIDE_COOKIE)?.value === "1"}>
     <TooltipProvider delayDuration={500} skipDelayDuration={500}>
     <WorkspaceSidebarProvider
       appDefaultOpen={sidebarDefaultOpen}
@@ -245,6 +248,7 @@ export default async function DashboardLayout({
       </SidebarInset>
     </WorkspaceSidebarProvider>
     </TooltipProvider>
+    </CardAsideProvider>
     </WorkspaceAppearance>
   );
 }

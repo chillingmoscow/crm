@@ -1,5 +1,4 @@
 import { CardBody, CardLayoutFrame } from "@/components/shared/card-layout";
-import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StaffCardLoadingHeader } from "./_components/staff-card-loading-header";
 
@@ -8,11 +7,11 @@ import { StaffCardLoadingHeader } from "./_components/staff-card-loading-header"
  * `card-layout.tsx`): шапка, вкладки и секции слева, панель справа. Шапка
  * стоит ровно там, где будет настоящая, — сюда перелетает аватар из списка.
  */
-export default async function StaffCardLoading() {
+export default function StaffCardLoading() {
   return (
     <CardLayoutFrame aria-label="Загружаем карточку сотрудника" aria-busy>
       <CardBody
-        initialHidden={await readCardAsideHidden()}
+       
         aside={
           <>
             <Skeleton className="h-36 rounded-[14px]" />

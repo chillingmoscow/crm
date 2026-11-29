@@ -13,8 +13,7 @@ import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { AnimatedNumber } from "@/components/shared/animated-money";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
+import { AsideEvents, AsideInfo } from "@/components/shared/card-aside";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
@@ -125,63 +124,9 @@ export function BankAccountDetail({
     });
   };
 
-  return (
-    <div className="flex flex-1 flex-col">
-      <Breadcrumbs
-        items={[
-          { label: "Финансы" },
-          { label: "Счета и кассы", href: "/finance/accounts" },
-          { label: row.name },
-        ]}
-      />
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О счёте"
-          id={row.id}
-          createdLabel="Создан"
-          updatedLabel="Изменён"
-          createdAt={row.created_at}
-          createdByName={createdByName}
-          updatedAt={row.updated_at}
-          updatedByName={updatedByName}
-        />
-      </PageHeaderActions>
-
-      <ProfilePageFrame>
-        <SaveBarScope>
-          <ProfileHeader
-            name={row.name}
-            wrapName
-            avatar={<BankAccountIcon type={row.type} size="header" />}
-            actions={
-              isArchived && isOwner ? (
-                <Button variant="outline" size="sm" onClick={() => setRestoreOpen(true)}>
-                  <RotateCcw className="size-4" />
-                  Вернуть из архива
-                </Button>
-              ) : undefined
-            }
-          >
-            {context ? <span className="text-sm text-muted-foreground">{context}</span> : null}
-            {isArchived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
-          </ProfileHeader>
-
-          <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
-            <ProfileTabsList>
-              <TabsTrigger value="main">Основное</TabsTrigger>
-              {canViewAudit && <TabsTrigger value="history">Журнал</TabsTrigger>}
-              {showDanger && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
-            </ProfileTabsList>
-
-            {/* Смонтирована всегда: правка не теряется при переходе на другую
-                вкладку, полоса сохранения видна везде. */}
-            <TabsContent value="main" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
-              {isArchived ? (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-                  Счёт в архиве{row.deleted_at ? ` с ${formatDayMonth(row.deleted_at)}` : ""} и не предлагается в
-                  новых операциях. Прежние операции и баланс сохранены
-                </div>
-              ) : null}
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md).
+  const aside = (
+    <>
               <ProfileSection
                 title="Баланс"
                 description="Складывается из операций по счёту, вручную не меняется"
@@ -220,6 +165,72 @@ export function BankAccountDetail({
                   </span>
                 </div>
               </ProfileSection>
+      {canViewAudit && (
+        <AsideEvents
+          entityType="bank_account"
+          entityId={row.id}
+          events={initialAuditEvents}
+          onOpenAll={() => setTab("history")}
+        />
+      )}
+      <AsideInfo
+            title="О счёте"
+            id={row.id}
+            createdLabel="Создан"
+            updatedLabel="Изменён"
+            createdAt={row.created_at}
+            createdByName={createdByName}
+            updatedAt={row.updated_at}
+            updatedByName={updatedByName}
+      />
+    </>
+  );
+
+  return (
+    <div className="flex flex-1 flex-col">
+      <Breadcrumbs
+        items={[
+          { label: "Финансы" },
+          { label: "Счета и кассы", href: "/finance/accounts" },
+          { label: row.name },
+        ]}
+      />
+
+      <ProfilePageFrame aside={aside}>
+        <SaveBarScope>
+          <ProfileHeader
+            name={row.name}
+            wrapName
+            avatar={<BankAccountIcon type={row.type} size="header" />}
+            actions={
+              isArchived && isOwner ? (
+                <Button variant="outline" size="sm" onClick={() => setRestoreOpen(true)}>
+                  <RotateCcw className="size-4" />
+                  Вернуть из архива
+                </Button>
+              ) : undefined
+            }
+          >
+            {context ? <span className="text-sm text-muted-foreground">{context}</span> : null}
+            {isArchived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
+          </ProfileHeader>
+
+          <Tabs value={tab} onValueChange={(v) => setTab(v as TabKey)}>
+            <ProfileTabsList>
+              <TabsTrigger value="main">Основное</TabsTrigger>
+              {canViewAudit && <TabsTrigger value="history">Журнал</TabsTrigger>}
+              {showDanger && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
+            </ProfileTabsList>
+
+            {/* Смонтирована всегда: правка не теряется при переходе на другую
+                вкладку, полоса сохранения видна везде. */}
+            <TabsContent value="main" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
+              {isArchived ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+                  Счёт в архиве{row.deleted_at ? ` с ${formatDayMonth(row.deleted_at)}` : ""} и не предлагается в
+                  новых операциях. Прежние операции и баланс сохранены
+                </div>
+              ) : null}
               {canViewTransactions ? (
                 <>
                   {reconciliationsError ? (

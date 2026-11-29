@@ -100,8 +100,6 @@ type Props = {
   initialAuditHasMore: boolean;
   /** Сотрудники на должности — для боковой панели; `null` — нет доступа. */
   roleStaff?: { id: string; name: string; avatarUrl: string | null }[] | null;
-  /** Боковая панель скрыта (cookie) — первая отрисовка без прыжка. */
-  asideHidden?: boolean;
 };
 
 type TabKey = "main" | "permissions" | "compensation" | "history" | "danger";
@@ -123,7 +121,6 @@ export function RoleDetailPage({
   initialAuditEvents,
   initialAuditHasMore,
   roleStaff = null,
-  asideHidden = false,
 }: Props) {
   const router = useRouter();
   const [rolePermissions, setRolePerms] = useState(initialRolePerms);
@@ -316,7 +313,7 @@ export function RoleDetailPage({
 
       {/* Page body */}
       <CardLayoutFrame>
-        <CardBody aside={roleAside} initialHidden={asideHidden}>
+        <CardBody aside={roleAside}>
         {(() => {
           // 56px плитка с иконкой должности вместо фото: сущность не человек.
           const HeaderIcon = iconForRole(role.code, iconValue);

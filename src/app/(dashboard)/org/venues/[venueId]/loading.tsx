@@ -1,13 +1,12 @@
 import { CardBody, CardLayoutFrame } from "@/components/shared/card-layout";
-import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** Скелетон карточки заведения в раскладке с боковой панелью (проба). */
-export default async function OrgVenuesVenueidLoading() {
+export default function OrgVenuesVenueidLoading() {
   return (
     <CardLayoutFrame aria-label="Загружаем заведение" aria-busy>
       <CardBody
-        initialHidden={await readCardAsideHidden()}
+       
         aside={
           <>
             <Skeleton className="h-28 rounded-[14px]" />

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowUpRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import type { PayrollData } from "@/lib/payroll/types";
 import { loadPayroll } from "../actions";
@@ -55,7 +55,7 @@ export function EmployeePayrollPage({
   if (!employee)
     return <div className="p-6 text-sm text-muted-foreground">Расчёт сотрудника недоступен.</div>;
   return (
-    <PageFrame className="min-w-0">
+    <ProfilePageFrame>
       <Breadcrumbs
         items={[
           { label: "Люди" },
@@ -63,7 +63,7 @@ export function EmployeePayrollPage({
           { label: employee.name },
         ]}
       />
-      <div className="mx-auto mb-6 flex w-full max-w-[720px] flex-wrap items-center gap-4">
+      <div className="flex w-full flex-wrap items-center gap-4">
         <span className="grid size-14 shrink-0 place-items-center overflow-hidden rounded-full bg-muted text-xl font-medium text-muted-foreground">
           {employee.avatar_url ? (
             <img src={avatarImageUrl(employee.avatar_url, 128)} alt="" className="size-full object-cover" />
@@ -98,10 +98,10 @@ export function EmployeePayrollPage({
       />
       {/* У сотрудника без карточки (разовый из Quick Resto) документы — здесь. */}
       {!employee.local_user_id && data.permissions.includes("payroll.configure") && (
-        <div className="mx-auto mt-5 w-full max-w-[720px]">
+        <div className="w-full">
           <EmployeeDocuments target={{ employeeId: employee.id }} />
         </div>
       )}
-    </PageFrame>
+    </ProfilePageFrame>
   );
 }

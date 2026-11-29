@@ -1,4 +1,4 @@
-import { PageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // Мгновенный скелетон при открытии акта: страница итогов/формы тяжёлая
@@ -6,8 +6,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 // шапки карточки: плитка 56px, название, строка контекста, вкладки.
 export default function Loading() {
   return (
-    <PageFrame aria-label="Загружаем акт" aria-busy className="flex flex-col gap-6">
-      <div className="mx-auto flex w-full max-w-[720px] flex-col gap-6">
+    <ProfilePageFrame aria-label="Загружаем акт" aria-busy>
+      <div className="flex w-full flex-col gap-6">
         <div className="flex items-center gap-4">
           <Skeleton className="size-14 rounded-[14px]" />
           <div className="flex flex-col gap-2">
@@ -22,6 +22,6 @@ export default function Loading() {
           <Skeleton key={i} className="h-16 rounded-lg" />
         ))}
       </div>
-    </PageFrame>
+    </ProfilePageFrame>
   );
 }

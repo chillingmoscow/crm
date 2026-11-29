@@ -6,7 +6,6 @@ import {
 } from "@/lib/supabase/server";
 import { listAuditEvents } from "@/lib/audit/list";
 import { asLooseDb } from "@/lib/supabase/loose";
-import { readCardAsideHidden } from "@/components/shared/card-layout-server";
 import { RoleDetailPage } from "./_components/role-detail-page";
 
 export const metadata: Metadata = { title: "Должность" };
@@ -177,7 +176,6 @@ export default async function RoleDetailServerPage({
       initialAuditEvents={auditResult.events}
       initialAuditHasMore={auditResult.hasMore}
       roleStaff={roleStaff}
-      asideHidden={await readCardAsideHidden()}
     />
   );
 }

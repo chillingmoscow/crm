@@ -154,7 +154,7 @@ const CalendarTaskReport = dynamic(
       <div
         role="status"
         aria-label="Загрузка отчёта задачи"
-        className="mx-auto h-72 w-full max-w-[720px] animate-pulse rounded-xl bg-muted motion-reduce:animate-none"
+        className="h-72 w-full animate-pulse rounded-xl bg-muted motion-reduce:animate-none"
       />
     ),
   },

@@ -55,7 +55,6 @@ export type VenueTab = "main" | "tables" | "payroll" | "inventory" | "audit";
 type TabKey = VenueTab | "danger";
 
 export function VenueDetailPage({
-  asideHidden = false,
   venue,
   initialTab,
   importedFromQuickResto,
@@ -72,8 +71,6 @@ export function VenueDetailPage({
   initialAuditEvents,
   initialAuditHasMore,
 }: {
-  /** Боковая панель скрыта (cookie) — для первой отрисовки без прыжка. */
-  asideHidden?: boolean;
   venue: VenueDetail;
   initialTab?: VenueTab;
   importedFromQuickResto: boolean;
@@ -223,7 +220,7 @@ export function VenueDetailPage({
 
       <CardLayoutFrame>
         <SaveBarScope>
-        <CardBody aside={aside} initialHidden={asideHidden}>
+        <CardBody aside={aside}>
           <ProfileHeader
             name={venue.name}
             wrapName

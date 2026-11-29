@@ -21,8 +21,7 @@ import {
 import { paletteText, type PaletteColor } from "@/lib/palette";
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import type { AuditEvent } from "@/lib/audit/list";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
+import { AsideEvents, AsideInfo } from "@/components/shared/card-aside";
 import { EmployeeIdentity } from "@/components/shared/employee-identity";
 import type { StockRuleData } from "@/app/(dashboard)/documents/writeoffs/rule-actions";
 import type { UpsellEditorData } from "@/app/(dashboard)/sales/additional/actions";
@@ -280,6 +279,30 @@ export function DepartmentDetailPage({
   const readOnly = !canManage;
   const savedHeadRole = roles.find((r) => r.id === department.head_role_id);
 
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md).
+  const aside = (
+    <>
+      {canViewAudit && (
+        <AsideEvents
+          entityType="department"
+          entityId={department.id}
+          events={initialAuditEvents}
+          onOpenAll={() => setActiveTab("history")}
+        />
+      )}
+      <AsideInfo
+            title="О подразделении"
+            id={department.id}
+            createdLabel="Создано"
+            updatedLabel="Изменено"
+            createdAt={department.created_at}
+            createdByName={createdByName}
+            updatedAt={department.updated_at}
+            updatedByName={updatedByName}
+      />
+    </>
+  );
+
   return (
     <div className="flex-1 flex flex-col">
       <Breadcrumbs
@@ -291,20 +314,8 @@ export function DepartmentDetailPage({
       />
 
       {/* Info popover в top bar справа от bell */}
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О подразделении"
-          id={department.id}
-          createdLabel="Создано"
-          updatedLabel="Изменено"
-          createdAt={department.created_at}
-          createdByName={createdByName}
-          updatedAt={department.updated_at}
-          updatedByName={updatedByName}
-        />
-      </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame aside={aside}>
         <SaveBarScope>
         <SaveBarSection
           dirty={canManage && dirty}

@@ -88,7 +88,6 @@ function PanelCard({ children }: { children: React.ReactNode }) {
 export function DayScreen({
   day,
   tab,
-  asideHidden = false,
   timezone,
   canAdjust,
   onBack,
@@ -96,8 +95,6 @@ export function DayScreen({
 }: {
   day: SalesDay;
   tab: string;
-  /** Боковая панель скрыта (cookie) — первая отрисовка без прыжка. */
-  asideHidden?: boolean;
   timezone: string;
   canAdjust: boolean;
   onBack: () => void;
@@ -385,7 +382,7 @@ export function DayScreen({
           { label: title },
         ]}
       />
-      <CardBody aside={dayAside} initialHidden={asideHidden}>
+      <CardBody aside={dayAside}>
       <ProfileHeader
         name={title}
         avatar={

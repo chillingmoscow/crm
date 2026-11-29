@@ -122,14 +122,21 @@ end $$;
 create or replace function public.crm_table_set_closed_today(p_venue uuid,p_table uuid,p_closed boolean,p_reason text)
 returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.manage_reservations');d date:=private.crm_venue_today(p_venue);
- r text:=nullif(btrim(coalesce(p_reason,'')),'');c text;n text;begin
+ r text:=nullif(btrim(coalesce(p_reason,'')),'');t public.venue_tables;begin
+ -- Сначала право, потом устройство (рабочая станция заведения) — как у команд броней.
+ if not private.crm_hall_device_allowed(p_venue) then raise exception 'Столы закрываются только с рабочей станции заведения';end if;
  if p_closed and r is null then raise exception 'Укажите причину, почему стол не используется';end if;
  if length(r)>200 then raise exception 'Причина — не длиннее 200 символов';end if;
- update public.venue_tables set closed_on=case when p_closed then d end,closed_reason=case when p_closed then r end
-  where id=p_table and venue_id=p_venue and account_id=a and archived_at is null
-  returning code,name into c,n;
+ select * into t from public.venue_tables where id=p_table and venue_id=p_venue and account_id=a and archived_at is null for update;
  if not found then raise exception 'Стол не найден или в архиве';end if;
- return jsonb_build_object('code',c,'name',n,'closedOn',case when p_closed then d end,'reason',case when p_closed then r end);
+ -- Ничего не меняется (повторное нажатие, «Отменить» после «Вернуть в работу») — без
+ -- записи: changed=false, и сервер не пишет журнал.
+ if (p_closed and t.closed_on is not distinct from d and t.closed_reason is not distinct from r)
+  or (not p_closed and t.closed_on is distinct from d) then
+  return jsonb_build_object('code',t.code,'name',t.name,'closedOn',case when p_closed then d end,'reason',case when p_closed then r end,'changed',false);
+ end if;
+ update public.venue_tables set closed_on=case when p_closed then d end,closed_reason=case when p_closed then r end where id=t.id;
+ return jsonb_build_object('code',t.code,'name',t.name,'closedOn',case when p_closed then d end,'reason',case when p_closed then r end,'changed',true);
 end $$;
 
 revoke all on function public.crm_table_set_closed_today(uuid,uuid,boolean,text) from public,anon,service_role;
@@ -141,3 +148,24 @@ do $$begin
   raise exception 'Права на crm_table_set_closed_today не применились';
  end if;
 end $$;
+
+-- Закрыть стол теперь можно только командой выше: прямую запись closed_on пользователем
+-- (политика venue_tables_update, права 432) снимаем — иначе дата ставилась бы без причины
+-- и без проверки права «менять брони».
+revoke insert(closed_on),update(closed_on) on public.venue_tables from authenticated;
+do $$begin
+ if has_column_privilege('authenticated','public.venue_tables','closed_on','update')
+  or has_column_privilege('authenticated','public.venue_tables','closed_on','insert') then
+  raise exception 'Право записи closed_on не снялось';
+ end if;
+end $$;
+
+-- «Выше/Ниже» больше нет — столы в зале идут по номеру (приложение держит порядок при
+-- каждом сохранении). Существующие залы перенумеровываем один раз: сначала номера-числа
+-- по значению, затем остальные (Bar, VIP-1) по алфавиту — как сортирует приложение.
+with o as(
+ select id,row_number()over(partition by venue_id,hall_id order by
+  (substring(code from '^[0-9]+'))::bigint nulls last,lower(code)) pos
+ from public.venue_tables where archived_at is null
+)
+update public.venue_tables t set sort_order=o.pos from o where t.id=o.id and t.sort_order is distinct from o.pos;

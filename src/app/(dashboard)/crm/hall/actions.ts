@@ -66,7 +66,11 @@ export async function setTableClosedToday(tableId: string, closed: boolean, reas
       p_venue: venueId, p_table: id, p_closed: closed, p_reason: closed ? why : "",
     });
     if (error) throw new Error(error.message);
-    const out = z.object({ code: z.string(), name: z.string(), closedOn: z.string().nullable(), reason: z.string().nullable() }).parse(data);
+    const { changed, ...out } = z.object({
+      code: z.string(), name: z.string(), closedOn: z.string().nullable(), reason: z.string().nullable(), changed: z.boolean(),
+    }).parse(data);
+    // Ничего не поменялось (повторное нажатие) — в журнал не пишем.
+    if (!changed) return;
     const [user, accountId] = await Promise.all([getCachedUser(), getCachedActiveAccountId()]);
     if (user && accountId) {
       await writeAuditEvent({

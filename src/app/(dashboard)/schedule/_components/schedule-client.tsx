@@ -89,6 +89,7 @@ import { reviewedMark, type ShiftReviewDecision } from "@/lib/payroll/shift-atte
 import { AttendanceAttentionNotice } from "@/app/(dashboard)/people/payroll/_components/attendance-attention";
 import { serverDataFresh, type AttentionSnapshot } from "@/lib/payroll/attention-snapshot";
 import {
+  employeeView,
   isScheduleView,
   schedulePrefStorageKey,
   writeSchedulePrefCookie,
@@ -122,9 +123,12 @@ import {
   DROP_REFUSED_CELL_CLASS,
   GridRowPerson,
   TODAY_CELL_CLASS,
+  OWN_ROW_CLASS,
+  OWN_SHIFT_CLASS,
 } from "./grid-row-person";
 import { toast } from "sonner";
 import { TemplateList } from "./template-list";
+import { TaskListView } from "./task-list-view";
 import { TemplateSortMenu, ViewMenu } from "./view-menu";
 import { DEFAULT_TEMPLATE_SORT, isTemplateSort, sortTemplates, type TemplateSort } from "@/lib/schedule/template-order";
 import { ScheduleImageMenu } from "./schedule-image-menu";
@@ -270,7 +274,6 @@ export function ScheduleClient({
   initial,
   section = "calendar",
   initialCalendarTasks = null,
-  initialShowTasks,
   initialDate,
   initialView,
   initialSwap,
@@ -284,10 +287,9 @@ export function ScheduleClient({
   initial: ScheduleData;
   section?: "calendar" | "templates";
   initialCalendarTasks?: CalendarTaskData | null;
-  initialShowTasks?: boolean;
   initialDate?: string;
   /** Вид из адреса (`?view=`) важнее запомненного на устройстве. */
-  initialView?: "templates" | "list" | "week";
+  initialView?: "templates" | "list" | "week" | "tasks";
   /** Заявка на замену из уведомления (`?swap=`): открыть её смену. */
   initialSwap?: string;
   /** Задача из сообщения в Telegram (`?task=`): открыть её карточку. */
@@ -343,9 +345,6 @@ export function ScheduleClient({
       setVenueOffset(null);
     }
   }, [data.timezone]);
-  const [showTasks, setShowTasks] = useState(
-    initialShowTasks ?? initialPrefs.showTasks ?? !initial.permissions.includes("schedule.view_all"),
-  );
   const [calendarTasks, setCalendarTasks] = useState(initialCalendarTasks);
   const [calendarTasksWeek, setCalendarTasksWeek] = useState(week);
   const serverTasksWeek = useRef(initialCalendarTasks ? week : null);
@@ -361,32 +360,44 @@ export function ScheduleClient({
     } catch {}
     writeSchedulePrefCookie(kind, initial.venueId, initial.userId, value);
   };
+  // Сотрудник без права планирования смотрит с телефона: у него два вида —
+  // «Список» и «Задачи», переключаются одной кнопкой (Павел, 29.11.2026).
+  // Сетки по сотрудникам и по шаблонам — у тех, кто планирует.
+  const planner = data.permissions.includes("schedule.view_all");
+  const fitView = (next: string) => (planner ? next : employeeView(next));
+  // Вид выводится из выбора и права на каждом рендере: если право поменялось,
+  // пока страница открыта, вид и шапка не разойдутся.
+  const [chosenView, setView] = useState<string>(initialView ?? initialPrefs.view ?? "week");
+  const view = fitView(chosenView);
+  // Выбранный вид запоминается на устройстве: «Список» открывается списком и
+  // при следующем заходе. Вид из адреса важнее.
+  useEffect(() => {
+    if (initialView) return;
+    try {
+      const saved = localStorage.getItem(schedulePrefStorageKey("view", initial.venueId, initial.userId));
+      if (isScheduleView(saved)) {
+        setView(saved);
+        writeSchedulePrefCookie("view", initial.venueId, initial.userId, saved);
+      }
+    } catch {}
+  }, [initialView, initial.venueId, initial.userId]);
+  const changeView = (wanted: string) => {
+    const next = fitView(wanted);
+    if (next !== "tasks") serverTasksWeek.current = null;
+    setView(next);
+    savePref("view", next);
+    const url = new URL(window.location.href);
+    if (next === "templates" || next === "tasks") url.searchParams.set("view", next);
+    else url.searchParams.delete("view");
+    url.searchParams.delete("showTasks");
+    window.history.replaceState(null, "", url);
+  };
+  /** Вид «Задачи»: в сетке только задачи, без смен. */
+  const showTasks = view === "tasks";
   // Источник правды — localStorage: cookie нужна серверу, чтобы сразу
   // нарисовать выбор. При обычном заходе они совпадают и ничего не меняется;
   // при возврате «Назад» (ответ из кэша роутера со старым выбором) или до
   // появления cookie выбор берётся из localStorage и переписывается в cookie.
-  useEffect(() => {
-    if (initialShowTasks !== undefined) {
-      setShowTasks(initialShowTasks);
-      return;
-    }
-    try {
-      const saved = localStorage.getItem(schedulePrefStorageKey("tasks", initial.venueId, initial.userId));
-      if (saved === "true" || saved === "false") {
-        setShowTasks(saved === "true");
-        writeSchedulePrefCookie("tasks", initial.venueId, initial.userId, saved);
-      }
-    } catch {}
-  }, [initialShowTasks, initial.venueId, initial.userId]);
-  const toggleTasks = (enabled: boolean) => {
-    if (!enabled) serverTasksWeek.current = null;
-    setShowTasks(enabled);
-    savePref("tasks", String(enabled));
-    const url = new URL(window.location.href);
-    if (enabled) url.searchParams.set("showTasks", "1");
-    else url.searchParams.delete("showTasks");
-    window.history.replaceState(null, "", url);
-  };
   const refreshCalendarTasks = useCallback(async (refreshSchedule = false) => {
     const request = ++tasksRequest.current;
     try {
@@ -434,29 +445,6 @@ export function ScheduleClient({
   const [query, setQuery] = useState("");
   const [department, setDepartment] = useState("all");
   const [publication, setPublication] = useState("all");
-  const [view, setView] = useState<string>(
-    initial.permissions.includes("schedule.view_all") ? initialView ?? initialPrefs.view ?? "week" : "week",
-  );
-  // Выбранный вид запоминается на устройстве, как показ задач: «Список»
-  // открывается списком и при следующем заходе. Вид из адреса важнее.
-  useEffect(() => {
-    if (initialView || !initial.permissions.includes("schedule.view_all")) return;
-    try {
-      const saved = localStorage.getItem(schedulePrefStorageKey("view", initial.venueId, initial.userId));
-      if (isScheduleView(saved)) {
-        setView(saved);
-        writeSchedulePrefCookie("view", initial.venueId, initial.userId, saved);
-      }
-    } catch {}
-  }, [initialView, initial.permissions, initial.venueId, initial.userId]);
-  const changeView = (next: string) => {
-    setView(next);
-    savePref("view", next);
-    const url = new URL(window.location.href);
-    if (next === "templates") url.searchParams.set("view", next);
-    else url.searchParams.delete("view");
-    window.history.replaceState(null, "", url);
-  };
   // Порядок строк вида «По шаблонам»: по умолчанию сверху вниз по времени
   // начала. Выбор запоминается на устройстве, как вид.
   const [templateSort, setTemplateSort] = useState<TemplateSort>(initialPrefs.templateSort ?? DEFAULT_TEMPLATE_SORT);
@@ -551,7 +539,7 @@ export function ScheduleClient({
     [data.permissions],
   );
   const canPlan = can("view_all");
-  const templateView = canPlan && view === "templates";
+  const templateView = view === "templates";
   const canViewAttendance = canPlan && data.permissions.includes("payroll.view");
   const canOpenStaff =
     data.permissions.includes("people.view_staff") &&
@@ -1443,6 +1431,9 @@ export function ScheduleClient({
         "w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         can("shift_edit") && "cursor-grab active:cursor-grabbing",
         dragged && "opacity-40",
+        // Своя смена: в сетке «По сотрудникам» подсвечена вся строка, в
+        // остальных видах — рамка у карточки.
+        mode !== "shift" && assignee === data.userId && OWN_SHIFT_CLASS,
         mode === "list"
           ? "flex items-stretch gap-3 px-2 py-1.5 transition-colors hover:bg-muted/60"
           // Наведение — лёгкая подложка поверх цвета шаблона (тень внутрь),
@@ -1788,17 +1779,19 @@ export function ScheduleClient({
             actions={
               <>
               <TableControls
-                search={{
+                // Сотруднику без планирования поиск и фильтры не нужны: своя
+                // строка подсвечена, а поиск есть в шапке (Павел, 29.11.2026).
+                search={canPlan ? {
                   value: query,
                   onChange: setQuery,
                   open: searchOpen,
                   onOpenChange: setSearchOpen,
                   placeholder: "Найти сотрудника",
-                }}
-                filters={{
+                } : undefined}
+                filters={canPlan ? {
                   active: filters || filtersActive,
                   onClick: () => setFilters(!filters),
-                }}
+                } : undefined}
                 secondaryActions={
                   <>
                     {/* Сортировка — сразу за фильтрами, как в тулбарах списков. */}
@@ -1826,18 +1819,23 @@ export function ScheduleClient({
                         </TableIconButton>
                       </span>
                     )}
-                    <TableIconButton
-                      label={showTasks ? "Скрыть задачи" : "Показать задачи"}
-                      active={showTasks}
-                      onClick={() => toggleTasks(!showTasks)}
-                    >
-                      <ListChecks />
-                    </TableIconButton>
-                    <ViewMenu
-                      value={templateView ? "templates" : view === "list" ? "list" : "week"}
-                      onChange={changeView}
-                      canPlan={canPlan}
-                    />
+                    {canPlan ? (
+                      <ViewMenu
+                        value={isScheduleView(view) ? view : "week"}
+                        onChange={changeView}
+                      />
+                    ) : (
+                      // У сотрудника два вида — одна кнопка вместо меню видов.
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 sm:h-9"
+                        onClick={() => changeView(showTasks ? "list" : "tasks")}
+                      >
+                        {showTasks ? <CalendarDays /> : <ListChecks />}
+                        {showTasks ? "График" : "Задачи"}
+                      </Button>
+                    )}
                     {canPlan && (
                       <ScheduleImageMenu
                         week={week}
@@ -1911,7 +1909,7 @@ export function ScheduleClient({
               </>
             }
           />
-          {/* Ряд условий — как в списках (design-system, «List-страница»):
+          {/* Ряд условий — как в списках (design-system, «Страница-список и таблица»):
               плавно раскрывается, выбранный фильтр виден и при свёрнутом ряде. */}
           <TableConditions
             label="Фильтры расписания"
@@ -2090,7 +2088,7 @@ export function ScheduleClient({
                     (department === "all" || template.department_id === department)), templateSort)}
                   shifts={weekDateShifts}
                   visibleShifts={weekShifts}
-                  tasks={weekTasks}
+                  tasks={[]}
                   showVacancies={!search && publication === "all"}
                   onAssign={can("shift_create") && can("shift_assign")
                     ? (day, template) => create(day, null, template, true)
@@ -2108,10 +2106,35 @@ export function ScheduleClient({
                   renderTask={(task) => taskCard(task)}
                   empty={noData(Layers, "Нет смен по выбранным условиям", "Проверьте шаблоны смен или сбросьте фильтры.")}
                 />
+              ) : showTasks ? (
+                // Вид «Задачи» — список по дням: смена, задача, ответственный,
+                // статус (Павел, 29.11.2026). Пока задачи недели грузятся — пусто.
+                calendarTasks && calendarTasksWeek === week ? (
+                  <TaskListView
+                    days={days}
+                    today={today}
+                    timezone={data.timezone}
+                    tasks={weekTasks}
+                    shifts={data.shifts}
+                    templates={templatesById}
+                    person={(id) => {
+                      const p = id ? roster.find((r) => r.user_id === id) : undefined;
+                      return p ? { name: name(p.user_id), avatar: p.avatar_url ?? null } : null;
+                    }}
+                    userId={data.userId}
+                    onOpen={setSelectedTask}
+                    empty={noData(
+                      ListChecks,
+                      "На этой неделе задач нет",
+                      canPlan
+                        ? "Задачи появляются у сотрудника в день смены. Настроить их можно в разделе «Задачи»."
+                        : "Задачи появляются у сотрудника в день смены.",
+                    )}
+                  />
+                ) : null
               ) : !staff.length &&
               !openShifts.length &&
-              !weekTrials.length &&
-              !weekTasks.length ? (
+              !weekTrials.length ? (
                 noData(
                   Users,
                   "Нет сотрудников для выбранных условий",
@@ -2170,7 +2193,7 @@ export function ScheduleClient({
                             role: s.role_name,
                             avatar: s.avatar_url,
                           })),
-                          ...(canPlan && (openShifts.length > 0 || weekTasks.some((task) => !taskRowId(task)))
+                          ...(canPlan && openShifts.length > 0
                             ? [
                                 {
                                   id: null,
@@ -2181,7 +2204,11 @@ export function ScheduleClient({
                               ]
                             : []),
                         ].map((s) => (
-                          <tr key={s.id ?? "open"} className="group hover:bg-muted/30">
+                          <tr
+                            key={s.id ?? "open"}
+                            aria-current={s.id === data.userId ? "true" : undefined}
+                            className={cn("group hover:bg-muted/30", s.id === data.userId && OWN_ROW_CLASS)}
+                          >
                             <th scope="row" className="sticky left-0 z-10 border-b bg-card px-4 py-3 text-left font-normal group-hover:bg-muted">
                               <GridRowPerson
                                 name={s.label}
@@ -2208,13 +2235,6 @@ export function ScheduleClient({
                                 {dropGhost(d, s.id)}
                                 <div className="grid gap-1.5">
                                   {personShifts(s.id, d).map((shift) => card(shift))}
-                                  {weekTasks
-                                    .filter(
-                                      (task) =>
-                                        task.business_date === d &&
-                                        taskRowId(task) === s.id,
-                                    )
-                                    .map((task) => taskCard(task))}
                                   {can("shift_create") && !occupied(s.id, d) && (
                                     <Button
                                       variant="ghost"
@@ -2455,9 +2475,6 @@ export function ScheduleClient({
                             const at = next === -1 ? items.length : next;
                             return [...items.slice(0, at), <NowLine key="now" time={nowTime} />, ...items.slice(at)];
                           })()}
-                          {weekTasks
-                            .filter((task) => task.business_date === d)
-                            .map((task) => taskCard(task, false))}
                           {weekTrials
                             .filter((trial) => trialDay(trial) === d)
                             .map((trial) => (
@@ -2475,9 +2492,6 @@ export function ScheduleClient({
                           ) &&
                             !weekTrials.some(
                               (trial) => trialDay(trial) === d,
-                            ) &&
-                            !weekTasks.some(
-                              (task) => task.business_date === d,
                             ) && (
                               <p className="text-sm text-muted-foreground">
                                 Смен нет
@@ -2561,7 +2575,7 @@ export function ScheduleClient({
           onDone={() => {
             setTaskAssign(null);
             // Назначенную задачу сразу видно в расписании.
-            if (!showTasks) toggleTasks(true);
+            if (!showTasks) changeView("tasks");
             else void refreshCalendarTasks(true);
           }}
         />

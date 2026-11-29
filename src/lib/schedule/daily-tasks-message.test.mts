@@ -8,7 +8,7 @@ import {
 } from "./daily-tasks-message.ts";
 
 const base = "https://sheerly.app/";
-const day = "https://sheerly.app/schedule?showTasks=1&amp;date=2026-11-26";
+const day = "https://sheerly.app/schedule?view=tasks&amp;date=2026-11-26";
 
 test("дата в заголовке — день недели и число", () => {
   assert.equal(businessDayLabel("2026-11-26"), "четверг, 26 ноября");

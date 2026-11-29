@@ -12,6 +12,7 @@ import {
   HandCoins,
   Inbox,
   LayoutDashboard,
+  LayoutGrid,
   PackageSearch,
   Repeat,
   ScrollText,
@@ -77,6 +78,9 @@ export type NavSection = {
   /** Match the active state strictly (only exact pathname). Same
    *  semantic as NavItem.exact. Used together with href. */
   exact?: boolean;
+  /** Главная страница раздела: раскрытие раздела в меню сразу открывает её.
+   *  Не задано или пункт скрыт правами — первый видимый пункт. */
+  main?: string;
 };
 
 // Permission-mapping для каждого пункта. См. supabase/migrations/*
@@ -195,6 +199,8 @@ export const NAV_SECTIONS: NavSection[] = [
     // finance.view_*; manage-уровень — на самих страницах.
     label: "Финансы",
     icon: Wallet,
+    // Основной экран — операции, а не очередь разбора (Павел, 29.11.2026).
+    main: "/finance/transactions",
     items: [
       // Очередь ожидаемых платежей; бейдж — сколько ждут разбора.
       {
@@ -314,7 +320,15 @@ export const NAV_SECTIONS: NavSection[] = [
       },
     ],
   },
-  {label: "Гости",icon: UserRound,href:"/crm/guests",permission:"crm.view_guests",items:[]},
+  {
+    // Зал — ежедневный экран хостес, поэтому первым; база гостей нужна реже.
+    label: "Гости",
+    icon: UserRound,
+    items: [
+      { title: "Зал", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
+      { title: "База гостей", href: "/crm/guests", icon: Users, permission: "crm.view_guests" },
+    ],
+  },
   {
     // База знаний (стадия 8). Flat-section — клик по самому пункту
     // ведёт на /knowledge, без вложенных подпунктов и chevron'а.

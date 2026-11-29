@@ -225,7 +225,7 @@ export function planFirstPayout(input: {
     const official = row.officialExpected?.amount ?? 0;
     // Вторая выплата — остаток месяца: без запаса и прогноза.
     const reserve = mode === "rest" ? 0 : config.reserve;
-    // Премия KPI за M известна только 1-го M+1 и платится второй выплатой:
+    // Надбавка KPI за M известна только 1-го M+1 и платится второй выплатой:
     // в первую (половину или заработанное за 1–15) она не входит, даже если её уже записали.
     const kpiSources = new Set(
       data.adjustments
@@ -365,4 +365,39 @@ export function payDayChoices(
   }
   if (current && current < today) groups.push({ label: "Прошли", days: [{ date: current, past: true }] });
   return groups;
+}
+
+export type SecondPayoutOutlook = {
+  /** Наличными: остаток после этой выплаты плюс прогноз до конца месяца. */
+  cash: number;
+  /** Официальная часть, которую ещё переведёт бухгалтерия (или агентство). */
+  official: number;
+  /** Остаток тем, кому платим по счёту (вне плана, переводом). */
+  invoice: number;
+  total: number;
+  /** Переплаты по сотрудникам: в суммы выше не входят, их вычтут в следующем месяце. */
+  overpaid: number;
+};
+
+/**
+ * Сколько денег готовить ко второй выплате месяца (Павел, 29.11.2026): одна
+ * цифра вместо «Останется», где официальная часть вычтена, а переплата одного
+ * сотрудника уменьшала долг остальным. Считается по строкам плана первой
+ * выплаты: «останется» (начислено с переносом − выплачено − официальная часть
+ * − эта выплата) плюс прогноз до конца месяца. Переплата строки наличных не
+ * уменьшает: её не забирают, а переносят.
+ */
+export function secondPayoutOutlook(
+  rows: { outside: boolean; leftAfter: number | null; breakdown: { forecast: number; official: number } }[],
+): SecondPayoutOutlook {
+  let cash = 0, official = 0, invoice = 0, overpaid = 0;
+  for (const row of rows) {
+    official += Math.max(0, row.breakdown.official);
+    const owed = (row.leftAfter ?? 0) + (row.outside ? 0 : row.breakdown.forecast);
+    if (owed < 0) overpaid -= owed;
+    else if (row.outside) invoice += owed;
+    else cash += owed;
+  }
+  [cash, official, invoice, overpaid] = [cash, official, invoice, overpaid].map(round);
+  return { cash, official, invoice, total: round(cash + official + invoice), overpaid };
 }

@@ -11,12 +11,14 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { listLegalEntities } from "@/lib/org/legal-entities";
 import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
+import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { getVenueArchiveImpact } from "../actions";
+import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
 
 export const metadata: Metadata = { title: "Заведение" };
 
-const TABS: VenueTab[] = ["main", "payroll", "inventory", "audit"];
+const TABS: VenueTab[] = ["main", "tables", "payroll", "inventory", "audit"];
 
 export default async function VenueDetailServerPage({
   params,
@@ -54,9 +56,11 @@ export default async function VenueDetailServerPage({
   const canViewStockRules = Boolean(can("inventory.view_results"));
   const canConfigurePayroll = Boolean(can("payroll.configure"));
 
-  const [{ data: isOwner }, { data: link }, { rows: legalEntities }, archiveImpact, auditResult] =
+  const [{ data: isOwner }, { data: manageTables }, { data: link }, { rows: legalEntities }, archiveImpact, auditResult] =
     await Promise.all([
       supabase.rpc("is_account_owner", { p_account_id: accountId }),
+      // Столы и залы — по праву в этом заведении (как их политики), не в активном.
+      supabase.rpc("has_venue_permission", { p_venue_id: venueId, p_permission_code: "org.manage_venues" }),
       db
         .from<{ id: string }>("external_entity_links")
         .select("id")
@@ -72,6 +76,42 @@ export default async function VenueDetailServerPage({
         : Promise.resolve({ events: [], hasMore: false, error: null }),
     ]);
 
+  // Справочник столов — только тем, кто управляет этим заведением.
+  const canManageTables = manageTables === true;
+  let halls: VenueHallRow[] = [];
+  let tables: VenueTableRow[] = [];
+  if (canManageTables && !venue.archived_at) {
+    const [hallsRes, tablesRes, today] = await Promise.all([
+      supabase
+        .from("venue_halls")
+        .select("id, name")
+        .eq("venue_id", venueId)
+        .order("sort_order")
+        .order("created_at"),
+      supabase
+        .from("venue_tables")
+        .select("id, hall_id, code, name, min_guests, max_guests, console, is_vip, vip_hour_price, sort_order, closed_on, archived_at")
+        .eq("venue_id", venueId)
+        .order("sort_order")
+        .order("code"),
+      venueBusinessDateNow(venueId),
+    ]);
+    halls = hallsRes.data ?? [];
+    tables = (tablesRes.data ?? []).map((t) => ({
+      id: t.id,
+      hallId: t.hall_id,
+      code: t.code,
+      name: t.name,
+      minGuests: t.min_guests,
+      maxGuests: t.max_guests,
+      console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
+      isVip: t.is_vip,
+      vipHourPrice: t.vip_hour_price == null ? null : Number(t.vip_hour_price),
+      closedToday: t.closed_on === today,
+      archived: t.archived_at != null,
+    }));
+  }
+
   const requested = TABS.find((t) => t === tab);
 
   return (
@@ -82,11 +122,14 @@ export default async function VenueDetailServerPage({
       importedFromQuickResto={Boolean(link?.id)}
       legalEntities={legalEntities.map((le) => ({ id: le.id, name: le.short_name ?? le.name }))}
       canManage={Boolean(can("org.manage_venues"))}
+      canManageTables={canManageTables}
       isOwner={Boolean(isOwner)}
       canHardDelete={Boolean(can("org.delete_venue"))}
       canViewAudit={canViewAudit}
       canViewStockRules={canViewStockRules}
       canConfigurePayroll={canConfigurePayroll}
+      halls={halls}
+      tables={tables}
       archiveImpact={archiveImpact}
       initialAuditEvents={auditResult.events}
       initialAuditHasMore={auditResult.hasMore}

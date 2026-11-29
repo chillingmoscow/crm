@@ -1,0 +1,460 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowRightLeft, Check, ChevronLeft } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { errorText } from "@/lib/actions/error-text";
+import { unwrapAction } from "@/lib/actions/result";
+import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
+import { dayOccupancy, type HallDay, type HallDayReservation } from "@/lib/hall/map";
+import {
+  EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
+} from "@/lib/hall/mini-card";
+import { formatClock } from "@/lib/hall/time";
+import type { HallTable } from "@/lib/hall/types";
+import { WizardSteps } from "./booking-drawer";
+import { BookingStepTables } from "./booking-step-tables";
+import { BookingStepWhen, type WhenValue } from "./booking-step-when";
+import { loadHallDay, reservationCommand } from "./hall-actions";
+import { useHall } from "./hall-context";
+import { firstName, guestCount, NO_GUEST } from "./table-card";
+import { useRequestKeys } from "./use-reservation-actions";
+
+/**
+ * Режимы мини-карточки брони, которые заменяют её содержимое в той же
+ * панели (панель поверх панели не открывается): «Изменить» — шаги «Когда» и
+ * «Стол» новой брони с текущими значениями, команда `update` (перенос — не
+ * отмена: бронь та же); «Пересадить» — выбор стола, команда `move`.
+ *
+ * Хуки отдают части панели (`PanelParts`), панель `EditDrawer` одна — у
+ * `ReservationDrawer`. Ключ запроса — по брони, её ревизии и введённому:
+ * повтор после ошибки сети не меняет бронь дважды.
+ */
+
+export type PanelParts = {
+  title: string;
+  description?: string;
+  headerBottom?: ReactNode;
+  body: ReactNode;
+  footer: ReactNode;
+  /** Есть несохранённые правки: закрытие панели спрашивает. */
+  dirty: boolean;
+  /** Сменился шаг внутри режима: фокус уходит на первое поле нового шага. */
+  stepKey?: string | number;
+};
+
+const EDIT_STEPS = ["Когда", "Стол"] as const;
+
+function tablesOf(day: HallDay, ids: readonly string[]): HallTable[] {
+  return ids.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
+}
+
+function editValueOf(r: HallDayReservation, date: string): EditValue {
+  return {
+    date, startMin: r.startMin, durationMin: r.durationMin, partySize: r.partySize,
+    tableIds: r.tableIds, console: r.wants.console !== null, vip: r.wants.vip,
+  };
+}
+
+const fieldList = (fields: EditField[]) => {
+  const names = fields.map((f) => EDIT_FIELD_LABEL[f]);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} и ${names.at(-1)}` : names[0];
+};
+
+/**
+ * «Бронь изменили с другого устройства: время — как сейчас в брони; число гостей
+ * изменили и там, оставлено ваше» — что подменилось живой бронью и где осталась правка хостес.
+ */
+function theirsText(taken: EditField[], kept: EditField[]): string {
+  const parts: string[] = [];
+  if (taken.length) parts.push(`${fieldList(taken)} — как сейчас в брони`);
+  if (kept.length) parts.push(`${fieldList(kept)} — изменили и там, оставлено ваше`);
+  return parts.length
+    ? `Бронь изменили с другого устройства: ${parts.join("; ")}. Проверьте и сохраните.`
+    : "Бронь изменили с другого устройства. Ваши правки остались, проверьте и сохраните.";
+}
+
+/**
+ * «Изменить»: время, продолжительность, гости и стол брони (`update`).
+ *
+ * Бронь изменили, пока открыта правка (вторая хостес, «Детали»): правка
+ * переносится на живую бронь (`rebaseEdit`) — поля, которые хостес уже
+ * поменяла, остаются её, остальные берутся из живой брони, сохранение идёт с
+ * её ревизией; подсказка в шаге говорит, что изменилось. Бронь ушла из
+ * «ждём» (посадили, отменили) — правка закрывается с объяснением (`onClosed`).
+ */
+export function useReservationEdit({
+  r, active, gone, onBack, onSaved, onClosed,
+}: {
+  r: HallDayReservation;
+  /** Правка открыта на экране: только тогда она следит за живой бронью. */
+  active: boolean;
+  /** Брони больше нет в этом дне — правка закрывается. */
+  gone: boolean;
+  onBack: () => void;
+  onSaved: () => void;
+  /** Бронь больше нельзя править: вернуться в просмотр (текст уже показан). */
+  onClosed: () => void;
+}) {
+  const hall = useHall();
+  const { day, today } = hall;
+  const screenDate = day.businessDate;
+  const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
+  const { requestFor } = useRequestKeys();
+
+  // Значения и ревизия брони на момент «Изменить»: правка идёт от них.
+  const [base, setBase] = useState<{ value: EditValue; revision: number } | null>(null);
+  // Подсказка после переноса правки на изменённую бронь.
+  const [notice, setNotice] = useState<string | null>(null);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [when, setWhen] = useState<WhenValue | null>(null);
+  const [tableIds, setTableIds] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const begin = useCallback(() => {
+    const value = editValueOf(r, screenDate);
+    setBase({ value, revision: r.revision });
+    setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
+    setTableIds(r.tableIds);
+    setStep(1);
+    setError(null);
+    setNotice(null);
+  }, [r, screenDate]);
+
+  // Чужая правка брони, пока открыта эта: перенести введённое на живую бронь. Своё
+  // сохранение (pending) не в счёт — после него правка закрывается.
+  useEffect(() => {
+    if (!active || pending || !base || !when) return;
+    if (gone) {
+      toast.info("Бронь перенесли на другой день или удалили — правка закрыта");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    if (r.revision === base.revision) return;
+    if (r.state !== "booked") {
+      toast.info(r.state === "seated" ? "Гостей уже посадили — правка брони закрыта" : "Бронь уже закрыли — правка не сохранится");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    const live = editValueOf(r, screenDate);
+    const { value, taken, kept } = rebaseEdit(base.value, { ...when, tableIds }, live);
+    setBase({ value: live, revision: r.revision });
+    setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
+    setTableIds(value.tableIds);
+    setError(null);
+    setNotice(theirsText(taken, kept));
+  }, [active, gone, pending, base, when, tableIds, r, screenDate, onClosed]);
+
+  // Другой день: его столы и брони читаем при входе на шаг «Стол».
+  const [other, setOther] = useState<{ date: string; day: HallDay } | null>(null);
+  const [otherError, setOtherError] = useState<string | null>(null);
+  const otherSeq = useRef(0);
+  const loadOther = useCallback(async (date: string) => {
+    const n = ++otherSeq.current;
+    setOtherError(null);
+    try {
+      const next = unwrapAction(await loadHallDay(date));
+      if (n === otherSeq.current) setOther({ date, day: next });
+    } catch (e) {
+      if (n === otherSeq.current) setOtherError(errorText(e, "Не удалось загрузить столы на этот день"));
+    }
+  }, []);
+  const date = when?.date ?? screenDate;
+  const sameDay = date === screenDate;
+  useEffect(() => {
+    if (step === 2 && !sameDay) void loadOther(date);
+  }, [step, sameDay, date, loadOther]);
+  const dayData = sameDay ? day : other?.date === date ? other.day : null;
+
+  const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
+  const ranking = useMemo(() => {
+    if (!dayData || !when || when.startMin === null) return null;
+    // Сама бронь стол не занимает: её прежнее время освобождается. Период каждого
+    // стола — по правилу базы (`tableBounds`): оставшиеся столы держат свой since,
+    // новые база берёт не раньше «сейчас».
+    const nowDay = sameDay ? hall.nowMin : dayData.nowMin;
+    return rankTables(dayData.tables, dayOccupancy(dayData).filter((x) => x.id !== r.id), {
+      startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
+      console: when.console, vip: when.vip, nowMin: nowDay,
+      periodFor: editPeriodFor(r, { startMin: when.startMin, durationMin: when.durationMin }, nowDay,
+        (m) => shiftDayMinutes(m, screenDate, when.date)),
+    }, favIds);
+  }, [dayData, when, r, sameDay, hall.nowMin, favIds, screenDate]);
+
+  // Столы, которые с новым временем заняты, снимаются; другие сами не подставляются.
+  useEffect(() => {
+    if (step !== 2 || !ranking) return;
+    setTableIds((ids) => {
+      const kept = keepSelection(ids, ranking);
+      return kept.length === ids.length ? ids : kept;
+    });
+  }, [step, ranking]);
+
+  // Стол брони не подходит под новое время или гостей — сказать почему.
+  const miss = useMemo(() => {
+    if (!ranking || !base) return null;
+    const ok = selectableIds(ranking);
+    const id = base.value.tableIds.find((x) => !ok.has(x));
+    if (!id) return null;
+    const row = ranking.unfit.find((u) => u.table.id === id) ?? null;
+    const table = row?.table ?? dayData?.tables.find((t) => t.id === id) ?? null;
+    return table ? { table, row } : null;
+  }, [ranking, base, dayData]);
+
+  const selected = dayData ? tablesOf(dayData, tableIds) : [];
+  const next: EditValue | null = when && when.startMin !== null
+    ? { date: when.date, startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize, tableIds, console: when.console, vip: when.vip }
+    : null;
+  const consoleCode = selected.find((t) => t.console)?.console ?? null;
+  const input = base && next ? updateInput(base.value, next, day.timezone, consoleCode) : {};
+  const changed = Object.keys(input).length > 0;
+
+  const save = async () => {
+    if (pending || !base || !next || !changed || tableIds.length === 0) return;
+    const key = `update:${r.id}:${base.revision}:${JSON.stringify(input)}`;
+    setPending(true);
+    setError(null);
+    try {
+      await hall.apply(await reservationCommand("update", { id: r.id, revision: base.revision, request: requestFor(key), input }));
+      const moved = "startsAt" in input;
+      toast.success(moved ? `Бронь перенесена на ${dayLabel(next.date, today)}, ${formatClock(next.startMin)}` : "Бронь изменена");
+      onSaved();
+    } catch (e) {
+      setError(errorText(e, "Не удалось изменить бронь. Проверьте соединение и повторите"));
+      if (!sameDay) void loadOther(next.date);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const summary = when && when.startMin !== null
+    ? `${dayLabel(when.date, today)}, ${formatClock(when.startMin)}–${formatClock(when.startMin + when.durationMin)} · ${guestCount(when.partySize)}`
+    : "";
+  const canTables = !!when && when.startMin !== null;
+  const goStep = (n: 1 | 2) => {
+    if (n === 2 && !canTables) return;
+    setError(null);
+    setStep(n);
+  };
+
+  const parts: PanelParts = {
+    title: "Правка брони",
+    description: [r.guest?.name ?? NO_GUEST, summary].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase()),
+    headerBottom: (
+      <WizardSteps
+        labels={EDIT_STEPS}
+        label="Шаги правки брони"
+        current={step}
+        isDone={(n) => n < step}
+        canGo={(n) => n === 1 || canTables}
+        onGo={(n) => goStep(n as 1 | 2)}
+      />
+    ),
+    body: (
+      <div key={step} className="motion-step-in flex flex-col gap-5">
+        {notice && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {notice}
+          </p>
+        )}
+        {step === 1 && when && (
+          <BookingStepWhen
+            value={when}
+            onChange={(patch) => setWhen((w) => (w ? { ...w, ...patch } : w))}
+            today={today}
+            nowToday={nowToday}
+            dayStartHour={day.dayStartHour}
+          />
+        )}
+        {step === 2 && when && when.startMin !== null && (
+          <BookingStepTables
+            ranking={ranking}
+            reservations={dayData ? dayOccupancy(dayData) : []}
+            selected={tableIds}
+            onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
+            onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
+            summary={summary}
+            loadError={sameDay ? null : otherError}
+            onRetry={() => void loadOther(when.date)}
+            error={error}
+            prefillMiss={miss}
+          />
+        )}
+      </div>
+    ),
+    footer: step === 1 ? (
+      <>
+        <Button variant="ghost" className="mr-auto" onClick={onBack}><ChevronLeft />Назад</Button>
+        <Button disabled={!canTables} onClick={() => goStep(2)}>Продолжить</Button>
+      </>
+    ) : (
+      <>
+        <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(1)}><ChevronLeft />Назад</Button>
+        <Button disabled={!changed || tableIds.length === 0 || !ranking} status={pending ? "pending" : undefined} onClick={() => void save()}>
+          <Check />
+          Сохранить
+        </Button>
+      </>
+    ),
+    dirty: changed,
+    stepKey: step,
+  };
+  return { begin, parts };
+}
+
+type MoveBase = { revision: number; tableIds: string[]; state: HallDayReservation["state"] };
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/**
+ * «Пересадить»: другой стол (или столы) на ту же бронь (`move`).
+ *
+ * Как «Изменить»: ревизия, столы и состояние брони запоминаются при открытии, и
+ * команда уходит с этой ревизией — бронь, которую тем временем пересадили с
+ * другого устройства, база не пересадит молча поверх («Бронь уже изменилась»).
+ * Пока пересадка открыта, изменения брони видны сразу: другие столы или посадка —
+ * выбор сбрасывается с подсказкой; бронь закрыли или перенесли в другой день —
+ * пересадка закрывается с объяснением.
+ */
+export function useReservationMove({
+  r, active, gone, onBack, onMoved, onClosed,
+}: {
+  r: HallDayReservation;
+  /** Пересадка открыта на экране: только тогда она следит за живой бронью. */
+  active: boolean;
+  /** Брони больше нет в этом дне — пересадка закрывается. */
+  gone: boolean;
+  onBack: () => void;
+  onMoved: () => void;
+  /** Бронь больше нельзя пересадить: вернуться в просмотр (текст уже показан). */
+  onClosed: () => void;
+}) {
+  const hall = useHall();
+  const { day } = hall;
+  const { requestFor } = useRequestKeys();
+  const [base, setBase] = useState<MoveBase | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [tableIds, setTableIds] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const begin = useCallback(() => {
+    setBase({ revision: r.revision, tableIds: r.tableIds, state: r.state });
+    setTableIds([]);
+    setError(null);
+    setNotice(null);
+  }, [r]);
+
+  // Бронь изменили, пока открыта пересадка. Своя команда (pending) не в счёт — после
+  // неё пересадка закрывается.
+  useEffect(() => {
+    if (!active || pending || !base) return;
+    if (gone) {
+      toast.info("Бронь перенесли на другой день или удалили — пересадка закрыта");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    if (r.revision === base.revision) return;
+    if (r.state !== "booked" && r.state !== "seated") {
+      toast.info("Бронь уже закрыли — пересадка закрыта");
+      setBase(null);
+      onClosed();
+      return;
+    }
+    if (r.state !== base.state || !sameIds(r.tableIds, base.tableIds)) {
+      const now = tablesOf(day, r.tableIds);
+      setTableIds([]);
+      setNotice(r.state !== base.state
+        ? "Гостей посадили с другого устройства. Выберите стол заново."
+        : `Бронь пересадили с другого устройства${now.length ? `: сейчас ${tablesLabel(now)}` : ""}. Выберите стол заново.`);
+    } else {
+      setNotice("Бронь изменили с другого устройства. Проверьте выбранный стол.");
+    }
+    setError(null);
+    setBase({ revision: r.revision, tableIds: r.tableIds, state: r.state });
+  }, [active, gone, pending, base, r, day, onClosed]);
+
+  const favIds = useMemo(() => r.guest?.favTableIds ?? [], [r.guest]);
+  const ranking = useMemo(
+    () => moveRanking(day.tables, hall.occupancy, r, hall.nowMin, favIds),
+    [day.tables, hall.occupancy, r, hall.nowMin, favIds],
+  );
+  // Стол, который тем временем заняли, снимается; другой сам не подставляется.
+  useEffect(() => {
+    setTableIds((ids) => {
+      const kept = keepSelection(ids, ranking);
+      return kept.length === ids.length ? ids : kept;
+    });
+  }, [ranking]);
+
+  const current = tablesOf(day, r.tableIds);
+  const selected = tablesOf(day, tableIds);
+  const seated = r.state === "seated";
+  // Новый стол база занимает не раньше «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
+  const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
+
+  const submit = async () => {
+    if (pending || selected.length === 0 || !base) return;
+    const ids = [...tableIds].sort();
+    const revision = base.revision;
+    const key = `move:${r.id}:${revision}:${ids.join(",")}`;
+    setPending(true);
+    setError(null);
+    try {
+      await hall.apply(await reservationCommand("move", { id: r.id, revision, request: requestFor(key), input: { tableIds: ids } }));
+      const where = selected.length > 1 ? `за столами ${selected.map((t) => t.code).join(", ")}` : `за столом ${selected[0].code}`;
+      toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Бронь перенесена на ${tablesLabel(selected)}`);
+      onMoved();
+    } catch (e) {
+      setError(errorText(e, "Не удалось пересадить. Проверьте соединение и повторите"));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const parts: PanelParts = {
+    title: seated ? "Пересадка" : "Другой стол",
+    description: [r.guest?.name ?? NO_GUEST, current.length ? `сейчас ${tablesLabel(current)}` : null].filter(Boolean).join(" · "),
+    body: (
+      <div className="motion-step-in flex flex-col gap-5">
+        {notice && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {notice}
+          </p>
+        )}
+        <BookingStepTables
+          ranking={ranking}
+          // Занятость с гостями прошлых дней: «Не подходят» называет и их.
+          reservations={hall.occupancy}
+          selected={tableIds}
+          onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
+          onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
+          summary={`${formatClock(from)}–${formatClock(Math.max(from, r.startMin + r.durationMin))} · ${guestCount(r.partySize)}`}
+          loadError={null}
+          onRetry={() => {}}
+          error={error}
+          emptyText="Свободных столов на это время нет."
+        />
+      </div>
+    ),
+    footer: (
+      <>
+        <Button variant="ghost" className="mr-auto" disabled={pending} onClick={onBack}><ChevronLeft />Назад</Button>
+        <Button disabled={selected.length === 0} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+          <ArrowRightLeft />
+          {!selected.length
+            ? seated ? "Пересадить" : "Перенести"
+            : seated
+              ? `Пересадить ${selected.length > 1 ? "за столы" : "за стол"} ${selected.map((t) => t.code).join(", ")}`
+              : `Перенести на ${tablesLabel(selected)}`}
+        </Button>
+      </>
+    ),
+    dirty: false,
+  };
+  return { begin, parts };
+}

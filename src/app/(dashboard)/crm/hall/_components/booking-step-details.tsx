@@ -1,0 +1,349 @@
+"use client";
+
+import { useId, useState, type ReactNode } from "react";
+import { Car, Check, CircleCheck } from "lucide-react";
+import { ExpandPanel } from "@/components/shared/overview-toggle";
+import { formatRub } from "@/components/shared/money";
+import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { Input } from "@/components/ui/input";
+import { PhoneInput } from "@/components/ui/phone-input";
+import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
+import { formatDayMonth } from "@/lib/format/date";
+import type { BookingGuest } from "@/lib/hall/booking";
+import type { Channel } from "@/lib/hall/types";
+import { cn } from "@/lib/utils";
+import { CHANNEL } from "./reservations-view";
+
+export type BookingChannel = Exclude<Channel, "walk_in">;
+export type DepositMode = "calc" | "custom" | "none";
+
+export type DetailsValue = {
+  /** E.164 или пусто. */
+  phone: string;
+  rulesAck: boolean;
+  /** Номера машин в брони (отмеченные чипы). */
+  cars: string[];
+  /** Номера, добавленные сейчас (их ещё нет в карточке гостя). */
+  newCars: string[];
+  hookah: boolean;
+  channel: BookingChannel;
+  wishes: string;
+  depositMode: DepositMode;
+  depositAmount: string;
+  depositReason: string;
+};
+
+const CHANNELS: BookingChannel[] = ["call", "telegram", "whatsapp", "instagram"];
+const PLATE_MAX = 12;
+
+/** У гостя нет телефона — спросить его после брони. */
+export function needsPhone(guest: BookingGuest): boolean {
+  if (guest.kind === "existing") return !guest.guest.hasPhone;
+  return !(guest.contactKind === "phone" && guest.contact.trim());
+}
+
+/**
+ * Шаг «Детали» — после создания брони: телефон (если его нет), правила,
+ * машины, кальян к приходу, депозит VIP, откуда бронь и пожелания.
+ */
+export function BookingStepDetails({
+  banner,
+  guest,
+  value,
+  onChange,
+  startLabel,
+  deposit,
+  error,
+}: {
+  banner: { title: string; line: string };
+  guest: BookingGuest;
+  value: DetailsValue;
+  onChange: (patch: Partial<DetailsValue>) => void;
+  /** «20:00» — к чему готовить кальян. */
+  startLabel: string;
+  /** Расчётный депозит VIP: сумма и как посчитан; null — VIP-столов нет. */
+  deposit: { amount: number; note: string } | null;
+  error: string | null;
+}) {
+  const id = useId();
+  const known = guest.kind === "existing" && (guest.guest.flags.regular || guest.guest.rulesAckAt !== null) ? guest.guest : null;
+  const guestCars = guest.kind === "existing" ? guest.guest.cars : [];
+  const allCars = [...new Set([...guestCars, ...value.newCars])];
+  const [plate, setPlate] = useState("");
+
+  const addPlate = () => {
+    const p = plate.trim().toUpperCase().replace(/\s+/g, "");
+    if (!p) return;
+    setPlate("");
+    if (allCars.includes(p)) {
+      if (!value.cars.includes(p)) onChange({ cars: [...value.cars, p] });
+      return;
+    }
+    onChange({ newCars: [...value.newCars, p], cars: [...value.cars, p] });
+  };
+  const toggleCar = (c: string) =>
+    onChange({ cars: value.cars.includes(c) ? value.cars.filter((x) => x !== c) : [...value.cars, c] });
+
+  return (
+    <>
+      <div className="motion-rise flex items-start gap-3 rounded-[10px] bg-emerald-500/10 px-3.5 py-3 text-[13px] text-emerald-900 dark:text-emerald-200">
+        <CircleCheck className="mt-px size-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+        <div>
+          <div className="text-sm font-semibold">{banner.title}</div>
+          <div>{banner.line}</div>
+        </div>
+      </div>
+
+      {error && (
+        <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
+          {error}
+        </p>
+      )}
+
+      {needsPhone(guest) && (
+        <DrawerSection title="Телефон гостя">
+          <div>
+            <PhoneInput
+              aria-label="Телефон гостя"
+              placeholder="+7 (___) ___-__-__"
+              value={value.phone}
+              onChange={(phone) => onChange({ phone })}
+            />
+            <p className="mt-2 text-xs text-muted-foreground">Без телефона гостя не найти в Quick Resto и приложении Chilling</p>
+          </div>
+        </DrawerSection>
+      )}
+
+      <DrawerSection title="Правила заведения">
+        {known ? (
+          <div className="flex items-start gap-2.5 rounded-lg bg-muted p-3">
+            <Check className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div>
+              <div className="text-sm font-medium">Гость уже знаком с правилами</div>
+              <div className="text-xs text-muted-foreground">
+                {known.flags.regular ? "Постоянный гость" : `Отмечено ${formatDayMonth(known.rulesAckAt) ?? ""}`}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <SwitchRow
+            id={`${id}-rules`}
+            checked={value.rulesAck}
+            onChange={(rulesAck) => onChange({ rulesAck })}
+            title="Гость ознакомлен с правилами"
+            sub="Время за столом, депозит, количество кальянов. Запомним в карточке гостя"
+          />
+        )}
+      </DrawerSection>
+
+      <DrawerSection
+        title="Машины"
+        actions={<span className="text-[13px] text-muted-foreground">для пропуска</span>}
+      >
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            {allCars.map((c) => {
+              const on = value.cars.includes(c);
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggleCar(c)}
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[13px] tracking-wide transition-colors duration-200",
+                    "hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
+                    on ? "border-brand bg-brand/10 text-brand hover:border-brand" : "text-muted-foreground",
+                  )}
+                >
+                  <Car />
+                  {c}
+                </button>
+              );
+            })}
+            <input
+              aria-label="Номер машины"
+              placeholder="+ номер"
+              maxLength={PLATE_MAX}
+              value={plate}
+              onChange={(e) => setPlate(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  addPlate();
+                }
+              }}
+              onBlur={addPlate}
+              className="h-8 w-36 rounded-full border border-dashed border-input bg-transparent px-3 font-mono text-[13px] uppercase tracking-wide outline-none transition-colors placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground focus:border-solid focus:border-brand focus:ring-2 focus:ring-brand/30"
+            />
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">Новый номер сохранится в карточке гостя</p>
+        </div>
+      </DrawerSection>
+
+      <DrawerSection title="Кальян к приходу">
+        <div className="space-y-3">
+          <SwitchRow
+            id={`${id}-hookah`}
+            checked={value.hookah}
+            onChange={(hookah) => onChange({ hookah })}
+            title={`Подготовить к ${startLabel}`}
+          />
+          <ExpandPanel open={value.hookah}>
+            <div className="flex flex-wrap gap-2 py-1">
+              <span className="inline-flex h-8 items-center rounded-full border border-brand bg-brand/10 px-3 text-[13px] text-brand">
+                На выбор мастера
+              </span>
+            </div>
+          </ExpandPanel>
+        </div>
+      </DrawerSection>
+
+      {deposit && <DepositSection id={id} deposit={deposit} value={value} onChange={onChange} />}
+
+      <DrawerSection title="Откуда бронь">
+        <div role="group" aria-label="Откуда бронь" className="flex flex-wrap gap-2">
+          {CHANNELS.map((c) => (
+            <Chip key={c} on={value.channel === c} onClick={() => onChange({ channel: c })}>
+              {CHANNEL[c].icon}
+              {CHANNEL[c].label}
+            </Chip>
+          ))}
+        </div>
+      </DrawerSection>
+
+      <DrawerSection title="Пожелания">
+        <Textarea
+          aria-label="Пожелания"
+          placeholder="Например: будет торт, отмечают день рождения"
+          maxLength={2000}
+          value={value.wishes}
+          onChange={(e) => onChange({ wishes: e.target.value })}
+        />
+      </DrawerSection>
+    </>
+  );
+}
+
+function DepositSection({
+  id,
+  deposit,
+  value,
+  onChange,
+}: {
+  id: string;
+  deposit: { amount: number; note: string };
+  value: DetailsValue;
+  onChange: (patch: Partial<DetailsValue>) => void;
+}) {
+  const link = "text-[13px] text-brand hover:underline focus-visible:outline-none focus-visible:underline";
+  const mode = value.depositMode;
+  return (
+    <DrawerSection
+      title="Депозит VIP"
+      actions={
+        mode === "calc" ? (
+          <>
+            <button type="button" className={link} onClick={() => onChange({ depositMode: "custom", depositAmount: String(deposit.amount) })}>
+              Изменить сумму
+            </button>
+            <span className="text-muted-foreground/50">·</span>
+            <button type="button" className={link} onClick={() => onChange({ depositMode: "none" })}>
+              Без депозита
+            </button>
+          </>
+        ) : (
+          <button type="button" className={link} onClick={() => onChange({ depositMode: "calc", depositReason: "" })}>
+            Вернуть расчёт
+          </button>
+        )
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <div className={cn("text-2xl font-semibold tabular-nums", mode !== "calc" && "text-muted-foreground line-through decoration-1")}>
+            {formatRub(deposit.amount)}
+          </div>
+          <div className="text-xs text-muted-foreground">{mode === "none" ? "Без депозита" : deposit.note}</div>
+        </div>
+        <ExpandPanel open={mode !== "calc"}>
+          <div className={cn("grid gap-3", mode === "custom" ? "grid-cols-[140px_1fr]" : "grid-cols-1")}>
+            {mode === "custom" && (
+              <div>
+                <label htmlFor={`${id}-amount`} className="mb-2 block text-sm font-medium">Сумма, ₽</label>
+                <Input
+                  id={`${id}-amount`}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={value.depositAmount}
+                  aria-invalid={depositAmountValue(value.depositAmount) === null || undefined}
+                  onChange={(e) => onChange({ depositAmount: e.target.value })}
+                />
+              </div>
+            )}
+            <div>
+              <label htmlFor={`${id}-reason`} className="mb-2 block text-sm font-medium">Причина</label>
+              <Input
+                id={`${id}-reason`}
+                autoComplete="off"
+                maxLength={500}
+                placeholder={mode === "none" ? "Например: день рождения владельца" : "Например: постоянный гость"}
+                value={value.depositReason}
+                onChange={(e) => onChange({ depositReason: e.target.value })}
+              />
+            </div>
+          </div>
+        </ExpandPanel>
+      </div>
+    </DrawerSection>
+  );
+}
+
+/** «9 000» / «9000» → 9000; пусто или не число — null. */
+export function depositAmountValue(text: string): number | null {
+  const s = text.replace(/[\s ₽]/g, "").replace(",", ".");
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  return Number(s);
+}
+
+function SwitchRow({
+  id,
+  checked,
+  onChange,
+  title,
+  sub,
+}: {
+  id: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  title: string;
+  sub?: string;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <Switch id={id} checked={checked} onCheckedChange={onChange} className="mt-0.5" />
+      <label htmlFor={id} className="cursor-pointer">
+        <span className="block text-sm font-medium">{title}</span>
+        {sub && <span className="block text-xs text-muted-foreground">{sub}</span>}
+      </label>
+    </div>
+  );
+}
+
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors duration-200 [&_svg]:size-3.5",
+        "hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        on ? "border-brand bg-brand/10 text-brand hover:border-brand" : "text-muted-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}

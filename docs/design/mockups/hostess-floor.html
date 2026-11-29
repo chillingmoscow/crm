@@ -1,0 +1,1405 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Зал — прототип v11</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap&subset=cyrillic" rel="stylesheet">
+<style>
+:root{
+  --bg:#fafafa;--card:#fff;--muted:#f4f4f5;--muted2:#f9f9fa;--fg:#09090b;--fg2:#3f3f46;--mfg:#71717a;--border:#e4e4e7;--line:#f1f1f3;
+  --brand:#1570EF;--brand-h:#1366d6;--brand-text:#0f5bc7;--danger:#d92d20;
+  --ok:#047857;--ok-bg:rgba(16,185,129,.10);--ok-dot:#10b981;
+  --warn:#b45309;--warn-bg:rgba(245,158,11,.12);--warn-dot:#f59e0b;
+  --info-bg:rgba(21,112,239,.10);
+  --violet:#6d28d9;--violet-bg:rgba(139,92,246,.10);
+  --danger-bg:rgba(217,45,32,.09);
+  --sh-xs:0 1px 2px rgba(10,10,10,.06);--sh-sm:0 2px 6px rgba(10,10,10,.08);--sh-md:0 8px 24px -4px rgba(10,10,10,.15);--sh-lg:-10px 0 30px -5px rgba(10,10,10,.15);
+  --ease:cubic-bezier(.32,.72,0,1);
+  --z-sticky:10;--z-pop:40;--z-scrim:50;--z-drawer:60;--z-toast:80;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font-family:inherit}
+svg.i{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.tab-num,.tabular{font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+
+/* ---------- shell ---------- */
+.app{display:grid;grid-template-columns:240px 1fr;min-height:100vh}
+.side{background:var(--card);border-right:1px solid var(--border);padding:16px 12px;display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh}
+.logo{display:flex;align-items:center;gap:10px;font-weight:600;padding:6px 8px 18px}
+.logo b{width:30px;height:30px;border-radius:8px;background:var(--fg);color:#fff;display:grid;place-items:center;font-size:13px}
+.navh{font-size:12px;font-weight:500;color:var(--mfg);padding:14px 8px 6px}
+.nav{display:flex;align-items:center;gap:10px;padding:8px;border-radius:6px;color:var(--fg2);cursor:pointer;transition:background .2s var(--ease),color .2s var(--ease)}
+.nav svg{width:18px;height:18px}
+.nav:hover{background:var(--muted);color:var(--fg)}
+.nav.on{background:var(--muted);color:var(--fg);font-weight:500}
+.nav .cnt{margin-left:auto;font-size:12px;color:var(--mfg)}
+.col{min-width:0;display:flex;flex-direction:column}
+.topbar{height:68px;display:flex;align-items:center;gap:8px;padding:0 32px;border-bottom:1px solid var(--border);background:var(--card);position:sticky;top:0;z-index:var(--z-sticky)}
+.crumb{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--mfg)}
+.crumb a{color:var(--mfg);cursor:pointer}
+.crumb a:hover{color:var(--fg)}
+.crumb .cur{color:var(--fg);font-weight:500}
+.tb-right{margin-left:auto;display:flex;gap:4px;align-items:center}
+.palette{width:224px;height:36px;border:1px solid var(--border);border-radius:6px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--mfg);font-size:14px;margin-right:8px;cursor:text}
+.palette kbd{margin-left:auto;font:500 12px Inter;background:var(--muted);border-radius:4px;padding:1px 6px;color:var(--mfg)}
+.tbtn{width:36px;height:36px;border-radius:8px;border:0;background:transparent;color:var(--mfg);display:grid;place-items:center;cursor:pointer;position:relative;transition:background .2s var(--ease),color .2s var(--ease)}
+.tbtn svg{width:18px;height:18px}
+.tbtn:hover,.tbtn.on{background:var(--muted);color:var(--fg)}
+.tbtn .ndot{position:absolute;top:8px;right:8px;width:8px;height:8px;border-radius:999px;background:var(--brand);box-shadow:0 0 0 2px var(--card)}
+.main{padding:28px 32px 64px;min-width:0}
+
+/* ---------- header ---------- */
+h1{font-size:36px;font-weight:700;letter-spacing:-.5px;line-height:1.2;margin:0}
+.period{display:flex;align-items:center;gap:8px;margin-top:20px;height:36px}
+.stepper{display:flex;align-items:center;border:1px solid var(--border);background:var(--card);border-radius:8px;height:36px}
+.stepper button{border:0;background:none;height:34px;width:32px;display:grid;place-items:center;color:var(--mfg);cursor:pointer;border-radius:7px}
+.stepper button:hover{color:var(--fg);background:var(--muted)}
+.stepper span{padding:0 6px;font-weight:500;min-width:156px;text-align:center}
+.btn{height:36px;border-radius:6px;border:1px solid var(--border);background:var(--card);padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font:500 14px Inter,sans-serif;color:var(--fg);cursor:pointer;white-space:nowrap;transition:background .2s var(--ease),border-color .2s var(--ease),box-shadow .2s var(--ease),transform .12s var(--ease),color .2s var(--ease)}
+.btn:hover{background:var(--muted2);border-color:#d4d4d8}
+.btn:active{transform:scale(.98)}
+.btn.ghost{border-color:transparent;background:none}
+.btn.ghost:hover{background:var(--muted)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.primary:hover{background:var(--brand-h);border-color:var(--brand-h)}
+.btn.sm{height:30px;font-size:13px;padding:0 12px}
+.btn.lg{height:40px;padding:0 18px}
+.btn.icon{width:36px;padding:0}
+.btn[disabled]{opacity:.5;pointer-events:none}
+.tools{margin-left:auto;display:flex;gap:8px;align-items:center}
+.btn.toggled{background:var(--info-bg);border-color:transparent;color:var(--brand-text)}
+
+/* segmented with sliding thumb */
+.seg{position:relative;display:inline-flex;background:var(--muted);border-radius:8px;padding:3px;isolation:isolate}
+.seg span{position:relative;z-index:1;padding:5px 12px;border-radius:6px;font-size:13px;font-weight:500;color:var(--mfg);cursor:pointer;transition:color .25s var(--ease);user-select:none;white-space:nowrap}
+.seg span:hover{color:var(--fg)}
+.seg span.on{color:var(--fg)}
+.seg span.off{color:#c4c4c8;pointer-events:none}
+.seg .thumb{position:absolute;z-index:0;top:3px;bottom:3px;border-radius:6px;background:var(--card);box-shadow:var(--sh-xs),0 0 0 1px rgba(10,10,10,.04);transition:left .35s var(--ease),width .35s var(--ease)}
+
+/* finder */
+.finder{display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s var(--ease),opacity .3s var(--ease),margin .45s var(--ease);opacity:0;margin-top:0}
+.finder.on{grid-template-rows:1fr;opacity:1;margin-top:16px}
+.finder>div{overflow:hidden}
+.finder .in{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.finder .lbl{font-size:13px;color:var(--mfg)}
+.chip{height:30px;border-radius:999px;border:1px solid var(--border);padding:0 12px;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;cursor:pointer;background:var(--card);color:var(--fg2);transition:all .2s var(--ease);user-select:none}
+.chip:hover{border-color:#d4d4d8;color:var(--fg)}
+.chip.on{background:var(--info-bg);color:var(--brand-text);border-color:transparent}
+.finder .res{margin-left:auto;font-size:13px;font-weight:500;color:var(--brand-text)}
+
+/* tabs with ink */
+.tabsrow{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);margin-top:20px;gap:16px}
+.tabs{display:flex;gap:24px;position:relative}
+.tab{font-size:13px;font-weight:500;color:var(--mfg);padding:10px 0 12px;cursor:pointer;display:flex;gap:6px;align-items:center;transition:color .2s var(--ease)}
+.tab:hover{color:var(--fg)}
+.tab.on{color:var(--brand-text)}
+.tabs .ink{position:absolute;bottom:-1px;height:2px;background:var(--brand);border-radius:2px;transition:left .4s var(--ease),width .4s var(--ease)}
+.tabsrow .seg{margin-bottom:6px}
+
+/* ---------- status pill ---------- */
+.spill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap;transition:background .4s var(--ease),color .4s var(--ease)}
+.spill i{width:6px;height:6px;border-radius:999px;background:currentColor}
+.sp-ok{background:var(--ok-bg);color:var(--ok)}
+.sp-info{background:var(--info-bg);color:var(--brand-text)}
+.sp-neutral{background:var(--muted);color:var(--fg2)}
+.sp-warn{background:var(--warn-bg);color:var(--warn)}
+.sp-danger{background:var(--danger-bg);color:var(--danger)}
+.sp-live i{animation:live 1.6s var(--ease) infinite}
+@keyframes live{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 5px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+.badge svg{width:13px;height:13px}
+.b-neutral{background:var(--muted);color:var(--mfg)}
+.b-info{background:var(--info-bg);color:var(--brand-text)}
+.b-ok{background:var(--ok-bg);color:var(--ok)}
+.b-warn{background:var(--warn-bg);color:var(--warn)}
+.b-danger{background:var(--danger-bg);color:var(--danger)}
+.b-violet{background:var(--violet-bg);color:var(--violet)}
+
+/* ---------- table cards ---------- */
+.hallh{display:flex;align-items:baseline;gap:8px;margin:28px 0 12px}
+.hallh h3{margin:0;font-size:16px;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px;margin-top:20px}
+.hallh+.grid{margin-top:0}
+.tc{position:relative;background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:var(--sh-xs);display:flex;flex-direction:column;min-height:176px;cursor:pointer;outline:none;
+  transition:transform .35s var(--ease),box-shadow .35s var(--ease),border-color .35s var(--ease),opacity .35s var(--ease)}
+.tc:hover{transform:translateY(-2px);box-shadow:var(--sh-md);border-color:#d9d9de}
+.tc:active{transform:translateY(0) scale(.99)}
+.tc.sel{border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,112,239,.15),var(--sh-md)}
+.tc.b-w{border-color:rgba(245,158,11,.55)}
+.tc.b-d{border-color:rgba(217,45,32,.45)}
+.tc.dim{opacity:.35;transform:none!important;box-shadow:none}
+.tc.fit{border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,112,239,.12)}
+.tc.closed{background:transparent;box-shadow:none;border-style:dashed;cursor:default}
+.tc.closed:hover{transform:none}
+.tc-h{display:flex;align-items:center;gap:10px;padding:16px 16px 0}
+.tno{font-size:20px;font-weight:700;letter-spacing:-.4px;line-height:1;min-width:20px}
+.tnm{font-size:14px;color:var(--mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-h .spill{margin-left:auto;flex:none}
+.tc-b{padding:16px;flex:1;display:flex;flex-direction:column;justify-content:flex-start}
+.tc-f{border-top:1px solid var(--line);height:46px;padding:0 16px;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mfg);position:relative;overflow:hidden}
+.tc-f b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.tc-f .nx{display:flex;gap:6px;align-items:center;transition:opacity .25s var(--ease),transform .35s var(--ease);min-width:0}
+.tc-f .nx span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-f .hov{position:absolute;inset:0;padding:0 12px;display:flex;align-items:center;gap:8px;opacity:0;transform:translateY(8px);transition:opacity .25s var(--ease),transform .35s var(--ease);pointer-events:none}
+.tc-f .hov .btn{flex:1}
+.tc.free:hover .tc-f .nx{opacity:0;transform:translateY(-8px)}
+.tc.free:hover .tc-f .hov{opacity:1;transform:none;pointer-events:auto}
+.who{display:flex;align-items:center;gap:12px;min-width:0}
+.ava{position:relative;width:44px;height:44px;flex:none;display:grid;place-items:center}
+.ava .in{width:36px;height:36px;border-radius:999px;display:grid;place-items:center;color:#fff;font-size:13px;font-weight:600;letter-spacing:.2px}
+.ava svg.ring{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
+.ava svg.ring circle{fill:none;stroke-width:2.5}
+.ava svg.ring .trk{stroke:var(--line)}
+.ava svg.ring .val{stroke:var(--fg);stroke-linecap:round;transition:stroke-dashoffset .8s var(--ease),stroke .4s var(--ease)}
+.ava.warn svg.ring .val{stroke:var(--warn-dot)}
+.ava.over svg.ring .val{stroke:var(--danger)}
+.ava.nobody .in{background:var(--muted);color:var(--mfg)}
+.who .txt{min-width:0;flex:1}
+.gname{font-size:15px;font-weight:600;display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.1px}
+.gname svg{width:14px;height:14px;flex:none}
+.gsub{font-size:13px;color:var(--mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gsub.w{color:var(--warn)}
+.tmr{text-align:right;flex:none}
+.tmr .v{font-size:20px;font-weight:600;letter-spacing:-.4px;font-variant-numeric:tabular-nums;line-height:1.2}
+.tmr .s{font-size:12px;color:var(--mfg);font-variant-numeric:tabular-nums}
+.tmr.over .v,.tmr.over .s{color:var(--danger)}
+.tmr.warn .s{color:var(--warn)}
+.freeline{font-size:20px;font-weight:600;letter-spacing:-.4px}
+.freeline small{display:block;font-size:13px;font-weight:400;color:var(--mfg);letter-spacing:0;margin-top:2px}
+.fitline{color:var(--brand-text);font-weight:500}
+.tc.flash{animation:flash 1.4s var(--ease)}
+@keyframes flash{0%{box-shadow:0 0 0 0 rgba(21,112,239,.45),var(--sh-md)}40%{box-shadow:0 0 0 6px rgba(21,112,239,.0),var(--sh-md)}100%{box-shadow:var(--sh-xs)}}
+@keyframes cardIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* ---------- popover ---------- */
+.pop{position:fixed;z-index:var(--z-pop);width:340px;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--sh-md),0 24px 48px -12px rgba(10,10,10,.18);
+  opacity:0;transform:translateY(6px) scale(.97);pointer-events:none;transition:opacity .18s var(--ease),transform .18s var(--ease)}
+.pop.on{opacity:1;transform:none;pointer-events:auto;transition:opacity .32s var(--ease),transform .32s var(--ease)}
+.pop-h{padding:16px 16px 12px;display:flex;align-items:flex-start;gap:10px}
+.pop-h .t{font-size:16px;font-weight:600;letter-spacing:-.2px}
+.pop-h .s{font-size:13px;color:var(--mfg);margin-top:2px}
+.pop-h .x{margin-left:auto}
+.pop-b{padding:0 16px 16px;display:flex;flex-direction:column;gap:16px}
+.pop-f{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px}
+.pop-f .btn{flex:1}
+.lab{font-size:13px;font-weight:500;color:var(--fg2);margin-bottom:8px;display:flex;justify-content:space-between}
+.lab span{font-weight:400;color:var(--mfg)}
+.counter{display:flex;align-items:center;gap:6px}
+.counter button{width:40px;height:40px;border-radius:8px;border:1px solid var(--border);background:var(--card);font-size:18px;color:var(--fg);cursor:pointer;display:grid;place-items:center;transition:all .2s var(--ease)}
+.counter button:hover{background:var(--muted)}
+.counter button:active{transform:scale(.94)}
+.counter .val{width:56px;text-align:center;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.counter .val.bump{animation:bump .3s var(--ease)}
+@keyframes bump{0%{transform:translateY(-4px);opacity:.4}100%{transform:none;opacity:1}}
+.counter .hint{margin-left:auto;font-size:12px;color:var(--mfg)}
+.counter .hint.w{color:var(--warn)}
+.note{display:flex;gap:8px;align-items:flex-start;font-size:13px;border-radius:8px;padding:10px 12px;background:var(--muted);color:var(--fg2)}
+.note.w{background:var(--warn-bg);color:#7c3a06}
+.note svg{margin-top:1px}
+
+/* inputs */
+.inp{height:40px;width:100%;border:1px solid var(--border);border-radius:6px;background:var(--card);padding:0 12px;font:400 14px Inter;color:var(--fg);transition:border-color .2s var(--ease),box-shadow .2s var(--ease);outline:none}
+.inp::placeholder{color:#8b8b93}
+.inp:focus{border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,112,239,.15)}
+textarea.inp{height:72px;padding:10px 12px;resize:none}
+.inpwrap{position:relative}
+.inpwrap svg.lead{position:absolute;left:12px;top:12px;color:var(--mfg)}
+.inpwrap .inp{padding-left:36px}
+.sugg{margin-top:6px;border:1px solid var(--border);border-radius:8px;overflow:hidden;display:none}
+.sugg.on{display:block;animation:fadeIn .25s var(--ease)}
+.sugg .it{display:flex;align-items:center;gap:10px;padding:8px 10px;cursor:pointer;transition:background .15s var(--ease)}
+.sugg .it:hover,.sugg .it.hl{background:var(--muted)}
+.sugg .it+.it{border-top:1px solid var(--line)}
+.mini{width:28px;height:28px;border-radius:999px;display:grid;place-items:center;color:#fff;font-size:11px;font-weight:600;flex:none}
+.it .nm{font-size:14px;font-weight:500}
+.it .ph{font-size:12px;color:var(--mfg)}
+.it .r{margin-left:auto;display:flex;gap:4px}
+@keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.picked{display:flex;align-items:center;gap:10px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;animation:fadeIn .3s var(--ease)}
+.picked .nm{font-weight:600}
+.picked .meta{font-size:12px;color:var(--mfg)}
+.picked .x{margin-left:auto}
+
+/* ---------- drawer ---------- */
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .16s var(--ease);z-index:var(--z-scrim)}
+.scrim.on{opacity:1;pointer-events:auto;transition:opacity .3s var(--ease)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:520px;background:var(--card);box-shadow:var(--sh-lg);transform:translateX(100%);transition:transform .18s var(--ease);display:flex;flex-direction:column;z-index:var(--z-drawer)}
+.drawer.on{transform:none;transition:transform .4s var(--ease)}
+.dr-h{padding:20px 24px 16px;display:flex;gap:12px;align-items:flex-start;border-bottom:1px solid var(--line)}
+.dr-h .t{font-size:18px;font-weight:600;letter-spacing:-.2px;display:flex;align-items:center;gap:8px}
+.dr-h .s{font-size:13px;color:var(--mfg);margin-top:2px}
+.dr-h .x{margin-left:auto}
+.dr-b{padding:24px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:32px}
+.dr-f{padding:16px 24px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.dr-f .sum{margin-right:auto;font-size:13px;color:var(--mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sec-t{font-size:16px;font-weight:600;margin:0 0 16px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.slots{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.slot{height:36px;border-radius:6px;border:1px solid var(--border);background:var(--card);font:500 13px Inter;color:var(--fg);cursor:pointer;font-variant-numeric:tabular-nums;transition:all .2s var(--ease)}
+.slot:hover{border-color:#c9c9cf;background:var(--muted2)}
+.slot.on{background:var(--fg);border-color:var(--fg);color:#fff}
+.slot.busy{background:repeating-linear-gradient(135deg,var(--muted) 0 4px,#fff 4px 8px);color:#b4b4bb;border-color:var(--line);cursor:not-allowed;text-decoration:line-through}
+.slot.past{opacity:.35;cursor:not-allowed}
+.tpick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tp{border:1px solid var(--border);border-radius:8px;padding:10px 12px;cursor:pointer;transition:all .2s var(--ease);background:var(--card)}
+.tp:hover{border-color:#c9c9cf}
+.tp .n{font-weight:600}
+.tp .m{font-size:12px;color:var(--mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tp.on{border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,112,239,.15)}
+.tp.on .n{color:var(--brand-text)}
+.tp.no{opacity:.4;cursor:not-allowed}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.kv{display:grid;grid-template-columns:120px 1fr;gap:8px 12px;font-size:14px}
+.kv dt{color:var(--mfg)}
+.kv dd{margin:0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.stat{border:1px solid var(--border);border-radius:8px;padding:10px 12px}
+.stat .v{font-size:20px;font-weight:600;letter-spacing:-.3px}
+.stat .k{font-size:12px;color:var(--mfg)}
+.stat.w .v{color:var(--warn)}
+.gav{width:44px;height:44px;border-radius:999px;display:grid;place-items:center;color:#fff;font-weight:600;flex:none}
+
+/* time inputs */
+.trow2{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.tfield label{display:block;font-size:13px;font-weight:500;color:var(--fg2);margin-bottom:6px}
+.tfield .inp{font-size:20px;font-weight:600;height:48px;letter-spacing:-.3px;font-variant-numeric:tabular-nums}
+.tfield .inp.err{border-color:var(--danger);box-shadow:0 0 0 3px rgba(217,45,32,.12)}
+.sublab{font-size:12px;color:var(--mfg);margin:14px 0 8px}
+.durrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.slots{grid-template-columns:repeat(8,1fr)}
+.slot{height:32px;font-size:12px}
+.fold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .45s var(--ease),opacity .3s var(--ease)}
+.fold.on{grid-template-rows:1fr;opacity:1}
+.fold>div{overflow:hidden}
+.switch{display:flex;align-items:center;gap:12px;cursor:pointer;user-select:none}
+.switch .tr{width:36px;height:20px;border-radius:999px;background:#d4d4d8;position:relative;transition:background .25s var(--ease);flex:none}
+.switch .tr::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:999px;background:#fff;box-shadow:var(--sh-xs);transition:transform .3s var(--ease)}
+.switch.on .tr{background:var(--brand)}
+.switch.on .tr::after{transform:translateX(16px)}
+.switch .tx{font-size:14px;font-weight:500}
+.switch .tx small{display:block;font-size:12px;font-weight:400;color:var(--mfg)}
+.src{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--mfg)}
+.plate{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.5px}
+.chip .plate{font-size:13px}
+.addplate{width:150px;height:30px;border-radius:999px;border:1px dashed #c9c9cf;padding:0 12px;font:500 13px ui-monospace,Menlo,monospace;outline:none;text-transform:uppercase}
+.addplate:focus{border-style:solid;border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,112,239,.15)}
+
+
+/* ===== booking steps (v7) ===== */
+.steps{display:flex;align-items:center;gap:8px}
+.st{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--mfg);white-space:nowrap;transition:color .25s var(--ease)}
+.st .n{width:22px;height:22px;border-radius:999px;display:grid;place-items:center;font-size:12px;font-weight:600;background:var(--muted);color:var(--mfg);transition:background .3s var(--ease),color .3s var(--ease)}
+.st .n svg{width:12px;height:12px;stroke-width:2.5}
+.st.cur{color:var(--fg)}
+.st.cur .n{background:var(--fg);color:#fff}
+.st.done .n{background:var(--ok-bg);color:var(--ok)}
+.st.click{cursor:pointer}
+.st.click:hover{color:var(--fg)}
+.steps .sl{flex:1;height:1px;background:var(--border);min-width:12px}
+.fl{display:flex;justify-content:space-between;font-size:13px;font-weight:500;color:var(--fg2);margin-bottom:6px}
+.fl span{font-weight:400;color:var(--mfg)}
+.fhint{font-size:12px;color:var(--mfg);margin-top:6px}
+.dchips{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
+.dchip{min-width:0;height:56px;border-radius:8px;border:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;transition:all .2s var(--ease);user-select:none}
+.dchip small{font-size:12px;color:var(--mfg);line-height:1.2}
+.dchip b{font-size:16px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.dchip:hover{border-color:#c9c9cf}
+.dchip.on{background:var(--fg);border-color:var(--fg);color:#fff}
+.dchip.on small{color:rgba(255,255,255,.7)}
+.dchip.cal{padding:0 6px;gap:2px}.dchip.cal svg{width:15px;height:15px}
+.cal{border:1px solid var(--border);border-radius:10px;padding:10px 12px 12px;max-width:340px}
+.calh{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.calh b{font-size:14px;font-weight:600}
+.calw,.calg{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center}
+.calw span{font-size:12px;color:var(--mfg);padding:4px 0}
+.cd{position:relative;height:36px;border:0;background:none;border-radius:6px;font:500 13px Inter;color:var(--fg);cursor:pointer;font-variant-numeric:tabular-nums;transition:background .15s var(--ease)}
+.cd:hover{background:var(--muted)}
+.cd[disabled]{color:#c4c4c8;cursor:default;background:none}
+.cd.today{color:var(--brand-text);font-weight:600}
+.cd.on{background:var(--fg);color:#fff}
+.cd .ld{position:absolute;left:50%;bottom:4px;width:4px;height:4px;margin-left:-2px;border-radius:999px;background:var(--warn-dot)}
+.cd.on .ld{background:#fff}
+.hchips{display:flex;gap:6px;flex-wrap:wrap}
+.hchips .chip{font-variant-numeric:tabular-nums}
+.tlist{display:flex;flex-direction:column;gap:8px}
+.tl2{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;cursor:pointer;transition:border-color .2s var(--ease),box-shadow .2s var(--ease),background .2s var(--ease)}
+.tl2:hover{border-color:#c9c9cf}
+.tl2.on{border-color:var(--brand);box-shadow:0 0 0 3px rgba(21,112,239,.15)}
+.tl2.no{cursor:default;background:var(--muted2);opacity:.7}
+.tno2{width:36px;height:36px;border-radius:8px;background:var(--muted);display:grid;place-items:center;font-weight:700;font-size:14px;flex:none}
+.tl2.on .tno2{background:var(--info-bg);color:var(--brand-text)}
+.tl2 .tx{min-width:0;flex:1}
+.tl2 .a{font-weight:600;display:flex;align-items:center;gap:6px}
+.tl2 .b{font-size:12px;color:var(--mfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl2 .b .w{color:var(--warn)}
+.tl2 .tg{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.radio{width:18px;height:18px;border-radius:999px;border:1.5px solid #c9c9cf;flex:none;position:relative;transition:border-color .2s var(--ease)}
+.tl2.on .radio{border-color:var(--brand)}
+.tl2.on .radio::after{content:"";position:absolute;inset:3px;border-radius:999px;background:var(--brand);animation:fadeIn .25s var(--ease)}
+.done-banner{display:flex;gap:12px;align-items:flex-start;background:var(--ok-bg);color:#064e3b;border-radius:10px;padding:12px 14px;font-size:13px}
+.done-banner>svg{width:20px;height:20px;stroke-width:2.2;color:var(--ok);flex:none;margin-top:1px}
+.done-banner b{font-size:14px}
+
+/* ===== combobox (v9) ===== */
+.cbx{position:relative}
+.tfield .inp::placeholder{font-size:16px;font-weight:400;letter-spacing:0}
+.cbin{position:relative}
+.cbin .inp{padding-right:40px}
+.cbin .suf{position:absolute;right:42px;top:50%;transform:translateY(-50%);font-size:13px;color:var(--mfg);pointer-events:none;font-variant-numeric:tabular-nums}
+.cbbtn{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:32px;height:32px;border:0;background:none;border-radius:6px;color:var(--mfg);display:grid;place-items:center;cursor:pointer}
+.cbbtn:hover{background:var(--muted);color:var(--fg)}
+.cbbtn svg{transform:rotate(90deg);transition:transform .25s var(--ease)}
+.cbx.open .cbbtn svg{transform:rotate(-90deg)}
+.cblist{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:5;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--sh-md);max-height:248px;overflow:auto;padding:4px;
+  opacity:0;transform:translateY(-4px) scale(.98);transform-origin:top center;pointer-events:none;transition:opacity .15s var(--ease),transform .15s var(--ease)}
+.cbx.open .cblist{opacity:1;transform:none;pointer-events:auto;transition:opacity .25s var(--ease),transform .25s var(--ease)}
+.cbo{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;cursor:pointer;font-size:14px;font-variant-numeric:tabular-nums}
+.cbo small{color:var(--mfg);font-size:12px}
+.cbo svg{margin-left:auto;color:var(--brand-text)}
+.cbo.hl{background:var(--muted)}
+.cbo.sel{font-weight:600}
+.known{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+.known>svg{width:18px;height:18px;color:var(--ok);stroke-width:2.2;margin-top:1px}
+.known b{font-size:14px;font-weight:500;display:block}
+.known small{font-size:12px;color:var(--mfg)}
+
+/* ===== v10: hall menu, overview, guest drawer ===== */
+.dd{position:relative}
+.btn.icon{position:relative}
+.fdot{position:absolute;top:6px;right:6px;width:8px;height:8px;border-radius:999px;background:var(--brand);box-shadow:0 0 0 2px var(--card);transform:scale(0);transition:transform .3s var(--ease)}
+.btn.filtered .fdot{transform:scale(1)}
+.btn.filtered{color:var(--brand-text)}
+.dd.open>.btn{background:var(--muted)}
+.ddh{font-size:12px;font-weight:500;color:var(--mfg);padding:6px 10px 4px}
+.dd .chev{transform:rotate(90deg);transition:transform .25s var(--ease);color:var(--mfg)}
+.dd.open .chev{transform:rotate(-90deg)}
+.ddm{position:absolute;top:calc(100% + 6px);right:0;min-width:220px;background:var(--card);border:1px solid var(--border);border-radius:10px;box-shadow:var(--sh-md);padding:4px;z-index:20;opacity:0;transform:translateY(-4px) scale(.98);transform-origin:top right;pointer-events:none;transition:opacity .15s var(--ease),transform .15s var(--ease)}
+.dd.open .ddm{opacity:1;transform:none;pointer-events:auto;transition:opacity .25s var(--ease),transform .25s var(--ease)}
+.ddi{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;cursor:pointer;font-size:14px}
+.ddi:hover{background:var(--muted)}
+.ddi small{color:var(--mfg);font-size:12px;margin-left:auto}
+.ddi svg{color:var(--brand-text)}
+.ddi.on span{font-weight:600}
+.ovbtn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;margin-bottom:6px;border-radius:6px;border:0;background:none;font:500 13px Inter;color:var(--mfg);cursor:pointer;transition:background .2s var(--ease),color .2s var(--ease)}
+.ovbtn:hover{background:var(--muted);color:var(--fg)}
+.ovbtn.on{color:var(--fg)}
+.ovbtn .chev{transform:rotate(90deg);transition:transform .35s var(--ease)}
+.ovbtn.on .chev{transform:rotate(-90deg)}
+.ovwrap{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .6s var(--ease),opacity .4s var(--ease)}
+.ovwrap.on{grid-template-rows:1fr;opacity:1}
+.ovwrap>div{overflow:hidden}
+.ovp{margin-top:16px;background:var(--card);border:1px solid var(--border);border-radius:12px;display:grid;grid-template-columns:1fr 340px}
+.ms{display:grid;grid-template-columns:repeat(4,1fr)}
+.ms .m{padding:16px 20px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.ms .m+.m{border-left:1px solid var(--line)}
+.mk{font-size:12px;font-weight:500;color:var(--mfg)}
+.mv{font-size:28px;font-weight:700;letter-spacing:-.5px;line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap}
+.msub{font-size:12px;color:var(--mfg)}
+.mu{font-size:13px;font-weight:500;color:var(--mfg);letter-spacing:0;margin-left:6px}
+.hbars{border-left:1px solid var(--line);padding:14px 18px 10px}
+.hbh{display:flex;justify-content:space-between;font-size:12px;font-weight:500;color:var(--mfg);margin-bottom:8px}
+.hbh .lg{display:flex;align-items:center;gap:6px;font-weight:400}
+.hbh .lg i{width:8px;height:8px;border-radius:2px;display:inline-block}
+.hbh .l1{background:#3f3f46}.hbh .l2{background:rgba(21,112,239,.35)}
+.hbg{display:flex;gap:4px;height:72px;align-items:stretch}
+.hb{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px}
+.hb i{width:100%;margin-top:auto;border-radius:3px 3px 1px 1px;background:rgba(21,112,239,.35);transform-origin:bottom}
+.hb.past i{background:#3f3f46}
+.hb.cur i{background:var(--brand)}
+.hb span{font-size:11px;color:var(--mfg);font-variant-numeric:tabular-nums;line-height:1}
+.hb.cur span{color:var(--brand-text);font-weight:600}
+@media (max-width:1180px){.ovp{grid-template-columns:1fr}.hbars{border-left:0;border-top:1px solid var(--line)}}
+
+.dr-h .t{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.glink{display:inline-flex;align-items:center;gap:2px;margin-top:6px;font-size:13px;font-weight:500;color:var(--brand-text);cursor:pointer}
+.glink svg{width:14px;height:14px;transition:transform .25s var(--ease)}
+.glink:hover svg{transform:translateX(2px)}
+.sum{margin:0;border:1px solid var(--border);border-radius:8px;padding:16px;display:grid;gap:14px}
+.si{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.sit{width:32px;height:32px;border-radius:8px;background:rgba(244,244,245,.8);display:grid;place-items:center;color:var(--mfg);flex:none}
+.si>div{min-width:0;flex:1}
+.si dt{font-size:12px;color:var(--mfg)}
+.si dd{margin:1px 0 0;font-size:14px}
+.si .muted{color:var(--mfg)}
+.prog{height:4px;border-radius:4px;background:var(--line);overflow:hidden}.prog i{display:block;height:100%;border-radius:4px;background:var(--fg);transition:width .8s var(--ease)}.prog.warn i{background:var(--warn-dot)}.prog.over i{background:var(--danger)}
+.sitime{display:flex;align-items:baseline;gap:8px;font-size:13px;color:var(--mfg)}
+.sitime .v{font-size:20px;font-weight:600;color:var(--fg);letter-spacing:-.3px}
+.sitime .d{color:var(--danger);font-weight:500}
+.qnote{display:flex;gap:10px;align-items:flex-start;background:var(--muted2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;margin-bottom:14px}
+.qnote svg{width:14px;height:14px;color:#a1a1aa;margin-top:3px;flex:none}
+.pref{display:grid;grid-template-columns:112px 1fr;gap:12px;align-items:start;padding:6px 0}
+.pk{font-size:13px;color:var(--mfg);padding-top:3px}
+.tchip{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:999px;background:var(--muted);font-size:13px;color:var(--fg2)}
+.pref .chips{gap:6px}
+.mixes{border:1px solid var(--border);border-radius:8px}
+.mx{display:flex;align-items:center;gap:12px;padding:10px 12px}
+.mx+.mx{border-top:1px solid var(--line)}
+.mxi{width:32px;height:32px;border-radius:8px;background:var(--warn-bg);color:var(--warn);display:grid;place-items:center;flex:none}
+.mx b{display:block;font-size:14px;font-weight:500}
+.mx small{font-size:12px;color:var(--mfg)}
+.mxd{margin-left:auto;font-size:12px;color:var(--mfg)}
+.mstrip{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--border);border-radius:8px}
+.mstrip>div{padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.mstrip>div+div{border-left:1px solid var(--line)}
+.mstrip b{font-size:20px;font-weight:600;letter-spacing:-.3px}
+.mstrip span{font-size:12px;color:var(--mfg)}
+.mstrip .w b{color:var(--warn)}
+/* ---------- help popover ---------- */
+.help{position:fixed;top:60px;right:76px;width:440px;z-index:var(--z-pop)}
+.help .lgr{display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:start;padding:9px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--fg2)}
+.help .lgr .spill{justify-self:start}
+
+/* ---------- toast ---------- */
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);opacity:0;z-index:var(--z-toast);background:#18181b;color:#fff;border-radius:10px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:16px;font-size:14px;box-shadow:0 12px 32px -8px rgba(0,0,0,.35);pointer-events:none;transition:opacity .2s var(--ease),transform .2s var(--ease)}
+.toast.on{opacity:1;transform:translate(-50%,0);pointer-events:auto;transition:opacity .4s var(--ease),transform .4s var(--ease)}
+.toast .ok{width:20px;height:20px;border-radius:999px;background:var(--ok-dot);display:grid;place-items:center}
+.toast .ok svg{width:12px;height:12px;stroke-width:3}
+.toast button{background:rgba(255,255,255,.1);border:0;color:#fff;font:500 13px Inter;height:30px;padding:0 12px;border-radius:6px;cursor:pointer}
+.toast button:hover{background:rgba(255,255,255,.18)}
+
+/* ---------- list ---------- */
+.tablecard{background:var(--card);border:1px solid var(--border);border-radius:8px;margin-top:20px;overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;font-weight:500;color:var(--mfg);text-align:left;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:10px 12px;border-bottom:1px solid var(--line);font-size:14px;vertical-align:middle}
+tr.grp td{background:var(--muted2);font-size:12px;font-weight:600;color:var(--fg2);padding:7px 12px;border-bottom:1px solid var(--border)}
+tr.row{transition:background .15s var(--ease)}
+@keyframes rowIn{from{opacity:0}to{opacity:1}}
+tr.row:hover td{background:var(--muted2);cursor:pointer}
+tr.row.done td{color:var(--mfg)}
+tr.row.cancel .nm{text-decoration:line-through;color:var(--mfg)}
+.cell-g{display:flex;align-items:center;gap:10px}
+.cell-g .nm{font-weight:500;white-space:nowrap}
+.cell-g .ph{font-size:12px;color:var(--mfg)}
+.chan{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--fg2)}
+.notecell{font-size:13px;color:var(--fg2);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ---------- timeline ---------- */
+.tl{background:var(--card);border:1px solid var(--border);border-radius:8px;margin-top:20px;overflow:hidden;position:relative}
+.tlg{display:grid;grid-template-columns:200px 1fr}
+.hours{position:relative;height:36px;border-bottom:1px solid var(--border)}
+.hours span{position:absolute;top:10px;font-size:12px;color:var(--mfg);transform:translateX(-50%)}
+.tllab{padding:0 14px;display:flex;align-items:center;gap:8px;border-right:1px solid var(--border);height:52px;font-size:13px;color:var(--mfg);border-bottom:1px solid var(--line)}
+.tllab b{font-size:14px;font-weight:600;color:var(--fg);min-width:24px}
+.lane{position:relative;height:52px;border-bottom:1px solid var(--line);cursor:copy}
+.lane .gl{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}
+.lane .hoverslot{position:absolute;top:8px;bottom:8px;border-radius:6px;border:1.5px dashed var(--brand);background:rgba(21,112,239,.05);color:var(--brand-text);font-size:12px;font-weight:500;display:flex;align-items:center;padding:0 8px;opacity:0;transition:opacity .15s var(--ease);pointer-events:none;white-space:nowrap}
+.lane:hover .hoverslot{opacity:1}
+.tlhall{grid-column:1/-1;background:var(--muted2);font-size:12px;font-weight:600;color:var(--fg2);padding:7px 14px;border-bottom:1px solid var(--border)}
+.bk{position:absolute;top:8px;bottom:8px;border-radius:6px;padding:0 10px;display:flex;align-items:center;gap:6px;font-size:12px;font-weight:500;overflow:hidden;white-space:nowrap;cursor:pointer;border:1px solid transparent;transition:filter .2s var(--ease),transform .2s var(--ease);z-index:1}
+.bk:hover{filter:brightness(.97);transform:translateY(-1px)}
+.bk.booked{background:#eaf2fe;color:var(--brand-text);border-color:rgba(21,112,239,.22)}
+.bk.seated{background:var(--fg);color:#fff}
+.bk.late{background:#fff4e0;color:var(--warn);border-color:rgba(245,158,11,.45)}
+.bk.done{background:var(--muted);color:var(--mfg)}
+.bk .ov{position:absolute;right:0;top:0;bottom:0;background:repeating-linear-gradient(135deg,rgba(217,45,32,.75) 0 4px,rgba(217,45,32,.45) 4px 8px)}
+.nowl{position:absolute;top:0;bottom:0;width:2px;background:var(--danger);z-index:3;pointer-events:none}
+.nowl::before{content:attr(data-t);position:absolute;top:8px;left:50%;transform:translateX(-50%);background:var(--danger);color:#fff;font-size:12px;font-weight:600;padding:1px 6px;border-radius:999px}
+.slotfit{position:absolute;top:8px;bottom:8px;border:1.5px dashed var(--brand);border-radius:6px;background:rgba(21,112,239,.06);color:var(--brand-text);font-size:12px;font-weight:500;display:flex;align-items:center;padding:0 8px;pointer-events:none}
+
+.view{display:none}.view.on{display:block}
+@keyframes viewIn{from{opacity:0}to{opacity:1}}
+.hint{font-size:12px;color:var(--mfg);margin-top:16px}
+
+/* guest page */
+.gp{max-width:720px;margin:0 auto}
+.ph{display:flex;align-items:center;gap:16px}
+.ph .gav{width:56px;height:56px;font-size:18px}
+.ph h2{font-size:28px;font-weight:700;letter-spacing:-.25px;margin:0;line-height:1.3}
+.ph .ctx{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:2px;font-size:14px;color:var(--mfg)}
+.ph .acts{margin-left:auto;display:flex;gap:8px;align-self:flex-start}
+.ptabs{display:flex;justify-content:center;gap:24px;border-bottom:1px solid var(--border);margin:28px 0 24px}
+.ptab{font-size:14px;font-weight:500;color:var(--mfg);padding:10px 0;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer}
+.ptab.on{color:var(--fg);border-bottom-color:var(--fg)}
+.pcard{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px 24px;margin-bottom:16px}
+.pcard h3{font-size:16px;font-weight:600;margin:0 0 14px;display:flex;align-items:center;justify-content:space-between}
+.pcard h3 a{font-size:13px;font-weight:500;color:var(--brand-text);cursor:pointer}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.kpi .k{font-size:12px;font-weight:500;color:var(--mfg)}
+.kpi .v{font-size:28px;font-weight:700;letter-spacing:-.5px;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi .s{font-size:12px;color:var(--mfg)}
+.kpi.w .v{color:var(--warn)}
+.kv2{display:grid;grid-template-columns:160px 1fr;gap:10px 16px;font-size:14px}
+.kv2 dt{color:var(--mfg)}
+.kv2 dd{margin:0}
+.bars{display:flex;align-items:flex-end;gap:6px;height:72px}
+.bars i{flex:1;border-radius:4px 4px 0 0;background:#e4e4e7;transform-origin:bottom}
+.bars i.l{background:#f59e0b}
+.bars i.n{background:var(--danger)}
+@keyframes grow{from{transform:scaleY(0)}to{transform:none}}
+.barsx{display:flex;gap:6px;font-size:12px;color:var(--mfg);margin-top:6px}
+.barsx span{flex:1;text-align:center}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="game" viewBox="0 0 24 24"><line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.9 7.2A3 3 0 0 0 4.78 19c1 0 1.6-.6 2.1-1.2l1.4-1.7a2 2 0 0 1 1.5-.7h4.4a2 2 0 0 1 1.5.7l1.4 1.7c.5.6 1.1 1.2 2.1 1.2a3 3 0 0 0 2.98-3.21l-.9-7.2A4 4 0 0 0 17.32 5z"/></symbol>
+  <symbol id="crown" viewBox="0 0 24 24"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+  <symbol id="send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="msg" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></symbol>
+  <symbol id="insta" viewBox="0 0 24 24"><rect width="20" height="20" x="2" y="2" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".5"/></symbol>
+  <symbol id="walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="2"/><path d="m7 21 3-7 3 2v5"/><path d="m6 12 3-4 4 1 3 3 3 1"/></symbol>
+  <symbol id="gem" viewBox="0 0 24 24"><path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M11 3 8 9l4 13 4-13-3-6"/><path d="M2 9h20"/></symbol>
+  <symbol id="cake" viewBox="0 0 24 24"><path d="M20 21v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8"/><path d="M4 16s.5-1 2-1 2.5 2 4 2 2.5-2 4-2 2.5 2 4 2 2-1 2-1"/><path d="M2 21h20"/><path d="M7 8v3M12 8v3M17 8v3"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+  <symbol id="wand" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72Z"/><path d="m14 7 3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/></symbol>
+  <symbol id="layout" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+  <symbol id="list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="gantt" viewBox="0 0 24 24"><path d="M8 6h10M6 12h9M11 18h7"/></symbol>
+  <symbol id="userc" viewBox="0 0 24 24"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/></symbol>
+  <symbol id="face" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><path d="M9 9h.01M15 9h.01"/></symbol>
+  <symbol id="car" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></symbol>
+  <symbol id="flame" viewBox="0 0 24 24"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path d="M5 21v-6M12 21V3M19 21V9"/></symbol>
+  <symbol id="quote" viewBox="0 0 24 24"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></symbol>
+  <symbol id="ext" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="armchair" viewBox="0 0 24 24"><path d="M19 9V6a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v3"/><path d="M3 16a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z"/><path d="M5 18v2M19 18v2"/></symbol>
+</svg>
+
+<div class="app">
+  <aside class="side">
+    <div class="logo"><b>C</b>Chilling</div>
+    <div class="navh">Гости</div>
+    <div class="nav on" id="navHall" onclick="showHall()"><svg class="i"><use href="#layout"/></svg>Зал</div>
+    <div class="nav" id="navGuests"><svg class="i"><use href="#userc"/></svg>База гостей<span class="cnt">2 506</span></div>
+    <div class="nav"><svg class="i"><use href="#send"/></svg>Возвраты гостей</div>
+    <div class="navh">Работа</div>
+    <div class="nav"><svg class="i"><use href="#cal"/></svg>Расписание</div>
+    <div class="nav"><svg class="i"><use href="#users"/></svg>Сотрудники</div>
+  </aside>
+
+  <div class="col">
+    <header class="topbar">
+      <div class="crumb" id="crumb"><a>Гости</a>/<span class="cur">Зал</span></div>
+      <div class="tb-right">
+        <div class="palette"><svg class="i"><use href="#search"/></svg>Поиск<kbd>⌘K</kbd></div>
+        <button class="tbtn" id="helpBtn" title="Справка" onclick="toggleHelp(event)"><svg class="i"><use href="#help"/></svg></button>
+        <button class="tbtn" title="Уведомления"><svg class="i"><use href="#bell"/></svg><span class="ndot"></span></button>
+      </div>
+    </header>
+
+    <main class="main">
+     <div id="page-hall">
+      <h1>Зал</h1>
+      <div class="period">
+        <div class="stepper"><button title="Предыдущий день"><svg class="i"><use href="#left"/></svg></button><span>Суббота, 28 ноября</span><button title="Следующий день"><svg class="i"><use href="#right"/></svg></button></div>
+        <button class="btn ghost">Сегодня</button>
+        <div class="tools">
+          <div class="dd" id="hallDD"><button class="btn icon" id="hallBtn" title="Залы: все" aria-label="Выбрать зал" onclick="toggleHallMenu(event)"><svg class="i"><use href="#layout"/></svg><span class="fdot"></span></button><div class="ddm" id="hallMenu"></div></div>
+          <button class="btn icon" id="findBtn" title="Подобрать стол" aria-label="Подобрать стол"><svg class="i"><use href="#wand"/></svg></button>
+          <button class="btn primary" onclick="openBook({})"><svg class="i"><use href="#plus"/></svg>Новая бронь</button>
+        </div>
+      </div>
+
+      <div class="finder" id="finder"><div><div class="in">
+        <span class="lbl">Когда</span>
+        <div class="seg" id="fTime"><span data-v="1230">20:30</span><span data-v="1260">21:00</span><span data-v="1320" class="on">22:00</span><span data-v="1380">23:00</span></div>
+        <span class="lbl">Гостей</span>
+        <div class="seg" id="fPax"><span data-v="2">2</span><span data-v="4" class="on">4</span><span data-v="6">6</span><span data-v="8">8</span></div>
+        <span class="lbl">На сколько</span>
+        <div class="seg" id="fDur"><span data-v="120">2 ч</span><span data-v="180" class="on">3 ч</span></div>
+        <span class="chip" id="fPs"><svg class="i"><use href="#game"/></svg>PlayStation</span>
+        <span class="chip" id="fVip"><svg class="i"><use href="#crown"/></svg>VIP</span>
+        <span class="res" id="fRes"></span>
+      </div></div></div>
+
+      <div class="tabsrow">
+        <div class="tabs" id="tabs">
+          <div class="tab on" data-v="cards"><svg class="i"><use href="#layout"/></svg>Столы</div>
+          <div class="tab" data-v="list"><svg class="i"><use href="#list"/></svg>Резервы<span id="resCount"></span></div>
+          <div class="tab" data-v="tl"><svg class="i"><use href="#gantt"/></svg>Таймлайн</div>
+          <i class="ink"></i>
+        </div>
+        <button class="ovbtn on" id="ovBtn" onclick="toggleOverview()"><svg class="i"><use href="#chart"/></svg>Обзор<svg class="i chev"><use href="#right"/></svg></button>
+      </div>
+      <div class="ovwrap on" id="ovWrap"><div><div id="ov"></div></div></div>
+
+      <section class="view on" id="v-cards"></section>
+      <section class="view" id="v-list"></section>
+      <section class="view" id="v-tl"></section>
+      <div class="hint">Прототип: гости выдуманные, «сейчас» = 20:15 и время идёт. Клик по свободному столу — посадить или забронировать; по занятому — карточка гостя. На таймлайне клик по пустому месту — бронь на это время.</div>
+     </div>
+     <div id="page-guest" style="display:none"></div>
+    </main>
+  </div>
+</div>
+
+<div class="pop" id="pop" role="dialog" aria-modal="false"></div>
+<div class="pop help" id="helpPop" role="dialog"></div>
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" role="dialog"></aside>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ================= helpers ================= */
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const H=m=>{m=((Math.floor(m)%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const dur=m=>{m=Math.max(0,Math.floor(m));return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')};
+const durH=m=>{m=Math.max(0,Math.floor(m));const h=Math.floor(m/60),mm=m%60;return (h?h+' ч ':'')+(mm||!h?mm+' мин':'')};
+const icon=id=>`<svg class="i"><use href="#${id}"/></svg>`;
+const plural=(n,a,b,c)=>{const m=n%10,h=n%100;return m===1&&h!==11?a:m>=2&&m<=4&&(h<10||h>=20)?b:c};
+const pax=n=>n+' '+plural(n,'гость','гостя','гостей');
+const T0=Date.now(), NOW0=20*60+15;
+const now=()=>NOW0+(Date.now()-T0)/60000;
+const initials=n=>n.split(' ').map(s=>s[0]).join('').slice(0,2);
+
+/* reveal: content is visible by default; motion only enhances it */
+const RM=matchMedia('(prefers-reduced-motion: reduce)');
+function reveal(nodes,kf,dur=450,step=25){
+  if(RM.matches||document.visibilityState!=='visible')return;
+  nodes.forEach((el,i)=>{try{el.animate(kf,{duration:dur,delay:Math.min(i,12)*step,easing:'cubic-bezier(.32,.72,0,1)',fill:'backwards'})}catch(e){}});
+}
+/* ================= data ================= */
+const halls={1:'Зал №1',2:'Зал №2'};
+const tables=[
+ {id:'1',name:'У окна',hall:1,min:2,max:4},{id:'2',name:'PlayStation',hall:1,min:4,max:6,ps:'PS5'},{id:'3',name:'Угловой',hall:1,min:2,max:4},
+ {id:'4',name:'Диван у бара',hall:1,min:4,max:6,ps:'PS4'},{id:'5',name:'Барная стойка',hall:1,min:2,max:3},{id:'6',name:'Большой стол',hall:1,min:4,max:8},
+ {id:'7',name:'Ниша',hall:2,min:2,max:4},{id:'8',name:'Камин',hall:2,min:2,max:4,ps:'PS5'},{id:'9',name:'Лаунж',hall:2,min:4,max:6},
+ {id:'V1',name:'VIP «Восток»',hall:2,min:6,max:10,vip:3000},{id:'V2',name:'VIP «Север»',hall:2,min:4,max:8,vip:2500},{id:'12',name:'Двойка у входа',hall:2,min:2,max:2,closed:true}
+];
+const T=id=>tables.find(x=>x.id===id);
+const guests={
+ art:{n:'Артём Ковалёв',ph:'+7 916 482-42-18',tags:['regular'],visits:23,late:1,avgLate:5,noshow:0,cancel:1,disc:15,group:'Gold',hookah:'Крепкий · ягоды, без мяты',alc:'Выпивает в компании',fav:'У окна, PlayStation',note:'Любит, когда мастер подходит сам.',color:'#a78bfa',login:'@artem_k',face:true,cars:['А777МР77'],mixes:['Ягодный микс · Darkside','Малина-лайм · Musthave']},
+ mar:{n:'Марина Лебедева',ph:'+7 925 310-10-77',tags:[],visits:3,late:0,avgLate:0,noshow:0,cancel:0,disc:5,group:'Silver',hookah:'Средний · цитрус',alc:'Изредка',fav:'—',note:'',color:'#f43f5e'},
+ olg:{n:'Ольга Волкова',ph:'+7 903 255-55-01',tags:['regular'],visits:12,late:2,avgLate:7,noshow:0,cancel:0,disc:15,group:'Gold',hookah:'Лёгкий · грейпфрут, без мяты',alc:'Не употребляет',fav:'Угловой',note:'Просит не пересаживать.',color:'#10b981',mixes:['Грейпфрут без мяты · Musthave','Персик-маракуйя · Element']},
+ igo:{n:'Игорь Савин',ph:'+7 977 731-31-90',rulesAt:'14 ноября',tags:['late'],visits:7,late:4,avgLate:18,noshow:1,cancel:1,disc:10,group:'Silver',hookah:'Очень крепкий · табак без вкуса',alc:'Любит выпить',fav:'Ниша',note:'Всегда с компанией, часто докупают время.',color:'#f59e0b',login:'@igor_savin',cars:['Х123ОК199','В456ТТ77'],mixes:['Крепкий без вкуса · Tangiers','Кола-лимон · Black Burn'],bday:'12 марта',since:'мая 2025',check:'4 850 ₽',tg:true},
+ den:{n:'Денис Морозов',ph:'+7 926 108-08-44',tags:['bday'],visits:5,late:1,avgLate:10,noshow:0,cancel:0,disc:10,group:'Silver',hookah:'Выше среднего · дыня',alc:'Выпивает в компании',fav:'Диван у бара',note:'Сегодня день рождения: комплимент от заведения.',color:'#a78bfa'},
+ kir:{n:'Кирилл Ершов',ph:'+7 999 263-63-12',tags:['new'],visits:0,late:0,avgLate:0,noshow:0,cancel:0,disc:0,group:'—',hookah:'—',alc:'—',fav:'—',note:'Первый визит. Отмечают повышение.',color:'#10b981'},
+ ser:{n:'Сергей Петров',ph:'+7 905 677-77-00',tags:['regular'],visits:41,late:3,avgLate:9,noshow:0,cancel:2,disc:20,group:'Platinum',hookah:'Крепкий · микс «Ягодный»',alc:'Любит выпить',fav:'VIP «Восток»',note:'Исключение: без ограничений по времени и кальянам.',color:'#f43f5e',face:true,cars:['М001ММ77'],mixes:['Ягодный микс · Darkside']},
+ tim:{n:'Тимур Алиев',ph:'+7 964 529-29-35',tags:[],visits:2,late:0,avgLate:0,noshow:0,cancel:0,disc:5,group:'Bronze',hookah:'Средний',alc:'—',fav:'—',note:'Хочет PS5, играют в FIFA.',color:'#f59e0b'},
+ ann:{n:'Анна Шевцова',ph:'+7 915 440-40-62',tags:[],visits:4,late:0,avgLate:0,noshow:0,cancel:0,disc:5,group:'Silver',hookah:'Лёгкий',alc:'—',fav:'—',note:'',color:'#10b981'},
+ nik:{n:'Никита Орлов',ph:'+7 916 712-12-03',tags:[],visits:1,late:0,avgLate:0,noshow:0,cancel:1,disc:0,group:'—',hookah:'—',alc:'—',fav:'—',note:'',color:'#a78bfa'},
+ ele:{n:'Елена Гусева',ph:'+7 985 171-71-26',tags:['regular'],visits:15,late:0,avgLate:0,noshow:0,cancel:0,disc:15,group:'Gold',hookah:'Средний · манго',alc:'Изредка',fav:'Камин',note:'',color:'#f43f5e'},
+ vik:{n:'Виктория Белова',ph:'+7 926 900-12-48',tags:['regular'],visits:9,late:0,avgLate:0,noshow:0,cancel:0,disc:10,group:'Silver',hookah:'Лёгкий · ягоды',alc:'Изредка',fav:'Камин',note:'',color:'#10b981'},
+};
+let walkN=0;
+const res=[
+ {t:'1',g:'art',s:1170,d:150,pax:3,st:'seated',arr:1174,ch:'tg'},
+ {t:'1',g:'mar',s:1320,d:120,pax:2,st:'booked',conf:true,ch:'wa'},
+ {t:'3',g:'olg',s:1230,d:150,pax:2,st:'booked',conf:true,ch:'call',note:'У окна, не пересаживать'},
+ {t:'7',g:'igo',s:1205,d:180,pax:4,st:'booked',conf:true,ch:'tg',note:'Возможно +1 гость'},
+ {t:'4',g:'den',s:1080,d:150,pax:5,st:'seated',arr:1085,ch:'insta',note:'День рождения, торт свой'},
+ {t:'6',g:'kir',s:1410,d:180,pax:6,st:'booked',conf:false,ch:'call'},
+ {t:'V1',g:'ser',s:1140,d:180,pax:8,st:'seated',arr:1142,ch:'call',dep:'Депозит 3 ч · 9 000 ₽ оплачен'},
+ {t:'5',g:null,s:1200,d:120,pax:2,st:'seated',arr:1202,ch:'walk'},
+ {t:'2',g:'tim',s:1290,d:180,pax:5,st:'booked',conf:true,ch:'tg',note:'Нужна PS5'},
+ {t:'9',g:'ann',s:1020,d:160,pax:3,st:'done',arr:1022,ch:'wa'},
+ {t:'8',g:'ele',s:990,d:180,pax:2,st:'seated',arr:993,ch:'tg'},
+ {t:'8',g:'nik',s:1200,d:120,pax:2,st:'cancel',ch:'insta'},
+];
+const G=r=>r.g?guests[r.g]:{n:'Гость без брони',ph:'',tags:[],visits:0,color:'#a1a1aa'};
+const chan={tg:['send','Telegram'],wa:['msg','WhatsApp'],insta:['insta','Instagram'],call:['phone','Звонок'],walk:['walk','Без брони']};
+
+/* ================= status ================= */
+function status(r,n){
+  if(r.st==='cancel')return {k:'cancel',l:'Отменена',c:'b-neutral'};
+  if(r.st==='done')return {k:'done',l:'Завершена',c:'b-neutral'};
+  if(r.st==='seated'){const end=r.s+r.d;return n>end?{k:'over',l:'Время вышло',c:'b-danger'}:end-n<=15?{k:'ending',l:'Заканчивают',c:'b-warn'}:{k:'seated',l:'Сидят',c:'b-neutral'};}
+  const lm=Math.floor(n-r.s);
+  if(lm>=15)return {k:'late2',l:'Опаздывают '+lm+' мин',c:'b-danger'};
+  if(lm>=5)return {k:'late',l:'Опаздывают '+lm+' мин',c:'b-warn'};
+  if(n>=r.s)return {k:'due',l:'Ждём сейчас',c:'b-info'};
+  if(r.s-n<=30)return {k:'soon',l:'Скоро придут',c:'b-info'};
+  return r.conf?{k:'booked',l:'Подтверждена',c:'b-info'}:{k:'booked',l:'Ждёт подтверждения',c:'b-neutral'};
+}
+const SP={free:'ok',soon:'info',due:'info',seated:'neutral',ending:'warn',late:'warn',late2:'danger',over:'danger',closed:'neutral'};
+const spill=(k,l,live)=>`<span class="spill sp-${SP[k]} ${live?'sp-live':''}"><i></i>${l}</span>`;
+const isLate=g=>{const x=guests[g];return !!x&&(x.tags.includes('late')||(x.visits&&x.late/x.visits>=0.3))};
+function tags(g){
+  const x=guests[g];if(!x)return '';const o=[];
+  if(x.tags.includes('regular'))o.push(`<span class="badge b-violet">${icon('gem')}Постоянный</span>`);
+  if(x.face)o.push(`<span class="badge b-ok">${icon('face')}Face ID</span>`);
+  if(isLate(g))o.push(`<span class="badge b-warn">${icon('clock')}Часто опаздывает</span>`);
+  if(x.tags.includes('bday'))o.push(`<span class="badge b-info">${icon('cake')}ДР сегодня</span>`);
+  if(x.tags.includes('new'))o.push(`<span class="badge b-neutral">Первый визит</span>`);
+  return o.join('');
+}
+const mark=g=>{const x=guests[g];if(!x)return '';
+  if(x.tags.includes('bday'))return `<span title="День рождения" style="color:var(--brand-text);display:inline-flex">${icon('cake')}</span>`;
+  let o='';
+  if(x.tags.includes('regular'))o+=`<span title="Постоянный гость" style="color:var(--violet);display:inline-flex">${icon('gem')}</span>`;
+  if(x.face)o+=`<span title="Проходит по Face ID" style="color:var(--ok);display:inline-flex">${icon('face')}</span>`;
+  return o;};
+
+/* ================= state ================= */
+let HALL=0, VIEW='cards', FLASH=null, ENTER=true;
+let F={on:false,t:1320,p:4,d:180,ps:false,vip:false};
+function fits(t){
+  if(!F.on)return null;
+  if(t.closed||F.p>t.max)return false;
+  if(F.ps&&!t.ps)return false; if(F.vip&&!t.vip)return false;
+  return free(t.id,F.t,F.t+F.d);
+}
+function free(tid,a,b,ignore){return !res.some(r=>r!==ignore&&r.t===tid&&r.st!=='cancel'&&r.st!=='done'&&a<(r.st==='seated'?Math.max(r.s+r.d,now()):r.s+r.d)&&(r.st==='seated'?r.arr:r.s)<b);}
+function current(t,n){
+  const rs=res.filter(r=>r.t===t.id&&r.st!=='cancel'&&r.st!=='done').sort((a,b)=>a.s-b.s);
+  return {seated:rs.find(r=>r.st==='seated'),waiting:rs.find(r=>r.st==='booked'&&n>=r.s),upcoming:rs.filter(r=>r.st==='booked'&&r.s>n)};
+}
+const hallTables=()=>tables.filter(t=>!HALL||t.hall===HALL);
+
+/* ================= cards ================= */
+function ring(pct,cls,color,txt){
+  const C=2*Math.PI*20, off=C*(1-Math.min(1,pct));
+  return `<div class="ava ${cls}"><svg class="ring" viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="20"/><circle class="val" cx="22" cy="22" r="20" stroke-dasharray="${C}" stroke-dashoffset="${off}"/></svg><span class="in" style="background:${color}">${txt}</span></div>`;
+}
+const plainAva=(color,txt)=>`<div class="ava"><span class="in" style="background:${color}">${txt}</span></div>`;
+function card(t,n){
+  const {seated,waiting,upcoming}=current(t,n);
+  const f=fits(t);
+  let k='free',label='Свободен',live=false,body='',foot='',click=`openSeat('${t.id}',this)`,cls='free';
+  const nextTxt=r=>`<span class="nx">${icon('clock')}<span>Дальше <b>${H(r.s)}</b> · ${G(r).n.split(' ')[0]}, ${pax(r.pax)}</span></span>`;
+  if(t.closed){k='closed';label='Не используется';cls='closed';click='';body=`<div class="gsub">Сегодня стол закрыт</div>`;}
+  else if(seated){
+    const st=status(seated,n),g=G(seated),el=n-seated.arr,left=seated.s+seated.d-n;
+    k=st.k==='over'?'over':(st.k==='ending'&&upcoming[0])?'ending':'seated';label=k==='over'?'Время вышло':k==='ending'?'Заканчивают':'Сидят';
+    cls=k==='over'?'b-d':k==='ending'?'b-w':'';
+    click=`openGuest(${res.indexOf(seated)})`;
+    body=`<div class="who">${ring(el/seated.d,k==='over'?'over':k==='ending'?'warn':'',g.color,seated.g?initials(g.n):icon('walk'))}
+      <div class="txt"><div class="gname">${g.n}${mark(seated.g)}</div><div class="gsub">${pax(seated.pax)} · с ${H(seated.arr)}</div></div>
+      <div class="tmr ${k==='over'?'over':k==='ending'?'warn':''}"><div class="v" data-since="${seated.arr}">${dur(el)}</div><div class="s">${k==='over'?'+'+dur(-left)+' сверх':'ещё '+dur(left)}</div></div></div>`;
+    foot=upcoming[0]?nextTxt(upcoming[0]):'';
+  } else if(waiting){
+    const st=status(waiting,n),g=G(waiting);
+    k=st.k;label=st.k==='due'?'Ждём сейчас':st.l;live=true;cls=st.k==='late2'?'b-d':st.k==='late'?'b-w':'';
+    click=`openGuest(${res.indexOf(waiting)})`;
+    body=`<div class="who">${plainAva(g.color,initials(g.n))}<div class="txt"><div class="gname">${g.n}${mark(waiting.g)}</div><div class="gsub">бронь на ${H(waiting.s)} · ${pax(waiting.pax)}</div>${isLate(waiting.g)?`<div class="gsub w">обычно опаздывает на ${g.avgLate} мин</div>`:''}</div></div>`;
+    foot=`<button class="btn sm primary" style="flex:1" onclick="event.stopPropagation();arrive(${res.indexOf(waiting)})">${icon('check')}Пришли</button><button class="btn sm" style="flex:1" onclick="event.stopPropagation()">${icon('phone')}Позвонить</button>`;
+  } else if(upcoming[0]&&upcoming[0].s-n<=30){
+    const r=upcoming[0],g=G(r);k='soon';label='Скоро придут';cls='';
+    click=`openGuest(${res.indexOf(r)})`;
+    body=`<div class="who">${plainAva(g.color,initials(g.n))}<div class="txt"><div class="gname">${g.n}${mark(r.g)}</div><div class="gsub">через ${Math.ceil(r.s-n)} мин · ${pax(r.pax)}</div></div></div>`;
+    foot=r.note?`<span class="nx">${icon('msg')}<span>${r.note}</span></span>`:(upcoming[1]?nextTxt(upcoming[1]):'');
+  } else {
+    const r=upcoming[0];
+    body=`<div class="freeline">${r?'До '+H(r.s):'Весь вечер'}<small>${r?'свободен '+durH(r.s-n):'броней больше нет'}</small></div>`;
+    foot=`${r?nextTxt(r):`<span class="nx" style="color:var(--mfg)">${icon('plus')}<span>Посадить или забронировать</span></span>`}
+      <div class="hov"><button class="btn sm primary" onclick="event.stopPropagation();openSeat('${t.id}',this.closest('.tc'))">${icon('armchair')}Посадить</button><button class="btn sm" onclick="event.stopPropagation();openBook({t:'${t.id}'})">${icon('cal')}Забронировать</button></div>`;
+  }
+  if(f)foot=`<span class="nx fitline">${icon('check')}<span>Подходит на ${H(F.t)}–${H(F.t+F.d)}</span></span>`;
+  return `<div class="tc ${cls} ${f===false?'dim':''} ${f?'fit':''} ${FLASH===t.id?'flash':''}" data-t="${t.id}" tabindex="${click?0:-1}" ${click?`onclick="${click}"`:''}>
+    <div class="tc-h"><span class="tno">${t.id}</span><span class="tnm">${t.name}</span>${spill(k,label,live)}</div>
+    <div class="tc-b">${body}</div>
+    ${foot?`<div class="tc-f">${foot}</div>`:''}</div>`;
+}
+function renderCards(){
+  const n=now();let html='';
+  for(const h of (HALL?[HALL]:[1,2])){
+    const ts=tables.filter(t=>t.hall===h);
+    html+=`${HALL?'':`<div class="hallh"><h3>${halls[h]}</h3></div>`}<div class="grid ${ENTER?'enter':''}">${ts.map(t=>card(t,n)).join('')}</div>`;
+  }
+  $('#v-cards').innerHTML=html;
+  if(ENTER)reveal($$('#v-cards .tc'),[{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],500,30);
+}
+
+/* ================= list ================= */
+function renderList(){
+  const n=now();const ids=hallTables().map(t=>t.id);
+  const groups=[['Сейчас в зале',r=>r.st==='seated'],['Ожидаем',r=>r.st==='booked'],['Завершены и отмены',r=>r.st==='done'||r.st==='cancel']];
+  let rows='',i=0;
+  for(const [title,pred] of groups){
+    const rs=res.filter(r=>pred(r)&&ids.includes(r.t)).sort((a,b)=>a.s-b.s); if(!rs.length)continue;
+    rows+=`<tr class="grp"><td colspan="8">${title} · ${rs.length}</td></tr>`;
+    for(const r of rs){
+      const g=G(r),st=status(r,n),c=chan[r.ch],t=T(r.t);
+      rows+=`<tr class="row ${r.st==='done'?'done':''} ${r.st==='cancel'?'cancel':''}" onclick="openGuest(${res.indexOf(r)})">
+        <td class="tabular" style="font-weight:600">${H(r.s)}<div style="font-weight:400;font-size:12px;color:var(--mfg)">до ${H(r.s+r.d)}</div></td>
+        <td><div class="cell-g"><span class="mini" style="background:${g.color}">${r.g?initials(g.n):'—'}</span><div><div style="display:flex;gap:6px;align-items:center"><span class="nm">${g.n}</span>${mark(r.g)}${isLate(r.g)?`<span class="badge b-warn">${icon('clock')}Часто опаздывает</span>`:''}</div><div class="ph">${g.ph||'—'}${g.visits?` · ${g.visits} ${plural(g.visits,'визит','визита','визитов')}`:''}</div></div></div></td>
+        <td class="tabular">${r.pax}</td>
+        <td><div style="font-weight:500">${t.id}</div><div style="font-size:12px;color:var(--mfg);white-space:nowrap">${t.name}</div></td>
+        <td><span class="badge ${st.c}">${st.l}</span>${r.st==='seated'?` <span class="tabular" style="font-size:13px;color:var(--mfg)" data-since="${r.arr}">${dur(n-r.arr)}</span>`:''}</td>
+        <td><span class="chan">${icon(c[0])}${c[1]}</span></td>
+        <td><div class="notecell">${r.dep||r.note||''}</div></td>
+        <td style="text-align:right">${r.st==='booked'?`<button class="btn sm" onclick="event.stopPropagation();arrive(${res.indexOf(r)})">Пришли</button>`:''}</td></tr>`;
+    }
+  }
+  $('#v-list').innerHTML=`<div class="tablecard"><table><thead><tr><th style="width:84px">Время</th><th>Гость</th><th style="width:64px">Гостей</th><th style="width:140px">Стол</th><th style="width:210px">Статус</th><th style="width:120px">Откуда</th><th>Пожелания</th><th style="width:96px"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  if(ENTER)reveal($$('#v-list tr.row'),[{opacity:0},{opacity:1}],280,15);
+}
+
+/* ================= timeline ================= */
+const TL0=14*60,TL1=27*60;
+const X=m=>((m-TL0)/(TL1-TL0)*100);
+function renderTL(){
+  const n=now();
+  let hours='';for(let h=TL0;h<=TL1;h+=60)hours+=`<span style="left:${X(h)}%">${H(h)}</span>`;
+  let gl='';for(let h=TL0;h<=TL1;h+=60)gl+=`<i class="gl" style="left:${X(h)}%"></i>`;
+  let rows='';
+  for(const h of (HALL?[HALL]:[1,2])){
+    if(!HALL)rows+=`<div class="tlhall">${halls[h]}</div>`;
+    for(const t of tables.filter(t=>t.hall===h)){
+      const f=F.on?fits(t):null;let bars='';
+      for(const r of res.filter(r=>r.t===t.id&&r.st!=='cancel')){
+        const st=status(r,n),g=G(r);
+        let cls=r.st==='done'?'done':r.st==='seated'?'seated':(st.k==='late'||st.k==='late2')?'late':'booked';
+        const s=r.st==='seated'?r.arr:r.s, e=r.st==='seated'?Math.max(r.s+r.d,n):r.s+r.d;
+        const over=r.st==='seated'&&n>r.s+r.d?`<span class="ov" style="width:${(n-r.s-r.d)/(e-s)*100}%"></span>`:'';
+        const lab=`${g.n.split(' ')[0]} · ${r.pax}${r.st==='seated'?` · <span class="tabular" data-since="${r.arr}">${dur(n-r.arr)}</span>`:''}${cls==='late'?' · опаздывают':''}`;
+        bars+=`<div class="bk ${cls}" style="left:${X(s)}%;width:${X(e)-X(s)}%" onclick="event.stopPropagation();openGuest(${res.indexOf(r)})" title="${g.n}, ${H(r.s)}–${H(r.s+r.d)}">${lab}${over}</div>`;
+      }
+      if(f)bars+=`<div class="slotfit" style="left:${X(F.t)}%;width:${X(F.t+F.d)-X(F.t)}%">+ бронь ${H(F.t)}</div>`;
+      rows+=`<div class="tllab" style="${f===false?'opacity:.4':''}"><b>${t.id}</b><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${t.name}</span></div>
+      <div class="lane" data-t="${t.id}" style="${t.closed?'background:repeating-linear-gradient(135deg,#fafafa 0 6px,#f4f4f5 6px 12px);cursor:default':''}${f===false?';opacity:.4':''}">${gl}${bars}${t.closed?'':'<div class="hoverslot"></div>'}</div>`;
+    }
+  }
+  $('#v-tl').innerHTML=`<div class="tl"><div class="tlg"><div style="border-right:1px solid var(--border);border-bottom:1px solid var(--border)"></div><div class="hours">${hours}</div></div><div class="tlg">${rows}</div><div class="nowl" style="left:calc(200px + (100% - 200px) * ${X(n)/100})" data-t="${H(n)}"></div></div>`;
+  if(ENTER)reveal($$('#v-tl .bk'),[{opacity:0,transform:'scaleX(.6)',transformOrigin:'left'},{opacity:1,transform:'none',transformOrigin:'left'}],600,20);
+  $$('.lane').forEach(l=>{
+    const tid=l.dataset.t; if(T(tid).closed)return;
+    const hs=l.querySelector('.hoverslot');
+    const at=e=>{const r=l.getBoundingClientRect();let m=TL0+(e.clientX-r.left)/r.width*(TL1-TL0);m=Math.max(Math.ceil(now()/30)*30,Math.round(m/30)*30);return Math.min(m,TL1-120);};
+    l.onmousemove=e=>{const m=at(e);hs.style.left=X(m)+'%';hs.style.width=(X(m+120)-X(m))+'%';hs.textContent='+ '+H(m);hs.style.opacity=free(tid,m,m+120)?'':'0';};
+    l.onclick=e=>{const m=at(e);openBook({t:tid,time:m});};
+  });
+}
+
+/* ================= halls ================= */
+function setHall(h){HALL=h;const b=$('#hallBtn');b.title='Залы: '+(h?halls[h]:'все');b.classList.toggle('filtered',!!h);}
+function toggleHallMenu(e){
+  e.stopPropagation();const m=$('#hallMenu'),on=!$('#hallDD').classList.contains('open');
+  if(on){const n=now();m.innerHTML='<div class="ddh">Зал</div>'+[0,1,2].map(h=>{const ts=tables.filter(t=>(!h||t.hall===h)&&!t.closed);const busy=new Set(res.filter(r=>r.st==='seated'&&ts.some(t=>t.id===r.t)).map(r=>r.t)).size;return `<div class="ddi ${HALL===h?'on':''}" onclick="pickHall(${h})"><span>${h?halls[h]:'Все залы'}</span><small>занято ${busy} из ${ts.length}</small>${HALL===h?icon('check'):''}</div>`;}).join('');}
+  $('#hallDD').classList.toggle('open',on);
+}
+function pickHall(h){setHall(h);$('#hallDD').classList.remove('open');ENTER=true;render();}
+document.addEventListener('mousedown',e=>{if(!e.target.closest('#hallDD'))$('#hallDD')?.classList.remove('open');});
+
+/* ================= overview ================= */
+let OV_OPEN=true,ovPrev={};
+function toggleOverview(){OV_OPEN=!OV_OPEN;$('#ovBtn').classList.toggle('on',OV_OPEN);$('#ovWrap').classList.toggle('on',OV_OPEN);if(OV_OPEN){ovPrev={};renderOverview();}}
+function occAt(m,ids){return new Set(res.filter(r=>ids.includes(r.t)&&r.st!=='cancel'&&(r.st==='seated'?(r.arr<=m&&m<Math.max(r.s+r.d,now())):r.st==='done'?(r.arr<=m&&m<r.s+r.d):(r.s<=m&&m<r.s+r.d))).map(r=>r.t)).size;}
+function countUp(el,to,fmt){
+  const from=ovPrev[el.id]??0;ovPrev[el.id]=to;
+  if(RM.matches||document.visibilityState!=='visible'||from===to){el.textContent=fmt(to);return;}
+  const t0=performance.now(),D=1200;const step=t=>{const k=Math.min(1,(t-t0)/D),e=1-Math.pow(2,-10*k);el.textContent=fmt(from+(to-from)*(k===1?1:e));if(k<1)requestAnimationFrame(step);};requestAnimationFrame(step);
+}
+function renderOverview(){
+  if(!OV_OPEN)return;
+  const n=now(),ts=tables.filter(t=>(!HALL||t.hall===HALL)&&!t.closed),ids=ts.map(t=>t.id);
+  const live=res.filter(r=>ids.includes(r.t)&&r.st!=='cancel');
+  const seated=live.filter(r=>r.st==='seated'),wait=live.filter(r=>r.st==='booked');
+  const guestsNow=seated.reduce((a,r)=>a+r.pax,0),busy=new Set(seated.map(r=>r.t)).size;
+  const loadNow=Math.round(busy/ts.length*100);
+  let peak={m:n,v:0};for(let m=Math.ceil(n/30)*30;m<=26*60;m+=30){const v=occAt(m,ids);if(v>peak.v)peak={m,v};}
+  const late=wait.filter(r=>n>=r.s+5).length,waitPax=wait.reduce((a,r)=>a+r.pax,0);
+  const turns=live.length/ts.length,avgD=live.reduce((a,r)=>a+r.d,0)/Math.max(1,live.length);
+  const hours=[];for(let h=14*60;h<27*60;h+=60)hours.push(h);
+  const bars=hours.map(h=>{const v=occAt(h+30,ids)/ts.length;const past=h+60<=n,cur=h<=n&&n<h+60;return `<div class="hb ${past?'past':''} ${cur?'cur':''}" title="${H(h)}: занято ${Math.round(v*100)}%"><i style="height:${Math.max(4,v*100)}%"></i><span>${H(h).slice(0,2)}</span></div>`;}).join('');
+  const box=$('#ov');const first=!box.innerHTML;
+  box.innerHTML=`<div class="ovp">
+    <div class="ms">
+      <div class="m"><span class="mk">В зале сейчас</span><b class="mv"><span id="ov1"></span><small class="mu">${plural(guestsNow,'гость','гостя','гостей')}</small></b><span class="msub">за ${busy} ${plural(busy,'столом','столами','столами')} из ${ts.length}</span></div>
+      <div class="m"><span class="mk">Загрузка</span><b class="mv"><span id="ov2"></span></b><span class="msub">${peak.v?`пик в ${H(peak.m)}: ${Math.round(peak.v/ts.length*100)}%`:'дальше броней нет'}</span></div>
+      <div class="m"><span class="mk">Ждём сегодня</span><b class="mv"><span id="ov3"></span><small class="mu">${plural(wait.length,'бронь','брони','броней')}</small></b><span class="msub">${waitPax} ${plural(waitPax,'гость','гостя','гостей')}${late?` · <span style="color:var(--warn)">${late} ${plural(late,'опаздывает','опаздывают','опаздывают')}</span>`:''}</span></div>
+      <div class="m"><span class="mk">Оборачиваемость</span><b class="mv"><span id="ov4"></span><small class="mu">посадки на стол</small></b><span class="msub">в среднем ${durH(avgD)} за столом</span></div>
+    </div>
+    <div class="hbars"><div class="hbh"><span>Загрузка столов по часам</span><span class="lg"><i class="l1"></i>было <i class="l2"></i>по броням</span></div><div class="hbg">${bars}</div></div>
+  </div>`;
+  countUp($('#ov1'),guestsNow,v=>Math.round(v)+'');
+  countUp($('#ov2'),loadNow,v=>Math.round(v)+'%');
+  countUp($('#ov3'),wait.length,v=>Math.round(v)+'');
+  countUp($('#ov4'),turns,v=>v.toFixed(1).replace('.',','));
+  if(first||ENTER)reveal($$('#ov .hb i'),[{transform:'scaleY(0)'},{transform:'none'}],900,40);
+}
+
+/* ================= render ================= */
+function render(){
+  if(F.on){const c=hallTables().filter(t=>fits(t)).length;$('#fRes').textContent=c?`Подходят ${c} ${plural(c,'стол','стола','столов')}`:'Свободных столов нет';}
+  $('#resCount').textContent=' · '+res.filter(r=>hallTables().some(t=>t.id===r.t)).length;
+  if(VIEW==='cards')renderCards();if(VIEW==='list')renderList();if(VIEW==='tl')renderTL();
+  renderOverview();
+  ENTER=false;FLASH=null;
+}
+
+/* ================= seg & tabs motion ================= */
+function initSeg(el,onChange){
+  let th=el.querySelector('.thumb');if(!th){th=document.createElement('i');th.className='thumb';el.prepend(th);}
+  const place=()=>{const on=el.querySelector('span.on');if(!on)return;th.style.left=on.offsetLeft+'px';th.style.width=on.offsetWidth+'px';};
+  el.querySelectorAll('span').forEach(s=>s.onclick=()=>{if(s.classList.contains('off'))return;el.querySelectorAll('span').forEach(x=>x.classList.remove('on'));s.classList.add('on');place();onChange&&onChange(s.dataset.v);});
+  requestAnimationFrame(place);el._place=place;
+}
+function placeInk(){const on=$('#tabs .tab.on'),ink=$('#tabs .ink');ink.style.left=on.offsetLeft+'px';ink.style.width=on.offsetWidth+'px';}
+
+/* ================= popover: seat now ================= */
+let SEAT=null;
+function placePop(pop,anchor){
+  const r=anchor.getBoundingClientRect(),w=340,ph=pop.offsetHeight||360;
+  let left=Math.min(Math.max(12,r.left+r.width/2-w/2),innerWidth-w-12);
+  let top=r.bottom+8; if(top+ph>innerHeight-12)top=Math.max(12,r.top-ph-8);
+  pop.style.left=left+'px';pop.style.top=top+'px';
+  pop.style.transformOrigin=(top>r.top?'top':'bottom')+' center';
+}
+function openSeat(tid,anchor){
+  closeAll();
+  const t=T(tid),n=now(),{upcoming}=current(t,n);
+  const next=upcoming[0];const win=next?next.s-n:null;
+  SEAT={t:tid,pax:Math.min(2,t.max),guest:null,anchor};
+  $$('.tc').forEach(c=>c.classList.toggle('sel',c.dataset.t===tid));
+  const pop=$('#pop');
+  pop.innerHTML=`
+   <div class="pop-h"><div><div class="t">Посадить за стол ${t.id}</div><div class="s">${t.name} · до ${t.max} ${plural(t.max,'гостя','гостей','гостей')}${t.ps?' · '+t.ps:''}${t.vip?' · '+t.vip.toLocaleString('ru')+' ₽/ч':''}</div></div>
+     <button class="btn icon ghost x" onclick="closeAll()" title="Закрыть">${icon('x')}</button></div>
+   <div class="pop-b">
+     <div><div class="lab">Сколько гостей</div>
+       <div class="counter"><button onclick="bumpPax(-1)">−</button><div class="val" id="paxV">${SEAT.pax}</div><button onclick="bumpPax(1)">+</button><span class="hint" id="paxH"></span></div></div>
+     <div><div class="lab">Гость <span>необязательно</span></div>
+       <div id="gslot">${guestSearch('seat')}</div></div>
+     ${next?`<div class="note ${win<150?'w':''}">${icon('clock')}<div>В ${H(next.s)} здесь бронь: ${G(next).n.split(' ')[0]}, ${pax(next.pax)}. У гостей ${durH(win)}.</div></div>`:`<div class="note">${icon('check')}<div>Броней на стол больше нет, можно сидеть до закрытия.</div></div>`}
+   </div>
+   <div class="pop-f"><button class="btn" onclick="openBook({t:'${t.id}'})">${icon('cal')}Забронировать</button><button class="btn primary" onclick="seatNow()">${icon('armchair')}Посадить</button></div>`;
+  updPaxHint();
+  pop.style.visibility='hidden';pop.classList.add('on');placePop(pop,anchor);pop.classList.remove('on');pop.style.visibility='';
+  requestAnimationFrame(()=>pop.classList.add('on'));
+}
+function bumpPax(d){const t=T(SEAT.t);SEAT.pax=Math.max(1,Math.min(t.max+2,SEAT.pax+d));const v=$('#paxV');v.textContent=SEAT.pax;v.classList.remove('bump');void v.offsetWidth;v.classList.add('bump');updPaxHint();}
+function updPaxHint(){const t=T(SEAT.t),h=$('#paxH');if(SEAT.pax>t.max){h.textContent='больше вместимости';h.className='hint w';}else{h.textContent=SEAT.pax<t.min?'стол на '+t.min+'–'+t.max:'';h.className='hint';}}
+function seatNow(){
+  const n=now(),t=T(SEAT.t),{upcoming}=current(t,n);
+  const d=upcoming[0]?Math.max(30,Math.floor(upcoming[0].s-n)):180;
+  const r={t:SEAT.t,g:SEAT.guest,s:Math.floor(n),d:Math.min(180,d),pax:SEAT.pax,st:'seated',arr:Math.floor(n),ch:'walk'};
+  res.push(r);FLASH=SEAT.t;const tid=SEAT.t;closeAll();render();
+  toast(`Стол ${tid} занят · ${SEAT_LABEL(r)}`,()=>{res.splice(res.indexOf(r),1);FLASH=tid;render();toast('Посадка отменена');});
+}
+const SEAT_LABEL=r=>r.g?G(r).n.split(' ')[0]+', '+pax(r.pax):pax(r.pax);
+function arrive(i){
+  const r=res[i];const n=now();r.st='seated';r.arr=Math.floor(n);const lateBy=Math.floor(n-r.s);
+  FLASH=r.t;closeAll();render();
+  toast(`${G(r).n.split(' ')[0]} за столом ${r.t}${lateBy>=5?` · опоздание ${lateBy} мин записано в историю`:''}`,()=>{r.st='booked';delete r.arr;FLASH=r.t;render();});
+}
+
+/* ================= guest search (shared) ================= */
+function guestSearch(ctx){return `<div class="gsearch" data-ctx="${ctx}"><div class="inpwrap"><svg class="i lead"><use href="#search"/></svg><input class="inp gq" placeholder="${ctx==='book'?'Имя, телефон или @логин':'Телефон или имя'}" autocomplete="off" oninput="gSearch(this,'${ctx}')" onkeydown="if(event.key==='Enter'){const f=this.closest('.gsearch').querySelector('.sugg .it');f&&f.click();}"></div><div class="sugg"></div></div>`;}
+function gSearch(el,ctx){
+  let q=el.value;const box=el.closest('.gsearch').querySelector('.sugg');const raw=q.trim();q=raw.toLowerCase().replace(/^@/,'');const digits=q.replace(/\D/g,'');
+  if(q.length<2){box.classList.remove('on');return;}
+  const hits=Object.entries(guests).filter(([k,g])=>g.n.toLowerCase().includes(q)||(g.login||'').toLowerCase().includes(q)||(digits.length>=2&&g.ph.replace(/\D/g,'').includes(digits))).slice(0,4);
+  const add=ctx==='book'?`<div class="it" onclick="newGuest('${raw.replace(/'/g,'')}')"><span class="mini" style="background:var(--muted);color:var(--mfg)">+</span><div><div class="nm">Новый гость</div><div class="ph">${hits.length?'никто не подошёл':'в базе не найден'}: «${raw.replace(/</g,'')}»</div></div></div>`:'';
+  box.innerHTML=hits.map(([k,g],i)=>`<div class="it ${i===0?'hl':''}" onclick="pickGuest('${k}','${ctx}')"><span class="mini" style="background:${g.color}">${initials(g.n)}</span><div><div class="nm">${g.n}</div><div class="ph">${g.ph}${g.login?' · '+g.login:''} · ${g.visits} ${plural(g.visits,'визит','визита','визитов')}</div></div><span class="r">${isLate(k)?`<span class="badge b-warn">${icon('clock')}Опаздывает</span>`:''}${g.tags.includes('regular')?`<span class="badge b-violet">${icon('gem')}</span>`:''}</span></div>`).join('')+add;
+  box.classList.toggle('on',!!box.innerHTML);
+  const hint=el.closest('section')?.querySelector('.fhint');if(hint)hint.style.display=box.innerHTML?'none':'';
+}
+function pickedHtml(k,ctx){const g=guests[k];return `<div class="picked"><span class="mini" style="background:${g.color};width:36px;height:36px;font-size:13px">${initials(g.n)}</span><div style="min-width:0"><div class="nm" style="display:flex;gap:6px;align-items:center">${g.n}${mark(k)}</div><div class="meta">${g.ph||g.login||'контакт не указан'} · ${g.visits?g.visits+' '+plural(g.visits,'визит','визита','визитов'):'новый гость'}${g.group&&g.group!=='—'?' · '+g.group+', '+g.disc+'%':''}</div>${isLate(k)?`<div class="meta" style="color:var(--warn)">Опаздывает в ${Math.round(g.late/g.visits*100)}% визитов, в среднем на ${g.avgLate} мин</div>`:''}</div><button class="btn icon ghost x" title="Выбрать другого" onclick="unpick('${ctx}')">${icon('x')}</button></div>`;}
+function pickGuest(k,ctx){
+  if(ctx==='seat'){SEAT.guest=k;const slot=document.querySelector('.drawer.on #gslot')||document.querySelector('#pop.on #gslot');if(slot)slot.innerHTML=pickedHtml(k,ctx);return;}
+  BOOK.guest=k;BOOK.isNew=false;const g=guests[k];
+  BOOK.cars=(g.cars||[]).slice(0,1);
+  if(g.fav&&g.fav!=='—'&&!BOOK.lockT){const ft=tables.find(t=>g.fav.includes(t.name));if(ft)BOOK.pref=ft.id;}
+  renderStep();
+}
+function unpick(ctx){if(ctx==='seat'){SEAT.guest=null;const slot=document.querySelector('.drawer.on #gslot')||document.querySelector('#pop.on #gslot');if(slot)slot.innerHTML=guestSearch('seat');return;}BOOK.guest=null;BOOK.isNew=false;BOOK.pref=null;renderStep();setTimeout(()=>$('#drawer .gq')?.focus(),50);}
+function newGuest(q){
+  if(!BOOK)return;
+  BOOK.isNew=true;BOOK.guest=null;
+  const isPhone=/^[+\d][\d\s()-]{5,}$/.test(q),isLogin=q.startsWith('@');
+  BOOK.newName=isPhone||isLogin?'':q;BOOK.contactType=isLogin?'tg':'phone';BOOK.contact=isPhone||isLogin?q:'';
+  renderStep();setTimeout(()=>(BOOK.newName?$('#ncContact'):$('#ncName'))?.focus(),60);
+}
+
+/* ================= drawer: booking in 4 steps ================= */
+const BASE=new Date(2026,10,28);
+const WD=['вс','пн','вт','ср','чт','пт','сб'],MON=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'],MON1=['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
+const dOff=off=>{const d=new Date(BASE);d.setDate(d.getDate()+off);return d;};
+const offOf=d=>Math.round((new Date(d.getFullYear(),d.getMonth(),d.getDate())-BASE)/864e5);
+const dayLabel=(off,cap)=>{if(off===0)return cap?'Сегодня':'сегодня';if(off===1)return cap?'Завтра':'завтра';const d=dOff(off);return `${WD[d.getDay()]}, ${d.getDate()} ${MON[d.getMonth()]}`;};
+// pretend future bookings so the calendar and table list feel real
+const FUT={1:[{t:'V1',s:1260,d:240},{t:'2',s:1200,d:180},{t:'6',s:1320,d:180}],7:[{t:'V1',s:1200,d:300},{t:'V2',s:1260,d:240},{t:'4',s:1260,d:180},{t:'1',s:1230,d:150}],14:[{t:'V1',s:1140,d:360},{t:'2',s:1260,d:180}],15:[{t:'6',s:1290,d:180}]};
+function busyList(off){return off===0?res.filter(r=>r.st!=='cancel'&&r.st!=='done').map(r=>({t:r.t,a:r.st==='seated'?r.arr:r.s,b:r.st==='seated'?Math.max(r.s+r.d,now()):r.s+r.d,r})):(FUT[off]||[]).map(x=>({t:x.t,a:x.s,b:x.s+x.d}));}
+function clashOn(tid,a,b){return busyList(BOOK.off).find(x=>x.t===tid&&a<x.b&&x.a<b)||null;}
+function parseT(v){v=(v||'').replace(/[^\d]/g,'');if(v.length<3)return null;const h=+v.slice(0,v.length-2),m=+v.slice(-2);if(h>23||m>59)return null;let t=h*60+m;if(h<6)t+=1440;return t;}
+
+let BOOK=null;
+const STEPS=['Гость','Когда','Стол','Детали'];
+function openBook(o){
+  closeAll(true);
+  BOOK={step:1,t:o.t||null,lockT:!!o.t,pref:null,time:o.time||null,d:180,pax:2,off:0,guest:o.g||null,isNew:false,newName:'',contactType:'phone',contact:'',ps:false,vip:false,cars:[],hookah:false,mix:null,rules:false,ch:'call',note:'',phone:'',created:null,cal:false,calM:null};
+  if(BOOK.t&&T(BOOK.t).ps)BOOK.ps=false;
+  if(BOOK.guest){const g=guests[BOOK.guest];BOOK.cars=(g.cars||[]).slice(0,1);BOOK.step=2;}
+  const dr=$('#drawer');
+  dr.innerHTML=`
+   <div class="dr-h" style="flex-direction:column;align-items:stretch;gap:14px">
+     <div style="display:flex;align-items:flex-start;gap:12px"><div><div class="t" id="bTitle">Новая бронь</div><div class="s" id="bSub"></div></div><button class="btn icon ghost x" style="margin-left:auto" onclick="closeAll()" title="Закрыть">${icon('x')}</button></div>
+     <div class="steps" id="bSteps"></div>
+   </div>
+   <div class="dr-b" id="bBody"></div>
+   <div class="dr-f" id="bFoot"></div>`;
+  renderStep();
+  $('#scrim').classList.add('on');requestAnimationFrame(()=>dr.classList.add('on'));
+  setTimeout(()=>$('#drawer .gq')?.focus(),420);
+}
+function canGo(step){
+  if(step>=2&&!(BOOK.guest||(BOOK.isNew&&BOOK.newName.trim())))return false;
+  if(step>=3&&!BOOK.time)return false;
+  if(step>=4&&!BOOK.created)return false;
+  return true;
+}
+function goStep(n){if(BOOK.created&&n<4)return;if(!canGo(n))return;BOOK.step=n;renderStep(true);}
+function guestName(){return BOOK.guest?guests[BOOK.guest].n:(BOOK.newName.trim()||'');}
+function summary(){
+  const p=[];const nm=guestName();if(nm)p.push(nm);
+  if(BOOK.time&&BOOK.step>2)p.push(`${dayLabel(BOOK.off)}, ${H(BOOK.time)}–${H(BOOK.time+BOOK.d)}`);
+  if(BOOK.step>2)p.push(pax(BOOK.pax));
+  if(BOOK.t&&(BOOK.step>3||BOOK.lockT))p.push('стол '+BOOK.t);
+  return p.join(' · ');
+}
+function renderStep(anim){
+  $('#bTitle').textContent=BOOK.created?'Бронь создана':'Новая бронь';
+  $('#bSub').textContent=summary()||(BOOK.t?`Стол ${BOOK.t} · ${T(BOOK.t).name}`:'Как при приёме звонка: гость, время, стол');
+  $('#bSteps').innerHTML=STEPS.map((l,i)=>{const n=i+1,done=n<BOOK.step||(n===3&&BOOK.created),cur=n===BOOK.step,click=!BOOK.created&&canGo(n)&&n<4;return `<div class="st ${cur?'cur':''} ${done?'done':''} ${click?'click':''}" ${click?`onclick="goStep(${n})"`:''}><span class="n">${done?icon('check'):n}</span><span>${l}</span></div>`;}).join('<i class="sl"></i>');
+  const body=$('#bBody');
+  body.innerHTML=[null,step1,step2,step3,step4][BOOK.step]();
+  body.scrollTop=0;
+  afterStep();
+  if(anim)reveal([body],[{opacity:0,transform:'translateX(12px)'},{opacity:1,transform:'none'}],380,0);
+}
+function foot(html){$('#bFoot').innerHTML=html;}
+
+/* --- step 1: guest --- */
+function step1(){
+  let h='<section><h3 class="sec-t">Кто бронирует</h3>';
+  if(BOOK.guest)h+=pickedHtml(BOOK.guest,'book');
+  else if(BOOK.isNew){
+    const types=[['phone','phone','Телефон','+7 999 123-45-67'],['tg','send','Telegram','@логин'],['wa','msg','WhatsApp','+7 … или имя в WhatsApp'],['insta','insta','Instagram','@логин']];
+    const cur=types.find(x=>x[0]===BOOK.contactType);
+    h+=`<div class="picked" style="display:block;padding:14px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="badge b-neutral">Новый гость</span><button class="btn sm ghost" style="margin-left:auto" onclick="unpick('book')">Искать в базе</button></div>
+      <label class="fl">Имя</label><input class="inp" id="ncName" placeholder="Как обращаться к гостю" value="${BOOK.newName}" oninput="BOOK.newName=this.value;updFoot1()">
+      <label class="fl" style="margin-top:14px">Как связаться <span>необязательно</span></label>
+      <div class="seg" id="ncType" style="margin-bottom:8px">${types.map(([k,ic,l])=>`<span data-v="${k}" class="${BOOK.contactType===k?'on':''}">${l}</span>`).join('')}</div>
+      <input class="inp" id="ncContact" placeholder="${cur[3]}" value="${BOOK.contact}" oninput="BOOK.contact=this.value">
+      <div class="fhint">${BOOK.contactType==='phone'?'Номер можно записать и после звонка, в последнем шаге.':'По этому контакту гостя найдут в следующий раз.'}</div>
+    </div>`;
+  } else h+=guestSearch('book')+'<div class="fhint" style="margin-top:8px">Начните вводить имя, телефон или логин. Если гостя нет в базе, в подсказках появится «Новый гость».</div>';
+  h+='</section>';
+  if(BOOK.guest){const g=guests[BOOK.guest];if(g.visits)h+=`<section><h3 class="sec-t">Что важно знать</h3><dl class="kv"><dt>Кальян</dt><dd>${g.hookah}</dd><dt>Любимые столы</dt><dd>${g.fav}</dd>${g.note?`<dt>Заметка</dt><dd>${g.note}</dd>`:''}</dl></section>`;}
+  return h;
+}
+function updFoot1(){const b=$('#bNext');if(b)b.disabled=!canGo(2);}
+
+/* --- step 2: when --- */
+function calHtml(){
+  const m=BOOK.calM||{y:dOff(BOOK.off).getFullYear(),m:dOff(BOOK.off).getMonth()};BOOK.calM=m;
+  const first=new Date(m.y,m.m,1),start=(first.getDay()+6)%7,days=new Date(m.y,m.m+1,0).getDate();
+  let cells='';for(let i=0;i<start;i++)cells+='<span></span>';
+  for(let d=1;d<=days;d++){const off=offOf(new Date(m.y,m.m,d));const past=off<0;const load=(FUT[off]||[]).length+(off===0?res.filter(r=>r.st==='booked').length:0);
+    cells+=`<button class="cd ${off===BOOK.off?'on':''} ${off===0?'today':''}" ${past?'disabled':''} onclick="pickDay(${off})">${d}${load?`<i class="ld" style="opacity:${Math.min(1,.35+load*.15)}"></i>`:''}</button>`;}
+  const canPrev=new Date(m.y,m.m,1)>BASE;
+  return `<div class="cal"><div class="calh"><button class="btn icon ghost" ${canPrev?'':'disabled'} onclick="calMove(-1)">${icon('left')}</button><b>${MON1[m.m]} ${m.y}</b><button class="btn icon ghost" onclick="calMove(1)">${icon('right')}</button></div>
+   <div class="calw">${['пн','вт','ср','чт','пт','сб','вс'].map(x=>`<span>${x}</span>`).join('')}</div><div class="calg">${cells}</div>
+   <div class="fhint" style="margin-top:8px">Точка под числом — на этот день уже есть брони.</div></div>`;
+}
+function calMove(d){const m=BOOK.calM;let mm=m.m+d,y=m.y;if(mm<0){mm=11;y--;}if(mm>11){mm=0;y++;}BOOK.calM={y,m:mm};$('#calBox').innerHTML=calHtml();}
+function pickDay(off){BOOK.off=off;BOOK.cal=false;BOOK.calM=null;if(off===0&&BOOK.time&&BOOK.time<now())BOOK.time=null;renderStep();}
+function timeOpts(){const from=BOOK.off===0?Math.max(14*60,Math.ceil(now()/30)*30):14*60;const o=[];for(let m=from;m<=26*60;m+=30)o.push({v:m,l:H(m)});return o;}
+const CLOSE=27*60;
+function durOpts(){const base=[[60,'1 ч'],[90,'1,5 ч'],[120,'2 ч'],[150,'2,5 ч'],[180,'3 ч'],[240,'4 ч'],[300,'5 ч']];const o=base.map(([v,l])=>({v,l,sub:BOOK.time?'до '+H(BOOK.time+v):''}));if(BOOK.time&&CLOSE-BOOK.time>30)o.push({v:CLOSE-BOOK.time,l:'До закрытия',sub:'до 03:00 · '+durH(CLOSE-BOOK.time)});return o;}
+const durLabel=d=>{const o=[[60,'1 ч'],[90,'1,5 ч'],[120,'2 ч'],[150,'2,5 ч'],[180,'3 ч'],[240,'4 ч'],[300,'5 ч']].find(x=>x[0]===d);return o?o[1]:durH(d);};
+function parseDur(v){v=(v||'').trim().replace(',','.');let m=v.match(/^(\d+)[:.ч\s]+(\d{1,2})/);if(m&&v.includes(':'))return +m[1]*60+ +m[2];m=v.match(/^(\d+(?:\.\d+)?)/);if(!m)return null;const x=+m[1];return x<=12?Math.round(x*60):x;}
+function step2(){
+  const quick=[0,1,2,3,4,5,6].map(off=>{const d=dOff(off);return `<span class="dchip ${BOOK.off===off?'on':''}" onclick="pickDay(${off})"><small>${off===0?'Сегодня':off===1?'Завтра':WD[d.getDay()]}</small><b>${d.getDate()}</b></span>`}).join('');
+  const other=BOOK.off>6;
+  return `
+   <section><h3 class="sec-t">Дата</h3>
+     <div class="dchips">${quick}<span class="dchip cal ${other||BOOK.cal?'on':''}" onclick="BOOK.cal=!BOOK.cal;$('#calFold').classList.toggle('on',BOOK.cal);this.classList.toggle('on',BOOK.cal||${other})">${icon('cal')}<b style="font-size:13px">${other?dOff(BOOK.off).getDate()+' '+MON[dOff(BOOK.off).getMonth()].slice(0,3):'Другая'}</b></span></div>
+     <div class="fold ${BOOK.cal?'on':''}" id="calFold"><div><div id="calBox" style="padding-top:12px">${calHtml()}</div></div></div>
+   </section>
+   <section><h3 class="sec-t">Время</h3>
+     <div class="trow2">
+       <div class="tfield cbx" id="cbStart"><label>Придут в</label><div class="cbin"><input class="inp" inputmode="numeric" placeholder="Например, 23:10" autocomplete="off" value="${BOOK.time?H(BOOK.time):''}"><button class="cbbtn" tabindex="-1" aria-label="Варианты">${icon('right')}</button></div><div class="cblist"></div></div>
+       <div class="tfield cbx" id="cbDur"><label>Продолжительность</label><div class="cbin"><input class="inp" placeholder="3 ч" autocomplete="off" value="${durLabel(BOOK.d)}"><span class="suf">${BOOK.time?'до '+H(BOOK.time+BOOK.d):''}</span><button class="cbbtn" tabindex="-1" aria-label="Варианты">${icon('right')}</button></div><div class="cblist"></div></div>
+     </div>
+   </section>
+   <section><h3 class="sec-t">Сколько гостей</h3>
+     <div class="counter"><button onclick="bPax(-1)">−</button><div class="val" id="bPaxV">${BOOK.pax}</div><button onclick="bPax(1)">+</button><span class="hint" id="bPaxL" style="margin-left:4px">${plural(BOOK.pax,'гость','гостя','гостей')}</span></div>
+   </section>
+   <section><h3 class="sec-t">Пожелания к столу</h3>
+     <div class="chips"><span class="chip ${BOOK.ps?'on':''}" onclick="BOOK.ps=!BOOK.ps;this.classList.toggle('on')">${icon('game')}PlayStation</span><span class="chip ${BOOK.vip?'on':''}" onclick="BOOK.vip=!BOOK.vip;this.classList.toggle('on')">${icon('crown')}VIP-комната</span></div>
+   </section>`;
+}
+/* combobox: a list of variants, typing by hand always works */
+function combo(root,{opts,current,onPick,parse,fmt}){
+  const inp=root.querySelector('input'),list=root.querySelector('.cblist'),btn=root.querySelector('.cbbtn');let hl=-1,items=[];
+  const draw=(filter)=>{items=opts();const q=(filter||'').replace(/\D/g,'');
+    hl=items.findIndex(o=>o.v===current());
+    if(q){const f=items.findIndex(o=>o.l.replace(/\D/g,'').startsWith(q));if(f>=0)hl=f;}
+    list.innerHTML=items.map((o,i)=>`<div class="cbo ${i===hl?'hl':''} ${o.v===current()?'sel':''}" data-i="${i}"><span>${o.l}</span>${o.sub?`<small>${o.sub}</small>`:''}${o.v===current()?icon('check'):''}</div>`).join('');
+    const h=list.querySelector('.hl');if(h)h.scrollIntoView({block:'nearest'});};
+  const open=()=>{if(root.classList.contains('open'))return;$$('.cbx.open').forEach(x=>x!==root&&x.classList.remove('open'));draw();root.classList.add('open');};
+  const close=()=>root.classList.remove('open');
+  const pick=o=>{onPick(o.v);inp.value=fmt(o.v);close();};
+  inp.addEventListener('focus',()=>{open();inp.select();});
+  inp.addEventListener('click',open);
+  btn.addEventListener('mousedown',e=>{e.preventDefault();root.classList.contains('open')?close():(inp.focus(),open());});
+  list.addEventListener('mousedown',e=>{const el=e.target.closest('.cbo');if(!el)return;e.preventDefault();pick(items[+el.dataset.i]);});
+  inp.addEventListener('input',()=>{open();draw(inp.value);const v=parse(inp.value);inp.classList.toggle('err',inp.value.replace(/\D/g,'').length>=3&&v===null);if(v!==null)onPick(v,true);});
+  inp.addEventListener('keydown',e=>{
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();open();hl=Math.max(0,Math.min(items.length-1,hl+(e.key==='ArrowDown'?1:-1)));list.querySelectorAll('.cbo').forEach((x,i)=>x.classList.toggle('hl',i===hl));list.querySelector('.hl')?.scrollIntoView({block:'nearest'});}
+    if(e.key==='Enter'){e.preventDefault();const v=parse(inp.value);if(v!==null&&inp.value.replace(/\D/g,'').length>=3&&!items.some(o=>o.l===inp.value)){onPick(v);inp.value=fmt(v);close();}else if(items[hl])pick(items[hl]);}
+    if(e.key==='Escape'){close();inp.blur();}
+    if(e.key==='Tab')close();});
+  inp.addEventListener('blur',()=>{setTimeout(()=>{close();const c=current();inp.value=c?fmt(c):'';inp.classList.remove('err');},120);});
+}
+function setStart(t,typing){if(BOOK.off===0&&t<Math.floor(now())-5)return;BOOK.time=t;refreshDur();updFoot();}
+function setDur(d,typing){if(d<30||d>600)return;BOOK.d=d;refreshDur();}
+function refreshDur(){const suf=$('#cbDur .suf');if(suf)suf.textContent=BOOK.time?'до '+H(BOOK.time+BOOK.d):'';}
+function bPax(d){BOOK.pax=Math.max(1,Math.min(14,BOOK.pax+d));const v=$('#bPaxV');v.textContent=BOOK.pax;$('#bPaxL').textContent=plural(BOOK.pax,'гость','гостя','гостей');v.classList.remove('bump');void v.offsetWidth;v.classList.add('bump');}
+
+/* --- step 3: tables --- */
+function tableInfo(t){
+  const a=BOOK.time,b=BOOK.time+BOOK.d;
+  if(t.closed)return {ok:false,why:'закрыт'};
+  if(BOOK.pax>t.max)return {ok:false,why:`мал: до ${t.max}`};
+  const c=clashOn(t.id,a,b);if(c)return {ok:false,why:`занят ${H(c.a)}–${H(c.b)}${c.r?' · '+G(c.r).n.split(' ')[0]:''}`};
+  if(BOOK.ps&&!t.ps)return {ok:false,soft:true,why:'нет PlayStation'};
+  if(BOOK.vip&&!t.vip)return {ok:false,soft:true,why:'не VIP'};
+  const nx=busyList(BOOK.off).filter(x=>x.t===t.id&&x.a>=b).sort((p,q)=>p.a-q.a)[0];
+  const tags=[];
+  if(BOOK.pref===t.id)tags.push('<span class="badge b-violet">любимый стол</span>');
+  if(BOOK.pax>=t.min&&BOOK.pax<=t.max)tags.push('<span class="badge b-ok">по размеру</span>');
+  return {ok:true,note:nx?`дальше бронь в ${H(nx.a)}`:'свободен до закрытия',tight:nx&&nx.a-b<60,tags};
+}
+function step3(){
+  const all=tables.filter(t=>!t.closed).map(t=>({t,i:tableInfo(t)}));
+  const ok=all.filter(x=>x.i.ok).sort((p,q)=>(q.t.id===BOOK.pref)-(p.t.id===BOOK.pref)||((BOOK.pax>=q.t.min)-(BOOK.pax>=p.t.min))||p.t.max-q.t.max);
+  const no=all.filter(x=>!x.i.ok);
+  if(BOOK.t&&!ok.some(x=>x.t.id===BOOK.t))BOOK.t=null;
+  if(!BOOK.t&&ok[0])BOOK.t=ok[0].t.id;
+  const row=x=>`<div class="tl2 ${BOOK.t===x.t.id?'on':''} ${x.i.ok?'':'no'}" ${x.i.ok?`onclick="BOOK.t='${x.t.id}';renderStep()"`:''}>
+     <span class="tno2">${x.t.id}</span>
+     <div class="tx"><div class="a">${x.t.name}${x.t.ps?` <span class="feat" title="${x.t.ps}">${icon('game')}</span>`:''}${x.t.vip?` <span class="feat vip">${icon('crown')}</span>`:''}</div>
+       <div class="b">до ${x.t.max} ${plural(x.t.max,'гостя','гостей','гостей')}${x.t.vip?' · '+x.t.vip.toLocaleString('ru')+' ₽/ч':''} · <span class="${x.i.ok?(x.i.tight?'w':''):''}">${x.i.ok?x.i.note:x.i.why}</span></div></div>
+     <div class="tg">${x.i.ok?x.i.tags.join(''):''}</div>${x.i.ok?`<span class="radio"></span>`:''}</div>`;
+  return `<section><h3 class="sec-t" style="display:flex;justify-content:space-between;align-items:baseline">Свободные столы <span style="font-size:13px;font-weight:400;color:var(--mfg)">${dayLabel(BOOK.off)}, ${H(BOOK.time)}–${H(BOOK.time+BOOK.d)} · ${pax(BOOK.pax)}</span></h3>
+    ${ok.length?`<div class="tlist">${ok.map(row).join('')}</div>`:`<div class="note w">${icon('alert')}<div>На это время свободных столов нет. Вернитесь и сдвиньте время или уменьшите продолжительность.</div></div>`}</section>
+    ${no.length?`<section><button class="btn sm ghost" style="margin-left:-12px;color:var(--mfg)" onclick="this.nextElementSibling.classList.toggle('on');this.querySelector('svg').style.transform=this.nextElementSibling.classList.contains('on')?'rotate(90deg)':''">${icon('right')}Не подходят · ${no.length}</button><div class="fold"><div><div class="tlist" style="padding-top:8px">${no.map(row).join('')}</div></div></div></section>`:''}`;
+}
+
+/* --- step 4: details after booking --- */
+function step4(){
+  const g=BOOK.guest?guests[BOOK.guest]:null;
+  const cars=[...new Set([...(g&&g.cars||[]),...BOOK.cars])];
+  const mixes=g&&g.mixes||[];
+  const needPhone=!g||!g.ph;
+  return `
+   <div class="done-banner">${icon('check')}<div><b>Стол ${BOOK.created.t} забронирован</b><div>${dayLabel(BOOK.off)}, ${H(BOOK.created.s)}–${H(BOOK.created.s+BOOK.created.d)} · ${pax(BOOK.created.pax)} · ${guestName()}</div></div></div>
+   ${needPhone?`<section><h3 class="sec-t">Телефон гостя</h3><input class="inp" placeholder="+7 ___ ___-__-__" value="${BOOK.phone}" oninput="BOOK.phone=this.value"><div class="fhint">Без телефона гостя не найти в Quick Resto и приложении Chilling.</div></section>`:''}
+   <section><h3 class="sec-t">Правила заведения</h3>
+     ${g&&(g.tags.includes('regular')||g.rulesAt)?`<div class="known">${icon('check')}<div><b>Гость уже знаком с правилами</b><small>${g.tags.includes('regular')?'Постоянный гость':'Отмечено '+g.rulesAt}</small></div></div>`
+     :`<div class="switch ${BOOK.rules?'on':''}" onclick="BOOK.rules=!BOOK.rules;this.classList.toggle('on')"><span class="tr"></span><span class="tx">Гость ознакомлен с правилами<small>Время за столом, депозит, количество кальянов. Запомним в карточке гостя</small></span></div>`}</section>
+   <section><h3 class="sec-t" style="display:flex;justify-content:space-between;align-items:baseline">Машины <span style="font-size:13px;font-weight:400;color:var(--mfg)">для пропуска</span></h3>
+     <div class="chips">${cars.map(c=>`<span class="chip ${BOOK.cars.includes(c)?'on':''}" onclick="toggleCar('${c}')">${icon('car')}<span class="plate">${c}</span></span>`).join('')}<input class="addplate" placeholder="+ номер" maxlength="9" onkeydown="if(event.key==='Enter'&&this.value.trim()){BOOK.cars.push(this.value.trim().toUpperCase());renderStep();}"></div>
+     ${!cars.length?'<div class="fhint">Новый номер сохранится в карточке гостя.</div>':''}</section>
+   <section><h3 class="sec-t">Кальян к приходу</h3>
+     <div class="switch ${BOOK.hookah?'on':''}" onclick="BOOK.hookah=!BOOK.hookah;renderStep()"><span class="tr"></span><span class="tx">Подготовить к ${H(BOOK.created.s)}<small>Мастер получит задачу за 15 минут</small></span></div>
+     <div class="fold ${BOOK.hookah?'on':''}"><div><div style="padding-top:14px">
+       ${mixes.length?`<div class="sublab" style="margin-top:0;display:flex;justify-content:space-between"><span>Миксы гостя</span><span class="src">${icon('send')}из приложения Chilling</span></div>`:''}
+       <div class="chips">${mixes.map(m=>`<span class="chip ${BOOK.mix===m?'on':''}" onclick="BOOK.mix='${m}';renderStep()">${icon('flame')}${m}</span>`).join('')}<span class="chip ${BOOK.mix==='master'?'on':''}" onclick="BOOK.mix='master';renderStep()">На выбор мастера</span></div>
+     </div></div></div></section>
+   <section><h3 class="sec-t">Откуда бронь</h3><div class="chips" id="bCh">${Object.entries(chan).filter(([k])=>k!=='walk').map(([k,[ic,l]])=>`<span class="chip ${BOOK.ch===k?'on':''}" onclick="BOOK.ch='${k}';$$('#bCh .chip').forEach(x=>x.classList.remove('on'));this.classList.add('on')">${icon(ic)}${l}</span>`).join('')}</div></section>
+   <section><h3 class="sec-t">Пожелания</h3><textarea class="inp" placeholder="Например: будет торт, отмечают день рождения" oninput="BOOK.note=this.value">${BOOK.note}</textarea></section>`;
+}
+function toggleCar(c){BOOK.cars=BOOK.cars.includes(c)?BOOK.cars.filter(x=>x!==c):[...BOOK.cars,c];renderStep();}
+
+/* --- wiring per step --- */
+function afterStep(){
+  const s=BOOK.step;
+  if(s===1){
+    if(BOOK.isNew)initSeg($('#ncType'),v=>{BOOK.contactType=v;const ph={phone:'+7 999 123-45-67',tg:'@логин',wa:'+7 … или имя в WhatsApp',insta:'@логин'};$('#ncContact').placeholder=ph[v];BOOK.ch=v==='phone'?'call':v;$('.fhint').textContent=v==='phone'?'Номер можно записать и после звонка, в последнем шаге.':'По этому контакту гостя найдут в следующий раз.';});
+    foot(`<button class="btn" onclick="closeAll()">Отмена</button><button class="btn primary" id="bNext" ${canGo(2)?'':'disabled'} onclick="goStep(2)">Продолжить</button>`);
+  }
+  if(s===2){
+    combo($('#cbStart'),{opts:timeOpts,current:()=>BOOK.time,onPick:setStart,parse:v=>{const t=parseT(v);return t!==null&&!(BOOK.off===0&&t<Math.floor(now())-5)?t:null;},fmt:H});
+    combo($('#cbDur'),{opts:durOpts,current:()=>BOOK.d,onPick:setDur,parse:v=>{const d=parseDur(v);return d&&d>=30&&d<=600?d:null;},fmt:durLabel});
+    updFoot();
+  }
+  if(s===3){
+    const i=BOOK.t?tableInfo(T(BOOK.t)):null;
+    foot(`<button class="btn ghost" onclick="goStep(2)">${icon('left')}Назад</button><span class="sum"></span><button class="btn primary" ${BOOK.t?'':'disabled'} onclick="createBooking()">${icon('check')}Забронировать${BOOK.t?' стол '+BOOK.t:''}</button>`);
+  }
+  if(s===4)foot(`<span class="sum"></span><button class="btn" onclick="finishBook(true)">Пропустить</button><button class="btn primary" onclick="finishBook()">Готово</button>`);
+}
+function updFoot(){foot(`<button class="btn ghost" onclick="goStep(1)">${icon('left')}Назад</button><span class="sum"></span><button class="btn primary" ${BOOK.time?'':'disabled'} onclick="goStep(3)">Продолжить</button>`);}
+
+function createBooking(){
+  let gk=BOOK.guest;
+  if(!gk){gk='new'+Date.now();guests[gk]={n:BOOK.newName.trim(),ph:BOOK.contactType==='phone'?BOOK.contact:'',login:BOOK.contactType!=='phone'?BOOK.contact:'',tags:['new'],visits:0,late:0,avgLate:0,noshow:0,cancel:0,disc:0,group:'—',hookah:'—',alc:'—',fav:'—',note:'',color:'#10b981'};BOOK.guest=gk;BOOK.isNew=false;}
+  const r={t:BOOK.t,g:gk,s:BOOK.time,d:BOOK.d,pax:BOOK.pax,st:'booked',conf:true,ch:BOOK.ch,off:BOOK.off};
+  if(BOOK.off===0){res.push(r);FLASH=BOOK.t;if(HALL&&T(BOOK.t).hall!==HALL){HALL=T(BOOK.t).hall;setHall(HALL);}render();}
+  else{(FUT[BOOK.off]=FUT[BOOK.off]||[]).push({t:BOOK.t,s:BOOK.time,d:BOOK.d});}
+  BOOK.created=r;BOOK.step=4;renderStep(true);
+}
+function finishBook(skip){
+  const r=BOOK.created,g=guests[r.g];
+  if(!skip){
+    if(BOOK.phone)g.ph=BOOK.phone;
+    if(BOOK.cars.length)g.cars=[...new Set([...(g.cars||[]),...BOOK.cars])];
+    r.cars=BOOK.cars;r.ch=BOOK.ch;r.rules=BOOK.rules;if(BOOK.rules&&!g.rulesAt)g.rulesAt='сегодня';
+    const notes=[];if(BOOK.hookah)notes.push('кальян к приходу'+(BOOK.mix&&BOOK.mix!=='master'?': '+BOOK.mix.split(' · ')[0]:''));if(BOOK.note.trim())notes.push(BOOK.note.trim());
+    if(notes.length)r.note=notes.join('; ').replace(/^./,c=>c.toUpperCase());
+  }
+  const off=BOOK.off,t=r.t,s=r.s;closeAll();
+  if(off===0){FLASH=t;render();}
+  toast(`Бронь ${dayLabel(off)} на ${H(s)} · стол ${t} · ${g.n.split(' ')[0]}`);
+  BOOK=null;
+}
+
+/* ================= drawer: guest mini ================= */
+function openGuest(i){
+  closeAll(true);
+  const r=res[i],g=G(r),n=now(),st=status(r,n),t=T(r.t);
+  const real=!!r.g;
+  const tile=(ic,lab,val)=>`<div class="si"><span class="sit">${icon(ic)}</span><div><dt>${lab}</dt><dd>${val}</dd></div></div>`;
+  let timeVal=`${H(r.s)}–${H(r.s+r.d)}`;
+  if(r.st==='seated'){const el=n-r.arr,pct=Math.min(100,el/r.d*100),over=st.k==='over';timeVal=`<div class="sitime"><span class="v tabular" data-since="${r.arr}">${dur(el)}</span><span class="${over?'d':''}">${over?'+'+dur(n-r.s-r.d)+' сверх брони':'из '+dur(r.d)+' · пришли в '+H(r.arr)}</span></div><div class="prog ${over?'over':st.k==='ending'?'warn':''}" style="margin-top:6px"><i style="width:${pct}%"></i></div>`;}
+  else if(r.st==='booked')timeVal+=` <span class="muted">· ${st.l.toLowerCase()}</span>`;
+  const cars=(r.cars&&r.cars.length?r.cars:g.cars)||[];
+  const traits=real&&g.hookah!=='—'?g.hookah.split(/ · |, /):[];
+  const mixDates=['14 нояб','2 нояб','19 окт'];
+  $('#drawer').innerHTML=`
+  <div class="dr-h">
+    <div class="gav" style="background:${g.color}">${real?initials(g.n):icon('walk')}</div>
+    <div style="min-width:0;flex:1">
+      <div class="t">${g.n}<span class="badge ${st.c}">${st.l}</span></div>
+      <div class="s">${real?[g.ph,g.group!=='—'?`${g.group}, скидка ${g.disc}%`:''].filter(Boolean).join(' · '):'Гость без брони'}</div>
+      ${real?`<a class="glink" onclick="openGuestPage('${r.g}')">Карточка гостя ${icon('right')}</a>`:''}
+    </div>
+    <button class="btn icon ghost x" onclick="closeAll()" title="Закрыть">${icon('x')}</button></div>
+  <div class="dr-b">
+    <dl class="sum">
+      ${tile('clock',r.st==='seated'?'Сидят':'Время',timeVal)}
+      ${tile('armchair','Стол',`${t.id} · ${t.name} · ${pax(r.pax)}`)}
+      ${r.dep?tile('crown','Депозит',r.dep):''}
+      ${tile(chan[r.ch][0],'Откуда',chan[r.ch][1])}
+      ${cars.length?tile('car','Машина',`<span class="plate">${cars.join(', ')}</span>`):''}
+      ${r.note?tile('msg','Пожелания',r.note):''}
+    </dl>
+    ${real&&(g.tags.length||g.face)?`<div class="chips" style="margin-top:-12px">${tags(r.g)}</div>`:''}
+    ${real&&g.visits?`<section>
+      <h3 class="sec-t">Что важно знать</h3>
+      ${g.note?`<div class="qnote">${icon('quote')}<span>${g.note}</span></div>`:''}
+      <div class="pref"><span class="pk">Кальян</span><div class="chips">${traits.map(x=>`<span class="tchip">${x}</span>`).join('')}</div></div>
+      ${g.alc&&g.alc!=='—'?`<div class="pref"><span class="pk">Бар</span><div class="chips"><span class="tchip">${g.alc}</span></div></div>`:''}
+      ${g.fav&&g.fav!=='—'?`<div class="pref"><span class="pk">Любит сидеть</span><div class="chips">${g.fav.split(', ').map(x=>`<span class="tchip">${x}</span>`).join('')}</div></div>`:''}
+    </section>`:''}
+    ${real&&g.mixes?`<section>
+      <h3 class="sec-t" style="display:flex;justify-content:space-between;align-items:baseline">Последние миксы<span class="src">${icon('send')}из приложения Chilling</span></h3>
+      <div class="mixes">${g.mixes.map((m,k)=>{const [nm,br]=m.split(' · ');return `<div class="mx"><span class="mxi">${icon('flame')}</span><div><b>${nm}</b><small>${br||''}</small></div><span class="mxd">${mixDates[k]||''}</span></div>`}).join('')}</div>
+    </section>`:''}
+    ${real&&g.visits?`<section>
+      <h3 class="sec-t">История</h3>
+      <div class="mstrip">
+        <div><b class="tabular">${g.visits}</b><span>${plural(g.visits,'визит','визита','визитов')}</span></div>
+        <div class="${isLate(r.g)?'w':''}"><b class="tabular">${g.late}</b><span>${plural(g.late,'опоздание','опоздания','опозданий')}${g.avgLate?`, ~${g.avgLate} мин`:''}</span></div>
+        <div class="${g.noshow?'w':''}"><b class="tabular">${g.noshow}</b><span>${plural(g.noshow,'неявка','неявки','неявок')}</span></div>
+        <div><b class="tabular">${g.cancel}</b><span>${plural(g.cancel,'отмена','отмены','отмен')}</span></div>
+      </div>
+    </section>`:''}
+    ${!real?`<section><h3 class="sec-t">Кто это</h3><div id="gslot">${guestSearch('seat')}</div><div class="fhint" style="margin-top:8px">Найдите гостя по телефону, чтобы визит попал в его историю.</div></section>`:''}
+    ${real&&!g.visits?`<div class="note">${icon('userc')}<div>Первый визит. Расскажите хостес на смене, что гость новый, и заполните «Что важно знать» после визита.</div></div>`:''}
+  </div>
+  <div class="dr-f">${r.st==='booked'?`<button class="btn">Не пришли</button><button class="btn">Пересадить</button><button class="btn primary" onclick="arrive(${i})">${icon('check')}Пришли</button>`:r.st==='seated'?`<button class="btn">Пересадить</button><button class="btn">Продлить</button><button class="btn primary" onclick="closeTable(${i})">Закрыть стол</button>`:'<button class="btn" onclick="closeAll()">Закрыть</button>'}</div>`;
+  SEAT={guest:null,t:r.t,pax:r.pax};
+  $('#scrim').classList.add('on');requestAnimationFrame(()=>$('#drawer').classList.add('on'));
+}
+function closeTable(i){const r=res[i];r.st='done';FLASH=r.t;closeAll();render();toast(`Стол ${r.t} свободен`,()=>{r.st='seated';FLASH=r.t;render();});}
+
+/* ================= guest page ================= */
+const igoHist=[['14 нояб','Ниша','4','late','+22 мин','5 200 ₽'],['31 окт','Ниша','5','late','+15 мин','6 100 ₽'],['18 окт','Камин','4','ok','вовремя','3 900 ₽'],['4 окт','Ниша','—','noshow','не пришли','—'],['20 сент','Ниша','3','late','+25 мин','4 400 ₽'],['6 сент','Лаунж','4','ok','вовремя','5 050 ₽'],['22 авг','Ниша','4','late','+10 мин','4 300 ₽']];
+function histOf(gid){const g=guests[gid];if(gid==='igo')return igoHist;return g.visits?igoHist.map(h=>[h[0],h[1],h[2],'ok','вовремя',h[5]]).slice(0,Math.min(6,g.visits)):[];}
+let CUR=null,GTAB='over';
+function openGuestPage(gid){closeAll();CUR=gid;GTAB='over';renderGuestPage();$('#page-hall').style.display='none';$('#page-guest').style.display='block';$('#navHall').classList.remove('on');$('#navGuests').classList.add('on');$('#crumb').innerHTML=`<a onclick="showHall()">Гости</a>/<a>База гостей</a>/<span class="cur">${guests[gid].n}</span>`;scrollTo(0,0);}
+function showHall(){$('#page-hall').style.display='block';$('#page-guest').style.display='none';$('#navHall').classList.add('on');$('#navGuests').classList.remove('on');$('#crumb').innerHTML='<a>Гости</a>/<span class="cur">Зал</span>';requestAnimationFrame(()=>{placeInk();$$('.seg').forEach(s=>s._place&&s._place());});}
+function renderGuestPage(){
+  const gid=CUR,g=guests[gid],hist=histOf(gid);
+  const nextRes=res.find(r=>r.g===gid&&r.st==='booked');
+  const tabsL=[['over','Обзор'],['visits','Визиты'],['prefs','Предпочтения'],['contacts','Связь'],['log','История изменений']];
+  let body='';
+  if(GTAB==='over'){
+    const lateShare=g.visits?Math.round(g.late/g.visits*100):0;
+    body=`<div class="kpis">
+      <div class="kpi"><div class="k">Визитов</div><div class="v">${g.visits}</div><div class="s">с ${g.since||'2025'}</div></div>
+      <div class="kpi"><div class="k">Средний чек</div><div class="v">${g.check||'3 900 ₽'}</div><div class="s">по Quick Resto</div></div>
+      <div class="kpi ${isLate(gid)?'w':''}"><div class="k">Опоздания</div><div class="v">${lateShare}%</div><div class="s">${g.late} из ${g.visits}${g.avgLate?`, ~${g.avgLate} мин`:''}</div></div>
+      <div class="kpi ${g.noshow?'w':''}"><div class="k">Не пришёл</div><div class="v">${g.noshow}</div><div class="s">отмен ${g.cancel}</div></div></div>
+    ${nextRes?`<div class="pcard"><h3>Ближайшая бронь <a>Изменить</a></h3><dl class="kv2"><dt>Когда</dt><dd>Сегодня, ${H(nextRes.s)}–${H(nextRes.s+nextRes.d)}</dd><dt>Стол</dt><dd>${nextRes.t} · ${T(nextRes.t).name} · ${pax(nextRes.pax)}</dd><dt>Откуда</dt><dd>${chan[nextRes.ch][1]}</dd>${nextRes.note?`<dt>Пожелания</dt><dd>${nextRes.note}</dd>`:''}</dl></div>`:''}
+    ${hist.length?`<div class="pcard"><h3>Опоздания по визитам <a onclick="GTAB='visits';renderGuestPage()">Все визиты</a></h3>
+      <div class="bars">${hist.slice().reverse().map((h,i)=>{const m=parseInt((h[4]||'').replace(/\D/g,''))||0;return `<i class="${h[3]==='late'?'l':h[3]==='noshow'?'n':''}" style="height:${h[3]==='late'?Math.max(12,m/30*100):h[3]==='noshow'?100:8}%;animation-delay:${i*90}ms" title="${h[0]}: ${h[4]}"></i>`}).join('')}</div>
+      <div class="barsx">${hist.slice().reverse().map(h=>`<span>${h[0]}</span>`).join('')}</div></div>`:''}
+    <div class="pcard"><h3>Заметка для команды <a>Изменить</a></h3><div style="font-size:14px">${g.note||'—'}</div></div>`;
+  } else if(GTAB==='visits'){
+    body=`<div class="tablecard" style="margin-top:0"><table><thead><tr><th>Дата</th><th>Стол</th><th>Гостей</th><th>Пришёл</th><th style="text-align:right">Чек</th></tr></thead><tbody>${hist.map((h,i)=>`<tr class="row"><td>${h[0]}</td><td>${h[1]}</td><td class="tabular">${h[2]}</td><td><span class="badge ${h[3]==='late'?'b-warn':h[3]==='noshow'?'b-danger':'b-neutral'}">${h[4]}</span></td><td class="tabular" style="text-align:right">${h[5]}</td></tr>`).join('')}</tbody></table></div>`;
+  } else if(GTAB==='prefs'){
+    body=`<div class="pcard"><h3>Кальян</h3><dl class="kv2"><dt>Крепость</dt><dd>${g.hookah.split(' · ')[0]}</dd><dt>Вкусы</dt><dd>${g.hookah.split(' · ')[1]||'—'}</dd><dt>Любимые миксы</dt><dd>из приложения Chilling</dd></dl></div>
+    <div class="pcard"><h3>Зал и визит</h3><dl class="kv2"><dt>Любимые столы</dt><dd>${g.fav}</dd><dt>Алкоголь</dt><dd>${g.alc}</dd><dt>Обычное время</dt><dd>21:00–23:00</dd></dl></div>`;
+  } else if(GTAB==='contacts'){
+    body=`<div class="pcard"><h3>Связанные аккаунты</h3><dl class="kv2"><dt>Телефон</dt><dd>${g.ph}</dd><dt>Приложение в Telegram</dt><dd><span class="badge ${g.tg?'b-ok':'b-neutral'}">${g.tg?'Привязано':'Нет'}</span></dd><dt>Quick Resto</dt><dd>${g.group}, скидка ${g.disc}%</dd><dt>Instagram</dt><dd style="color:var(--mfg)">не указан</dd></dl></div>`;
+  } else {
+    body=`<div class="pcard"><dl class="kv2"><dt>14 нояб</dt><dd>Хостес Аня отметила опоздание 22 мин</dd><dt>31 окт</dt><dd>Хостес Лиза изменила «Любимые столы»</dd><dt>1 нояб</dt><dd>Перенесён из Notion</dd></dl></div>`;
+  }
+  $('#page-guest').innerHTML=`<div class="gp">
+    <div class="ph"><div class="gav" style="background:${g.color}">${initials(g.n)}</div>
+      <div><h2>${g.n}</h2><div class="ctx"><span>${g.ph}${g.group!=='—'?' · '+g.group+', скидка '+g.disc+'%':''}${g.bday?' · ДР '+g.bday:''}</span>${tags(gid)}</div></div>
+      <div class="acts"><button class="btn primary" onclick="openBook({g:'${gid}'})">${icon('plus')}Бронь</button><button class="btn icon" title="Ещё">⋯</button></div></div>
+    <div class="ptabs">${tabsL.map(([k,l])=>`<div class="ptab ${GTAB===k?'on':''}" onclick="GTAB='${k}';renderGuestPage()">${l}</div>`).join('')}</div>
+    <div id="gbody">${body}</div></div>`;
+  reveal($$('#gbody > *'),[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}],400,40);
+  reveal($$('.bars i'),[{transform:'scaleY(0)'},{transform:'none'}],900,90);
+}
+
+/* ================= overlays ================= */
+let popClear=null;
+function closeAll(keepScrim){
+  if($('#pop').classList.contains('on')){clearTimeout(popClear);popClear=setTimeout(()=>{if(!$('#pop').classList.contains('on'))$('#pop').innerHTML='';},250);}
+  $('#pop').classList.remove('on');$('#helpPop').classList.remove('on');$('#helpBtn').classList.remove('on');
+  $$('.tc.sel').forEach(c=>c.classList.remove('sel'));
+  if(!keepScrim){$('#drawer').classList.remove('on');$('#scrim').classList.remove('on');}
+}
+$('#scrim').onclick=()=>closeAll();
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeAll();});
+document.addEventListener('mousedown',e=>{const p=$('#pop');if(p.classList.contains('on')&&!p.contains(e.target)&&!e.target.closest('.tc'))closeAll(true);const h=$('#helpPop');if(h.classList.contains('on')&&!h.contains(e.target)&&!e.target.closest('#helpBtn'))closeAll(true);});
+const STATUSES=[['free','Свободен','Броней на ближайшее время нет, можно сажать.'],['soon','Скоро придут','До брони меньше 30 минут. Стол лучше не занимать.'],['due','Ждём сейчас','Время брони наступило, прошло меньше 5 минут.'],['seated','Сидят','Гости за столом. Кольцо вокруг аватара: сколько времени брони прошло.'],['ending','Заканчивают','До конца брони меньше 15 минут, а на стол следующая бронь.'],['late','Опаздывают','Прошло 5–15 минут после времени брони. Позже 15 минут метка красная.'],['over','Время вышло','Бронь закончилась, а стол не закрыт.'],['closed','Не используется','Стол закрыт на сегодня.']];
+function toggleHelp(e){
+  e.stopPropagation();const h=$('#helpPop');const on=!h.classList.contains('on');closeAll(true);
+  if(on){h.innerHTML=`<div class="pop-h"><div><div class="t">Статусы столов</div><div class="s">Статус и таймеры обновляются сами каждую минуту.</div></div></div>`+STATUSES.map(([k,l,d])=>`<div class="lgr">${spill(k,l)}<span>${d}</span></div>`).join('')+'<div style="height:8px"></div>';requestAnimationFrame(()=>h.classList.add('on'));$('#helpBtn').classList.add('on');}
+}
+let toastT=null;
+function toast(msg,undo){
+  const t=$('#toast');clearTimeout(toastT);
+  t.innerHTML=`<span class="ok">${icon('check')}</span><span>${msg}</span>${undo?'<button id="undo">Отменить</button>':''}`;
+  if(undo)$('#undo').onclick=()=>{undo();t.classList.remove('on');};
+  t.classList.remove('on');void t.offsetWidth;t.classList.add('on');
+  toastT=setTimeout(()=>t.classList.remove('on'),5000);
+}
+
+/* ================= wire up ================= */
+$$('#tabs .tab').forEach(el=>el.onclick=()=>{$$('#tabs .tab').forEach(x=>x.classList.remove('on'));el.classList.add('on');placeInk();VIEW=el.dataset.v;$$('.view').forEach(v=>v.classList.toggle('on',v.id==='v-'+VIEW));ENTER=true;render();});
+$('#findBtn').onclick=()=>{F.on=!F.on;$('#finder').classList.toggle('on',F.on);$('#findBtn').classList.toggle('toggled',F.on);if(F.on)requestAnimationFrame(()=>['#fTime','#fPax','#fDur'].forEach(s=>$(s)._place()));render();};
+initSeg($('#fTime'),v=>{F.t=+v;render();});initSeg($('#fPax'),v=>{F.p=+v;render();});initSeg($('#fDur'),v=>{F.d=+v;render();});
+$('#fPs').onclick=e=>{F.ps=!F.ps;e.currentTarget.classList.toggle('on',F.ps);render();};
+$('#fVip').onclick=e=>{F.vip=!F.vip;e.currentTarget.classList.toggle('on',F.vip);render();};
+render();requestAnimationFrame(placeInk);
+addEventListener('resize',()=>{placeInk();$$('.seg').forEach(s=>s._place&&s._place());});
+setInterval(()=>{const n=now();$$('[data-since]').forEach(el=>el.textContent=dur(n-(+el.dataset.since)));},1000);
+setInterval(()=>{if(!$('#pop').classList.contains('on'))render();},30000);
+</script>
+</body>
+</html>

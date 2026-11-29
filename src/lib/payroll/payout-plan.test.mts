@@ -10,6 +10,7 @@ import {
   payoutRowState,
   planFirstPayout,
   recheckDue,
+  secondPayoutOutlook,
 } from "./payout-plan.ts";
 import type { Accrual, Adjustment, Allocation, PayEmployee, Payment } from "./types.ts";
 
@@ -371,4 +372,31 @@ test("первая выплата клинера: премия KPI не вход
   const [plain] = planFirstPayout(base);
   const [row] = planFirstPayout(withKpi(base as ReturnType<typeof fixture>, 27000));
   assert.equal(row.amount, plain.amount);
+});
+
+test("ко второй выплате: официальная часть и счёт отдельно, переплата не уменьшает наличные", () => {
+  const row = (leftAfter: number, forecast = 0, official = 0, outside = false) => ({
+    outside,
+    leftAfter,
+    breakdown: { forecast, official },
+  });
+  const outlook = secondPayoutOutlook([
+    row(68_430, 6_000, 74_667),
+    row(-12_614, 0, 27_500),
+    row(41_953, 2_000),
+    row(47_700, 0, 0, true),
+  ]);
+  assert.deepEqual(outlook, {
+    cash: 68_430 + 6_000 + 41_953 + 2_000,
+    official: 74_667 + 27_500,
+    invoice: 47_700,
+    total: 118_383 + 102_167 + 47_700,
+    overpaid: 12_614,
+  });
+});
+
+test("ко второй выплате: прогноз гасит переплату, пока остаток не ниже нуля", () => {
+  const outlook = secondPayoutOutlook([{ outside: false, leftAfter: -3_000, breakdown: { forecast: 5_000, official: 0 } }]);
+  assert.equal(outlook.cash, 2_000);
+  assert.equal(outlook.overpaid, 0);
 });

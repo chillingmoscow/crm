@@ -1,0 +1,191 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { toast } from "sonner";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { tableCard } from "@/lib/hall/card";
+import type { GuestHit } from "@/lib/hall/map";
+import { hallGroups } from "@/lib/hall/overview";
+import { formatClock } from "@/lib/hall/time";
+import type { HallTable } from "@/lib/hall/types";
+import { useHall } from "./hall-context";
+import { LateArrivalDialog } from "./late-arrival-dialog";
+import { SeatPopover, type SeatedResult } from "./seat-popover";
+import { TableCard, firstName, guestCount } from "./table-card";
+import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
+
+const FLASH_MS = 1400;
+
+/**
+ * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
+ * заголовками залов. Клик по свободному столу — «Разместить за столом N»; у
+ * ждущих гостей — «Пришли». После действия — уведомление с «Отменить».
+ * На телефоне — только просмотр.
+ */
+export function TablesView() {
+  const hall = useHall();
+  // Кнопки рисуются по праву (на телефоне их прячет CSS — разметка сервера не прыгает),
+  // а нажатия и окно посадки работают только на широком экране после гидратации.
+  // Прошедший день — только просмотр: ни «Разместить», ни «Забронировать» (как в таймлайне).
+  const canAct = hall.day.canManage && !hall.isPast;
+  const wide = useWideScreen();
+  const interactive = canAct && wide;
+  const [seatId, setSeatId] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+
+  const { scope, day, nowMin, isToday, finder, fits } = hall;
+  const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
+
+  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
+
+  const highlight = useCallback((tableId: string) => {
+    window.clearTimeout(flashTimer.current);
+    setFlash(tableId);
+    flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
+  }, []);
+
+  const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
+
+  const book = useCallback((t: HallTable) => {
+    setSeatId(null);
+    // Из подбора — с его условиями: время, гости, продолжительность, PlayStation, VIP.
+    hall.openBooking(hall.finderOpen ? { tableIds: [t.id], ...finder } : { tableIds: [t.id] });
+  }, [hall, finder]);
+
+  const seated = useCallback((t: HallTable, result: SeatedResult, party: number, guest: GuestHit | null) => {
+    setSeatId(null);
+    highlight(t.id);
+    const who = guest ? `${firstName(guest)}, ${guestCount(party)}` : guestCount(party);
+    toast.success(`Стол ${t.code} занят · ${who}`, {
+      duration: UNDO_TOAST_MS,
+      action: { label: "Отменить", onClick: () => void undo(result, t.id) },
+    });
+  }, [highlight, undo]);
+
+  return (
+    <div className="space-y-8">
+      {groups.map((g) => (
+        <section key={g.id} aria-label={g.name ?? undefined}>
+          {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}
+          {/* Карточка — три строки сетки (шапка / гости / низ) через subgrid: если в одной
+              карточке длинный статус перенёсся на вторую строку, шапки всего ряда растут вместе
+              и блоки гостей остаются на одной высоте. Отступ между рядами — нижним полем
+              карточки (gap сетки лёг бы и между её строками). */}
+          <div key={hall.hallId ?? "all"} className="-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4">
+            {g.tables.map((t, i) => {
+              const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
+              const card = (
+                <TableCard
+                  table={t}
+                  model={model}
+                  fit={fits?.get(t.id)}
+                  fitRange={fitRange}
+                  canAct={canAct}
+                  interactive={interactive}
+                  isToday={isToday}
+                  flash={flash === t.id}
+                  selected={interactive && isToday && seatId === t.id}
+                  arriving={model.main !== null && arriving.has(model.main.id)}
+                  onSeat={() => setSeatId(t.id)}
+                  onBook={() => book(t)}
+                  onArrive={(r) => void arrive(r, [t])}
+                  onOpen={(r) => hall.selectReservation(r.id)}
+                />
+              );
+              // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).
+              // Если пока оно открыто стол заняли или забронировали рядом — окно остаётся и
+              // предупреждает, а отказ базы показывает на месте. Обёртка одна для всех карточек:
+              // при смене статуса карточка не пересоздаётся.
+              return (
+                <SeatAnchor
+                  key={t.id}
+                  table={t}
+                  open={interactive && isToday && seatId === t.id}
+                  onOpenChange={(open) => setSeatId(open ? t.id : null)}
+                  style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}
+                  defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
+                  onBook={() => book(t)}
+                  onSeated={(result, party, guest) => seated(t, result, party, guest)}
+                >
+                  {card}
+                </SeatAnchor>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+      <LateArrivalDialog ask={lateAsk} />
+    </div>
+  );
+}
+
+/** Карточка — точка привязки окна «Разместить за столом N». */
+function SeatAnchor({
+  table,
+  open,
+  onOpenChange,
+  style,
+  defaultParty,
+  onBook,
+  onSeated,
+  children,
+}: {
+  table: HallTable;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  style: CSSProperties;
+  defaultParty: number;
+  onBook: () => void;
+  onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  children: ReactNode;
+}) {
+  const anchor = useRef<HTMLDivElement>(null);
+  // Куда вернуть фокус: кнопка карточки, которой открыли окно (или сама карточка).
+  const opener = useRef<HTMLElement | null>(null);
+  // Закрыли мышью — фокус не возвращаем (как в общих поповерах); с клавиатуры — возвращаем.
+  const viaPointer = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && anchor.current?.contains(active) ? active : null;
+    viaPointer.current = false;
+  }, [open]);
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverAnchor ref={anchor} className="table-row-in row-span-3 mb-4 grid grid-rows-subgrid" style={style}>
+        {children}
+      </PopoverAnchor>
+      <PopoverContent
+        side="bottom"
+        align="center"
+        sideOffset={8}
+        collisionPadding={12}
+        className="w-[340px] max-w-[calc(100vw-24px)] p-0"
+        // Клик по самой карточке не закрывает окно (иначе оно мигнёт: закрылось и открылось).
+        onInteractOutside={(e) => {
+          if (anchor.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        onPointerDown={() => { viaPointer.current = true; }}
+        onPointerDownOutside={() => { viaPointer.current = true; }}
+        onKeyDown={() => { viaPointer.current = false; }}
+        onCloseAutoFocus={(e) => {
+          // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
+          e.preventDefault();
+          if (viaPointer.current) return;
+          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"]');
+          target?.focus();
+        }}
+      >
+        <SeatPopover
+          table={table}
+          defaultParty={defaultParty}
+          onBook={onBook}
+          onClose={() => onOpenChange(false)}
+          onSeated={onSeated}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}

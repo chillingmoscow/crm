@@ -44,6 +44,7 @@ import type { ReactNode } from "react";
 import type { AuditEntitySnapshot, AuditEvent } from "@/lib/audit/list";
 import { auditFallbackHeadline, formatAuditDate as formatDate } from "./labels";
 import {guestAuditSpecs} from "./guests";
+import { crmHallAuditSpecs } from "./crm-hall";
 import { candidateAuditSpecs } from "./candidates";
 import { catalogAuditSpecs } from "./catalog";
 import { scheduleAuditSpecs } from "./schedule";
@@ -345,6 +346,7 @@ function payrollTransferSpec(verb: string): AuditEventSpec {
 
 const SPECS: Record<string, AuditEventSpec> = {
   ...guestAuditSpecs,
+  ...crmHallAuditSpecs,
   ...catalogAuditSpecs,
   ...scheduleAuditSpecs,
   ...financeDirectoryAuditSpecs,
@@ -689,6 +691,11 @@ const SPECS: Record<string, AuditEventSpec> = {
   "payroll.casual.chats_skipped": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>отметил(а), что уволенный подменный не состоял в чатах · {String(e.details.employee_name??"Сотрудник")}</>,
+  },
+  "payroll.employee.hired_on_synced": {
+    icon:Pencil,iconClass:"text-brand bg-brand/10",
+    buildHeadline:e=><>обновил(а) дату приёма для стажа · {String(e.details.employee_name??"Сотрудник")}</>,
+    buildDetails:e=><><ChangeLines details={e.details}/><p className="text-xs text-muted-foreground">{String(e.details.reason??"")}</p></>,
   },
   "payroll.employee.converted_to_staff": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",

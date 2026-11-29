@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import { useNewCandidateCount } from "@/lib/candidates/use-new-candidate-count";
 import { useInboxCount } from "@/lib/finance/use-inbox-count";
 import { useCertificateAlertCount } from "@/lib/finance/use-certificate-alert-count";
@@ -595,8 +596,16 @@ function ExpandedSection({
   // Candidate attention has the same meaning on the parent and on the tab.
   const sectionBadge = typeof candidateBadge === "number" && candidateBadge > 0 ? candidateBadge : (isOpen ? 0 : collapsedBadgeSum);
   const icon = useRef<SVGSVGElement>(null);
+  // Общий элемент оболочки: переход объявляется (`app:navigate`), иначе отложенная
+  // запись адреса «Зала» отбросила бы его (см. src/lib/hall/action-gate.ts).
+  const router = useAppRouter();
+  // Раскрытие раздела сразу открывает его главную страницу — ею пользуются
+  // почти всегда (Павел, 29.11.2026). Внутри раздела — только сворачиваем.
+  const mainHref =
+    section.items.find((item) => item.href === section.main)?.href ?? section.items[0]?.href;
   const toggle = () => {
     if (!isOpen) popNavIcon(icon.current);
+    if (!isOpen && !hasActiveChild && mainHref) router.push(mainHref);
     onToggle();
   };
   return (

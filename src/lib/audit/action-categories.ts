@@ -35,7 +35,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
   // `.issued` — выдача зарплаты по плану выплат (`payroll.payout_plan.issued`).
   // `_sent`: напоминание прочитать (`kb_page.reminder_sent`), оповещения
   // кассы и гостей (`cash.control.alert_sent`, `crm.guest.notification_sent`).
-  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued"],
+  // `.rows_added` — в план выплат дописаны сотрудники (`payroll.payout_plan.rows_added`).
+  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added"],
   // Приём в команду (сотрудник, кандидат) и увольнение с закрытием доступов.
   // `.ended` — официальное увольнение (`payroll.official_employment.ended`),
   // `.converted_to_staff` — перевод разового в штат.
@@ -63,8 +64,9 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     "_updated",
     // `stock.writeoffs.pool_assigned`, `…pool_bulk_assigned` и `.assigned`.
     "_assigned",
-    // Обновление из внешней системы: `stock.writeoffs.synced`, `cash.*.synced`.
-    ".synced",
+    // Обновление из внешней системы: `stock.writeoffs.synced`, `cash.*.synced`;
+    // `_synced` ловит и `payroll.employee.hired_on_synced` (дата приёма из карточки).
+    "_synced",
     ".reviewed",
     ".resolved",
     ".unresolved",
@@ -91,6 +93,14 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".auto_failed",
     // «Не нужно» по правке обязательной страницы (`kb_page.reread_dismissed`).
     "_dismissed",
+    // «Зал»: посадка, продление, закрытие стола, неявка, «Отменить» из уведомления
+    // (`crm.reservation.*`) и порядок столов (`crm.venue_table.reordered`).
+    ".seated",
+    ".extended",
+    ".finished",
+    ".no_show",
+    ".reverted",
+    ".reordered",
   ],
   deleted: [".deleted", ".archived", ".cancelled"],
   restored: [".restored"],

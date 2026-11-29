@@ -87,14 +87,31 @@ import {
   type GuestConfiguration,
 } from "@/lib/guests/types";
 import {
-  loadGuests,
-  loadGuest,
-  saveGuest,
-  uploadGuestPhoto,
-  guestConfiguration,
-  saveGuestRules,
-  readGuests,
+  loadGuests as loadGuestsAction,
+  loadGuest as loadGuestAction,
+  saveGuest as saveGuestAction,
+  uploadGuestPhoto as uploadGuestPhotoAction,
+  guestConfiguration as guestConfigurationAction,
+  saveGuestRules as saveGuestRulesAction,
+  readGuests as readGuestsAction,
 } from "./actions";
+import { unwrapAction } from "@/lib/actions/result";
+// Действия возвращают ошибку текстом (см. actions.ts); здесь она снова
+// становится исключением с русским текстом для прежних try/catch.
+const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
+  unwrapAction(await loadGuestsAction(...a));
+const loadGuest = async (...a: Parameters<typeof loadGuestAction>) =>
+  unwrapAction(await loadGuestAction(...a));
+const saveGuest = async (...a: Parameters<typeof saveGuestAction>) =>
+  unwrapAction(await saveGuestAction(...a));
+const uploadGuestPhoto = async (...a: Parameters<typeof uploadGuestPhotoAction>) =>
+  unwrapAction(await uploadGuestPhotoAction(...a));
+const guestConfiguration = async (...a: Parameters<typeof guestConfigurationAction>) =>
+  unwrapAction(await guestConfigurationAction(...a));
+const saveGuestRules = async (...a: Parameters<typeof saveGuestRulesAction>) =>
+  unwrapAction(await saveGuestRulesAction(...a));
+const readGuests = async (...a: Parameters<typeof readGuestsAction>) =>
+  unwrapAction(await readGuestsAction(...a));
 // ── Столбцы списка ───────────────────────────────────────────
 
 type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "updated";
@@ -271,7 +288,10 @@ function Value({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
-export function GuestsClient({ initial }: { initial: GuestList }) {
+/** Гость по ссылке `?guest=<id>`, прочитанный сервером (`page.tsx`), или почему его не открыть. */
+export type LinkedGuest = { guest: GuestDetail } | { error: string };
+
+export function GuestsClient({ initial, linked }: { initial: GuestList; linked?: LinkedGuest }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -375,6 +395,13 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
     }, 250);
     return () => clearTimeout(timer);
   }, [filters, refresh, initialFiltersKey]);
+  // Показать прочитанную карточку гостя: история — первые 20 записей.
+  const showGuest = useCallback((g: GuestDetail) => {
+    setHistoryMore(g.history.length > 20);
+    setDetail({ ...g, history: g.history.slice(0, 20) });
+    setDraft({ name: g.data.name ?? "" });
+    setPhotoUrl(g.photoUrl ?? null);
+  }, []);
   const openGuest = useCallback(
     async (id: string) => {
       const seq = ++detailSequence.current;
@@ -384,12 +411,7 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
       setTab("details");
       try {
         const g = await loadGuest(initial.venueId, id);
-        if (seq === detailSequence.current) {
-          setHistoryMore(g.history.length > 20);
-          setDetail({ ...g, history: g.history.slice(0, 20) });
-          setDraft({ name: g.data.name ?? "" });
-          setPhotoUrl(g.photoUrl ?? null);
-        }
+        if (seq === detailSequence.current) showGuest(g);
       } catch (e) {
         if (seq === detailSequence.current) {
           toast.error(
@@ -399,12 +421,31 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
         }
       }
     },
-    [initial.venueId],
+    [initial.venueId, showGuest],
   );
-  const linked = params.get("guest");
+  // Гость по ссылке («Карточка гостя ›» в «Зале», палитра ⌘K, журнал) прочитан
+  // сервером: панель открывается сразу, а `?guest=` уходит из адреса обычным
+  // replaceState (Next его подхватывает). Серверных действий в этот момент нет —
+  // запись адреса их не оборвёт. Новая ссылка с сервера — новый объект `linked`.
+  const handledLink = useRef<LinkedGuest | null>(null);
   useEffect(() => {
-    if (linked && /^[a-f0-9-]{36}$/i.test(linked)) void openGuest(linked);
-  }, [linked, openGuest]);
+    if (!linked || handledLink.current === linked) return;
+    handledLink.current = linked;
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("guest")) {
+      url.searchParams.delete("guest");
+      window.history.replaceState(null, "", url);
+    }
+    if ("error" in linked) {
+      toast.error(linked.error);
+      return;
+    }
+    detailSequence.current++;
+    setEditing(false);
+    setTab("details");
+    showGuest(linked.guest);
+    setCardOpen(true);
+  }, [linked, showGuest]);
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -429,7 +470,6 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
     setCardOpen(false);
     setEditing(false);
     setConfirm(null);
-    if (linked) router.replace("/crm/guests", { scroll: false });
   }
   function settingsOpenChange(o: boolean) {
     if (saving) return;
@@ -726,7 +766,7 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
 
   return (
     <PageFrame className="flex min-w-0 flex-col gap-4">
-      <Breadcrumbs items={[{ label: "Гости" }]} />
+      <Breadcrumbs items={[{ label: "Гости" }, { label: "База гостей" }]} />
       <TablePageHeader
         title={archived ? "Гости в архиве" : "Гости"}
         count={count}
@@ -1481,7 +1521,7 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
                     ? config.job.error
                     : config.job?.state === "pending" ||
                         config.job?.state === "running"
-                      ? `Обновление: ${config.job.phase === "verify" ? "проверка" : "чтение"}, ${config.job.cursor} гостей`
+                      ? `Обновление: ${config.job.phase === "verify" ? "проверка" : config.job.phase === "publish" ? "сохранение" : "чтение"}, ${config.job.cursor} гостей`
                       : "Группа и скидка обновляются из Quick Resto."}
                 </p>
                 <Button

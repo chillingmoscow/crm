@@ -12,6 +12,7 @@ import {
   type GuestConfiguration,
 } from "@/lib/guests/types";
 import { mediaUrl } from "@/lib/storage/media";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
 function readValue<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success)
@@ -37,13 +38,15 @@ async function photo<T extends Guest>(
   g: T,
 ): Promise<T> {
   const path = g.data.photoPath;
-  if (!path || !path.startsWith(`${s.account}/${s.venueId}/`))
+  if (!path || !path.startsWith(`${s.account}/`))
     return { ...g, photoUrl: null };
-  // Путь проверен выше (аккаунт и заведение); файл читается от имени
-  // пользователя. Постоянный адрес — браузер держит фото месяц.
+  // Гость один на сеть: фото видно из любого заведения аккаунта (и прежние пути
+  // <аккаунт>/<заведение>/…, и новые <аккаунт>/guests/…). Гость пришёл из RPC
+  // активного аккаунта, файл читается от имени пользователя по правилам
+  // хранилища. Постоянный адрес — браузер держит фото месяц.
   return { ...g, photoUrl: mediaUrl("crm-guest-photos", path) };
 }
-export async function loadGuests(
+async function loadGuestsImpl(
   filters: GuestFilters,
   expectedVenue?: string,
 ): Promise<GuestList> {
@@ -81,7 +84,7 @@ export async function loadGuests(
     rows: await Promise.all(data.rows.map((g) => photo(s, g))),
   };
 }
-export async function loadGuest(
+async function loadGuestImpl(
   venue: string,
   id: string,
   before?: number,
@@ -95,7 +98,7 @@ export async function loadGuest(
   if (r.error) throw Error(r.error.message);
   return photo(s, r.data as GuestDetail);
 }
-export async function saveGuest(input: {
+async function saveGuestImpl(input: {
   venue: string;
   action: "create" | "update" | "archive" | "restore";
   id: string | null;
@@ -130,7 +133,7 @@ export async function saveGuest(input: {
     revision: number;
   };
 }
-export async function guestConfiguration(
+async function guestConfigurationImpl(
   venue: string,
 ): Promise<GuestConfiguration> {
   const s = await scope(venue),
@@ -138,7 +141,7 @@ export async function guestConfiguration(
   if (r.error) throw Error(r.error.message);
   return r.data as GuestConfiguration;
 }
-export async function saveGuestRules(
+async function saveGuestRulesImpl(
   venue: string,
   version: number,
   config: unknown,
@@ -153,13 +156,13 @@ export async function saveGuestRules(
     });
   if (r.error) throw Error(r.error.message);
 }
-export async function readGuests(venue: string) {
+async function readGuestsImpl(venue: string) {
   const s = await scope(venue),
     r = await s.db.rpc("crm_guest_request", { p_venue: s.venueId });
   if (r.error) throw Error(r.error.message);
   return String(r.data);
 }
-export async function uploadGuestPhoto(venue: string, form: FormData) {
+async function uploadGuestPhotoImpl(venue: string, form: FormData) {
   const s = await scope(venue);
   const access = await s.db.rpc("crm_guest_list", { p_venue: s.venueId });
   if (access.error || !(access.data as GuestList)?.canManage)
@@ -183,10 +186,54 @@ export async function uploadGuestPhoto(venue: string, form: FormData) {
     ext = "webp";
     type = "image/webp";
   } else throw Error("Поддерживаются фотографии JPEG, PNG и WebP");
-  const path = `${s.account}/${s.venueId}/${crypto.randomUUID()}.${ext}`,
+  const path = `${s.account}/guests/${crypto.randomUUID()}.${ext}`,
     r = await s.client.storage
       .from("crm-guest-photos")
       .upload(path, b, { contentType: type, upsert: false });
   if (r.error) throw Error("Не удалось загрузить фотографию");
   return { path, url: mediaUrl("crm-guest-photos", path) };
+}
+
+// Действия, вызываемые из браузера, не бросают исключение: в рабочей сборке
+// Next.js заменил бы русский текст ошибки (например, «Гость с таким телефоном
+// уже есть») английской заглушкой. Клиент разворачивает результат `unwrapAction`.
+export async function loadGuests(
+  filters: GuestFilters,
+  expectedVenue?: string,
+): Promise<ActionResult<GuestList>> {
+  return actionResult(() => loadGuestsImpl(filters, expectedVenue), "Не удалось загрузить гостей");
+}
+export async function loadGuest(
+  venue: string,
+  id: string,
+  before?: number,
+): Promise<ActionResult<GuestDetail>> {
+  return actionResult(() => loadGuestImpl(venue, id, before), "Не удалось открыть карточку гостя");
+}
+export async function saveGuest(
+  input: Parameters<typeof saveGuestImpl>[0],
+): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(() => saveGuestImpl(input), "Не удалось сохранить карточку гостя");
+}
+export async function guestConfiguration(
+  venue: string,
+): Promise<ActionResult<GuestConfiguration>> {
+  return actionResult(() => guestConfigurationImpl(venue), "Не удалось загрузить настройки гостей");
+}
+export async function saveGuestRules(
+  venue: string,
+  version: number,
+  config: unknown,
+  reason: string,
+): Promise<ActionResult<void>> {
+  return actionResult(() => saveGuestRulesImpl(venue, version, config, reason), "Не удалось сохранить настройки гостей");
+}
+export async function readGuests(venue: string): Promise<ActionResult<string>> {
+  return actionResult(() => readGuestsImpl(venue), "Не удалось запустить обновление гостей");
+}
+export async function uploadGuestPhoto(
+  venue: string,
+  form: FormData,
+): Promise<ActionResult<{ path: string; url: string }>> {
+  return actionResult(() => uploadGuestPhotoImpl(venue, form), "Не удалось загрузить фотографию");
 }

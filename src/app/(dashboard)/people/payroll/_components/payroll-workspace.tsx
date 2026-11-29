@@ -75,6 +75,7 @@ import { Metric, MetricStrip } from "@/components/shared/metric-strip";
 import { EmptyState } from "@/components/ui/empty-state";
 import { TableFilterChip, TablePageHeader } from "@/components/shared/table";
 import { Money, formatRub } from "@/components/shared/money";
+import { secondPayoutOutlook } from "@/lib/payroll/payout-plan";
 import { AnimatedMoney } from "@/components/shared/animated-money";
 import { ExpandPanel, OverviewToggle, TabsRow, useOverviewOpen } from "@/components/shared/overview-toggle";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
@@ -1206,6 +1207,8 @@ function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
   const todaySum = todayRows.reduce((sum, r) => sum + r.amount - r.issued, 0);
   const window = view?.window;
   const state = view?.plan?.state === "approved" ? "утверждён" : view?.plan?.state === "draft" ? "черновик" : "не сформирован";
+  // Вне плана (по счёту) тоже входят: им платим ко второй выплате.
+  const outlook = view && view.payoutNo !== 2 ? secondPayoutOutlook(view.rows.filter((r) => !r.outOfSchedule)) : null;
   const title = window ? `${view?.payoutNo === 2 ? "Вторая" : "Первая"} выплата за ${PLAN_MONTHS[Number(window.month.slice(5, 7)) - 1]}` : "План выплат";
   return (
     <MetricStrip label="Итоги плана выплат">
@@ -1218,9 +1221,34 @@ function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
       <Metric
         label="Выдано"
         value={<AnimatedMoney value={view ? issued : null} />}
-        hint={view ? `${issuedPeople} из ${people.length} сотрудников` : undefined}
+        hint={
+          !view ? undefined
+          : outlook ? `${issuedPeople} из ${people.length} · осталось ${formatRub(total - issued)}`
+          : `${issuedPeople} из ${people.length} сотрудников`
+        }
       />
-      <Metric label="Осталось выдать" value={<AnimatedMoney value={view ? total - issued : null} />} />
+      {/* На первой выплате место «Осталось выдать» (оно — в подписи «Выдано»)
+          занимает главный вопрос: сколько готовить ко второй (Павел, 29.11.2026). */}
+      {outlook ? (
+        <Metric
+          label={
+            <span
+              data-tip="Сколько понадобится за месяц после этой выплаты"
+              data-tip-sub={`Наличными — начислено и прогноз оставшихся смен минус выданное и эта выплата; по счёту и клинерам — по начисленному на сегодня. Надбавки KPI ещё не подведены и не входят.${outlook.overpaid ? ` Переплаты (${formatRub(outlook.overpaid)}) не уменьшают сумму — их вычтут в следующем месяце.` : ""}`}
+            >
+              Ко второй выплате
+            </span>
+          }
+          value={<AnimatedMoney value={outlook.total} />}
+          hint={[
+            `наличными ${formatRub(outlook.cash)}`,
+            outlook.official ? `официально ${formatRub(outlook.official)}` : null,
+            outlook.invoice ? `по счёту ${formatRub(outlook.invoice)}` : null,
+          ].filter(Boolean).join(" · ")}
+        />
+      ) : (
+        <Metric label="Осталось выдать" value={<AnimatedMoney value={view ? total - issued : null} />} />
+      )}
       <Metric
         label="Сегодня по плану"
         value={<AnimatedMoney value={view ? todaySum : null} />}

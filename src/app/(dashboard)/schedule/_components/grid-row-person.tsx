@@ -7,6 +7,15 @@ import { PersonAvatar } from "@/components/people/person-avatar";
  * и текст»): в тёмной теме подложка плотнее, иначе её не видно.
  */
 export const TODAY_CELL_CLASS = "bg-brand/5 dark:bg-brand/10";
+/**
+ * Своя строка в сетке «По сотрудникам» — подсвечена целиком (Павел,
+ * 29.11.2026). Подложка — тень внутрь поверх фона ячейки: у закреплённой
+ * первой колонки свой непрозрачный фон, обычный фон строки её не красит.
+ */
+export const OWN_ROW_CLASS =
+  "[&>*]:shadow-[inset_0_0_0_999px_hsl(var(--brand)/0.06)] dark:[&>*]:shadow-[inset_0_0_0_999px_hsl(var(--brand)/0.12)]";
+/** Своя смена в видах «По шаблонам» и «Список» — синяя рамка. */
+export const OWN_SHIFT_CLASS = "ring-2 ring-brand";
 /** Ячейка, на которую сейчас бросают смену: можно / нельзя. */
 export const DROP_OK_CELL_CLASS = "bg-brand/10 dark:bg-brand/15";
 export const DROP_REFUSED_CELL_CLASS = "bg-destructive/5 dark:bg-destructive/10";

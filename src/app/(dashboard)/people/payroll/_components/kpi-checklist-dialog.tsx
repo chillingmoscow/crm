@@ -24,7 +24,7 @@ function inventoryHint(view: KpiMonthView): string {
   return view.inventory.some((d) => d.beforeDeadline) ? `Проведено ${text}` : `Проведено ${text} — позже 20-го`;
 }
 
-/** Чек-лист итогов KPI за месяц: живой итог, сохранение одной премией. */
+/** Чек-лист итогов KPI за месяц: живой итог, сохранение одной надбавкой. */
 export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -33,7 +33,7 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
   onSaved: (next: KpiMonthView) => void;
 }) {
   const [answers, setAnswers] = useState<KpiAnswers>(() => person.review?.answers ?? {});
-  // Ключ запроса — один на открытие: двойной клик не создаст вторую премию.
+  // Ключ запроса — один на открытие: двойной клик не создаст вторую надбавку.
   const [requestKey] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const result = useMemo((): { lines: KpiLine[]; total: number; error: string | null } => {
@@ -74,7 +74,7 @@ export function KpiChecklistDialog({ open, onOpenChange, view, person, onSaved }
       open={open}
       onOpenChange={(v) => { if (!busy) onOpenChange(v); }}
       title={`Итоги KPI за ${transferMonthLabel(view.month)}`}
-      description="Отметьте, что выполнено. Итог уйдёт премией во вторую выплату"
+      description="Отметьте, что выполнено. Итог уйдёт надбавкой во вторую выплату"
       employee={{ name: person.name, role: person.since ? `${person.roleName} с ${dayLabel(person.since)}` : person.roleName, avatarUrl: person.avatarUrl }}
       amount={<Money value={result.total} />}
       amountLabel="Итог KPI"

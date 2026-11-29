@@ -23,6 +23,9 @@ const PopoverTrigger = React.forwardRef<
 ))
 PopoverTrigger.displayName = PopoverPrimitive.Trigger.displayName
 
+/** Точка привязки без кнопки: окно встаёт у карточки, а открывает его кто угодно. */
+const PopoverAnchor = PopoverPrimitive.Anchor
+
 /**
  * Список с поиском при открытии сразу прокручивает выделенный пункт в
  * видимую область — ещё до того, как попап встал на место. Браузер при этом
@@ -85,4 +88,4 @@ const PopoverContent = React.forwardRef<
 })
 PopoverContent.displayName = PopoverPrimitive.Content.displayName
 
-export { Popover, PopoverTrigger, PopoverContent }
+export { Popover, PopoverTrigger, PopoverAnchor, PopoverContent }

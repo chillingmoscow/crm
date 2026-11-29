@@ -5,7 +5,7 @@ import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
-import type { HallColumns } from "@/lib/hall/view-prefs";
+import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
 
 /** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
 export type HallView = "cards" | "list" | "timeline";
@@ -64,6 +64,9 @@ export type HallContextValue = HallDayState & {
   /** Столов в ряд в «Столах» (запоминается в браузере); null — по ширине экрана. */
   columns: HallColumns;
   setColumns: (columns: HallColumns) => void;
+  /** Вид карточки стола — временный выбор варианта (см. `HALL_CARD_VARIANTS`). */
+  cardVariant: HallCardVariant;
+  setCardVariant: (variant: HallCardVariant) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).

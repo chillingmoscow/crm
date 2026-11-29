@@ -62,7 +62,7 @@ import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action
 import { fitsTable } from "@/lib/hall/status";
 import { useHallDay } from "@/lib/hall/use-hall-day";
 import {
-  HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallColumns,
+  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
 import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
@@ -108,6 +108,7 @@ export function HallClient({
   initialOverviewOpen,
   initialHallIds,
   initialColumns,
+  initialCardVariant,
   canEditTables,
   canViewGuests,
   bookingGuest,
@@ -119,6 +120,8 @@ export function HallClient({
   initialHallIds: string[] | null;
   /** Столов в ряд, выбранных в этом браузере (cookie); null — по ширине экрана. */
   initialColumns: HallColumns;
+  /** Вид карточки стола (временный выбор варианта). */
+  initialCardVariant: HallCardVariant;
   canEditTables: boolean;
   canViewGuests: boolean;
   /**
@@ -220,6 +223,11 @@ export function HallClient({
   const setColumns = useCallback((next: HallColumns) => {
     writePrefCookie(HALL_COLUMNS_COOKIE, next === null ? null : String(next));
     setColumnsState(next);
+  }, []);
+  const [cardVariant, setCardVariantState] = useState<HallCardVariant>(initialCardVariant);
+  const setCardVariant = useCallback((next: HallCardVariant) => {
+    writePrefCookie(HALL_CARD_COOKIE, next);
+    setCardVariantState(next);
   }, []);
   const setDate = useCallback((next: string | null) => {
     const value = next === null || next === today ? null : next;
@@ -335,12 +343,12 @@ export function HallClient({
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, scope, occupancy,
+    view, setView, hallIds, setHallIds, columns, setColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation,
   ]);

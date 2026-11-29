@@ -14,7 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
-import { HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
+import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
@@ -137,7 +137,7 @@ function ViewMenu() {
       active={!!hallIds}
       open={open}
       onOpenChange={setOpen}
-      contentClassName="w-72 rounded-[10px] p-1 shadow-md"
+      contentClassName="w-80 rounded-[10px] p-1 shadow-md"
       contentLabel={pickHalls ? "Залы и раскладка" : "Раскладка"}
     >
       {pickHalls && (
@@ -170,6 +170,15 @@ function ViewMenu() {
             value={hall.columns ?? 0}
             options={[{ value: 0, label: "Авто" }, ...HALL_COLUMN_OPTIONS.map((n) => ({ value: n, label: String(n) }))]}
             onChange={(v) => hall.setColumns(v === 0 ? null : (v as HallColumns))}
+          />
+          {/* Временно: сравнить варианты карточки стола на живых данных. */}
+          <p className="pb-2 pt-3 text-xs font-medium text-muted-foreground">Вид карточки</p>
+          <SegmentSwitch
+            ariaLabel="Вид карточки"
+            value={hall.cardVariant}
+            options={HALL_CARD_VARIANTS}
+            onChange={hall.setCardVariant}
+            buttonClassName="text-[13px]"
           />
         </div>
       )}

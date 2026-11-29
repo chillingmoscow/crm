@@ -10,6 +10,7 @@ import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
+import type { HallCardVariant } from "@/lib/hall/view-prefs";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
 
@@ -51,6 +52,7 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  variant = "classic",
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -73,6 +75,8 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  /** Вид карточки — временный выбор варианта (`HALL_CARD_VARIANTS`). */
+  variant?: HallCardVariant;
 }) {
   const { kind, main, following } = model;
   const free = kind === "free";
@@ -147,22 +151,26 @@ export function TableCard({
         model.alert === "warning" && "border-amber-500/50",
         model.alert === "danger" && "border-destructive/40",
         kind === "closed" && "border-dashed bg-transparent shadow-none",
+        // «Акцент»: занятый стол подкрашен цветом статуса, слева — полоса.
+        variant === "accent" && !free && kind !== "closed" && ACCENT[model.tone],
         (fitOk || selected) && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
         flash && "ring-4 ring-brand/30",
       )}
     >
       {/* Шапка всегда в одну строку: название стола уступает место статусу. */}
-      <div className="flex h-11 items-end gap-2 px-4">
-        <span className="min-w-5 shrink-0 text-xl font-bold leading-none tracking-tight">{table.code}</span>
+      <div className={cn("flex items-end gap-2 px-4", variant === "accent" ? "h-12" : "h-11")}>
+        <span className={cn("min-w-5 shrink-0 font-bold leading-none tracking-tight", variant === "accent" ? "text-2xl" : "text-xl")}>{table.code}</span>
         <span className="min-w-0 flex-1 truncate text-sm leading-none text-muted-foreground">{table.name}</span>
         <StatusBadge tone={model.tone} className="shrink-0 whitespace-nowrap">
           {model.label}
         </StatusBadge>
       </div>
 
-      <div className="h-[92px] min-w-0 px-4 pt-3.5">
-        <CardBody model={model} onOpen={open} following={free ? following : null} />
+      <div className={cn("min-w-0 px-4", variant === "compact" ? "h-[58px] pt-2.5" : "h-[92px] pt-3.5")}>
+        {variant === "compact"
+          ? <CompactBody model={model} onOpen={open} following={free ? following : null} />
+          : <CardBody model={model} onOpen={open} following={free ? following : null} bar={variant === "bar"} />}
       </div>
 
       <CardFooter info={info} action={action} hoverActions={hoverActions} quiet={free} />
@@ -177,11 +185,13 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen, following }: {
+function CardBody({ model, onOpen, following, bar = false }: {
   model: TableCardModel<HallDayReservation>;
   onOpen: (() => void) | null;
   /** Свободный стол: ближайший резерв — тихой строкой. */
   following: HallDayReservation | null;
+  /** Вариант «Шкала»: время сидящих — полосой с началом и концом, вместо кольца. */
+  bar?: boolean;
 }) {
   const { kind, main, timer } = model;
   if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
@@ -193,6 +203,34 @@ function CardBody({ model, onOpen, following }: {
 
   let avatar: ReactNode;
   let meta: ReactNode;
+  if (kind === "seated" && timer && bar) {
+    const tone = timer.over ? "bg-destructive" : timer.ending ? "bg-amber-500" : "bg-foreground/70";
+    return (
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-11 shrink-0 items-center justify-center">
+            <GuestAvatar guest={guest} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <GuestName guest={guest} onOpen={onOpen} />
+            <p className="truncate text-[13px] text-muted-foreground">
+              {guestCount(main.partySize)}
+              {main.wishes && <> · <MessageSquare className="inline size-3.5 align-[-2px]" aria-label="Пожелания" /> <span data-tip={main.wishes}>{main.wishes}</span></>}
+            </p>
+          </div>
+        </div>
+        <div className="mt-2.5 flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
+          <span>{formatClock(main.arrivedMin ?? main.startMin)}</span>
+          <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+            <span className={cn("absolute inset-y-0 left-0 rounded-full transition-[width] duration-700", tone)} style={{ width: `${timer.progress * 100}%` }} />
+          </span>
+          <span className={cn(timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "font-semibold text-destructive")}>
+            {timer.overBy ?? timer.until}
+          </span>
+        </div>
+      </div>
+    );
+  }
   if (kind === "seated" && timer) {
     const ring = timer.over ? "danger" : timer.ending ? "warning" : "normal";
     avatar = (
@@ -233,6 +271,52 @@ function CardBody({ model, onOpen, following }: {
           <span className="truncate">{main.wishes}</span>
         </p>
       )}
+    </div>
+  );
+}
+
+/** «Акцент»: мягкий фон и полоса слева цветом статуса. */
+const ACCENT: Record<TableCardModel["tone"], string> = {
+  success: "",
+  neutral: "border-l-[3px] border-l-foreground/60",
+  info: "border-l-[3px] border-l-brand bg-brand/[0.04]",
+  warning: "border-l-[3px] border-l-amber-500 bg-amber-500/[0.05]",
+  danger: "border-l-[3px] border-l-destructive bg-destructive/[0.04]",
+};
+
+/**
+ * Вариант «Компакт»: без аватара — имя и одна строка «3 гостя · 22:30–01:30»,
+ * пожелания — значком с подсказкой. Карточка ниже на треть.
+ */
+function CompactBody({ model, onOpen, following }: {
+  model: TableCardModel<HallDayReservation>;
+  onOpen: (() => void) | null;
+  following: HallDayReservation | null;
+}) {
+  const { kind, main, timer } = model;
+  if (kind === "closed") return <p className="text-[13px] text-muted-foreground">Сегодня стол закрыт</p>;
+  if (kind === "free") return following ? <p className="text-[13px] text-muted-foreground"><NextLine r={following} free /></p> : null;
+  if (!main) return null;
+  const meta = kind === "seated" && timer ? (
+    <>
+      {guestCount(main.partySize)} ·{" "}
+      <span className={cn("tabular-nums", timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
+        {formatClock(main.arrivedMin ?? main.startMin)}–{timer.until}
+        {timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}
+      </span>
+    </>
+  ) : <>{model.waitText} · {guestCount(main.partySize)}</>;
+  return (
+    <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <GuestName guest={main.guest} onOpen={onOpen} />
+        {main.wishes && (
+          <span className="shrink-0 text-muted-foreground" data-tip={main.wishes} role="img" aria-label={`Пожелания: ${main.wishes}`}>
+            <MessageSquare className="size-3.5" />
+          </span>
+        )}
+      </div>
+      <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
     </div>
   );
 }

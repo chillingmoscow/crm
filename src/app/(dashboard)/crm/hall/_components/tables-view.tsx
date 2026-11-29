@@ -102,6 +102,7 @@ export function TablesView() {
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  variant={hall.cardVariant}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

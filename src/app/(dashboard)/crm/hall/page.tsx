@@ -15,7 +15,9 @@ import {
 import { readOverviewOpen } from "@/lib/ui/overview-pref-server";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import type { GuestHit } from "@/lib/hall/map";
-import { HALL_COLUMNS_COOKIE, hallHallsCookieName, parseHallColumns, parseHallIds } from "@/lib/hall/view-prefs";
+import {
+  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, hallHallsCookieName, parseHallCardVariant, parseHallColumns, parseHallIds,
+} from "@/lib/hall/view-prefs";
 import { loadHallDay, searchGuests } from "./actions";
 import { HallClient } from "./_components/hall-client";
 
@@ -73,6 +75,7 @@ export default async function HallPage({
       initialOverviewOpen={overviewOpen}
       initialHallIds={parseHallIds(store.get(hallHallsCookieName(venueId))?.value)}
       initialColumns={parseHallColumns(store.get(HALL_COLUMNS_COOKIE)?.value)}
+      initialCardVariant={parseHallCardVariant(store.get(HALL_CARD_COOKIE)?.value)}
       canEditTables={Boolean(can("org.manage_venues"))}
       canViewGuests={Boolean(can("crm.view_guests"))}
       bookingGuest={bookingGuest}

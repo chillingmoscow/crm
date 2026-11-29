@@ -57,3 +57,19 @@ export function writePrefCookie(name: string, value: string | null) {
     ? `${name}=; path=/; max-age=0; samesite=lax`
     : `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; samesite=lax`;
 }
+
+/**
+ * Вид карточки стола — ВРЕМЕННЫЙ выбор для сравнения вариантов на живых данных
+ * (29.11.2026, Павел выбирает). После выбора лишние варианты и этот переключатель убрать.
+ */
+export const HALL_CARD_VARIANTS = [
+  { value: "classic", label: "Классика" },
+  { value: "compact", label: "Компакт" },
+  { value: "accent", label: "Акцент" },
+  { value: "bar", label: "Шкала" },
+] as const;
+export type HallCardVariant = (typeof HALL_CARD_VARIANTS)[number]["value"];
+export const HALL_CARD_COOKIE = "sheerly_hall_card";
+export function parseHallCardVariant(value: string | null | undefined): HallCardVariant {
+  return HALL_CARD_VARIANTS.find((v) => v.value === value)?.value ?? "classic";
+}

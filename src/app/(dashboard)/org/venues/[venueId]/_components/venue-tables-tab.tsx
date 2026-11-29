@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
-import { ArchiveRestore, ArrowDown, ArrowUp, Archive, Pencil, Plus, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -29,7 +29,6 @@ import {
   archiveVenueTable,
   deleteVenueTable,
   listQuickRestoTables,
-  reorderVenueTables,
   restoreVenueTable,
   saveVenueTable,
   setVenueTableClosedToday,
@@ -92,6 +91,10 @@ const CONSOLE_OPTIONS = [
 function omitKey<T>(m: Record<string, T>, key: string): Record<string, T> {
   return Object.fromEntries(Object.entries(m).filter(([k]) => k !== key));
 }
+
+// «2» раньше «10», буквенные (Bar, VIP-1) — после чисел.
+const codeCollator = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
+const byCode = (a: { code: string }, b: { code: string }) => codeCollator.compare(a.code, b.code);
 
 const tablesRu = (n: number) => countRu(n, "стол", "стола", "столов");
 
@@ -181,11 +184,11 @@ export function VenueTablesTab({
 
   const hallName_ = (id: string) => halls.find((h) => h.id === id)?.name ?? "Зал";
 
-  // Порядок: залы по порядку, внутри зала живые столы по порядку, архивные — в конце.
+  // Порядок: залы по порядку, внутри зала живые столы по номеру, архивные — в конце.
   const rows = useMemo(() => {
     const out: VenueTableRow[] = [];
     for (const hall of halls) {
-      const inHall = tables.filter((t) => t.hallId === hall.id);
+      const inHall = tables.filter((t) => t.hallId === hall.id).sort(byCode);
       out.push(...inHall.filter((t) => !t.archived));
       if (showArchived) out.push(...inHall.filter((t) => t.archived));
     }
@@ -206,16 +209,6 @@ export function VenueTablesTab({
       }
     });
 
-  const move = (t: VenueTableRow, delta: -1 | 1) => {
-    const live = tables.filter((x) => x.hallId === t.hallId && !x.archived);
-    const i = live.findIndex((x) => x.id === t.id);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= live.length) return;
-    const ids = live.map((x) => x.id);
-    [ids[i], ids[j]] = [ids[j], ids[i]];
-    run(async () => unwrapAction(await reorderVenueTables(venueId, t.hallId, ids)));
-  };
-
   const columns = useMemo<ColumnDef<VenueTableRow>[]>(
     () => [
       {
@@ -229,14 +222,9 @@ export function VenueTablesTab({
         header: LABELS.name,
         minSize: MIN_SIZE.name,
         cell: ({ row }) => (
-          <span className="flex min-w-0 flex-col">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate">{row.original.name}</span>
-              {row.original.archived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
-            </span>
-            {row.original.description ? (
-              <span className="truncate text-[13px] text-muted-foreground">{row.original.description}</span>
-            ) : null}
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate">{row.original.name}</span>
+            {row.original.archived ? <StatusBadge tone="neutral">В архиве</StatusBadge> : null}
           </span>
         ),
       },
@@ -304,64 +292,33 @@ export function VenueTablesTab({
         enableResizing: false,
         cell: ({ row }) => {
           const t = row.original;
-          const live = tables.filter((x) => x.hallId === t.hallId && !x.archived);
-          const idx = live.findIndex((x) => x.id === t.id);
+          // У живого стола меню нет: правка и «В архив» — в карточке стола (клик по строке).
+          if (!t.archived) return null;
           return (
             <TableRowMenu
               label={`Действия со столом ${t.code}`}
-              actions={
-                t.archived
-                  ? [
-                      {
-                        label: "Восстановить",
-                        icon: <ArchiveRestore className="size-4" />,
-                        disabled: pending,
-                        onSelect: () =>
-                          run(async () => unwrapAction(await restoreVenueTable(venueId, t.id)), "Стол восстановлен"),
-                      },
-                      {
-                        label: "Удалить навсегда",
-                        icon: <Trash2 className="size-4" />,
-                        destructive: true,
-                        separatorBefore: true,
-                        onSelect: () => setDeleteRow(t),
-                      },
-                    ]
-                  : [
-                      {
-                        label: "Изменить",
-                        icon: <Pencil className="size-4" />,
-                        onSelect: () => {
-                          setDraftError(null);
-                          setDraft(draftOf(t, t.hallId));
-                        },
-                      },
-                      {
-                        label: "Выше",
-                        icon: <ArrowUp className="size-4" />,
-                        disabled: pending || idx <= 0,
-                        onSelect: () => move(t, -1),
-                      },
-                      {
-                        label: "Ниже",
-                        icon: <ArrowDown className="size-4" />,
-                        disabled: pending || idx < 0 || idx >= live.length - 1,
-                        onSelect: () => move(t, 1),
-                      },
-                      {
-                        label: "В архив",
-                        icon: <Archive className="size-4" />,
-                        separatorBefore: true,
-                        onSelect: () => setArchiveRow(t),
-                      },
-                    ]
-              }
+              actions={[
+                {
+                  label: "Восстановить",
+                  icon: <ArchiveRestore className="size-4" />,
+                  disabled: pending,
+                  onSelect: () =>
+                    run(async () => unwrapAction(await restoreVenueTable(venueId, t.id)), "Стол восстановлен"),
+                },
+                {
+                  label: "Удалить навсегда",
+                  icon: <Trash2 className="size-4" />,
+                  destructive: true,
+                  separatorBefore: true,
+                  onSelect: () => setDeleteRow(t),
+                },
+              ]}
             />
           );
         },
       },
     ],
-    // run/move зависят только от props и стабильных setState.
+    // run зависит только от props и стабильных setState.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [pending, tables, venueId],
   );
@@ -370,7 +327,12 @@ export function VenueTablesTab({
     data: rows,
     columns,
     getRowId: (r) => r.id,
-    state: { columnOrder: [...st.columnOrder, "actions"], columnSizing: st.columnSizing },
+    // Меню строки есть только у архивных столов — без них столбец не нужен.
+    state: {
+      columnOrder: [...st.columnOrder, "actions"],
+      columnSizing: st.columnSizing,
+      columnVisibility: { actions: showArchived && archivedCount > 0 },
+    },
     onColumnSizingChange: st.setColumnSizing,
     getCoreRowModel: getCoreRowModel(),
     columnResizeMode: "onChange",
@@ -474,6 +436,7 @@ export function VenueTablesTab({
     setHallDrawer(true);
   };
 
+  const draftRow = draft?.id ? tables.find((t) => t.id === draft.id && !t.archived) ?? null : null;
   const codeError = draftError && draftError === DUPLICATE_TABLE_CODE_MESSAGE ? draftError : undefined;
   const qrDuplicateError = draftError && draftError === DUPLICATE_QUICKRESTO_TABLE_MESSAGE ? draftError : undefined;
 
@@ -606,6 +569,24 @@ export function VenueTablesTab({
         open={draft !== null}
         onOpenChange={(open) => !open && !pending && setDraft(null)}
         title={draft?.id ? "Редактирование стола" : "Новый стол"}
+        headerActions={
+          draftRow ? (
+            <TableRowMenu
+              label={`Действия со столом ${draftRow.code}`}
+              actions={[
+                {
+                  label: "В архив",
+                  icon: <Archive className="size-4" />,
+                  disabled: pending,
+                  onSelect: () => {
+                    setDraft(null);
+                    setArchiveRow(draftRow);
+                  },
+                },
+              ]}
+            />
+          ) : null
+        }
         footer={
           <>
             <Button variant="outline" onClick={() => setDraft(null)} disabled={pending}>
@@ -642,12 +623,12 @@ export function VenueTablesTab({
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <Field label="Комфортно, гостей" required hint="Сажаем без вопросов">
+              <Field label="Комфортно, гостей" required>
                 {(control) => (
                   <Input {...control} inputMode="numeric" value={draft.comfortGuests} onChange={(e) => patch({ comfortGuests: e.target.value })} />
                 )}
               </Field>
-              <Field label="Максимум, гостей" required hint="Если потесниться">
+              <Field label="Максимум, гостей" required>
                 {(control) => (
                   <Input {...control} inputMode="numeric" value={draft.maxGuests} onChange={(e) => patch({ maxGuests: e.target.value })} />
                 )}
@@ -661,17 +642,6 @@ export function VenueTablesTab({
                   maxLength={300}
                   placeholder="Подставить стул"
                   onChange={(e) => patch({ seatingNote: e.target.value })}
-                />
-              )}
-            </Field>
-            <Field label="Описание" hint="Чем зона хороша и кому подходит — для хостес">
-              {(control) => (
-                <Textarea
-                  {...control}
-                  rows={5}
-                  value={draft.description}
-                  maxLength={2000}
-                  onChange={(e) => patch({ description: e.target.value })}
                 />
               )}
             </Field>
@@ -720,6 +690,17 @@ export function VenueTablesTab({
                 )}
               </Field>
             ) : null}
+            <Field label="Описание">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  rows={10}
+                  value={draft.description}
+                  maxLength={2000}
+                  onChange={(e) => patch({ description: e.target.value })}
+                />
+              )}
+            </Field>
             {draftError && !codeError && !qrDuplicateError ? (
               <p role="alert" className="text-sm text-destructive">
                 {draftError}

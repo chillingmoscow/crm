@@ -179,25 +179,6 @@ export async function deleteVenueTable(venueId: string, rawId: string): Promise<
   }, "Не удалось удалить стол");
 }
 
-/** Порядок столов внутри зала: `ids` — все живые столы зала в новом порядке (одна атомарная команда). */
-export async function reorderVenueTables(venueId: string, hallId: string, ids: string[]): Promise<ActionResult> {
-  return actionResult(async () => {
-    idSchema.parse(hallId);
-    const order = z.array(idSchema).min(1).max(200).parse(ids);
-    const { supabase, user, accountId } = await scope(venueId);
-    const { error } = await supabase.rpc("venue_tables_reorder", { p_venue: venueId, p_ids: order });
-    if (error) throw new Error(error.message);
-    // Зал берём из переставленных столов: так в журнал попадёт то, что сделала база.
-    const { data: reordered } = await supabase.from("venue_tables").select("hall_id").in("id", order);
-    const halls = [...new Set((reordered ?? []).map((r) => r.hall_id as string))];
-    await writeAuditEvent({
-      accountId, venueId, userId: user.id, actionCode: "crm.venue_table.reordered",
-      entityType: "venue_table", entityId: null, details: { hallId: halls.length === 1 ? halls[0] : null, count: order.length },
-    });
-    revalidate(venueId);
-  }, FALLBACK);
-}
-
 /** «Не используется сегодня»: стол закрыт на текущую рабочую дату заведения (или снова открыт). */
 export async function setVenueTableClosedToday(venueId: string, rawId: string, closed: boolean): Promise<ActionResult> {
   return actionResult(async () => {

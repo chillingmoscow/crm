@@ -7,7 +7,13 @@ import {
   getCachedUser,
 } from "@/lib/supabase/server";
 import { writeAuditEvent } from "@/lib/audit/write";
+import { errorText } from "@/lib/actions/error-text";
 import { asLooseDb } from "@/lib/supabase/loose";
+import {
+  deleteBlockerPhrase,
+  deleteBlockerSections,
+  type DeleteBlockerSection,
+} from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
 
 export async function createRole(input: {
@@ -295,6 +301,33 @@ export async function restoreRole(
   return { error: null };
 }
 
+/**
+ * История, из-за которой должность нельзя удалить навсегда (зарплата,
+ * кандидаты, квалификации графика…), по разделам — RPC role_delete_blockers
+ * (миграция 427), только владельцу аккаунта. Статья ФОТ должности сюда не
+ * входит: при удалении она удаляется или уходит в архив сама.
+ */
+export async function getRoleDeleteBlockers(roleId: string): Promise<DeleteBlockerSection[]> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+  return loadRoleDeleteBlockers(supabase, roleId);
+}
+
+async function loadRoleDeleteBlockers(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  roleId: string,
+): Promise<DeleteBlockerSection[]> {
+  const { data, error } = await supabase.rpc("role_delete_blockers", { p_role_id: roleId });
+  if (error) {
+    console.error("[role_delete_blockers]", error);
+    return [];
+  }
+  return deleteBlockerSections(data ?? []);
+}
+
 export async function deleteRole(
   roleId: string,
   opts?: { confirmName?: string }
@@ -312,10 +345,31 @@ export async function deleteRole(
     return { error: "Введите название точно как у должности" };
   }
 
-  // RLS roles_delete_manage отбьёт если venue не в активном аккаунте.
+  // RLS roles_delete_manage отбьёт если venue не в активном аккаунте —
+  // молча, 0 строк, поэтому проверяем, что строка правда удалилась.
   // CASCADE: user_venue_roles + invitations + role_permissions (миграция 197).
-  const { error } = await supabase.from("roles").delete().eq("id", roleId);
-  if (error) return { error: error.message };
+  // Статья ФОТ без операций удаляется, с операциями уходит в архив (427).
+  const { data: deleted, error } = await supabase
+    .from("roles")
+    .delete()
+    .eq("id", roleId)
+    .select("id");
+  if (error) {
+    // 23503 — на должность ссылается история без каскада (зарплата,
+    // кандидаты, квалификации графика…). Такую должность не удалить.
+    if (error.code === "23503") {
+      const phrase = deleteBlockerPhrase(await loadRoleDeleteBlockers(supabase, roleId));
+      return {
+        error: phrase
+          ? `Должность нельзя удалить: с ней связаны ${phrase}`
+          : "Должность нельзя удалить: с ней связаны данные, которые нельзя стереть",
+      };
+    }
+    return { error: errorText(error, "Не удалось удалить должность") };
+  }
+  if (!deleted || deleted.length === 0) {
+    return { error: "Должность не удалена: нет прав на удаление в этом заведении" };
+  }
 
   revalidatePath("/people/roles");
   return { error: null };

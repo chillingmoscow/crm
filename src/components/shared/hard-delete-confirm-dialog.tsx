@@ -95,21 +95,7 @@ export function HardDeleteConfirmDialog({
       }}
     >
       {blocked ? (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-          <p className="font-medium">Мешает удалению</p>
-          <ul className="mt-1.5 flex flex-col gap-1.5">
-            {restrictedBy.map((row) => (
-              <li key={row.label}>
-                <span>
-                  {row.label}: <span className="tabular-nums">{row.count}</span>
-                </span>
-                {row.hint ? (
-                  <span className="block text-xs text-muted-foreground">{row.hint}</span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <DeleteRestrictionNotice items={restrictedBy} />
       ) : (
         <Field id="hard-delete-confirm-input" label="Введите название для подтверждения">
           {(control) => (
@@ -125,5 +111,26 @@ export function HardDeleteConfirmDialog({
         </Field>
       )}
     </ConfirmDialog>
+  );
+}
+
+/** Что мешает удалению: жёлтый блок со списком и числом записей. */
+export function DeleteRestrictionNotice({ items }: { items: DeleteRestriction[] }) {
+  return (
+    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+      <p className="font-medium">Мешает удалению</p>
+      <ul className="mt-1.5 flex flex-col gap-1.5">
+        {items.map((row) => (
+          <li key={row.label}>
+            <span>
+              {row.label}: <span className="tabular-nums">{row.count}</span>
+            </span>
+            {row.hint ? (
+              <span className="block text-xs text-muted-foreground">{row.hint}</span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

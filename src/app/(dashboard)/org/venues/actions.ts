@@ -4,6 +4,11 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { errorText } from "@/lib/actions/error-text";
+import {
+  deleteBlockerPhrase,
+  deleteBlockerSections,
+  type DeleteBlockerSection,
+} from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
 import type { Json, VenueType, WorkingHours } from "@/types/database";
 
@@ -206,6 +211,23 @@ export type VenueArchiveImpact = {
 };
 
 /**
+ * Что мешает удалить заведение навсегда — RPC venue_delete_blockers
+ * (миграция 427) с проверкой владельца внутри. При сбое — пусто: удаление
+ * всё равно проверит база и ответит на 23503.
+ */
+async function loadVenueDeleteBlockers(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  venueId: string,
+): Promise<DeleteBlockerSection[]> {
+  const { data, error } = await supabase.rpc("venue_delete_blockers", { p_venue_id: venueId });
+  if (error) {
+    console.error("[venue_delete_blockers]", error);
+    return [];
+  }
+  return deleteBlockerSections(data ?? []);
+}
+
+/**
  * Считает связанные сущности заведения для окон архивации и удаления.
  * Окна видит только владелец аккаунта, а RLS прячет у архивного (не
  * активного) заведения залы, приглашения, столы и брони — тогда окно
@@ -265,6 +287,20 @@ export async function getVenueArchiveImpact(
     tables:       tables.count ?? zero.tables,
     reservations: reservations.count ?? zero.reservations,
   };
+}
+
+/**
+ * История, из-за которой заведение нельзя удалить навсегда (зарплата,
+ * продажи, задачи графика…), по разделам — для окна удаления в архиве.
+ * Пусто — удалить можно. Не владельцу — пусто (RPC откажет).
+ */
+export async function getVenueDeleteBlockers(id: string): Promise<DeleteBlockerSection[]> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+  return loadVenueDeleteBlockers(supabase, id);
 }
 
 /**
@@ -429,9 +465,12 @@ export async function restoreVenue(
  *   - SET NULL: audit_logs, bank_accounts.venue_id, documents.venue_id,
  *     notifications.venue_id, profiles.active_venue_id, stores.local_venue_id,
  *     transactions.venue_id.
- * Блокеры есть: зарплата, продажи, график и статьи ФОТ должностей ссылаются
- * на заведение и его должности без каскада (RESTRICT / NO ACTION). Заведение
- * с такой историей удалить нельзя — действие отвечает об этом по-русски.
+ *   - Статьи ФОТ должностей: без операций удаляются, с операциями уходят
+ *     в архив отвязанными (триггер payroll_role_category_release, 427).
+ * Заведение с историей (зарплата, продажи, задачи графика, списания…)
+ * удалить нельзя: на него ссылаются ключи без каскада. Окно удаления
+ * заранее показывает это по getVenueDeleteBlockers, а действие
+ * отказывает по-русски, если история появилась уже после открытия окна.
  */
 export async function deleteVenue(
   id: string,
@@ -466,11 +505,13 @@ export async function deleteVenue(
     .select("id");
   if (deleteErr) {
     // 23503 — на заведение или его должности ссылаются данные без каскада
-    // (зарплата, продажи, график, статьи ФОТ). Такое заведение остаётся в архиве.
+    // (зарплата, продажи, задачи графика…). Такое заведение остаётся в архиве.
     if (deleteErr.code === "23503") {
+      const phrase = deleteBlockerPhrase(await loadVenueDeleteBlockers(supabase, id));
       return {
-        error:
-          "Заведение нельзя удалить навсегда: с ним связаны зарплата, продажи, график или другие данные. Оставьте его в архиве",
+        error: phrase
+          ? `Заведение нельзя удалить навсегда: с ним связаны ${phrase}. Оставьте его в архиве`
+          : "Заведение нельзя удалить навсегда: с ним связаны данные, которые нельзя стереть. Оставьте его в архиве",
       };
     }
     return { error: errorText(deleteErr, "Не удалось удалить заведение") };

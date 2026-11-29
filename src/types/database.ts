@@ -4344,6 +4344,14 @@ export type Database = {
         Args: { p_source_role_id: string; p_target_role_id: string }
         Returns: undefined
       }
+      venue_delete_blockers: {
+        Args: { p_venue_id: string }
+        Returns: { table_name: string; row_count: number }[]
+      }
+      role_delete_blockers: {
+        Args: { p_role_id: string }
+        Returns: { table_name: string; row_count: number }[]
+      }
       venue_tables_reorder: {
         Args: { p_ids: string[]; p_venue: string }
         Returns: undefined

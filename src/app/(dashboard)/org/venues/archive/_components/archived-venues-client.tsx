@@ -39,17 +39,20 @@ import {
 } from "@/components/shared/table";
 import { formatDateCell } from "@/lib/format/date";
 import { venueTypeLabel } from "@/lib/org/venue-labels";
+import type { DeleteBlockerSection } from "@/lib/org/delete-blockers";
 import {
   deleteVenue,
   getVenueArchiveImpact,
+  getVenueDeleteBlockers,
   restoreVenue,
   type VenueArchiveImpact,
 } from "../../actions";
 
 /**
  * Что удалится вместе с заведением и что отвяжется. Источник — миграции
- * 196–198, 425 и FK на venues. Удаляют только из архива; если с заведением
- * связаны зарплата, продажи или график, сервер откажет с объяснением.
+ * 196–198, 425 и FK на venues. Удаляют только из архива; что мешает
+ * удалить (история зарплаты, продаж, графика…), окно показывает заранее
+ * по `getVenueDeleteBlockers` (миграция 427).
  */
 function venueDeleteImpact(impact: VenueArchiveImpact): DeleteImpact[] {
   return [
@@ -105,9 +108,12 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
   const [restoring, startRestore] = useTransition();
   const [deleteTarget, setDeleteTarget] = useState<ArchivedVenueRow | null>(null);
   const [deleteImpact, setDeleteImpact] = useState<VenueArchiveImpact | null>(null);
+  const [deleteBlockers, setDeleteBlockers] = useState<DeleteBlockerSection[]>([]);
   // Окно держим смонтированным, пока оно закрывается (docs/motion.md): в нём
   // остаются прежние название и последствия, а не сброшенные.
-  const shownDelete = useExitValue(deleteTarget && { target: deleteTarget, impact: deleteImpact });
+  const shownDelete = useExitValue(
+    deleteTarget && { target: deleteTarget, impact: deleteImpact, blockers: deleteBlockers },
+  );
 
   const q = st.search.toLocaleLowerCase("ru").trim();
   const filtered = useMemo(
@@ -124,8 +130,15 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
 
   const openDelete = async (row: ArchivedVenueRow) => {
     setDeleteImpact(null);
+    setDeleteBlockers([]);
     setDeleteTarget(row);
-    setDeleteImpact(await getVenueArchiveImpact(row.id));
+    const [impact, blockers] = await Promise.all([
+      getVenueArchiveImpact(row.id),
+      // Сбой проверки не мешает окну: удаление проверит база (23503).
+      getVenueDeleteBlockers(row.id).catch(() => []),
+    ]);
+    setDeleteImpact(impact);
+    setDeleteBlockers(blockers);
   };
 
   const restore = () => {
@@ -433,7 +446,7 @@ export function ArchivedVenuesClient({ rows }: { rows: ArchivedVenueRow[] }) {
           entityGenitive="заведение"
           entityName={shownDelete.target.name}
           impact={shownDelete.impact ? venueDeleteImpact(shownDelete.impact) : []}
-          restrictedBy={[]}
+          restrictedBy={shownDelete.blockers}
           onConfirm={async () => {
             const result = await deleteVenue(shownDelete.target.id, {
               confirmName: shownDelete.target.name,

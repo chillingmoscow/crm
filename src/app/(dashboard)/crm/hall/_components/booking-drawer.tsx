@@ -14,7 +14,7 @@ import {
   rankTables, selectableIds, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
 } from "@/lib/hall/booking";
 import { depositFor } from "@/lib/hall/deposit";
-import type { HallDay } from "@/lib/hall/map";
+import { dayOccupancy, type HallDay } from "@/lib/hall/map";
 import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
@@ -110,7 +110,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const favIds = useMemo(() => (guest?.kind === "existing" ? guest.guest.favTableIds : []), [guest]);
   const ranking = useMemo(() => {
     if (!dayData || when.startMin === null) return null;
-    return rankTables(dayData.tables, dayData.reservations, {
+    return rankTables(dayData.tables, dayOccupancy(dayData), {
       startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
       console: when.console, vip: when.vip, nowMin: sameDay ? hall.nowMin : dayData.nowMin,
     }, favIds);
@@ -396,7 +396,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
           {step === 3 && when.startMin !== null && (
             <BookingStepTables
               ranking={ranking}
-              reservations={dayData?.reservations ?? []}
+              reservations={dayData ? dayOccupancy(dayData) : []}
               selected={tableIds}
               onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
               onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}

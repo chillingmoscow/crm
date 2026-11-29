@@ -148,3 +148,20 @@ test("carryOver: yesterday's open seating is mapped apart from the day, with its
   assert.equal(mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}))])).reservations[0].carriedFrom, undefined);
   assert.deepEqual(mapHallDay(day([])).carryOver, []);
 });
+
+test("dayOccupancy: the day's bookings plus seatings carried over from past days — one input for every table check", async () => {
+  const { dayOccupancy } = await import("./map.ts");
+  const { rankTables } = await import("./booking.ts");
+  const carried = reservation("2026-11-27T19:00:00Z", guest({}), {
+    id: "c1", state: "seated", arrivedAt: "2026-11-27T19:05:00Z", businessDate: "2026-11-27",
+    stints: [{ tableId: "t1", from: "2026-11-27T19:05:00Z", to: "2026-11-28T18:00:00Z", current: true, overstay: true }],
+  });
+  const d = mapHallDay({ ...day([]), carryOver: [carried] });
+  assert.deepEqual(dayOccupancy(d).map((r) => r.id), ["c1"]);
+  assert.equal(dayOccupancy(mapHallDay(day([]))).length, 0);
+  // Шаг «Стол» новой брони и «Изменить»: стол, где ещё сидят вчерашние гости, сейчас не свободен.
+  const q = { startMin: d.nowMin, durationMin: 60, partySize: 2, console: false, vip: false, nowMin: d.nowMin };
+  const free = (rs: typeof d.reservations) => rankTables(d.tables, rs, q, []).fit.map((x) => x.table.id);
+  assert.deepEqual(free(d.reservations), ["t1"]);
+  assert.deepEqual(free(dayOccupancy(d)), []);
+});

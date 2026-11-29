@@ -101,6 +101,16 @@ export function isOftenLate(visits: number, late: number): boolean {
   return visits >= OFTEN_LATE_MIN_VISITS && late / visits >= 0.3;
 }
 
+/**
+ * Занятость столов дня: брони дня и гости прошлых дней, которые по базе ещё сидят
+ * (`carryOver`, есть только у сегодняшнего дня). Единственный вход для всего, что
+ * решает «свободен ли стол» (карточка, подбор, «Разместить», шаг «Стол» новой брони
+ * и «Изменить», пересадка, таймлайн), — чтобы никто не забыл `carryOver`.
+ */
+export function dayOccupancy(day: Pick<HallDay, "reservations"> & { carryOver?: HallDayReservation[] }): HallDayReservation[] {
+  return day.carryOver?.length ? [...day.reservations, ...day.carryOver] : day.reservations;
+}
+
 /** Гость в ответе зала и поиска; телефон и заметки скрыты, если нет права на детали. */
 export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null {
   if (!raw || typeof raw !== "object") return null;

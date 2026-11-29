@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
-import type { HallDay, HallDayReservation } from "@/lib/hall/map";
+import { dayOccupancy, type HallDay, type HallDayReservation } from "@/lib/hall/map";
 import {
   EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
 } from "@/lib/hall/mini-card";
@@ -177,7 +177,7 @@ export function useReservationEdit({
     // стола — по правилу базы (`tableBounds`): оставшиеся столы держат свой since,
     // новые база берёт не раньше «сейчас».
     const nowDay = sameDay ? hall.nowMin : dayData.nowMin;
-    return rankTables(dayData.tables, dayData.reservations.filter((x) => x.id !== r.id), {
+    return rankTables(dayData.tables, dayOccupancy(dayData).filter((x) => x.id !== r.id), {
       startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
       console: when.console, vip: when.vip, nowMin: nowDay,
       periodFor: editPeriodFor(r, { startMin: when.startMin, durationMin: when.durationMin }, nowDay,
@@ -273,7 +273,7 @@ export function useReservationEdit({
         {step === 2 && when && when.startMin !== null && (
           <BookingStepTables
             ranking={ranking}
-            reservations={dayData?.reservations ?? []}
+            reservations={dayData ? dayOccupancy(dayData) : []}
             selected={tableIds}
             onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
             onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}

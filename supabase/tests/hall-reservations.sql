@@ -317,9 +317,9 @@ do $$
 declare d date:=current_setting('test.d')::date;e uuid;t uuid;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  e:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Next week'),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'))->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',e,'{}'),'Рано сажать: бронь на '||to_char(d,'DD.MM')||' 16:00');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',e,'{}'),'Рано отмечать приход: бронь на '||to_char(d,'DD.MM')||' 16:00');
  t:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Tonight'),'startsAt',now()+interval '4 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',t,'{}'),'Рано сажать');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',t,'{}'),'Рано отмечать приход');
  raise notice 'PASS: seat time window';
 end $$;
 

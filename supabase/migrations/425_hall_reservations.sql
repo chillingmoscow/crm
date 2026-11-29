@@ -591,7 +591,7 @@ begin
    if i-'late'<>'{}' or(i?'late' and jsonb_typeof(i->'late')<>'boolean') then raise exception 'Проверьте поля брони';end if;
    if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
    -- Сажаем только бронь текущего рабочего дня и не раньше чем за 3 часа до начала.
-   if r.business_date>private.crm_business_date(now(),tz,dsh) or now()<r.starts_at-interval '3 hours' then raise exception 'Рано сажать: бронь на %',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
+   if r.business_date>private.crm_business_date(now(),tz,dsh) or now()<r.starts_at-interval '3 hours' then raise exception 'Рано отмечать приход: бронь на %',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
    if r.business_date<private.crm_business_date(now(),tz,dsh) then raise exception 'Бронь была на % — отметьте неявку или разместите гостей без брони',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
    if now()>=r.starts_at+make_interval(mins=>r.duration_min) then raise exception 'Время брони уже закончилось — продлите бронь перед посадкой';end if;
    n.state:='seated';n.arrived_at:=now();

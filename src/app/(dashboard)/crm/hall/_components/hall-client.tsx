@@ -53,7 +53,7 @@ import tabStyle from "@/components/shared/workspace-tabs.module.css";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { GuestHit, HallDay } from "@/lib/hall/map";
+import { dayOccupancy, type GuestHit, type HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
 import { dayLabel } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
@@ -247,13 +247,21 @@ export function HallClient({
     setSelectedId(id);
   }, [carryOver, setDate]);
   useEffect(() => {
-    if (!pendingOpen || live.loading || day.businessDate !== pendingOpen.date) return;
+    if (!pendingOpen) return;
+    // Хостес ушла на другой день раньше, чем тот загрузился, или день не загрузился —
+    // переход забывается: иначе бронь открылась бы сама при следующем заходе в тот день.
+    // (Состояние экрана — уйдёт и вместе с ним при уходе со страницы.)
+    if (date !== pendingOpen.date || (!live.loading && day.businessDate !== pendingOpen.date)) {
+      setPendingOpen(null);
+      return;
+    }
+    if (live.loading) return;
     setPendingOpen(null);
     if (day.reservations.some((r) => r.id === pendingOpen.id)) {
       setSelectSeq((n) => n + 1);
       setSelectedId(pendingOpen.id);
     }
-  }, [pendingOpen, live.loading, day.businessDate, day.reservations]);
+  }, [pendingOpen, date, live.loading, day.businessDate, day.reservations]);
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
   // Бронь ушла из дня (перенесли на другой день, удалили) — выбор снимается совсем:
   // иначе карточка открылась бы сама, когда хостес перейдёт на тот день.
@@ -287,7 +295,7 @@ export function HallClient({
     carryOver: hallScope(day.tables, day.carryOver, hallId).reservations,
   }), [day.tables, day.reservations, day.carryOver, hallId]);
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
-  const occupancy = useMemo(() => (day.carryOver.length ? [...day.reservations, ...day.carryOver] : day.reservations), [day.reservations, day.carryOver]);
+  const occupancy = useMemo(() => dayOccupancy(day), [day]);
 
   // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
   const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {

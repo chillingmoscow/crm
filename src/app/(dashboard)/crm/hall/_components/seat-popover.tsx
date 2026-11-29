@@ -28,7 +28,7 @@ export type SeatedResult = { id: string; revision: number };
 /**
  * «Посадить за стол N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
- * следующей брони, «Забронировать» / «Посадить». Ошибка базы («Стол ещё
+ * следующей брони, «Забронировать» / «Посадить сейчас». Ошибка базы («Стол ещё
  * занят…») — здесь же, над кнопками.
  */
 export function SeatPopover({
@@ -178,7 +178,7 @@ export function SeatPopover({
         </Button>
         <Button size="sm" className="flex-1" disabled={blocked} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           <Armchair />
-          Посадить
+          Посадить сейчас
         </Button>
       </div>
     </div>

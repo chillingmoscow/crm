@@ -6,6 +6,7 @@ import {
   CircleCheck,
   Clock,
   LayoutGrid,
+  LayoutPanelTop,
   Pencil,
   Undo2,
   UserCheck,
@@ -17,8 +18,10 @@ import type { AuditEvent } from "@/lib/audit/list";
 import type { AuditEventSpec } from "./format";
 import {
   CRM_RESERVATION_VERBS,
+  CRM_VENUE_HALL_VERBS,
   CRM_VENUE_TABLE_VERBS,
   reservationPhrase,
+  venueHallPhrase,
   venueTablePhrase,
 } from "./crm-hall-text";
 
@@ -99,6 +102,18 @@ export const crmHallAuditSpecs: Record<string, AuditEventSpec> = {
         iconClass: verb === "deleted" ? DANGER : verb === "archived" ? MUTED : INFO,
         buildHeadline: (e) => <>{venueTablePhrase(code, e.details).text}</>,
         buildDetails: (e) => <Lines lines={venueTablePhrase(code, e.details).lines} />,
+      };
+      return [code, spec];
+    }),
+  ),
+  ...Object.fromEntries(
+    CRM_VENUE_HALL_VERBS.map((verb) => {
+      const code = `crm.venue_hall.${verb}`;
+      const spec: AuditEventSpec = {
+        icon: LayoutPanelTop,
+        iconClass: verb === "deleted" ? DANGER : INFO,
+        buildHeadline: (e) => <>{venueHallPhrase(code, e.details).text}</>,
+        buildDetails: (e) => <Lines lines={venueHallPhrase(code, e.details).lines} />,
       };
       return [code, spec];
     }),

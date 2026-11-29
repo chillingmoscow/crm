@@ -325,6 +325,12 @@ declare d date:=current_setting('test.d')::date;r1 uuid:=current_setting('test.r
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','details',t,'{"phone":"+7 916 111 22 33"}'),'уже записан');
  perform pg_temp.cmd('details',t,'{"phone":"8 903 000-11-22"}');
  if (select phone_key from private.crm_guests where id=pg_temp.guest_of(t)) is distinct from '9030001122' then raise exception 'Phone from details not stored';end if;
+ -- Журнал читают и без права на подробности гостя: ни номеров машин, ни телефона в значениях.
+ if (select details->'fields' ? 'cars' and details->'after'->'cars'='1'::jsonb and details->'before'->'cars'='0'::jsonb
+     from public.audit_logs where entity_id=r1 and action_code='crm.reservation.updated' and details->>'action'='details') is not true
+  then raise exception 'Details audit must keep the cars field with a count only: %',(select details from public.audit_logs where entity_id=r1 and details->>'action'='details');end if;
+ if exists(select 1 from public.audit_logs where action_code like 'crm.reservation.%' and entity_id in(r1,t) and(details::text like '%А123ВС77%' or details::text like '%9030001122%' or details::text like '%903 000%'))
+  then raise exception 'Reservation audit leaks car plates or the guest phone';end if;
  raise notice 'PASS: details go to reservation and guest';
 end $$;
 

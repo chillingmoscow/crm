@@ -1,6 +1,7 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { writeAuditEvent } from "@/lib/audit/write";
+import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
 
 // ── Types ────────────────────────────────────────────────────
 
@@ -43,6 +44,20 @@ async function getAuthDb() {
     data: { user },
   } = await supabase.auth.getUser();
   return { db: supabase, user };
+}
+
+/** Зал активного аккаунта: заведение и прежнее название — для журнала. RLS отдаёт
+ *  залы только участникам заведения; аккаунт сверяем, чтобы журнал не ушёл в чужой. */
+async function hallScope(db: Awaited<ReturnType<typeof createClient>>, hallId: string) {
+  const accountId = await getCachedActiveAccountId();
+  if (!accountId) return null;
+  const { data } = await db
+    .from("venue_halls").select("id, venue_id, name, venues!inner(account_id)").eq("id", hallId).maybeSingle();
+  const row = data as { venue_id: string; name: string; venues: { account_id: string } | { account_id: string }[] } | null;
+  if (!row) return null;
+  const venue = Array.isArray(row.venues) ? row.venues[0] : row.venues;
+  if (venue?.account_id !== accountId) return null;
+  return { accountId, venueId: row.venue_id, name: row.name };
 }
 
 // ── Hall CRUD ────────────────────────────────────────────────
@@ -89,7 +104,15 @@ export async function createVenueHall(
     .single();
 
   if (error) return { hall: null, error: error.message };
-  return { hall: data as Hall, error: null };
+  const hall = data as Hall;
+  const scope = await hallScope(db, hall.id);
+  if (scope) {
+    await writeAuditEvent({
+      accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.created",
+      entityType: "venue_hall", entityId: hall.id, details: { name: hall.name },
+    });
+  }
+  return { hall, error: null };
 }
 
 export async function renameVenueHall(
@@ -102,12 +125,24 @@ export async function renameVenueHall(
   const { db, user } = await getAuthDb();
   if (!user) return { error: "Не авторизован" };
 
-  const { error } = await db
+  const scope = await hallScope(db, hallId);
+  if (!scope) return { error: "Зал не найден" };
+  // RLS без права на правку молча обновит 0 строк: без .select("id") журнал записал бы
+  // переименование, которого не было.
+  const { data, error } = await db
     .from("venue_halls")
     .update({ name: trimmed, updated_at: new Date().toISOString() })
-    .eq("id", hallId);
-
-  return { error: error ? error.message : null };
+    .eq("id", hallId)
+    .select("id");
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Не удалось переименовать зал: нет прав или зал удалён" };
+  if (scope.name !== trimmed) {
+    await writeAuditEvent({
+      accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.renamed",
+      entityType: "venue_hall", entityId: hallId, details: { from: scope.name, name: trimmed },
+    });
+  }
+  return { error: null };
 }
 
 export async function deleteVenueHall(
@@ -116,7 +151,9 @@ export async function deleteVenueHall(
   const { db, user } = await getAuthDb();
   if (!user) return { error: "Не авторизован" };
 
-  const { error } = await db.from("venue_halls").delete().eq("id", hallId);
+  const scope = await hallScope(db, hallId);
+  if (!scope) return { error: "Зал не найден" };
+  const { data, error } = await db.from("venue_halls").delete().eq("id", hallId).select("id");
   if (error?.code === "23503") {
     const { count } = await db
       .from("venue_tables").select("id", { count: "exact", head: true }).eq("hall_id", hallId).is("archived_at", null);
@@ -126,7 +163,13 @@ export async function deleteVenueHall(
         : "В зале остались архивные столы — сначала удалите их навсегда",
     };
   }
-  return { error: error ? error.message : null };
+  if (error) return { error: error.message };
+  if (!data?.length) return { error: "Не удалось удалить зал: нет прав или зал уже удалён" };
+  await writeAuditEvent({
+    accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.deleted",
+    entityType: "venue_hall", entityId: hallId, details: { name: scope.name },
+  });
+  return { error: null };
 }
 
 // ── Layout CRUD ──────────────────────────────────────────────
@@ -181,5 +224,12 @@ export async function saveHallLayout(
     .single();
 
   if (error) return { updated_at: null, error: error.message };
+  const scope = await hallScope(db, hallId);
+  if (scope) {
+    await writeAuditEvent({
+      accountId: scope.accountId, venueId: scope.venueId, userId: user.id, actionCode: "crm.venue_hall.layout_updated",
+      entityType: "venue_hall", entityId: hallId, details: { name: scope.name, objects: payload.objects.length },
+    });
+  }
   return { updated_at: data.updated_at as string, error: null };
 }

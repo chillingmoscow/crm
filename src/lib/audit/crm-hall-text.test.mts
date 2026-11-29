@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { categoriesToLikePatterns } from "./action-categories.ts";
-import { CRM_HALL_AUDIT_CODES, reservationPhrase as rawPhrase, venueTablePhrase } from "./crm-hall-text.ts";
+import { CRM_HALL_AUDIT_CODES, reservationPhrase as rawPhrase, venueHallPhrase, venueTablePhrase } from "./crm-hall-text.ts";
 import { auditModuleOf } from "./modules.ts";
 
 const root = new URL("../../../", import.meta.url);
@@ -20,7 +20,10 @@ test("у каждого кода «Зала» из базы и действий 
   const actions = read("src/app/(dashboard)/org/venues/[venueId]/table-actions.ts");
   const fromActions = [...actions.matchAll(/"(crm\.venue_table\.[a-z_]+)"/g)].map((m) => m[1]);
   assert.ok(fromActions.length > 0);
-  for (const code of [...fromSql, ...fromActions]) {
+  const halls = read("src/app/(dashboard)/org/venues/[venueId]/hall-actions.ts");
+  const fromHalls = [...halls.matchAll(/"(crm\.venue_hall\.[a-z_]+)"/g)].map((m) => m[1]);
+  assert.ok(fromHalls.length >= 4, "залы не пишут журнал");
+  for (const code of [...fromSql, ...fromActions, ...fromHalls]) {
     assert.ok(CRM_HALL_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
   }
 });
@@ -119,6 +122,33 @@ test("справочник столов", () => {
   assert.equal(venueTablePhrase("crm.venue_table.created", { code: "4", name: "Диван у бара" }).text, "добавил(а) стол 4 «Диван у бара»");
   assert.equal(venueTablePhrase("crm.venue_table.updated", { code: "4", name: "", closedOn: "2026-11-29" }).text, "закрыл(а) на сегодня стол 4");
   assert.equal(venueTablePhrase("crm.venue_table.updated", { code: "4", name: "", closedOn: null }).text, "снова открыл(а) стол 4");
-  assert.equal(venueTablePhrase("crm.venue_table.reordered", { count: 6 }).text, "изменил(а) порядок столов в зале");
+  assert.equal(venueTablePhrase("crm.venue_table.reordered", { hallId: "h1", count: 6 }).text, "изменил(а) порядок столов в зале");
   assert.equal(venueTablePhrase("crm.venue_table.archived", { code: "V1", name: "VIP" }).text, "переместил(а) в архив стол V1 «VIP»");
+});
+
+test("правка брони: только пожелания, кальян или откуда — строка «Изменено»", () => {
+  const p = reservationPhrase("crm.reservation.updated", { action: "update", fields: ["channel", "wants", "wishes"], before: {}, after: {} });
+  assert.equal(p.text, "изменил(а) бронь");
+  assert.deepEqual(p.lines, ["Изменено: пожелания, пожелания к столу, откуда бронь"]);
+  // В журнале у машин — только число, сама строка про машины берётся из fields.
+  const cars = reservationPhrase("crm.reservation.updated", { action: "details", fields: ["cars"], before: { cars: 0 }, after: { cars: 1 } });
+  assert.deepEqual(cars.lines, ["Записано: машины"]);
+});
+
+test("порядок столов: один зал или несколько", () => {
+  assert.deepEqual(venueTablePhrase("crm.venue_table.reordered", { hallId: "h1", count: 6 }), { text: "изменил(а) порядок столов в зале", lines: ["Столов в зале: 6"] });
+  assert.deepEqual(venueTablePhrase("crm.venue_table.reordered", { hallId: null, count: 9 }), { text: "изменил(а) порядок столов в залах", lines: ["Столов: 9"] });
+});
+
+test("правка стола: что изменилось", () => {
+  const p = venueTablePhrase("crm.venue_table.updated", { code: "4А", name: "Угловой", fields: ["code", "min_guests", "max_guests", "is_vip"], codeBefore: "4" });
+  assert.equal(p.text, "изменил(а) стол 4А «Угловой»");
+  assert.deepEqual(p.lines, ["Изменено: номер, вместимость, VIP-комната", "Номер: 4 → 4А"]);
+});
+
+test("залы", () => {
+  assert.equal(venueHallPhrase("crm.venue_hall.created", { name: "Веранда" }).text, "добавил(а) зал «Веранда»");
+  assert.equal(venueHallPhrase("crm.venue_hall.renamed", { from: "Зал 1", name: "Основной" }).text, "переименовал(а) зал «Зал 1» в «Основной»");
+  assert.equal(venueHallPhrase("crm.venue_hall.deleted", { name: "Веранда" }).text, "удалил(а) зал «Веранда»");
+  assert.deepEqual(venueHallPhrase("crm.venue_hall.layout_updated", { name: "Основной", objects: 12 }).lines, ["Объектов на схеме: 12"]);
 });

@@ -645,6 +645,11 @@ begin
  bj:=case when bf.id is not null then to_jsonb(bf) else '{}' end-array['id','account_id','venue_id','revision','created_at','updated_at','created_by'];
  aj:=to_jsonb(r)-array['id','account_id','venue_id','revision','created_at','updated_at','created_by'];
  select coalesce(array_agg(key order by key),'{}') into changed from jsonb_object_keys(aj)key where bj->key is distinct from aj->key;
+ -- Номера машин «Зал» показывает только с правом на подробности гостя, а журнал читают и без
+ -- него: в значения — только число машин, само поле остаётся в fields («Записано: машины»).
+ -- Остальные поля брони (пожелания, кальян, откуда) зал показывает всем с доступом к броням.
+ if bj?'cars' then bj:=bj||jsonb_build_object('cars',jsonb_array_length(bj->'cars'));end if;
+ if aj?'cars' then aj:=aj||jsonb_build_object('cars',jsonb_array_length(aj->'cars'));end if;
  verb:=case p_action when 'create' then 'created' when 'walk_in' then 'seated' when 'details' then 'updated' when 'deposit' then 'updated' when 'update' then 'updated'
   when 'seat' then 'seated' when 'move' then 'moved' when 'extend' then 'extended' when 'finish' then 'finished' when 'cancel' then 'cancelled' when 'no_show' then 'no_show' else 'reverted' end;
  if p_action='walk_in' then extra:=extra||'{"walkIn":true}';end if;

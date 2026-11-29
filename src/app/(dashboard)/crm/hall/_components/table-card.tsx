@@ -167,7 +167,9 @@ export function TableCard({
         flash && "ring-4 ring-brand/30",
       )}
     >
-      <div className="flex items-center gap-2 px-4 pt-4">
+      {/* Длинный статус («Опаздывают 136 мин · не пришли?») не режет название стола:
+          не помещается в строку — переносится под номер, прижатый вправо. */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-4 pt-4">
         <span className="min-w-5 text-xl font-bold leading-none tracking-tight">{table.code}</span>
         <span className="min-w-0 truncate text-sm text-muted-foreground">{table.name}</span>
         <StatusBadge tone={model.tone} className="ml-auto shrink-0">

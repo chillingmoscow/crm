@@ -64,8 +64,14 @@ export async function saveVenueTable(
 
     if (v.id) {
       const { data: current } = await supabase
-        .from("venue_tables").select("hall_id").eq("id", v.id).eq("venue_id", venueId).maybeSingle();
+        .from("venue_tables").select("hall_id, code, name, min_guests, max_guests, console, is_vip, vip_hour_price")
+        .eq("id", v.id).eq("venue_id", venueId).maybeSingle();
       const moved = !!current && current.hall_id !== v.hallId;
+      // Что поменялось — для строки журнала «Изменено: номер, вместимость».
+      const before = (current ?? {}) as Record<string, unknown>;
+      const fields = current
+        ? (Object.keys(row) as (keyof typeof row)[]).filter((k) => String(before[k] ?? "") !== String(row[k] ?? ""))
+        : [];
       const { data, error } = await supabase
         .from("venue_tables").update(moved ? { ...row, sort_order: await nextSortOrder() } : row).eq("id", v.id).eq("venue_id", venueId).is("archived_at", null)
         .select("id");
@@ -73,7 +79,8 @@ export async function saveVenueTable(
       if (!data?.length) throw new Error("Стол не найден или в архиве");
       await writeAuditEvent({
         accountId, venueId, userId: user.id, actionCode: "crm.venue_table.updated",
-        entityType: "venue_table", entityId: v.id, details: { code: v.code, name: v.name },
+        entityType: "venue_table", entityId: v.id,
+        details: { code: v.code, name: v.name, fields, ...(fields.includes("code") ? { codeBefore: before.code } : {}) },
       });
       revalidate(venueId);
       return { id: v.id };

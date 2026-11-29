@@ -23,10 +23,38 @@ export const CRM_VENUE_TABLE_VERBS = [
   "deleted",
   "reordered",
 ] as const;
+/** Залы заведения (вкладка «Столы» карточки заведения и схема зала). */
+export const CRM_VENUE_HALL_VERBS = ["created", "renamed", "deleted", "layout_updated"] as const;
 export const CRM_HALL_AUDIT_CODES: string[] = [
   ...CRM_RESERVATION_VERBS.map((v) => `crm.reservation.${v}`),
   ...CRM_VENUE_TABLE_VERBS.map((v) => `crm.venue_table.${v}`),
+  ...CRM_VENUE_HALL_VERBS.map((v) => `crm.venue_hall.${v}`),
 ];
+
+/** Поля брони, которые правят «Изменить» и «дополнить», — по-русски для строки журнала. */
+const RESERVATION_FIELDS: Record<string, string> = {
+  wishes: "пожелания",
+  wants: "пожелания к столу",
+  channel: "откуда бронь",
+  cars: "машины",
+  hookah: "кальян к приходу",
+  rules_ack: "правила заведения",
+};
+/** Поля стола в справочнике. */
+const TABLE_FIELDS: Record<string, string> = {
+  hall_id: "зал",
+  code: "номер",
+  name: "название",
+  min_guests: "вместимость",
+  max_guests: "вместимость",
+  console: "приставка",
+  is_vip: "VIP-комната",
+  vip_hour_price: "цена часа",
+};
+/** Подписи изменённых полей в порядке справочника (база сортирует поля по алфавиту). */
+function fieldList(fields: string[], labels: Record<string, string>): string[] {
+  return [...new Set(Object.keys(labels).filter((f) => fields.includes(f)).map((f) => labels[f]))];
+}
 
 type Details = Record<string, unknown>;
 
@@ -184,15 +212,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         return { text: `изменил(а) депозит брони: ${dep.amount}`, lines };
       }
       if (action === "details") {
-        const fields = codes(d.fields);
         const parts = [
-          fields.includes("cars") && "машины",
-          fields.includes("hookah") && "кальян к приходу",
-          fields.includes("rules_ack") && "правила заведения",
-          fields.includes("wishes") && "пожелания",
-          fields.includes("channel") && "откуда бронь",
-          d.guestPhone === true && "телефон гостя",
-        ].filter((x): x is string => typeof x === "string");
+          ...fieldList(codes(d.fields), RESERVATION_FIELDS),
+          ...(d.guestPhone === true ? ["телефон гостя"] : []),
+        ];
         if (parts.length) lines.push(`Записано: ${parts.join(", ")}`);
         return { text: "дополнил(а) бронь", lines };
       }
@@ -207,6 +230,8 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         lines.push(`Гостей: ${typeof b.party_size === "number" ? `${b.party_size} → ` : ""}${a.party_size}`);
       if ("guest_id" in a) lines.push("Сменили гостя");
       if ("confirmed" in a) lines.push(a.confirmed ? "Бронь подтверждена" : "Бронь не подтверждена");
+      const other = fieldList(codes(d.fields), RESERVATION_FIELDS);
+      if (other.length) lines.push(`Изменено: ${other.join(", ")}`);
       depLine();
       return { text: "изменил(а) бронь", lines };
     }
@@ -224,13 +249,17 @@ export function venueTablePhrase(code: string, d: Details): { text: string; line
   switch (verb) {
     case "created":
       return { text: `добавил(а) ${label}`, lines: [] };
-    case "updated":
+    case "updated": {
       if ("closedOn" in d) {
         return d.closedOn
           ? { text: `закрыл(а) на сегодня ${label}`, lines: [`Не используется ${dayMonth(String(d.closedOn))}`] }
           : { text: `снова открыл(а) ${label}`, lines: [] };
       }
-      return { text: `изменил(а) ${label}`, lines: [] };
+      const changed = fieldList(codes(d.fields), TABLE_FIELDS);
+      const lines = changed.length ? [`Изменено: ${changed.join(", ")}`] : [];
+      if (str(d, "codeBefore")) lines.push(`Номер: ${str(d, "codeBefore")} → ${str(d, "code")}`);
+      return { text: `изменил(а) ${label}`, lines };
+    }
     case "archived":
       return { text: `переместил(а) в архив ${label}`, lines: [] };
     case "restored":
@@ -238,10 +267,37 @@ export function venueTablePhrase(code: string, d: Details): { text: string; line
     case "deleted":
       return { text: `удалил(а) ${label}`, lines: [] };
     case "reordered": {
+      // hallId пуст, когда переставленные столы оказались в разных залах.
       const n = typeof d.count === "number" ? d.count : null;
-      return { text: "изменил(а) порядок столов в зале", lines: n ? [`Столов в зале: ${n}`] : [] };
+      const oneHall = typeof d.hallId === "string" && d.hallId !== "";
+      return {
+        text: `изменил(а) порядок столов ${oneHall ? "в зале" : "в залах"}`,
+        lines: n ? [`${oneHall ? "Столов в зале" : "Столов"}: ${n}`] : [],
+      };
     }
     default:
       return { text: `изменил(а) ${label}`, lines: [] };
+  }
+}
+
+/** Фраза события зала: «добавил(а) зал «Веранда»», «переименовал(а) зал «Зал 1» в «Основной»». */
+export function venueHallPhrase(code: string, d: Details): { text: string; lines: string[] } {
+  const verb = code.split(".").at(-1) ?? "";
+  const name = str(d, "name");
+  const hall = name ? `зал «${name}»` : "зал";
+  switch (verb) {
+    case "created":
+      return { text: `добавил(а) ${hall}`, lines: [] };
+    case "renamed":
+      return { text: str(d, "from") ? `переименовал(а) зал «${str(d, "from")}» в «${name}»` : `переименовал(а) ${hall}`, lines: [] };
+    case "deleted":
+      return { text: `удалил(а) ${hall}`, lines: [] };
+    case "layout_updated":
+      return {
+        text: `сохранил(а) схему: ${hall}`,
+        lines: typeof d.objects === "number" ? [`Объектов на схеме: ${d.objects}`] : [],
+      };
+    default:
+      return { text: `изменил(а) ${hall}`, lines: [] };
   }
 }

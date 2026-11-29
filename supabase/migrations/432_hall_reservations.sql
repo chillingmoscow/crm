@@ -115,11 +115,16 @@ create table public.reservation_tables (
 create unique index reservation_tables_open on public.reservation_tables(reservation_id,table_id) where released_at is null;
 create index reservation_tables_reservation on public.reservation_tables(account_id,reservation_id);
 create index reservation_tables_table on public.reservation_tables(account_id,table_id);
--- Удаление заведения: столы и брони уходят каскадом, но строки столов брони держат стол
--- (удалить стол с историей броней нельзя) — порядок каскадов тогда упирается в эту
--- ссылку. Брони заведения удаляются первыми, до каскада по столам.
+-- Удаление заведения навсегда. Брони — история гостей сети (визиты, опоздания, неявки):
+-- заведение, где уже были гости или прошли брони, навсегда не удаляется — остаётся в
+-- архиве (решение Павла 29.11.2026). Без истории удаляются только будущие брони «ждём» и
+-- отменённые созданием (voided). Они уходят первыми, до каскада по столам: строки столов
+-- брони держат стол, и порядок каскадов иначе упирается в эту ссылку.
 create function public.venues_purge_reservations() returns trigger language plpgsql security definer set search_path=public,pg_catalog as $$
-begin
+declare today date:=coalesce(private.crm_venue_today(old.id),current_date);n integer;begin
+ select count(*) into n from public.reservations r where r.account_id=old.account_id and r.venue_id=old.id and not r.voided
+  and(r.state<>'booked' or r.business_date<today);
+ if n>0 then raise exception 'Удалить заведение навсегда нельзя: в нём есть история броней (%). Оставьте его в архиве',n;end if;
  delete from public.reservations where account_id=old.account_id and venue_id=old.id;
  return old;
 end $$;

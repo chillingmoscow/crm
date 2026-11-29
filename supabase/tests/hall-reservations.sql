@@ -977,8 +977,15 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  today_seat:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2))->>'id')::uuid;
  perform pg_temp.cmd('finish',today_seat,'{}');
  delete from public.reservations where id in(old,gone);
+ -- Bookings are guest history: a venue with past or closed bookings is not deleted for good.
+ perform pg_temp.fails(format('delete from public.venues where id=%L',vb),'история броней');
+ if not exists(select 1 from public.venues where id=vb) then raise exception 'Venue with booking history was deleted';end if;
+ -- Only future «ждём» bookings (and voided ones) go with a venue that has no history.
+ delete from public.reservations where venue_id=vb and(state<>'booked' or business_date<private.crm_venue_today(vb)) and not voided;
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state)values(a,vb,private.crm_venue_today(vb)+1,now()+interval '30 hours',60,2,'call','booked');
  delete from public.venues where id=vb;
- raise notice 'PASS: left-over bookings and tables of past days; carryOver and occupied agree';
+ if exists(select 1 from public.reservations where venue_id=vb) then raise exception 'Future bookings stayed after the venue delete';end if;
+ raise notice 'PASS: left-over bookings and tables of past days; carryOver and occupied agree; booking history blocks a venue delete';
 end $$;
 
 -- an edit without a new time keeps the business date (day start changed meanwhile)

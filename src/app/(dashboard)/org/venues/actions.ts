@@ -210,14 +210,14 @@ export type VenueArchiveImpact = {
   reservations: number;
   /**
    * Статьи ФОТ должностей: без операций удаляются, с операциями уходят
-   * в архив (миграция 434).
+   * в архив (миграция 435).
    */
   payrollCategories: number;
 };
 
 /**
  * Что мешает удалить заведение навсегда — RPC venue_delete_blockers
- * (миграция 434) с проверкой владельца внутри. При сбое — пусто: удаление
+ * (миграция 435) с проверкой владельца внутри. При сбое — пусто: удаление
  * всё равно проверит база и ответит на 23503.
  */
 async function loadVenueDeleteBlockers(
@@ -479,7 +479,7 @@ export async function restoreVenue(
 /**
  * Полное удаление заведения с каскадом. Только из архива: живое заведение
  * сначала архивируют (docs/CONVENTIONS.md §2); то же требует политика
- * venues_delete (миграция 433). По миграциям 197+198+432:
+ * venues_delete (миграция 434). По миграциям 197+198+432:
  *   - CASCADE: departments, invitations (с role_id CASCADE), roles
  *     (с role_permissions + UVR + invitations CASCADE), user_venue_roles,
  *     venue_halls (→ hall_layouts), venue_tables, reservations (триггер
@@ -488,12 +488,12 @@ export async function restoreVenue(
  *     notifications.venue_id, profiles.active_venue_id, stores.local_venue_id,
  *     transactions.venue_id.
  *   - Статьи ФОТ должностей: без операций удаляются, с операциями уходят
- *     в архив отвязанными (триггер payroll_role_category_release, 434).
+ *     в архив отвязанными (триггер payroll_role_category_release, 435).
  *   - Настройки заведения (зарплата, продажи, списания, задачи графика)
- *     стирает триггер venues_purge_settings (434).
+ *     стирает триггер venues_purge_settings (435).
  * Заведение с историей (смены, чек-листы, продажи, касса, поставки, гости,
  * брони, зарплата, списания…) удалить нельзя: держат ключи без каскада
- * и проверки истории в триггерах (432, 434). Окно удаления заранее
+ * и проверки истории в триггерах (432, 435). Окно удаления заранее
  * показывает это по getVenueDeleteBlockers, а действие отказывает
  * по-русски, если история появилась уже после открытия окна.
  */

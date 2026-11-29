@@ -52,7 +52,7 @@ import {
  * Что удалится вместе с заведением и что отвяжется. Источник — миграции
  * 196–198, 432 и FK на venues. Удаляют только из архива; что мешает
  * удалить (история зарплаты, продаж, графика…), окно показывает заранее
- * по `getVenueDeleteBlockers` (миграция 434).
+ * по `getVenueDeleteBlockers` (миграция 435).
  */
 function venueDeleteImpact(impact: VenueArchiveImpact): DeleteImpact[] {
   return [

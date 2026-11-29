@@ -1,5 +1,5 @@
 -- ============================================================
--- 434_venue_role_delete_blockers.sql
+-- 435_venue_role_delete_blockers.sql
 -- Навсегда удаляются только заведение и должность без истории. Всё, что
 -- уже случилось (смены, чек-листы, продажи, касса, поставки, гости,
 -- брони, зарплата), — история: такое заведение остаётся в архиве. Окно
@@ -467,7 +467,7 @@ begin
 
   if TG_OP = 'DELETE' then
     -- Должности удаляемого заведения уходят каскадом: в журнале одно
-    -- событие venue.deleted на команду, без строки на каждую должность (434).
+    -- событие venue.deleted на команду, без строки на каждую должность (435).
     if current_setting('app.venue_deleting', true) = OLD.venue_id::text then
       return OLD;
     end if;
@@ -491,7 +491,7 @@ declare
   v_changes jsonb := '[]'::jsonb;
 begin
   -- Статью ФОТ удалённой должности удаляет или архивирует триггер
-  -- payroll_role_category_release (434): в журнал пишется одно событие
+  -- payroll_role_category_release (435): в журнал пишется одно событие
   -- на команду — удаление должности или заведения, без строки на статью.
   if current_setting('app.payroll_category_release', true) = '1' then
     if TG_OP = 'DELETE' then return OLD; else return NEW; end if;

@@ -64,6 +64,14 @@ alter table private.crm_guests
 alter table private.crm_guests drop constraint crm_guests_account_id_venue_id_fkey,
  add constraint crm_guests_account_id_venue_id_fkey foreign key(account_id,venue_id) references public.venues(account_id,id) on delete set null(venue_id),
  add constraint crm_guests_account_id_id_key unique(account_id,id);
+-- История и ключи запросов гостя сети тоже переживают удаление заведения: остаются без
+-- заведения (venue_id = null), а не стираются вместе с ним.
+alter table private.crm_guest_history alter column venue_id drop not null,
+ drop constraint crm_guest_history_account_id_venue_id_fkey,
+ add constraint crm_guest_history_account_id_venue_id_fkey foreign key(account_id,venue_id) references public.venues(account_id,id) on delete set null(venue_id);
+alter table private.crm_guest_requests alter column venue_id drop not null,
+ drop constraint crm_guest_requests_account_id_venue_id_fkey,
+ add constraint crm_guest_requests_account_id_venue_id_fkey foreign key(account_id,venue_id) references public.venues(account_id,id) on delete set null(venue_id);
 create table private.crm_guest_links (
  account_id uuid not null,venue_id uuid not null,guest_id uuid not null,qr_id bigint not null check(qr_id>0),
  source_data jsonb not null default '{}' check(jsonb_typeof(source_data)='object'),missing boolean not null default false,updated_at timestamptz not null default now(),
@@ -236,17 +244,18 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-request:'||p_request,0));
  select * into prior from private.crm_guest_requests where id=p_request;
  if found then
-  if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from auth.uid() or prior.input_hash<>hash then raise exception 'Запрос уже использован для другого изменения';end if;
+  if prior.account_id<>a or prior.venue_id is distinct from p_venue or prior.actor_id is distinct from auth.uid() or prior.input_hash<>hash then raise exception 'Запрос уже использован для другого изменения';end if;
   return prior.result;
  end if;
  perform private.crm_guest_phone_lock(a,null);
  -- Логины, машины и Face ID — колонки гостя (по ним ищем), остальное — local_data.
+ -- Номера машин — заглавными и без повторов, как в брони (сравнение «а123вс» и «А123ВС»).
  local_patch:=p_patch-array['logins','cars','faceId'];
  if p_action='create' then
   if p_id is not null or p_revision is distinct from 0 or trim(coalesce(p_patch->>'name',''))='' then raise exception 'Укажите имя нового гостя';end if;
   local_patch:=private.crm_complete_guest_birthday(local_patch,'{}');
   insert into private.crm_guests(account_id,venue_id,local_data,logins,cars,face_id,created_by)
-   values(a,p_venue,local_patch,case when jsonb_typeof(p_patch->'logins')='array' then p_patch->'logins' else '[]' end,case when jsonb_typeof(p_patch->'cars')='array' then array(select trim(c) from jsonb_array_elements_text(p_patch->'cars')c) else '{}' end,coalesce((p_patch->>'faceId')::boolean,false),auth.uid()) returning * into g;
+   values(a,p_venue,local_patch,case when jsonb_typeof(p_patch->'logins')='array' then p_patch->'logins' else '[]' end,case when jsonb_typeof(p_patch->'cars')='array' then array(select q.c from(select upper(trim(e)) c,min(o) o from jsonb_array_elements_text(p_patch->'cars')with ordinality t(e,o) group by 1)q order by q.o) else '{}' end,coalesce((p_patch->>'faceId')::boolean,false),auth.uid()) returning * into g;
   before_data:=null;
  else
   select * into g from private.crm_guests where account_id=a and id=p_id for update;
@@ -263,7 +272,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
   if p_action='update'then local_patch:=private.crm_complete_guest_birthday(local_patch,before_data-array['logins','cars','faceId']);end if;
   update private.crm_guests set local_data=case when p_action='update' then local_data||local_patch else local_data end,
    logins=case when p_action='update' and p_patch?'logins' then case when jsonb_typeof(p_patch->'logins')='array' then p_patch->'logins' else '[]' end else logins end,
-   cars=case when p_action='update' and p_patch?'cars' then case when jsonb_typeof(p_patch->'cars')='array' then array(select trim(c) from jsonb_array_elements_text(p_patch->'cars')c) else '{}' end else cars end,
+   cars=case when p_action='update' and p_patch?'cars' then case when jsonb_typeof(p_patch->'cars')='array' then array(select q.c from(select upper(trim(e)) c,min(o) o from jsonb_array_elements_text(p_patch->'cars')with ordinality t(e,o) group by 1)q order by q.o) else '{}' end else cars end,
    face_id=case when p_action='update' and p_patch?'faceId' then coalesce((p_patch->>'faceId')::boolean,false) else face_id end,
    archived_at=case when p_action='archive' then now() when p_action='restore' then null else archived_at end,revision=revision+1,updated_at=now() where id=g.id returning * into g;
  end if;
@@ -298,7 +307,7 @@ declare a uuid:=private.crm_guest_access(p_venue,array['crm.manage_reservations'
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-request:'||p_request,0));
  select * into prior from private.crm_guest_requests where id=p_request;
  if found then
-  if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from auth.uid() or prior.input_hash<>hash then raise exception 'Запрос уже использован для другого изменения';end if;
+  if prior.account_id<>a or prior.venue_id is distinct from p_venue or prior.actor_id is distinct from auth.uid() or prior.input_hash<>hash then raise exception 'Запрос уже использован для другого изменения';end if;
   return prior.result;
  end if;
  perform private.crm_guest_phone_lock(a,k);

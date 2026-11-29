@@ -19,7 +19,7 @@ export async function scheduleGuestReads() {
   return Number(result.data ?? 0);
 }
 type Published = { done: boolean; cursor?: number };
-/** Сохранение идёт частями по 1000 клиентов (вызов PostgREST ограничен 8 с).
+/** Сохранение идёт частями по 500 клиентов (вызов PostgREST ограничен 8 с).
  * Аренда продлевается каждой частью; по истечении бюджета последняя часть
  * отпускает задание, и следующий запуск продолжит с того же места. */
 const PUBLISH_BUDGET_MS = 15000;

@@ -113,6 +113,16 @@ create table public.reservation_tables (
 create unique index reservation_tables_open on public.reservation_tables(reservation_id,table_id) where released_at is null;
 create index reservation_tables_reservation on public.reservation_tables(account_id,reservation_id);
 create index reservation_tables_table on public.reservation_tables(account_id,table_id);
+-- Удаление заведения: столы и брони уходят каскадом, но строки столов брони держат стол
+-- (удалить стол с историей броней нельзя) — порядок каскадов тогда упирается в эту
+-- ссылку. Брони заведения удаляются первыми, до каскада по столам.
+create function public.venues_purge_reservations() returns trigger language plpgsql security definer set search_path=public,pg_catalog as $$
+begin
+ delete from public.reservations where venue_id=old.id;
+ return old;
+end $$;
+revoke all on function public.venues_purge_reservations() from public,anon,authenticated,service_role;
+create trigger venues_purge_reservations before delete on public.venues for each row execute function public.venues_purge_reservations();
 
 -- Идемпотентность команды и материал для «Отменить» (последнее действие автора).
 create table private.crm_reservation_requests (
@@ -147,7 +157,12 @@ revoke all on public.venue_tables,public.reservations,public.reservation_tables 
 grant select,delete on public.venue_tables to authenticated;
 grant insert(account_id,venue_id,hall_id,code,name,min_guests,max_guests,console,is_vip,vip_hour_price,sort_order,closed_on) on public.venue_tables to authenticated;
 grant update(hall_id,code,name,min_guests,max_guests,console,is_vip,vip_hour_price,sort_order,closed_on,archived_at,archived_by) on public.venue_tables to authenticated;
-grant select on public.reservations,public.reservation_tables to authenticated;
+-- Номера машин брони — подробности гостя: crm_hall_day отдаёт их только с правом на
+-- подробности, поэтому колонку cars прямым запросом и живым каналом (realtime отдаёт
+-- только колонки, доступные подписчику) не читает никто.
+grant select(id,account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,confirmed,arrived_at,finished_at,late_min,
+ channel,wishes,wants,hookah,rules_ack,deposit,voided,revision,created_by,created_at,updated_at) on public.reservations to authenticated;
+grant select on public.reservation_tables to authenticated;
 grant all on public.venue_tables,public.reservations,public.reservation_tables to service_role;
 
 create policy venue_tables_select on public.venue_tables for select to authenticated using(
@@ -159,8 +174,9 @@ create policy venue_tables_insert on public.venue_tables for insert to authentic
 create policy venue_tables_update on public.venue_tables for update to authenticated using(
  account_id=(select public.get_active_account_id()) and(select public.has_permission('org.manage_venues')))
  with check(account_id=(select public.get_active_account_id()) and(select public.has_permission('org.manage_venues')));
+-- Удалить можно только стол из архива (сначала архив — потом удаление, как в карточке заведения).
 create policy venue_tables_delete on public.venue_tables for delete to authenticated using(
- account_id=(select public.get_active_account_id()) and(select public.has_permission('org.manage_venues')));
+ account_id=(select public.get_active_account_id()) and(select public.has_permission('org.manage_venues')) and archived_at is not null);
 create policy reservations_select on public.reservations for select to authenticated using(
  account_id=(select public.get_active_account_id()) and venue_id=(select public.get_active_venue_id())
  and(select public.has_permission('crm.view_reservations')));
@@ -370,7 +386,7 @@ declare g uuid;begin
  if x is null or x='null'::jsonb then return null;end if;
  if jsonb_typeof(x)<>'object' then raise exception 'Укажите гостя';end if;
  if x?'id' then
-  if x-'id'<>'{}' or jsonb_typeof(x->'id')<>'string' or x->>'id'!~'^[0-9a-fA-F-]{36}$' then raise exception 'Укажите гостя';end if;
+  if x-'id'<>'{}' or jsonb_typeof(x->'id')<>'string' or x->>'id'!~'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' then raise exception 'Укажите гостя';end if;
   select id into g from private.crm_guests where account_id=a and id=(x->>'id')::uuid and archived_at is null;
   if not found then raise exception 'Гость недоступен';end if;
   return g;
@@ -390,12 +406,13 @@ declare
  old_tables uuid[];tables uuid[];tables_changed boolean:=false;act boolean;msg text;
  nxt timestamptz;verb text;extra jsonb:='{}';result jsonb;actor text;
  k text;gg private.crm_guests;g_before jsonb;new_cars text[];amount numeric;reason text;other_name text;
- bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;
+ bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;cn text;cars_dropped integer:=0;today date;
 begin
  if not private.crm_hall_device_allowed() then raise exception 'Брони меняются только с рабочей станции заведения';end if;
  if p_request is null or p_action is null or p_action not in('create','walk_in','update','details','deposit','seat','move','extend','finish','cancel','no_show','revert')
   or jsonb_typeof(i)<>'object' or octet_length(i::text)>20000 then raise exception 'Проверьте действие с бронью';end if;
- a:=private.crm_hall_access(p_venue,case when p_action in('cancel','no_show') then 'crm.cancel_reservation' else 'crm.manage_reservations' end);
+ -- «Отменить» проверяет право по отменяемому действию (отмена брони — право отмены).
+ a:=private.crm_hall_access(p_venue,case when p_action in('cancel','no_show') then 'crm.cancel_reservation' when p_action='revert' then 'crm.view_reservations' else 'crm.manage_reservations' end);
  hash:=md5(jsonb_build_object('action',p_action,'id',p_id,'revision',p_revision,'input',i)::text);
  perform pg_advisory_xact_lock(hashtextextended('crm-reservation-request:'||p_request,0));
  select * into prior from private.crm_reservation_requests where id=p_request;
@@ -404,6 +421,7 @@ begin
   return prior.result;
  end if;
  select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue)c;
+ today:=private.crm_business_date(now(),tz,dsh);
  select coalesce(nullif(trim(concat_ws(' ',first_name,last_name)),''),'Пользователь') into actor from public.profiles where id=uid;
  actor:=coalesce(actor,'Пользователь');
 
@@ -430,6 +448,8 @@ begin
   n.business_date:=private.crm_business_date(n.starts_at,tz,dsh);
   -- Клиент шлёт рабочую дату, которую видел: время «0730» при начале дня в 9 — ночь, а не утро.
   if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
+  -- Бронь на прошедший рабочий день не записываем: посадить её уже нельзя.
+  if n.business_date<today then raise exception 'Этот день уже прошёл — выберите сегодня или позже';end if;
   perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);
   n.guest_id:=private.crm_hall_guest(p_venue,a,i->'guest',p_request);
   recalc:=true;
@@ -466,6 +486,9 @@ begin
    n.business_date:=private.crm_business_date(n.starts_at,tz,dsh);
    -- Клиент шлёт рабочую дату, которую видел: время «0730» при начале дня в 9 — ночь, а не утро.
    if i?'businessDate' and(jsonb_typeof(i->'businessDate') is distinct from 'string' or n.business_date::text is distinct from i->>'businessDate') then raise exception 'Время не попадает в выбранный день';end if;
+   -- Бронь (ещё не пришли) в прошедшем рабочем дне не правится: её можно только отменить
+   -- или отметить неявку. Сидящих — можно (гость за столом с вечера до утра).
+   if r.state='booked' and n.business_date<today then raise exception 'Этот день уже прошёл — выберите сегодня или позже';end if;
    tables_changed:=tables is distinct from old_tables;
    if tables_changed or n.business_date<>r.business_date then perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);end if;
    recalc:=true;
@@ -498,8 +521,11 @@ begin
    if r.guest_id is null then
     if k is not null then raise exception 'Сначала укажите гостя';end if;
    elsif k is not null or(n.rules_ack and not r.rules_ack) or cardinality(n.cars)>0 then
-    perform private.crm_guest_phone_lock(a,k);
+    -- Порядок блокировок — как у карточки гостя (crm_guest_command): аккаунт, строка
+    -- гостя, потом номер. Иначе бронь и карточка с тем же номером ждут друг друга.
+    perform private.crm_guest_phone_lock(a,null);
     select * into gg from private.crm_guests where id=r.guest_id for update;
+    perform private.crm_guest_phone_lock(a,k);
     g_before:=private.crm_guest_data(gg,p_venue);
     if k is not null and gg.phone_key is distinct from k then
      if gg.phone_key is not null then raise exception 'У гостя уже записан другой телефон — измените его в карточке гостя';end if;
@@ -509,7 +535,10 @@ begin
       raise exception 'Этот телефон уже записан у другого гостя';
      end if;
     else k:=null;end if;
-    new_cars:=(gg.cars||array(select c from unnest(n.cars)c where c<>all(gg.cars)))[1:20];
+    -- Сравнение без учёта регистра (в карточке номера могли записать строчными). В карточке
+    -- до 20 машин: не вошедшие номера остаются в брони, хостес получает об этом ответ.
+    new_cars:=gg.cars||array(select c from unnest(n.cars)c where upper(c)<>all(array(select upper(x) from unnest(gg.cars)x)));
+    if cardinality(new_cars)>20 then cars_dropped:=cardinality(new_cars)-20;new_cars:=new_cars[1:20];end if;
     if k is not null or new_cars is distinct from gg.cars or(n.rules_ack and gg.rules_ack_at is null) then
      update private.crm_guests set
       local_data=case when k is not null then local_data||jsonb_build_object('contacts','+7'||k||coalesce(', '||nullif(trim(local_data->>'contacts'),''),'')) else local_data end,
@@ -560,21 +589,31 @@ begin
   when 'cancel','no_show' then
    if i-'reason'<>'{}' then raise exception 'Проверьте поля брони';end if;
    if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
+   -- Неявка — только когда время брони наступило: случайное нажатие днём не записывает
+   -- гостю «не пришёл» на вечернюю бронь.
+   if p_action='no_show' and now()<r.starts_at then raise exception 'Неявку можно отметить после начала брони';end if;
    reason:=private.crm_hall_text(i->'reason',500,'Причина слишком длинная');
    if reason is not null then extra:=jsonb_build_object('reason',reason);end if;
    n.state:=case p_action when 'cancel' then 'cancelled' else 'no_show' end;
   when 'revert' then
    if i<>'{}' then raise exception 'Проверьте поля брони';end if;
    -- «Отменить» — последнее изменение брони (подробности и депозит не в счёт), если это
-   -- посадка, создание или закрытие стола, сделанное этим же человеком не раньше 5 минут назад.
+   -- посадка, создание, закрытие стола, отмена брони или неявка, сделанные этим же
+   -- человеком не раньше 5 минут назад.
    select * into target from private.crm_reservation_requests q where q.account_id=a and q.reservation_id=r.id and q.action not in('details','deposit') order by q.seq desc limit 1;
-   if not found or target.action not in('create','walk_in','seat','finish') or target.reverted_at is not null or target.actor_id is distinct from uid or target.created_at<now()-interval '5 minutes'
-    or(target.action in('create','walk_in') and r.voided) or(target.action='seat' and r.state<>'seated') or(target.action='finish' and r.state<>'finished') then
+   if not found or target.action not in('create','walk_in','seat','finish','cancel','no_show') or target.reverted_at is not null or target.actor_id is distinct from uid or target.created_at<now()-interval '5 minutes'
+    or(target.action in('create','walk_in') and r.voided) or(target.action='seat' and r.state<>'seated') or(target.action='finish' and r.state<>'finished')
+    or(target.action='cancel' and r.state<>'cancelled') or(target.action='no_show' and r.state<>'no_show') then
     raise exception 'Отменить можно только своё последнее действие в течение 5 минут';
+   end if;
+   if not public.has_permission(case when target.action in('cancel','no_show') then 'crm.cancel_reservation' else 'crm.manage_reservations' end) then
+    raise exception '%',case when target.action in('cancel','no_show') then 'Нет права отменять брони' else 'Нет права менять брони' end;
    end if;
    case target.action
    when 'seat' then n.state:='booked';n.arrived_at:=null;n.late_min:=null;
    when 'finish' then n.state:='seated';n.finished_at:=null;
+   -- Бронь возвращается и снова держит столы — если их за это время не заняли.
+   when 'cancel','no_show' then n.state:='booked';
    else n.voided:=true;
    end case;
    update private.crm_reservation_requests set reverted_at=now() where id=target.id;
@@ -666,7 +705,7 @@ begin
    'was',case when bf.id is not null and(bf.starts_at,bf.duration_min) is distinct from(r.starts_at,r.duration_min) then jsonb_build_object('date',bf.business_date,
     'start',to_char(bf.starts_at at time zone tz,'HH24:MI'),'end',to_char((bf.starts_at+make_interval(mins=>bf.duration_min)) at time zone tz,'HH24:MI')) end,
    'guest',(select private.crm_guest_name(g,p_venue) from private.crm_guests g where g.id=r.guest_id))||extra);
- result:=jsonb_build_object('id',r.id,'revision',r.revision);
+ result:=jsonb_build_object('id',r.id,'revision',r.revision)||case when cars_dropped>0 then jsonb_build_object('carsDropped',cars_dropped) else '{}' end;
  insert into private.crm_reservation_requests(id,account_id,venue_id,actor_id,action,reservation_id,input_hash,result,before_state)
   values(p_request,a,p_venue,uid,p_action,r.id,hash,result,case when bf.id is not null then to_jsonb(bf) end);
  return result;
@@ -674,6 +713,11 @@ exception when exclusion_violation then
  -- Соседнее устройство заняло стол между проверкой и записью.
  msg:=private.crm_hall_tables_conflict(p_venue,n.id,tables,n.state,n.starts_at,n.duration_min,n.arrived_at,n.finished_at,moved,tz);
  raise exception '%',coalesce(msg,'Стол уже занят в это время. Обновите зал');
+when unique_violation then
+ -- Телефон из «Деталей» успели записать другому гостю между проверкой и записью.
+ get stacked diagnostics cn=constraint_name;
+ if cn='crm_guests_phone' then raise exception 'Этот телефон уже записан у другого гостя';end if;
+ raise;
 end $$;
 revoke all on function public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb) from public,anon,service_role;
 grant execute on function public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb) to authenticated;
@@ -749,7 +793,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
  where t.account_id=a and t.venue_id=p_venue and(t.archived_at is null or t.id in(
   select x.table_id from public.reservation_tables x join public.reservations r on r.id=x.reservation_id where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided));
  select coalesce(jsonb_agg(jsonb_build_object('id',h.id,'name',h.name,'sortOrder',h.sort_order) order by h.sort_order,h.created_at),'[]') into halls from public.venue_halls h where h.venue_id=p_venue;
- return jsonb_build_object('now',now(),'businessDate',d,'timezone',tz,'dayStartHour',dsh,'halls',halls,'tables',tbls,'reservations',rows,
+ return jsonb_build_object('venueId',p_venue,'now',now(),'businessDate',d,'timezone',tz,'dayStartHour',dsh,'halls',halls,'tables',tbls,'reservations',rows,
   'canManage',device and public.has_permission('crm.manage_reservations'),'canCancel',device and public.has_permission('crm.cancel_reservation'),'canSeeDetails',details);
 end $$;
 revoke all on function public.crm_hall_day(uuid,date) from public,anon,service_role;
@@ -824,10 +868,12 @@ revoke all on function public.venue_tables_reorder(uuid,uuid[]) from public,anon
 grant execute on function public.venue_tables_reorder(uuid,uuid[]) to authenticated;
 
 -- Живое обновление «Зала»: экран подписан на брони своего заведения (RLS режет чужие)
--- и по событию только перечитывает день — обратной записи из обработчика нет.
+-- и по событию только перечитывает день — обратной записи из обработчика нет. Столы брони
+-- (reservation_tables) в публикацию не входят: на них никто не подписан, а любая команда
+-- со столами меняет и саму бронь (ревизию).
 -- Повторный прогон не падает: таблица добавляется, только если её ещё нет в публикации.
 do $$declare t text;begin
- foreach t in array array['reservations','reservation_tables'] loop
+ foreach t in array array['reservations'] loop
   if not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename=t) then
    execute format('alter publication supabase_realtime add table public.%I',t);
   end if;
@@ -845,15 +891,19 @@ do $$declare f text;t text;begin
   'private.crm_hall_ts(jsonb)','private.crm_hall_table_ids(jsonb)','private.crm_hall_check_tables(uuid,uuid,uuid[],date)','private.crm_hall_wants(jsonb)','private.crm_hall_text(jsonb,integer,text)',
   'private.crm_hall_guest(uuid,uuid,jsonb,uuid)','private.crm_hall_occupied(uuid,uuid[])',
   'private.crm_hall_table_periods(uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean)',
-  'private.crm_hall_tables_conflict(uuid,uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean,text)','private.crm_guest_fav_tables(uuid,uuid,uuid[])','public.venue_tables_touch()'] loop
+  'private.crm_hall_tables_conflict(uuid,uuid,uuid[],text,timestamp with time zone,integer,timestamp with time zone,timestamp with time zone,boolean,text)','private.crm_guest_fav_tables(uuid,uuid,uuid[])','public.venue_tables_touch()',
+  'public.venues_purge_reservations()'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция зала доступна снаружи: %',f;end if;
  end loop;
  foreach t in array array['public.reservations','public.reservation_tables'] loop
-  if has_table_privilege('anon',t,'select') or has_table_privilege('authenticated',t,'insert') or has_table_privilege('authenticated',t,'update') or has_table_privilege('authenticated',t,'delete') or not has_table_privilege('authenticated',t,'select') then raise exception 'Права на таблицу броней не применились: %',t;end if;
+  if has_any_column_privilege('anon',t,'select') or has_table_privilege('authenticated',t,'insert') or has_table_privilege('authenticated',t,'update') or has_table_privilege('authenticated',t,'delete') or not has_any_column_privilege('authenticated',t,'select') then raise exception 'Права на таблицу броней не применились: %',t;end if;
  end loop;
+ -- Номера машин брони — только через crm_hall_day с правом на подробности.
+ if has_column_privilege('authenticated','public.reservations','cars','select') or has_table_privilege('authenticated','public.reservations','select')
+  or not has_column_privilege('authenticated','public.reservations','state','select') then raise exception 'Номера машин брони читаются в обход права на подробности';end if;
  if has_table_privilege('anon','public.venue_tables','select') or has_column_privilege('authenticated','public.venue_tables','account_id','update') or has_column_privilege('authenticated','public.venue_tables','venue_id','update')
   or not has_column_privilege('authenticated','public.venue_tables','name','update') then raise exception 'Права на столы заведения не применились';end if;
  if has_table_privilege('authenticated','private.crm_reservation_requests','select') or has_table_privilege('service_role','private.crm_reservation_requests','select') then raise exception 'Запросы команды броней доступны снаружи';end if;
- if (select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename in('reservations','reservation_tables'))<>2 then raise exception 'Брони не попали в публикацию живых изменений';end if;
+ if (select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='reservations')<>1 then raise exception 'Брони не попали в публикацию живых изменений';end if;
 end $$;
 commit;

@@ -4846,3 +4846,25 @@ html.theme-transition *::after {
     scroll-behavior: auto !important;
   }
 }
+
+/* Страница 404: цифры прокручиваются барабаном и садятся в «404»
+   (NotFoundView, src/components/shared/not-found-view.tsx). Сдвиг и размытие —
+   на разных слоях: у сдвига одна кривая на весь путь, а размытию нужны
+   промежуточные точки (в CSS кривая действует на каждый отрезок отдельно,
+   и сдвиг с промежуточными точками шёл бы рывками). */
+@keyframes odometer-roll {
+  from { transform: translateY(0); }
+  to   { transform: translateY(calc(var(--odo-steps) * -1 * var(--odo-row))); }
+}
+@keyframes odometer-blur {
+  0%   { filter: blur(0); }
+  30%  { filter: blur(3px); }
+  70%  { filter: blur(1.5px); }
+  100% { filter: blur(0); }
+}
+.odometer-roll {
+  animation: odometer-roll var(--odo-duration) var(--ease-soft) 150ms both;
+}
+.odometer-blur {
+  animation: odometer-blur var(--odo-duration) linear 150ms both;
+}

@@ -61,7 +61,7 @@ do $$begin
 end $$;
 
 -- Экран «Резервы»: у резерва — нужен ли пропуск и отметка о нём.
--- Тело — из 436 без изменений, кроме полей needsPass и pass.
+-- Тело — из 437 (closedReason у стола) без изменений, кроме полей needsPass и pass.
 create or replace function public.crm_hall_day(p_venue uuid,p_date date) returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text;dsh integer;d date;details boolean:=public.has_permission('crm.view_guest_details');
  device boolean:=private.crm_hall_device_allowed(p_venue);rows jsonb;carry jsonb;tbls jsonb;halls jsonb;today date;unclosed jsonb;
@@ -151,7 +151,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
  select coalesce(jsonb_agg(jsonb_build_object('id',t.id,'hallId',t.hall_id,'code',t.code,'name',t.name,'minGuests',t.min_guests,'maxGuests',t.max_guests,
    'comfortGuests',coalesce(t.comfort_guests,t.max_guests),'seatingNote',t.seating_note,'description',t.description,
    'console',t.console,'isVip',t.is_vip,'vipHourPrice',trim_scale(t.vip_hour_price),'sortOrder',t.sort_order,'closedOn',t.closed_on,
-   'closedToday',t.closed_on is not distinct from d,'archived',t.archived_at is not null) order by h.sort_order,h.created_at,t.sort_order,t.code),'[]') into tbls
+   'closedToday',t.closed_on is not distinct from d,'closedReason',case when t.closed_on is not distinct from d then t.closed_reason end,'archived',t.archived_at is not null) order by h.sort_order,h.created_at,t.sort_order,t.code),'[]') into tbls
  from public.venue_tables t join public.venue_halls h on h.id=t.hall_id
  where t.account_id=a and t.venue_id=p_venue and(t.archived_at is null or t.id in(
   select x.table_id from public.reservation_tables x join public.reservations r on r.id=x.reservation_id where r.account_id=a and r.venue_id=p_venue and r.business_date=d and not r.voided)

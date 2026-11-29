@@ -14,7 +14,7 @@ export const CRM_RESERVATION_VERBS = [
   "cancelled",
   "no_show",
   "reverted",
-  // Пропуск на парковку (`crm_reservation_pass`, миграция 437).
+  // Пропуск на парковку (`crm_reservation_pass`, миграция 439).
   "pass_ordered",
   "pass_cleared",
 ] as const;

@@ -1161,7 +1161,7 @@ declare acc uuid;ven uuid;begin
  raise notice 'PASS: account cascade removes the venue with its booking history';
 end $$;
 
--- parking pass (437): the mark lives on the reservation, does not bump its revision, logs once per change
+-- parking pass (439): the mark lives on the reservation, does not bump its revision, logs once per change
 do $$
 declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;j jsonb;v uuid;rv uuid;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);

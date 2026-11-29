@@ -32,7 +32,7 @@ export function HallHeader() {
 
   return (
     <TablePageHeader
-      title="Зал"
+      title="Резервы"
       period={
         <>
           <PeriodStepper

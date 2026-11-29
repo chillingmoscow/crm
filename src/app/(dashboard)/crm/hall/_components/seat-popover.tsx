@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
+import { capacityText, tableFit } from "@/lib/hall/capacity";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { GuestHit } from "@/lib/hall/map";
@@ -66,16 +67,20 @@ export function SeatPopover({
 
   const sub = [
     table.name,
-    `до ${countRu(table.maxGuests, "гостя", "гостей", "гостей")}`,
+    `гостей ${capacityText(table)}`,
     table.console?.toUpperCase(),
     table.isVip && table.vipHourPrice ? `${table.vipHourPrice.toLocaleString("ru-RU")} ₽/ч` : null,
   ].filter(Boolean).join(" · ");
 
-  const hint = party > table.maxGuests
-    ? { text: "больше вместимости", warn: true }
-    : party < table.minGuests
-      ? { text: `стол на ${table.minGuests}–${table.maxGuests}`, warn: false }
-      : null;
+  // Сажать можно любую компанию: за большой стол — одного, если других мест нет;
+  // тесно — с подсказкой стола («подставить стул»).
+  const fit = tableFit(table, party);
+  const hint = {
+    over: { text: "больше вместимости", warn: true },
+    crowded: { text: "будет тесно", warn: true },
+    roomy: { text: "большой стол", warn: false },
+    sized: null,
+  }[fit];
 
   const submit = async () => {
     if (pending || blocked) return;
@@ -99,6 +104,7 @@ export function SeatPopover({
         <div className="min-w-0">
           <h3 className="text-base font-semibold tracking-tight">Разместить за столом {table.code}</h3>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{sub}</p>
+          {table.description ? <TableDescription text={table.description} /> : null}
         </div>
         <Button variant="ghost" size="icon" className="-mr-2 -mt-1 ml-auto size-8 shrink-0" aria-label="Закрыть" onClick={onClose}>
           <X />
@@ -129,11 +135,14 @@ export function SeatPopover({
               <Plus />
             </Button>
             {hint && (
-              <span className={cn("ml-auto text-xs text-muted-foreground", hint.warn && "text-amber-700 dark:text-amber-400")}>
+              <span className={cn("ml-auto text-right text-xs text-muted-foreground", hint.warn && "text-amber-700 dark:text-amber-400")}>
                 {hint.text}
               </span>
             )}
           </div>
+          {fit === "crowded" && table.seatingNote ? (
+            <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-400">{table.seatingNote}</p>
+          ) : null}
         </div>
 
         <div>
@@ -203,6 +212,24 @@ function Note({ warn = false, icon, children }: { warn?: boolean; icon: ReactNod
       {icon}
       <div>{children}</div>
     </div>
+  );
+}
+
+/** Описание зоны: две строки, по нажатию — целиком (у VIP-комнат оно длинное). */
+function TableDescription({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={() => setOpen((v) => !v)}
+      className={cn(
+        "mt-1.5 block w-full whitespace-pre-line text-left text-[13px] text-muted-foreground hover:text-foreground",
+        !open && "line-clamp-2",
+      )}
+    >
+      {text}
+    </button>
   );
 }
 

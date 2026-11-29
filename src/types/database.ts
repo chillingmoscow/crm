@@ -4112,15 +4112,19 @@ export type Database = {
           archived_by: string | null
           closed_on: string | null
           code: string
+          comfort_guests: number | null
           console: string | null
           created_at: string
           created_by: string | null
+          description: string | null
           hall_id: string
           id: string
           is_vip: boolean
           max_guests: number
           min_guests: number
           name: string
+          quickresto_table_id: number | null
+          seating_note: string | null
           sort_order: number
           updated_at: string
           venue_id: string
@@ -4132,15 +4136,19 @@ export type Database = {
           archived_by?: string | null
           closed_on?: string | null
           code: string
+          comfort_guests?: number | null
           console?: string | null
           created_at?: string
           created_by?: string | null
+          description?: string | null
           hall_id: string
           id?: string
           is_vip?: boolean
           max_guests: number
           min_guests?: number
           name: string
+          quickresto_table_id?: number | null
+          seating_note?: string | null
           sort_order?: number
           updated_at?: string
           venue_id: string
@@ -4152,15 +4160,19 @@ export type Database = {
           archived_by?: string | null
           closed_on?: string | null
           code?: string
+          comfort_guests?: number | null
           console?: string | null
           created_at?: string
           created_by?: string | null
+          description?: string | null
           hall_id?: string
           id?: string
           is_vip?: boolean
           max_guests?: number
           min_guests?: number
           name?: string
+          quickresto_table_id?: number | null
+          seating_note?: string | null
           sort_order?: number
           updated_at?: string
           venue_id?: string

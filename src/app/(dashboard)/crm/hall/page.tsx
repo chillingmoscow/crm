@@ -17,7 +17,7 @@ import type { GuestHit } from "@/lib/hall/map";
 import { loadHallDay, searchGuests } from "./actions";
 import { HallClient } from "./_components/hall-client";
 
-export const metadata: Metadata = { title: "Зал" };
+export const metadata: Metadata = { title: "Резервы" };
 
 export default async function HallPage({
   searchParams,

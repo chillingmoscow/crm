@@ -73,13 +73,19 @@ export const venueTableSchema = z.object({
   hallId: z.string().uuid("Выберите зал"),
   code: z.string().trim().min(1, "Укажите номер стола").max(8, "Номер стола слишком длинный"),
   name: z.string().trim().min(1, "Укажите название стола").max(60, "Название слишком длинное"),
-  minGuests: z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей"),
+  comfortGuests: z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей"),
   maxGuests: z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей"),
+  seatingNote: z.string().trim().max(300, "Подсказка длиннее 300 знаков").transform((s) => s || null).nullable(),
+  description: z.string().trim().max(2000, "Описание длиннее 2000 знаков").transform((s) => s || null).nullable(),
+  /** id стола в схеме Quick Resto; null — не связан. */
+  quickrestoTableId: z.number().int().positive("Проверьте стол Quick Resto").nullable(),
   console: z.enum(["ps4", "ps5"]).nullable(),
   isVip: z.boolean(),
   vipHourPrice: z.number({ message: "Проверьте цену часа" }).min(0, "Проверьте цену часа").max(1_000_000, "Проверьте цену часа").nullable(),
-}).refine((v) => v.minGuests <= v.maxGuests, { message: "Минимум гостей больше максимума", path: ["minGuests"] });
-export type VenueTableInput = z.infer<typeof venueTableSchema>;
+}).refine((v) => v.comfortGuests <= v.maxGuests, { message: "Комфортно — не больше максимума", path: ["comfortGuests"] });
+export type VenueTableInput = z.input<typeof venueTableSchema>;
 
 /** Текст ошибки повторного номера стола: сервер бросает его, форма привязывает к полю «Номер». */
 export const DUPLICATE_TABLE_CODE_MESSAGE = "Стол с таким номером уже есть";
+/** Стол Quick Resto уже связан с другим столом заведения. */
+export const DUPLICATE_QUICKRESTO_TABLE_MESSAGE = "Этот стол Quick Resto уже связан с другим столом";

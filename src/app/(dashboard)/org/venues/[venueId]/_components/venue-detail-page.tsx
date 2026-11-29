@@ -230,7 +230,7 @@ export function VenueDetailPage({
 
             {available.tables && (
               <TabsContent value="tables">
-                <VenueTablesTab venueId={venue.id} halls={halls} tables={tables} />
+                <VenueTablesTab venueId={venue.id} halls={halls} tables={tables} quickResto={importedFromQuickResto} />
               </TabsContent>
             )}
 

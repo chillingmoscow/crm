@@ -1,5 +1,6 @@
 import { normalizePhone } from "../format/phone.ts";
 import type { GuestHit } from "./map.ts";
+import { tableFit, type TableFit } from "./capacity.ts";
 import { busySpans, fitsTable, spanOverlaps } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
 import type { Channel, HallReservation, HallTable } from "./types.ts";
@@ -212,8 +213,8 @@ export type FitRow = {
   /** Следующая бронь стола после ухода гостей; null — свободен до закрытия. */
   nextStartMin: number | null;
   favourite: boolean;
-  /** Гостей не меньше минимума стола — «по размеру». */
-  sized: boolean;
+  /** Как компания садится за стол: по размеру, большой стол, тесно (см. `tableFit`). */
+  fit: TableFit;
   /** До следующей брони меньше часа. */
   tight: boolean;
 };
@@ -229,9 +230,13 @@ export type UnfitRow = {
 export type TablePair = { tables: [HallTable, HallTable]; capacity: number };
 export type TableRanking = { fit: FitRow[]; pairs: TablePair[]; unfit: UnfitRow[] };
 
+// По размеру — первыми; тесно (подставить стул) — раньше большого стола: большой стол
+// держим для больших компаний, чтобы не терять гостей.
+const FIT_ORDER: Record<TableFit, number> = { sized: 0, crowded: 1, roomy: 2, over: 3 };
+
 /**
  * Столы на шаге «Стол»: свободные на весь промежуток (`fitsTable`) — любимый
- * стол гостя, потом «по размеру», потом меньшие; закрытые в этот день и
+ * стол гостя, потом «по размеру», «тесно», «большой стол», внутри — меньшие; закрытые в этот день и
  * архивные не предлагаются вовсе. Если ни один свободный стол не вмещает
  * гостей — пары соседних столов зала (`tablePairs`). Остальные — «Не
  * подходят» с причиной.
@@ -251,7 +256,7 @@ export function rankTables(
         table,
         nextStartMin: f.nextStartMin,
         favourite: favTableIds.includes(table.id),
-        sized: q.partySize >= table.minGuests,
+        fit: tableFit(table, q.partySize),
         tight: f.nextStartMin !== null && f.nextStartMin - end < TIGHT_GAP_MIN,
       });
       continue;
@@ -273,7 +278,8 @@ export function rankTables(
   };
   fit.sort((a, b) =>
     favRank(a.table.id) - favRank(b.table.id)
-    || Number(b.sized) - Number(a.sized)
+    || FIT_ORDER[a.fit] - FIT_ORDER[b.fit]
+    || a.table.comfortGuests - b.table.comfortGuests
     || a.table.maxGuests - b.table.maxGuests
     || a.table.sortOrder - b.table.sortOrder);
   const pairs = fit.length === 0 && q.partySize > 1 ? tablePairs(usable, rs, q) : [];

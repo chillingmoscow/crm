@@ -8,7 +8,7 @@ import {
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
-  id: `t${code}`, hallId: "h1", code, name: `Стол ${code}`, minGuests: 1, maxGuests: 4, console: null,
+  id: `t${code}`, hallId: "h1", code, name: `Стол ${code}`, comfortGuests: 4, maxGuests: 4, seatingNote: null, description: null, console: null,
   isVip: false, vipHourPrice: null, sortOrder: Number(code) || 0, closedToday: false, archived: false, ...over,
 });
 const res = (id: string, tableIds: string[], startMin: number, durationMin: number, over: Partial<HallReservation> = {}): HallReservation => ({
@@ -71,11 +71,12 @@ test("duration options carry the leave time and «До закрытия»", () =
   assert.equal(durationOptions(24 * 60).some((x) => x.label === "До закрытия"), false);
 });
 
-test("rank: favourite first, then sized, then smaller; busy/small/console/vip reasons", () => {
+test("rank: favourite first, then sized, crowded, roomy; busy/small/console/vip reasons", () => {
   const tables = [
-    table("1", { maxGuests: 6, minGuests: 4 }),
-    table("2", { maxGuests: 4, minGuests: 2 }),
-    table("3", { maxGuests: 8, minGuests: 2 }),
+    table("1", { comfortGuests: 6, maxGuests: 6 }),
+    table("2", { comfortGuests: 4, maxGuests: 4 }),
+    table("3", { comfortGuests: 8, maxGuests: 8 }),
+    table("8", { comfortGuests: 2, maxGuests: 4 }),
     table("4", { maxGuests: 2 }),
     table("5"),
     table("6", { closedToday: true }),
@@ -83,9 +84,9 @@ test("rank: favourite first, then sized, then smaller; busy/small/console/vip re
   ];
   const rs = [res("r5", ["t5"], 19 * 60, 120, { state: "seated" })];
   const r = rankTables(tables, rs, { ...q({ partySize: 3 }), nowMin: 19 * 60 + 30 }, ["t3"]);
-  assert.deepEqual(r.fit.map((x) => x.table.code), ["3", "2", "1"]);
+  assert.deepEqual(r.fit.map((x) => x.table.code), ["3", "2", "8", "1"]);
   assert.equal(r.fit[0].favourite, true);
-  assert.equal(r.fit[2].sized, false);
+  assert.deepEqual(r.fit.map((x) => x.fit), ["roomy", "sized", "crowded", "roomy"]);
   assert.deepEqual(r.unfit.map((x) => [x.table.code, x.reason]), [["4", "small"], ["5", "busy"]]);
   assert.deepEqual(r.unfit[1].busy, { reservationId: "r5", from: 19 * 60, to: 21 * 60, overstay: false });
   assert.equal(r.pairs.length, 0);

@@ -5,7 +5,7 @@ import { depositFor, depositStintHours } from "./deposit.ts";
 import type { HallTable } from "./types.ts";
 
 const t = (id: string, vip: boolean, price: number | null): HallTable => ({
-  id, hallId: "h", code: id, name: id, minGuests: 1, maxGuests: 6, console: null,
+  id, hallId: "h", code: id, name: id, comfortGuests: 6, maxGuests: 6, seatingNote: null, description: null, console: null,
   isVip: vip, vipHourPrice: price, sortOrder: 0, closedToday: false, archived: false,
 });
 

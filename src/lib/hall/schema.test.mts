@@ -4,12 +4,15 @@ import { venueTableSchema, reservationInputSchema } from "./schema.ts";
 
 const table = {
   hallId: "11111111-1111-4111-8111-111111111111", code: "1", name: "Стол 1",
-  minGuests: 2, maxGuests: 4, console: null, isVip: false, vipHourPrice: null,
+  comfortGuests: 3, maxGuests: 4, seatingNote: "  ", description: null, quickrestoTableId: 7,
+  console: null, isVip: false, vipHourPrice: null,
 };
 
-test("table: minGuests > maxGuests rejected", () => {
-  assert.equal(venueTableSchema.safeParse({ ...table, minGuests: 5 }).success, false);
-  assert.equal(venueTableSchema.safeParse(table).success, true);
+test("table: comfortGuests > maxGuests rejected; blank note becomes null", () => {
+  assert.equal(venueTableSchema.safeParse({ ...table, comfortGuests: 5 }).success, false);
+  const ok = venueTableSchema.safeParse(table);
+  assert.equal(ok.success, true);
+  assert.equal(ok.success && ok.data.seatingNote, null);
 });
 
 test("reservation input: unknown key rejected (strict)", () => {

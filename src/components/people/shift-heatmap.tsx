@@ -88,10 +88,12 @@ export function ShiftHeatmap({
         <div
           role="img"
           aria-label={`Смены за год: ${countRu(days.length, "рабочий день", "рабочих дня", "рабочих дней")}, ${formatHours(Math.round(total))}`}
-          className="inline-grid grid-flow-col gap-[2px]"
+          // Клетки тянутся на всю ширину секции (не меньше 10px — дальше
+          // прокрутка), строки квадратные по ширине клетки.
+          className="grid w-full grid-flow-col gap-[3px]"
           style={{
-            gridTemplateRows: "auto repeat(7, 10px)",
-            gridTemplateColumns: `20px repeat(${weeks.length}, 10px)`,
+            gridTemplateRows: "auto repeat(7, auto)",
+            gridTemplateColumns: `20px repeat(${weeks.length}, minmax(10px, 1fr))`,
           }}
         >
           <span />
@@ -99,7 +101,7 @@ export function ShiftHeatmap({
             <span
               key={i}
               aria-hidden
-              className="whitespace-nowrap pr-1 text-xs leading-[10px] text-muted-foreground"
+              className="self-center whitespace-nowrap pr-1 text-xs leading-[10px] text-muted-foreground"
             >
               {label}
             </span>
@@ -156,7 +158,7 @@ function WeekColumn({
             key={day.date}
             data-tip={`${dayLabel(day.date, today)} · ${day.hours > 0 ? formatHours(day.hours) : "смен нет"}`}
             className={cn(
-              "heatmap-week-in size-[10px] rounded-[2px] transition-colors duration-200",
+              "heatmap-week-in aspect-square w-full rounded-[3px] transition-colors duration-200",
               LEVEL_CLASS[day.level],
               day.date === today && "ring-1 ring-foreground/40 ring-offset-1 ring-offset-card",
             )}

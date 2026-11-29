@@ -10,10 +10,10 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
+import { AsideInfo } from "@/components/shared/card-aside";
+import { SummaryAction, SummaryCard } from "@/components/shared/card-layout";
 import { LocalDateTime } from "@/components/shared/local-date-time";
 import { Money } from "@/components/shared/money";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
@@ -141,17 +141,52 @@ export function NomenclatureCard({
   const unit = item.measureUnitName;
   const canOpenPhoto = canManage || Boolean(item.imageUrl);
 
-  return (
-    <div className="flex flex-1 flex-col">
-      <Breadcrumbs
-        items={[
-          { label: "Номенклатура" },
-          { label: config.title, href: catalogPath(config) },
-          { label: item.name },
-        ]}
-      />
-      <PageHeaderActions>
-        <EntityInfoPopover
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md):
+  // данные Quick Resto только для чтения, последние события, «О позиции».
+  const aside = (
+    <>
+            <SummaryCard title="Из Quick Resto">
+              <dl className="grid grid-cols-2 gap-4">
+                <ReadRow label="Единица измерения">{unit}</ReadRow>
+                <ReadRow label="Себестоимость">
+                  {item.currentPrimeCost != null ? (
+                    <Money value={item.currentPrimeCost} fraction="auto" />
+                  ) : null}
+                </ReadRow>
+                <ReadRow label="Остаток">
+                  {item.storeQuantityKg != null
+                    ? formatInventoryQuantity(item.storeQuantityKg, unit)
+                    : null}
+                </ReadRow>
+                <ReadRow label="Лимит остатка">
+                  {item.stockLimit != null ? formatInventoryQuantity(item.stockLimit, unit) : null}
+                </ReadRow>
+                <ReadRow label="Артикул">{item.article}</ReadRow>
+                <ReadRow label="Штрих-код">{item.barcode}</ReadRow>
+              </dl>
+            </SummaryCard>
+
+      <SummaryCard
+        title="Последние события"
+        action={<SummaryAction onClick={() => setTab("journal")}>Весь журнал</SummaryAction>}
+      >
+        {journal.length === 0 ? (
+          <p className="text-[13px] text-muted-foreground">Событий пока нет</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {journal.slice(0, 3).map((entry) => (
+              <li key={entry.id} className="flex flex-col gap-0.5">
+                <span className="text-sm font-medium">{journalLabel(entry)}</span>
+                <span className="text-xs text-muted-foreground">
+                  {entry.actorName ? `${entry.actorName} · ` : ""}
+                  <LocalDateTime value={entry.createdAt} variant="dayTime" />
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </SummaryCard>
+      <AsideInfo
           title={config.aboutTitle}
           id={item.id}
           extraRows={[{ label: "Код Quick Resto", value: item.externalId }]}
@@ -162,10 +197,21 @@ export function NomenclatureCard({
           updatedAt={item.syncedAt}
           updatedByName={null}
           showTime
-        />
-      </PageHeaderActions>
+      />
+    </>
+  );
 
-      <ProfilePageFrame>
+  return (
+    <div className="flex flex-1 flex-col">
+      <Breadcrumbs
+        items={[
+          { label: "Номенклатура" },
+          { label: config.title, href: catalogPath(config) },
+          { label: item.name },
+        ]}
+      />
+
+      <ProfilePageFrame aside={aside}>
         <ProfileHeader
           name={item.name}
           wrapName
@@ -205,30 +251,6 @@ export function NomenclatureCard({
           </ProfileTabsList>
 
           <TabsContent value="overview" className="flex flex-col gap-5">
-            <ProfileSection
-              title="Данные Quick Resto"
-              description="Обновляются при синхронизации. Изменить их можно в Quick Resto"
-            >
-              <dl className="grid gap-4 sm:grid-cols-2">
-                <ReadRow label="Единица измерения">{unit}</ReadRow>
-                <ReadRow label="Себестоимость">
-                  {item.currentPrimeCost != null ? (
-                    <Money value={item.currentPrimeCost} fraction="auto" />
-                  ) : null}
-                </ReadRow>
-                <ReadRow label="Остаток">
-                  {item.storeQuantityKg != null
-                    ? formatInventoryQuantity(item.storeQuantityKg, unit)
-                    : null}
-                </ReadRow>
-                <ReadRow label="Лимит остатка">
-                  {item.stockLimit != null ? formatInventoryQuantity(item.stockLimit, unit) : null}
-                </ReadRow>
-                <ReadRow label="Артикул">{item.article}</ReadRow>
-                <ReadRow label="Штрих-код">{item.barcode}</ReadRow>
-              </dl>
-            </ProfileSection>
-
             <ProfileSection
               title="Описание"
               description="Своя заметка команды. Синхронизация с Quick Resto её не трогает"

@@ -37,7 +37,7 @@ export function TableFinder() {
   const count = fits ? [...fits.values()].filter((f) => f.ok).length : 0;
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-3 rounded-lg border bg-card p-3 shadow-sm">
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg border bg-card px-4 py-3 shadow-sm">
       <Segments
         label="Когда"
         value={finder.startMin}
@@ -66,7 +66,7 @@ export function TableFinder() {
           VIP
         </ToggleChip>
       </div>
-      <span className="ml-auto text-[13px] font-medium text-brand" aria-live="polite">
+      <span className="text-[13px] font-medium text-brand" aria-live="polite">
         {count
           ? `${pluralRu(count, "Подходит", "Подходят", "Подходят")} ${countRu(count, "стол", "стола", "столов")}`
           : "Свободных столов нет"}

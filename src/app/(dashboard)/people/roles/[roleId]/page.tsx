@@ -112,7 +112,10 @@ export default async function RoleDetailServerPage({
     ? await listAuditEvents({ entityType: "role", entityId: roleId })
     : { events: [], hasMore: false, error: null };
 
-  const [permissionsResult, rolePermsResult, importedRoleResult, departmentsResult] =
+  // Сотрудники на должности — для боковой панели. Тот же список, что в
+  // «Сотрудниках»; без доступа к нему панель просто без блока.
+  const staffVenue = (role.venue_id ?? activeVenueId) as string | null;
+  const [permissionsResult, rolePermsResult, importedRoleResult, departmentsResult, staffResult] =
     await Promise.all([
       supabase
         .from("permissions")
@@ -135,7 +138,18 @@ export default async function RoleDetailServerPage({
             .eq("venue_id", activeVenueId as string)
             .order("name")
         : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+      staffVenue ? supabase.rpc("get_venue_staff", { p_venue_id: staffVenue }) : null,
     ]);
+  const roleStaff =
+    staffResult && !staffResult.error
+      ? (staffResult.data ?? [])
+          .filter((s) => s.role_id === roleId)
+          .map((s) => ({
+            id: s.user_id,
+            name: [s.first_name, s.last_name].filter(Boolean).join(" ") || s.email,
+            avatarUrl: s.avatar_url,
+          }))
+      : null;
 
   const visibility = activeVenueId
     ? await asLooseDb(supabase).from("schedule_hidden_roles").select("role_id")
@@ -158,6 +172,7 @@ export default async function RoleDetailServerPage({
       canViewAudit={Boolean(canViewAudit)}
       initialAuditEvents={auditResult.events}
       initialAuditHasMore={auditResult.hasMore}
+      roleStaff={roleStaff}
     />
   );
 }

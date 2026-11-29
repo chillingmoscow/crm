@@ -3,7 +3,7 @@
 import { useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, RotateCcw, ArchiveRestore } from "lucide-react";
+import { RotateCcw, ArchiveRestore } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,8 @@ import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { AnimatedNumber } from "@/components/shared/animated-money";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
-import { PageHeaderActions } from "@/components/shared/page-header-actions";
+import { AsideEvents, AsideInfo } from "@/components/shared/card-aside";
+import { SummaryCard } from "@/components/shared/card-layout";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
@@ -125,6 +125,66 @@ export function BankAccountDetail({
     });
   };
 
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md).
+  const aside = (
+    <>
+      <SummaryCard
+        title="Баланс"
+        action={
+          canViewTransactions ? (
+            <Link
+              href={`/finance/transactions?bank_account_id=${row.id}`}
+              className="text-[13px] font-medium text-brand hover:underline"
+            >
+              Операции
+            </Link>
+          ) : undefined
+        }
+      >
+        <AnimatedNumber
+          value={Number(row.balance)}
+          digits={amountRoundingScale}
+          format={(value) =>
+            formatBalance(value, row.currency, (abs, currency) =>
+              formatMoney(abs, currency, amountRoundingScale),
+            )
+          }
+          className={cn(
+            "text-[22px] font-semibold leading-tight tabular-nums",
+            Number(row.balance) < 0
+              ? signedAmountClass(Number(row.balance))
+              : Number(row.balance) === 0 && "text-muted-foreground",
+          )}
+        />
+        <p className="text-xs text-muted-foreground">
+          {archiveImpact.transactions > 0
+            ? countRu(archiveImpact.transactions, "операция", "операции", "операций")
+            : "Операций по счёту пока нет"}
+          {row.excluded_from_balance ? " · не входит в общий баланс" : ""}. Складывается из
+          операций, вручную не меняется
+        </p>
+      </SummaryCard>
+      {canViewAudit && (
+        <AsideEvents
+          entityType="bank_account"
+          entityId={row.id}
+          events={initialAuditEvents}
+          onOpenAll={() => setTab("history")}
+        />
+      )}
+      <AsideInfo
+            title="О счёте"
+            id={row.id}
+            createdLabel="Создан"
+            updatedLabel="Изменён"
+            createdAt={row.created_at}
+            createdByName={createdByName}
+            updatedAt={row.updated_at}
+            updatedByName={updatedByName}
+      />
+    </>
+  );
+
   return (
     <div className="flex flex-1 flex-col">
       <Breadcrumbs
@@ -134,20 +194,8 @@ export function BankAccountDetail({
           { label: row.name },
         ]}
       />
-      <PageHeaderActions>
-        <EntityInfoPopover
-          title="О счёте"
-          id={row.id}
-          createdLabel="Создан"
-          updatedLabel="Изменён"
-          createdAt={row.created_at}
-          createdByName={createdByName}
-          updatedAt={row.updated_at}
-          updatedByName={updatedByName}
-        />
-      </PageHeaderActions>
 
-      <ProfilePageFrame>
+      <ProfilePageFrame aside={aside}>
         <SaveBarScope>
           <ProfileHeader
             name={row.name}
@@ -182,44 +230,6 @@ export function BankAccountDetail({
                   новых операциях. Прежние операции и баланс сохранены
                 </div>
               ) : null}
-              <ProfileSection
-                title="Баланс"
-                description="Складывается из операций по счёту, вручную не меняется"
-                actions={
-                  canViewTransactions ? (
-                    <Button variant="outline" size="sm" className="gap-2" asChild>
-                      <Link href={`/finance/transactions?bank_account_id=${row.id}`}>
-                        <ArrowLeftRight className="size-4" />
-                        Операции
-                      </Link>
-                    </Button>
-                  ) : undefined
-                }
-              >
-                <div className="flex flex-col gap-1">
-                  <AnimatedNumber
-                    value={Number(row.balance)}
-                    digits={amountRoundingScale}
-                    format={(value) =>
-                      formatBalance(value, row.currency, (abs, currency) =>
-                        formatMoney(abs, currency, amountRoundingScale),
-                      )
-                    }
-                    className={cn(
-                      "text-[28px] font-semibold leading-tight",
-                      Number(row.balance) < 0
-                        ? signedAmountClass(Number(row.balance))
-                        : Number(row.balance) === 0 && "text-muted-foreground",
-                    )}
-                  />
-                  <span className="text-[13px] text-muted-foreground">
-                    {archiveImpact.transactions > 0
-                      ? countRu(archiveImpact.transactions, "операция", "операции", "операций")
-                      : "Операций по счёту пока нет"}
-                    {row.excluded_from_balance ? " · не входит в общий баланс" : ""}
-                  </span>
-                </div>
-              </ProfileSection>
               {canViewTransactions ? (
                 <>
                   {reconciliationsError ? (

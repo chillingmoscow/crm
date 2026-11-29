@@ -30,6 +30,7 @@ export const loadHallDay = track(server.loadHallDay);
 export const loadHallMonth = track(server.loadHallMonth);
 export const searchGuests = track(server.searchGuests);
 export const reservationCommand = track(server.reservationCommand);
+export const setTableClosedToday = track(server.setTableClosedToday);
 /** Карточка гостя в мини-карточке резерва (`useGuestCard`): действия базы гостей, учтённые в шлюзе. */
 export const guestCardActions: GuestCardActions = {
   loadGuest: track(guests.loadGuest),

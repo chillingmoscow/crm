@@ -1,27 +1,43 @@
 import {
   ArrowLeftRight,
+  Banknote,
   BookOpen,
   Boxes,
+  BriefcaseBusiness,
   Building2,
   CalendarClock,
   CalendarDays,
+  CalendarRange,
+  Carrot,
+  ChartColumn,
   ChartNoAxesCombined,
-  ClipboardList,
+  ClipboardCheck,
+  ConciergeBell,
+  Contact,
   FileBadge2,
+  Files,
   FlaskConical,
   HandCoins,
+  Handshake,
   Inbox,
+  Landmark,
   LayoutDashboard,
   LayoutGrid,
+  ListTodo,
+  PackageMinus,
   PackageSearch,
+  Plug,
+  Receipt,
   Repeat,
   ScrollText,
   Settings,
   Shield,
   SlidersHorizontal,
+  Store,
   Tags,
+  Truck,
   User,
-  UserRound,
+  UserPlus,
   Users,
   UtensilsCrossed,
   Wallet,
@@ -33,6 +49,10 @@ import {
 /**
  * Разделы бокового меню — один источник для меню (`sidebar.tsx`) и палитры
  * ⌘K (`command-palette.tsx`): что видно в меню, то и находится переходом.
+ *
+ * Иконки разделов и пунктов не повторяются во всём меню: в свёрнутом меню
+ * пункт узнают только по иконке (docs/design-system.md, «Иконки»). Проверяет
+ * `nav-sections.test.mts`.
  */
 
 export type NavItem = {
@@ -78,8 +98,10 @@ export type NavSection = {
   /** Match the active state strictly (only exact pathname). Same
    *  semantic as NavItem.exact. Used together with href. */
   exact?: boolean;
-  /** Главная страница раздела: раскрытие раздела в меню сразу открывает её.
-   *  Не задано или пункт скрыт правами — первый видимый пункт. */
+  /** Главная страница раздела: раскрытие раздела в меню сразу открывает её
+   *  (пункт скрыт правами — первый видимый пункт). Не задано — раздел только
+   *  раскрывается, без перехода. Задаётся лишь у «Люди», «График работы»,
+   *  «Финансы» и «CRM» (решение Павла, 29.11.2026); другим не добавлять без него. */
   main?: string;
 };
 
@@ -91,6 +113,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: "Люди",
     icon: Users,
+    main: "/people/staff",
     items: [
       {
         title: "Сотрудники",
@@ -98,8 +121,8 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: User,
         permission: "people.view_staff",
       },
-      { title: "Кандидаты", href: "/people/candidates", icon: User, permission: "people.manage_candidates" },
-      { title: "Зарплата", href: "/people/payroll", icon: Wallet },
+      { title: "Кандидаты", href: "/people/candidates", icon: UserPlus, permission: "people.manage_candidates" },
+      { title: "Зарплата", href: "/people/payroll", icon: Banknote },
       {
         title: "Должности",
         href: "/people/roles",
@@ -117,17 +140,18 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: "График работы",
     icon: CalendarDays,
+    main: "/schedule",
     items: [
       {
         title: "Расписание",
         href: "/schedule",
-        icon: CalendarDays,
+        icon: CalendarRange,
         exact: true,
       },
       {
         title: "Задачи",
         href: "/schedule/tasks",
-        icon: ClipboardList,
+        icon: ListTodo,
         permissions: ["schedule.view_all", "schedule.checklist_create", "schedule.checklist_edit"],
       },
       {
@@ -146,13 +170,13 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Смены",
         href: "/sales/shifts",
-        icon: CalendarDays,
+        icon: Receipt,
         permission: "sales.view_shifts",
       },
       {
         title: "Статистика",
         href: "/sales/statistics",
-        icon: ChartNoAxesCombined,
+        icon: ChartColumn,
         permission: "sales.view_shifts",
       },
       { title: "Допродажи", href: "/sales/additional", icon: HandCoins, permission: "sales.view_shifts" },
@@ -165,7 +189,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Аккаунт",
         href: "/org/account",
-        icon: Settings,
+        icon: BriefcaseBusiness,
         permission: "org.view_account",
       },
       {
@@ -177,7 +201,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Заведения",
         href: "/org/venues",
-        icon: Building2,
+        icon: Store,
         permission: "org.view_venues",
       },
       {
@@ -228,7 +252,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Счета и кассы",
         href: "/finance/accounts",
-        icon: Wallet,
+        icon: Landmark,
         permission: "finance.view_bank_accounts",
       },
       {
@@ -240,7 +264,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Контрагенты",
         href: "/finance/counterparties",
-        icon: Users,
+        icon: Handshake,
         permission: "finance.view_counterparties",
       },
       {
@@ -267,7 +291,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Ингредиенты",
         href: "/catalog/ingredients",
-        icon: PackageSearch,
+        icon: Carrot,
         permission: "inventory.view_products",
         roles: ["owner", "admin", "manager"],
       },
@@ -290,12 +314,12 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     // Учётные документы: акты инвентаризации, приходные накладные, списания.
     label: "Документы",
-    icon: ClipboardList,
+    icon: Files,
     items: [
       {
         title: "Акты инвентаризации",
         href: "/documents/inventory",
-        icon: ClipboardList,
+        icon: ClipboardCheck,
         permissions: [
           "inventory.view_documents",
           "inventory.manage_documents",
@@ -308,13 +332,13 @@ export const NAV_SECTIONS: NavSection[] = [
         // «Поставки»; это учётный документ, как акты и списания.
         title: "Приходные накладные",
         href: "/documents/supplies",
-        icon: PackageSearch,
+        icon: Truck,
         permission: "finance.view_transactions",
       },
       {
         title: "Списания",
         href: "/documents/writeoffs",
-        icon: ClipboardList,
+        icon: PackageMinus,
         permission: "inventory.view_results",
         roles: ["owner", "admin", "manager"],
       },
@@ -323,11 +347,11 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     // Резервы — ежедневный экран хостес, поэтому первым и главным; база гостей нужна реже.
     label: "CRM",
-    icon: UserRound,
+    icon: ConciergeBell,
     main: "/crm/hall",
     items: [
       { title: "Резервы", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
-      { title: "Гости", href: "/crm/guests", icon: Users, permission: "crm.view_guests" },
+      { title: "Гости", href: "/crm/guests", icon: Contact, permission: "crm.view_guests" },
     ],
   },
   {
@@ -353,7 +377,7 @@ export const NAV_SECTIONS: NavSection[] = [
       {
         title: "Интеграции",
         href: "/settings/integrations",
-        icon: Settings,
+        icon: Plug,
         permission: "settings.manage_integrations",
       },
     ],

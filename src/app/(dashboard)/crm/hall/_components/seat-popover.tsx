@@ -21,11 +21,7 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { reservationCommand, searchGuests } from "./hall-actions";
 import { useHall } from "./hall-context";
-import { ToggleChip } from "./toggle-chip";
 import { firstName, GuestMarks, guestCount } from "./table-card";
-
-/** Частые причины — в один клик; любую другую пишут в поле. */
-const CLOSE_REASONS = ["Технические работы", "Протечка", "Мероприятие"];
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
@@ -215,18 +211,11 @@ export function SeatPopover({
             </label>
             {closeOpen && (
               <>
-                <div className="flex flex-wrap gap-1.5">
-                  {CLOSE_REASONS.map((r) => (
-                    <ToggleChip key={r} pressed={reason === r} onClick={() => setReason(r)}>
-                      {r}
-                    </ToggleChip>
-                  ))}
-                </div>
                 <Input
                   value={reason}
                   maxLength={200}
                   autoFocus
-                  placeholder="Причина"
+                  placeholder="Почему стол не используется"
                   aria-label="Почему стол не используется"
                   onChange={(e) => setReason(e.target.value)}
                   onKeyDown={(e) => {

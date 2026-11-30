@@ -42,7 +42,12 @@ export const guestCardActions: GuestCardActions = {
   loadGuest: track(guests.loadGuest),
   saveGuest: track(guests.saveGuest),
   uploadGuestPhoto: track(guests.uploadGuestPhoto),
+  guestNoteCommand: track(guests.guestNoteCommand),
+  guestFriendCommand: track(guests.guestFriendCommand),
+  findGuests: track(guests.findGuests),
 };
+/** Заметки гостя для карточки резерва. */
+export const loadGuestNotes = track(guests.loadGuestNotes);
 
 /** Предзагрузка карточки гостя при наведении на его имя (`prefetchGuest`). */
 export function prefetchHallGuest(venueId: string, guestId: string) {

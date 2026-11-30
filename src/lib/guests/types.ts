@@ -72,6 +72,14 @@ export type GuestDetail = Guest & {
   canDetails: boolean;
   /** «Исключения из правил» меняет только владелец аккаунта (миграция 441). */
   canBenefits?: boolean;
+  /** Может оставлять заметки о визитах (право на подробности и на резервы или гостей). */
+  canNote?: boolean;
+  /** Заметки сотрудников, новые сверху (с правом на подробности). */
+  notes?: GuestNote[];
+  /** Знакомые гостя — кого можно подсадить к кому. */
+  friends?: GuestFriend[];
+  /** «обычно пт–сб, 21:00–23:00» по резервам за полгода; null — привычки пока нет. */
+  usualTime?: string | null;
   /** Последний визит по броням, рабочая дата YYYY-MM-DD; null — визитов нет или не прочитан. */
   lastVisit?: string | null;
   /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
@@ -186,4 +194,23 @@ export const guestHistoryActions: Record<string, string> = {
   legacy_imported: "Перенесена из Glide",
   source_linked: "Связана с Quick Resto по телефону",
   phone_conflict: "Телефон совпал с другим гостем",
+};
+
+/** Заметка сотрудника о госте (о визите, если оставлена из резерва). */
+export type GuestNote = {
+  id: string;
+  body: string;
+  createdAt: string;
+  reservationId: string | null;
+  /** Рабочая дата резерва, YYYY-MM-DD. */
+  reservationDate: string | null;
+  author: string;
+  /** Удалить может автор или владелец. */
+  canDelete: boolean;
+};
+export type GuestFriend = {
+  id: string;
+  name: string;
+  /** В поиске: телефон или группа — различить однофамильцев. */
+  hint?: string | null;
 };

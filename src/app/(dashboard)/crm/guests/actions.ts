@@ -1,6 +1,6 @@
 "use server";
 import { z } from "zod";
-import { createClient, getCachedActiveAccountId } from "@/lib/supabase/server";
+import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
   guestDataSchema,
@@ -10,7 +10,12 @@ import {
   type GuestList,
   type GuestFilters,
   type GuestConfiguration,
+  type GuestFriend,
+  type GuestNote,
 } from "@/lib/guests/types";
+import { usualTimeText } from "@/lib/guests/usual-time";
+import { splitContacts } from "@/lib/guests/options";
+import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 function readValue<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -91,25 +96,61 @@ async function loadGuestImpl(
 ): Promise<GuestDetail> {
   const s = await scope(venue);
   const guestId = readValue(z.string().uuid(), id);
-  // Карточка, «владелец ли» и «последний визит» — одним заходом, параллельно.
-  const [r, owner, visits] = await Promise.all([
+  // Карточка, «владелец ли», «последний визит» и частые часы, заметки и знакомые — одним
+  // заходом, параллельно. Заметки и знакомые база отдаёт только с правом на подробности;
+  // без него — ошибка, и карточка просто без этих блоков.
+  const [r, owner, perms, visits, notes, friends] = await Promise.all([
     s.db.rpc("crm_guest_detail", { p_venue: s.venueId, p_id: guestId, p_before: before ?? null }),
     s.db.rpc("is_account_owner", { p_account_id: s.account }),
-    // «Последний визит» — прошлый, раньше сегодняшнего рабочего дня; не получилось — без строки.
+    getCachedPermissions(),
     s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [guestId], p_before: null }),
+    s.db.rpc("crm_guest_notes", { p_venue: s.venueId, p_guest: guestId }),
+    s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: guestId }),
   ]);
   if (r.error) throw Error(r.error.message);
   const g = await photo(s, r.data as GuestDetail);
   g.canBenefits = owner.data === true;
+  g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
+  // Не получилось прочитать дополнительное — карточка без этих строк, а не ошибка.
+  g.notes = g.canDetails && !notes.error ? parseNotes(notes.data) : [];
+  g.friends = g.canDetails && !friends.error ? friendListSchema.catch([]).parse(friends.data) : [];
   const v = visitSchema.safeParse(visits.error ? null : visits.data);
-  return v.success
-    ? { ...g, lastVisit: v.data.guests[0]?.lastVisit ?? null, today: v.data.today }
-    : { ...g, lastVisit: null, today: null };
+  if (!v.success) return { ...g, lastVisit: null, today: null, usualTime: null };
+  const own = v.data.guests[0];
+  return {
+    ...g,
+    lastVisit: own?.lastVisit ?? null,
+    today: v.data.today,
+    usualTime: own ? usualTimeText(own.arrivals ?? [], v.data.dayStart ?? 0) : null,
+  };
 }
 const visitSchema = z.object({
   today: z.string(),
-  guests: z.array(z.object({ lastVisit: z.string().nullable() })),
+  dayStart: z.number().optional(),
+  guests: z.array(
+    z.object({
+      lastVisit: z.string().nullable(),
+      arrivals: z.array(z.tuple([z.number(), z.number()])).optional(),
+    }),
+  ),
 });
+const noteSchema = z.object({
+  id: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  reservationId: z.string().nullable(),
+  reservationDate: z.string().nullable(),
+  author: z.string().nullable().transform((v) => v ?? "Сотрудник"),
+  canDelete: z.boolean().nullable().transform((v) => v === true),
+});
+/** Лента заметок: одна кривая строка пропускается, а не роняет всю ленту. */
+function parseNotes(data: unknown): GuestNote[] {
+  return (Array.isArray(data) ? data : []).flatMap((row) => {
+    const n = noteSchema.safeParse(row);
+    return n.success ? [n.data] : [];
+  });
+}
+const friendListSchema = z.array(z.object({ id: z.string(), name: z.string() }));
 async function saveGuestImpl(input: {
   venue: string;
   action: "create" | "update" | "archive" | "restore";
@@ -209,6 +250,96 @@ async function uploadGuestPhotoImpl(venue: string, form: FormData) {
 // Действия, вызываемые из браузера, не бросают исключение: в рабочей сборке
 // Next.js заменил бы русский текст ошибки (например, «Гость с таким телефоном
 // уже есть») английской заглушкой. Клиент разворачивает результат `unwrapAction`.
+/** Заметка сотрудника о госте: добавить (id — ключ запроса) или удалить (id — заметка). */
+export async function guestNoteCommand(input: {
+  venue: string;
+  action: "add" | "delete";
+  id: string;
+  guest: string;
+  reservation?: string | null;
+  body?: string;
+}): Promise<ActionResult<{ id: string }>> {
+  return actionResult(async () => {
+    const s = await scope(input.venue);
+    const f = readValue(
+      z.object({
+        action: z.enum(["add", "delete"]),
+        id: z.string().uuid(),
+        guest: z.string().uuid(),
+        reservation: z.string().uuid().nullable().optional(),
+        body: z.string().max(1000).optional(),
+      }),
+      input,
+    );
+    const r = await s.db.rpc("crm_guest_note_command", {
+      p_venue: s.venueId,
+      p_action: f.action,
+      p_id: f.id,
+      p_guest: f.guest,
+      p_reservation: f.reservation ?? null,
+      p_body: f.body ?? null,
+    });
+    if (r.error) throw Error(r.error.message);
+    return { id: String((r.data as { id?: unknown })?.id ?? f.id) };
+  }, input.action === "add" ? "Не удалось сохранить заметку" : "Не удалось удалить заметку");
+}
+/** Заметки гостя (новые сверху); `reservation` — только этого резерва. */
+export async function loadGuestNotes(venue: string, guest: string, reservation?: string | null): Promise<ActionResult<GuestNote[]>> {
+  return actionResult(async () => {
+    const s = await scope(venue);
+    const r = await s.db.rpc("crm_guest_notes", {
+      p_venue: s.venueId,
+      p_guest: readValue(z.string().uuid(), guest),
+      p_reservation: reservation ? readValue(z.string().uuid(), reservation) : null,
+    });
+    if (r.error) throw Error(r.error.message);
+    return parseNotes(r.data);
+  }, "Не удалось загрузить заметки о госте");
+}
+/** Отметить знакомство гостей или снять его. */
+export async function guestFriendCommand(input: {
+  venue: string;
+  action: "add" | "remove";
+  guest: string;
+  friend: string;
+}): Promise<ActionResult<{ changed: boolean }>> {
+  return actionResult(async () => {
+    const s = await scope(input.venue);
+    const f = readValue(
+      z.object({ action: z.enum(["add", "remove"]), guest: z.string().uuid(), friend: z.string().uuid() }),
+      input,
+    );
+    const r = await s.db.rpc("crm_guest_friend_command", {
+      p_venue: s.venueId,
+      p_action: f.action,
+      p_guest: f.guest,
+      p_friend: f.friend,
+    });
+    if (r.error) throw Error(r.error.message);
+    return { changed: (r.data as { changed?: unknown })?.changed === true };
+  }, "Не удалось сохранить знакомство");
+}
+/** Поиск гостей по имени для «Знакомых» (первые 10 из базы гостей). */
+export async function findGuests(venue: string, query: string): Promise<ActionResult<GuestFriend[]>> {
+  return actionResult(async () => {
+    const q = readValue(z.string().max(120), query).trim();
+    if (q.length < 2) return [];
+    const list = await loadGuestsImpl(
+      { search: q, group: "", birthday: "", archived: false, page: 0, size: 25, sort: "name", desc: false },
+      venue,
+    );
+    // Подсказка, чтобы различать двух «Анн»: телефон (с правом на подробности) или группа.
+    return list.rows.slice(0, 10).map((g) => {
+      const phone = list.canDetails ? splitContacts(g.data.contacts).phones[0] : undefined;
+      return {
+        id: g.id,
+        name: g.data.name ?? "без имени",
+        hint: phone ? formatPhoneDisplay(phone) : (g.data.groupTitle ?? null),
+      };
+    });
+  }, "Не удалось найти гостей");
+}
+
 export async function loadGuests(
   filters: GuestFilters,
   expectedVenue?: string,

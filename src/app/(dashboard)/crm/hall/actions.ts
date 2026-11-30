@@ -11,6 +11,7 @@ import {
 import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
+import { usualTimeText } from "@/lib/guests/usual-time";
 import { mediaUrl } from "@/lib/storage/media";
 import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
@@ -42,9 +43,10 @@ async function guestExtras(
   supabase: Awaited<ReturnType<typeof createClient>>,
   venueId: string,
   ids: string[],
-  before: string,
+  /** Последний визит раньше этой даты; null — раньше сегодняшнего рабочего дня. */
+  before: string | null,
 ): Promise<GuestExtras> {
-  const out = new Map<string, { photoUrl: string | null; lastVisit: string | null }>();
+  const out = new Map<string, { photoUrl: string | null; lastVisit: string | null; usualTime: string | null; friendIds: string[] }>();
   if (ids.length === 0) return out;
   const [res, account] = await Promise.all([
     supabase.rpc("crm_guest_visit_extras", { p_venue: venueId, p_guests: ids, p_before: before }),
@@ -56,14 +58,28 @@ async function guestExtras(
   for (const g of parsed.data.guests) {
     // Фото — только из папки своего аккаунта (как в базе гостей), постоянным адресом.
     const photoUrl = g.photoPath && account && g.photoPath.startsWith(`${account}/`) ? mediaUrl("crm-guest-photos", g.photoPath) : null;
-    out.set(g.id, { photoUrl, lastVisit: g.lastVisit });
+    out.set(g.id, {
+      photoUrl,
+      lastVisit: g.lastVisit,
+      usualTime: usualTimeText(g.arrivals ?? [], parsed.data.dayStart ?? 0),
+      friendIds: g.friends ?? [],
+    });
   }
   return out;
 }
 
 const extrasSchema = z.object({
   today: z.string(),
-  guests: z.array(z.object({ id: z.string(), photoPath: z.string().nullable(), lastVisit: z.string().nullable() })),
+  dayStart: z.number().optional(),
+  guests: z.array(
+    z.object({
+      id: z.string(),
+      photoPath: z.string().nullable(),
+      lastVisit: z.string().nullable(),
+      arrivals: z.array(z.tuple([z.number(), z.number()])).optional(),
+      friends: z.array(z.string()).optional(),
+    }),
+  ),
 });
 
 /**
@@ -102,9 +118,15 @@ export async function searchGuests(query: string): Promise<ActionResult<GuestHit
     const { data, error } = await supabase.rpc("crm_guest_search", { p_venue: venueId, p_query: q });
     if (error) throw new Error(error.message);
     const details = (await getCachedPermissions()).includes("crm.view_guest_details");
-    return (Array.isArray(data) ? data : [])
+    const hits = (Array.isArray(data) ? data : [])
       .map((row) => mapGuestHit(row, details))
       .filter((hit): hit is GuestHit => hit !== null);
+    // Фото, привычки и знакомые найденного гостя: «Знакомые в зале» при посадке и в шаге «Стол».
+    const extras = await guestExtras(supabase, venueId, hits.map((h) => h.id), null);
+    return hits.map((h) => {
+      const e = extras.get(h.id);
+      return e ? { ...h, ...e } : h;
+    });
   }, "Не удалось найти гостей");
 }
 

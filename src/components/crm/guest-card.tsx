@@ -17,10 +17,13 @@ import { GuestForm } from "./guest-form";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
 import { formatGuestBirthday } from "@/lib/guests/source";
-import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
+import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable, type GuestNote } from "@/lib/guests/types";
 import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import {
+  findGuests as findGuestsAction,
+  guestFriendCommand as guestFriendCommandAction,
+  guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
   saveGuest as saveGuestAction,
   uploadGuestPhoto as uploadGuestPhotoAction,
@@ -42,12 +45,18 @@ export type GuestCardActions = {
   loadGuest: typeof loadGuestAction;
   saveGuest: typeof saveGuestAction;
   uploadGuestPhoto: typeof uploadGuestPhotoAction;
+  guestNoteCommand: typeof guestNoteCommandAction;
+  guestFriendCommand: typeof guestFriendCommandAction;
+  findGuests: typeof findGuestsAction;
 };
 
 const defaultActions: GuestCardActions = {
   loadGuest: loadGuestAction,
   saveGuest: saveGuestAction,
   uploadGuestPhoto: uploadGuestPhotoAction,
+  guestNoteCommand: guestNoteCommandAction,
+  guestFriendCommand: guestFriendCommandAction,
+  findGuests: findGuestsAction,
 };
 
 export type GuestCardChange = "create" | "update" | "archive" | "restore";
@@ -301,7 +310,7 @@ export function useGuestCard({
   /** Новый гость: можно ли задать «Исключения из правил» (только владелец). */
   canBenefitsNew?: boolean;
 }): GuestCard {
-  const { loadGuest, saveGuest, uploadGuestPhoto } = actions;
+  const { loadGuest, saveGuest, uploadGuestPhoto, guestNoteCommand, guestFriendCommand, findGuests } = actions;
   const [detail, setDetail] = useState<GuestDetail | null>(null),
     [open, setOpen] = useState(false),
     [editing, setEditing] = useState(false),
@@ -484,6 +493,43 @@ export function useGuestCard({
       setSaving(false);
     }
   }
+  // Заметки и знакомые пишутся сразу (не через «Редактировать»); после записи карточка
+  // перечитывается действием, а «Резервы» — через onChanged (знакомые видны в зале).
+  async function reload(id: string) {
+    const next = await unwrap(loadGuest(venueId, id));
+    setHistoryMore(next.history.length > 20);
+    setDetail((old) => (old?.id === next.id ? { ...next, history: next.history.slice(0, 20) } : old));
+  }
+  async function addNote(g: GuestDetail, body: string): Promise<boolean> {
+    try {
+      await unwrap(guestNoteCommand({ venue: venueId, action: "add", id: randomUuid(), guest: g.id, body }));
+      await reload(g.id);
+      await onChanged?.("update", g.id);
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось сохранить заметку");
+      return false;
+    }
+  }
+  async function deleteNote(g: GuestDetail, noteId: string) {
+    try {
+      await unwrap(guestNoteCommand({ venue: venueId, action: "delete", id: noteId, guest: g.id }));
+      await reload(g.id);
+      await onChanged?.("update", g.id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось удалить заметку");
+    }
+  }
+  async function friend(g: GuestDetail, action: "add" | "remove", friendId: string) {
+    try {
+      await unwrap(guestFriendCommand({ venue: venueId, action, guest: g.id, friend: friendId }));
+      await reload(g.id);
+      await onChanged?.("update", g.id);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось сохранить знакомство");
+    }
+  }
+
   async function loadEarlier(g: GuestDetail) {
     try {
       const next = await unwrap(loadGuest(venueId, g.id, g.history[g.history.length - 1].id));
@@ -573,6 +619,17 @@ export function useGuestCard({
     </>
   ) : back ?? undefined;
 
+  // История карточки вместе с заметками сотрудников — по времени, новые сверху. Пока
+  // загружена не вся история, заметки старше последней строки ждут кнопки «Ранее».
+  const oldest = detail?.history.at(-1)?.created_at;
+  const timeline: ({ kind: "history"; at: string; h: GuestDetail["history"][number] } | { kind: "note"; at: string; note: GuestNote })[] = detail
+    ? [
+        ...detail.history.map((h) => ({ kind: "history" as const, at: h.created_at, h })),
+        ...(detail.notes ?? [])
+          .filter((n) => !historyMore || !oldest || n.createdAt >= oldest)
+          .map((note) => ({ kind: "note" as const, at: note.createdAt, note })),
+      ].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+    : [];
   const photoRow = (
       <div className="flex flex-wrap items-center gap-3">
         <GuestAvatar
@@ -634,41 +691,60 @@ export function useGuestCard({
           <TabsTrigger value="history">История</TabsTrigger>
         </TabsList>
         <TabsContent value="details" className="mt-5">
-          <GuestDetails detail={detail} />
+          <GuestDetails
+            detail={detail}
+            onAddNote={(body) => addNote(detail, body)}
+            onDeleteNote={(n) => deleteNote(detail, n.id)}
+            onAddFriend={(f) => friend(detail, "add", f.id)}
+            onRemoveFriend={(f) => friend(detail, "remove", f.id)}
+            findGuests={async (q) => unwrap(findGuests(venueId, q))}
+          />
         </TabsContent>
         <TabsContent value="history" className="mt-5">
           <DrawerTimeline>
-            {detail.history.map((h, index) => (
+            {timeline.map((item, index) =>
+              item.kind === "note" ? (
+                <DrawerTimelineItem
+                  key={`n${item.note.id}`}
+                  last={index === timeline.length - 1}
+                  avatar={<DrawerAvatar name={item.note.author} />}
+                  title={item.note.reservationId ? "Заметка о визите" : "Заметка о госте"}
+                  meta={`${item.note.author} · ${dateTime(item.note.createdAt)}`}
+                >
+                  <p className="whitespace-pre-wrap break-words text-muted-foreground">{item.note.body}</p>
+                </DrawerTimelineItem>
+              ) : (
               <DrawerTimelineItem
-                key={h.id}
-                last={index === detail.history.length - 1}
-                avatar={<DrawerAvatar name={h.actor_name} />}
-                title={guestHistoryActions[h.action] ?? "Карточка обновлена"}
-                meta={`${h.actor_name} · ${dateTime(h.created_at)}`}
+                key={item.h.id}
+                last={index === timeline.length - 1}
+                avatar={<DrawerAvatar name={item.h.actor_name} />}
+                title={guestHistoryActions[item.h.action] ?? "Карточка обновлена"}
+                meta={`${item.h.actor_name} · ${dateTime(item.h.created_at)}`}
               >
-                {h.reason && !SYSTEM_REASONS.has(h.reason) && <p className="text-muted-foreground">{h.reason}</p>}
-                {h.before_data && (
+                {item.h.reason && !SYSTEM_REASONS.has(item.h.reason) && <p className="text-muted-foreground">{item.h.reason}</p>}
+                {item.h.before_data && (
                   <HistoryChanges>
                     <div className="mt-3 space-y-1">
-                      {Object.keys({ ...h.before_data, ...h.after_data })
+                      {Object.keys({ ...item.h.before_data, ...item.h.after_data })
                         .filter(
                           (k) =>
-                            JSON.stringify(h.before_data?.[k as keyof GuestEditable]) !==
-                            JSON.stringify(h.after_data?.[k as keyof GuestEditable]),
+                            JSON.stringify(item.h.before_data?.[k as keyof GuestEditable]) !==
+                            JSON.stringify(item.h.after_data?.[k as keyof GuestEditable]),
                         )
                         .map((k) => (
                           <p key={k} className="break-words">
                             <span className="text-muted-foreground">{guestFields[k] ?? "Сведения"}: </span>
                             {k === "photoPath"
                               ? "Фотография изменена"
-                              : `${show(h.before_data?.[k as keyof GuestEditable])} → ${show(h.after_data?.[k as keyof GuestEditable])}`}
+                              : `${show(item.h.before_data?.[k as keyof GuestEditable])} → ${show(item.h.after_data?.[k as keyof GuestEditable])}`}
                           </p>
                         ))}
                     </div>
                   </HistoryChanges>
                 )}
               </DrawerTimelineItem>
-            ))}
+              ),
+            )}
           </DrawerTimeline>
           {historyMore && (
             <Button variant="outline" className="mt-4 w-full" onClick={() => void loadEarlier(detail)}>

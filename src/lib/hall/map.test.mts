@@ -188,9 +188,12 @@ test("фото и прошлый визит гостей дня: один спи
     reservation(at, g("g2", "Олег"), { id: "r4", guestId: "g2" }),
   ]));
   assert.deepEqual(dayGuestIds(d), ["g1", "g2"]);
-  const next = withGuestExtras(d, new Map([["g1", { photoUrl: "/api/media?x", lastVisit: "2026-11-20" }]]));
+  const next = withGuestExtras(d, new Map([["g1", { photoUrl: "/api/media?x", lastVisit: "2026-11-20", usualTime: "обычно пт", friendIds: ["g2"] }]]));
   assert.equal(next.reservations[0].guest?.photoUrl, "/api/media?x");
   assert.equal(next.reservations[1].guest?.lastVisit, "2026-11-20");
+  assert.deepEqual(next.reservations[1].guest?.friendIds, ["g2"]);
+  assert.equal(next.reservations[0].guest?.usualTime, "обычно пт");
+  assert.deepEqual(next.reservations[3].guest?.friendIds, []);
   assert.equal(next.reservations[2].guest, null);
   assert.equal(next.reservations[3].guest?.photoUrl, null);
   assert.equal(next.reservations[3].guest?.lastVisit, null);

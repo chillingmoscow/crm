@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import {
   Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
@@ -19,14 +21,17 @@ import { pluralRu } from "@/lib/format/plural";
 import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import type { ReservationHistoryItem } from "@/lib/hall/history";
+import type { GuestNote } from "@/lib/guests/types";
+import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
-import { loadReservationHistory } from "./hall-actions";
+import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
 import { GuestAvatar, guestCount, PassBox } from "./table-card";
@@ -104,8 +109,9 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
             <DrawerSection title="Гость">
               <GuestBlock guest={guest} r={r} onOpenGuest={onOpenGuest} />
             </DrawerSection>
-            <WhatToKnow guest={guest} tables={day.tables} />
+            <WhatToKnow guest={guest} r={r} />
             {(hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
+            {day.canSeeDetails && <ReservationNotes r={r} guestId={guest.id} />}
           </>
         ) : attach ? (
           // Посадка без гостя: в «Госте» сразу поиск — найти гостя или завести нового.
@@ -230,6 +236,61 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
         <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
       )}
     </DrawerSummary>
+  );
+}
+
+/**
+ * Заметки сотрудников о госте в карточке резерва: новая заметка привязывается к этому
+ * визиту, лента — все заметки гостя (новые сверху). Читается и перечитывается своим
+ * действием после записи, без опоры на revalidatePath.
+ */
+function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: string }) {
+  const { day, venueId } = useHall();
+  const [notes, setNotes] = useState<GuestNote[] | null>(null);
+  const reload = useCallback(async () => {
+    try {
+      setNotes(unwrapAction(await loadGuestNotes(venueId, guestId)));
+    } catch {
+      setNotes((old) => old ?? []);
+    }
+  }, [venueId, guestId]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return (
+    <DrawerSection title="Заметки сотрудников">
+      {day.canManage && (
+        <GuestNoteComposer
+          placeholder="Заметка о визите: как вели себя гости, что важно знать в следующий раз"
+          onSubmit={async (body) => {
+            try {
+              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id: randomUuid(), guest: guestId, reservation: r.id, body }));
+              await reload();
+              return true;
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : "Не удалось сохранить заметку");
+              return false;
+            }
+          }}
+        />
+      )}
+      {notes === null ? (
+        <Skeleton className="h-12 w-full" />
+      ) : (
+        <GuestNotesFeed
+          notes={notes}
+          empty={day.canManage ? undefined : "Заметок пока нет"}
+          onDelete={async (n) => {
+            try {
+              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "delete", id: n.id, guest: guestId }));
+              await reload();
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : "Не удалось удалить заметку");
+            }
+          }}
+        />
+      )}
+    </DrawerSection>
   );
 }
 
@@ -412,13 +473,27 @@ function TagChip({ children }: { children: ReactNode }) {
 }
 
 /** «Что важно знать»: заметка команды и анкета метками, любимые столы. */
-function WhatToKnow({ guest, tables }: { guest: HallGuest; tables: HallTable[] }) {
+function WhatToKnow({ guest, r }: { guest: HallGuest; r: HallDayReservation }) {
+  const { day, occupancy, isToday } = useHall();
+  const tables = day.tables;
   const fav = guest.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
-  if (!guest.note && guest.prefs.length === 0 && fav.length === 0) return null;
+  // Знакомые, которые сейчас за столами: к кому подсадить при полной посадке (только сегодня).
+  // Привычки и знакомые — подробности гостя: без права на них сервер их и не отдаёт.
+  const details = day.canSeeDetails;
+  const friends = isToday && details ? friendsInHall(guest.friendIds, r.id, occupancy, tables) : [];
   const rows = [
     ...guest.prefs.map((p) => ({ key: p.kind, label: PREF_LABEL[p.kind], values: p.values })),
     ...(fav.length ? [{ key: "fav", label: "Любит сидеть", values: fav.map((t) => `${t.code} · ${t.name}`) }] : []),
+    ...(details && guest.usualTime ? [{ key: "usual", label: "Обычно бывает", values: [guest.usualTime.replace(/^обычно /, "")] }] : []),
+    ...(friends.length
+      ? [{
+          key: "friends",
+          label: "Знакомые в зале",
+          values: friends.map(friendLine),
+        }]
+      : []),
   ];
+  if (!guest.note && rows.length === 0) return null;
   return (
     <DrawerSection title="Что важно знать">
       {guest.note && (

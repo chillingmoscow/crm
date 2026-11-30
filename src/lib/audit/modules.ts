@@ -43,6 +43,7 @@ export const AUDIT_MODULES: {
       "integration.",
       "crm.venue_table.",
       "crm.venue_hall.",
+      "org.workstation.",
     ],
   },
   { id: "kb", name: "База знаний", prefixes: ["kb_page.", "kb_thread."] },

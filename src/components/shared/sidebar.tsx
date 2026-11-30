@@ -45,6 +45,11 @@ import { unsubscribePushForSignOut } from "@/lib/push/client";
 import { stopImpersonation } from "@/lib/impersonation/actions";
 import { toast } from "sonner";
 import { VenueSwitcher } from "@/components/shared/venue-switcher";
+import {
+  StationSidebarFooter,
+  StationSidebarHeader,
+} from "@/components/shared/workstation/station-person";
+import { isStationPath } from "@/lib/workstation/station-paths";
 import { SupportReportDialog } from "@/components/shared/support-report-dialog";
 import { KbNavLink } from "@/app/(dashboard)/knowledge/_components/kb-nav-link";
 import { cn } from "@/lib/utils";
@@ -107,11 +112,21 @@ interface AppSidebarProps {
    *  из аккаунта недоступен: из чужой сессии выходить нечем — сначала
    *  нужно вернуться в свою. См. src/lib/impersonation. */
   isImpersonating?: boolean;
+  /** Вход рабочей станции: только её разделы; в шапке — станция вместо
+   *  переключателя заведений, в подвале — кто вошёл и «Завершить работу»
+   *  вместо меню профиля (обычный signOut оставил бы вход станции
+   *  незакрытым в базе и без записи в журнале). */
+  workstation?: boolean;
 }
 
 export function AppSidebar(props: AppSidebarProps) {
   return (
-    <Sidebar collapsible="icon" className="border-r border-sidebar-border">
+    // Полоса режима просмотра — fixed сверху; меню тоже fixed и без сдвига
+    // уезжало бы под неё верхней частью.
+    <Sidebar
+      collapsible="icon"
+      className="border-r border-sidebar-border top-[var(--impersonation-offset,0px)] h-[calc(100svh_-_var(--impersonation-offset,0px))]"
+    >
       <SidebarBody {...props} />
       <SidebarRail />
       <TogglePill />
@@ -166,6 +181,7 @@ function SidebarBody({
   actsInWorkCount: initialActsInWorkCount = 0,
   kbSidebarHidden = false,
   isImpersonating = false,
+  workstation = false,
 }: AppSidebarProps) {
   // activeRoleName / accountName в SidebarBody не нужны — раньше
   // прокидывались в ProfileMenu для верхнего user-блока, который убран.
@@ -176,9 +192,13 @@ function SidebarBody({
     [userPermissions],
   );
 
+  // На станции — только её разделы (дизайн §2). Права в сессии станции база
+  // и так сужает, но пункты без прав (Зарплата и т.п.) режет только этот список.
   const isItemVisible = (item: NavItem) =>
+    (!workstation || isStationPath(item.href)) &&
     navItemVisible(item, userPermissionsSet, activeRoleCode);
   const isSectionVisible = (section: NavSection) =>
+    (!workstation || !section.href || isStationPath(section.href)) &&
     navSectionVisible(section, userPermissionsSet, activeRoleCode);
   const modern = useWorkspaceAppearance();
   const pathname = usePathname();
@@ -228,8 +248,8 @@ function SidebarBody({
         // Неопределённый исход: ответ мог оборваться уже ПОСЛЕ того, как
         // Set-Cookie дошли до браузера, то есть сессия уже сменилась, а мы
         // об этом не узнали. Оставлять старый UI нельзя — в нём нет
-        // баннера, а сайдбар предлагает обычный выход, который отозвал бы
-        // сессии сотрудника на всех устройствах. Кто мы на самом деле,
+        // баннера, а сайдбар предлагает обычный выход, который закрыл бы
+        // вход сотрудника вместо возврата к своему. Кто мы на самом деле,
         // знает только сервер, поэтому уходим на перезагрузку и даём ему
         // ответить. Тост тут не нужен: он бы всё равно не пережил
         // перезагрузку, а перерисованный экран и так показывает правду —
@@ -243,7 +263,9 @@ function SidebarBody({
     // сессии). На общем устройстве это не даёт следующему юзеру
     // получать push прежнего владельца.
     await unsubscribePushForSignOut();
-    const { error } = await supabase.auth.signOut();
+    // Выход только на этом устройстве: глобальный выход закрыл бы и вход того же
+    // человека на рабочей станции заведения (и на других его устройствах).
+    const { error } = await supabase.auth.signOut({ scope: "local" });
     if (error) {
       toast.error("Не удалось выйти");
       return;
@@ -300,7 +322,7 @@ function SidebarBody({
     // же массив, идентичность стабильна между рендерами с одним
     // userPermissions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [userPermissionsSet, activeRoleCode, staffAttentionCount, candidateCount, inboxCount, certificateAlertCount, actsInWorkCount],
+    [userPermissionsSet, activeRoleCode, workstation, staffAttentionCount, candidateCount, inboxCount, certificateAlertCount, actsInWorkCount],
   );
 
   const [openSections, setOpenSections] = useState<Set<string>>(() => {
@@ -337,6 +359,13 @@ function SidebarBody({
 
   return (
     <>
+      {/* На станции заведение одно — вместо переключателя станция и заведение
+          (дизайн станции §2). */}
+      {workstation ? (
+        <SidebarHeader className="p-2 group-data-[collapsible=icon]:p-3">
+          <StationSidebarHeader collapsed={collapsed} />
+        </SidebarHeader>
+      ) : (
       <SidebarHeader
         className={cn(
           "p-2 group-data-[collapsible=icon]:p-3",
@@ -356,6 +385,7 @@ function SidebarBody({
           <span className={appearance.navCaption}>Рабочее пространство</span>
         )}
       </SidebarHeader>
+      )}
 
       <SidebarContent
         ref={navRef}
@@ -423,6 +453,15 @@ function SidebarBody({
           из-за того что collapsed = только аватар без текста). Любое
           расхождение видно на стыке с KbTreeNav «Корзина» (тоже h-16),
           линии border-top перестают совпадать по горизонтали. */}
+      {workstation ? (
+        // Меню профиля на станции нет: кто вошёл и выход — на виду (в
+        // свёрнутом меню — по нажатию на аватар). Высота — как у обычного подвала.
+        <SidebarFooter
+          className={cn("h-16 border-t border-sidebar-border p-2 flex items-center group-data-[collapsible=icon]:p-3 group-data-[collapsible=icon]:justify-center", modern && appearance.modernFooter)}
+        >
+          <StationSidebarFooter collapsed={collapsed} />
+        </SidebarFooter>
+      ) : (
       <SidebarFooter className={cn("h-16 p-2 border-t border-sidebar-border flex items-center justify-stretch group-data-[collapsible=icon]:p-3 group-data-[collapsible=icon]:justify-center", modern && appearance.modernFooter)}>
         {collapsed ? (
           <Popover open={userMenuOpen} onOpenChange={setUserMenuOpen}>
@@ -485,6 +524,7 @@ function SidebarBody({
           </Popover>
         )}
       </SidebarFooter>
+      )}
       <SupportReportDialog open={supportOpen} onOpenChange={setSupportOpen} />
     </>
   );
@@ -817,6 +857,7 @@ function ProfileMenu({
   isImpersonating?: boolean;
 }) {
   const modern = useWorkspaceAppearance();
+  const signOutLabel = isImpersonating ? "Вернуться к себе" : "Выйти из аккаунта";
   if (modern) {
     return (
       <PopoverContent align="start" side="top" sideOffset={12} className={appearance.profileMenu}>
@@ -838,7 +879,7 @@ function ProfileMenu({
         </div>
         <button type="button" className={appearance.profileSignout} onClick={() => { onClose(); onSignOut(); }}>
           {isImpersonating ? <Eye size={16} /> : <LogOut size={16} />}
-          {isImpersonating ? "Вернуться к себе" : "Выйти из аккаунта"}
+          {signOutLabel}
         </button>
       </PopoverContent>
     );
@@ -932,7 +973,7 @@ function ProfileMenu({
           ) : (
             <LogOut className="w-3.5 h-3.5" />
           )}
-          {isImpersonating ? "Вернуться к себе" : "Выйти из аккаунта"}
+          {signOutLabel}
         </button>
       </div>
     </PopoverContent>

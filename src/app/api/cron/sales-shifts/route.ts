@@ -59,6 +59,18 @@ export async function POST(request: NextRequest) {
     } catch (error) {
       console.error("[sales-history] догрузка истории:", error instanceof Error ? error.message : error);
     }
+    // «Резервы»: за час до начала рабочего дня забытые столы закрываются сами (миграция
+    // 453). Один короткий запрос без внешних систем, не полоса: повтор ничего не меняет.
+    let hallAutoclosed = 0,
+      hallAutocloseErrors = 0;
+    try {
+      const r = await asLooseDb(createAdminClient()).rpc("crm_hall_autoclose");
+      if (r.error) throw new Error(r.error.message);
+      hallAutoclosed = Number((r.data as { closed?: number } | null)?.closed ?? 0);
+    } catch (error) {
+      hallAutocloseErrors++;
+      console.error("[hall-autoclose] автозакрытие столов:", error instanceof Error ? error.message : error);
+    }
     let slices = 0,
       failed = 0,
       monthReports = 0,
@@ -345,6 +357,8 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({
       queued,
+      hallAutoclosed,
+      hallAutocloseErrors,
       slices,
       failed,
       monthReports,

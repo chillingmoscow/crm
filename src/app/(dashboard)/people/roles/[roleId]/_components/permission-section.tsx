@@ -1,180 +1,194 @@
 "use client";
 
-import { useId, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { ExpandPanel } from "@/components/shared/overview-toggle";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
-  CUSTOM_LEVEL,
-  NO_ACCESS_LEVEL,
+  LEVEL_LABELS,
   detectLevel,
-  type PermissionSectionDef,
+  subsectionCodes,
+  type DetectedLevel,
+  type PermissionSubsectionDef,
 } from "./permission-modules";
 
-export type SectionPermission = { id: string; code: string; description: string };
+export type SectionPermission = {
+  id: string;
+  code: string;
+  description: string;
+};
 
-type LevelOption = { id: string; label: string; description: string; codes: readonly string[] };
+type LevelOption = { id: DetectedLevel; label: string; description: string; codes: readonly string[] };
+
+/** Что выдано и какой уровень у подраздела — общее для строки и панели. */
+export function subsectionState(
+  def: PermissionSubsectionDef,
+  perms: SectionPermission[],
+  isGranted: (permId: string) => boolean,
+) {
+  const available = new Set(perms.map((p) => p.code));
+  const granted = new Set(perms.filter((p) => isGranted(p.id)).map((p) => p.code));
+  const current = detectLevel(def, granted, available);
+  const options: LevelOption[] = [
+    ...(def.floor ? [] : [{ id: "none" as const, label: LEVEL_LABELS.none, description: "Пункта в меню нет", codes: [] }]),
+    ...def.levels.map((l) => ({ ...l, codes: l.codes.filter((c) => available.has(c)) })),
+  ];
+  const level = def.levels.find((l) => l.id === current);
+  return { available, granted, current, options, level, hasAccess: granted.size > 0 || !!def.floor };
+}
 
 /**
- * Раздел прав в карточке должности: иконка, название, выбор уровня справа,
- * под ним — что даёт уровень. Отдельные права с галками спрятаны в
- * раскрывашку «Отдельные права». Один вид для всех разделов, включая акты
- * инвентаризации (у них свои названия уровней — это данные, не разметка).
+ * Строка подраздела на вкладке «Права доступа» (вариант А): иконка, название,
+ * под ним — что даёт уровень (только если доступ есть), справа выбор уровня
+ * или переключатель и кнопка «Настроить вручную» (панель с отдельными правами).
+ * Подраздел без своих прав — серая строка-подсказка.
  */
-export function PermissionSection({
-  section,
+export function PermissionRow({
+  def,
   perms,
-  visiblePerms,
   isGranted,
-  open,
-  onOpenChange,
   readOnly,
   busy,
   onApplyCodes,
-  onToggle,
+  onOpenDetails,
 }: {
-  section: PermissionSectionDef;
-  /** Все права раздела, которые есть в БД, в порядке уровней. */
+  def: PermissionSubsectionDef;
+  /** Права подраздела, которые есть в БД, в порядке уровней. */
   perms: SectionPermission[];
-  /** Что показать в раскрывашке (при поиске — только совпадения). */
-  visiblePerms: SectionPermission[];
   isGranted: (permId: string) => boolean;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
   readOnly: boolean;
   busy: boolean;
-  /** Выставить разделу РОВНО эти коды (выбор уровня). */
+  /** Выставить подразделу РОВНО эти коды (выбор уровня). */
   onApplyCodes: (codes: ReadonlySet<string>) => void;
-  onToggle: (permId: string) => void;
+  onOpenDetails: () => void;
 }) {
-  const listId = useId();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const Icon = def.icon;
 
-  const available = new Set(perms.map((p) => p.code));
-  const granted = new Set(perms.filter((p) => isGranted(p.id)).map((p) => p.code));
-  const current = detectLevel(section.levels, granted, available);
+  if (def.levels.length === 0) {
+    return (
+      <div className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+        <RowIcon icon={Icon} active={false} />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm text-muted-foreground">{def.label}</p>
+          {def.note ? <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{def.note}</p> : null}
+        </div>
+      </div>
+    );
+  }
 
-  const options: LevelOption[] = [
-    { ...NO_ACCESS_LEVEL, codes: [] },
-    ...section.levels.map((l) => ({ ...l, codes: l.codes.filter((c) => available.has(c)) })),
-  ];
-  const currentOption =
-    current === CUSTOM_LEVEL.id
-      ? { ...CUSTOM_LEVEL, codes: [] }
-      : (options.find((o) => o.id === current) ?? options[0]);
-  const hasAccess = granted.size > 0;
-  const Icon = section.icon;
+  const { granted, current, options, level, hasAccess } = subsectionState(def, perms, isGranted);
+  const custom = current === "custom";
+  const total = subsectionCodes(def).size;
+  const description = custom ? null : level?.description;
 
   return (
-    <div className="py-4 first:pt-0 last:pb-0">
-      {/* Список прав раскрывается плавно (ExpandPanel) — он вне flex-gap,
-          чтобы свёрнутый не оставлял отступа снизу. */}
-      <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-3">
-        <span
-          aria-hidden
-          className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-lg",
-            hasAccess ? "bg-brand/10 text-brand" : "bg-muted text-muted-foreground",
-          )}
-        >
-          <Icon className="size-4" />
-        </span>
-        <h3 className="min-w-0 flex-1 text-sm font-semibold leading-tight">{section.label}</h3>
-        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={readOnly || busy}
-              aria-label={`${section.label}: ${currentOption.label}. Изменить уровень доступа`}
-              className="shrink-0 font-normal"
-            >
-              {currentOption.label}
-              <ChevronDown className="opacity-70" />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="w-64 max-w-[calc(100vw-24px)] p-1">
-            <div aria-label={`Уровни доступа: ${section.label}`}>
-              {options.map((o) => {
-                const selected = o.id === current;
-                return (
-                  <button
-                    key={o.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setPickerOpen(false);
-                      if (!selected) onApplyCodes(new Set(o.codes));
-                    }}
-                    className={cn(
-                      "flex w-full items-start justify-between gap-2 rounded-md px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent",
-                      selected && "bg-accent",
-                    )}
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-sm">{o.label}</span>
-                      <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
-                        {o.description}
-                      </span>
-                    </span>
-                    {selected ? <Check className="mt-0.5 size-3.5 shrink-0" /> : null}
-                  </button>
-                );
-              })}
-            </div>
-          </PopoverContent>
-        </Popover>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
+        <RowIcon icon={Icon} active={hasAccess} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h3 className={cn("text-sm leading-tight", hasAccess ? "font-medium" : "text-muted-foreground")}>
+              {def.label}
+            </h3>
+            {custom ? (
+              <span className="rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-400">
+                свой набор · {granted.size} из {perms.length}
+              </span>
+            ) : null}
+          </div>
+          {hasAccess && description ? (
+            <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{description}</p>
+          ) : null}
+          {def.note && hasAccess ? (
+            <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{def.note}</p>
+          ) : null}
+        </div>
       </div>
 
-      <div className="flex flex-col items-start gap-1 pl-10">
-        <p className="text-[13px] leading-snug text-muted-foreground">{currentOption.description}</p>
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={listId}
-          onClick={() => onOpenChange(!open)}
-          className="inline-flex items-center gap-1 rounded-md text-[13px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/30"
-        >
-          <ChevronDown className={cn("motion-chevron size-4", !open && "-rotate-90")} />
-          Отдельные права · {granted.size} из {perms.length}
-        </button>
-      </div>
-      </div>
-
-      <ExpandPanel open={open} id={listId}>
-        <div className="pt-2">
-        <div className="rounded-[10px] border sm:ml-10">
-          {visiblePerms.map((perm) => (
-            <div
-              key={perm.id}
-              className="flex items-start gap-3 border-b px-4 py-3 last:border-b-0"
-            >
-              <Checkbox
-                id={`perm-${perm.id}`}
-                className="mt-px"
-                checked={isGranted(perm.id)}
-                disabled={readOnly}
-                onCheckedChange={() => onToggle(perm.id)}
-              />
-              <label
-                htmlFor={`perm-${perm.id}`}
-                className={cn(
-                  "text-[13px] leading-snug select-none",
-                  readOnly ? "cursor-default text-muted-foreground" : "cursor-pointer text-foreground",
-                )}
+      <div className="ml-auto flex shrink-0 items-center gap-1 pl-10 sm:pl-0">
+        {def.toggle ? (
+          <Switch
+            checked={granted.size > 0}
+            disabled={readOnly || busy}
+            aria-label={def.label}
+            onCheckedChange={(on) => onApplyCodes(new Set(on ? options[options.length - 1].codes : []))}
+          />
+        ) : (
+          <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={readOnly || busy}
+                aria-label={`${def.label}: ${LEVEL_LABELS[current]}. Изменить уровень доступа`}
+                className={cn("font-normal", !hasAccess && "text-muted-foreground")}
               >
-                {perm.description}
-              </label>
-            </div>
-          ))}
-        </div>
-        </div>
-      </ExpandPanel>
+                {LEVEL_LABELS[current]}
+                <ChevronDown className="opacity-70" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 max-w-[calc(100vw-24px)] p-1">
+              <div aria-label={`Уровни доступа: ${def.label}`}>
+                {options.map((o) => {
+                  const selected = o.id === current;
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setPickerOpen(false);
+                        if (!selected) onApplyCodes(new Set(o.codes));
+                      }}
+                      className={cn(
+                        "flex w-full items-start justify-between gap-2 rounded-md px-3 py-2 text-left outline-none hover:bg-accent focus-visible:bg-accent",
+                        selected && "bg-accent",
+                      )}
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-sm">{o.label}</span>
+                        <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{o.description}</span>
+                      </span>
+                      {selected ? <Check className="mt-0.5 size-3.5 shrink-0" /> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
+        {total > 1 ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn("size-8", custom ? "text-brand" : "text-muted-foreground")}
+            aria-label={`${def.label}: настроить вручную`}
+            onClick={onOpenDetails}
+          >
+            <SlidersHorizontal className="size-4" />
+          </Button>
+        ) : (
+          <span aria-hidden className="size-8" />
+        )}
+      </div>
     </div>
+  );
+}
+
+function RowIcon({ icon: Icon, active }: { icon: PermissionSubsectionDef["icon"]; active: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex size-7 shrink-0 items-center justify-center rounded-lg",
+        active ? "bg-brand/10 text-brand" : "bg-muted text-muted-foreground",
+      )}
+    >
+      <Icon className="size-4" />
+    </span>
   );
 }

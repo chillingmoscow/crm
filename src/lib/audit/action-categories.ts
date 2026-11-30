@@ -36,7 +36,7 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
   // `_sent`: напоминание прочитать (`kb_page.reminder_sent`), оповещения
   // кассы и гостей (`cash.control.alert_sent`, `crm.guest.notification_sent`).
   // `.rows_added` — в план выплат дописаны сотрудники (`payroll.payout_plan.rows_added`).
-  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added"],
+  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added", ".code_issued"],
   // Приём в команду (сотрудник, кандидат) и увольнение с закрытием доступов.
   // `.ended` — официальное увольнение (`payroll.official_employment.ended`),
   // `.converted_to_staff` — перевод разового в штат.
@@ -87,6 +87,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Расписание: публикация, решения по чек-листам, заменам и отчётам.
     ".published",
     ".applied",
+    // Шаблон прав должности (`role.template_applied`).
+    "_applied",
     ".approved",
     ".returned",
     ".rejected",
@@ -113,8 +115,17 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Пропуск на парковку у резерва (`crm.reservation.pass_ordered` / `pass_cleared`).
     ".pass_ordered",
     ".pass_cleared",
+    // Рабочая станция: блокировка, вход и выход, 5 неверных ПИНов (`org.workstation.*`).
+    ".blocked",
+    ".login",
+    ".logout",
+    ".pin_locked",
+    // Подключение станции кодом и сброс кодов после перебора.
+    ".activated",
+    ".codes_reset",
   ],
-  deleted: [".deleted", ".archived", ".cancelled"],
+  // `.revoked` — отзыв рабочей станции (`org.workstation.revoked`).
+  deleted: [".deleted", ".archived", ".cancelled", ".revoked"],
   restored: [".restored"],
   // `.carried` — перенос остатка месяца после второй выплаты (`payroll.payout_plan.carried`).
   moved: [".moved", ".carried"],

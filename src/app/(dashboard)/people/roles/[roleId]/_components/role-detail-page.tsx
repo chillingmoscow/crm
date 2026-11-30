@@ -57,6 +57,7 @@ type Role = {
   icon: string | null;
   icon_color: string | null;
   department_id: string | null;
+  permission_template: string | null;
   created_at: string | null;
   updated_at: string | null;
   created_by: string | null;
@@ -124,6 +125,7 @@ export function RoleDetailPage({
 }: Props) {
   const router = useRouter();
   const [rolePermissions, setRolePerms] = useState(initialRolePerms);
+  const [permissionTemplate, setPermissionTemplate] = useState(role.permission_template);
   // «Основное» — first tab + default by design RbRH4.
   const [activeTab, setActiveTab] = useState<TabKey>(initialCompensation ? "compensation" : "main");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -370,6 +372,8 @@ export function RoleDetailPage({
               permissions={permissions}
               rolePermissions={rolePermissions}
               onRolePermissionsChange={setRolePerms}
+              permissionTemplate={permissionTemplate}
+              onPermissionTemplateChange={setPermissionTemplate}
               readOnly={!canEdit}
             />
           </TabsContent>

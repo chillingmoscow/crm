@@ -1,8 +1,5 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Lock } from "lucide-react";
-import { PageFrame } from "@/components/shared/page-frame";
-import { EmptyState } from "@/components/ui/empty-state";
 import {
   getCachedUser,
   getCachedPermissionChecker,
@@ -10,6 +7,7 @@ import {
 import { guestDuplicateCount, loadGuests } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
+import { CrmNoAccess } from "../_components/crm-no-access";
 
 export const metadata: Metadata = { title: "Гости" };
 
@@ -24,16 +22,8 @@ export default async function GuestsPage({
   const linkedId = (await searchParams).guest;
   if (linkedId && UUID.test(linkedId)) redirect(`/crm/guests/${linkedId.toLowerCase()}`);
   if (!(await getCachedUser())) redirect("/login");
-  if (!(await getCachedPermissionChecker())("crm.view_guests"))
-    return (
-      <PageFrame>
-        <EmptyState
-          icon={Lock}
-          title="Нет доступа к гостям"
-          description="Попросите владельца аккаунта выдать доступ"
-        />
-      </PageFrame>
-    );
+  const can = await getCachedPermissionChecker();
+  if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
   const data = unwrapAction(await loadGuests({
     search: "",
     group: "",

@@ -30,6 +30,12 @@ const nextConfig: NextConfig = {
   // .next/static + public. Подхватывается и repo Dockerfile (он уже
   // COPY'ит .next/standalone), и nixpacks-auto-сборкой Coolify.
   output: "standalone",
+  // Next заменяет адрес петли (127.0.0.1) в Location редиректа из middleware
+  // на localhost — для cookie это другой сайт, и стенд на 127.0.0.1 после
+  // редиректа терял вход и ключ рабочей станции. Адрес редиректа middleware
+  // строит сам (src/lib/http/request-host.ts). Других последствий у флага в
+  // App Router нет: он касается только `_next/data` из Pages Router.
+  skipMiddlewareUrlNormalize: true,
   turbopack: {
     root: process.cwd(),
     resolveAlias: BN_ICON_ALIASES,

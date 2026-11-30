@@ -18,6 +18,11 @@ import {
   UserCheck,
   UserMinus,
   UserPlus,
+  MonitorCheck,
+  RefreshCw,
+  KeyRound,
+  LogOut,
+  ShieldAlert,
   XCircle,
   type LucideIcon,
   BellRing,
@@ -270,6 +275,13 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
     icon: RotateCcw,
     verb: null,
   },
+
+  // Рабочие станции (миграция 456 пишет категорию 'system' — раздел реестра тот же).
+  "org.workstation.activated": { category: "system", icon: MonitorCheck, verb: null },
+  "org.workstation.codes_reset": { category: "system", icon: RefreshCw, verb: null },
+  "org.workstation.blocked": { category: "system", icon: ShieldAlert, verb: null },
+  "org.workstation.pin_locked": { category: "system", icon: KeyRound, verb: null },
+  "org.workstation.session_reuse": { category: "system", icon: LogOut, verb: null },
 
   // Future cross-module emit'еры добавляются здесь:
   // "finance.transaction_pending_approval": {...},

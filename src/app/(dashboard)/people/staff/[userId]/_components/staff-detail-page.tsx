@@ -671,6 +671,7 @@ export function StaffDetailPage({
   };
 
   const watchedRoleId = watch("role_id");
+  const watchedPin = (watch("terminal_pin") ?? "").trim();
 
   // Save: одна команда saveStaffCard получает только изменённые части
   // (личные поля — если их правит админ, данные аккаунта, PIN, должность —
@@ -702,7 +703,7 @@ export function StaffDetailPage({
     if (changed("comment")) details.comment = values.comment || null;
     if (Object.keys(details).length > 0) changes.accountDetails = details;
     if (canSeePin && changed("terminal_pin"))
-      changes.terminalPin = values.terminal_pin || null;
+      changes.terminalPin = values.terminal_pin?.trim() || null;
     if (canEditRole && values.role_id !== roleId)
       changes.role = { roleId: values.role_id, validFrom: roleValidFrom };
 
@@ -1650,6 +1651,11 @@ export function StaffDetailPage({
                         readOnly={!canEdit}
                         className={!canEdit ? "bg-muted/50" : ""}
                       />
+                      {watchedPin !== "" && !/^\d{4}$/.test(watchedPin) && (
+                        <p className="text-xs text-amber-700 dark:text-amber-400">
+                          На рабочей станции работает только ПИН из 4 цифр
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

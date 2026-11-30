@@ -11,7 +11,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { countRu } from "@/lib/format/plural";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { ProfileSection } from "@/components/shared/profile-section";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { ConfirmDialog, useConfirm } from "@/components/shared/confirm-dialog";
 import { DeleteRestrictionNotice } from "@/components/shared/hard-delete-confirm-dialog";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { SaveBar } from "@/components/shared/save-bar";
@@ -159,6 +159,7 @@ export function RoleDetailPage({
   // доступ людей, и его не должно быть можно «забыть» несохранённым.
   const [stationOnly, setStationOnly] = useState(role.station_only);
   const [stationBusy, setStationBusy] = useState(false);
+  const { confirm: confirmStation, dialog: stationConfirmDialog } = useConfirm();
   const detailsDirty =
     nameValue.trim() !== role.name ||
     (commentValue || null) !== role.comment ||
@@ -237,6 +238,19 @@ export function RoleDetailPage({
 
   async function handleStationOnly(next: boolean) {
     if (stationBusy) return;
+    // Включение отнимает у людей рабочие разделы — спрашиваем. Снятие ограничения
+    // только возвращает доступ, без подтверждения.
+    if (
+      next &&
+      !(await confirmStation({
+        title: "Работать только с рабочей станции?",
+        description:
+          "Сотрудники с этой должностью потеряют брони, «Зал» и гостей везде, кроме рабочей станции заведения. Включить?",
+        confirmLabel: "Включить",
+        tone: "warning",
+      }))
+    )
+      return;
     setStationOnly(next);
     setStationBusy(true);
     try {
@@ -595,6 +609,7 @@ export function RoleDetailPage({
         </CardBody>
       </CardLayoutFrame>
 
+      {stationConfirmDialog}
       <ConfirmDialog
         open={confirmDeleteOpen}
         onOpenChange={(open) => {

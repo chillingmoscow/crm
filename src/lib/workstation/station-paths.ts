@@ -1,17 +1,26 @@
 /**
- * Разделы рабочей станции заведения (дизайн станции v2, §2): на общем
- * компьютере у стойки открыты только «Резервы» и «Гости». Меню, палитра ⌘K и
- * переходы в сессии станции режутся по этому списку; права режет база
- * (`list_my_permissions` отдаёт в сессии станции только её набор), а здесь —
- * всё, что от прав не зависит (Главная, профиль, уведомления, справка).
+ * Разделы рабочей станции заведения (дизайн станции v2, §2; главная станции):
+ * Главная, «Резервы», «Гости», «График» и «База знаний». «График» открыт только
+ * самим разделом (`exact`): страницы планирования (`/schedule/templates`,
+ * `/schedule/attendance`) на станции закрыты, задачи идут как
+ * `/schedule?view=tasks`. Меню, палитра ⌘K и переходы в сессии станции режутся
+ * по этому списку; права режет база (`list_my_permissions` отдаёт в сессии
+ * станции только её набор), а здесь — всё, что от прав не зависит (профиль,
+ * уведомления, справка).
  *
  * Чистый модуль без React и Next: его читают и middleware (edge), и клиент.
+ * Иконки и права меню — в `station-nav.ts`, сюда их не тянем.
  */
 
-export const STATION_PATHS = ["/crm/hall", "/crm/guests"] as const;
+export const STATION_HOME = "/station";
 
-/** Куда уводим со страницы, которой на станции нет. */
-export const STATION_HOME = STATION_PATHS[0];
+export const STATION_PATHS: readonly { path: string; exact?: boolean }[] = [
+  { path: STATION_HOME },
+  { path: "/crm/hall" },
+  { path: "/crm/guests" },
+  { path: "/schedule", exact: true },
+  { path: "/knowledge" },
+];
 
 /**
  * Заголовок запроса с путём страницы: middleware кладёт его, dashboard-layout
@@ -34,7 +43,7 @@ export function isStationPath(pathname: string): boolean {
   const path = pathname.split(/[?#]/, 1)[0];
   if (!path.startsWith("/")) return false;
   return (
-    STATION_PATHS.some((prefix) => underPrefix(path, prefix)) ||
+    STATION_PATHS.some((s) => (s.exact ? path === s.path || path === `${s.path}/` : underPrefix(path, s.path))) ||
     STATION_SERVICE_PATHS.some((prefix) => underPrefix(path, prefix))
   );
 }

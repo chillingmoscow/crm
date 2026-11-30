@@ -1,5 +1,5 @@
 // Блок «Выплаты сегодня» на главной станции: строки наличных рабочего дня из
-// `station_home_payouts()` / `station_payout_hand_out()` (миграция 462).
+// `station_home_payouts()` / `station_payout_hand_out()` (миграция 463).
 // «Выдал(а)» — только отметка «отдал(а) на руки»: деньги и строку плана не меняет.
 
 export type StationPayoutState = "planned" | "partial" | "issued";

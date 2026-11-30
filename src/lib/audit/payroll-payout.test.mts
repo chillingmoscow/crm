@@ -15,10 +15,10 @@ const like = (pattern: string, code: string) =>
   ).test(code);
 const inCat = (cat: string, code: string) => categoriesToLikePatterns([cat]).some((p) => like(p, code));
 
-const SQL_462 = readFileSync(new URL("../../../supabase/migrations/462_workstation_home.sql", import.meta.url), "utf8");
+const SQL_463 = readFileSync(new URL("../../../supabase/migrations/463_workstation_home.sql", import.meta.url), "utf8");
 
-test("коды отметки «Выдал(а)» из 462 — с фразой", () => {
-  const codes = [...new Set([...SQL_462.matchAll(/'(payroll\.payout_plan\.hand[a-z_]+)'/g)].map((m) => m[1]))];
+test("коды отметки «Выдал(а)» из 463 — с фразой", () => {
+  const codes = [...new Set([...SQL_463.matchAll(/'(payroll\.payout_plan\.hand[a-z_]+)'/g)].map((m) => m[1]))];
   assert.deepEqual(codes.sort(), ["payroll.payout_plan.hand_out_cancelled", "payroll.payout_plan.handed_out"]);
   assert.deepEqual([...HAND_OUT_AUDIT_CODES].sort(), codes);
 });

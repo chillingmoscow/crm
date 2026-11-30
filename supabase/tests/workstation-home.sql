@@ -1,4 +1,4 @@
--- Главная рабочей станции (миграция 462): набор станции, настройка блоков, данные блоков,
+-- Главная рабочей станции (миграция 463): набор станции, настройка блоков, данные блоков,
 -- отметка «Выдал(а)». Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/workstation-home.sql
 begin;
@@ -37,7 +37,7 @@ do $$declare f text;begin
  perform pg_temp.ok(exists(select 1 from public.permissions where code='payroll.hand_out' and module='workstation'
   and description='Отмечать выдачу зарплаты на руки'),'payroll.hand_out in registry');
  perform pg_temp.ok(not exists(select 1 from public.permissions where code='schedule.view_all' and station_only),'schedule.view_all in station set');
- -- Переключатель «Доступ к рабочей станции» выдаёт и выдачу на руки: 462 доносит её
+ -- Переключатель «Доступ к рабочей станции» выдаёт и выдачу на руки: 463 доносит её
  -- ролям, у которых доступ уже был, — ни одной роли «1 из 2».
  perform pg_temp.ok(not exists(select 1 from public.role_permissions rp join public.permissions a on a.id=rp.permission_id
    where a.code='workstation.access' and rp.granted and not exists(

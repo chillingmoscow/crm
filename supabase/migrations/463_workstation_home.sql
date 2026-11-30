@@ -24,7 +24,7 @@
 --
 -- Применять на проде под supabase_admin (как 456): функции ниже зовут private-функции
 -- станции, которыми владеет supabase_admin.
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 462_workstation_home.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 463_workstation_home.sql
 
 -- 1. Набор станции и новое право. Право — только системной роли владельца (владелец может
 -- всё, как workstation.access в 455); должностям его выдают вручную.

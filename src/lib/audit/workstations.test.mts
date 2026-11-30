@@ -18,13 +18,13 @@ const like = (pattern: string, code: string) =>
 const migration = (name: string) =>
   readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), "utf8");
 const SQL_456 = migration("456_workstation_registration.sql");
-const SQL_462 = migration("462_workstation_home.sql");
+const SQL_463 = migration("463_workstation_home.sql");
 
-test("у каждого кода станции из миграций 456 и 462 есть фраза, и наоборот", () => {
+test("у каждого кода станции из миграций 456 и 463 есть фраза, и наоборот", () => {
   // Код журнала — третий аргумент ws_audit.
   const codes = [
     ...new Set(
-      [SQL_456, SQL_462].flatMap((sql) =>
+      [SQL_456, SQL_463].flatMap((sql) =>
         [...sql.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]),
       ),
     ),
@@ -44,7 +44,7 @@ test("у каждого кода станции из миграций 456 и 462
   ]);
   for (const code of codes) assert.ok(WORKSTATION_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
   for (const code of WORKSTATION_AUDIT_CODES)
-    assert.ok(codes.includes(code), `фраза для кода, которого нет в 456 и 462: ${code}`);
+    assert.ok(codes.includes(code), `фраза для кода, которого нет в 456 и 463: ${code}`);
 });
 
 test("главный экран станции: фраза и категория «Изменение»", () => {

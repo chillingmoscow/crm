@@ -15,7 +15,7 @@ import { auditMoney, handOutPhrase } from "./payroll-payout-text";
 // KPI старших (миграция 415): условия KPI должности, итоги месяца, план
 // продаж алкоголя — пишет база в payroll_kpi_terms_save, payroll_kpi_save и
 // sales_alcohol_plan_save.
-// Рабочая станция (миграция 462): отметка «Выдал(а)» — только «отдал(а) на
+// Рабочая станция (миграция 463): отметка «Выдал(а)» — только «отдал(а) на
 // руки», деньги и строку плана не меняет; фразы — payroll-payout-text.ts.
 
 const INFO = "text-brand bg-brand/10";

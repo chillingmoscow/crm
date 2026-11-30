@@ -29,7 +29,7 @@ create function pg_temp.grant_perm(r uuid,code text) returns void language sql a
  insert into public.role_permissions(role_id,permission_id,granted)select r,id,true from public.permissions where permissions.code=$2
  on conflict(role_id,permission_id)do update set granted=true;
 $f$;
--- Набор станции (455 + 462) и коды, которые проверяем.
+-- Набор станции (455 + 463) и коды, которые проверяем.
 create function pg_temp.set_codes() returns text[] language sql as $f$
  select array['crm.cancel_reservation','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
   'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review']

@@ -30,6 +30,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useExitValue } from "@/hooks/use-exit-value";
+import { formatDateCell } from "@/lib/format/date";
 import { birthdayBadge, daysUntilBirthday, sinceLabel } from "@/lib/guests/card";
 import { guestFields, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { summarizeVisits, type GuestVisits } from "@/lib/guests/visits";
@@ -133,7 +134,14 @@ export function GuestPage({
   );
   const today = visits?.today ?? guest.today ?? localToday();
   const birthday = birthdayBadge(daysUntilBirthday(guest.data.day, guest.data.month, today));
-  const since = sinceLabel(summary?.firstVisit?.businessDate ?? guest.createdAt);
+  // «Гость с …» — та же дата, что «С нами с» в списке и сводке (карточка в CRM или раньше,
+  // в Notion/Glide), если первый визит не раньше неё. Без «since» (сборка раньше миграции 459) —
+  // дата создания карточки.
+  const firstVisit = summary?.firstVisit?.businessDate;
+  const sinceAt = guest.since || guest.createdAt;
+  const sinceDate = firstVisit && firstVisit < sinceAt.slice(0, 10) ? firstVisit : sinceAt;
+  const since = sinceLabel(sinceDate);
+  const sinceFull = formatDateCell(sinceDate);
   const bookHref = canBook && !guest.archived ? `/crm/hall?create=reservation&guest=${guest.id}` : null;
 
   /** Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»). */
@@ -411,7 +419,11 @@ export function GuestPage({
             ) : undefined
           }
         >
-          {since && <span className="text-sm text-muted-foreground">Гость {since}</span>}
+          {since && (
+            <span className="text-sm text-muted-foreground" data-tip={sinceFull ? `С нами с ${sinceFull}` : undefined}>
+              Гость {since}
+            </span>
+          )}
           {guest.archived && <StatusBadge>В архиве</StatusBadge>}
           {guest.data.regular && (
             <StatusBadge tone="accent" icon={<Gem />}>
@@ -520,7 +532,12 @@ export function GuestPage({
           </TabsContent>
 
           <TabsContent value="preferences">
-            <GuestPreferencesTab canDetails={guest.canDetails} visits={visitsError ? null : visits} summary={summary} />
+            <GuestPreferencesTab
+              canDetails={guest.canDetails}
+              notionPrefs={guest.notionPrefs}
+              visits={visitsError ? null : visits}
+              summary={summary}
+            />
           </TabsContent>
 
           <TabsContent value="visits">

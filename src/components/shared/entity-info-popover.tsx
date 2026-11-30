@@ -213,9 +213,9 @@ export function EntityInfoList({
 
   return (
         <dl className="flex flex-col gap-2">
-          {rows.map((r) => (
+          {rows.map((r, i) => (
             <div
-              key={r.label}
+              key={`${r.label}-${i}`}
               className="flex items-center justify-between gap-3 text-[13px]"
             >
               <dt className="text-muted-foreground">{r.label}</dt>

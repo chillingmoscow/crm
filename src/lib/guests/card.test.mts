@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { birthdayBadge, daysUntilBirthday, plural, sinceLabel } from "./card.ts";
+import { birthdayBadge, daysUntilBirthday, originGroups, plural, sinceLabel } from "./card.ts";
 
 test("дни до дня рождения", () => {
   assert.equal(daysUntilBirthday(30, 11, "2026-11-30"), 0);
@@ -29,4 +29,25 @@ test("с какого месяца гость", () => {
   assert.equal(sinceLabel("2025-03-03"), "с марта 2025");
   assert.equal(sinceLabel("2026-05-01T10:00:00Z"), "с мая 2026");
   assert.equal(sinceLabel("bad"), null);
+});
+
+test("источники: одна строка на источник и дату", () => {
+  assert.deepEqual(
+    originGroups([
+      { source: "notion", createdAt: "2021-05-06" },
+      { source: "notion", createdAt: "2021-05-06" },
+      { source: "glide", createdAt: "2021-05-06" },
+      { source: "notion", createdAt: "2022-01-02" },
+      { source: "notion", createdAt: "2021-05-06" },
+      { source: "bot", createdAt: null },
+      { source: "bot", createdAt: null },
+    ]),
+    [
+      { source: "notion", createdAt: "2021-05-06", pages: 3 },
+      { source: "glide", createdAt: "2021-05-06", pages: 1 },
+      { source: "notion", createdAt: "2022-01-02", pages: 1 },
+      { source: "bot", createdAt: null, pages: 2 },
+    ],
+  );
+  assert.deepEqual(originGroups([]), []);
 });

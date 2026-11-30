@@ -53,3 +53,6 @@ next-env.d.ts
 # Local browser verification artifacts (may contain private candidate data).
 /.playwright-cli/
 /output/playwright/
+
+# Выгрузка гостей из Notion, фото и манифест переноса — персональные данные.
+/tmp/notion-guests/

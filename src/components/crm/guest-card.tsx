@@ -147,7 +147,7 @@ const show = (v: unknown): string =>
 /** Превью как гость для аватара (фото и инициалы). */
 function previewGuest(p: GuestPreview): Guest {
   return {
-    id: "", revision: 0, qrId: null, legacyId: null, archived: false, createdAt: "", updatedAt: "",
+    id: "", revision: 0, qrId: null, legacyId: null, archived: false, createdAt: "", updatedAt: "", since: "",
     data: { name: p.name }, photoUrl: p.photoUrl,
   };
 }
@@ -643,6 +643,7 @@ export function useGuestCard({
               archived: false,
               createdAt: "",
               updatedAt: "",
+              since: "",
             }),
             data: draft,
             photoUrl,

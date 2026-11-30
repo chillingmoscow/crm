@@ -9,10 +9,11 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
+import { ToolbarCountButton } from "@/components/shared/toolbar-count-button";
 import {
   DataTable,
   TableColumnManager,
@@ -88,7 +89,7 @@ const dateTime = (v: string) =>
   });
 // ── Столбцы списка ───────────────────────────────────────────
 
-type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "updated";
+type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "since" | "updated";
 type SortKey = GuestFilters["sort"];
 
 const labels: Record<ColKey, string> = {
@@ -97,6 +98,7 @@ const labels: Record<ColKey, string> = {
   group: "Группа",
   discount: "Скидка",
   birthday: "День рождения",
+  since: "С нами с",
   updated: "Обновлено",
 };
 const columnConfig = [
@@ -105,10 +107,11 @@ const columnConfig = [
   { id: "group", defaultSize: 220 },
   { id: "discount", defaultSize: 110 },
   { id: "birthday", defaultSize: 170 },
+  { id: "since", defaultSize: 130 },
   { id: "updated", defaultSize: 150, defaultVisible: false },
 ];
 /** Столбцы, по которым сортирует сервер (id столбца = ключ сортировки). */
-const sortFields: SortKey[] = ["name", "group", "birthday", "updated"];
+const sortFields: SortKey[] = ["name", "group", "birthday", "since", "updated"];
 const pageSizes = [25, 50, 100] as const;
 
 function guestSource(g: Guest) {
@@ -133,7 +136,7 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial }: { initial: GuestList }) {
+export function GuestsClient({ initial, duplicates = 0 }: { initial: GuestList; duplicates?: number }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -388,6 +391,17 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
       },
     },
     {
+      // Дата первой карточки гостя: в CRM или раньше, в прежней базе (Notion, Glide).
+      id: "since",
+      header: labels.since,
+      size: 130,
+      minSize: 110,
+      cell: ({ row }) => {
+        const value = formatDateCell(row.original.since);
+        return value ? <span className="tabular-nums">{value}</span> : EMPTY;
+      },
+    },
+    {
       id: "updated",
       header: labels.updated,
       size: 150,
@@ -491,6 +505,15 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
                 >
                   <Archive />
                 </TableIconButton>
+                {data.canConfigure && duplicates > 0 && (
+                  // Кнопка-счётчик «Разбор дублей» (только владельцу, пока есть пары).
+                  <ToolbarCountButton
+                    href="/crm/guests/duplicates"
+                    icon={<Combine />}
+                    count={duplicates}
+                    label="Разбор дублей"
+                  />
+                )}
                 {data.canConfigure && (
                   <TableIconButton
                     label="Настройки гостей"

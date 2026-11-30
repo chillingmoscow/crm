@@ -37,6 +37,7 @@ import { scheduleGuestReads, processGuestRead } from "@/lib/guests/sync";
 import { scheduleSupplies, processSupplyRead } from "@/lib/supplies/sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
+import { processGuestQrStats } from "@/lib/guests/qr-stats";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -96,7 +97,11 @@ export async function POST(request: NextRequest) {
       nomenclatureErrors = 0,
       dishPhotoRuns = 0,
       dishPhotoErrors = 0,
-      dishPhotosDownloaded = 0;
+      dishPhotosDownloaded = 0,
+      guestQrRuns = 0,
+      guestQrErrors = 0,
+      guestQrPages = 0,
+      guestQrCards = 0;
     try {
       await scheduleStatisticsReports();
     } catch {
@@ -178,13 +183,31 @@ export async function POST(request: NextRequest) {
         rotation.error ||
         !Number.isInteger(rotation.data) ||
         Number(rotation.data) < 0 ||
-        Number(rotation.data) > 10
+        Number(rotation.data) > 11
       )
         throw new Error("Не удалось выбрать очередь");
       lane = Number(rotation.data);
     }
     const started = Date.now();
-    if (lane === 10) {
+    if (lane === 11) {
+      // Статистика клиентов Quick Resto: накопления (чеки) и даты регистрации,
+      // один ход до ~25 секунд (src/lib/guests/qr-stats.ts).
+      try {
+        const r = await processGuestQrStats();
+        if (!r.idle) {
+          guestQrRuns++;
+          guestQrPages += r.pages;
+          guestQrCards += r.created;
+          if (r.error) guestQrErrors++;
+        }
+      } catch (error) {
+        guestQrErrors++;
+        console.error(
+          "[guest-qr-stats] ход очереди:",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    } else if (lane === 10) {
       // Фото блюд из Quick Resto: один ход до ~25 секунд (dish-photo-sync.ts).
       try {
         const r = await processDishPhotos();
@@ -343,6 +366,7 @@ export async function POST(request: NextRequest) {
       guestSlices, guestErrors,
       supplySlices, supplyErrors,
       dishPhotoRuns, dishPhotoErrors,
+      guestQrRuns, guestQrErrors,
     ].some(Boolean);
     if (!nomenclatureBusy && (lane === 0 || !otherWork)) {
       while (Date.now() - started < 25000 && slices < 100) {
@@ -385,6 +409,10 @@ export async function POST(request: NextRequest) {
       dishPhotoRuns,
       dishPhotoErrors,
       dishPhotosDownloaded,
+      guestQrRuns,
+      guestQrErrors,
+      guestQrPages,
+      guestQrCards,
     });
   } catch {
     return NextResponse.json(

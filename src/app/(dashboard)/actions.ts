@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getCachedWorkstationState } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 
 export async function switchVenue(
@@ -11,6 +11,11 @@ export async function switchVenue(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Не авторизован" };
+  // Станция работает строго в своём заведении; профиль общий с телефоном,
+  // и смена заведения здесь переключила бы его и там.
+  const station = await getCachedWorkstationState();
+  if (station.kind === "station") return { error: "На рабочей станции заведение не меняется" };
+  if (station.kind === "error") return { error: "Не удалось сменить заведение. Попробуйте ещё раз" };
 
   // Verify user has access to this venue
   const { data: access } = await supabase

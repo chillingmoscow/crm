@@ -2,6 +2,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
+import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -76,10 +77,32 @@ export async function updateSession(request: NextRequest) {
   // навигации Next prefetch'ит несколько разделов сразу, и
   // параллельные запросы устраивают гонку ротации refresh-токена
   // Supabase SSR — их мы тоже не роняем на /login по transient-ошибке.
+  // Браузер рабочей станции обычным входом не работает: без входа — на экран
+  // станции (ПИН), а не на форму входа по почте.
+  const stationBrowser = request.cookies.has(WS_KEY_COOKIE);
+
   if (!user && !isPublicPath && !isTransientAuthFailure) {
     const url = request.nextUrl.clone();
-    url.pathname = "/login";
+    url.pathname = stationBrowser ? "/workstation" : "/login";
     return NextResponse.redirect(url);
+  }
+
+  // Вход в браузере станции, но не вход станции (закончился рабочий день,
+  // «Завершить работу» на другой вкладке, станцию отозвали) — на экран
+  // станции, он закроет этот вход. Проверка здесь, а не только в
+  // dashboard-layout: layout при переходах внутри приложения заново не
+  // выполняется. Ошибка проверки — не повод уводить: решит следующий запрос.
+  if (user && stationBrowser && !isPublicPath) {
+    const { data, error } = await supabase.rpc("workstation_context");
+    if (!error && data === null) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/workstation";
+      url.search = "";
+      const redirect = NextResponse.redirect(url);
+      // Обновлённые токены сессии не теряем: /workstation закроет её сам.
+      for (const cookie of supabaseResponse.cookies.getAll()) redirect.cookies.set(cookie);
+      return redirect;
+    }
   }
 
   if (user && (pathname === "/login" || pathname === "/register")) {

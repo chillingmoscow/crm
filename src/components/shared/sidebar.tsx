@@ -45,6 +45,7 @@ import { unsubscribePushForSignOut } from "@/lib/push/client";
 import { stopImpersonation } from "@/lib/impersonation/actions";
 import { toast } from "sonner";
 import { VenueSwitcher } from "@/components/shared/venue-switcher";
+import { useEndWork } from "@/components/shared/workstation/use-end-work";
 import { SupportReportDialog } from "@/components/shared/support-report-dialog";
 import { KbNavLink } from "@/app/(dashboard)/knowledge/_components/kb-nav-link";
 import { cn } from "@/lib/utils";
@@ -107,11 +108,20 @@ interface AppSidebarProps {
    *  из аккаунта недоступен: из чужой сессии выходить нечем — сначала
    *  нужно вернуться в свою. См. src/lib/impersonation. */
   isImpersonating?: boolean;
+  /** Вход рабочей станции: заведение не переключается, «выход» —
+   *  «Завершить работу» станции (обычный signOut закрыл бы вход сотрудника
+   *  на всех его устройствах и оставил бы вход станции незакрытым). */
+  workstation?: boolean;
 }
 
 export function AppSidebar(props: AppSidebarProps) {
   return (
-    <Sidebar collapsible="icon" className="border-r border-sidebar-border">
+    // Полоса станции и полоса режима просмотра — fixed сверху; меню тоже
+    // fixed и без сдвига уезжало бы под них верхней частью.
+    <Sidebar
+      collapsible="icon"
+      className="border-r border-sidebar-border top-[var(--impersonation-offset,0px)] h-[calc(100svh_-_var(--impersonation-offset,0px))]"
+    >
       <SidebarBody {...props} />
       <SidebarRail />
       <TogglePill />
@@ -166,6 +176,7 @@ function SidebarBody({
   actsInWorkCount: initialActsInWorkCount = 0,
   kbSidebarHidden = false,
   isImpersonating = false,
+  workstation = false,
 }: AppSidebarProps) {
   // activeRoleName / accountName в SidebarBody не нужны — раньше
   // прокидывались в ProfileMenu для верхнего user-блока, который убран.
@@ -207,7 +218,13 @@ function SidebarBody({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
 
+  const stationEnd = useEndWork();
+
   const handleSignOut = async () => {
+    if (workstation) {
+      stationEnd.end();
+      return;
+    }
     // Из чужой шкуры выйти нельзя — только вернуться в свою. Иначе пришлось
     // бы решать, чью сессию мы гасим и что делать с билетом, а это ровно
     // тот узел, из которого росли баги. Здесь просто нет второй ветки:
@@ -344,13 +361,13 @@ function SidebarBody({
         )}
       >
         {modern ? (
-          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} />
+          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} />
         ) : collapsed ? (
           <div aria-hidden className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
             <Building2 className="w-[18px] h-[18px]" />
           </div>
         ) : (
-          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} />
+          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} />
         )}
         {modern && !collapsed && (
           <span className={appearance.navCaption}>Рабочее пространство</span>
@@ -442,6 +459,7 @@ function SidebarBody({
             <ProfileMenu
               onSignOut={handleSignOut}
               isImpersonating={isImpersonating}
+              workstation={workstation}
               onClose={() => setUserMenuOpen(false)}
               onOpenSupport={() => setSupportOpen(true)}
             />
@@ -479,6 +497,7 @@ function SidebarBody({
             <ProfileMenu
               onSignOut={handleSignOut}
               isImpersonating={isImpersonating}
+              workstation={workstation}
               onClose={() => setUserMenuOpen(false)}
               onOpenSupport={() => setSupportOpen(true)}
             />
@@ -810,13 +829,20 @@ function ProfileMenu({
   onClose,
   onOpenSupport,
   isImpersonating = false,
+  workstation = false,
 }: {
   onSignOut: () => void;
   onClose: () => void;
   onOpenSupport: () => void;
   isImpersonating?: boolean;
+  workstation?: boolean;
 }) {
   const modern = useWorkspaceAppearance();
+  const signOutLabel = isImpersonating
+    ? "Вернуться к себе"
+    : workstation
+      ? "Завершить работу"
+      : "Выйти из аккаунта";
   if (modern) {
     return (
       <PopoverContent align="start" side="top" sideOffset={12} className={appearance.profileMenu}>
@@ -838,7 +864,7 @@ function ProfileMenu({
         </div>
         <button type="button" className={appearance.profileSignout} onClick={() => { onClose(); onSignOut(); }}>
           {isImpersonating ? <Eye size={16} /> : <LogOut size={16} />}
-          {isImpersonating ? "Вернуться к себе" : "Выйти из аккаунта"}
+          {signOutLabel}
         </button>
       </PopoverContent>
     );
@@ -932,7 +958,7 @@ function ProfileMenu({
           ) : (
             <LogOut className="w-3.5 h-3.5" />
           )}
-          {isImpersonating ? "Вернуться к себе" : "Выйти из аккаунта"}
+          {signOutLabel}
         </button>
       </div>
     </PopoverContent>

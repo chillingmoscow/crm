@@ -1,7 +1,6 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { WS_KEY_COOKIE, WS_REQUEST_COOKIE } from "@/lib/workstation/key";
 import { closeStationSession, openPinSession, readStation } from "@/lib/workstation/session";
@@ -15,14 +14,18 @@ export async function loginWithPin(pin: string): Promise<ActionResult<void>> {
   }, "Не удалось войти по ПИНу");
 }
 
-/** Закончить работу на станции: закрыть вход и вернуть на экран станции. */
-export async function endWork(): Promise<ActionResult<void>> {
-  const result = await actionResult(async () => {
-    const closed = await closeStationSession("manual");
-    if (!closed.ok) throw new Error(closed.error);
-  }, "Не удалось завершить работу");
-  if (!result.ok) return result;
-  redirect("/workstation");
+/**
+ * Закончить работу на станции: закрыть вход и вернуть на экран станции.
+ *
+ * Возвращает адрес, клиент уходит на него полной перезагрузкой (сбросить
+ * Router Cache прошлого входа). Уходим всегда: `closeStationSession("manual")`
+ * выходит из браузера и тогда, когда база не закрыла запись, — «Попробуйте
+ * ещё раз» ничего бы не дало, а незакрытую запись потом закроет touch.
+ */
+export async function endWork(): Promise<{ next: "/workstation" }> {
+  const closed = await closeStationSession("manual");
+  if (!closed.ok) console.error("endWork: вход станции не закрыт в базе", closed.error);
+  return { next: "/workstation" };
 }
 
 /**

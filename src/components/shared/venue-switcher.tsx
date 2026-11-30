@@ -38,6 +38,8 @@ function venueSubtitle(venue: Venue): string {
 type Props = {
   venues: Venue[];
   activeVenueId: string | null;
+  /** Рабочая станция: работает строго в своём заведении, выбора нет. */
+  locked?: boolean;
 };
 
 // Deterministic palette for venue tiles. The active venue uses primary
@@ -80,7 +82,7 @@ function VenueTile({ venue, isActive }: { venue: Venue; isActive: boolean }) {
   );
 }
 
-export function VenueSwitcher({ venues, activeVenueId }: Props) {
+export function VenueSwitcher({ venues, activeVenueId, locked = false }: Props) {
   const modern = useWorkspaceAppearance();
   const [isOpen, setIsOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -107,6 +109,42 @@ export function VenueSwitcher({ venues, activeVenueId }: Props) {
     });
   };
 
+  const triggerBody = (
+    <>
+      <div className={cn("flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shrink-0", modern && appearance.venueMonogram)}>
+        {modern ? (activeVenue?.venue_name.trim().charAt(0).toUpperCase() || <Building2 size={18} />) : <Building2 className="w-4 h-4" />}
+      </div>
+      <div className="flex flex-col min-w-0 flex-1 gap-0 text-left">
+        <span className="truncate text-[13px] font-bold leading-tight">
+          {activeVenue?.venue_name ?? (locked ? "Заведение станции" : "Выберите заведение")}
+        </span>
+        {activeVenue?.role_name && (
+          <span className="truncate text-xs text-muted-foreground leading-tight">
+            {modern ? activeVenue.role_name : venueSubtitle(activeVenue)}
+          </span>
+        )}
+      </div>
+    </>
+  );
+  const triggerClass = cn(modern && appearance.venueTrigger, modern && collapsed && appearance.venueIconTrigger);
+
+  if (locked) {
+    return (
+      <SidebarMenu>
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            asChild
+            size="lg"
+            tooltip={activeVenue?.venue_name ?? "Заведение станции"}
+            className={cn("cursor-default hover:bg-transparent active:bg-transparent", triggerClass)}
+          >
+            <div>{triggerBody}</div>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    );
+  }
+
   return (
     <SidebarMenu>
       <SidebarMenuItem>
@@ -117,21 +155,9 @@ export function VenueSwitcher({ venues, activeVenueId }: Props) {
               tooltip={activeVenue?.venue_name ?? "Заведение"}
               disabled={isPending}
               aria-label={`Выбрать заведение: ${activeVenue?.venue_name ?? "Заведение"}`}
-              className={cn("data-[state=open]:bg-sidebar-accent", modern && appearance.venueTrigger, modern && collapsed && appearance.venueIconTrigger)}
+              className={cn("data-[state=open]:bg-sidebar-accent", triggerClass)}
             >
-              <div className={cn("flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shrink-0", modern && appearance.venueMonogram)}>
-                {modern ? (activeVenue?.venue_name.trim().charAt(0).toUpperCase() || <Building2 size={18} />) : <Building2 className="w-4 h-4" />}
-              </div>
-              <div className="flex flex-col min-w-0 flex-1 gap-0 text-left">
-                <span className="truncate text-[13px] font-bold leading-tight">
-                  {activeVenue?.venue_name ?? "Выберите заведение"}
-                </span>
-                {activeVenue?.role_name && (
-                  <span className="truncate text-xs text-muted-foreground leading-tight">
-                    {modern ? activeVenue.role_name : venueSubtitle(activeVenue)}
-                  </span>
-                )}
-              </div>
+              {triggerBody}
               <ChevronsUpDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
             </SidebarMenuButton>
           </PopoverTrigger>

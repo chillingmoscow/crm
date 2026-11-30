@@ -2,7 +2,17 @@ import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { CardAsideProvider } from "@/components/shared/card-layout";
 import { CARD_ASIDE_COOKIE } from "@/components/shared/card-layout-cookie";
-import { getCachedUser, getCachedActiveAccountId, getCachedPermissions, createClient } from "@/lib/supabase/server";
+import {
+  getCachedUser,
+  getCachedActiveAccountId,
+  getCachedPermissions,
+  getCachedWorkstationState,
+  createClient,
+} from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { currentStationSessionId, readStation } from "@/lib/workstation/session";
+import { WorkstationBar } from "@/components/shared/workstation/workstation-bar";
+import { WORKSTATION_BAR_HEIGHT } from "@/components/shared/workstation/bar-height";
 import { SidebarInset } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppSidebar } from "@/components/shared/sidebar";
@@ -40,8 +50,13 @@ export default async function DashboardLayout({
   ]);
   if (!user) redirect("/login");
 
-  // profile + venues in parallel — saves one sequential round-trip
-  const [{ data: profile }, { data: venues }] = await Promise.all([
+  // Рабочая станция. Server Component cookie не пишет, поэтому здесь только
+  // решаем, куда уйти; закрывают входы /workstation и база.
+  // Ошибка проверки — не повод решать: исправный вход не закрываем.
+  // profile + venues + вход станции параллельно — один круг до базы.
+  const [stationState, stationKey, { data: profile }, { data: venues }] = await Promise.all([
+    getCachedWorkstationState(),
+    readStation(),
     supabase
       .from("profiles")
       .select("first_name, last_name, active_venue_id, avatar_url")
@@ -49,8 +64,26 @@ export default async function DashboardLayout({
       .maybeSingle(),
     supabase.rpc("get_user_venues"),
   ]);
+  if (stationKey && stationState.kind === "none") {
+    // Браузер станции, а вход не станции (прошёл рабочий день, вход по почте,
+    // запись закрыта) — станция обычным входом не работает. Экран станции
+    // закроет этот вход и попросит ПИН.
+    redirect("/workstation");
+  }
+  if (
+    stationState.kind === "station" &&
+    (!stationKey || stationKey.stationId !== stationState.context.stationId)
+  ) {
+    // Вход станции без её ключа — его унесли в другой браузер (дизайн §2):
+    // база закрывает вход и блокирует станцию.
+    if (await flagForeignStationSession()) redirect("/login");
+    return <StationSessionElsewhere />;
+  }
+  const workstation = stationState.kind === "station" ? stationState.context : null;
 
-  let activeVenueId = profile?.active_venue_id ?? null;
+  // На станции заведение — заведение станции, а не выбранное в профиле
+  // (профиль общий с телефоном сотрудника). Так же считает и база.
+  let activeVenueId = workstation?.venueId ?? profile?.active_venue_id ?? null;
 
   // Safety net: sync pending invitations only for users without an active venue.
   if (!activeVenueId) {
@@ -173,6 +206,7 @@ export default async function DashboardLayout({
   // readActiveImpersonation сверяет билет и с пользователем, и с
   // session_id: билет, переживший выход из аккаунта, до баннера не дойдёт.
   const activeImpersonation = await readActiveImpersonation();
+  const topBarOffset = workstation ? WORKSTATION_BAR_HEIGHT : activeImpersonation ? 49 : 0;
 
   return (
     // delayDuration=500 — задержка перед показом, чтобы tooltip не
@@ -190,14 +224,22 @@ export default async function DashboardLayout({
       // Баннер режима просмотра — fixed, поэтому из потока он выпадает и
       // накрыл бы верх сайдбара и контента. Освобождаем ему место отступом
       // на всём враппере; box-border оставляет общую высоту равной экрану.
-      className={activeImpersonation ? "pt-[var(--impersonation-offset)]" : undefined}
+      // Полоса станции устроена так же и занимает то же место.
+      className={topBarOffset ? "pt-[var(--impersonation-offset)]" : undefined}
       style={
-        activeImpersonation
-          ? ({ "--impersonation-offset": "49px" } as React.CSSProperties)
+        topBarOffset
+          ? ({ "--impersonation-offset": `${topBarOffset}px` } as React.CSSProperties)
           : undefined
       }
     >
-      {activeImpersonation && (
+      {workstation && (
+        <WorkstationBar
+          stationName={workstation.stationName}
+          venueName={workstation.venueName}
+          userName={workstation.userName || userName}
+        />
+      )}
+      {!workstation && activeImpersonation && (
         <ImpersonationBanner
           targetName={userName}
           roleName={activeRoleName}
@@ -222,6 +264,7 @@ export default async function DashboardLayout({
         actsInWorkCount={actsInWorkCount}
         kbSidebarHidden={kbSidebarHidden}
         isImpersonating={Boolean(activeImpersonation)}
+        workstation={Boolean(workstation)}
       />
       {/* min-w-0: SidebarInset и вложенный <main> — флекс-элементы с
           дефолтным min-width:auto. Без этого широкий потомок (напр. таблица
@@ -237,7 +280,8 @@ export default async function DashboardLayout({
             {/* Top bar: [trigger | breadcrumb] … [actions | bell].
                 На /knowledge скрывается — KB рендерит собственный topbar
                 (см. components/shared/dashboard-topbar.tsx). */}
-            {!activeImpersonation && <PushPromptBanner initial={pushPrompt} />}
+            {/* Станция — общий компьютер: уведомления вошедшего сюда не подписываем. */}
+            {!activeImpersonation && !workstation && <PushPromptBanner initial={pushPrompt} />}
             <DashboardTopbar />
             <CommandPaletteProvider userPermissions={userPermissions} activeRoleCode={activeRoleCode} />
             <TableWidthProvider value={tableWidths}>
@@ -252,5 +296,36 @@ export default async function DashboardLayout({
     </TooltipProvider>
     </CardAsideProvider>
     </WorkspaceAppearance>
+  );
+}
+
+/** Отметить вход станции, открытый без ключа станции. `false` — не удалось. */
+async function flagForeignStationSession(): Promise<boolean> {
+  const sessionId = await currentStationSessionId();
+  if (!sessionId) return false;
+  try {
+    const { error } = await createAdminClient().rpc("workstation_flag_foreign", { p_session: sessionId });
+    if (error) console.error("workstation_flag_foreign", error.code, error.message);
+    return !error;
+  } catch (error) {
+    console.error("workstation_flag_foreign", error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
+/**
+ * Вход станции в чужом браузере, а отметить его в базе не вышло: данные не
+ * показываем. На /login не уводим — живой вход вернул бы оттуда сюда же.
+ */
+function StationSessionElsewhere() {
+  return (
+    <main className="flex min-h-svh items-center justify-center bg-background p-6">
+      <div className="max-w-sm text-center">
+        <h1 className="text-xl font-semibold">Вход рабочей станции</h1>
+        <p className="mt-2 text-[13px] text-muted-foreground">
+          Этот вход открыт на рабочей станции заведения и здесь не работает. Обновите страницу
+        </p>
+      </div>
+    </main>
   );
 }

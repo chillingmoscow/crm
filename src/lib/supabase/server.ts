@@ -95,3 +95,54 @@ export const getCachedPermissionChecker = cache(async () => {
   const codes = new Set(await getCachedPermissions());
   return (code: string) => codes.has(code);
 });
+
+/** Вход рабочей станции: где и кто работает (RPC `workstation_context`). */
+export type WorkstationContext = {
+  stationId: string;
+  stationName: string;
+  venueId: string;
+  venueName: string;
+  userName: string;
+};
+
+/**
+ * Состояние входа станции на этот запрос — один раз на RSC-дерево.
+ * `error` — RPC не ответил: решения по нему не принимаем (ни выхода, ни
+ * блокировки), иначе временный сбой закрыл бы исправный вход станции.
+ */
+export const getCachedWorkstationState = cache(
+  async (): Promise<
+    { kind: "station"; context: WorkstationContext } | { kind: "none" } | { kind: "error" }
+  > => {
+    try {
+      const supabase = await createClient();
+      const { data, error } = await supabase.rpc("workstation_context");
+      if (error) return { kind: "error" };
+      if (data === null) return { kind: "none" };
+      const context = parseWorkstationContext(data);
+      return context ? { kind: "station", context } : { kind: "error" };
+    } catch {
+      return { kind: "error" };
+    }
+  },
+);
+
+/** Вход станции или `null` — обычный вход (или проверить не удалось). */
+export const getCachedWorkstation = cache(async (): Promise<WorkstationContext | null> => {
+  const state = await getCachedWorkstationState();
+  return state.kind === "station" ? state.context : null;
+});
+
+function parseWorkstationContext(data: unknown): WorkstationContext | null {
+  if (!data || typeof data !== "object") return null;
+  const row = data as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  if (!text(row.stationId) || !text(row.venueId)) return null;
+  return {
+    stationId: text(row.stationId),
+    stationName: text(row.stationName),
+    venueId: text(row.venueId),
+    venueName: text(row.venueName),
+    userName: text(row.userName),
+  };
+}

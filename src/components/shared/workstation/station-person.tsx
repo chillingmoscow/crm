@@ -38,7 +38,7 @@ export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
     return (
       <IconTooltip label="Рабочая станция" description={place} side="right">
         <div
-          tabIndex={0}
+          role="img"
           aria-label={`Рабочая станция: ${place}`}
           className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground"
         >
@@ -102,14 +102,14 @@ export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
   }
 
   return (
-    <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2">
+    <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 py-1">
       <span ref={avatarRef} className="inline-flex">
         <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
       </span>
       <span ref={nameRef} className="truncate text-[13px] font-semibold leading-tight">
         {name}
       </span>
-      <Button variant="outline" size="sm" disabled={pending} onClick={end} className="col-start-2 justify-self-start">
+      <Button variant="outline" size="sm" disabled={pending} onClick={end} className="col-start-2 w-full">
         <LogOut />
         Завершить работу
       </Button>

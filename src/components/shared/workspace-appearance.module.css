@@ -32,7 +32,8 @@
   padding: 12px;
 }
 /* Станция: под именем — кнопка «Завершить работу», подвал выше. */
-.workspace [data-sidebar="footer"][data-station] {
+.workspace [data-sidebar="footer"][data-station],
+.modernFooter[data-station] {
   height: auto;
 }
 .workspace [data-dashboard-topbar] {

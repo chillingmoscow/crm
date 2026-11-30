@@ -456,7 +456,10 @@ function SidebarBody({
       {workstation ? (
         // Меню профиля на станции нет: кто вошёл и выход — на виду. Высота
         // не 64px: станции не открывают базу знаний, стыковать не с чем.
-        <SidebarFooter data-station="" className="border-t border-sidebar-border p-2 group-data-[collapsible=icon]:p-3">
+        <SidebarFooter
+          data-station=""
+          className={cn("border-t border-sidebar-border p-2 group-data-[collapsible=icon]:p-3", modern && appearance.modernFooter)}
+        >
           <StationSidebarFooter collapsed={collapsed} />
         </SidebarFooter>
       ) : (

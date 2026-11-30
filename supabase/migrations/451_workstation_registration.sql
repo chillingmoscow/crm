@@ -226,9 +226,9 @@ end $$;
 create function public.workstation_create(p_venue uuid,p_name text) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare uid uuid;nm text:=trim(coalesce(p_name,''));a uuid;w uuid;c jsonb;begin
+ uid:=private.ws_require_manager(p_venue);
  -- Порядок блокировок как в workstation_activate: сначала общая, потом строки.
  perform pg_advisory_xact_lock(hashtext('workstation_activation'));
- uid:=private.ws_require_manager(p_venue);
  if length(nm) not between 1 and 60 then raise exception 'Название станции — от 1 до 60 символов';end if;
  select account_id into a from public.venues where id=p_venue and archived_at is null;
  if a is null then raise exception 'Заведение не найдено';end if;
@@ -243,12 +243,12 @@ end $$;
 create function public.workstation_new_code(p_station uuid) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare w private.workstations;v uuid;uid uuid;c jsonb;begin
- -- Порядок блокировок как в workstation_activate: сначала общая, потом строка станции.
- perform pg_advisory_xact_lock(hashtext('workstation_activation'));
- -- Право — до блокировки строки: без права чужую станцию не держим.
+ -- Право — до любых блокировок: без права чужую станцию не держим.
  select venue_id into v from private.workstations where id=p_station;
  if v is null then raise exception 'Станция не найдена';end if;
  uid:=private.ws_require_manager(v);
+ -- Порядок блокировок как в workstation_activate: сначала общая, потом строка станции.
+ perform pg_advisory_xact_lock(hashtext('workstation_activation'));
  select * into w from private.workstations where id=p_station for update;
  if w.status='revoked' then raise exception 'Станция отозвана — новый код не выдать';end if;
  c:=private.ws_issue_code(w.id,uid);

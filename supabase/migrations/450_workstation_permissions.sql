@@ -455,7 +455,20 @@ create policy accounts_insert_not_station on public.accounts as restrictive for 
 
 -- Снимаем по факту, а не по известным именам: на проде политика могла называться иначе,
 -- и пропущенная по имени оставила бы обход владельца. Ниже пересоздаём нужные.
-do $$declare p record;begin
+-- Незнакомая политика — расхождение прода с миграциями: отказ до того, как что-то снято
+-- (миграция идёт одной транзакцией), чтобы её разобрали руками, а не потеряли молча.
+do $$declare p record;bad text;begin
+ select string_agg(format('%s.%s (%s, %s)',tablename,policyname,cmd,permissive),', ' order by tablename,policyname) into bad
+  from pg_policies where schemaname='public'
+   and tablename in('integration_connections','integration_external_snapshots','integration_import_runs','external_entity_links','departments','roles')
+   and (qual like '%owner_id%' or with_check like '%owner_id%')
+   and policyname not in(
+    'integration_connections_owner_select','integration_connections_owner_insert','integration_connections_owner_update',
+    'integration_external_snapshots_owner_select','integration_external_snapshots_owner_insert','integration_external_snapshots_owner_update',
+    'integration_import_runs_owner_select','integration_import_runs_owner_insert','integration_import_runs_owner_update',
+    'external_entity_links_owner_select','external_entity_links_owner_insert','external_entity_links_owner_update',
+    'departments_select_archived_owner','roles_select_archived_owner');
+ if bad is not null then raise exception 'Незнакомая политика с прямой проверкой владельца, разберите до выкатки: %',bad;end if;
  for p in select tablename,policyname from pg_policies where schemaname='public'
    and tablename in('integration_connections','integration_external_snapshots','integration_import_runs','external_entity_links','departments','roles')
    and (qual like '%owner_id%' or with_check like '%owner_id%') loop

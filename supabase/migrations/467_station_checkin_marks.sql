@@ -121,8 +121,12 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
   -- Человек уже отметился сегодня без смены (смену поставили позже или пришёл заранее):
   -- смена достаётся самой ранней такой отметке, новая не пишется — иначе опоздание
   -- считалось бы по повторному вводу ПИНа, а ранняя отметка висела бы без смены.
-  select * into m from public.payroll_station_marks x
+  -- Только отметке не раньше чем за 4 часа до начала смены (то же окно, что у выбора
+  -- смены): утренняя отметка при вечерней смене остаётся без смены — её разбирает управляющий.
+  select x.* into m from public.payroll_station_marks x
+   join public.schedule_shifts s on s.id=sh
    where x.employee_id=e.id and x.business_date=d and x.shift_id is null
+     and x.marked_at>=s.starts_at-interval '4 hours' and x.marked_at<s.ends_at
    order by x.marked_at,x.fact_id limit 1;
   if m.id is not null then
    update public.payroll_station_marks set shift_id=sh where id=m.id returning * into m;

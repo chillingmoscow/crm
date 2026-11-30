@@ -88,6 +88,22 @@ test("the shift goes to the person's earliest suitable mark", () => {
   ]);
 });
 
+test("an early shiftless mark does not take an evening shift; the mark before the shift does", () => {
+  // 08:00 без смены; смену 18:00–23:00 поставили позже; ПИН в 17:50 записал отметку со сменой.
+  const evening = shift({ starts_at: "2026-11-25T15:00:00.000Z", ends_at: "2026-11-25T20:00:00.000Z" });
+  const rows = stationAttendance([
+    mark({ shift_id: null, marked_at: "2026-11-25T05:00:00.000Z" }),
+    mark({ fact_id: STATION_FACT_MIN + 1, shift_id: "s", marked_at: "2026-11-25T14:50:00.000Z" }),
+  ], [evening], [staff], date, tz, hour);
+  assert.deepEqual(rows.map((r) => [r.starts_at, r.shift_id, r.status, r.issue]), [
+    ["2026-11-25T05:00:00.000Z", null, "unplanned", "Отметка без смены"],
+    ["2026-11-25T14:50:00.000Z", "s", "confirmed", null],
+  ]);
+  // Отметка, записанная на смену, но дальше 4 часов от неё, смену не держит.
+  const [far] = stationAttendance([mark({ marked_at: "2026-11-25T05:00:00.000Z" })], [evening], [staff], date, tz, hour);
+  assert.deepEqual([far.shift_id, far.status], [null, "unplanned"]);
+});
+
 test("a recorded shift moved to another working day is not kept; the mark is relinked by the rule", () => {
   const moved = shift({ starts_at: "2026-11-26T16:00:00.000Z", ends_at: "2026-11-26T23:00:00.000Z" });
   const [alone] = stationAttendance([mark()], [moved], [staff], date, tz, hour);

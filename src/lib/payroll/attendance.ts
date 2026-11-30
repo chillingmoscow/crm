@@ -256,7 +256,9 @@ export function stationAttendance(
       const inside = pool.filter((s) => Date.parse(s.starts_at) <= at && Date.parse(s.ends_at) > at);
       return inside.length ? inside : pool.length === 1 && near(pool[0]) ? pool : [];
     };
-    const recorded = sameDay.find((s) => s.id === m.shift_id);
+    // Смена из отметки — только своя смена этого дня и не дальше SAME_DAY_GAP, как у
+    // отметок Quick Resto.
+    const recorded = sameDay.find((s) => s.id === m.shift_id && near(s));
     const free = (s: Shift) => !taken.has(`${e.id}:${s.id}`);
     const candidates = recorded && free(recorded) ? [recorded] : byRule(sameDay.filter(free));
     const shift = candidates.length === 1 ? candidates[0] : null;

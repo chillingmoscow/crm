@@ -226,6 +226,25 @@ do $$declare r jsonb;s uuid;first public.payroll_station_marks;begin
  raise notice 'PASS: no shift';
 end $$;
 
+-- Утренняя отметка без смены (за 8 часов до вечерней смены) смене не достаётся: ПИН перед
+-- сменой пишет новую отметку со сменой, утренняя остаётся без смены для управляющего.
+do $$declare r jsonb;u uuid:=gen_random_uuid();e uuid;s uuid;early public.payroll_station_marks;begin
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
+  values(u,'authenticated','authenticated','wsci-'||u||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,last_name,gender,active_venue_id)values(u,'Елена','Ранняя','female',pg_temp.id('vh'))
+  on conflict(id)do update set first_name=excluded.first_name,gender=excluded.gender;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(u,pg_temp.id('vh'),pg_temp.id('rs'),'active','5107');
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(pg_temp.id('a'),pg_temp.id('vh'),'Елена Ранняя','Официант',u)returning id into e;
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)
+  values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.d(),e,null,now()-interval '8 hours',pg_temp.id('w'),u)returning * into early;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),u,pg_temp.id('rs'),'QA вечер поздно',now()+interval '10 minutes',now()+interval '5 hours',true)returning id into s;
+ r:=pg_temp.mark('5107');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=s and pg_temp.marks(e)=2,'far shiftless mark is not attached: '||r::text);
+ perform pg_temp.ok((select shift_id from public.payroll_station_marks where id=early.id) is null,'early mark stays shiftless');
+ raise notice 'PASS: early shiftless mark';
+end $$;
+
 -- Подменный по ПИНу кассы — во время загрузки дня: отметка пишется, день остаётся loading
 -- и пересчитается после загрузки.
 do $$declare r jsonb;begin

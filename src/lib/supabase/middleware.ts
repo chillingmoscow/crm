@@ -43,6 +43,7 @@ export async function updateSession(request: NextRequest) {
     "/auth/revoke-email-change",
     "/invite/accept",
     "/set-password",
+    "/workstation",
   ];
   const isPublicPath = publicPaths.some((path) => pathname.startsWith(path));
 

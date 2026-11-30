@@ -12,8 +12,7 @@ import {
   type GuestConfiguration,
   type GuestFriend,
   type GuestNote,
-  type GuestDuplicate,
-  type GuestDuplicateList,
+  NOTION_PREF_KEYS,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { usualTimeText } from "@/lib/guests/usual-time";
@@ -266,84 +265,6 @@ async function uploadGuestPhotoImpl(venue: string, form: FormData) {
   return { path, url: mediaUrl("crm-guest-photos", path) };
 }
 
-/** Разбор дублей открыт только владельцу аккаунта (как настройки гостей). */
-async function isOwner(s: Awaited<ReturnType<typeof scope>>) {
-  const r = await s.db.rpc("is_account_owner", { p_account_id: s.account });
-  return !r.error && r.data === true;
-}
-const NOT_OWNER = "Разбор дублей доступен владельцу";
-// Пара из базы: проверяем то, на что опирается экран; кривая строка пропускается,
-// а не роняет весь список. Остальные поля гостя — как у списка гостей.
-const dupSideSchema = z
-  .object({ id: z.string().uuid(), data: z.object({}).passthrough(), visits: z.number().int().min(0) })
-  .passthrough();
-const dupRowSchema = z.object({
-  id: z.string().uuid(),
-  source: z.enum(["notion", "phone_conflict"]),
-  a: dupSideSchema,
-  b: dupSideSchema,
-});
-async function loadGuestDuplicatesImpl(expectedVenue?: string): Promise<GuestDuplicateList> {
-  const s = await scope(expectedVenue);
-  if (!(await isOwner(s))) return { venueId: s.venueId, canReview: false, open: 0, rows: [] };
-  const r = await s.db.rpc("crm_guest_dup_list", { p_venue: s.venueId });
-  if (r.error) throw Error(r.error.message);
-  const data = r.data as { open?: unknown; rows?: unknown };
-  const rows = (Array.isArray(data?.rows) ? data.rows : []).flatMap((row) => {
-    const p = dupRowSchema.safeParse(row);
-    return p.success ? [p.data as unknown as GuestDuplicate] : [];
-  });
-  return {
-    venueId: s.venueId,
-    canReview: true,
-    open: typeof data?.open === "number" ? data.open : rows.length,
-    rows: await Promise.all(
-      rows.map(async (p) => ({
-        ...p,
-        a: await photo(s, p.a),
-        b: await photo(s, p.b),
-      })),
-    ),
-  };
-}
-async function decideGuestDuplicateImpl(input: {
-  id: string;
-  action: "merge" | "keep";
-  /** Оставляемая карточка; для «Разные люди» — необязательна. */
-  keepId?: string;
-  /** Вторая карточка пары, как её видел владелец: пару могло перевести слияние. */
-  otherId?: string;
-  request: string;
-  venue?: string;
-}): Promise<{ status: "merged" | "kept" }> {
-  const s = await scope(input.venue);
-  if (!(await isOwner(s))) throw Error(NOT_OWNER);
-  const f = readValue(
-    z
-      .object({
-        id: z.string().uuid(),
-        action: z.enum(["merge", "keep"]),
-        keepId: z.string().uuid().optional(),
-        otherId: z.string().uuid().optional(),
-        request: z.string().uuid(),
-        venue: z.string().uuid().optional(),
-      })
-      .strict(),
-    input,
-  );
-  if (f.action === "merge" && (!f.keepId || !f.otherId)) throw Error("Выберите карточку, которую оставить");
-  const r = await s.db.rpc("crm_guest_dup_decide", {
-    p_venue: s.venueId,
-    p_id: f.id,
-    p_action: f.action,
-    p_keep: f.keepId ?? null,
-    p_other: f.otherId ?? null,
-    p_request: f.request,
-  });
-  if (r.error) throw Error(r.error.message);
-  return { status: (r.data as { status?: unknown })?.status === "merged" ? "merged" : "kept" };
-}
-
 // Действия, вызываемые из браузера, не бросают исключение: в рабочей сборке
 // Next.js заменил бы русский текст ошибки (например, «Гость с таким телефоном
 // уже есть») английской заглушкой. Клиент разворачивает результат `unwrapAction`.
@@ -416,6 +337,60 @@ export async function guestFriendCommand(input: {
     return { changed: (r.data as { changed?: unknown })?.changed === true };
   }, "Не удалось сохранить знакомство");
 }
+/**
+ * Подсказки для «Настольных игр» и «Игр PlayStation»: различные значения поля
+ * у живых гостей аккаунта (не больше 500 на поле, по алфавиту).
+ */
+export async function loadGuestGameSuggestions(
+  venue: string,
+): Promise<ActionResult<{ boardGames: string[]; consoleGames: string[] }>> {
+  return actionResult(async () => {
+    const s = await scope(venue);
+    const [board, playstation] = await Promise.all(
+      (["boardGames", "consoleGames"] as const).map((key) =>
+        s.db.rpc("crm_guest_option_values", { p_venue: s.venueId, p_key: key }),
+      ),
+    );
+    if (board.error) throw Error(board.error.message);
+    if (playstation.error) throw Error(playstation.error.message);
+    const list = z.array(z.string()).catch([]);
+    return { boardGames: list.parse(board.data), consoleGames: list.parse(playstation.data) };
+  }, "Не удалось загрузить варианты игр");
+}
+/**
+ * Убрать устаревшую отметку «Из Notion»: одно значение (`value`) или всю строку
+ * (`value: null`). Ревизия гостя не меняется — карточку после этого перечитывают.
+ */
+export async function removeGuestNotionPref(input: {
+  venue: string;
+  guest: string;
+  key: string;
+  value: string | null;
+}): Promise<ActionResult<{ removed: number }>> {
+  return actionResult(async () => {
+    const s = await scope(input.venue);
+    const f = readValue(
+      z
+        .object({
+          venue: z.string(),
+          guest: z.string().uuid(),
+          key: z.enum(NOTION_PREF_KEYS),
+          value: z.string().trim().min(1).max(4000).nullable(),
+        })
+        .strict(),
+      input,
+    );
+    const r = await s.db.rpc("crm_guest_notion_pref_remove", {
+      p_venue: s.venueId,
+      p_guest: f.guest,
+      p_key: f.key,
+      p_value: f.value,
+    });
+    if (r.error) throw Error(r.error.message);
+    const removed = (r.data as { removed?: unknown })?.removed;
+    return { removed: typeof removed === "number" ? removed : 0 };
+  }, "Не удалось убрать отметку");
+}
 /** Поиск гостей по имени для «Знакомых» (первые 10 из базы гостей). */
 export async function findGuests(venue: string, query: string): Promise<ActionResult<GuestFriend[]>> {
   return actionResult(async () => {
@@ -483,31 +458,4 @@ export async function uploadGuestPhoto(
   form: FormData,
 ): Promise<ActionResult<{ path: string; url: string }>> {
   return actionResult(() => uploadGuestPhotoImpl(venue, form), "Не удалось загрузить фотографию");
-}
-/** Открытые пары «Разбора дублей» (только владельцу); `expectedVenue` — заведение экрана. */
-export async function loadGuestDuplicates(
-  expectedVenue?: string,
-): Promise<ActionResult<GuestDuplicateList>> {
-  return actionResult(() => loadGuestDuplicatesImpl(expectedVenue), "Не удалось загрузить пары гостей");
-}
-/**
- * Сколько пар ждёт разбора — для кнопки в списке гостей. Вызывается только для
- * владельца (`canConfigure`): остальным база ответит отказом.
- */
-export async function guestDuplicateCount(expectedVenue?: string): Promise<ActionResult<number>> {
-  return actionResult(async () => {
-    const s = await scope(expectedVenue);
-    const r = await s.db.rpc("crm_guest_dup_count", { p_venue: s.venueId });
-    if (r.error) throw Error(r.error.message);
-    return typeof r.data === "number" ? r.data : 0;
-  }, "Не удалось узнать число пар гостей");
-}
-/** Решение по паре: `merge` — оставить `keepId`, второго объединить в него; `keep` — разные люди. */
-export async function decideGuestDuplicate(
-  input: Parameters<typeof decideGuestDuplicateImpl>[0],
-): Promise<ActionResult<{ status: "merged" | "kept" }>> {
-  return actionResult(
-    () => decideGuestDuplicateImpl(input),
-    input.action === "merge" ? "Не удалось объединить карточки" : "Не удалось сохранить решение",
-  );
 }

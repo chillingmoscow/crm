@@ -9,11 +9,10 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { ToolbarCountButton } from "@/components/shared/toolbar-count-button";
 import {
   DataTable,
   TableColumnManager,
@@ -136,7 +135,7 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial, duplicates = 0 }: { initial: GuestList; duplicates?: number }) {
+export function GuestsClient({ initial }: { initial: GuestList }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -505,15 +504,6 @@ export function GuestsClient({ initial, duplicates = 0 }: { initial: GuestList; 
                 >
                   <Archive />
                 </TableIconButton>
-                {data.canConfigure && duplicates > 0 && (
-                  // Кнопка-счётчик «Разбор дублей» (только владельцу, пока есть пары).
-                  <ToolbarCountButton
-                    href="/crm/guests/duplicates"
-                    icon={<Combine />}
-                    count={duplicates}
-                    label="Разбор дублей"
-                  />
-                )}
                 {data.canConfigure && (
                   <TableIconButton
                     label="Настройки гостей"

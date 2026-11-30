@@ -292,3 +292,72 @@ export function additionalNeedsRefresh(
     (r) => r.business_date.startsWith(month.slice(0, 7)) && r.state !== "ready",
   );
 }
+
+/** Месяц «YYYY-MM», сдвинутый на `n` месяцев. */
+function shiftMonth(month: string, n: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+export type MonthlyTrendPoint = {
+  month: string;
+  value: number | null;
+  /** Тот же месяц год назад, по тем же числам; null — данных год назад нет. */
+  yearAgo: number | null;
+  /** Пояснение к сравнению: «по 29-е», «год назад — 15 дн. с данными». */
+  yearAgoNote: string | null;
+};
+
+/**
+ * Показатель по месяцам со сравнением с тем же месяцем год назад.
+ * `sum` — сумма за месяц (прибавка, выручка), `avg` — среднее за день с
+ * данными (количества, баллы). Месяц, в котором данные кончаются раньше
+ * последнего числа (идущий), сравнивается с прошлым годом по то же число:
+ * иначе неполный ноябрь сравнивался бы с полным.
+ */
+export function monthlyTrend(
+  rows: AdditionalRow[],
+  key: string,
+  mode: "sum" | "avg",
+): MonthlyTrendPoint[] {
+  const byMonth = new Map<string, AdditionalRow[]>();
+  for (const r of rows) {
+    const m = r.date.slice(0, 7);
+    const list = byMonth.get(m);
+    if (list) list.push(r);
+    else byMonth.set(m, [r]);
+  }
+  const measure = (list: AdditionalRow[]) => {
+    const sum = additionalTotal(list, key);
+    if (sum.value === null) return { value: null, known: 0 };
+    return {
+      value: mode === "sum" ? sum.value : Math.round((sum.value / sum.known) * 100) / 100,
+      known: sum.known,
+    };
+  };
+  return [...byMonth.keys()].sort().map((month) => {
+    const list = byMonth.get(month)!;
+    const current = measure(list);
+    const withData = list.filter((r) => additionalValue(r, key) !== null).map((r) => r.date).sort();
+    const lastDay = withData.at(-1)?.slice(8, 10) ?? null;
+    const prevMonth = shiftMonth(month, -12);
+    const [py, pm] = prevMonth.split("-").map(Number);
+    const prevLength = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+    const cutoff = lastDay === null ? null : Math.min(Number(lastDay), prevLength);
+    const prevList = (byMonth.get(prevMonth) ?? []).filter(
+      (r) => cutoff === null || Number(r.date.slice(8, 10)) <= cutoff,
+    );
+    const prev = current.value === null ? { value: null, known: 0 } : measure(prevList);
+    const notes: string[] = [];
+    if (prev.value !== null && cutoff !== null && cutoff < prevLength) notes.push(`по ${cutoff}-е`);
+    if (prev.value !== null && mode === "sum" && cutoff !== null && prev.known < Math.min(current.known, cutoff))
+      notes.push(`год назад — ${prev.known} дн. с данными`);
+    return {
+      month,
+      value: current.value,
+      yearAgo: prev.value,
+      yearAgoNote: notes.length ? notes.join(", ") : null,
+    };
+  });
+}

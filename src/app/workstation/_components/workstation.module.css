@@ -1,0 +1,194 @@
+/* Экраны рабочей станции — по утверждённому макету
+   (docs/superpowers/specs/assets/2026-11-30-workstation-screens.html), движение —
+   docs/motion.md: --ease-soft, прорисовка линий — --ease-draw. Цвета — токены.
+   При prefers-reduced-motion общее правило в globals.css сводит длительности и
+   задержки к нулю: всё сразу встаёт в конечное положение. Порядок шагов
+   входа ведёт скрипт (pin-screen.tsx), он же сокращает приветствие. */
+
+/* Экран сменился (подключение → готово → ПИН): проявление с подъёмом 12px. */
+@keyframes ws-screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+}
+.screen {
+  animation: ws-screen-in 550ms var(--ease-soft) both;
+}
+
+/* Неверный код или ПИН: клетки (точки) встряхиваются. */
+@keyframes ws-shake {
+  20%,
+  60% {
+    translate: -6px 0;
+  }
+  40%,
+  80% {
+    translate: 6px 0;
+  }
+}
+.shake {
+  animation: ws-shake 400ms;
+}
+
+/* Проявление с подъёмом 8px; задержка — inline style. */
+@keyframes ws-up {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.up {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: ws-up 600ms var(--ease-soft) forwards;
+}
+
+/* «Готово»: кольцо прорисовывается, затем галочка. */
+@keyframes ws-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.okRing {
+  stroke-dasharray: 283;
+  stroke-dashoffset: 283;
+  animation: ws-draw 1s var(--ease-draw) 150ms forwards;
+}
+.okTick {
+  stroke-dasharray: 60;
+  stroke-dashoffset: 60;
+  animation: ws-draw 500ms var(--ease-draw) 950ms forwards;
+}
+
+/* 16 цветных точек разлетаются от кольца; смещение — --x / --y. */
+@keyframes ws-burst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(0.6);
+  }
+}
+.burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  opacity: 0;
+  animation: ws-burst 1.1s var(--ease-soft) 1.15s forwards;
+}
+
+/* Вход: точки ПИНа слетаются в центр (сдвиг — inline style). */
+.dot {
+  transition:
+    background-color 200ms,
+    transform 500ms var(--ease-soft);
+}
+
+/* Заголовок, ошибка и клавиатура уходят, пока точки слетаются. */
+.away {
+  opacity: 0;
+  transform: scale(0.95);
+  transition:
+    opacity 300ms,
+    transform 400ms;
+  transition-delay: 150ms;
+  pointer-events: none;
+}
+
+/* Точка, в которую слились четыре, вырастает. */
+@keyframes ws-merge {
+  to {
+    transform: scale(7);
+  }
+}
+.merge {
+  animation: ws-merge 420ms var(--ease-soft) forwards;
+}
+
+/* Аватар проявляется из 0,6 с лёгким выдохом через 1,06. */
+@keyframes ws-avatar-in {
+  0% {
+    opacity: 0;
+    scale: 0.6;
+  }
+  50% {
+    opacity: 1;
+    scale: 1.06;
+  }
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.avatarIn {
+  animation: ws-avatar-in 600ms var(--ease-soft) both;
+}
+
+/* Кольцо вокруг аватара прорисовывается. */
+.avatarRing {
+  stroke-dasharray: 408;
+  stroke-dashoffset: 408;
+  animation: ws-draw 900ms var(--ease-draw) forwards;
+}
+
+/* Аватар с кольцом поднимается, освобождая место приветствию. */
+.lift {
+  transition: translate 600ms var(--ease-soft);
+}
+.lifted {
+  translate: 0 -70px;
+}
+
+/* «Доброй смены, Аня!» — по буквам, шаг 28 мс (задержка — inline style). */
+.letter {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(14px);
+  animation: ws-up 500ms var(--ease-soft) forwards;
+}
+
+/* Полоска до перехода в «Резервы». */
+@keyframes ws-fade-in {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.pbar {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: ws-fade-in 400ms ease 1.1s forwards;
+}
+@keyframes ws-fill {
+  to {
+    transform: scaleX(1);
+  }
+}
+.pbarFill {
+  transform: scaleX(0);
+  transform-origin: left center;
+  animation: ws-fill 3.2s linear 1.2s forwards;
+}
+
+/* Уход в «Резервы»: приветствие гаснет и чуть поднимается. */
+.greetOut {
+  opacity: 0;
+  transform: translateY(-10px);
+  transition:
+    opacity 300ms,
+    transform 300ms;
+}
+
+/* Без движения: разлёт точек и полоска не нужны. */
+@media (prefers-reduced-motion: reduce) {
+  .burst,
+  .pbar {
+    display: none;
+  }
+}

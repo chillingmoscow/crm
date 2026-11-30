@@ -1,0 +1,309 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+
+import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-workstation-heartbeat";
+import { cn } from "@/lib/utils";
+import { writeArrival } from "@/lib/workstation/arrival";
+import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
+import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
+import { EntryGreeting, type EntryPhase } from "./entry-greeting";
+import { PIN_LENGTH, PinDots, PinKeypad } from "./pin-pad";
+import { StationScreen, StationSubtitle, StationTitle } from "./station-top";
+import { useRefState } from "./use-ref-state";
+import styles from "./workstation.module.css";
+
+const STALE_FAILED = "Не удалось завершить прежний вход. Обновите страницу";
+const LAST_GREETING_KEY = "ws_last_greeting";
+const HALL = "/crm/hall";
+
+/** Пауза после четвёртой цифры до ответа на экране (как в макете). */
+const SUBMIT_PAUSE_MS = 250;
+/** Встряска и очистка точек после отказа. */
+const SHAKE_MS = 450;
+/** Шаги анимации входа от успешного ответа, мс (макет). */
+const AT_MERGE = 560;
+const AT_AVATAR = 900;
+const AT_GREET = 1700;
+/** Приветствие целиком: подъём + буквы ~1,2 с, полоска 3,2 с. */
+const AT_LEAVE = AT_GREET + 1200 + 3300;
+/** Без движения приветствие держится 1,5 с. */
+const REDUCED_HOLD_MS = 1500;
+
+type Phase = "input" | "gather" | EntryPhase;
+
+function readLastGreeting(): string | null {
+  try {
+    return window.localStorage.getItem(LAST_GREETING_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveLastGreeting(phrase: string): void {
+  try {
+    window.localStorage.setItem(LAST_GREETING_KEY, phrase);
+  } catch {
+    // Без хранилища фраза может повториться — не страшно.
+  }
+}
+
+/**
+ * Вход в работу по ПИНу на подключённой станции: четыре точки, клавиатура
+ * 3×4 и ввод с физической клавиатуры. После четвёртой цифры — `loginWithPin`;
+ * отказ — точки краснеют, встряхиваются, текст с сервера. Успех — анимация
+ * входа по макету: точки слетаются → одна вырастает в аватар → «Доброй
+ * смены, <имя>!» по буквам, фраза, полоска → «Резервы» (клик, Enter — сразу).
+ */
+export function PinScreen({
+  top,
+  stale: staleProp,
+  signedIn,
+}: {
+  top: string;
+  stale: boolean;
+  /** Вход станции уже открыт (страницу перерисовал ответ на вход по ПИНу). */
+  signedIn: boolean;
+}) {
+  const router = useRouter();
+  useWorkstationHeartbeat();
+
+  const [pin, pinRef, setPin] = useRefState("");
+  const [error, setError] = useState<string | null>(null);
+  const [shake, setShake] = useState(false);
+  const [busy, busyRef, setBusy] = useRefState(false);
+  const [pressed, setPressed] = useState<string | null>(null);
+  // Пока прежний вход не закрыт, вводить ПИН рано: иначе он гонялся бы с выходом.
+  // Закрытие прежнего входа само перерисует страницу уже со `stale: false`;
+  // ждём ответа на свой вызов, а не нового пропа — поэтому значение первого показа.
+  const [stale] = useState(staleProp);
+  const [ready, readyRef, setReady] = useRefState(!stale);
+
+  const [phase, phaseRef, setPhase] = useRefState<Phase>("input");
+  const [leaving, setLeaving] = useState(false);
+  const [person, setPerson] = useState<StationPerson | null>(null);
+  const [phrase, setPhrase] = useState("");
+  const [gather, setGather] = useState<{ x: number; y: number }[] | null>(null);
+
+  const dotsRef = useRef<HTMLDivElement>(null);
+  const avatarRef = useRef<HTMLDivElement>(null);
+  const timers = useRef<number[]>([]);
+  const pressTimer = useRef<number | null>(null);
+
+  const later = useCallback((ms: number, fn: () => void) => {
+    timers.current.push(window.setTimeout(fn, ms));
+  }, []);
+  const clearTimers = useCallback(() => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+  }, []);
+  useEffect(
+    () => () => {
+      clearTimers();
+      if (pressTimer.current) window.clearTimeout(pressTimer.current);
+    },
+    [clearTimers],
+  );
+
+  useEffect(() => {
+    if (!stale) return;
+    let cancelled = false;
+    void endStaleSession()
+      .then((result) => {
+        if (cancelled) return;
+        if (!result.ok) {
+          // Текст отказа уже говорит «попробуйте ещё раз» — здесь путь один: обновить страницу.
+          setError(STALE_FAILED);
+          return;
+        }
+        setReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setError(STALE_FAILED);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stale, setReady]);
+
+  // Вход открыт, а приветствия нет (страницу перерисовали вне нашего входа) —
+  // здесь делать нечего, уходим в «Резервы».
+  useEffect(() => {
+    if (signedIn && phaseRef.current === "input" && !busyRef.current) router.replace(HALL);
+  }, [signedIn, phaseRef, busyRef, router]);
+
+  /** Уход в «Резервы» (по таймеру, клику, Enter). */
+  const leave = useCallback(() => setLeaving(true), []);
+
+  // Где сейчас аватар — для «прилёта в полосу», затем переход.
+  useEffect(() => {
+    if (!leaving || !person) return;
+    clearTimers();
+    const rect = avatarRef.current?.getBoundingClientRect();
+    if (rect) {
+      writeArrival({
+        x: rect.left,
+        y: rect.top,
+        size: rect.width,
+        initials: person.initials,
+        avatarUrl: person.avatarUrl,
+        firstName: person.firstName,
+        at: Date.now(),
+      });
+    }
+    router.replace(HALL);
+  }, [leaving, person, router, clearTimers]);
+
+  /** Успешный вход: анимация по шагам макета. */
+  const enter = useCallback(
+    (who: StationPerson) => {
+      const next = tidyPhrase(pickGreeting(who.gender, readLastGreeting()));
+      saveLastGreeting(next);
+      setPerson(who);
+      setPhrase(next);
+      router.prefetch(HALL);
+      if (who.avatarUrl) new Image().src = who.avatarUrl;
+
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setPhase("greet");
+        later(REDUCED_HOLD_MS, leave);
+        return;
+      }
+
+      // 1. Точки слетаются в центр экрана.
+      const root = dotsRef.current?.closest("[data-station-screen]")?.getBoundingClientRect();
+      const dots = dotsRef.current ? Array.from(dotsRef.current.children) : [];
+      if (root) {
+        const cx = root.left + root.width / 2;
+        const cy = root.top + root.height / 2;
+        setGather(
+          dots.map((d) => {
+            const r = d.getBoundingClientRect();
+            return { x: cx - (r.left + r.width / 2), y: cy - (r.top + r.height / 2) };
+          }),
+        );
+      }
+      setPhase("gather");
+      // 2. Сливаются в одну, она вырастает. 3. Аватар и кольцо. 4. Подъём и приветствие.
+      later(AT_MERGE, () => setPhase("merge"));
+      later(AT_AVATAR, () => setPhase("avatar"));
+      later(AT_GREET, () => setPhase("greet"));
+      later(AT_LEAVE, leave);
+    },
+    [later, leave, router, setPhase],
+  );
+
+  const submit = useCallback(
+    async (value: string) => {
+      setBusy(true);
+      const started = Date.now();
+      let outcome: { ok: true; person: StationPerson } | { ok: false; error: string };
+      try {
+        const result = await loginWithPin(value);
+        outcome = result.ok ? { ok: true, person: result.data } : { ok: false, error: result.error };
+      } catch {
+        outcome = { ok: false, error: "Не удалось войти по ПИНу. Проверьте соединение" };
+      }
+      later(Math.max(0, SUBMIT_PAUSE_MS - (Date.now() - started)), () => {
+        if (outcome.ok) {
+          enter(outcome.person);
+          return;
+        }
+        setError(outcome.error);
+        setShake(true);
+        later(SHAKE_MS, () => {
+          setShake(false);
+          setPin("");
+          setBusy(false);
+        });
+      });
+    },
+    [enter, later, setBusy, setPin],
+  );
+
+  const press = useCallback(
+    (key: string) => {
+      const phase = phaseRef.current;
+      if (phase !== "input") {
+        // Пропуск — когда уже ясно, кто вошёл (точки слетелись).
+        if ((key === "Enter" || key === " ") && phase !== "gather") leave();
+        return;
+      }
+      if (busyRef.current || !readyRef.current) return;
+      if (/^\d$/.test(key) || key === "Backspace") {
+        setPressed(key);
+        if (pressTimer.current) window.clearTimeout(pressTimer.current);
+        pressTimer.current = window.setTimeout(() => setPressed(null), 150);
+      }
+      if (/^\d$/.test(key)) {
+        const pin = pinRef.current;
+        if (pin.length >= PIN_LENGTH) return;
+        const next = pin + key;
+        setError(null);
+        setPin(next);
+        if (next.length === PIN_LENGTH) void submit(next);
+      } else if (key === "Backspace") {
+        setPin(pinRef.current.slice(0, -1));
+      }
+    },
+    [phaseRef, busyRef, readyRef, pinRef, setPin, submit, leave],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (/^\d$/.test(e.key) || e.key === "Backspace" || e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        press(e.key);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [press]);
+
+  const entering = phase !== "input";
+  const greeting = phase === "merge" || phase === "avatar" || phase === "greet";
+
+  return (
+    <StationScreen top={top}>
+      <div className="flex flex-col items-center">
+        <div className={cn(entering && styles.away)}>
+          <StationTitle className="text-[30px]">Войти в работу</StationTitle>
+          <StationSubtitle className="mt-1.5">ПИН — тот же, что на кассе</StationSubtitle>
+        </div>
+        <PinDots
+          ref={dotsRef}
+          length={pin.length}
+          error={shake}
+          gather={entering ? gather : null}
+          hidden={greeting}
+        />
+        <p
+          role="alert"
+          className={cn("mt-2.5 h-[18px] text-center text-[13px] text-destructive", entering && styles.away)}
+        >
+          {error}
+        </p>
+        <PinKeypad
+          className={cn(entering && styles.away)}
+          pressed={pressed}
+          disabled={busy || !ready || entering}
+          onKey={press}
+        />
+      </div>
+      {person && greeting && (
+        <EntryGreeting ref={avatarRef} phase={phase} leaving={leaving} person={person} phrase={phrase} />
+      )}
+      {/* Клик в любом месте во время приветствия — сразу в «Резервы». */}
+      {greeting && (
+        <button
+          type="button"
+          aria-label="Перейти к работе"
+          className="absolute inset-0 z-10 cursor-pointer focus-visible:outline-none"
+          onClick={leave}
+        />
+      )}
+    </StationScreen>
+  );
+}

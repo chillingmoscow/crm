@@ -115,7 +115,7 @@ function parseTouch(data: unknown): WorkstationTouch {
  */
 export async function openPinSession(
   pin: string,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
   const station = await readStation();
   if (!station) return { ok: false, error: "Станция не узнана" };
 
@@ -213,7 +213,7 @@ export async function openPinSession(
       error: touch.status === "blocked" ? "Станция заблокирована" : "Станция не узнана",
     };
   }
-  return { ok: true };
+  return { ok: true, userId };
 }
 
 const CLOSE_RETRY = "Не удалось завершить работу. Попробуйте ещё раз";

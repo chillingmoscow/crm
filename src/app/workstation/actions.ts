@@ -2,16 +2,59 @@
 
 import { cookies } from "next/headers";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { personInitials } from "@/lib/format/initials";
+import { avatarImageUrl } from "@/lib/people/avatar-thumb";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { WS_KEY_COOKIE } from "@/lib/workstation/key";
 import { closeStationSession, openPinSession, readStation } from "@/lib/workstation/session";
 
-/** Вход в работу по ПИНу. После успеха клиент сам переходит в «Зал». */
-export async function loginWithPin(pin: string): Promise<ActionResult<void>> {
+/** Кого приветствовать после входа по ПИНу. */
+export type StationPerson = {
+  firstName: string;
+  initials: string;
+  /** Фото для круга 112px (копия 256px через оптимизатор) или `null`. */
+  avatarUrl: string | null;
+  gender: "male" | "female" | null;
+};
+
+/**
+ * Вход в работу по ПИНу. Возвращает, кого приветствовать (имя, инициалы,
+ * фото, пол для фразы); после приветствия клиент сам переходит в «Резервы».
+ */
+export async function loginWithPin(pin: string): Promise<ActionResult<StationPerson>> {
   return actionResult(async () => {
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
     const result = await openPinSession(pin);
     if (!result.ok) throw new Error(result.error);
+    return readStationPerson(result.userId);
   }, "Не удалось войти по ПИНу");
+}
+
+/**
+ * Имя, фото и пол вошедшего — admin-клиентом по его id (у `profiles` чтение
+ * по списку колонок). Вход уже открыт, поэтому сбой чтения его не отменяет:
+ * приветствие обойдётся без имени.
+ */
+async function readStationPerson(userId: string): Promise<StationPerson> {
+  try {
+    const { data, error } = await createAdminClient()
+      .from("profiles")
+      .select("first_name, last_name, avatar_url, photo_url, gender")
+      .eq("id", userId)
+      .maybeSingle();
+    if (error) throw error;
+    const firstName = data?.first_name?.trim() ?? "";
+    const photo = data?.avatar_url ?? data?.photo_url ?? null;
+    return {
+      firstName,
+      initials: personInitials([firstName, data?.last_name ?? ""].join(" ")),
+      avatarUrl: photo ? avatarImageUrl(photo, 256) : null,
+      gender: data?.gender === "male" || data?.gender === "female" ? data.gender : null,
+    };
+  } catch (error) {
+    console.error("loginWithPin: профиль не прочитан", error instanceof Error ? error.message : error);
+    return { firstName: "", initials: "?", avatarUrl: null, gender: null };
+  }
 }
 
 /**

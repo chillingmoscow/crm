@@ -1,11 +1,12 @@
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { AuthAlert, AuthHeader } from "@/app/(auth)/_components/auth-ui";
 import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { readStation, touchStation, type WorkstationTouch } from "@/lib/workstation/session";
-import { WorkstationPin } from "./_components/workstation-pin";
-import { WorkstationRequest } from "./_components/workstation-request";
+import { ActivationScreen } from "./_components/activation-screen";
+import { PinScreen } from "./_components/pin-screen";
+import { StationScreen, StationSubtitle, StationTitle } from "./_components/station-top";
 
 export const dynamic = "force-dynamic";
 
@@ -13,17 +14,17 @@ const CHECK_FAILED = "Не удалось проверить станцию. О�
 
 function CheckFailed({ message }: { message: string }) {
   return (
-    <>
-      <AuthHeader title="Рабочая станция" />
-      <AuthAlert>{message}</AuthAlert>
-    </>
+    <StationScreen top="Sheerly · Рабочая станция">
+      <StationTitle>Рабочая станция</StationTitle>
+      <StationSubtitle className="text-destructive">{message}</StationSubtitle>
+    </StationScreen>
   );
 }
 
 /**
  * Экран станции. Server Component не пишет cookie, поэтому здесь только
  * читаем состояние; всё, что меняет cookie (забыть ключ, закрыть чужой вход,
- * создать запрос), делает клиент через route handler и server actions.
+ * подключить станцию кодом), делает клиент через route handler и server actions.
  */
 export default async function WorkstationPage() {
   const supabase = await createClient();
@@ -48,39 +49,38 @@ export default async function WorkstationPage() {
     }
   }
 
+  // Ключ был, но станцию отключили, заблокировали или не узнали — «Станция
+  // отключена» и клетки для нового кода; ключа нет — просто подключение.
   if (touch.status !== "ok" && touch.status !== "rotate") {
-    const disabled = touch.status === "blocked" || touch.status === "revoked";
-    return (
-      <WorkstationRequest
-        notice={disabled ? "Станция отключена. Зарегистрируйте компьютер заново" : null}
-        dropKey={hasKey}
-      />
-    );
+    return <ActivationScreen disabled={hasKey} dropKey={hasKey} />;
   }
 
-  // Ключ верный. Вход станции уже открыт — сразу в «Зал»; иной вход в
+  // Ключ верный. Вход станции уже открыт — сразу в «Резервы»; иной вход в
   // браузере станции — остаток прошлого дня, его закроет клиент.
   let stale = false;
+  let signedIn = false;
   if (sessionId) {
     const { data: context, error: contextError } = await supabase.rpc("workstation_context");
     // Ошибку не принимаем за «входа станции нет»: иначе исправный вход закрылся бы как остаток дня.
     if (contextError) return <CheckFailed message={CHECK_FAILED} />;
     // Вход станции, но другой станции (ключ в браузере сменился) — тоже остаток.
     const contextStation = (context as { stationId?: unknown } | null)?.stationId;
-    if (context && contextStation === station?.stationId) redirect("/crm/hall");
-    stale = true;
+    if (context && contextStation === station?.stationId) {
+      // Вход по ПИНу — server action, он меняет cookie, и Next перерисовывает
+      // страницу в том же ответе. Редирект здесь оборвал бы приветствие: в этом
+      // случае отдаём тот же экран, «Резервы» откроет клиент после приветствия.
+      // Обычный заход на страницу — сразу в «Резервы».
+      if (!(await headers()).has("next-action")) redirect("/crm/hall");
+      signedIn = true;
+    } else {
+      stale = true;
+    }
   }
 
-  const admin = createAdminClient();
-  const [account, venue] = await Promise.all([
-    touch.accountId
-      ? admin.from("accounts").select("name").eq("id", touch.accountId).maybeSingle()
-      : null,
-    touch.venueId
-      ? admin.from("venues").select("name").eq("id", touch.venueId).maybeSingle()
-      : null,
-  ]);
-  const title = [account?.data?.name, "Рабочая станция", venue?.data?.name].filter(Boolean).join(" · ");
+  const venue = touch.venueId
+    ? await createAdminClient().from("venues").select("name").eq("id", touch.venueId).maybeSingle()
+    : null;
+  const top = ["Рабочая станция", touch.name, venue?.data?.name].filter(Boolean).join(" · ");
 
-  return <WorkstationPin title={title} stationName={touch.name ?? null} stale={stale} />;
+  return <PinScreen top={top} stale={stale} signedIn={signedIn} />;
 }

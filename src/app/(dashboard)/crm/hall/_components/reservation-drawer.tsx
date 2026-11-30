@@ -1,45 +1,37 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
-import Link from "next/link";
 import {
-  Armchair, Ban, Cake, Car, Check, ChevronRight, Clock, Crown, Flame, Gem, MessageSquare, Quote, ScanFace, SquareParking, UserX,
+  Ban, Check, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useGuestCard } from "@/components/crm/guest-card";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
-import { formatRub } from "@/components/shared/money";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { DrawerSection, DrawerStatus, DrawerSummary, DrawerSummaryItem } from "@/components/ui/drawer-blocks";
+import { DrawerStatus } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
-import { formatPhoneDisplay } from "@/lib/format/phone";
-import { pluralRu } from "@/lib/format/plural";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import {
-  departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary, type DepartureWindow,
+  departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
 } from "@/lib/hall/mini-card";
-import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { reservationBadge } from "@/lib/hall/reservations";
 import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
-import { BookingStepGuest } from "./booking-step-guest";
-import { reservationCommand } from "./hall-actions";
+import { guestCardActions, reservationCommand } from "./hall-actions";
 import { useHall, type ReservationIntent } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
-import { CHANNEL } from "./reservations-view";
-import { firstName, GuestAvatar, guestCount, NO_GUEST } from "./table-card";
-import { usePassMark } from "./use-pass-mark";
+import { ReservationViewBody, useReservationHeader } from "./reservation-view";
+import { firstName } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
 /**
@@ -47,9 +39,11 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * прототип `hostess-floor.html`). Открывается по брони, выбранной в «Столах»,
  * «Резервах» или «Таймлайне» (`selectReservation`).
  *
- * Шапка: гость, статус, телефон и группа, «Карточка гостя ›». Сводка: сидят
- * (таймер и полоска срока) или время, стол, депозит, откуда, машины, пропуск
- * на парковку (за 10 минут до резерва с машинами — галочка «Пропуск заказан»),
+ * Шапка: гость, статус, телефон и группа. Имя гостя — кнопка (синеет при наведении,
+ * DS «Кликабельное имя»): полная карточка гостя (`useGuestCard`) открывается в этой
+ * же панели режимом «guest», «Назад» возвращает к резерву. Аватар с фото по
+ * наведению показывает крупное фото. Сводка: сидят
+ * (таймер и полоска срока) или время, стол, депозит, откуда, машины,
  * пожелания; метки гостя; «Что важно знать»; история одной полосой. У
  * посадки без гостя — поиск, чтобы записать визит гостю (`update` с `guest`).
  *
@@ -78,7 +72,7 @@ export function ReservationDrawer({ open, reservationId, intent, onClose }: {
   return <ReservationPanel r={r} gone={live === null} open={open && live !== null} intent={intent} onClose={onClose} />;
 }
 
-type Mode = "view" | "edit" | "move";
+type Mode = "view" | "edit" | "move" | "guest";
 const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
 type ConfirmKind = "no_show" | "cancel";
 /** Открытое подтверждение: что и по какой ревизии брони (её видела хостес, открывая окно). */
@@ -104,7 +98,8 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const pastAct = isPast && wide && !gone && ((r.state === "booked" && day.canCancel) || (r.state === "seated" && day.canManage));
 
   const [mode, setModeState] = useState<Mode>("view");
-  const shownMode: Mode = canAct ? mode : "view";
+  // Карточку гостя смотрят и без права менять резервы (телефон, прошедший день).
+  const shownMode: Mode = mode === "guest" || canAct ? mode : "view";
   const [error, setError] = useState<string | null>(null);
   // Содержимое въезжает при смене режима, а не при открытии панели (её выезд — свой).
   const [switched, setSwitched] = useState(false);
@@ -119,11 +114,26 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
   const { arriving, arrive, lateAsk, finish, undo, requestFor, forget } = useReservationActions();
+  // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
+  // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
+  // см. CLAUDE.md про запись адреса во время действия).
+  const card = useGuestCard({
+    venueId: hall.venueId,
+    actions: guestCardActions,
+    onChanged: () => hall.refresh(),
+    onClosed: toView,
+    onBack: () => card.requestClose(),
+    allowArchive: false,
+  });
+  // Шапка карточки гостя — сразу из резерва (имя, фото, группа), тело — заглушкой до ответа.
+  const openGuestCard = (g: HallGuest) => {
+    setMode("guest");
+    void card.openGuest(g.id, { name: g.name, photoUrl: g.photoUrl, group: g.group, discount: g.discount });
+  };
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
   const badge = reservationBadge(r, day.reservations, nowMin, isToday, isPast);
-  const name = guest?.name ?? NO_GUEST;
 
   // «Не пришли» и «Отменить бронь»: подтверждение с необязательной причиной.
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -272,6 +282,8 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
       setExtendOpen(true);
     } else if ((intent === "cancel" || intent === "no_show") && (canAct || pastAct) && r.state === "booked") {
       openConfirm(intent);
+    } else if (intent === "guest" && r.guest && hall.canViewGuests) {
+      openGuestCard(r.guest);
     }
     // Только при открытии панели: дальше шаги переключают кнопки.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -420,22 +432,35 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     );
   })();
 
+  const header = useReservationHeader(r, tables);
   const viewParts: PanelParts = {
-    title: name,
-    description: headerLine(r, day.canSeeDetails) || undefined,
+    title: header.title,
+    description: header.description,
     body: (
-      <ViewBody
+      <ReservationViewBody
         r={r}
-        tables={tables}
         error={error}
         attach={attachable ? { value: attach, onChange: setAttach } : null}
+        onOpenGuest={openGuestCard}
       />
     ),
     footer: viewFooter,
     dirty: false,
   };
-  const parts = shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : viewParts;
-  const { guard, dialog } = useDiscardGuard(shownMode === "edit" && edit.parts.dirty, "Изменения резерва не сохранятся.");
+  const guestParts: PanelParts = {
+    title: card.title,
+    description: card.description,
+    body: card.body,
+    footer: card.footer,
+    dirty: card.dirty,
+    stepKey: card.detail ? "ready" : "loading",
+  };
+  const parts =
+    shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : shownMode === "guest" ? guestParts : viewParts;
+  const { guard, dialog } = useDiscardGuard(
+    (shownMode === "edit" && edit.parts.dirty) || (shownMode === "guest" && card.dirty),
+    shownMode === "guest" ? "Изменения карточки гостя не сохранятся." : "Изменения резерва не сохранятся.",
+  );
   backGuard.current = guard;
   // Окно подтверждения уходит с прежними текстами (после «Отменить бронь» не мелькает «неявка»).
   const shownConfirm = useExitValue(confirm?.kind ?? null);
@@ -461,9 +486,10 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         }}
         title={parts.title}
         description={parts.description}
-        titleLeading={shownMode === "view" ? <GuestAvatar guest={guest} /> : undefined}
-        titleAccessory={shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : undefined}
-        headerMeta={shownMode === "view" && guest && hall.canViewGuests ? <GuestLink id={guest.id} /> : undefined}
+        titleLeading={shownMode === "guest" ? card.titleLeading : undefined}
+        titleAccessory={
+          shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : shownMode === "guest" ? card.titleAccessory : undefined
+        }
         headerBottom={parts.headerBottom}
         onEscapeKeyDown={(e) => {
           // Esc закрыл раскрытый список (время, поиск гостя) — панель остаётся.
@@ -477,6 +503,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         </div>
       </EditDrawer>
       {dialog}
+      {card.dialogs}
       <LateArrivalDialog ask={lateAsk} />
       <ConfirmDialog
         open={confirm !== null}
@@ -512,252 +539,6 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         </Field>
       </ConfirmDialog>
     </>
-  );
-}
-
-/** Подзаголовок шапки: телефон (с правом) и группа со скидкой; без гостя — нет (в заголовке «Гость без брони»). */
-function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
-  const g = r.guest;
-  if (!g) return "";
-  const parts: string[] = [];
-  if (canSeeDetails && g.phone) parts.push(formatPhoneDisplay(g.phone));
-  if (g.group) parts.push(g.discount ? `${g.group}, скидка ${g.discount}%` : g.group);
-  return parts.join(" · ");
-}
-
-function GuestLink({ id }: { id: string }) {
-  return (
-    <Link
-      href={`/crm/guests?guest=${id}`}
-      className="group inline-flex items-center gap-0.5 rounded-sm text-[13px] font-medium text-brand outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      Карточка гостя
-      <ChevronRight className="size-3.5 transition-transform duration-200 ease-[var(--ease-soft)] group-hover:translate-x-0.5" />
-    </Link>
-  );
-}
-
-function ViewBody({
-  r,
-  tables,
-  error,
-  attach,
-}: {
-  r: HallDayReservation;
-  tables: HallTable[];
-  error: string | null;
-  /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
-  attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
-}) {
-  const { day, nowMin, isToday, isPast, today } = useHall();
-  const wide = useWideScreen();
-  const passMark = usePassMark();
-  const guest = r.guest;
-  const details = day.canSeeDetails;
-  const showPass = showPassReminder(r, nowMin, isToday);
-  const passOrdered = passMark.ordered(r);
-  // Галочка — с правом менять резервы и на широком экране, как остальные действия.
-  const canPass = day.canManage && !isPast && wide;
-  const cars = details ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
-  const channel = CHANNEL[r.channel];
-  const seatedNow = r.state === "seated" && isToday;
-  const s = seatedNow ? seatedSummary(r, nowMin) : null;
-  const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
-  const wants = [r.wants.console ? "PlayStation" : null, r.wants.vip ? "VIP" : null].filter(Boolean).join(" · ");
-
-  let timeLabel = "Время";
-  let timeValue: ReactNode = `${dayText}${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)} · ${formatDuration(r.durationMin)}`;
-  if (s) {
-    timeLabel = "Сидят";
-    timeValue = (
-      <>
-        <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="text-xl font-semibold leading-tight tracking-tight tabular-nums" aria-label={`Сидят ${s.elapsed}`}>{s.elapsed}</span>
-          <span className={cn("text-[13px] tabular-nums text-muted-foreground", s.over && "font-medium text-destructive")}>{s.line}</span>
-        </span>
-        <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-          <span
-            className={cn(
-              "block h-full rounded-full transition-[width,background-color] duration-700 ease-[var(--ease-soft)]",
-              s.tone === "normal" && "bg-foreground",
-              s.tone === "warning" && "bg-amber-500",
-              s.tone === "danger" && "bg-destructive",
-            )}
-            style={{ width: `${Math.round(s.progress * 100)}%` }}
-          />
-        </span>
-      </>
-    );
-  } else if (r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")) {
-    timeLabel = r.state === "finished" ? "Были" : "Сидят";
-    timeValue = `${dayText}${formatClock(r.arrivedMin)}–${formatClock(r.finishedMin ?? r.startMin + r.durationMin)}`;
-  }
-
-  return (
-    <>
-      {error && (
-        <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
-          {error}
-        </p>
-      )}
-      <DrawerSummary label="Резерв">
-        <DrawerSummaryItem icon={<Clock />} label={timeLabel}>{timeValue}</DrawerSummaryItem>
-        <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
-          {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
-          {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
-        </DrawerSummaryItem>
-        {r.deposit && (
-          <DrawerSummaryItem icon={<Crown />} label="Депозит">
-            {r.deposit.final === r.deposit.calculated ? (
-              <span className="tabular-nums">{formatRub(r.deposit.final)}</span>
-            ) : (
-              <>
-                <span className="tabular-nums">
-                  {r.deposit.final === 0 ? "Без депозита" : formatRub(r.deposit.final)}
-                  <span className="text-muted-foreground"> · расчёт {formatRub(r.deposit.calculated)}</span>
-                </span>
-                {(r.deposit.reason || r.deposit.changedBy) && (
-                  <span className="block text-[13px] text-muted-foreground">
-                    {[r.deposit.reason, r.deposit.changedBy].filter(Boolean).join(" · ")}
-                  </span>
-                )}
-              </>
-            )}
-          </DrawerSummaryItem>
-        )}
-        <DrawerSummaryItem icon={channel.icon} label="Откуда">{channel.label}</DrawerSummaryItem>
-        {cars.length > 0 && (
-          <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Автомобили" : "Автомобиль"}>
-            <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
-          </DrawerSummaryItem>
-        )}
-        {showPass && (
-          <DrawerSummaryItem icon={<SquareParking />} label="Пропуск">
-            {canPass ? (
-              <label className="flex cursor-pointer items-center gap-2">
-                <Checkbox
-                  checked={passOrdered}
-                  disabled={passMark.busy(r)}
-                  onCheckedChange={(v) => void passMark.toggle(r, v === true)}
-                />
-                {/* Номера — строкой «Автомобиль» выше, здесь не повторяем. */}
-                <span className={cn(!passOrdered && "font-medium text-amber-700 dark:text-amber-400")}>
-                  {passOrdered ? "Пропуск заказан" : "Заказать пропуск"}
-                </span>
-              </label>
-            ) : (
-              <span className={cn(!passOrdered && "font-medium text-amber-700 dark:text-amber-400")}>
-                {passOrdered ? "Пропуск заказан" : "Заказать пропуск"}
-              </span>
-            )}
-            {r.pass && passOrdered && (
-              <span className="block text-[13px] text-muted-foreground">{passStamp(r.pass, new Date(), day.timezone)}</span>
-            )}
-          </DrawerSummaryItem>
-        )}
-        {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
-        {r.hookah?.prepare && (
-          <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
-        )}
-      </DrawerSummary>
-
-      {guest && <GuestChips guest={guest} />}
-      {guest && <WhatToKnow guest={guest} tables={day.tables} />}
-      {guest && hasHistory(guest) && <HistoryStrip guest={guest} />}
-      {attach && (
-        <BookingStepGuest
-          title="Кто это"
-          hint="Найдите гостя по телефону, чтобы визит попал в его историю. Нет в базе — заведите нового"
-          autoFocus={false}
-          value={attach.value}
-          onChange={attach.onChange}
-          onContinue={() => {}}
-          tables={day.tables}
-        />
-      )}
-    </>
-  );
-}
-
-const hasHistory = (g: HallGuest) => g.stats.visits + g.stats.noshow + g.stats.cancel > 0;
-
-/** Метки гостя: постоянный, Face ID, часто опаздывает, день рождения. */
-function GuestChips({ guest }: { guest: HallGuest }) {
-  const chips: ReactNode[] = [];
-  if (guest.flags.regular) chips.push(<StatusBadge key="regular" tone="accent" icon={<Gem />}>Постоянный</StatusBadge>);
-  if (guest.flags.faceId) chips.push(<StatusBadge key="face" tone="success" icon={<ScanFace />}>Face ID</StatusBadge>);
-  if (guest.flags.oftenLate) chips.push(<StatusBadge key="late" tone="warning" icon={<Clock />}>Часто опаздывает</StatusBadge>);
-  if (guest.flags.birthdayToday) chips.push(<StatusBadge key="bday" tone="info" icon={<Cake />}>День рождения сегодня</StatusBadge>);
-  if (!chips.length) return null;
-  return <div className="-mt-1 flex flex-wrap gap-2">{chips}</div>;
-}
-
-function TagChip({ children }: { children: ReactNode }) {
-  return <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[13px]">{children}</span>;
-}
-
-/** «Что важно знать»: заметка команды и анкета метками, любимые столы. */
-function WhatToKnow({ guest, tables }: { guest: HallGuest; tables: HallTable[] }) {
-  const fav = guest.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
-  if (!guest.note && guest.prefs.length === 0 && fav.length === 0) return null;
-  const rows = [
-    ...guest.prefs.map((p) => ({ key: p.kind, label: PREF_LABEL[p.kind], values: p.values })),
-    ...(fav.length ? [{ key: "fav", label: "Любит сидеть", values: fav.map((t) => `${t.code} · ${t.name}`) }] : []),
-  ];
-  return (
-    <DrawerSection title="Что важно знать">
-      {guest.note && (
-        <blockquote className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm">
-          <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 whitespace-pre-wrap break-words">{guest.note}</span>
-        </blockquote>
-      )}
-      {rows.length > 0 && (
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2.5">
-          {rows.map((row) => (
-            <div key={row.key} className="contents">
-              <dt className="pt-0.5 text-[13px] text-muted-foreground">{row.label}</dt>
-              <dd className="flex min-w-0 flex-wrap gap-1.5">
-                {row.values.map((v) => <TagChip key={v}>{v}</TagChip>)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </DrawerSection>
-  );
-}
-
-/** «История» — одна полоса: визиты, опоздания (~ среднее), неявки, отмены. */
-function HistoryStrip({ guest }: { guest: HallGuest }) {
-  const { visits, late, avgLate, noshow, cancel } = guest.stats;
-  const cells = [
-    { key: "visits", value: visits, label: pluralRu(visits, "визит", "визита", "визитов"), warn: false },
-    {
-      key: "late", value: late,
-      label: pluralRu(late, "опоздание", "опоздания", "опозданий"),
-      // Среднее — своей строкой: в четверти панели «опоздания, ~14 мин» не помещается.
-      sub: avgLate ? `~${Math.round(avgLate)} мин` : undefined,
-      warn: guest.flags.oftenLate,
-    },
-    { key: "noshow", value: noshow, label: pluralRu(noshow, "неявка", "неявки", "неявок"), warn: noshow > 0 },
-    { key: "cancel", value: cancel, label: pluralRu(cancel, "отмена", "отмены", "отмен"), warn: false },
-  ];
-  return (
-    <DrawerSection title="История">
-      <dl className="grid grid-cols-4 divide-x rounded-lg border">
-        {cells.map((c) => (
-          <div key={c.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
-            <dt className="sr-only">{c.label}</dt>
-            <dd className={cn("text-xl font-semibold leading-tight tracking-tight tabular-nums", c.warn && "text-amber-700 dark:text-amber-400")}>
-              {c.value}
-            </dd>
-            <dd aria-hidden className="text-xs leading-snug text-muted-foreground">{c.label}</dd>
-            {"sub" in c && c.sub && <dd className="text-xs leading-snug tabular-nums text-muted-foreground">{c.sub}</dd>}
-          </div>
-        ))}
-      </dl>
-    </DrawerSection>
   );
 }
 

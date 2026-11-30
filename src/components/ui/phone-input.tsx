@@ -41,7 +41,9 @@ export const PhoneInput = React.forwardRef<HTMLInputElement, PhoneInputProps>(
     // (form reset, defaultValue load, etc.).
     React.useEffect(() => {
       const next = formatPhoneDisplay(value);
-      setDisplay((prev) => (normalizePhone(prev) === value ? prev : next));
+      // Недописанный номер нормализуется в null, а родителю уходит "": это одно и то же
+      // значение, набранное не стираем (иначе поле пустело посреди ввода).
+      setDisplay((prev) => ((normalizePhone(prev) ?? "") === value ? prev : next));
     }, [value]);
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {

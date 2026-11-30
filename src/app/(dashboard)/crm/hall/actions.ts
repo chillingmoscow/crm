@@ -2,11 +2,16 @@
 
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { listAuditEvents } from "@/lib/audit/list";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { mapGuestHit, mapHallDay, type GuestHit, type HallDay } from "@/lib/hall/map";
+import { reservationHistory, type ReservationHistoryItem } from "@/lib/hall/history";
+import {
+  dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
+} from "@/lib/hall/map";
 import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
+import { mediaUrl } from "@/lib/storage/media";
 import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
 
@@ -23,8 +28,59 @@ export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> 
     const { supabase, venueId } = await activeVenue();
     const { data, error } = await supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: day });
     if (error) throw new Error(error.message);
-    return mapHallDay(data);
+    const hall = mapHallDay(data);
+    return withGuestExtras(hall, await guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate));
   }, "Не удалось загрузить зал");
+}
+
+/**
+ * Фото гостей и их прошлый визит (раньше дня на экране) — `crm_guest_visit_extras`:
+ * крупное фото при наведении на аватар и «Последний визит» в мини-карточке резерва.
+ * Не получилось (функции ещё нет в базе, сбой) — день без них, а не ошибка зала.
+ */
+async function guestExtras(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  venueId: string,
+  ids: string[],
+  before: string,
+): Promise<GuestExtras> {
+  const out = new Map<string, { photoUrl: string | null; lastVisit: string | null }>();
+  if (ids.length === 0) return out;
+  const [res, account] = await Promise.all([
+    supabase.rpc("crm_guest_visit_extras", { p_venue: venueId, p_guests: ids, p_before: before }),
+    getCachedActiveAccountId(),
+  ]);
+  if (res.error) return out;
+  const parsed = extrasSchema.safeParse(res.data);
+  if (!parsed.success) return out;
+  for (const g of parsed.data.guests) {
+    // Фото — только из папки своего аккаунта (как в базе гостей), постоянным адресом.
+    const photoUrl = g.photoPath && account && g.photoPath.startsWith(`${account}/`) ? mediaUrl("crm-guest-photos", g.photoPath) : null;
+    out.set(g.id, { photoUrl, lastVisit: g.lastVisit });
+  }
+  return out;
+}
+
+const extrasSchema = z.object({
+  today: z.string(),
+  guests: z.array(z.object({ id: z.string(), photoPath: z.string().nullable(), lastVisit: z.string().nullable() })),
+});
+
+/**
+ * История резерва для боковой панели: кто создал, перенёс, пересадил, продлил, закрыл,
+ * отменил — из журнала (`crm.reservation.*`, пишет команда резервов). Читать можно с
+ * правом на резервы, без общего журнала (политика `audit_logs_select`, миграция 440).
+ */
+export async function loadReservationHistory(id: string): Promise<ActionResult<ReservationHistoryItem[]>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв не найден").parse(id);
+    const { events, error } = await listAuditEvents({ entityType: "reservation", entityId: rid, pageSize: 200 });
+    if (error) throw new Error(error);
+    return reservationHistory(events.map((e) => ({
+      id: e.id, action_code: e.action_code, details: e.details, created_at: e.created_at,
+      actor: e.actor ? { name: e.actor.name, gender: e.actor.gender } : null,
+    })));
+  }, "Не удалось загрузить историю резерва");
 }
 
 /** Сколько броней в каждый день месяца (`month` — любой день месяца) — точки в календаре новой брони. */

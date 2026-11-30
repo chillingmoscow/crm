@@ -4396,6 +4396,10 @@ export type Database = {
         Args: { p_venue: string; p_query: string }
         Returns: Json
       }
+      crm_guest_visit_extras: {
+        Args: { p_before?: string | null; p_guests: string[]; p_venue: string }
+        Returns: Json
+      }
       crm_hall_day: { Args: { p_date: string; p_venue: string }; Returns: Json }
       crm_hall_month_load: { Args: { p_month: string; p_venue: string }; Returns: Json }
       crm_table_set_closed_today: {

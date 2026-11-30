@@ -13,9 +13,9 @@ import type { HallReservation, HallTable } from "./types.ts";
 
 /** Подпись группы анкеты в «Что важно знать». */
 export const PREF_LABEL: Record<GuestPrefKind, string> = {
-  personality: "Характер",
-  hobbies: "Увлечения",
-  alcohol: "Бар",
+  personality: "Тип личности",
+  hobbies: "Хобби",
+  alcohol: "Алкоголь",
   mobility: "Перемещения",
 };
 

@@ -14,6 +14,7 @@ import { countRu } from "@/lib/format/plural";
 import type { HallCardVariant } from "@/lib/hall/view-prefs";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
+import { useGuestPrefetch } from "./use-guest-prefetch";
 
 export const NO_GUEST = "Гость без резерва";
 
@@ -70,6 +71,7 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  onOpenGuest,
   variant = "classic",
   onReopen,
   reopening = false,
@@ -96,6 +98,8 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  /** Открыть полную карточку гостя (клик по имени); нет — имя открывает резерв. */
+  onOpenGuest?: (r: HallDayReservation) => void;
   /** Вид карточки: «Классика» или «Акцент» (`HALL_CARD_VARIANTS`). */
   variant?: HallCardVariant;
   /** Закрытый на сегодня стол — снова в работу. */
@@ -110,6 +114,8 @@ export function TableCard({
   const clickable = interactive && free;
   const activate = canSeat ? onSeat : onBook;
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
+  // Имя гостя (синеет при наведении) — сразу карточка гостя; остальная карточка — резерв.
+  const openName = open && main?.guest && onOpenGuest ? () => onOpenGuest(main) : open;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
   // Пропуск не заказан — карточка зовёт внимание, если её не выделяет что-то важнее
@@ -208,7 +214,7 @@ export function TableCard({
       </div>
 
       <div className="h-[92px] min-w-0 px-4 pt-3.5">
-        <CardBody model={model} onOpen={open} reason={table.closedReason} />
+        <CardBody model={model} onOpen={openName} reason={table.closedReason} />
       </div>
 
       <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
@@ -328,6 +334,44 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
   );
 }
 
+/**
+ * Квадратик отметки пропуска: галочка прорисовывается штрихом (`stroke-dashoffset`),
+ * рамка и заливка перетекают из янтарной в зелёную. Отметка — 500 мс по `--ease-soft`
+ * (штрих 420 мс с задержкой 100 мс), снятие — 150–200 мс `ease-in`. Общий для карточки
+ * стола (`PassLine`) и мини-карточки резерва (`PassItem`); `size` — 12 или 16 px.
+ */
+export function PassBox({ on, size = "sm" }: { on: boolean; size?: "sm" | "md" }) {
+  const timing = on ? "duration-500 ease-[var(--ease-soft)]" : "duration-200 ease-in";
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "relative flex shrink-0 items-center justify-center border transition-[border-color,background-color]",
+        size === "md" ? "size-4 rounded-[4px]" : "size-3 rounded-[3px]",
+        timing,
+        on ? "border-emerald-600/50 bg-emerald-500/15 dark:border-emerald-400/50" : "border-amber-600/60 dark:border-amber-400/60",
+      )}
+    >
+      <svg viewBox="0 0 12 12" className="size-full" fill="none">
+        <path
+          d="M2.75 6.25 5 8.5 9.25 3.75"
+          stroke="currentColor"
+          strokeWidth={1.75}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pathLength={1}
+          strokeDasharray={1}
+          strokeDashoffset={on ? 0 : 1}
+          className={cn(
+            "transition-[stroke-dashoffset]",
+            on ? "delay-100 duration-[420ms] ease-[var(--ease-draw)]" : "duration-150 ease-in",
+          )}
+        />
+      </svg>
+    </span>
+  );
+}
+
 /** Сколько длится зелёный «выдох» рамки после отметки (`.hall-pass-exhale`). */
 const PASS_EXHALE_MS = 800;
 
@@ -402,31 +446,7 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
         // px-2 (16) + квадратик (12) + зазор (6)
         style={{ width: labelW === null ? "100%" : `${labelW + 34}px` }}
       />
-      <span
-        aria-hidden
-        className={cn(
-          "relative flex size-3 shrink-0 items-center justify-center rounded-[3px] border transition-[border-color,background-color]",
-          timing,
-          on ? "border-emerald-600/50 bg-emerald-500/15 dark:border-emerald-400/50" : "border-amber-600/60 dark:border-amber-400/60",
-        )}
-      >
-        <svg viewBox="0 0 12 12" className="size-3" fill="none">
-          <path
-            d="M2.75 6.25 5 8.5 9.25 3.75"
-            stroke="currentColor"
-            strokeWidth={1.75}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            pathLength={1}
-            strokeDasharray={1}
-            strokeDashoffset={on ? 0 : 1}
-            className={cn(
-              "transition-[stroke-dashoffset]",
-              on ? "delay-100 duration-[420ms] ease-[var(--ease-draw)]" : "duration-150 ease-in",
-            )}
-          />
-        </svg>
-      </span>
+      <PassBox on={on} />
       <span className="relative grid min-w-0">
         <span
           ref={orderRef}
@@ -480,6 +500,10 @@ function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
   );
 }
 
+/**
+ * Аватар гостя: фото (с правом на базу гостей) или инициалы. С фото наведение и
+ * фокус открывают крупное фото (`PersonAvatar`) — новый сотрудник узнает гостя в лицо.
+ */
 export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   if (!guest) {
     return (
@@ -488,12 +512,14 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
       </span>
     );
   }
-  return <PersonAvatar name={guest.name} interactive={false} />;
+  return <PersonAvatar name={guest.name} src={guest.photoUrl} />;
 }
 
-/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает мини-карточку резерва. */
+/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
 function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
   const label = guest?.name ?? NO_GUEST;
+  // Наведение на имя заранее грузит карточку гостя: нажатие откроет её без ожидания.
+  const prefetch = useGuestPrefetch(onOpen ? guest?.id : null);
   return (
     <div className="flex min-w-0 items-center gap-1">
       {onOpen ? (
@@ -501,6 +527,7 @@ function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() =>
           type="button"
           data-tip={label}
           onClick={stop(onOpen)}
+          {...prefetch}
           className="min-w-0 truncate rounded-sm text-left text-sm font-semibold outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
         >
           {label}

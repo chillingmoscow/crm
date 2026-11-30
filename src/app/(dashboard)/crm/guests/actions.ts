@@ -89,15 +89,27 @@ async function loadGuestImpl(
   id: string,
   before?: number,
 ): Promise<GuestDetail> {
-  const s = await scope(venue),
-    r = await s.db.rpc("crm_guest_detail", {
-      p_venue: s.venueId,
-      p_id: readValue(z.string().uuid(), id),
-      p_before: before ?? null,
-    });
+  const s = await scope(venue);
+  const guestId = readValue(z.string().uuid(), id);
+  // Карточка, «владелец ли» и «последний визит» — одним заходом, параллельно.
+  const [r, owner, visits] = await Promise.all([
+    s.db.rpc("crm_guest_detail", { p_venue: s.venueId, p_id: guestId, p_before: before ?? null }),
+    s.db.rpc("is_account_owner", { p_account_id: s.account }),
+    // «Последний визит» — прошлый, раньше сегодняшнего рабочего дня; не получилось — без строки.
+    s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [guestId], p_before: null }),
+  ]);
   if (r.error) throw Error(r.error.message);
-  return photo(s, r.data as GuestDetail);
+  const g = await photo(s, r.data as GuestDetail);
+  g.canBenefits = owner.data === true;
+  const v = visitSchema.safeParse(visits.error ? null : visits.data);
+  return v.success
+    ? { ...g, lastVisit: v.data.guests[0]?.lastVisit ?? null, today: v.data.today }
+    : { ...g, lastVisit: null, today: null };
 }
+const visitSchema = z.object({
+  today: z.string(),
+  guests: z.array(z.object({ lastVisit: z.string().nullable() })),
+});
 async function saveGuestImpl(input: {
   venue: string;
   action: "create" | "update" | "archive" | "restore";

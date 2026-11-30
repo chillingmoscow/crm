@@ -11,9 +11,7 @@ import { cn } from "@/lib/utils";
 import {
   CUSTOM_LEVEL,
   NO_ACCESS_LEVEL,
-  STATION_ONLY_CAPTION,
   detectLevel,
-  stationOnlyCodes,
   type PermissionSectionDef,
 } from "./permission-modules";
 
@@ -21,7 +19,6 @@ export type SectionPermission = {
   id: string;
   code: string;
   description: string;
-  station_only?: boolean;
 };
 
 type LevelOption = { id: string; label: string; description: string; codes: readonly string[] };
@@ -62,7 +59,6 @@ export function PermissionSection({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const available = new Set(perms.map((p) => p.code));
-  const stationCodes = stationOnlyCodes(perms);
   const granted = new Set(perms.filter((p) => isGranted(p.id)).map((p) => p.code));
   const current = detectLevel(section.levels, granted, available);
 
@@ -177,11 +173,6 @@ export function PermissionSection({
                 )}
               >
                 {perm.description}
-                {stationCodes.has(perm.code) ? (
-                  <span className="mt-0.5 block text-xs text-muted-foreground">
-                    {STATION_ONLY_CAPTION}
-                  </span>
-                ) : null}
               </label>
             </div>
           ))}

@@ -119,7 +119,7 @@ export default async function RoleDetailServerPage({
     await Promise.all([
       supabase
         .from("permissions")
-        .select("id, code, description, module, station_only")
+        .select("id, code, description, module")
         .order("module")
         .order("code"),
       supabase

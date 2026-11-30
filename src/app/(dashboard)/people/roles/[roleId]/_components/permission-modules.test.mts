@@ -5,10 +5,8 @@ import {
   NO_ACCESS_LEVEL,
   PERMISSION_GROUPS,
   PERMISSION_SECTIONS,
-  STATION_ONLY_CAPTION,
   codeOrder,
   detectLevel,
-  stationOnlyCodes,
 } from "./permission-modules.ts";
 
 /**
@@ -38,6 +36,7 @@ const DB_PERMISSIONS: Record<string, string[]> = {
   "schedule_shifts": ["schedule.qualifications", "schedule.shift_assign", "schedule.shift_copy", "schedule.shift_create", "schedule.shift_delete", "schedule.shift_edit", "schedule.shift_publish", "schedule.view_all"],
   "schedule_templates": ["schedule.template_archive", "schedule.template_copy", "schedule.template_create", "schedule.template_edit"],
   "settings": ["settings.manage_billing", "settings.manage_integrations", "settings.manage_notifications", "settings.use_dadata"],
+  "workstation": ["workstation.access"],
 };
 
 const sectionCodes = (modules: readonly string[]) =>
@@ -160,14 +159,20 @@ test("порядок прав в «Отдельных правах» идёт о
   assert.equal(order.size, sectionCodes(crm.modules).size);
 });
 
-test("рабочие права берутся из данных: подпись только у прав с station_only", () => {
-  const codes = stationOnlyCodes([
-    { code: "crm.view_reservations", station_only: true },
-    { code: "crm.view_guests", station_only: true },
-    { code: "finance.view_dashboard", station_only: false },
-    { code: "kb.view_pages" },
-  ]);
-  assert.deepEqual([...codes].sort(), ["crm.view_guests", "crm.view_reservations"]);
-  assert.equal(stationOnlyCodes([]).size, 0);
-  assert.match(STATION_ONLY_CAPTION, /только на станции/i);
+test("рабочая станция: отдельный раздел с одним уровнем «Доступ»", () => {
+  const section = PERMISSION_SECTIONS.find((s) => s.id === "workstation");
+  assert.ok(section);
+  assert.deepEqual(section.modules, ["workstation"]);
+  assert.equal(section.levels.length, 1);
+  assert.equal(section.levels[0].label, "Доступ");
+  assert.deepEqual([...section.levels[0].codes], ["workstation.access"]);
+});
+
+test("право станции не входит ни в один другой раздел", () => {
+  for (const s of PERMISSION_SECTIONS) {
+    if (s.id === "workstation") continue;
+    for (const level of s.levels) {
+      assert.ok(!level.codes.includes("workstation.access"), `${s.label} / ${level.label}`);
+    }
+  }
 });

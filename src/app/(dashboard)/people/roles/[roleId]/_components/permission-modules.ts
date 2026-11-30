@@ -14,6 +14,7 @@ import {
   Warehouse,
   Settings as SettingsIcon,
   Shield,
+  MonitorSmartphone,
   type LucideIcon,
 } from "lucide-react";
 
@@ -565,6 +566,24 @@ const SETTINGS: PermissionSectionDef = {
   ]),
 };
 
+// ── Рабочая станция ─────────────────────────────────────────────────────────
+
+const WORKSTATION: PermissionSectionDef = {
+  id: "workstation",
+  label: "Рабочая станция",
+  icon: MonitorSmartphone,
+  modules: ["workstation"],
+  levels: cumulative([
+    {
+      id: "access",
+      label: "Доступ",
+      description:
+        "На компьютере заведения: резервы, гости и всё для работы за стойкой. Вне станции действуют остальные права должности",
+      add: ["workstation.access"],
+    },
+  ]),
+};
+
 /** Порядок на странице — сверху вниз. */
 export const PERMISSION_GROUPS: readonly PermissionGroupDef[] = [
   { id: "guests_sales", label: "Гости и продажи", sections: [CRM, SALES] },
@@ -581,6 +600,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroupDef[] = [
   { id: "finance", label: "Финансы", sections: [FINANCE] },
   { id: "kb", label: "База знаний", sections: [KB] },
   { id: "team_org", label: "Команда и организация", sections: [PEOPLE, ORG, SETTINGS] },
+  { id: "workstation", label: "Рабочая станция", sections: [WORKSTATION] },
 ];
 
 export const PERMISSION_SECTIONS: readonly PermissionSectionDef[] =
@@ -601,16 +621,6 @@ export function fallbackSection(module: string, codes: readonly string[]): Permi
     modules: [module],
     levels: [{ id: "full", label: FULL, description: "Все права раздела", codes: [...codes] }],
   };
-}
-
-/** Подпись у рабочих прав: перечень берётся из `permissions.station_only`, не из кода. */
-export const STATION_ONLY_CAPTION = "Только на станции, если должность ограничена";
-
-/** Коды рабочих прав — по признаку `station_only` из справочника прав в БД. */
-export function stationOnlyCodes(
-  permissions: readonly { code: string; station_only?: boolean }[],
-): Set<string> {
-  return new Set(permissions.filter((p) => p.station_only).map((p) => p.code));
 }
 
 export type DetectedLevel = string; // id уровня | "none" | "custom"

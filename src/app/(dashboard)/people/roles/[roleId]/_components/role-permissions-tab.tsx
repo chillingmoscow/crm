@@ -21,7 +21,6 @@ type Permission = {
   code: string;
   description: string;
   module: string;
-  station_only?: boolean;
 };
 type RolePermission = { role_id: string; permission_id: string; granted: boolean };
 

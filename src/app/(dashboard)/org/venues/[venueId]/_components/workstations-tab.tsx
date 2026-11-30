@@ -1,15 +1,35 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
+import { Copy, Loader2, MonitorSmartphone, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogHotkeyHint,
+  DialogIcon,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { hotkeyEventFrom, hotkeyFromPopup, isConfirmHotkey } from "@/components/ui/dialog-tone";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useExitValue } from "@/hooks/use-exit-value";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatDayMonthTime } from "@/lib/format/date";
-import { listWorkstations, revokeWorkstation } from "../workstation-actions";
+import {
+  createWorkstation,
+  issueWorkstationCode,
+  listWorkstations,
+  revokeWorkstation,
+} from "../workstation-actions";
 import type { WorkstationRow } from "../workstation-read";
 
 const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone }> = {
@@ -30,6 +50,32 @@ function neverReported(s: WorkstationRow): boolean {
   return !s.lastSeenAt;
 }
 
+/** «482915» → «482 915». */
+function groupCode(code: string): string {
+  return code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+}
+
+/** Остаток до срока в виде «14:52»; не меньше нуля. */
+function formatLeft(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(total / 60);
+  const sec = total % 60;
+  return `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+function formatClock(value: string, timezone: string): string {
+  return new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(
+    new Date(value),
+  );
+}
+
+type CodeDialog =
+  | { step: "name" }
+  /** Код выдаётся станции, у которой он уже был («Новый код»); `error` — выдача не удалась. */
+  | { step: "issuing"; stationId: string; name: string; replacing: boolean; error: string | null }
+  /** `replacing` — у станции уже есть подключённый компьютер: он отключится, когда новый код введут. */
+  | { step: "code"; stationId: string; name: string; replacing: boolean; code: string; expiresAt: string };
+
 export function WorkstationsTab({
   venueId,
   timezone,
@@ -49,6 +95,15 @@ export function WorkstationsTab({
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revoking, startRevoke] = useTransition();
 
+  const [dialog, setDialog] = useState<CodeDialog | null>(null);
+  const shown = useExitValue(dialog);
+  const [name, setName] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [creating, startCreate] = useTransition();
+  // Адрес экрана станции: origin известен только в браузере.
+  const [origin, setOrigin] = useState("");
+  useEffect(() => setOrigin(window.location.origin), []);
+
   const when = (value: string | null) => (value ? formatDayMonthTime(value, new Date(), timezone) : null);
   const activeCount = (stations ?? []).filter((s) => s.status === "active").length;
 
@@ -59,6 +114,52 @@ export function WorkstationsTab({
       if (res.ok) setStations(res.data);
       else setReloadError(res.error);
     });
+  };
+
+  const openCreate = () => {
+    setName("");
+    setNameError(null);
+    setDialog({ step: "name" });
+  };
+
+  const create = () => {
+    if (creating) return;
+    setNameError(null);
+    startCreate(async () => {
+      try {
+        const res = unwrapAction(await createWorkstation(venueId, name));
+        setStations(res.stations);
+        setDialog({
+          step: "code",
+          stationId: res.stationId,
+          name: name.trim(),
+          replacing: false,
+          code: res.code,
+          expiresAt: res.expiresAt,
+        });
+      } catch (e) {
+        setNameError(e instanceof Error ? e.message : "Не удалось добавить станцию");
+      }
+    });
+  };
+
+  const issue = (stationId: string, stationName: string, replacing = false) => {
+    setDialog({ step: "issuing", stationId, name: stationName, replacing, error: null });
+    void (async () => {
+      try {
+        const res = unwrapAction(await issueWorkstationCode(venueId, stationId));
+        setStations(res.stations);
+        setDialog({ step: "code", stationId, name: stationName, replacing, code: res.code, expiresAt: res.expiresAt });
+      } catch (e) {
+        setDialog({
+          step: "issuing",
+          stationId,
+          name: stationName,
+          replacing,
+          error: e instanceof Error ? e.message : "Не удалось выдать код",
+        });
+      }
+    })();
   };
 
   const revoke = () => {
@@ -77,7 +178,18 @@ export function WorkstationsTab({
 
   return (
     <div className="flex flex-col gap-5">
-      <ProfileSection title="Рабочие станции" description={`Активных станций: ${activeCount}`}>
+      <ProfileSection
+        title="Рабочие станции"
+        description={`Активных станций: ${activeCount}`}
+        actions={
+          stations !== null && (
+            <Button size="sm" onClick={openCreate}>
+              <Plus className="size-4" />
+              Добавить станцию
+            </Button>
+          )
+        }
+      >
         {stations === null ? (
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-[13px] text-destructive">{reloadError ?? "Не удалось загрузить станции"}</p>
@@ -87,7 +199,7 @@ export function WorkstationsTab({
           </div>
         ) : stations.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">
-            Станций пока нет
+            Станций пока нет. Добавьте компьютер у стойки, и он получит доступ к резервам и гостям.
           </p>
         ) : (
           <ul className="flex flex-col divide-y">
@@ -104,6 +216,11 @@ export function WorkstationsTab({
                       <span className="text-sm font-medium">{s.name}</span>
                       <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
                     </div>
+                    {s.status === "pending" && (
+                      <p className="text-[13px] text-muted-foreground">
+                        {s.codeExpiresAt ? `Код действует до ${formatClock(s.codeExpiresAt, timezone)}` : "Код истёк"}
+                      </p>
+                    )}
                     {s.status === "blocked" && (
                       <p className="text-[13px] text-destructive">Причина: {blockReason(s.closeReason)}</p>
                     )}
@@ -125,16 +242,21 @@ export function WorkstationsTab({
                     )}
                   </div>
                   {s.status !== "revoked" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setRevokeError(null);
-                        setRevokeTarget(s);
-                      }}
-                    >
-                      Отозвать
-                    </Button>
+                    <div className="flex shrink-0 gap-2">
+                      <Button variant="outline" size="sm" onClick={() => issue(s.id, s.name, s.status === "active")}>
+                        Новый код
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setRevokeError(null);
+                          setRevokeTarget(s);
+                        }}
+                      >
+                        Отозвать
+                      </Button>
+                    </div>
                   )}
                 </li>
               );
@@ -142,6 +264,21 @@ export function WorkstationsTab({
           </ul>
         )}
       </ProfileSection>
+
+      {shown && (
+        <StationCodeDialog
+          open={dialog !== null}
+          state={shown}
+          origin={origin}
+          name={name}
+          onNameChange={setName}
+          nameError={nameError}
+          creating={creating}
+          onCreate={create}
+          onReissue={issue}
+          onClose={() => setDialog(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={revokeTarget !== null}
@@ -158,5 +295,187 @@ export function WorkstationsTab({
         onConfirm={revoke}
       />
     </div>
+  );
+}
+
+function StationCodeDialog({
+  open,
+  state,
+  origin,
+  name,
+  onNameChange,
+  nameError,
+  creating,
+  onCreate,
+  onReissue,
+  onClose,
+}: {
+  open: boolean;
+  state: CodeDialog;
+  origin: string;
+  name: string;
+  onNameChange: (value: string) => void;
+  nameError: string | null;
+  creating: boolean;
+  onCreate: () => void;
+  onReissue: (stationId: string, name: string, replacing?: boolean) => void;
+  onClose: () => void;
+}) {
+  // Обратный отсчёт: тикает раз в секунду, пока окно показывает код.
+  const [now, setNow] = useState(() => Date.now());
+  const expiresAt = state.step === "code" ? state.expiresAt : null;
+  useEffect(() => {
+    if (!expiresAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+
+  const left = expiresAt ? new Date(expiresAt).getTime() - now : 0;
+  const expired = state.step === "code" && left <= 0;
+  const stationUrl = `${origin}/workstation`;
+
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success("Скопировано");
+    } catch {
+      toast.error("Не удалось скопировать. Выделите код и скопируйте вручную.");
+    }
+  };
+
+  const submitOnHotkey = (event: React.KeyboardEvent) => {
+    if (state.step !== "name") return;
+    if (!isConfirmHotkey(hotkeyEventFrom(event))) return;
+    if (hotkeyFromPopup(event.target as HTMLElement)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onCreate();
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (!o && !creating) onClose();
+      }}
+    >
+      <DialogContent onKeyDown={submitOnHotkey}>
+        {state.step === "name" && (
+          <>
+            <DialogHeader>
+              <DialogIcon tone="default" icon={MonitorSmartphone} />
+              <DialogTitle>Новая рабочая станция</DialogTitle>
+              <DialogDescription>
+                Назовите компьютер, например «Стойка хостес». Код для подключения появится после создания.
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              id="station-name-form"
+              className="space-y-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onCreate();
+              }}
+            >
+              <Label htmlFor="station-name">Название</Label>
+              <Input
+                id="station-name"
+                value={name}
+                maxLength={60}
+                autoFocus
+                autoComplete="off"
+                placeholder="Стойка хостес"
+                onChange={(e) => onNameChange(e.target.value)}
+              />
+              {nameError && <p className="text-xs text-destructive">{nameError}</p>}
+            </form>
+            <DialogFooter hint={<DialogHotkeyHint keys={["⌘", "↵"]} label="создать" />}>
+              <Button type="button" variant="outline" onClick={onClose} disabled={creating}>
+                Отмена
+              </Button>
+              <Button type="submit" form="station-name-form" disabled={creating || name.trim() === ""}>
+                {creating && <Loader2 className="mr-2 size-4 animate-spin" />}
+                {creating ? "Создаём…" : "Создать"}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+
+        {state.step === "issuing" && (
+          <>
+            <DialogHeader>
+              <DialogIcon tone="default" icon={MonitorSmartphone} />
+              <DialogTitle>Код для «{state.name}»</DialogTitle>
+              <DialogDescription>
+                {state.error ? "Код выдать не удалось." : "Выдаём код…"}
+              </DialogDescription>
+            </DialogHeader>
+            {state.error ? (
+              <p className="text-sm text-destructive">{state.error}</p>
+            ) : (
+              <div className="flex justify-center py-4">
+                <Loader2 className="size-5 animate-spin text-muted-foreground" />
+              </div>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>
+                Закрыть
+              </Button>
+              {state.error && (
+                <Button type="button" onClick={() => onReissue(state.stationId, state.name, state.replacing)}>
+                  Повторить
+                </Button>
+              )}
+            </DialogFooter>
+          </>
+        )}
+
+        {state.step === "code" && (
+          <>
+            <DialogHeader>
+              <DialogIcon tone="default" icon={MonitorSmartphone} />
+              <DialogTitle>Код для «{state.name}»</DialogTitle>
+              <DialogDescription>
+                Откройте на компьютере у стойки адрес {stationUrl} и введите код.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col items-center gap-2 rounded-[10px] border bg-muted/30 px-4 py-6">
+              <p
+                className={
+                  "text-4xl font-semibold tabular-nums tracking-wide " + (expired ? "text-muted-foreground line-through" : "")
+                }
+                aria-label={`Код ${state.code.split("").join(" ")}`}
+              >
+                {groupCode(state.code)}
+              </p>
+              <p className="text-[13px] text-muted-foreground" aria-live="off">
+                {expired ? "Код истёк" : `Действует ещё ${formatLeft(left)}`}
+              </p>
+            </div>
+            {state.replacing && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                Компьютер, который сейчас подключён к станции, отключится, когда этот код введут на другом.
+              </p>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose}>
+                Готово
+              </Button>
+              {expired ? (
+                <Button type="button" onClick={() => onReissue(state.stationId, state.name, state.replacing)}>
+                  Новый код
+                </Button>
+              ) : (
+                <Button type="button" onClick={() => copy(state.code)}>
+                  <Copy className="mr-2 size-4" />
+                  Скопировать
+                </Button>
+              )}
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,12 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
-  ScanFace, Undo2, UserCheck, Users, UserX, type LucideIcon,
+  ScanFace, Timer, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
-import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { Button } from "@/components/ui/button";
 import {
   DrawerSection, DrawerSummary, DrawerSummaryItem, DrawerTimeline, DrawerTimelineItem,
@@ -29,46 +28,18 @@ import { BookingStepGuest } from "./booking-step-guest";
 import { loadReservationHistory } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
-import { GuestAvatar, guestCount, NO_GUEST } from "./table-card";
+import { GuestAvatar, guestCount } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 
 /**
- * Просмотр резерва в боковой панели — вокруг стола: шапка — стол, статус и время
- * (`reservationHeader`), гость — блоком внутри (аватар, имя → полная карточка гостя,
- * метки, «Что важно знать», визиты), ниже — сводка резерва и его история из журнала.
- *
- * ВРЕМЕННО: три варианта компоновки (`DrawerVariant`) с переключателем вверху панели —
- * Павел сравнит и выберет, лишние уберём вместе с переключателем:
- * - «a» — гость сверху, потом резерв, потом история;
- * - «b» — вкладки «Резерв» · «О госте» · «История»;
- * - «c» — резерв сверху, потом гость, потом история.
+ * Просмотр резерва в боковой панели — вокруг стола (выбор владельца 30.11.2026):
+ * шапка — стол, статус и время (`useReservationHeader`); под ней вкладки
+ * «Резерв» и «История». «Резерв» — сверху сводка резерва (приход, до скольки,
+ * продолжительность, стол и гости, депозит, откуда, машины, пожелания, кальян),
+ * ниже блок «Гость» (аватар, имя → полная карточка гостя, телефон и группа,
+ * метки, «Что важно знать», визиты); у посадки без гостя там же — поиск гостя.
+ * «История» — журнал резерва: кто создал, перенёс, пересадил, продлил, закрыл.
  */
-
-export type DrawerVariant = "a" | "b" | "c";
-const DRAWER_VARIANTS = [
-  { value: "a", label: "Гость сверху" },
-  { value: "b", label: "Вкладки" },
-  { value: "c", label: "Резерв сверху" },
-] as const satisfies readonly { value: DrawerVariant; label: string }[];
-const DRAWER_VARIANT_KEY = "sheerly_hall_drawer_variant";
-
-/** Выбранный вариант панели — в этом браузере (панель открывается только в браузере). */
-export function useDrawerVariant(): [DrawerVariant, (v: DrawerVariant) => void] {
-  const [variant, setVariant] = useState<DrawerVariant>(() => {
-    if (typeof window === "undefined") return "a";
-    const saved = window.localStorage.getItem(DRAWER_VARIANT_KEY);
-    return saved === "b" || saved === "c" ? saved : "a";
-  });
-  const choose = useCallback((v: DrawerVariant) => {
-    setVariant(v);
-    try {
-      window.localStorage.setItem(DRAWER_VARIANT_KEY, v);
-    } catch {
-      // Приватный режим без хранилища — выбор живёт до перезагрузки.
-    }
-  }, []);
-  return [variant, choose];
-}
 
 /** «Стол 1 · Доски», «Столы 1, 2 и 3», без стола — «Без стола». */
 export function tablesTitle(tables: HallTable[]): string {
@@ -118,118 +89,64 @@ type ViewProps = {
   attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
   /** Открыть полную карточку гостя в этой же панели. */
   onOpenGuest: (g: HallGuest) => void;
-  variant: DrawerVariant;
-  onVariant: (v: DrawerVariant) => void;
 };
 
-export function ReservationViewBody({ r, error, attach, onOpenGuest, variant, onVariant }: ViewProps) {
+export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps) {
   const { day } = useHall();
   const guest = r.guest;
   const [tab, setTab] = useState("reservation");
-
-  const switcher = (
-    // ВРЕМЕННО: выбор варианта панели для сравнения; уберём, когда Павел выберет.
-    <div className="flex flex-col gap-1.5 rounded-lg border border-dashed px-3 py-2">
-      <span className="text-xs text-muted-foreground">Вид панели — временно, для сравнения</span>
-      <SegmentSwitch<DrawerVariant> ariaLabel="Вид панели резерва" value={variant} options={DRAWER_VARIANTS} onChange={onVariant} buttonClassName="text-[13px]" />
-    </div>
-  );
-  const errorBox = error && (
-    <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
-      {error}
-    </p>
-  );
-  const attachBox = attach && (
-    <BookingStepGuest
-      title="Кто это"
-      hint="Найдите гостя по телефону, чтобы визит попал в его историю. Нет в базе — заведите нового"
-      autoFocus={false}
-      value={attach.value}
-      onChange={attach.onChange}
-      onContinue={() => {}}
-      tables={day.tables}
-    />
-  );
-  const guestBlock = <GuestBlock r={r} onOpenGuest={onOpenGuest} />;
-  const aboutGuest = guest && (
-    <>
-      <WhatToKnow guest={guest} tables={day.tables} />
-      {(hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
-    </>
-  );
-  const summary = <ReservationSummary r={r} />;
-  const history = <ReservationHistory r={r} />;
-
-  if (variant === "b") {
-    return (
-      <>
-        {switcher}
-        {errorBox}
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="grid w-full grid-cols-3">
-            <TabsTrigger value="reservation">Резерв</TabsTrigger>
-            <TabsTrigger value="guest" disabled={!guest}>О госте</TabsTrigger>
-            <TabsTrigger value="history">История</TabsTrigger>
-          </TabsList>
-          <TabsContent value="reservation" className="mt-5 flex flex-col gap-5">
-            {guestBlock}
-            {summary}
-            {attachBox}
-          </TabsContent>
-          <TabsContent value="guest" className="mt-5 flex flex-col gap-5">
-            {aboutGuest}
-            {guest && !guest.note && guest.prefs.length === 0 && !hasHistory(guest) && !guest.lastVisit && (
-              <p className="text-sm text-muted-foreground">О госте пока ничего не записано.</p>
-            )}
-          </TabsContent>
-          <TabsContent value="history" className="mt-5">
-            {history}
-          </TabsContent>
-        </Tabs>
-      </>
-    );
-  }
-  const guestSection = (
-    <DrawerSection title="Гость">
-      {guestBlock}
-    </DrawerSection>
-  );
   return (
-    <>
-      {switcher}
-      {errorBox}
-      {variant === "c" ? (
-        <>
-          {summary}
-          {guestSection}
-          {aboutGuest}
-        </>
-      ) : (
-        <>
-          {guestSection}
-          {aboutGuest}
-          {summary}
-        </>
-      )}
-      {attachBox}
-      <DrawerSection title="История резерва">{history}</DrawerSection>
-    </>
+    <Tabs value={tab} onValueChange={setTab}>
+      <TabsList className="grid w-full grid-cols-2">
+        <TabsTrigger value="reservation">Резерв</TabsTrigger>
+        <TabsTrigger value="history">История</TabsTrigger>
+      </TabsList>
+      <TabsContent value="reservation" className="mt-5 flex flex-col gap-5">
+        {error && (
+          <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
+            {error}
+          </p>
+        )}
+        <ReservationSummary r={r} />
+        {guest ? (
+          <>
+            <DrawerSection title="Гость">
+              <GuestBlock guest={guest} r={r} onOpenGuest={onOpenGuest} />
+            </DrawerSection>
+            <WhatToKnow guest={guest} tables={day.tables} />
+            {(hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
+          </>
+        ) : attach ? (
+          // Посадка без гостя: в «Госте» сразу поиск — найти гостя или завести нового.
+          <BookingStepGuest
+            title="Гость"
+            hint="Найдите гостя по имени или телефону, чтобы визит попал в его историю. Нет в базе — заведите нового"
+            autoFocus={false}
+            value={attach.value}
+            onChange={attach.onChange}
+            onContinue={() => {}}
+            tables={day.tables}
+          />
+        ) : (
+          <DrawerSection title="Гость">
+            <div className="flex items-center gap-3">
+              <GuestAvatar guest={null} />
+              <span className="text-sm text-muted-foreground">Гостя не записали</span>
+            </div>
+          </DrawerSection>
+        )}
+      </TabsContent>
+      <TabsContent value="history" className="mt-5">
+        <ReservationHistory r={r} />
+      </TabsContent>
+    </Tabs>
   );
 }
 
 /** Гость резерва: аватар (фото по наведению), имя — в полную карточку гостя, телефон и группа, метки. */
-function GuestBlock({ r, onOpenGuest }: { r: HallDayReservation; onOpenGuest: (g: HallGuest) => void }) {
+function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDayReservation; onOpenGuest: (g: HallGuest) => void }) {
   const { day, canViewGuests } = useHall();
-  const g = r.guest;
-  const prefetch = useGuestPrefetch(g?.id);
-  if (!g) {
-    return (
-      <div className="flex items-center gap-3">
-        <GuestAvatar guest={null} />
-        <span className="text-sm text-muted-foreground">{NO_GUEST}</span>
-      </div>
-    );
-  }
+  const prefetch = useGuestPrefetch(g.id);
   const line = headerLine(r, day.canSeeDetails);
   return (
     <div className="flex flex-col gap-3">
@@ -257,17 +174,34 @@ function GuestBlock({ r, onOpenGuest }: { r: HallDayReservation; onOpenGuest: (g
   );
 }
 
-/** Сводка резерва: гости и пожелания к столу, депозит, откуда, машины, пожелания, кальян. */
+/**
+ * Сводка резерва: время (у ждущих «22:30–01:30», у сидящих «пришли в 00:24 · до 03:49»),
+ * продолжительность, стол и гости с пожеланиями к столу, депозит, откуда, машины,
+ * пожелания, кальян к приходу.
+ */
 function ReservationSummary({ r }: { r: HallDayReservation }) {
-  const { day } = useHall();
+  const { day, isToday, today } = useHall();
   const guest = r.guest;
+  const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const cars = day.canSeeDetails ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
   const channel = CHANNEL[r.channel];
   const wants = [r.wants.console ? "PlayStation" : null, r.wants.vip ? "VIP" : null].filter(Boolean).join(" · ");
+  const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
+  const end = r.startMin + r.durationMin;
+  const time =
+    r.arrivedMin !== null && r.state === "seated"
+      ? `${dayText}пришли в ${formatClock(r.arrivedMin)} · до ${formatClock(end)}`
+      : r.arrivedMin !== null && r.state === "finished"
+        ? `${dayText}${formatClock(r.arrivedMin)}–${formatClock(r.finishedMin ?? end)}`
+        : `${dayText}${formatClock(r.startMin)}–${formatClock(end)}`;
   return (
     <DrawerSummary label="Резерв">
-      <DrawerSummaryItem icon={<Users />} label="Гостей">
-        {guestCount(r.partySize)}
+      <DrawerSummaryItem icon={<Clock />} label={r.state === "finished" ? "Были" : r.state === "seated" ? "Сидят" : "Время"}>
+        <span className="tabular-nums">{time}</span>
+      </DrawerSummaryItem>
+      <DrawerSummaryItem icon={<Timer />} label="Продолжительность">{formatDuration(r.durationMin)}</DrawerSummaryItem>
+      <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
+        {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
         {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
       </DrawerSummaryItem>
       {r.deposit && (
@@ -295,6 +229,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
           <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
         </DrawerSummaryItem>
       )}
+      {/* Сюда, перед «Пожеланиями», встанет пропуск (`PassItem`) — после мержа его PR. */}
       {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
       {r.hookah?.prepare && (
         <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>

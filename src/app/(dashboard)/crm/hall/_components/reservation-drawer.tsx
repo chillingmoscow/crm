@@ -30,7 +30,7 @@ import { guestCardActions, reservationCommand } from "./hall-actions";
 import { useHall, type ReservationIntent } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
-import { ReservationViewBody, useDrawerVariant, useReservationHeader } from "./reservation-view";
+import { ReservationViewBody, useReservationHeader } from "./reservation-view";
 import { firstName } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
@@ -130,7 +130,6 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     setMode("guest");
     void card.openGuest(g.id, { name: g.name, photoUrl: g.photoUrl, group: g.group, discount: g.discount });
   };
-  const [variant, setVariant] = useDrawerVariant();
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const guest = r.guest;
@@ -437,8 +436,6 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         error={error}
         attach={attachable ? { value: attach, onChange: setAttach } : null}
         onOpenGuest={openGuestCard}
-        variant={variant}
-        onVariant={setVariant}
       />
     ),
     footer: viewFooter,

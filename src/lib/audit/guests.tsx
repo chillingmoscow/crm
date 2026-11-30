@@ -17,6 +17,7 @@ const labels: Record<string, string> = {
   friend_added: "отметил(а) знакомство гостя",
   friend_removed: "снял(а) знакомство гостя",
   merged: "объединил(а) карточки гостей",
+  dup_kept: "решил(а), что это разные гости",
 };
 export const guestAuditSpecs: Record<string, AuditEventSpec> =
   Object.fromEntries(
@@ -65,6 +66,10 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
             {typeof e.details.mergedName === "string" && (
               <p>Объединён с «{e.details.mergedName}»</p>
             )}
+            {typeof e.details.otherName === "string" && (
+              <p>Вторая карточка: «{e.details.otherName}»</p>
+            )}
+            {e.details.source === "dup_review" && <p>Из разбора дублей</p>}
             {typeof e.details.recipients === "number" && (
               <p>Получателей: {e.details.recipients}</p>
             )}

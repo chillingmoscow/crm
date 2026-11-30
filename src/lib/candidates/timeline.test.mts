@@ -107,3 +107,25 @@ test("timeline: failed meeting shows its notes", () => {
   );
   assert.equal(items[1].note, "Опоздал на час");
 });
+
+test("timeline: a comment a second before the rejection is not its reason", () => {
+  const items = candidateTimeline(
+    { submitted_at: "2026-11-27T07:49:00Z", source: "tilda" },
+    [ev("e1", "2026-11-27T16:45:00Z", "updated", status("new", "rejected"))],
+    [{ id: "c0", author_id: "u", source_author: null, body: "Позвоню завтра", created_at: "2026-11-27T16:44:59Z", revision: 1 }],
+  );
+  assert.equal(items[1].note ?? null, null);
+});
+
+test("timeline: failed meeting outcome covers its own rejection step", () => {
+  const before = meeting({});
+  const items = candidateTimeline(
+    { submitted_at: "2026-11-12T08:00:00Z", source: "tilda" },
+    [
+      ev("e1", "2026-11-21T12:00:00Z", "appointment_updated", { before, after: { ...before, outcome: "rejected", notes: "Опоздал" } }),
+      ev("e2", "2026-11-21T12:00:00Z", "updated", status("interview", "rejected")),
+    ],
+  );
+  assert.deepEqual(items.map((i) => i.note ?? null), [null, "Опоздал"]);
+  assert.equal(items.length, 2);
+});

@@ -77,14 +77,14 @@ const statusChange = (event: CandidateEvent) => {
 
 /**
  * Комментарий, с которым анкету перевели в «Не подходит»: `candidate_reject`
- * пишет этап и комментарий одной транзакцией — у них один автор и одно время.
+ * пишет этап и комментарий одной транзакцией — у них один автор и ровно одно
+ * время (`default now()`). Окно не берём: обычный комментарий, написанный за
+ * секунду до отказа, причиной не считается.
  */
 function rejectReason(event: CandidateEvent, comments: Comment[]): string | null {
   const at = Date.parse(event.created_at);
   const match = comments.find(
-    (c) =>
-      c.author_id === event.actor_id &&
-      Math.abs(Date.parse(c.created_at) - at) <= SAME_OPERATION_MS,
+    (c) => c.author_id === event.actor_id && Date.parse(c.created_at) === at,
   );
   return match?.body.trim() || null;
 }
@@ -146,7 +146,18 @@ export function candidateTimeline(
           (m.details.after as MeetingSnapshot | undefined)?.kind === next &&
           Math.abs(Date.parse(m.created_at) - Date.parse(event.created_at)) <= SAME_OPERATION_MS,
       );
-    if (coveredByMeeting) continue;
+    // Итог встречи «Не прошёл» сам переводит в «Не подходит» той же операцией:
+    // шаг итога уже стоит в ленте вместе с причиной из заметок встречи.
+    const coveredByOutcome =
+      next === "rejected" &&
+      ordered.some(
+        (m) =>
+          m.kind === "appointment_updated" &&
+          (m.details.after as MeetingSnapshot | undefined)?.outcome === "rejected" &&
+          (m.details.before as MeetingSnapshot | undefined)?.outcome !== "rejected" &&
+          Math.abs(Date.parse(m.created_at) - Date.parse(event.created_at)) <= SAME_OPERATION_MS,
+      );
+    if (coveredByMeeting || coveredByOutcome) continue;
     items.push({
       id: event.id,
       at: event.created_at,

@@ -318,18 +318,19 @@ declare va uuid:=current_setting('test.va')::uuid;n1 text:='qa-notion-'||gen_ran
  k:=pg_temp.mk('{"name":"QA Prefs Keep"}');d:=pg_temp.mk('{"name":"QA Prefs Drop"}');plain:=pg_temp.mk('{"name":"QA Prefs Plain"}');
  perform pg_temp.origin(k,n1,'2021-05-06T10:00:00Z',jsonb_build_object(
   'fields','{"Крепость":["Средний"],"Любит":["Ягоды"," Цитрус ",""],"Зона":"Веранда","Фрукты":null,"Миксы":"  ","Время посещения":"Вечер","Настольные игры":["Uno"]}'::jsonb,
-  'duplicates',jsonb_build_array(jsonb_build_object('notionId',n2,'fields','{"Любит":["Цитрус","Мята"],"Премиум":"Да"}'::jsonb)),
+  'duplicates',jsonb_build_array(jsonb_build_object('notionId',n2,'fields','{"Любит":["Цитрус","Мята"],"Премиум":"Да","Миксы":[7,false," ",{"x":1}]}'::jsonb)),
   'clipped','{"Любит":["Хвост"]}'::jsonb));
  perform pg_temp.origin(k,n2,'2021-05-06T10:00:00Z');
  perform pg_temp.origin(d,n3,'2022-01-01T00:00:00Z','{"fields":{"Крепость":"Крепкий","Не любит":["Мята"],"Игры PlayStation":["FIFA","FIFA"]}}');
  perform pg_temp.as_owner();
  x:=public.crm_guest_detail(va,k);
- if x->'notionPrefs' is distinct from '{"Крепость":["Средний"],"Любит":["Ягоды","Цитрус","Мята"],"Премиум":["Да"],"Время посещения":["Вечер"]}'::jsonb then raise exception 'notion prefs: %',x->'notionPrefs';end if;
+ -- Число — текстом, «нет» и не-значения (объект, пробелы) не показываются.
+ if x->'notionPrefs' is distinct from '{"Крепость":["Средний"],"Любит":["Ягоды","Цитрус","Мята"],"Миксы":["7"],"Премиум":["Да"],"Время посещения":["Вечер"]}'::jsonb then raise exception 'notion prefs: %',x->'notionPrefs';end if;
  if public.crm_guest_detail(va,plain)->'notionPrefs' is distinct from '{}'::jsonb then raise exception 'notion prefs without notion: %',public.crm_guest_detail(va,plain)->'notionPrefs';end if;
  -- Объединённый гость: страницы обоих, раньше созданная страница Notion — первой.
  perform public.crm_guest_merge(va,k,d,gen_random_uuid());
  x:=public.crm_guest_detail(va,k)->'notionPrefs';
- if x is distinct from '{"Крепость":["Средний","Крепкий"],"Любит":["Ягоды","Цитрус","Мята"],"Не любит":["Мята"],"Премиум":["Да"],"Время посещения":["Вечер"]}'::jsonb
+ if x is distinct from '{"Крепость":["Средний","Крепкий"],"Любит":["Ягоды","Цитрус","Мята"],"Миксы":["7"],"Не любит":["Мята"],"Премиум":["Да"],"Время посещения":["Вечер"]}'::jsonb
   then raise exception 'notion prefs merged: %',x;end if;
  if x->'Крепость'->>0<>'Средний' then raise exception 'notion prefs order: %',x->'Крепость';end if;
  -- Без права на подробности — ключа нет.
@@ -367,6 +368,11 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  -- Склейка карточек объединяет игры как списки.
  x:=private.crm_guest_merge_data('{"boardGames":["Uno"],"consoleGames":[]}','{"boardGames":["Мафия","Uno"],"consoleGames":["FIFA"]}');
  if x->'boardGames' is distinct from '["Uno","Мафия"]'::jsonb or x->'consoleGames' is distinct from '["FIFA"]'::jsonb then raise exception 'games merge data: %',x;end if;
+ -- Не больше 50 после склейки — первые по порядку (иначе следующее сохранение анкеты не пройдёт проверку).
+ x:=private.crm_guest_merge_data(jsonb_build_object('boardGames',(select jsonb_agg('К'||i order by i) from generate_series(1,30)i)),
+  jsonb_build_object('boardGames',(select jsonb_agg('Д'||i order by i) from generate_series(1,30)i),'hobbies','["a"]'::jsonb));
+ if x->'boardGames' is distinct from (select jsonb_agg(v order by o) from(select 'К'||i v,i o from generate_series(1,30)i union all select 'Д'||i,30+i from generate_series(1,20)i)q) then raise exception 'games merge cap: %',x->'boardGames';end if;
+ perform private.crm_validate_guest_patch(jsonb_build_object('boardGames',x->'boardGames'),current_setting('test.a')::uuid,va);
  raise notice 'PASS: games validate';
 end $$;
 
@@ -397,6 +403,14 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  -- Повтор: значения уже в анкете — гостей, ревизий и журнала не прибавилось.
  if private.crm_guest_notion_games_move()<>0 or (select revision from private.crm_guests where id=g)<>rev+1 then raise exception 'games move not idempotent';end if;
  if (select count(*) from public.audit_logs where account_id=a and action_code='crm.guest.notion_games_moved')<>audit_before+1 then raise exception 'games move repeated audit';end if;
+ -- Гость без заведения: строка журнала всё равно с заведением аккаунта (видна в журнале с фильтром).
+ update private.crm_guests set venue_id=null where id=other;
+ perform pg_temp.origin(other,'qa-games-'||gen_random_uuid(),'2020-01-02T00:00:00Z','{"fields":{"Настольные игры":"Дженга"}}');
+ if private.crm_guest_notion_games_move()<>1 then raise exception 'games move no-venue guest';end if;
+ -- Строки этой транзакции (created_at = now()): у всех заведение аккаунта.
+ if (select count(*) from public.audit_logs where account_id=a and action_code='crm.guest.notion_games_moved' and created_at=now())<>2
+  or exists(select 1 from public.audit_logs where account_id=a and action_code='crm.guest.notion_games_moved' and created_at=now()
+   and(venue_id is null or entity_id is distinct from venue_id or venue_id not in(select id from public.venues where account_id=a))) then raise exception 'games move audit without venue';end if;
  perform pg_temp.as_owner();
  x:=public.crm_guest_detail(va,g);
  if x->'notionPrefs' is distinct from '{"Крепость":["Средний"]}'::jsonb then raise exception 'games still in notion prefs: %',x->'notionPrefs';end if;
@@ -440,7 +454,7 @@ do $$
 declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;g uuid;rev integer;x jsonb;h private.crm_guest_history;l public.audit_logs;hist integer;aud integer;begin
  g:=pg_temp.mk('{"name":"QA Pref Remove"}');
  perform pg_temp.origin(g,'qa-prefrm-'||gen_random_uuid(),'2021-05-06T10:00:00Z',jsonb_build_object(
-  'fields','{"Любит":["Ягоды"," Цитрус "],"Крепость":"Средний","Премиум":true,"Миксы":["Цитрус"],"Настольные игры":["Uno"]}'::jsonb,
+  'fields','{"Любит":["Ягоды"," Цитрус "],"Крепость":"Средний","Премиум":true,"Миксы":["Цитрус"],"Настольные игры":["Uno"],"Фрукты":[null],"Любимые зоны":[]}'::jsonb,
   'duplicates','[{"notionId":"x","fields":{"Любит":["Цитрус","Мята"],"Крепость":"Средний"}},{"notionId":"y"}]'::jsonb));
  perform pg_temp.origin(g,'qa-prefrm-'||gen_random_uuid(),'2022-01-01T00:00:00Z','{"fields":{"Любит":"Цитрус"}}');
  select revision into rev from private.crm_guests where id=g;
@@ -461,11 +475,16 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  select count(*) into aud from public.audit_logs where action_code='crm.guest.notion_pref_removed' and entity_id=g;
  if public.crm_guest_notion_pref_remove(va,g,'Любит','Цитрус') is distinct from '{"removed":0}'::jsonb then raise exception 'pref remove repeat';end if;
  if (select count(*) from private.crm_guest_history where guest_id=g)<>hist or (select count(*) from public.audit_logs where action_code='crm.guest.notion_pref_removed' and entity_id=g)<>aud then raise exception 'pref remove repeat wrote';end if;
+ -- Значения нет в списке без значений ([null], []) — ничего не удалено, ключи на месте, записей нет.
+ if public.crm_guest_notion_pref_remove(va,g,'Фрукты','Яблоко') is distinct from '{"removed":0}'::jsonb
+  or public.crm_guest_notion_pref_remove(va,g,'Любимые зоны','Веранда') is distinct from '{"removed":0}'::jsonb then raise exception 'pref remove absent value counted';end if;
+ if not exists(select 1 from private.crm_guest_origins where guest_id=g and data->'fields'?&array['Фрукты','Любимые зоны']) then raise exception 'pref remove absent value dropped key';end if;
+ if (select count(*) from private.crm_guest_history where guest_id=g)<>hist then raise exception 'pref remove absent value wrote history';end if;
  -- Вся строка: ключ уходит со всех страниц.
  if public.crm_guest_notion_pref_remove(va,g,'Крепость',null) is distinct from '{"removed":2}'::jsonb then raise exception 'pref remove row';end if;
  select * into h from private.crm_guest_history where guest_id=g order by id desc limit 1;
  if h.reason is distinct from 'Крепость' then raise exception 'pref remove row reason: %',h.reason;end if;
- if (select details from public.audit_logs where action_code='crm.guest.notion_pref_removed' and entity_id=g order by created_at desc,id limit 1)->'value'<>'null'::jsonb then raise exception 'pref remove row audit';end if;
+ if (select details from public.audit_logs where action_code='crm.guest.notion_pref_removed' and entity_id=g and details->>'key'='Крепость')->'value'<>'null'::jsonb then raise exception 'pref remove row audit';end if;
  -- Галочка «Да».
  if public.crm_guest_notion_pref_remove(va,g,'Премиум','Да') is distinct from '{"removed":1}'::jsonb then raise exception 'pref remove flag';end if;
  x:=public.crm_guest_detail(va,g)->'notionPrefs';
@@ -500,6 +519,8 @@ declare va uuid:=current_setting('test.va')::uuid;k uuid;d uuid;g private.crm_gu
   if to_regprocedure(f) is not null then raise exception '% left',f;end if;
  end loop;
  if has_function_privilege('anon','private.crm_guest_notion_games_move()','execute') or has_function_privilege('authenticated','private.crm_guest_notion_games_move()','execute') or has_function_privilege('service_role','private.crm_guest_notion_games_move()','execute') then raise exception 'games move open';end if;
+ -- Подсказки зовут проверку доступа (volatile) — сами не stable.
+ if (select provolatile from pg_proc where oid=to_regprocedure('public.crm_guest_option_values(uuid,text)'))<>'v' then raise exception 'option values volatility';end if;
  k:=pg_temp.mk('{"name":"QA NoPairs keep","boardGames":["Uno"]}');d:=pg_temp.mk('{"name":"QA NoPairs drop","boardGames":["Мафия"],"consoleGames":["FIFA"]}');
  perform pg_temp.as_owner();
  perform public.crm_guest_merge(va,k,d,gen_random_uuid());

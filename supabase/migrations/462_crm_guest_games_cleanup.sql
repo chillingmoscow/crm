@@ -124,7 +124,8 @@ drop function if exists private.crm_guest_dup_seed_account(uuid);
 drop function if exists private.crm_iso_ts(text);
 drop table if exists private.crm_guest_dup_reviews;
 
--- 3. Склейка анкеты (тело — из 458): игры объединяются как остальные списки.
+-- 3. Склейка анкеты (тело — из 458): игры объединяются как остальные списки, но не больше 50
+-- (первые по порядку) — иначе следующее сохранение анкеты не пройдёт проверку (п. 4).
 create or replace function private.crm_guest_merge_data(keep jsonb,other jsonb) returns jsonb language plpgsql immutable set search_path='' as $$
 declare r jsonb:=coalesce(keep,'{}');o jsonb:=coalesce(other,'{}');k text;x jsonb;y jsonb;extra text;
  lists constant text[]:=array['personality','hobbies','channels','benefits','logins','cars','boardGames','consoleGames'];
@@ -138,7 +139,8 @@ declare r jsonb:=coalesce(keep,'{}');o jsonb:=coalesce(other,'{}');k text;x json
    -- Признаки «постоянный» и «узнаём в лицо» — у любой из карточек (как Face ID).
    r:=r||jsonb_build_object(k,(x::text)::boolean or(y::text)::boolean);
   elsif k=any(lists) and jsonb_typeof(x)='array' and jsonb_typeof(y)='array' then
-   r:=r||jsonb_build_object(k,(select jsonb_agg(q.e order by q.n) from(select t.e,min(t.n) n from jsonb_array_elements(x||y)with ordinality t(e,n) group by t.e)q));
+   r:=r||jsonb_build_object(k,(select jsonb_agg(q.e order by q.n) from(select t.e,min(t.n) n from jsonb_array_elements(x||y)with ordinality t(e,n) group by t.e
+    order by min(t.n) limit case when k in('boardGames','consoleGames') then 50 end)q));
   elsif k='contacts' and jsonb_typeof(x)='string' and jsonb_typeof(y)='string' then
    select string_agg(trim(l.s),E'\n' order by l.n) into extra
    from regexp_split_to_table(y#>>'{}',E'\r?\n')with ordinality l(s,n)
@@ -198,7 +200,15 @@ create or replace function private.crm_guest_projection(g private.crm_guests,v u
  from(select private.crm_guest_data(g,v)d)x
 $$;
 
--- 6. Кальянные предпочтения из Notion (тело — из 461) без игр: они теперь в анкете.
+-- 6. Значение свойства страницы Notion — одно правило для блока «Из Notion» и удаления отметки:
+-- строка и число — без пробелов по краям, галочка «да» — «Да», остальное — не значение.
+create function private.crm_notion_value(e jsonb) returns text language sql immutable set search_path='' as $$
+ select trim(case jsonb_typeof(e) when 'string' then e#>>'{}' when 'number' then e#>>'{}' when 'boolean' then case when e='true' then 'Да' end end)
+$$;
+revoke all on function private.crm_notion_value(jsonb) from public,anon,authenticated,service_role;
+
+-- Кальянные предпочтения из Notion (тело — из 461) без игр: они теперь в анкете; значение — по
+-- правилу crm_notion_value (то же, что было в 461).
 create or replace function private.crm_guest_notion_prefs(acc uuid,gid uuid) returns jsonb language sql stable set search_path='' as $$
  with pages as(
   select o.source_created_at,o.external_id,p.n,p.fields from private.crm_guest_origins o
@@ -206,7 +216,7 @@ create or replace function private.crm_guest_notion_prefs(acc uuid,gid uuid) ret
    union all select d.n,d.x->'fields' from jsonb_array_elements(case when jsonb_typeof(o.data->'duplicates')='array' then o.data->'duplicates' else '[]' end) with ordinality d(x,n))p
   where o.account_id=acc and o.guest_id=gid and o.source='notion' and jsonb_typeof(p.fields)='object'
  ),vals as(
-  select k.k,trim(case jsonb_typeof(e.x) when 'string' then e.x#>>'{}' when 'number' then e.x#>>'{}' when 'boolean' then case when e.x='true' then 'Да' end end) v,
+  select k.k,private.crm_notion_value(e.x) v,
    row_number()over(partition by k.k order by p.source_created_at nulls last,p.external_id,p.n,e.n) pos
   from unnest(array['Крепость','Миксы','Любит','Не любит','Фрукты','Премиум','Любимые зоны','Время посещения'])k(k)
   join pages p on p.fields?k.k
@@ -222,7 +232,9 @@ $$;
 -- блоке «Из Notion»), без повторов, не больше 50. Меняются только гости, у которых список
 -- правда стал другим (ревизия +1); повтор ничего не меняет. Истории гостя нет: это перенос
 -- полей, а не правка сотрудника. Журнал — одна строка на аккаунт с числом гостей; заведение —
--- то, где заведено большинство этих гостей. Ответ — сколько гостей изменилось.
+-- то, где заведено большинство этих гостей, а если у них заведение не записано — первое живое
+-- заведение аккаунта (иначе любое): строка видна в журнале с фильтром по заведению.
+-- Ответ — сколько гостей изменилось.
 create function private.crm_guest_notion_games_move() returns integer language plpgsql set search_path='' as $$
 declare n integer;begin
  with pages as(
@@ -256,8 +268,10 @@ declare n integer;begin
   from patches p where g.id=p.guest_id returning g.account_id,g.venue_id
  ),logged as(
   insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details)
-  select account_id,mode()within group(order by venue_id),null,'crm.guest.notion_games_moved','venue',mode()within group(order by venue_id),jsonb_build_object('guests',count(*))
-  from moved group by account_id
+  select account_id,venue,null,'crm.guest.notion_games_moved','venue',venue,jsonb_build_object('guests',guests)
+  from(select m.account_id,count(*) guests,coalesce(mode()within group(order by m.venue_id),
+    (select v.id from public.venues v where v.account_id=m.account_id order by v.archived_at is not null,v.created_at,v.id limit 1)) venue
+   from moved m group by m.account_id)q
   returning (details->>'guests')::integer c
  )select coalesce(sum(c),0) into n from logged;
  return n;
@@ -268,7 +282,7 @@ select private.crm_guest_notion_games_move();
 -- 8. Подсказки к полю-списку анкеты: различные значения поля у живых гостей аккаунта, по
 -- алфавиту без учёта регистра, не больше 500. Новый вариант появляется, как только его
 -- записали гостю. Доступ — как к карточке с подробностями.
-create function public.crm_guest_option_values(p_venue uuid,p_key text) returns jsonb language plpgsql stable security definer set search_path='' as $$
+create function public.crm_guest_option_values(p_venue uuid,p_key text) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue,false,true);begin
  if p_key is null or p_key not in('boardGames','consoleGames') then raise exception 'Неизвестное поле анкеты';end if;
  return(select coalesce(jsonb_agg(q.v order by lower(q.v),q.v),'[]') from(
@@ -280,23 +294,18 @@ end $$;
 revoke all on function public.crm_guest_option_values(uuid,text) from public,anon,service_role;
 grant execute on function public.crm_guest_option_values(uuid,text) to authenticated;
 
--- 9. Удаление отметки «Из Notion». Значение свойства страницы — как в блоке (crm_guest_notion_prefs):
--- строка и число — без пробелов по краям, галочка «да» — «Да», остальное — не значение.
-create function private.crm_notion_value(e jsonb) returns text language sql immutable set search_path='' as $$
- select trim(case jsonb_typeof(e) when 'string' then e#>>'{}' when 'number' then e#>>'{}' when 'boolean' then case when e='true' then 'Да' end end)
-$$;
-revoke all on function private.crm_notion_value(jsonb) from public,anon,authenticated,service_role;
+-- 9. Удаление отметки «Из Notion» (значение свойства — private.crm_notion_value, п. 6).
 -- Свойства одной страницы без значения val ключа k (val null — без всего ключа). Из списка уходят
 -- совпавшие элементы, а если не осталось ни одного значения — ключ целиком; строка, совпавшая
--- со значением, — ключ целиком. Не объект или ключа нет — как было.
+-- со значением, — ключ целиком. Не объект, ключа нет или значение не нашлось — как было.
 create function private.crm_notion_field_drop(f jsonb,k text,val text) returns jsonb language plpgsql immutable set search_path='' as $$
 declare rest jsonb;begin
  if jsonb_typeof(f) is distinct from 'object' or not f?k then return f;end if;
  if val is null then return f-k;end if;
  if jsonb_typeof(f->k)='array' then
+  if not exists(select 1 from jsonb_array_elements(f->k)e where private.crm_notion_value(e)=val) then return f;end if;
   select jsonb_agg(t.e order by t.n) into rest from jsonb_array_elements(f->k) with ordinality t(e,n) where private.crm_notion_value(t.e) is distinct from val;
   if rest is null or not exists(select 1 from jsonb_array_elements(rest)e where coalesce(private.crm_notion_value(e),'')<>'') then return f-k;end if;
-  if rest=f->k then return f;end if;
   return f||jsonb_build_object(k,rest);
  end if;
  if private.crm_notion_value(f->k) is not distinct from val then return f-k;end if;

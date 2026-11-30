@@ -1,0 +1,218 @@
+"use client";
+
+import { useState } from "react";
+import { Plus, Trash2, X } from "lucide-react";
+import { useConfirm } from "@/components/shared/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Textarea } from "@/components/ui/textarea";
+import type { GuestFriend, GuestNote } from "@/lib/guests/types";
+
+/**
+ * Заметки сотрудников о госте и знакомые гостя — общие блоки карточки гостя («Гости»,
+ * «Резервы») и карточки резерва. Действия передаёт вызывающий: он знает, как
+ * перечитать данные после записи (CLAUDE.md, запись адреса во время действия).
+ */
+
+const DAY_MONTH = (iso: string) =>
+  new Date(`${iso}T12:00:00Z`).toLocaleDateString("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+const WHEN = (iso: string) =>
+  new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Лента заметок: текст, автор и время, визит (если из резерва); удалить — автор или владелец. */
+export function GuestNotesFeed({ notes, onDelete, empty }: {
+  notes: GuestNote[];
+  onDelete?: (note: GuestNote) => Promise<void>;
+  /** Текст, когда заметок нет; не задан — ничего не показываем. */
+  empty?: string;
+}) {
+  const { confirm, dialog } = useConfirm();
+  const [busy, setBusy] = useState<string | null>(null);
+  if (notes.length === 0) return empty ? <p className="text-sm text-muted-foreground">{empty}</p> : null;
+  return (
+    <>
+      <ul className="flex flex-col gap-2">
+        {notes.map((n) => (
+          <li key={n.id} className="group flex items-start gap-2 rounded-lg border bg-muted/30 px-3 py-2.5">
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="whitespace-pre-wrap break-words text-sm">{n.body}</p>
+              <p className="text-xs text-muted-foreground">
+                {n.author} · {WHEN(n.createdAt)}
+                {n.reservationDate ? ` · визит ${DAY_MONTH(n.reservationDate)}` : ""}
+              </p>
+            </div>
+            {n.canDelete && onDelete && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="-my-1 shrink-0 text-muted-foreground"
+                aria-label="Удалить заметку"
+                data-tip="Удалить заметку"
+                disabled={busy === n.id}
+                onClick={async () => {
+                  const ok = await confirm({
+                    title: "Удалить заметку?",
+                    description: n.body.length > 120 ? `${n.body.slice(0, 120)}…` : n.body,
+                    confirmLabel: "Удалить заметку",
+                    destructive: true,
+                  });
+                  if (!ok) return;
+                  setBusy(n.id);
+                  try {
+                    await onDelete(n);
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              >
+                <Trash2 />
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {dialog}
+    </>
+  );
+}
+
+/** Поле новой заметки и кнопка «Добавить заметку». */
+export function GuestNoteComposer({ onSubmit, placeholder }: {
+  onSubmit: (body: string) => Promise<boolean>;
+  placeholder?: string;
+}) {
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (!body.trim() || busy) return;
+    setBusy(true);
+    try {
+      if (await onSubmit(body.trim())) setBody("");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <Textarea
+        rows={2}
+        maxLength={1000}
+        value={body}
+        placeholder={placeholder ?? "Например: шумели, просили потише; любят угловой диван"}
+        aria-label="Новая заметка о госте"
+        disabled={busy}
+        onChange={(e) => setBody(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+      />
+      <div className="flex justify-end">
+        <Button type="button" variant="outline" size="sm" disabled={!body.trim()} status={busy ? "pending" : undefined} onClick={() => void submit()}>
+          Добавить заметку
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Знакомые гостя чипами; с правом — крестик и «Добавить» с поиском по базе гостей. */
+export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemove, find }: {
+  guestId: string;
+  friends: GuestFriend[];
+  canManage: boolean;
+  onAdd: (friend: GuestFriend) => Promise<void>;
+  onRemove: (friend: GuestFriend) => Promise<void>;
+  find: (query: string) => Promise<GuestFriend[]>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<GuestFriend[]>([]);
+  const [busy, setBusy] = useState(false);
+  const search = async (q: string) => {
+    setQuery(q);
+    if (q.trim().length < 2) return setHits([]);
+    try {
+      const found = await find(q);
+      setHits(found.filter((g) => g.id !== guestId && !friends.some((f) => f.id === g.id)));
+    } catch {
+      setHits([]);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {friends.map((f) => (
+        <span key={f.id} className="inline-flex h-7 items-center gap-1 rounded-md bg-muted pl-2.5 pr-1 text-[13px]">
+          {f.name}
+          {canManage && (
+            <button
+              type="button"
+              aria-label={`Убрать из знакомых: ${f.name}`}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await onRemove(f);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </span>
+      ))}
+      {friends.length === 0 && !canManage && <span className="text-sm text-muted-foreground">Знакомых пока не отметили</span>}
+      {canManage && (
+        <Popover
+          open={open}
+          onOpenChange={(o) => {
+            setOpen(o);
+            if (!o) {
+              setQuery("");
+              setHits([]);
+            }
+          }}
+        >
+          <PopoverTrigger asChild>
+            <Button type="button" variant="outline" size="sm" disabled={busy}>
+              <Plus />
+              Добавить
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-72 p-0">
+            <Command shouldFilter={false}>
+              <CommandInput placeholder="Имя гостя" value={query} onValueChange={(q) => void search(q)} />
+              <CommandList>
+                <CommandEmpty>{query.trim().length < 2 ? "Начните вводить имя" : "Никого не нашли"}</CommandEmpty>
+                {hits.map((g) => (
+                  <CommandItem
+                    key={g.id}
+                    value={g.id}
+                    onSelect={async () => {
+                      setOpen(false);
+                      setBusy(true);
+                      try {
+                        await onAdd(g);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {g.name}
+                  </CommandItem>
+                ))}
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}

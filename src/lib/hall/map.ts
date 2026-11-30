@@ -27,6 +27,10 @@ export type HallGuest = {
   photoUrl: string | null;
   /** Последний визит раньше дня на экране, рабочая дата YYYY-MM-DD (`withGuestExtras`). */
   lastVisit: string | null;
+  /** «обычно пт–сб, 21:00–23:00» по резервам за полгода (`withGuestExtras`). */
+  usualTime: string | null;
+  /** Знакомые гостя — id гостей (`withGuestExtras`): к кому можно подсадить. */
+  friendIds: string[];
 };
 export type GuestHit = HallGuest & {
   /** Телефон записан (сам номер — только с правом на подробности). */
@@ -143,11 +147,13 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     favTableIds: strs(g.favTables),
     photoUrl: null,
     lastVisit: null,
+    usualTime: null,
+    friendIds: [],
   };
 }
 
 /** Фото и прошлый визит гостя (`crm_guest_visit_extras`), по id гостя. */
-export type GuestExtras = ReadonlyMap<string, { photoUrl: string | null; lastVisit: string | null }>;
+export type GuestExtras = ReadonlyMap<string, Pick<HallGuest, "photoUrl" | "lastVisit" | "usualTime" | "friendIds">>;
 
 /** Гости дня (брони и гости прошлых дней) — для одного запроса `crm_guest_visit_extras`. */
 export function dayGuestIds(day: Pick<HallDay, "reservations" | "carryOver">): string[] {
@@ -161,7 +167,7 @@ export function withGuestExtras(day: HallDay, extras: GuestExtras): HallDay {
   if (extras.size === 0) return day;
   const add = (r: HallDayReservation): HallDayReservation => {
     const e = r.guest ? extras.get(r.guest.id) : undefined;
-    return e && r.guest ? { ...r, guest: { ...r.guest, photoUrl: e.photoUrl, lastVisit: e.lastVisit } } : r;
+    return e && r.guest ? { ...r, guest: { ...r.guest, ...e } } : r;
   };
   return { ...day, reservations: day.reservations.map(add), carryOver: day.carryOver.map(add) };
 }

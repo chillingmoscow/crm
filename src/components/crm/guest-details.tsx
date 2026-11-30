@@ -1,14 +1,15 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { AtSign, CalendarClock, Car, Gem, Heart, Mail, MessageCircle, Phone, Quote, ScanFace, Send, StickyNote } from "lucide-react";
+import { AtSign, CalendarClock, Car, Clock, Gem, Heart, Mail, MessageCircle, Phone, Quote, ScanFace, Send, StickyNote } from "lucide-react";
 import { DrawerSection, DrawerSummary, DrawerSummaryItem } from "@/components/ui/drawer-blocks";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { lastVisitText } from "@/lib/guests/last-visit";
 import { CONTACT_LABEL, splitContacts, type ContactKind } from "@/lib/guests/options";
 import { formatGuestBirthday } from "@/lib/guests/source";
-import type { GuestDetail } from "@/lib/guests/types";
+import type { GuestDetail, GuestFriend, GuestNote } from "@/lib/guests/types";
+import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "./guest-notes";
 import { cn } from "@/lib/utils";
 
 /**
@@ -46,7 +47,14 @@ function Rows({ rows }: { rows: { label: string; value: ReactNode }[] }) {
 const chips = (values: string[] | undefined) =>
   values && values.length > 0 ? <span className="flex flex-wrap gap-1.5">{values.map((v) => <Chip key={v}>{v}</Chip>)}</span> : null;
 
-export function GuestDetails({ detail }: { detail: GuestDetail }) {
+export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onRemoveFriend, findGuests }: {
+  detail: GuestDetail;
+  onAddNote: (body: string) => Promise<boolean>;
+  onDeleteNote: (note: GuestNote) => Promise<void>;
+  onAddFriend: (friend: GuestFriend) => Promise<void>;
+  onRemoveFriend: (friend: GuestFriend) => Promise<void>;
+  findGuests: (query: string) => Promise<GuestFriend[]>;
+}) {
   const d = detail.data;
   const preferred = new Set(d.channels ?? []);
   const heart = (kind: ContactKind) =>
@@ -129,11 +137,36 @@ export function GuestDetails({ detail }: { detail: GuestDetail }) {
         </DrawerSection>
       )}
 
-      {lastVisit && (
+      {(lastVisit || detail.usualTime) && (
         <DrawerSection title="Визиты">
           <DrawerSummary label="Визиты гостя">
-            <DrawerSummaryItem icon={<CalendarClock />} label="Последний визит">{lastVisit}</DrawerSummaryItem>
+            {lastVisit && <DrawerSummaryItem icon={<CalendarClock />} label="Последний визит">{lastVisit}</DrawerSummaryItem>}
+            {detail.usualTime && (
+              <DrawerSummaryItem icon={<Clock />} label="Обычно бывает">
+                {detail.usualTime.replace(/^обычно /, "")}
+              </DrawerSummaryItem>
+            )}
           </DrawerSummary>
+        </DrawerSection>
+      )}
+
+      {((detail.friends?.length ?? 0) > 0 || detail.canManage) && (
+        <DrawerSection title="Знакомые" description="Кого из гостей можно подсадить друг к другу при полной посадке">
+          <GuestFriendsEditor
+            guestId={detail.id}
+            friends={detail.friends ?? []}
+            canManage={detail.canManage && !detail.archived}
+            onAdd={onAddFriend}
+            onRemove={onRemoveFriend}
+            find={findGuests}
+          />
+        </DrawerSection>
+      )}
+
+      {detail.canDetails && ((detail.notes?.length ?? 0) > 0 || detail.canNote) && (
+        <DrawerSection title="Заметки сотрудников">
+          {detail.canNote && !detail.archived && <GuestNoteComposer onSubmit={onAddNote} />}
+          <GuestNotesFeed notes={detail.notes ?? []} onDelete={onDeleteNote} />
         </DrawerSection>
       )}
 
@@ -148,7 +181,8 @@ export function GuestDetails({ detail }: { detail: GuestDetail }) {
       {d.sourceMissing && (
         <p className="text-sm text-muted-foreground">Гостя нет в текущем полном списке Quick Resto. Карточка сохранена.</p>
       )}
-      {marks.length === 0 && contacts.length === 0 && !other && !(d.cars?.length) && about.length === 0 && !lastVisit && !d.note && (
+      {marks.length === 0 && contacts.length === 0 && !other && !(d.cars?.length) && about.length === 0 && !lastVisit && !d.note &&
+        !detail.usualTime && !(detail.friends?.length) && !(detail.notes?.length) && !detail.canManage && !detail.canNote && (
         <p className="text-sm text-muted-foreground">О госте пока ничего не записано.</p>
       )}
     </div>

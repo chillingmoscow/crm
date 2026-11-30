@@ -197,7 +197,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       };
       setCreated(made);
       setDetails({
-        phone: "", rulesAck: false, cars: initialCars, newCars: [],
+        phone: "", rulesAck: false, cars: initialCars, newCars: [], carsToGuest: false,
         hookah: false, channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "",
       });
       // Бронь на экране: если зал стола скрыт — добавить его к выбранным.
@@ -234,7 +234,11 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     if (details.channel !== created.channel) input.channel = details.channel;
     if (details.wishes.trim()) input.wishes = details.wishes.trim();
     if (details.hookah) input.hookah = { prepare: true, mix: null };
-    if (!sameSet(details.cars, created.initialCars)) input.cars = details.cars;
+    if (!sameSet(details.cars, created.initialCars)) {
+      input.cars = details.cars;
+      // Новые номера — в карточку гостя, только если хостес включила «Запомнить».
+      input.carsToGuest = details.carsToGuest;
+    }
     if (details.rulesAck) input.rulesAck = true;
     if (details.phone && needsPhone(guest)) input.phone = details.phone;
     const detailsJson = JSON.stringify(input);

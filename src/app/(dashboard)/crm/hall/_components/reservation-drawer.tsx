@@ -617,7 +617,7 @@ function ViewBody({
         )}
         <DrawerSummaryItem icon={channel.icon} label="Откуда">{channel.label}</DrawerSummaryItem>
         {cars.length > 0 && (
-          <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Машины" : "Машина"}>
+          <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Автомобили" : "Автомобиль"}>
             <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
           </DrawerSummaryItem>
         )}

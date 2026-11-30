@@ -1,11 +1,11 @@
 "use client";
 
 import type { MouseEvent, ReactNode } from "react";
-import { Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { TableCardModel } from "@/lib/hall/card";
+import { soonFree, type TableCardModel } from "@/lib/hall/card";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -93,15 +93,23 @@ export function TableCard({
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
+  const soon = soonFree(model);
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
-      Подходит на {fitRange}
+      {/* Подбор «Скоро освободятся» подсвечивает сидящих — у них своё время. */}
+      {kind === "seated" && model.timer ? <>Освободится в {model.timer.until}</> : <>Подходит на {fitRange}</>}
+    </FooterLine>
+  ) : null;
+  // Сидят, до конца резерва ≤ 30 минут и дальше резервов нет — подсказать, что стол скоро свободен.
+  const soonLine = soon && model.timer && !following ? (
+    <FooterLine icon={<Hourglass />} className="text-emerald-700 dark:text-emerald-400">
+      Освободится в {model.timer.until}
     </FooterLine>
   ) : null;
 
   // Нижняя строка: сведения (`info`) и постоянная кнопка (`action`). Кнопок при наведении
   // нет: стол нажимают (окно посадки или мини-карточка) или правой кнопкой — меню действий.
-  const info: ReactNode = fitLine ?? (following ? <NextLine r={following} free={free} /> : null);
+  const info: ReactNode = fitLine ?? soonLine ?? (following ? <NextLine r={following} free={free} /> : null);
   let action: ReactNode = null;
 
   if (kind === "closed" && canAct && isToday && onReopen) {

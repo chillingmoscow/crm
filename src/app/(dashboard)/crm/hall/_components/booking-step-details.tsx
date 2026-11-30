@@ -26,6 +26,8 @@ export type DetailsValue = {
   cars: string[];
   /** Номера, добавленные сейчас (их ещё нет в карточке гостя). */
   newCars: string[];
+  /** Запомнить новые номера в карточке гостя (по умолчанию нет: мог приехать на чужой машине). */
+  carsToGuest: boolean;
   hookah: boolean;
   channel: BookingChannel;
   wishes: string;
@@ -133,10 +135,18 @@ export function BookingStepDetails({
       </DrawerSection>
 
       <DrawerSection
-        title="Машины"
+        title="Автомобиль"
         actions={<span className="text-[13px] text-muted-foreground">для пропуска</span>}
       >
-        <CarsPicker cars={allCars} selected={value.cars} onToggle={toggleCar} onAdd={addPlate} />
+        <CarsPicker
+          cars={allCars}
+          selected={value.cars}
+          onToggle={toggleCar}
+          onAdd={addPlate}
+          remember={guest.kind === "existing" && value.newCars.some((c) => value.cars.includes(c))
+            ? { value: value.carsToGuest, onChange: (carsToGuest) => onChange({ carsToGuest }) }
+            : null}
+        />
       </DrawerSection>
 
       <DrawerSection title="Кальян к приходу">
@@ -310,14 +320,17 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
  * Новый номер добавляется и сразу отмечается; сохранится и в карточке гостя.
  * Общий для шага «Детали» новой брони и «Правки резерва».
  */
-export function CarsPicker({ cars, selected, onToggle, onAdd }: {
+export function CarsPicker({ cars, selected, onToggle, onAdd, remember = null }: {
   /** Все номера-чипы: гостя, резерва и добавленные сейчас. */
   cars: string[];
   selected: string[];
   onToggle: (plate: string) => void;
   /** Новый номер (уже в верхнем регистре, без пробелов). */
   onAdd: (plate: string) => void;
+  /** Есть новые номера у гостя из базы — переключатель «Запомнить в карточке гостя». */
+  remember?: { value: boolean; onChange: (value: boolean) => void } | null;
 }) {
+  const rememberId = useId();
   const [plate, setPlate] = useState("");
   const add = () => {
     const p = plate.trim().toUpperCase().replace(/\s+/g, "");
@@ -363,7 +376,15 @@ export function CarsPicker({ cars, selected, onToggle, onAdd }: {
           className="h-8 w-36 rounded-full border border-dashed border-input bg-transparent px-3 font-mono text-[13px] uppercase tracking-wide outline-none transition-colors placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground focus:border-solid focus:border-brand focus:ring-2 focus:ring-brand/30"
         />
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">Новый номер сохранится в карточке гостя</p>
+      {remember && (
+        <label htmlFor={rememberId} className="mt-3 flex cursor-pointer items-center justify-between gap-3 text-[13px]">
+          <span>
+            Запомнить новый номер в карточке гостя
+            <span className="block text-xs text-muted-foreground">Не включайте, если приехал на чужой машине или такси</span>
+          </span>
+          <Switch id={rememberId} checked={remember.value} onCheckedChange={remember.onChange} />
+        </label>
+      )}
     </div>
   );
 }

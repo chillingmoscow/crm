@@ -117,6 +117,7 @@ export function useReservationEdit({
   // Номера машин резерва (для пропуска) и добавленные сейчас — уходят командой `details`.
   const [cars, setCars] = useState<string[]>([]);
   const [addedCars, setAddedCars] = useState<string[]>([]);
+  const [carsToGuest, setCarsToGuest] = useState(false);
 
   const begin = useCallback(() => {
     const value = editValueOf(r, screenDate);
@@ -125,6 +126,7 @@ export function useReservationEdit({
     setTableIds(r.tableIds);
     setCars(r.cars);
     setAddedCars([]);
+    setCarsToGuest(false);
     setStep(1);
     setError(null);
     setNotice(null);
@@ -238,7 +240,7 @@ export function useReservationEdit({
       }
       // Машины — командой «details» (она же добавит новые номера в карточку гостя).
       if (carsChanged) {
-        const carsInput = { cars };
+        const carsInput = { cars, carsToGuest };
         const key = `details:${r.id}:${revision}:${JSON.stringify(carsInput)}`;
         await hall.apply(await reservationCommand("details", { id: r.id, revision, request: requestFor(key), input: carsInput }));
       }
@@ -293,7 +295,7 @@ export function useReservationEdit({
           />
         )}
         {step === 1 && when && showCars && (
-          <DrawerSection title="Машины" actions={<span className="text-[13px] text-muted-foreground">для пропуска</span>}>
+          <DrawerSection title="Автомобиль" actions={<span className="text-[13px] text-muted-foreground">для пропуска</span>}>
             <CarsPicker
               cars={carChips}
               selected={cars}
@@ -302,6 +304,9 @@ export function useReservationEdit({
                 if (!carChips.includes(p)) setAddedCars((a) => [...a, p]);
                 setCars((cs) => (cs.includes(p) ? cs : [...cs, p]));
               }}
+              remember={r.guest && cars.some((c) => !(r.guest?.cars ?? []).some((g) => g.toUpperCase() === c.toUpperCase()))
+                ? { value: carsToGuest, onChange: setCarsToGuest }
+                : null}
             />
           </DrawerSection>
         )}

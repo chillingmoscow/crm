@@ -163,6 +163,8 @@ export default async function RoleDetailServerPage({
       role={role}
       showInSchedule={!visibility?.data}
       canEditSchedule={!!activeVenueId && can("people.manage_roles")}
+      // Медкнижка решает про штрафы и компенсацию — как и в базе, нужно право на зарплату.
+      canEditMedicalBook={can("payroll.configure")}
       initialCompensation={query.tab === "compensation"}
       permissions={permissionsResult.data ?? []}
       rolePermissions={rolePermsResult.data ?? []}

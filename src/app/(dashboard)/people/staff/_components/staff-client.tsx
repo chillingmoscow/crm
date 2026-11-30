@@ -70,13 +70,7 @@ function CellChip({
   );
 }
 
-type Role = {
-  id: string;
-  name: string;
-  code: string;
-  /** Нужна ли медкнижка сотрудникам должности. */
-  requires_medical_book?: boolean;
-};
+type Role = { id: string; name: string; code: string };
 
 type DepartmentLite = { id: string; name: string };
 
@@ -113,6 +107,8 @@ type Props = {
   today: string;
   /** Медкнижка по зарплатной карточке, по user_id; пусто без права на детали. */
   medicalStatuses?: Record<string, StaffMedicalStatus>;
+  /** Должности заведения (и архивные), которым нужна медкнижка. */
+  medicalRoleIds?: string[];
   /** Сейчас на смене (график и отметки): сотрудники Sheerly. */
   onShiftUserIds?: string[];
   /** Сейчас на смене: зарплатные карточки (разовые). */
@@ -356,6 +352,7 @@ export function StaffClient({
   initialOverviewData,
   today: serverToday,
   medicalStatuses = {},
+  medicalRoleIds: medicalRoleIdList = [],
   onShiftUserIds = [],
   onShiftEmployeeIds = [],
 }: Props) {
@@ -489,9 +486,7 @@ export function StaffClient({
 
   // ── Cell renderers ─────────────────────────────────────────
   const officialSet = new Set(officialUserIds);
-  const medicalRoleIds = new Set(
-    roles.filter((r) => r.requires_medical_book !== false).map((r) => r.id),
-  );
+  const medicalRoleIds = new Set(medicalRoleIdList);
   const renderCell = (key: ColKey, member: StaffMember) => {
     const isMe = member.user_id === currentUserId;
 

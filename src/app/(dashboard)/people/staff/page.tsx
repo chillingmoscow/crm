@@ -70,11 +70,12 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     overviewData,
     { data: venueRow },
     allMedicalStatuses,
+    { data: medicalRoles },
   ] = await Promise.all([
     // Архивные должности не предлагаются ни в «Добавить», ни в фильтре.
     supabase
       .from("roles")
-      .select("id, name, code, requires_medical_book")
+      .select("id, name, code")
       .eq("venue_id", venueId)
       .is("archived_at", null)
       .order("name"),
@@ -124,6 +125,9 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
           return {};
         })
       : Promise.resolve<Record<string, StaffMedicalStatus>>({}),
+    // Должности, которым нужна медкнижка, вместе с архивными: на архивной
+    // должности ещё могут числиться сотрудники.
+    supabase.from("roles").select("id").eq("venue_id", venueId).eq("requires_medical_book", true),
   ]);
   const today = dateInZone(new Date(), venueRow?.timezone || "Europe/Moscow");
   // В браузер — только сотрудники из списка этой страницы.
@@ -189,6 +193,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
       initialOverviewData={overviewData}
       today={today}
       medicalStatuses={medicalStatuses}
+      medicalRoleIds={(medicalRoles ?? []).map((r) => r.id)}
       officialUserIds={officialUserIds}
       onShiftUserIds={onShift.userIds}
       onShiftEmployeeIds={onShift.employeeIds}

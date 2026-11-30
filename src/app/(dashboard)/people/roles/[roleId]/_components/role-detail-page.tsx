@@ -86,6 +86,8 @@ type RolePermission = {
 type Props = {
   showInSchedule: boolean;
   canEditSchedule: boolean;
+  /** Требование медкнижки меняет только тот, кто настраивает зарплату. */
+  canEditMedicalBook?: boolean;
   initialCompensation?: boolean;
   role: Role;
   permissions: Permission[];
@@ -112,6 +114,7 @@ export function RoleDetailPage({
   role,
   showInSchedule,
   canEditSchedule,
+  canEditMedicalBook = false,
   initialCompensation,
   permissions,
   rolePermissions: initialRolePerms,
@@ -488,13 +491,14 @@ export function RoleDetailPage({
                       У сотрудников должности в «Документах» появляется блок
                       медкнижки, и на них действуют напоминания, штрафы и
                       компенсация из настроек оплаты труда.
+                      {!canEditMedicalBook && " Менять может тот, кто настраивает зарплату."}
                     </p>
                   </div>
                   <Switch
                     id="role-medical-book"
                     checked={medicalBook}
                     onCheckedChange={setMedicalBook}
-                    disabled={!canEdit || saving}
+                    disabled={!canEdit || !canEditMedicalBook || saving}
                   />
                 </div>
               </ProfileSection>

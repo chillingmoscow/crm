@@ -6,6 +6,7 @@ import { countInbox } from "@/lib/finance/recurring";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { dayWindow } from "@/lib/sales/time";
+import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 
@@ -201,18 +202,17 @@ const SOURCES: Record<AttentionKind, Source> = {
   // большой, поэтому они в очереди, пока их не исправят в карточке.
   medical_books: async (ctx) => {
     const db = asLooseDb(await createClient());
-    const rows = await db
-      .from<MedicalRow[]>("payroll_employees")
-      .select("name, roles(requires_medical_book), payroll_automation_people(medical_state, valid_until)")
-      .eq("account_id", ctx.accountId)
-      .eq("venue_id", ctx.venueId)
-      .eq("active", true)
-      .order("name")
-      .limit(500);
-    if (rows.error) throw new Error(rows.error.message);
+    const rows = await fetchAllRows<MedicalRow>(() =>
+      db
+        .from<MedicalRow[]>("payroll_employees")
+        .select("name, roles(requires_medical_book), payroll_automation_people(medical_state, valid_until)")
+        .eq("account_id", ctx.accountId)
+        .eq("venue_id", ctx.venueId)
+        .eq("active", true),
+    );
     const soonUntil = addDaysIso(ctx.calendarDay, 30);
     const summary: MedicalBooksSummary = { missing: [], expired: [], unknown: [], soon: [] };
-    for (const row of rows.data ?? []) {
+    for (const row of rows) {
       if (!row.roles?.requires_medical_book) continue;
       const person = Array.isArray(row.payroll_automation_people)
         ? row.payroll_automation_people[0]
@@ -223,6 +223,7 @@ const SOURCES: Record<AttentionKind, Source> = {
       else if (person?.valid_until && person.valid_until < ctx.calendarDay) summary.expired.push(row.name);
       else if (person?.valid_until && person.valid_until <= soonUntil) summary.soon.push(row.name);
     }
+    for (const list of Object.values(summary)) list.sort((a, b) => a.localeCompare(b, "ru"));
     const count = summary.missing.length + summary.expired.length + summary.unknown.length + summary.soon.length;
     if (!count) return null;
     return {

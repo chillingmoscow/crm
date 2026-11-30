@@ -20,6 +20,7 @@ import {
   UserPlus,
   MonitorCheck,
   KeyRound,
+  LogOut,
   ShieldAlert,
   XCircle,
   type LucideIcon,
@@ -278,6 +279,7 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
   "org.workstation.approved": { category: "system", icon: MonitorCheck, verb: null },
   "org.workstation.blocked": { category: "system", icon: ShieldAlert, verb: null },
   "org.workstation.pin_locked": { category: "system", icon: KeyRound, verb: null },
+  "org.workstation.session_reuse": { category: "system", icon: LogOut, verb: null },
 
   // Future cross-module emit'еры добавляются здесь:
   // "finance.transaction_pending_approval": {...},

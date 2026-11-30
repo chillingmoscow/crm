@@ -5,7 +5,6 @@
 // «(а)» согласует с полом автора gender.ts.
 
 export const WORKSTATION_VERBS = [
-  "requested",
   "approved",
   "rejected",
   "revoked",
@@ -24,13 +23,14 @@ export const WORKSTATION_AUDIT_CODES: string[] = [
 
 const BLOCK_REASONS: Record<string, string> = {
   key_reuse: "ключ использован на двух компьютерах",
-  session_reuse: "вход открыт на другом устройстве",
-  foreign_browser: "вход открыт на другом устройстве",
+  foreign_browser: "вход станции перенесён в другой браузер",
 };
 
 const LOGOUT_REASONS: Record<string, string> = {
   day_end: "вход закрыт в конце рабочего дня",
   session_lost: "вход перестал действовать",
+  session_reuse: "вход открыт на другом устройстве — вход закрыт",
+  replaced: "на станции вошёл другой сотрудник",
 };
 
 export interface WorkstationPhrase {
@@ -54,8 +54,6 @@ export function workstationPhrase(code: string, d: Record<string, unknown>): Wor
   const text = (t: string, lines: string[] = []): WorkstationPhrase => ({ text: t, lines });
 
   switch (code) {
-    case "org.workstation.requested":
-      return text(`запросил(а) рабочую станцию${quoted}`);
     case "org.workstation.approved": {
       const requested = str(d.requestName);
       return text(

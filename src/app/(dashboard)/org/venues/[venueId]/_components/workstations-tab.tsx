@@ -27,7 +27,7 @@ const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone
 
 function blockReason(reason: string | null): string {
   if (reason === "key_reuse") return "ключ использован на двух компьютерах";
-  if (reason === "session_reuse" || reason === "foreign_browser") return "вход открыт на другом устройстве";
+  if (reason === "foreign_browser") return "вход станции перенесён в другой браузер";
   return "заблокирована";
 }
 

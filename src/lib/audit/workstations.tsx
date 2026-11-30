@@ -6,7 +6,6 @@ import {
   KeyRound,
   LogIn,
   LogOut,
-  Monitor,
   MonitorCheck,
   MonitorOff,
   type LucideIcon,
@@ -27,7 +26,6 @@ const DANGER = "text-destructive bg-destructive/10";
 const MUTED = "text-muted-foreground bg-muted";
 
 const LOOK: Record<string, [LucideIcon, string]> = {
-  "org.workstation.requested": [Monitor, INFO],
   "org.workstation.approved": [MonitorCheck, SUCCESS],
   "org.workstation.rejected": [CircleX, MUTED],
   "org.workstation.revoked": [MonitorOff, DANGER],

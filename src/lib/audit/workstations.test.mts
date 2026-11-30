@@ -20,9 +20,15 @@ test("у каждого кода станции из миграции 448 ест
     new URL("../../../supabase/migrations/448_workstation_registration.sql", import.meta.url),
     "utf8",
   );
-  const codes = [...new Set([...sql.matchAll(/'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]))];
+  // Коды журнала — третий аргумент ws_audit; типы уведомлений (ws_notify) — отдельный список.
+  const codes = [
+    ...new Set([...sql.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
+  ];
   assert.ok(codes.length >= 8, "коды в 448 не найдены");
   for (const code of codes) assert.ok(WORKSTATION_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
+  // И наоборот: фраз для кодов, которых база не пишет, нет.
+  for (const code of WORKSTATION_AUDIT_CODES.filter((c) => c.startsWith("org.workstation.")))
+    assert.ok(codes.includes(code), `фраза для кода, которого нет в 448: ${code}`);
 });
 
 test("коды станции: раздел «Организация» и категория действия", () => {
@@ -35,11 +41,11 @@ test("коды станции: раздел «Организация» и кат
   assert.ok(cats.some((list) => list.some((p) => like(p, "role.station_only_changed"))));
 });
 
-test("подтверждение, отклонение, отзыв, запрос", () => {
+test("подтверждение, отклонение, отзыв", () => {
   assert.equal(workstationPhrase("org.workstation.approved", { name: "Бар" }).text, "подтвердил(а) рабочую станцию «Бар»");
   assert.equal(workstationPhrase("org.workstation.rejected", { name: "Бар" }).text, "отклонил(а) запрос рабочей станции «Бар»");
   assert.equal(workstationPhrase("org.workstation.revoked", { name: "Бар" }).text, "отозвал(а) рабочую станцию «Бар»");
-  assert.equal(workstationPhrase("org.workstation.requested", { name: "Бар" }).text, "запросил(а) рабочую станцию «Бар»");
+  assert.equal(workstationPhrase("org.workstation.requested", { name: "Бар" }).text, "");
 });
 
 test("подтверждение с другим именем из запроса: показываем исходное", () => {
@@ -51,8 +57,9 @@ test("подтверждение с другим именем из запрос�
 test("блокировка: причины", () => {
   const t = (reason: unknown) => workstationPhrase("org.workstation.blocked", { name: "Бар", reason }).text;
   assert.equal(t("key_reuse"), "заблокировал(а) станцию «Бар»: ключ использован на двух компьютерах");
-  assert.equal(t("session_reuse"), "заблокировал(а) станцию «Бар»: вход открыт на другом устройстве");
-  assert.equal(t("foreign_browser"), "заблокировал(а) станцию «Бар»: вход открыт на другом устройстве");
+  assert.equal(t("foreign_browser"), "заблокировал(а) станцию «Бар»: вход станции перенесён в другой браузер");
+  // Повторный токен входа станцию больше не блокирует — это выход, а не причина блокировки.
+  assert.equal(t("session_reuse"), "заблокировал(а) станцию «Бар»");
   assert.equal(t("что-то новое"), "заблокировал(а) станцию «Бар»");
   assert.equal(t(undefined), "заблокировал(а) станцию «Бар»");
 });
@@ -63,6 +70,11 @@ test("вход и выход", () => {
   assert.equal(out("manual"), "завершил(а) работу на станции «Бар»");
   assert.equal(out("day_end"), "завершил(а) работу на станции «Бар»: вход закрыт в конце рабочего дня");
   assert.equal(out("session_lost"), "завершил(а) работу на станции «Бар»: вход перестал действовать");
+  assert.equal(
+    out("session_reuse"),
+    "завершил(а) работу на станции «Бар»: вход открыт на другом устройстве — вход закрыт",
+  );
+  assert.equal(out("replaced"), "завершил(а) работу на станции «Бар»: на станции вошёл другой сотрудник");
   assert.equal(out("неизвестно"), "завершил(а) работу на станции «Бар»");
 });
 
@@ -102,7 +114,18 @@ test("переключатель «только с рабочей станции
 });
 
 test("уведомления станции зарегистрированы", () => {
-  for (const type of ["org.workstation.approved", "org.workstation.blocked", "org.workstation.pin_locked"]) {
+  const sql = readFileSync(
+    new URL("../../../supabase/migrations/448_workstation_registration.sql", import.meta.url),
+    "utf8",
+  );
+  const types = [...new Set([...sql.matchAll(/ws_notify\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]))];
+  assert.deepEqual(types.sort(), [
+    "org.workstation.approved",
+    "org.workstation.blocked",
+    "org.workstation.pin_locked",
+    "org.workstation.session_reuse",
+  ]);
+  for (const type of types) {
     const spec = getNotificationTypeSpec(type);
     assert.equal(spec.verb, null);
     assert.notEqual(spec.icon, getNotificationTypeSpec("unknown.type").icon, type);

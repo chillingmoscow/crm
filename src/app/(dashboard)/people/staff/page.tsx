@@ -14,6 +14,7 @@ import { getCasualStaff } from "@/lib/payroll/casual-list";
 import { loadOnShift } from "@/lib/people/staff-presence-server";
 import { initialPeopleOverview } from "@/lib/people/overview-server";
 import { dateInZone } from "@/lib/schedule/utils";
+import { loadStaffMedicalStatuses } from "@/lib/people/medical-status-server";
 
 export const metadata: Metadata = { title: "Сотрудники" };
 
@@ -68,6 +69,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     onShift,
     overviewData,
     { data: venueRow },
+    medicalStatuses,
   ] = await Promise.all([
     // Архивные должности не предлагаются ни в «Добавить», ни в фильтре.
     supabase
@@ -113,6 +115,14 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     initialPeopleOverview("staff", venueId, overviewOpen),
     // Пояс заведения — для «сегодня» в отметках медкнижки и дня рождения.
     supabase.from("venues").select("timezone").eq("id", venueId).maybeSingle(),
+    // Медкнижка — из зарплатной карточки, как в блоке «Медкнижка» карточки
+    // сотрудника. Читается сервисным ключом, поэтому только с правом на детали.
+    can("people.view_staff") && can("people.view_staff_details")
+      ? loadStaffMedicalStatuses(venueId).catch((error: unknown) => {
+          console.error("staff medical statuses unavailable:", error instanceof Error ? error.message : error);
+          return {};
+        })
+      : Promise.resolve({}),
   ]);
   const today = dateInZone(new Date(), venueRow?.timezone || "Europe/Moscow");
 
@@ -171,6 +181,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
       initialOverviewOpen={overviewOpen}
       initialOverviewData={overviewData}
       today={today}
+      medicalStatuses={medicalStatuses}
       officialUserIds={officialUserIds}
       onShiftUserIds={onShift.userIds}
       onShiftEmployeeIds={onShift.employeeIds}

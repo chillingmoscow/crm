@@ -152,7 +152,7 @@ export function forecastShare(input: { target: MonthKey; share: Map<MonthKey, nu
     estimates.push({
       key: "mom",
       value: prev * step,
-      basis: `${label(base)}: ${prev.toLocaleString("ru-RU")}%${step !== 1 ? ` · переход год назад ${ratio(step)}` : " · без сезонной поправки"}`,
+      basis: `${label(base)}: ${prev.toLocaleString("ru-RU")}%${step !== 1 ? ` · год назад ${label(shiftMonth(target, -12)).split(" ")[0]} к ${label(shiftMonth(base, -12))} ${ratio(step)}` : " · без сезонной поправки"}`,
     });
   }
   return combine(estimates, FORECAST_WEIGHTS.share, (n) => Math.round(n * 10) / 10);

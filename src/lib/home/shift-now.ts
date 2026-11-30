@@ -7,6 +7,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 
 import { getHomeContext } from "./context";
+import { markCountsForShift, type ArrivalMark } from "./shift-arrival";
 
 export type ShiftPerson = {
   shiftId: string;
@@ -50,7 +51,17 @@ type TeamRow = {
   starts_at: string;
   ends_at: string;
 };
-type StationMarkRow = { shift_id: string | null; employee_id: string; marked_at: string };
+type AttendanceRow = {
+  shift_id: string | null;
+  employee_id: string | null;
+  status: string;
+  business_date: string;
+  starts_at: string;
+  ends_at: string | null;
+};
+type StationMarkRow = { shift_id: string | null; employee_id: string; business_date: string; marked_at: string };
+/** Строки табеля, которые означают приход (как в 469 `station_home_shift`). */
+const ARRIVAL_STATUSES = new Set(["confirmed", "deviation", "open", "unplanned"]);
 type StaffRow = {
   user_id: string;
   first_name: string | null;
@@ -99,8 +110,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
       : null,
     seeMarks
       ? db
-          .from<{ shift_id: string | null; employee_id: string | null; status: string }[]>("payroll_attendance")
-          .select("shift_id,employee_id,status")
+          .from<AttendanceRow[]>("payroll_attendance")
+          .select("shift_id,employee_id,status,business_date,starts_at,ends_at")
           .eq("venue_id", ctx.venueId)
           .eq("business_date", ctx.businessDay)
           .limit(1000)
@@ -110,7 +121,7 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
     seeMarks
       ? asLooseDb(createAdminClient())
           .from<StationMarkRow[]>("payroll_station_marks")
-          .select("shift_id,employee_id,marked_at")
+          .select("shift_id,employee_id,business_date,marked_at")
           .eq("account_id", ctx.accountId)
           .eq("venue_id", ctx.venueId)
           .eq("business_date", ctx.businessDay)
@@ -141,31 +152,31 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
   let people: ShiftPerson[] | null = null;
   if (team) {
     const byUser = new Map((staff?.data ?? []).map((s) => [s.user_id, s]));
-    // Отметка привязана к смене (`shift_id`), а если сверка её не связала —
-    // к сотруднику Quick Resto; его карточку в приложении ищем по связке.
-    const checkedShifts = new Set<string>();
-    const checkedEmployees = new Set<string>();
-    for (const m of marks?.data ?? []) {
-      if (m.status === "ignored") continue;
-      if (m.shift_id) checkedShifts.add(m.shift_id);
-      if (m.employee_id) checkedEmployees.add(m.employee_id);
-    }
-    // Отметка станции без смены — тому человеку, чья смена ещё не кончилась к отметке.
-    const looseStationMarks: StationMarkRow[] = [];
-    for (const m of stationMarks?.data ?? []) {
-      if (m.shift_id) checkedShifts.add(m.shift_id);
-      else looseStationMarks.push(m);
-    }
+    // Приход — строка табеля или отметка станции, по одному правилу с
+    // зарплатой (`markCountsForShift`): своя смена или отметка без смены того
+    // же сотрудника, в окне [начало − 4 ч, конец).
+    const arrivals: ArrivalMark[] = [
+      ...(marks?.data ?? [])
+        .filter((m) => ARRIVAL_STATUSES.has(m.status))
+        .map((m) => ({
+          shiftId: m.shift_id,
+          employeeId: m.employee_id,
+          businessDate: m.business_date,
+          at: m.starts_at,
+          endsAt: m.ends_at,
+        })),
+      ...(stationMarks?.data ?? []).map((m) => ({
+        shiftId: m.shift_id,
+        employeeId: m.employee_id,
+        businessDate: m.business_date,
+        at: m.marked_at,
+        endsAt: null,
+      })),
+    ];
+    // Карточку зарплаты в приложении ищем по связке с пользователем.
     const userOf = await employeeUsers(db, ctx.venueId, [
-      ...new Set([...checkedEmployees, ...looseStationMarks.map((m) => m.employee_id)]),
+      ...new Set(arrivals.flatMap((m) => (m.employeeId && !m.shiftId ? [m.employeeId] : []))),
     ]);
-    const checkedUsers = new Set([...checkedEmployees].flatMap((id) => userOf.get(id) ?? []));
-    const stationChecked = (s: TeamRow) =>
-      looseStationMarks.some(
-        (m) =>
-          Date.parse(m.marked_at) < Date.parse(s.ends_at) &&
-          (m.employee_id === s.casual_id || (!!s.user_id && userOf.get(m.employee_id) === s.user_id)),
-      );
     const now = Date.now();
     const synced = !!source?.data?.synced_at;
     people = (team.data ?? [])
@@ -182,8 +193,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           ? [person.first_name, person.last_name].filter(Boolean).join(" ") || "Сотрудник"
           : (s.casual_name ?? "Сотрудник");
         const started = Date.parse(s.starts_at) <= now;
-        const checked =
-          checkedShifts.has(s.id) || (!!s.user_id && checkedUsers.has(s.user_id)) || stationChecked(s);
+        const shift = { id: s.id, startsAt: s.starts_at, endsAt: s.ends_at, userId: s.user_id, casualId: s.casual_id };
+        const checked = arrivals.some((m) => markCountsForShift(m, shift, ctx.businessDay, (id) => userOf.get(id)));
         return {
           shiftId: s.id,
           userId: s.user_id,

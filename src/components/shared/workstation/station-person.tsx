@@ -6,11 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { PersonAvatar } from "@/components/people/person-avatar";
-import { CheckInDialog } from "./check-in-dialog";
+import { useSidebar } from "@/components/ui/sidebar";
 import { takeArrival, type WorkstationArrival } from "@/lib/workstation/arrival";
 import { useEndWork } from "./use-end-work";
 import { useWorkstationHeartbeat } from "./use-workstation-heartbeat";
-import { useWorkstationInfo } from "./workstation-mode";
+import { useOpenCheckIn, useWorkstationInfo } from "./workstation-mode";
 
 /** Полёт аватара с экрана приветствия в аватар меню (макет `toHall()`). */
 const FLIGHT_MS = 700;
@@ -37,10 +37,15 @@ export function StationPresence() {
  */
 export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
   const station = useWorkstationInfo();
-  const [checkInOpen, setCheckInOpen] = useState(false);
-  if (!station) return null;
+  const openCheckIn = useOpenCheckIn();
+  const { isMobile, setOpenMobile } = useSidebar();
+  if (!station || !openCheckIn) return null;
   const place = [station.stationName, station.venueName].filter(Boolean).join(" · ");
-  const dialog = <CheckInDialog open={checkInOpen} onOpenChange={setCheckInOpen} />;
+  const startCheckIn = () => {
+    // На телефоне меню — выезжающая панель: закрываем, окно встаёт поверх экрана.
+    if (isMobile) setOpenMobile(false);
+    openCheckIn();
+  };
   if (collapsed) {
     return (
       <div className="flex flex-col items-center gap-2">
@@ -60,12 +65,11 @@ export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
             size="icon"
             aria-label="Отметить приход"
             className="size-10"
-            onClick={() => setCheckInOpen(true)}
+            onClick={startCheckIn}
           >
             <UserCheck className="size-[18px]" />
           </Button>
         </IconTooltip>
-        {dialog}
       </div>
     );
   }
@@ -87,12 +91,11 @@ export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
         variant="outline"
         size="sm"
         className="w-full"
-        onClick={() => setCheckInOpen(true)}
+        onClick={startCheckIn}
       >
         <UserCheck className="size-4" />
         Отметить приход
       </Button>
-      {dialog}
     </div>
   );
 }

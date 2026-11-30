@@ -398,6 +398,8 @@ export type StationCheckIn = {
   markedAt: string;
   name: string;
   gender: string | null;
+  /** Пояс заведения станции — время отметки показывается по нему. */
+  timezone: string | null;
 };
 
 /**
@@ -430,6 +432,7 @@ export async function checkInByPin(
       markedAt,
       name: typeof row.name === "string" ? row.name : "",
       gender: typeof row.gender === "string" ? row.gender : null,
+      timezone: typeof row.timezone === "string" && row.timezone ? row.timezone : null,
     },
   };
 }

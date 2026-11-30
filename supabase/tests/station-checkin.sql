@@ -152,6 +152,8 @@ do $$declare r jsonb;m public.payroll_station_marks;n bigint;begin
  r:=pg_temp.mark('5101');
  perform pg_temp.ok(r->>'status'='marked' and r->>'name'='Анна' and r->>'gender'='female' and (r->>'shiftId')::uuid=pg_temp.id('sh')
   and (r->>'markedAt')::timestamptz=date_trunc('milliseconds',now()),'staff mark: '||r::text);
+ -- Пояс заведения (469): время отметки на экране — по нему.
+ perform pg_temp.ok(r->>'timezone'=(select tz from private.crm_hall_clock(pg_temp.id('vh'))),'staff mark timezone: '||r::text);
  select * into m from public.payroll_station_marks where employee_id=pg_temp.id('eh');
  perform pg_temp.ok(m.shift_id=pg_temp.id('sh') and m.station_id=pg_temp.id('w') and m.venue_id=pg_temp.id('vh') and m.account_id=pg_temp.id('a')
   and m.created_by=pg_temp.id('uh') and m.fact_id>=9000000000000001,'mark row: '||row_to_json(m)::text);

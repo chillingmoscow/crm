@@ -53,21 +53,12 @@ export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInR
     const { mark } = result;
     return {
       status: mark.status,
-      time: checkInClock(mark.markedAt, await stationTimezone()),
+      // Пояс отдаёт сама отметка; запасной путь — пояс станции из её сессии.
+      time: checkInClock(mark.markedAt, mark.timezone ?? (await stationDay()).timezone),
       name: mark.name,
       gender: mark.gender,
     };
   }, "Не удалось отметить приход");
-}
-
-/** Пояс заведения станции; отметка уже записана, поэтому сбой чтения её не отменяет. */
-async function stationTimezone(): Promise<string> {
-  try {
-    return (await stationDay()).timezone;
-  } catch (error) {
-    console.error("checkInWithPin: пояс заведения не прочитан", error instanceof Error ? error.message : error);
-    return "Europe/Moscow";
-  }
 }
 
 /**

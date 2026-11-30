@@ -1,18 +1,23 @@
--- Главная станции: отметка «Отметить приход» видна в «Смене сейчас» сразу.
--- План — docs/superpowers/plans/2026-11-30-station-checkin.md (задача 3).
+-- Главная станции: отметка «Отметить приход» видна в «Смене сейчас» сразу; время отметки —
+-- по поясу заведения. План — docs/superpowers/plans/2026-11-30-station-checkin.md (задача 3).
 --
+-- 1. station_home_shift (тело из 463 — последняя версия в main и открытых PR на 30.11.2026).
 -- Отметка станции (public.payroll_station_marks, 467) попадает в табель только при загрузке
 -- рабочего дня (468). Пока день не перезагружен, «Смена сейчас» станции не видела бы прихода,
--- поэтому station_home_shift берёт приход ещё и из самих отметок станции:
---   * отметка, привязанная к смене (shift_id);
---   * отметка без смены того же рабочего дня того же сотрудника — по тому же правилу, что
---     несвязанная отметка табеля: по payroll_employee_id смены или по карточке зарплаты,
---     связанной с пользователем смены, и только если пересекается со сменой (у отметки
---     станции нет конца — приход раньше конца смены).
--- Приход — самый ранний из табеля и отметок станции.
+-- поэтому приход берётся и из табеля, и из самих отметок станции — самый ранний.
+-- Правило одно для обоих источников и то же, что у зарплаты (467 ws_check_in_mark, 468,
+-- src/lib/payroll/attendance.ts) и у «Смены сейчас» главной (src/lib/home/shift-arrival.ts):
+-- отметка засчитывается смене, если она того же рабочего дня, время прихода в окне
+-- [начало смены − 4 ч, конец смены) и она либо привязана к этой смене, либо не привязана ни к
+-- какой и принадлежит сотруднику смены (payroll_employee_id смены или карточка зарплаты,
+-- связанная с пользователем смены). Строка табеля, закончившаяся до начала смены, — приход на
+-- другую смену (как в 463). Отметка без смены в 08:00 не делает «пришедшим» на смену в 19:00,
+-- а смену, передвинутую от отметки дальше чем на 4 часа, — тоже.
 --
--- Тело — из 463 (последняя версия в main и открытых PR на 30.11.2026), меняется только arrivedAt.
--- Функция принадлежит supabase_admin: применять под ним (проверка в конце).
+-- 2. workstation_check_in (тело из 467) отдаёт ещё пояс заведения (timezone) — время отметки
+-- на экране станции показывается по нему, а не по поясу по умолчанию.
+--
+-- Функции принадлежат supabase_admin: применять под ним (проверка в конце).
 
 create or replace function public.station_home_shift() returns jsonb
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
@@ -25,21 +30,21 @@ declare c record;begin
     'startsAt',s.starts_at,'endsAt',s.ends_at,
     'arrivedAt',least(
      (select min(a.starts_at) from public.payroll_attendance a
-      where a.venue_id=s.venue_id and a.business_date between c.business_date-1 and c.business_date
+      where a.venue_id=s.venue_id and a.business_date=c.business_date
         and a.status in('confirmed','deviation','open','unplanned')
+        and a.starts_at>=s.starts_at-interval '4 hours' and a.starts_at<s.ends_at
+        and (a.ends_at is null or a.ends_at>s.starts_at)
         and (a.shift_id=s.id
-         or (a.shift_id is null and a.business_date=c.business_date and a.employee_id is not null
-          -- Несвязанная отметка — только та, что пересекается со сменой: при двух сменах в день
-          -- приход на первую не засчитывается второй.
-          and a.starts_at<s.ends_at and (a.ends_at is null or a.ends_at>s.starts_at)
+         or (a.shift_id is null and a.employee_id is not null
           and (a.employee_id=s.payroll_employee_id
            or (s.user_id is not null and exists(select 1 from public.payroll_employees pe
                 where pe.venue_id=a.venue_id and pe.id=a.employee_id and pe.local_user_id=s.user_id)))))),
      -- Отметки станции — сразу, не дожидаясь загрузки дня в табель.
      (select min(m.marked_at) from public.payroll_station_marks m
-      where m.venue_id=s.venue_id
+      where m.venue_id=s.venue_id and m.business_date=c.business_date
+        and m.marked_at>=s.starts_at-interval '4 hours' and m.marked_at<s.ends_at
         and (m.shift_id=s.id
-         or (m.shift_id is null and m.business_date=c.business_date and m.marked_at<s.ends_at
+         or (m.shift_id is null
           and (m.employee_id=s.payroll_employee_id
            or (s.user_id is not null and exists(select 1 from public.payroll_employees pe
                 where pe.venue_id=m.venue_id and pe.id=m.employee_id and pe.local_user_id=s.user_id)))))))) j
@@ -58,16 +63,66 @@ end $$;
 revoke all on function public.station_home_shift() from public,anon,service_role;
 grant execute on function public.station_home_shift() to authenticated;
 
--- Проверка. REVOKE/GRANT от не-владельца молча ничего не меняют; функция читает отметки
--- станции (закрыты от пользователей) с правами владельца.
-do $$declare o name;begin
+-- «Отметить приход»: тело из 467, к ответу об отметке добавлен пояс заведения.
+create or replace function public.workstation_check_in(p_station uuid,p_key_hash text,p_pin text,p_ip text) returns jsonb
+ language plpgsql security definer set search_path=public,pg_catalog as $$
+declare t jsonb;w private.workstations;n integer;p record;begin
+ t:=public.workstation_touch(p_station,p_key_hash,null,p_ip,null);
+ if t->>'status'='blocked' then return jsonb_build_object('error','Станция заблокирована');end if;
+ if t->>'status' not in('ok','rotate') then return jsonb_build_object('error','Станция не узнана');end if;
+ select * into w from private.workstations where id=p_station for update;
+ if w.pin_locked_until>now() then
+  return jsonb_build_object('error','Слишком много неверных ПИНов. Попробуйте через '
+   ||greatest(1,ceil(extract(epoch from w.pin_locked_until-now())/60))::int||' мин.');
+ end if;
+ -- ПИН — ровно 4 цифры. Другой ввод — опечатка, в счёт неудач не идёт.
+ if p_pin is null or p_pin!~'^[0-9]{4}$' then return jsonb_build_object('error','Введите ПИН из 4 цифр');end if;
+ select count(*) into n from private.ws_pin_people(w.venue_id,p_pin);
+ if n=0 then
+  perform private.ws_pin_fail(w.id,p_ip);
+  return jsonb_build_object('error','Неверный ПИН');
+ end if;
+ -- Совпавший ПИН (старые данные): отметку нельзя отдать никому из них.
+ if n>1 then
+  perform private.ws_pin_fail(w.id,p_ip);
+  return jsonb_build_object('error','У этого ПИНа несколько сотрудников — обратитесь к управляющему');
+ end if;
+ select * into p from private.ws_pin_people(w.venue_id,p_pin);
+ if p.employee_id is null then
+  -- Как любой неуспех ПИНа (456) — в счёт неудач.
+  perform private.ws_pin_fail(w.id,p_ip);
+  return jsonb_build_object('error','Обратитесь к управляющему: вас нет в зарплатном учёте');
+ end if;
+ return private.ws_check_in_mark(w.id,p.user_id,p.employee_id,false)
+  ||jsonb_build_object('timezone',(select c.tz from private.crm_hall_clock(w.venue_id) c));
+end $$;
+revoke all on function public.workstation_check_in(uuid,text,text,text) from public,anon,authenticated;
+grant execute on function public.workstation_check_in(uuid,text,text,text) to service_role;
+
+-- Проверка. REVOKE/GRANT от не-владельца молча ничего не меняют; функции вызывают
+-- private-функции станции и читают отметки станции (закрыты от пользователей) с правами
+-- владельца. PL/pgSQL связывает вызовы поздно: применённая не тем пользователем миграция
+-- пройдёт, а блок «Смена сейчас» и «Отметить приход» упадут с «permission denied».
+do $$declare o name;f text;begin
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.station_home_shift()'::regprocedure;
  if not has_table_privilege(o,'public.payroll_station_marks','select') then
   raise exception 'Владелец station_home_shift (%) не читает отметки станции: применяйте 469 под supabase_admin',o;end if;
- if not has_function_privilege(o,'private.ws_home_venue()','execute') then
-  raise exception 'Владелец station_home_shift (%) не может вызвать private.ws_home_venue(): применяйте 469 под supabase_admin',o;end if;
+ foreach f in array array['private.ws_home_venue()','private.ws_day_bounds(uuid,date)'] loop
+  if not has_function_privilege(o,f,'execute') then
+   raise exception 'Владелец station_home_shift (%) не может вызвать %: применяйте 469 под supabase_admin',o,f;end if;
+ end loop;
+ select pg_get_userbyid(proowner) into o from pg_proc where oid='public.workstation_check_in(uuid,text,text,text)'::regprocedure;
+ foreach f in array array['public.workstation_touch(uuid,text,text,text,uuid)','private.ws_pin_people(uuid,text)',
+  'private.ws_pin_fail(uuid,text)','private.ws_check_in_mark(uuid,uuid,uuid,boolean)','private.crm_hall_clock(uuid)'] loop
+  if not has_function_privilege(o,f,'execute') then
+   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 469 под supabase_admin',o,f;end if;
+ end loop;
  if has_function_privilege('anon','public.station_home_shift()','execute')
    or has_function_privilege('service_role','public.station_home_shift()','execute')
    or not has_function_privilege('authenticated','public.station_home_shift()','execute') then
   raise exception 'station_home_shift: права не применились';end if;
+ if has_function_privilege('anon','public.workstation_check_in(uuid,text,text,text)','execute')
+   or has_function_privilege('authenticated','public.workstation_check_in(uuid,text,text,text)','execute')
+   or not has_function_privilege('service_role','public.workstation_check_in(uuid,text,text,text)','execute') then
+  raise exception 'workstation_check_in: права не применились';end if;
 end $$;

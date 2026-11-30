@@ -66,11 +66,19 @@ declare u uuid;a uuid;vp uuid;vw uuid;vz uuid;begin
  perform set_config('test.vp',vp::text,true);perform set_config('test.vw',vw::text,true);perform set_config('test.vz',vz::text,true);
 end $$;
 
--- Базовая группа — с наименьшим порогом.
+-- Базовая группа — единственная promotable с наименьшими и порогом, и скидкой; иначе нет.
 do $$begin
- if private.crm_guest_qr_base_group(pg_temp.groups())<>1 or private.crm_guest_qr_base_group('[{"id":9,"title":"B","discountPercent":3,"promotable":true,"threshold":100},{"id":7,"title":"A","discountPercent":0,"promotable":true,"threshold":100}]')<>7
-  or private.crm_guest_qr_base_group('[]') is not null or private.crm_guest_qr_base_group(null) is not null then raise exception 'base group';end if;
- raise notice 'PASS: base group';
+ if private.crm_guest_qr_base_group(pg_temp.groups())<>1 or private.crm_guest_qr_base_group('[]') is not null or private.crm_guest_qr_base_group(null) is not null then raise exception 'base group';end if;
+ -- Порог общий, скидки разные — базовая та, у которой скидка меньше (id не решает).
+ if private.crm_guest_qr_base_group('[{"id":7,"title":"A","discountPercent":3,"promotable":true,"threshold":100},{"id":9,"title":"B","discountPercent":0,"promotable":true,"threshold":100},{"id":11,"title":"C","discountPercent":10,"promotable":true,"threshold":5000}]') is distinct from 9 then raise exception 'base group: threshold tie, lower discount wins';end if;
+ -- Порог и скидка общие — базовой нет.
+ if private.crm_guest_qr_base_group('[{"id":7,"title":"A","discountPercent":0,"promotable":true,"threshold":0},{"id":9,"title":"B","discountPercent":0,"promotable":true,"threshold":0}]') is not null then raise exception 'base group: full tie';end if;
+ -- У группы с наименьшим порогом скидка не наименьшая — базовой нет.
+ if private.crm_guest_qr_base_group('[{"id":7,"title":"A","discountPercent":5,"promotable":true,"threshold":0},{"id":9,"title":"B","discountPercent":0,"promotable":true,"threshold":1000}]') is not null then raise exception 'base group: min threshold without min discount';end if;
+ -- Ручная группа (не promotable) базовой не бывает и не мешает выбрать базовую.
+ if private.crm_guest_qr_base_group('[{"id":8,"title":"Staff","discountPercent":0,"promotable":false,"threshold":0},{"id":1,"title":"Welcome","discountPercent":0,"promotable":true,"threshold":0},{"id":4,"title":"Silver","discountPercent":5,"promotable":true,"threshold":50000}]') is distinct from 1
+  or private.crm_guest_qr_base_group('[{"id":8,"title":"Staff","discountPercent":0,"promotable":false,"threshold":0}]') is not null then raise exception 'base group: manual group';end if;
+ raise notice 'PASS: base group — unique minimal threshold and discount among promotable groups';
 end $$;
 
 -- Даты регистрации: пачка, null и невозможная дата — «неизвестна», но прочитана; список
@@ -295,12 +303,40 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vp
  raise notice 'PASS: publish skips base-group clients without checks and picks them up after a check';
 end $$;
 
+-- «Без чеков» только по свежему полному проходу: до первого полного прохода и при
+-- проходе старше двух суток клиент без чеков переносится; при неясной базовой группе
+-- (порог и скидка общие) клиент с группой не пропускается.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;v uuid;x jsonb;f1 jsonb;f2 jsonb;f3 jsonb;begin
+ insert into public.venues(account_id,name)values(a,'QA qr stats S')returning id into v;
+ insert into public.sales_settings(account_id,venue_id)values(a,v)on conflict(venue_id)do nothing;
+ f1:=pg_temp.fact(831,'QA before full pass',null,1);f2:=pg_temp.fact(832,'QA after full pass',null,1);f3:=pg_temp.fact(833,'QA stale pass',null);
+ -- Накопления ещё не читали — клиент Welcome без чеков переносится.
+ x:=pg_temp.publish(v,jsonb_build_array(f1));
+ if x->>'created' is distinct from '1' or x->>'skipped' is distinct from '0' or not exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=831) then raise exception 'before full pass: %',x;end if;
+ -- Полный проход закончен (чеки у другого клиента) — следующий без чеков пропускается.
+ perform pg_temp.full_read(v,jsonb_build_array(pg_temp.acc(839,9501,'2026-11-30T12:00:00.000Z',100)));
+ x:=pg_temp.publish(v,jsonb_build_array(f1,f2));
+ if x->>'skipped' is distinct from '1' or exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=832) then raise exception 'after full pass: %',x;end if;
+ if not private.crm_guest_qr_no_checks(v,832) then raise exception 'fresh pass: no checks expected';end if;
+ -- Неясная базовая группа: клиент с группой не пропускается, без группы — пропускается.
+ if private.crm_guest_qr_skippable(v,832,7,private.crm_guest_qr_base_group('[{"id":7,"title":"A","discountPercent":0,"promotable":true,"threshold":0},{"id":9,"title":"B","discountPercent":0,"promotable":true,"threshold":0}]'))
+  or not private.crm_guest_qr_skippable(v,832,null,null) then raise exception 'ambiguous base group';end if;
+ -- Последний проход больше двух суток назад — «неизвестно»: переносятся оба.
+ update private.crm_guest_qr_accrual_reads set last_run_at=now()-interval '49 hours' where venue_id=v;
+ if private.crm_guest_qr_no_checks(v,832) then raise exception 'stale pass: no checks must be unknown';end if;
+ x:=pg_temp.publish(v,jsonb_build_array(f1,f2,f3));
+ if x->>'created' is distinct from '2' or x->>'skipped' is distinct from '0' then raise exception 'stale pass publish: %',x;end if;
+ raise notice 'PASS: no checks only after a fresh full pass';
+end $$;
+
 -- Удаление гостей без чеков: только нетронутые гости Quick Resto базовой группы; число
 -- подтверждается; preview показывает, на чём оно держится.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw')::uuid;vz uuid:=current_setting('test.vz')::uuid;u uuid:=current_setting('test.u')::uuid;
  g_plain uuid;g_plain2 uuid;g_welcome uuid;g_notion uuid;g_glide uuid;g_legacy uuid;g_res uuid;g_edit uuid;g_local uuid;g_note uuid;g_checks uuid;g_other uuid;
- g_friend uuid;g_notdup uuid;g_merged uuid;g_logins uuid;g_cars uuid;g_silver uuid;g_cancelled uuid;g_nogroup uuid;vq uuid;g_keyless uuid;keep uuid[];x jsonb;begin
+ g_friend uuid;g_notdup uuid;g_merged uuid;g_logins uuid;g_cars uuid;g_silver uuid;g_cancelled uuid;g_nogroup uuid;vq uuid;g_keyless uuid;
+ g_face uuid;g_rules uuid;g_author uuid;g_archived uuid;keep uuid[];x jsonb;begin
  -- Гость «как из сохранения чтения»: карточка, связь, история source_created.
  create function pg_temp.qr_guest(v uuid,q bigint,k text default null,grp bigint default null) returns uuid language plpgsql as $f$
  declare g uuid;a uuid:=(select account_id from public.venues where id=v);begin
@@ -326,6 +362,11 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  g_merged:=pg_temp.qr_guest(v,971);insert into private.crm_guests(account_id,venue_id,archived_at,merged_into)values(a,v,now(),g_merged);
  g_logins:=pg_temp.qr_guest(v,972);update private.crm_guests set logins='[{"kind":"telegram","value":"qa"}]' where id=g_logins;
  g_cars:=pg_temp.qr_guest(v,973);update private.crm_guests set cars='{А123ВС77}' where id=g_cars;
+ -- Отметка Face ID, согласие с правилами, автор карточки, архив — гость тронут.
+ g_face:=pg_temp.qr_guest(v,977);update private.crm_guests set face_id=true where id=g_face;
+ g_rules:=pg_temp.qr_guest(v,978);update private.crm_guests set rules_ack_at=now() where id=g_rules;
+ g_author:=pg_temp.qr_guest(v,979);update private.crm_guests set created_by=u where id=g_author;
+ g_archived:=pg_temp.qr_guest(v,980);update private.crm_guests set archived_at=now() where id=g_archived;
  -- Скидочная группа выставлена руками — гость наш и без чеков.
  g_silver:=pg_temp.qr_guest(v,974,null,4);
  -- Единственный чек был APPROVED, потом его отменили: чеков нет, но гость не удаляется.
@@ -339,15 +380,28 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values(a,vq,g_nogroup,976,pg_temp.fact(976,'QA cleanup 976',null,1)-'id');
  -- Гость без ключа с тем же номером, что у удаляемого: номер переходит к нему.
  insert into private.crm_guests(account_id,venue_id,local_data,created_by)values(a,v,'{"name":"QA keyless","contacts":"+7 903 555-77-88"}',u)returning id into g_keyless;
- keep:=array[g_notion,g_glide,g_legacy,g_res,g_edit,g_local,g_note,g_checks,g_other,g_friend,g_notdup,g_merged,g_logins,g_cars,g_silver,g_cancelled,g_nogroup,g_keyless];
+ keep:=array[g_notion,g_glide,g_legacy,g_res,g_edit,g_local,g_note,g_checks,g_other,g_friend,g_notdup,g_merged,g_logins,g_cars,g_silver,g_cancelled,g_nogroup,g_keyless,g_face,g_rules,g_author,g_archived];
  -- До полного прочтения накоплений удалять некого.
  x:=public.crm_guest_qr_cleanup_preview(v);
- if x is distinct from '{"candidates":0,"clientsWithChecks":0,"checksCounted":0,"fullReadAt":null,"passRows":null,"skippedRows":null}'::jsonb then raise exception 'preview before full read: %',x;end if;
+ if x is distinct from '{"candidates":0,"clientsWithChecks":0,"checksCounted":0,"oldestCheckAt":null,"phase":"backfill","fullReadAt":null,"lastRunAt":null,"passRows":null,"skippedRows":null,"baseGroup":{"id":1,"title":"Welcome","discountPercent":0}}'::jsonb then raise exception 'preview before full read: %',x;end if;
  perform pg_temp.full_read(v,jsonb_build_array(pg_temp.acc(967,9301,'2026-11-30T12:00:00.000Z',100),pg_temp.acc(975,9302,'2026-11-29T12:00:00.000Z',100,true,'t975')));
  perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(975,9302,'2026-11-29T12:00:00.000Z',100,false,'t975')));
  if (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=975)<>0 then raise exception 'cancelled check still counted';end if;
  x:=public.crm_guest_qr_cleanup_preview(v);
- if x->>'candidates' is distinct from '3' or x->>'clientsWithChecks' is distinct from '1' or x->>'checksCounted' is distinct from '1' or x->>'passRows' is distinct from '2' or x->>'skippedRows' is distinct from '0' or x->'fullReadAt'='null' then raise exception 'preview: %',x;end if;
+ if x->>'candidates' is distinct from '3' or x->>'clientsWithChecks' is distinct from '1' or x->>'checksCounted' is distinct from '1' or x->>'passRows' is distinct from '2' or x->>'skippedRows' is distinct from '0' or x->'fullReadAt'='null'
+  or (x->>'oldestCheckAt')::timestamptz is distinct from '2026-11-29T12:00:00Z' or x->>'phase' is distinct from 'incremental' or (x->>'lastRunAt')::timestamptz is distinct from now()
+  or x->'baseGroup' is distinct from '{"id":1,"title":"Welcome","discountPercent":0}'::jsonb then raise exception 'preview: %',x;end if;
+ -- Последний проход старше двух суток — удалять некого, пока полоса не дочитает.
+ update private.crm_guest_qr_accrual_reads set last_run_at=now()-interval '3 days' where venue_id=v;
+ x:=public.crm_guest_qr_cleanup_preview(v);
+ if x->>'candidates' is distinct from '0' or (x->>'lastRunAt')::timestamptz is distinct from now()-interval '3 days' then raise exception 'stale preview: %',x;end if;
+ perform pg_temp.fails(format('select public.crm_guest_qr_cleanup(%L,3)',v),'Гостей без чеков сейчас 0, а не 3');
+ update private.crm_guest_qr_accrual_reads set last_run_at=now() where venue_id=v;
+ -- Справочник без однозначной базовой группы: гость Welcome (953) не удаляется, без группы — да.
+ update private.crm_guest_sources set groups='[{"id":1,"title":"Welcome","discountPercent":0,"promotable":true,"threshold":0},{"id":2,"title":"Welcome 2","discountPercent":0,"promotable":true,"threshold":0}]' where venue_id=v;
+ x:=public.crm_guest_qr_cleanup_preview(v);
+ if x->>'candidates' is distinct from '2' or x->'baseGroup' is distinct from 'null'::jsonb then raise exception 'ambiguous base preview: %',x;end if;
+ update private.crm_guest_sources set groups=pg_temp.groups() where venue_id=v;
  -- Число не совпало — ничего не удалено.
  perform pg_temp.fails(format('select public.crm_guest_qr_cleanup(%L,4)',v),'Гостей без чеков сейчас 3, а не 4');
  if (select count(*) from private.crm_guests where id in(g_plain,g_plain2,g_welcome))<>3 then raise exception 'mismatch deleted guests';end if;
@@ -367,13 +421,17 @@ end $$;
 -- календарные даты заведения; число чеков и первый чек — только после полного прохода
 -- накоплений; без связи — null; без права на подробности ключа нет.
 do $$
-declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;tz text;g uuid;plain uuid;r uuid;m uuid;x jsonb;
+declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;tz text;g uuid;plain uuid;nostats uuid;r uuid;m uuid;x jsonb;
  reg timestamptz:='2019-05-06T22:30:00Z';first_at timestamptz:='2024-01-01T10:00:00Z';last_at timestamptz:='2026-11-29T21:30:00Z';begin
  perform set_config('request.jwt.claim.sub',u::text,true);perform set_config('app.ctx_ready','0',true);
  va:=public.get_active_venue_id();
  select c.tz into tz from private.crm_hall_clock(va) c;
  insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail stats"}')returning id into g;
  insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail plain"}')returning id into plain;
+ -- Связь с клиентом, у которого нет строки статистики (не читали ни даты, ни чеков).
+ insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail no stats"}')returning id into nostats;
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,va,nostats,992);
+ delete from private.crm_guest_qr_stats where venue_id=va and qr_id=992;
  -- Живая связь 990 и пропавшая 991 (у неё своя статистика — не должна попасть в карточку).
  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,missing)values(a,va,g,990,false),(a,va,g,991,true);
  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,created_at_qr,created_read_at,checks,first_check_at,last_check_at,turnover,stats_at,ever_checked)
@@ -383,11 +441,16 @@ declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a'
  x:=public.crm_guest_detail(va,g);
  if (x->>'qrId')::bigint<>990 or x->'qrStats' is distinct from jsonb_build_object('createdAt',(reg at time zone tz)::date,'checks',null,'firstCheckAt',null,'lastCheckAt',(last_at at time zone tz)::date) then
   raise exception 'qrStats before full pass: %',x->'qrStats';end if;
+ -- Ни статистики, ни полного прохода — null.
+ if public.crm_guest_detail(va,nostats)->'qrStats' is distinct from 'null'::jsonb then raise exception 'qrStats without stats before full pass';end if;
  -- Полный проход закончен: число чеков и первый чек; оборота нет.
  insert into private.crm_guest_qr_accrual_reads(venue_id,account_id,phase,full_read_at,full_pass_rows)values(va,a,'incremental',now(),1);
  x:=public.crm_guest_detail(va,g);
  if x->'qrStats' is distinct from jsonb_build_object('createdAt',(reg at time zone tz)::date,'checks',3,'firstCheckAt',(first_at at time zone tz)::date,'lastCheckAt',(last_at at time zone tz)::date) then
   raise exception 'qrStats after full pass: %',x->'qrStats';end if;
+ -- Полный проход закончен, а строки статистики нет — чеков 0.
+ x:=public.crm_guest_detail(va,nostats);
+ if x->'qrStats' is distinct from '{"createdAt":null,"checks":0,"firstCheckAt":null,"lastCheckAt":null}'::jsonb then raise exception 'qrStats without stats after full pass: %',x->'qrStats';end if;
  if x->'qrStats'->>'createdAt'<>'2019-05-07' and tz='Europe/Moscow' then raise exception 'qrStats date not venue-local: %',x->'qrStats';end if;
  -- Без связи — null.
  x:=public.crm_guest_detail(va,plain);

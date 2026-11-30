@@ -226,6 +226,15 @@ export function HallClient({
     setColumnsState(next);
   }, []);
   const [fitColumns, setFitColumns] = useState<number | null>(null);
+  // Подсветка стола после действия (общая для всех видов и мини-карточки).
+  const [flash, setFlash] = useState<HallContextValue["flash"]>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  const flashTable = useCallback((tableId: string, tone: "brand" | "success" = "brand") => {
+    window.clearTimeout(flashTimer.current);
+    setFlash({ tableId, tone });
+    flashTimer.current = window.setTimeout(() => setFlash(null), 1400);
+  }, []);
   const [cardVariant, setCardVariantState] = useState<HallCardVariant>(initialCardVariant);
   const setCardVariant = useCallback((next: HallCardVariant) => {
     writePrefCookie(HALL_CARD_COOKIE, next);
@@ -340,9 +349,9 @@ export function HallClient({
   const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
     if (!finderOpen) return null;
     // «Скоро освободятся»: только сидящие, у кого до конца резерва ≤ 30 минут.
-    if (finder.soonFree) {
-      const isToday = day.businessDate === today;
-      return new Map(scope.tables.map((t) => [t.id, isToday && soonFree(tableCard(t, occupancy, nowMin, true))
+    // Только сегодня: на другой день переключатель скрыт, и подбор идёт обычный.
+    if (finder.soonFree && day.businessDate === today) {
+      return new Map(scope.tables.map((t) => [t.id, soonFree(tableCard(t, occupancy, nowMin, true))
         ? { ok: true as const, nextStartMin: null }
         : { ok: false as const, reason: "busy" as const }]));
     }
@@ -357,11 +366,11 @@ export function HallClient({
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation,
+    selectedReservationId, selectReservation, flash, flashTable,
   }), [
     live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation,
+    selectedReservationId, selectReservation, flash, flashTable,
   ]);
 
   const noTables = day.tables.length === 0;
@@ -371,7 +380,7 @@ export function HallClient({
   // а не символу: работают и в русской раскладке. Не мешают вводу и открытым окнам.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const t = e.target instanceof HTMLElement ? e.target : null;
       if (t?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='combobox']")) return;
       if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) return;
@@ -382,10 +391,10 @@ export function HallClient({
           openBooking();
           break;
         case "ArrowLeft":
-          setDate(addDays(shown, -1));
-          break;
         case "ArrowRight":
-          setDate(addDays(shown, 1));
+          // Стрелки внутри вкладок, переключателей и прокручиваемой ленты — их собственные.
+          if (t?.closest("[role='tab'], [role='radio'], [role='radiogroup'], [role='slider'], [role='tablist'], [data-hall-scroll]")) return;
+          setDate(addDays(shown, e.code === "ArrowLeft" ? -1 : 1));
           break;
         case "KeyT":
           setDate(null);

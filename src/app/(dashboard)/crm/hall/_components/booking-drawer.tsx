@@ -60,6 +60,9 @@ const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.
  * Ошибка базы (стол заняли из другой вкладки) показывается в шаге, введённое
  * не теряется.
  */
+/** Сколько галочка «Готово» видна до закрытия панели, мс. */
+const DONE_HOLD_MS = 650;
+
 export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefill: BookingPrefill; onClose: () => void }) {
   const hall = useHall();
   const { day, today } = hall;
@@ -254,9 +257,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         revision = res.revision;
         sentDetails.current = detailsJson;
         if (res.carsDropped) {
-          toast.info(`В карточке гостя уже 20 машин: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в бронь`);
+          toast.info(`В карточке гостя уже 20 автомобилей: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в резерв`);
         } else if (res.carsCapped) {
-          toast.info("Не все номера машин поместились в карточку гостя — они записаны в резерв");
+          toast.info("Не все номера автомобилей поместились в карточку гостя — они записаны в резерв");
         }
         // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
         setCreated((c) => (c ? { ...c, revision } : c));
@@ -271,12 +274,21 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         setCreated((c) => (c ? { ...c, revision: res.revision } : c));
       }
       doneToast(created);
-      onClose();
+      // «Готово» на мгновение становится галочкой — и панель уезжает (docs/motion.md).
+      setDone(true);
+      doneTimer.current = window.setTimeout(onClose, DONE_HOLD_MS);
     } catch (e) {
       setError(errorText(e, "Не удалось сохранить детали резерва. Проверьте соединение и повторите"));
       setPending(false);
     }
   };
+
+  const [done, setDone] = useState(false);
+  // Задержка закрытия после «Готово»: панель закрыли раньше — не звать onClose второй раз.
+  const doneTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (doneTimer.current !== null) window.clearTimeout(doneTimer.current);
+  }, []);
 
   const skip = () => {
     if (created) doneToast(created);
@@ -340,7 +352,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     return (
       <>
         <Button variant="outline" disabled={pending} onClick={skip}>Пропустить</Button>
-        <Button disabled={depositInvalid} status={pending ? "pending" : undefined} onClick={() => void finish()}>Готово</Button>
+        <Button disabled={depositInvalid} status={done ? "success" : pending ? "pending" : undefined} onClick={() => void finish()}>Готово</Button>
       </>
     );
   })();

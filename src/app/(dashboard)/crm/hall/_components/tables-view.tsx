@@ -19,7 +19,6 @@ import { SeatPopover, type SeatedResult } from "./seat-popover";
 import { TableCard, firstName, guestCount } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 
-const FLASH_MS = 1400;
 
 /**
  * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
@@ -36,9 +35,6 @@ export function TablesView() {
   const wide = useWideScreen();
   const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const flashTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
@@ -46,6 +42,22 @@ export function TablesView() {
   // Сколько карточек минимальной ширины помещается в ряд — меню «Столов в ряд» не
   // предлагает больше (иначе выбрано 5, а на экране 4).
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Сменили день — столы мягко въезжают со стороны листания (вперёд — справа, назад —
+  // слева). Анимируется весь блок, карточки не пересоздаются (docs/motion.md).
+  const shownDate = useRef(day.businessDate);
+  useLayoutEffect(() => {
+    const prev = shownDate.current;
+    shownDate.current = day.businessDate;
+    const el = rootRef.current;
+    if (!el || prev === day.businessDate) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dx = day.businessDate > prev ? 16 : -16;
+    el.animate(
+      [{ opacity: 0.35, transform: `translateX(${dx}px)` }, { opacity: 1, transform: "none" }],
+      { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    );
+  }, [day.businessDate]);
   const { setFitColumns } = hall;
   useEffect(() => {
     const el = rootRef.current;
@@ -62,13 +74,10 @@ export function TablesView() {
 
   const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
 
-  const highlight = useCallback((tableId: string) => {
-    window.clearTimeout(flashTimer.current);
-    setFlash(tableId);
-    flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
-  }, []);
+  // Подсветка стола — общая (`hall.flashTable`): её ставят и действия из мини-карточки.
+  const highlight = hall.flashTable;
 
-  const { arriving, arrive, finish, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const { arriving, arrive, finish, lateAsk, undo } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
 
@@ -153,7 +162,7 @@ export function TablesView() {
                   canAct={canAct}
                   interactive={interactive}
                   isToday={isToday}
-                  flash={flash === t.id}
+                  flash={hall.flash?.tableId === t.id ? hall.flash.tone : null}
                   selected={interactive && isToday && seatId === t.id}
                   arriving={model.main !== null && arriving.has(model.main.id)}
                   onSeat={() => setSeatId(t.id)}

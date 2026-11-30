@@ -189,6 +189,7 @@ export function DataTable<T>({
                     )}
                     style={{ animationDelay: `${Math.min(positionById.get(row.id) ?? 0, 10) * 15}ms` }}
                     data-state={row.getIsSelected() ? "selected" : undefined}
+                    data-row-id={row.id}
                     onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(row, e) : undefined}
                     onClick={
                       onRowClick

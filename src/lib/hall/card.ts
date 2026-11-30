@@ -202,7 +202,7 @@ export function tableCard<R extends HallReservation>(
     following: first,
     free: {
       title: first ? `До ${formatClock(first.startMin)}` : "Весь вечер",
-      sub: !isToday ? null : first ? `свободен ${formatDuration(first.startMin - nowMin)}` : "броней больше нет",
+      sub: !isToday ? null : first ? `свободен ${formatDuration(first.startMin - nowMin)}` : "резервов больше нет",
       dayCount,
     },
     gapMin: isToday && first ? first.startMin - nowMin : null,

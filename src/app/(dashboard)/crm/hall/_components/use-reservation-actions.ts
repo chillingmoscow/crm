@@ -116,7 +116,10 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: result.id, revision: result.revision, request: requestFor(key), input: {},
       }));
       forget(key);
-      if (tableId) onDone?.(tableId);
+      if (tableId) {
+        hall.flashTable(tableId);
+        onDone?.(tableId);
+      }
       toast.success(UNDO_TEXT[what].done);
     } catch (e) {
       toast.error(errorText(e, UNDO_TEXT[what].failed));
@@ -134,6 +137,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: r.id, revision: r.revision, request: requestFor(key), input: late === undefined ? {} : { late },
       }));
       forget(key);
+      if (flashId) hall.flashTable(flashId);
       onDone?.(flashId);
       // Опоздание — то, что записала база (её «сейчас»), а не часы экрана; не записано — ни слова о нём.
       const lateMin = result.lateMin ?? 0;
@@ -225,6 +229,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: r.id, revision: r.revision, request: requestFor(key), input: left ? { finishedAt: left.at } : {},
       }));
       forget(key);
+      // Стол освободился — зелёная вспышка (посадка и возврат — синие).
+      if (flashId) hall.flashTable(flashId, "success");
       onDone?.(flashId);
       const codes = tables.map((t) => t.code).join(", ");
       const text = left

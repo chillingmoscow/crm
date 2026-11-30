@@ -603,6 +603,16 @@ export function fallbackSection(module: string, codes: readonly string[]): Permi
   };
 }
 
+/** Подпись у рабочих прав: перечень берётся из `permissions.station_only`, не из кода. */
+export const STATION_ONLY_CAPTION = "Только на станции, если должность ограничена";
+
+/** Коды рабочих прав — по признаку `station_only` из справочника прав в БД. */
+export function stationOnlyCodes(
+  permissions: readonly { code: string; station_only?: boolean }[],
+): Set<string> {
+  return new Set(permissions.filter((p) => p.station_only).map((p) => p.code));
+}
+
 export type DetectedLevel = string; // id уровня | "none" | "custom"
 
 /**

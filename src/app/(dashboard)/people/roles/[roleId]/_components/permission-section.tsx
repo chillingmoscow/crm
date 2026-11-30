@@ -11,11 +11,17 @@ import { cn } from "@/lib/utils";
 import {
   CUSTOM_LEVEL,
   NO_ACCESS_LEVEL,
+  STATION_ONLY_CAPTION,
   detectLevel,
   type PermissionSectionDef,
 } from "./permission-modules";
 
-export type SectionPermission = { id: string; code: string; description: string };
+export type SectionPermission = {
+  id: string;
+  code: string;
+  description: string;
+  station_only?: boolean;
+};
 
 type LevelOption = { id: string; label: string; description: string; codes: readonly string[] };
 
@@ -169,6 +175,11 @@ export function PermissionSection({
                 )}
               >
                 {perm.description}
+                {perm.station_only ? (
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {STATION_ONLY_CAPTION}
+                  </span>
+                ) : null}
               </label>
             </div>
           ))}

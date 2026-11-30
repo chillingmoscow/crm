@@ -5,8 +5,10 @@ import {
   NO_ACCESS_LEVEL,
   PERMISSION_GROUPS,
   PERMISSION_SECTIONS,
+  STATION_ONLY_CAPTION,
   codeOrder,
   detectLevel,
+  stationOnlyCodes,
 } from "./permission-modules.ts";
 
 /**
@@ -156,4 +158,16 @@ test("порядок прав в «Отдельных правах» идёт о
   const order = codeOrder(crm);
   assert.ok(order.get("crm.view_guests")! < order.get("crm.adjust_loyalty_balance")!);
   assert.equal(order.size, sectionCodes(crm.modules).size);
+});
+
+test("рабочие права берутся из данных: подпись только у прав с station_only", () => {
+  const codes = stationOnlyCodes([
+    { code: "crm.view_reservations", station_only: true },
+    { code: "crm.view_guests", station_only: true },
+    { code: "finance.view_dashboard", station_only: false },
+    { code: "kb.view_pages" },
+  ]);
+  assert.deepEqual([...codes].sort(), ["crm.view_guests", "crm.view_reservations"]);
+  assert.equal(stationOnlyCodes([]).size, 0);
+  assert.match(STATION_ONLY_CAPTION, /только на станции/i);
 });

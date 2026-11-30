@@ -16,7 +16,13 @@ import {
 } from "./permission-modules";
 import { PermissionSection } from "./permission-section";
 
-type Permission = { id: string; code: string; description: string; module: string };
+type Permission = {
+  id: string;
+  code: string;
+  description: string;
+  module: string;
+  station_only?: boolean;
+};
 type RolePermission = { role_id: string; permission_id: string; granted: boolean };
 
 type ResolvedSection = { def: PermissionSectionDef; perms: Permission[] };

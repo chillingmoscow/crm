@@ -33,8 +33,10 @@ import {
   deleteRole,
   getRoleDeleteBlockers,
   setRoleScheduleVisibility,
+  setRoleStationOnly,
   updateRole,
 } from "../../actions";
+import { unwrapAction } from "@/lib/actions/result";
 import type { DeleteBlockerSection } from "@/lib/org/delete-blockers";
 import { setRoleDepartment } from "../../../departments/actions";
 import { RolePermissionsTab } from "./role-permissions-tab";
@@ -57,6 +59,7 @@ type Role = {
   icon: string | null;
   icon_color: string | null;
   department_id: string | null;
+  station_only: boolean;
   created_at: string | null;
   updated_at: string | null;
   created_by: string | null;
@@ -84,6 +87,10 @@ type RolePermission = {
 type Props = {
   showInSchedule: boolean;
   canEditSchedule: boolean;
+  /** Есть право менять должности (people.manage_roles). */
+  canManageRoles: boolean;
+  /** Должность самого пользователя ограничена станцией — менять ограничение ему нельзя. */
+  viewerRestricted: boolean;
   initialCompensation?: boolean;
   role: Role;
   permissions: Permission[];
@@ -110,6 +117,8 @@ export function RoleDetailPage({
   role,
   showInSchedule,
   canEditSchedule,
+  canManageRoles,
+  viewerRestricted,
   initialCompensation,
   permissions,
   rolePermissions: initialRolePerms,
@@ -146,6 +155,10 @@ export function RoleDetailPage({
   const [departmentId, setDepartmentId] = useState<string | null>(
     role.department_id,
   );
+  // Ограничение применяется сразу, не через полосу сохранения: оно меняет
+  // доступ людей, и его не должно быть можно «забыть» несохранённым.
+  const [stationOnly, setStationOnly] = useState(role.station_only);
+  const [stationBusy, setStationBusy] = useState(false);
   const detailsDirty =
     nameValue.trim() !== role.name ||
     (commentValue || null) !== role.comment ||
@@ -219,6 +232,25 @@ export function RoleDetailPage({
       toast.error("Не удалось сохранить изменения. Проверьте подключение и повторите");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleStationOnly(next: boolean) {
+    if (stationBusy) return;
+    setStationOnly(next);
+    setStationBusy(true);
+    try {
+      unwrapAction(await setRoleStationOnly(role.id, next));
+      toast.success(next ? "Должность работает только с рабочей станции" : "Ограничение снято");
+      // Вкладка адрес не пишет, поэтому обновление данных (журнал в боковой
+      // панели) не отбрасывается. Не через startRefresh: полоса сохранения
+      // показала бы второе «Изменения сохранены».
+      router.refresh();
+    } catch (e) {
+      setStationOnly(!next);
+      toast.error(e instanceof Error ? e.message : "Не удалось изменить ограничение должности");
+    } finally {
+      setStationBusy(false);
     }
   }
 
@@ -464,6 +496,34 @@ export function RoleDetailPage({
                 )}
               </form>
             </ProfileSection>
+
+            {/* У владельца ограничение невозможно — блока нет совсем. */}
+            {!isOwner && (
+              <ProfileSection title="Вход">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="role-station-only" className="text-sm font-medium">
+                      Работает только с рабочей станции
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Брони, «Зал» и гости открываются только на компьютере заведения. Остальные права
+                      должности работают везде.
+                    </p>
+                    {viewerRestricted && (
+                      <p className="text-xs text-muted-foreground">
+                        Изменить может управляющий или владелец
+                      </p>
+                    )}
+                  </div>
+                  <Switch
+                    id="role-station-only"
+                    checked={stationOnly}
+                    onCheckedChange={(v) => void handleStationOnly(v)}
+                    disabled={!canManageRoles || viewerRestricted || stationBusy}
+                  />
+                </div>
+              </ProfileSection>
+            )}
 
             <ProfileSection title="Расписание">
               <div className="flex items-start justify-between gap-4">

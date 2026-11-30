@@ -1,5 +1,6 @@
 -- Статистика клиентов Quick Resto (миграция 467): даты регистрации, чеки из накоплений,
--- «С нами с», сохранение чтения без клиентов без чеков, удаление гостей без чеков.
+-- «С нами с», сохранение чтения без клиентов без чеков, удаление гостей без чеков,
+-- регистрация и чеки в карточке гостя (qrStats).
 -- Всё откатывается; Quick Resto не вызывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-qr-stats.sql
@@ -360,6 +361,49 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  if not exists(select 1 from private.crm_guest_qr_stats where venue_id=v and qr_id=967) then raise exception 'stats lost';end if;
  if public.crm_guest_qr_cleanup_preview(v)->>'candidates'<>'0' or public.crm_guest_qr_cleanup(v,0)<>0 then raise exception 'second cleanup';end if;
  raise notice 'PASS: cleanup deletes only untouched base-group Quick Resto guests without checks';
+end $$;
+
+-- Карточка гостя: qrStats — клиент связи в текущем заведении (та же, что qrId), даты —
+-- календарные даты заведения; число чеков и первый чек — только после полного прохода
+-- накоплений; без связи — null; без права на подробности ключа нет.
+do $$
+declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;tz text;g uuid;plain uuid;r uuid;m uuid;x jsonb;
+ reg timestamptz:='2019-05-06T22:30:00Z';first_at timestamptz:='2024-01-01T10:00:00Z';last_at timestamptz:='2026-11-29T21:30:00Z';begin
+ perform set_config('request.jwt.claim.sub',u::text,true);perform set_config('app.ctx_ready','0',true);
+ va:=public.get_active_venue_id();
+ select c.tz into tz from private.crm_hall_clock(va) c;
+ insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail stats"}')returning id into g;
+ insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail plain"}')returning id into plain;
+ -- Живая связь 990 и пропавшая 991 (у неё своя статистика — не должна попасть в карточку).
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,missing)values(a,va,g,990,false),(a,va,g,991,true);
+ insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,created_at_qr,created_read_at,checks,first_check_at,last_check_at,turnover,stats_at,ever_checked)
+  values(a,va,990,reg,now(),3,first_at,last_at,4500,now(),true),(a,va,991,'2010-01-01T00:00:00Z',now(),9,'2010-01-01T00:00:00Z','2010-02-01T00:00:00Z',1,now(),true);
+ -- Полный проход ещё не закончен: только регистрация и последний чек.
+ delete from private.crm_guest_qr_accrual_reads where venue_id=va;
+ x:=public.crm_guest_detail(va,g);
+ if (x->>'qrId')::bigint<>990 or x->'qrStats' is distinct from jsonb_build_object('createdAt',(reg at time zone tz)::date,'checks',null,'firstCheckAt',null,'lastCheckAt',(last_at at time zone tz)::date) then
+  raise exception 'qrStats before full pass: %',x->'qrStats';end if;
+ -- Полный проход закончен: число чеков и первый чек; оборота нет.
+ insert into private.crm_guest_qr_accrual_reads(venue_id,account_id,phase,full_read_at,full_pass_rows)values(va,a,'incremental',now(),1);
+ x:=public.crm_guest_detail(va,g);
+ if x->'qrStats' is distinct from jsonb_build_object('createdAt',(reg at time zone tz)::date,'checks',3,'firstCheckAt',(first_at at time zone tz)::date,'lastCheckAt',(last_at at time zone tz)::date) then
+  raise exception 'qrStats after full pass: %',x->'qrStats';end if;
+ if x->'qrStats'->>'createdAt'<>'2019-05-07' and tz='Europe/Moscow' then raise exception 'qrStats date not venue-local: %',x->'qrStats';end if;
+ -- Без связи — null.
+ x:=public.crm_guest_detail(va,plain);
+ if x->'qrStats' is distinct from 'null'::jsonb then raise exception 'qrStats without link: %',x->'qrStats';end if;
+ -- Без права на подробности ключа нет.
+ insert into public.roles(venue_id,name,code)values(va,'QA guest viewer','qa_guest_viewer_qr')returning id into r;
+ insert into public.role_permissions(role_id,permission_id,granted)select r,id,true from public.permissions where code='crm.view_guests';
+ m:=gen_random_uuid();
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)values(m,'authenticated','authenticated','crm-qr-stats-'||m||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,active_venue_id)values(m,'QA',va)on conflict(id)do update set active_venue_id=va;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(m,va,r,'active');
+ perform set_config('request.jwt.claim.sub',m::text,true);perform set_config('app.ctx_ready','0',true);
+ x:=public.crm_guest_detail(va,g);
+ if x?'qrStats' or x->>'canDetails'<>'false' then raise exception 'qrStats without details permission: %',x;end if;
+ perform set_config('request.jwt.claim.sub','',true);
+ raise notice 'PASS: guest detail shows Quick Resto registration and checks';
 end $$;
 
 -- Права: сервисные функции — только service_role, таблицы закрыты.

@@ -5,6 +5,8 @@ begin;
 --   регистрация клиента в Quick Resto и его первый чек.
 -- * Клиентов Quick Resto без чеков не переносим. Уже перенесённых удаляет отдельная
 --   команда (crm_guest_qr_cleanup) после того, как владелец увидел число (…_preview).
+-- * В сводке гостя (crm_guest_detail, qrStats) — регистрация в Quick Resto, число чеков,
+--   первый и последний чек; оборот хранится, но не показывается.
 --
 -- Откуда что берётся (только чтение Quick Resto, обработчик — в приложении):
 -- * дата регистрации — карточка клиента (createTime), по одному запросу на клиента;
@@ -464,7 +466,37 @@ create or replace function private.crm_guest_since(g private.crm_guests) returns
     where l.account_id=g.account_id and l.guest_id=g.id))
 $$;
 
--- 6. Гости без чеков, перенесённые до 467. Кандидат — живой гость аккаунта a со связью в
+-- 6. Карточка гостя (тело — из 461), с правом на подробности добавлен qrStats: клиент
+-- Quick Resto связи гостя в этом заведении (та же связь, что qrId карточки) —
+-- {"createdAt","checks","firstCheckAt","lastCheckAt"}, даты — календарные даты заведения.
+-- null — связи или статистики нет. Число чеков и первый чек известны только после первого
+-- полного прохода накоплений (до него проход ещё не дошёл до старых чеков), последний —
+-- сразу: накопления читаются от новых к старым. Оборот не отдаётся.
+create or replace function public.crm_guest_detail(p_venue uuid,p_id uuid,p_before bigint default null) returns jsonb language plpgsql security definer set search_path='' as $$
+declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb;origins jsonb;qr jsonb;tz text;detailed boolean:=public.has_permission('crm.view_guest_details');begin
+ select * into g from private.crm_guests where account_id=a and id=p_id;
+ if not found then raise exception 'Гость недоступен';end if;
+ if p_before is not null and p_before<=0 then raise exception 'Некорректная страница истории';end if;
+ -- История гостя — по всем заведениям аккаунта.
+ select coalesce(jsonb_agg(case when detailed then to_jsonb(h) else to_jsonb(h)-array['before_data','after_data','reason'] end order by h.id desc),'[]') into rows from(select id,action,revision,before_data,after_data,actor_name,reason,created_at from private.crm_guest_history where guest_id=g.id and account_id=a and(p_before is null or id<p_before) order by id desc limit 21)h;
+ -- Источники гостя (Notion, Glide, бот) с датами в источнике и статистика клиента Quick Resto — только с правом на подробности.
+ if detailed then
+  select c.tz into tz from private.crm_hall_clock(p_venue) c;
+  select coalesce(jsonb_agg(jsonb_build_object('source',o.source,'createdAt',(o.source_created_at at time zone tz)::date,'updatedAt',(o.source_updated_at at time zone tz)::date) order by o.source_created_at nulls last,o.source,o.external_id),'[]') into origins
+   from private.crm_guest_origins o where o.account_id=a and o.guest_id=g.id;
+  select jsonb_build_object('createdAt',(s.created_at_qr at time zone tz)::date,
+    'checks',case when r.full_read_at is not null then s.checks end,
+    'firstCheckAt',case when r.full_read_at is not null then (s.first_check_at at time zone tz)::date end,
+    'lastCheckAt',(s.last_check_at at time zone tz)::date) into qr
+   from(select l.qr_id from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and l.venue_id=p_venue order by l.missing,l.updated_at desc,l.qr_id limit 1)l
+   join private.crm_guest_qr_stats s on s.account_id=a and s.venue_id=p_venue and s.qr_id=l.qr_id
+   left join private.crm_guest_qr_accrual_reads r on r.venue_id=p_venue and r.account_id=a;
+ end if;
+ return private.crm_guest_projection(g,p_venue,detailed)||jsonb_build_object('history',rows,'canManage',public.has_permission('crm.manage_guests') and detailed,'canDetails',detailed)
+  ||case when detailed then jsonb_build_object('origins',origins,'notionPrefs',private.crm_guest_notion_prefs(a,g.id),'qrStats',qr) else '{}'::jsonb end;
+end $$;
+
+-- 7. Гости без чеков, перенесённые до 467. Кандидат — живой гость аккаунта a со связью в
 -- заведении v, у которого по всем связям (во всех заведениях) чеков точно нет и которого
 -- у нас никто не трогал, а группа во всех связях — базовая или никакой (скидку выше
 -- базовой ставят руками): нет источников (Glide, Notion, бот), резервов, заметок,
@@ -540,14 +572,17 @@ end $$;
 revoke all on function public.crm_guest_qr_cleanup(uuid,integer) from public,anon,authenticated;
 grant execute on function public.crm_guest_qr_cleanup(uuid,integer) to service_role;
 
--- 7. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего; create or replace
--- сохраняет прежние права — проверяем, что они те же, что в 431 и 459.
+-- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего; create or replace
+-- сохраняет прежние права — проверяем, что они те же, что в 431, 459 и 461.
 do $$declare f text;t text;begin
  foreach f in array array['public.crm_guest_qr_created_save(uuid,jsonb)','public.crm_guest_qr_created_missing(uuid,integer)','public.crm_guest_qr_accrual_state(uuid)',
   'public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean,integer)','public.crm_guest_qr_cleanup_preview(uuid)','public.crm_guest_qr_cleanup(uuid,integer)',
   'public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_publish_next(uuid,uuid,boolean)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
+ if has_function_privilege('anon','public.crm_guest_detail(uuid,uuid,bigint)','execute') or not has_function_privilege('authenticated','public.crm_guest_detail(uuid,uuid,bigint)','execute') then
+  raise exception 'Права на функцию гостей не применились: public.crm_guest_detail(uuid,uuid,bigint)';
+ end if;
  foreach f in array array['private.crm_guest_qr_venue(uuid)','private.crm_guest_qr_iso(jsonb)','private.crm_guest_qr_no_checks(uuid,bigint)','private.crm_guest_qr_unpublished(uuid,jsonb,jsonb)','private.crm_guest_qr_iso_ok(jsonb)','private.crm_guest_qr_base_group(jsonb)',
   'private.crm_guest_qr_skippable(uuid,bigint,bigint,bigint)',
   'private.crm_guest_qr_cleanup_ids(uuid,uuid)','private.crm_guest_since(private.crm_guests)'] loop

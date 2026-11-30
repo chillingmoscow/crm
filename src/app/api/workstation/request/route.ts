@@ -22,7 +22,18 @@ function requestCookieOptions() {
 /** Запрос с чужого сайта отклоняем: браузер сообщает источник в Sec-Fetch-Site. */
 function crossSite(request: NextRequest): boolean {
   const site = request.headers.get("sec-fetch-site");
-  return site !== null && site !== "same-origin";
+  if (site !== null && site !== "same-origin") return true;
+  // Origin, если он есть, должен быть адресом самого приложения.
+  const origin = request.headers.get("origin");
+  if (origin !== null) {
+    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    try {
+      if (!host || new URL(origin).host !== host) return true;
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 function forbidden() {
@@ -68,8 +79,6 @@ export async function POST(request: NextRequest) {
 
   const res = NextResponse.json({ code: row.code, expiresAt: row.expiresAt });
   res.cookies.set(WS_REQUEST_COOKIE, formatStationCookie(row.requestId, pollSecret), requestCookieOptions());
-  // Новая регистрация заменяет прежний ключ этого браузера (отключённая станция).
-  res.cookies.delete(WS_KEY_COOKIE);
   return res;
 }
 

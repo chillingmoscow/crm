@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Cake, Check, Clock, Gem, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
@@ -113,6 +113,9 @@ export function TableCard({
   // Пропуск не заказан — карточка зовёт внимание, если её не выделяет что-то важнее
   // (опоздание, подбор, открытое окно посадки, подсветка после действия).
   const passAlert = pass !== null && !pass.ordered && model.alert === null && !fitOk && !selected && !dim && !flash;
+  // Пропуск отметили, пока карточка звала внимание: подсветка не обрывается, а гаснет
+  // зелёным «выдохом».
+  const exhale = usePassExhale(passAlert, pass?.ordered === true);
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       Подходит на {fitRange}
@@ -156,7 +159,7 @@ export function TableCard({
       } : undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
-        "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
+        "transition-[transform,box-shadow,border-color,background-color,opacity] duration-300 ease-[var(--ease-soft)]",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
@@ -170,6 +173,7 @@ export function TableCard({
         // Пропуск не заказан: ореол всегда, рамка и фон — только в «Классике» (в «Акценте» фон — цвет статуса).
         passAlert && "hall-pass-attention",
         passAlert && variant !== "accent" && "border-amber-500/60 bg-amber-500/[0.04]",
+        exhale && "hall-pass-exhale",
         (fitOk || selected) && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
         flash && "ring-4 ring-brand/30",
@@ -305,61 +309,141 @@ function FooterLine({ icon, children, className }: { icon: ReactNode; children: 
   );
 }
 
+/** Сколько длится зелёный «выдох» рамки после отметки (`.hall-pass-exhale`). */
+const PASS_EXHALE_MS = 800;
+
+/**
+ * Подсветка «закажите пропуск» сменилась отметкой «заказан» — на `PASS_EXHALE_MS`
+ * карточка получает «выдох». Первый показ и снятие отметки не анимируются.
+ */
+function usePassExhale(alert: boolean, ordered: boolean): boolean {
+  const wasAlert = useRef(alert);
+  const [exhale, setExhale] = useState(false);
+  useEffect(() => {
+    const was = wasAlert.current;
+    wasAlert.current = alert;
+    if (!(was && !alert && ordered)) return;
+    setExhale(true);
+    const t = window.setTimeout(() => setExhale(false), PASS_EXHALE_MS);
+    return () => window.clearTimeout(t);
+  }, [alert, ordered]);
+  return exhale;
+}
+
 /**
  * Пропуск — заметка в нижней строке (сведения слева), в одну строку, не теснит «Пришли».
- * Не заказан — янтарный чип с маленьким квадратиком: «Заказать пропуск · А123ВС77»
- * (номера обрезаются первыми, целиком — в подсказке); нажатие отмечает «заказан».
- * Заказан — тихая серая заметка «✓ Пропуск заказан» без номеров; нажатие снимает
- * отметку. Без права или на телефоне — тот же вид, но не нажимается.
+ * Не заказан — янтарная метка с квадратиком: «Заказать пропуск · А123ВС77» (номера
+ * обрезаются первыми, целиком — в подсказке); нажатие отмечает «заказан». Заказан —
+ * тихая зелёная «✓ Пропуск заказан» без номеров; нажатие снимает отметку. Без права
+ * или на телефоне — тот же вид, но не нажимается.
+ *
+ * Переход (docs/motion.md): галочка прорисовывается штрихом, подложка меняет цвет и
+ * плавно сжимается до новой подписи, подписи сменяются кроссфейдом со сдвигом по
+ * вертикали — ~500 мс по `--ease-soft`. Снятие — короче (200 мс, ease-in), без «выдоха».
+ * При «Уменьшить движение» глобальное правило обнуляет длительности — остаётся смена цвета.
  */
 function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
   const plates = pass.plates.join(", ");
-  const tip = pass.ordered
+  const on = pass.ordered;
+  const tip = on
     ? `${passText(pass.plates, true)}${canToggle ? " · нажмите, чтобы снять отметку" : ""}`
     : `${passText(pass.plates, false)}${canToggle ? " · нажмите, когда заказали" : ""}`;
-  const box = (
-    <span
-      aria-hidden
-      className={cn(
-        "flex size-3 shrink-0 items-center justify-center rounded-[3px] border",
-        pass.ordered ? "border-transparent" : "border-amber-600/60 dark:border-amber-400/60",
-      )}
-    >
-      {pass.ordered && <Check className="size-3" strokeWidth={2.5} />}
-    </span>
-  );
-  const body = pass.ordered ? (
+  // Подложка — по ширине видимой подписи: подписи лежат в одной ячейке, и кнопка шириной
+  // с большую из них, а цветная подложка сжимается и растёт вместе с текстом.
+  const orderRef = useRef<HTMLSpanElement>(null);
+  const doneRef = useRef<HTMLSpanElement>(null);
+  const [labelW, setLabelW] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = (on ? doneRef : orderRef).current;
+    if (!el) return;
+    // 0 — подпись ещё не разложена (скрытая вкладка, первый кадр): тогда подложка во
+    // всю кнопку, а `ResizeObserver` поправит, когда страница отрисуется.
+    const measure = () => setLabelW(el.offsetWidth || null);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+    // canToggle: после гидратации обёртка из <span> становится <button>, подписи
+    // пересоздаются — мерить нужно новые узлы.
+  }, [on, plates, canToggle]);
+  // Открытие медленнее закрытия: отметка — 500 мс по мягкой кривой, снятие — 200 мс.
+  const timing = on ? "duration-500 ease-[var(--ease-soft)]" : "duration-200 ease-in";
+  const label = "col-start-1 row-start-1 inline-flex min-w-0 max-w-full items-center justify-self-start whitespace-nowrap transition-[opacity,transform]";
+
+  const body = (
     <>
-      {box}
-      <span className="whitespace-nowrap">Пропуск заказан</span>
-    </>
-  ) : (
-    <>
-      {box}
-      <span className="shrink-0 whitespace-nowrap">Заказать пропуск</span>
-      {plates && <span className="min-w-0 truncate tabular-nums opacity-80">· {plates}</span>}
+      <span
+        aria-hidden
+        className={cn(
+          "absolute inset-y-0 left-0 rounded-md transition-[width,background-color]",
+          timing,
+          on ? "bg-emerald-500/10" : "bg-amber-500/10 group-hover/pass:bg-amber-500/15",
+        )}
+        // px-2 (16) + квадратик (12) + зазор (6)
+        style={{ width: labelW === null ? "100%" : `${labelW + 34}px` }}
+      />
+      <span
+        aria-hidden
+        className={cn(
+          "relative flex size-3 shrink-0 items-center justify-center rounded-[3px] border transition-[border-color,background-color]",
+          timing,
+          on ? "border-emerald-600/50 bg-emerald-500/15 dark:border-emerald-400/50" : "border-amber-600/60 dark:border-amber-400/60",
+        )}
+      >
+        <svg viewBox="0 0 12 12" className="size-3" fill="none">
+          <path
+            d="M2.75 6.25 5 8.5 9.25 3.75"
+            stroke="currentColor"
+            strokeWidth={1.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            pathLength={1}
+            strokeDasharray={1}
+            strokeDashoffset={on ? 0 : 1}
+            className={cn(
+              "transition-[stroke-dashoffset]",
+              on ? "delay-100 duration-[420ms] ease-[var(--ease-draw)]" : "duration-150 ease-in",
+            )}
+          />
+        </svg>
+      </span>
+      <span className="relative grid min-w-0">
+        <span
+          ref={orderRef}
+          aria-hidden={on}
+          className={cn(label, timing, on ? "-translate-y-1.5 opacity-0" : "translate-y-0 opacity-100")}
+        >
+          <span className="shrink-0">Заказать пропуск</span>
+          {plates && <span className="min-w-0 truncate tabular-nums opacity-80">&nbsp;· {plates}</span>}
+        </span>
+        <span
+          ref={doneRef}
+          aria-hidden={!on}
+          className={cn(label, timing, on ? "translate-y-0 opacity-100" : "translate-y-1.5 opacity-0")}
+        >
+          Пропуск заказан
+        </span>
+      </span>
     </>
   );
-  const look = pass.ordered
-    ? "gap-1.5 text-xs text-muted-foreground"
-    : "h-7 gap-1.5 rounded-md bg-amber-500/10 px-2 text-xs font-medium text-amber-700 dark:text-amber-400";
+  const look = cn(
+    "group/pass relative flex h-7 min-w-0 max-w-full items-center gap-1.5 px-2 text-xs font-medium transition-colors",
+    timing,
+    on ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400",
+  );
   if (!canToggle) {
-    return <span className={cn("flex min-w-0 items-center", look)} data-tip={tip}>{body}</span>;
+    return <span className={look} data-tip={tip}>{body}</span>;
   }
   return (
     <button
       type="button"
       role="checkbox"
-      aria-checked={pass.ordered}
-      aria-label={pass.ordered ? "Пропуск заказан — снять отметку" : `Отметить: пропуск заказан${plates ? ` (${plates})` : ""}`}
+      aria-checked={on}
+      aria-label={on ? "Пропуск заказан — снять отметку" : `Отметить: пропуск заказан${plates ? ` (${plates})` : ""}`}
       data-tip={tip}
       disabled={pass.busy}
-      onClick={stop(() => pass.onToggle(!pass.ordered))}
-      className={cn(
-        "flex min-w-0 items-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-brand/30 disabled:opacity-60",
-        look,
-        pass.ordered ? "hover:text-foreground" : "hover:bg-amber-500/15",
-      )}
+      onClick={stop(() => pass.onToggle(!on))}
+      className={cn(look, "rounded-md outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
     >
       {body}
     </button>

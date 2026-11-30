@@ -54,6 +54,15 @@ function option(k) {
 }
 const dataSource = option("--data-source");
 const outDir = path.resolve(option("--out"));
+// Внутри репозитория — только в tmp/notion-guests/ (она в .gitignore): данные гостей не должны
+// попасть в коммит. Вне репозитория — куда угодно.
+const repoRoot = path.resolve(import.meta.dirname, "..");
+const within = (dir, root) => {
+  const rel = path.relative(root, dir);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+if (within(outDir, repoRoot) && !within(outDir, path.join(repoRoot, "tmp", "notion-guests")))
+  throw new Error("Папка выгрузки внутри репозитория — только tmp/notion-guests/ (она не попадает в git); укажите её или папку вне репозитория");
 const token = process.env.NOTION_TOKEN;
 if (!token) throw new Error("Не задан NOTION_TOKEN (интеграция Notion с доступом к базе «CRM»)");
 if (!/^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i.test(dataSource)) throw new Error("Неверный id базы Notion");

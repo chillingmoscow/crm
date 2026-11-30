@@ -5,6 +5,7 @@ import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getCachedPermissionChecker, getCachedUser } from "@/lib/supabase/server";
+import { CrmNoAccess } from "../../_components/crm-no-access";
 import { loadGuestDuplicates } from "../actions";
 import { DuplicatesClient } from "./duplicates-client";
 
@@ -32,7 +33,8 @@ export default async function GuestDuplicatesPage() {
       </PageFrame>
     </>
   );
-  if (!can("crm.view_guests")) return notOwner;
+  // Без права на гостей — как соседние страницы гостей (в том числе «только с рабочей станции»).
+  if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
   // Владельца проверяет само действие (один запрос): не владельцу пары не читаются.
   const data = await loadGuestDuplicates();
   if (data.ok && !data.data.canReview) return notOwner;

@@ -3,7 +3,7 @@ import { AsideInfo } from "@/components/shared/card-aside";
 import { SummaryAction, SummaryCard, SummaryRow, SummaryStat } from "@/components/shared/card-layout";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateCell } from "@/lib/format/date";
-import { plural } from "@/lib/guests/card";
+import { originGroups, plural } from "@/lib/guests/card";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
@@ -15,7 +15,9 @@ const originNames: Record<GuestOrigin["source"], string> = {
 };
 
 /**
- * Строки «Источник» в «О госте» — по одной на источник («Notion · карточка от 01.03.2022»).
+ * Строки «Источник» в «О госте» — по одной на источник и дату карточки в нём
+ * («Notion · карточка от 01.03.2022»). Несколько страниц Notion одного гостя с одной датой —
+ * одна строка с числом страниц («… · 3 страницы»).
  * Источники приходят только с правом на подробности: без него показываем лишь то, что
  * известно и так (перенос из Glide, связь с Quick Resto), и не утверждаем «Заведён в CRM».
  * Даты источника — календарные даты заведения (`YYYY-MM-DD`), пояс их не сдвигает.
@@ -27,9 +29,13 @@ function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
     return guest.qrId != null ? [row("Quick Resto")] : [];
   }
   if (guest.origins.length === 0) return [row(guest.qrId != null ? "Quick Resto" : "Заведён в CRM")];
-  return guest.origins.map((o) => {
+  return originGroups(guest.origins).map((o) => {
     const date = formatDateCell(o.createdAt);
-    return row(date ? `${originNames[o.source]} · карточка от ${date}` : originNames[o.source]);
+    const pages =
+      o.pages > 1
+        ? ` · ${o.pages} ${o.source === "notion" ? plural(o.pages, "страница", "страницы", "страниц") : plural(o.pages, "запись", "записи", "записей")}`
+        : "";
+    return row((date ? `${originNames[o.source]} · карточка от ${date}` : originNames[o.source]) + pages);
   });
 }
 

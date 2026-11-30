@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { Copy, Loader2, MonitorSmartphone, Plus } from "lucide-react";
 import { toast } from "sonner";
 
@@ -96,6 +96,19 @@ export function WorkstationsTab({
   const [revoking, startRevoke] = useTransition();
 
   const [dialog, setDialog] = useState<CodeDialog | null>(null);
+  // Номер последнего запроса кода: ответ применяется к окну, только если окно
+  // его не закрывали и не открывали заново; иначе обновляем лишь список.
+  const requestRef = useRef(0);
+  const closeDialog = () => {
+    requestRef.current += 1;
+    setDialog(null);
+  };
+  // Время для подписи «код действует до…»: по минутам, чтобы истёкший код не висел.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
   const shown = useExitValue(dialog);
   const [name, setName] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
@@ -117,6 +130,7 @@ export function WorkstationsTab({
   };
 
   const openCreate = () => {
+    requestRef.current += 1;
     setName("");
     setNameError(null);
     setDialog({ step: "name" });
@@ -125,10 +139,12 @@ export function WorkstationsTab({
   const create = () => {
     if (creating) return;
     setNameError(null);
+    const token = ++requestRef.current;
     startCreate(async () => {
       try {
         const res = unwrapAction(await createWorkstation(venueId, name));
         setStations(res.stations);
+        if (requestRef.current !== token) return;
         setDialog({
           step: "code",
           stationId: res.stationId,
@@ -138,19 +154,23 @@ export function WorkstationsTab({
           expiresAt: res.expiresAt,
         });
       } catch (e) {
+        if (requestRef.current !== token) return;
         setNameError(e instanceof Error ? e.message : "Не удалось добавить станцию");
       }
     });
   };
 
   const issue = (stationId: string, stationName: string, replacing = false) => {
+    const token = ++requestRef.current;
     setDialog({ step: "issuing", stationId, name: stationName, replacing, error: null });
     void (async () => {
       try {
         const res = unwrapAction(await issueWorkstationCode(venueId, stationId));
         setStations(res.stations);
+        if (requestRef.current !== token) return;
         setDialog({ step: "code", stationId, name: stationName, replacing, code: res.code, expiresAt: res.expiresAt });
       } catch (e) {
+        if (requestRef.current !== token) return;
         setDialog({
           step: "issuing",
           stationId,
@@ -218,7 +238,7 @@ export function WorkstationsTab({
                     </div>
                     {s.status === "pending" && (
                       <p className="text-[13px] text-muted-foreground">
-                        {s.codeExpiresAt ? `Код действует до ${formatClock(s.codeExpiresAt, timezone)}` : "Код истёк"}
+                        {s.codeExpiresAt && new Date(s.codeExpiresAt).getTime() > nowMs ? `Код действует до ${formatClock(s.codeExpiresAt, timezone)}` : "Код истёк"}
                       </p>
                     )}
                     {s.status === "blocked" && (
@@ -276,7 +296,7 @@ export function WorkstationsTab({
           creating={creating}
           onCreate={create}
           onReissue={issue}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       )}
 
@@ -321,17 +341,21 @@ function StationCodeDialog({
   onReissue: (stationId: string, name: string, replacing?: boolean) => void;
   onClose: () => void;
 }) {
-  // Обратный отсчёт: тикает раз в секунду, пока окно показывает код.
-  const [now, setNow] = useState(() => Date.now());
+  // Обратный отсчёт: остаток считается при каждой отрисовке, таймер лишь перерисовывает
+  // раз в секунду и останавливается на нуле.
+  const [, tick] = useState(0);
   const expiresAt = state.step === "code" ? state.expiresAt : null;
   useEffect(() => {
     if (!expiresAt) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const end = new Date(expiresAt).getTime();
+    const timer = setInterval(() => {
+      tick((n) => n + 1);
+      if (Date.now() >= end) clearInterval(timer);
+    }, 1000);
     return () => clearInterval(timer);
   }, [expiresAt]);
 
-  const left = expiresAt ? new Date(expiresAt).getTime() - now : 0;
+  const left = expiresAt ? new Date(expiresAt).getTime() - Date.now() : 0;
   const expired = state.step === "code" && left <= 0;
   const stationUrl = `${origin}/workstation`;
 

@@ -703,7 +703,7 @@ export function StaffDetailPage({
     if (changed("comment")) details.comment = values.comment || null;
     if (Object.keys(details).length > 0) changes.accountDetails = details;
     if (canSeePin && changed("terminal_pin"))
-      changes.terminalPin = values.terminal_pin || null;
+      changes.terminalPin = values.terminal_pin?.trim() || null;
     if (canEditRole && values.role_id !== roleId)
       changes.role = { roleId: values.role_id, validFrom: roleValidFrom };
 

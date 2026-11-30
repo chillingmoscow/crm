@@ -303,9 +303,10 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vp
  raise notice 'PASS: publish skips base-group clients without checks and picks them up after a check';
 end $$;
 
--- «Без чеков» только по свежему полному проходу: до первого полного прохода и при
--- проходе старше двух суток клиент без чеков переносится; при неясной базовой группе
--- (порог и скидка общие) клиент с группой не пропускается.
+-- «Без чеков» — только после полного прохода: до него клиент без чеков переносится.
+-- Проход старше двух суток пропуск не отменяет (иначе удалённые гости завелись бы
+-- заново) — он запрещает только удаление. При неясной базовой группе (порог и скидка
+-- общие) клиент с группой не пропускается.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;v uuid;x jsonb;f1 jsonb;f2 jsonb;f3 jsonb;begin
  insert into public.venues(account_id,name)values(a,'QA qr stats S')returning id into v;
@@ -322,12 +323,12 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid;x jsonb;f1 jsonb;f2 jsonb
  -- Неясная базовая группа: клиент с группой не пропускается, без группы — пропускается.
  if private.crm_guest_qr_skippable(v,832,7,private.crm_guest_qr_base_group('[{"id":7,"title":"A","discountPercent":0,"promotable":true,"threshold":0},{"id":9,"title":"B","discountPercent":0,"promotable":true,"threshold":0}]'))
   or not private.crm_guest_qr_skippable(v,832,null,null) then raise exception 'ambiguous base group';end if;
- -- Последний проход больше двух суток назад — «неизвестно»: переносятся оба.
+ -- Последний проход больше двух суток назад — пропуск по последнему полному проходу.
  update private.crm_guest_qr_accrual_reads set last_run_at=now()-interval '49 hours' where venue_id=v;
- if private.crm_guest_qr_no_checks(v,832) then raise exception 'stale pass: no checks must be unknown';end if;
+ if not private.crm_guest_qr_no_checks(v,832) then raise exception 'stale pass: last full pass must still count';end if;
  x:=pg_temp.publish(v,jsonb_build_array(f1,f2,f3));
- if x->>'created' is distinct from '2' or x->>'skipped' is distinct from '0' then raise exception 'stale pass publish: %',x;end if;
- raise notice 'PASS: no checks only after a fresh full pass';
+ if x->>'created' is distinct from '0' or x->>'skipped' is distinct from '2' or exists(select 1 from private.crm_guest_links where venue_id=v and qr_id in(832,833)) then raise exception 'stale pass publish: %',x;end if;
+ raise notice 'PASS: no checks after a full pass; a stale lane still skips';
 end $$;
 
 -- Удаление гостей без чеков: только нетронутые гости Quick Resto базовой группы; число

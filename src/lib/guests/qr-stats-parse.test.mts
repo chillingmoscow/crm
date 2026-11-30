@@ -410,6 +410,7 @@ test("500 в голове очереди при живом Quick Resto пишу�
         readCard: c.readCard,
         sleep: c.sleep,
         keepGoing: () => true,
+        canCheck: () => true,
         checkAlive: async () => {
           checks++;
         },
@@ -435,6 +436,7 @@ test("Quick Resto не отвечает: 500 не пишутся, ответив
     readCard: c.readCard,
     sleep: c.sleep,
     keepGoing: () => true,
+    canCheck: () => true,
     checkAlive: async () => {
       throw outage;
     },
@@ -444,7 +446,7 @@ test("Quick Resto не отвечает: 500 не пишутся, ответив
   assert.equal(r.decision.missing, 5);
 });
 
-test("пачка, не дочитанная по времени, — не сбой: пишется прочитанное, 500 ждут следующего хода", async () => {
+test("пачка, не дочитанная по времени, — не сбой: пишется прочитанное, 500 — без даты после проверки", async () => {
   const c = cards({ 1: T, 2: "500", 3: T });
   let n = 0;
   let checked = false;
@@ -453,6 +455,7 @@ test("пачка, не дочитанная по времени, — не сбо
     readCard: c.readCard,
     sleep: c.sleep,
     keepGoing: () => n++ < 2,
+    canCheck: () => true,
     checkAlive: async () => {
       checked = true;
     },
@@ -460,11 +463,43 @@ test("пачка, не дочитанная по времени, — не сбо
   assert.equal(r.error, undefined);
   assert.equal(r.truncated, true);
   assert.equal(r.decision.fail, null);
-  assert.equal(checked, false);
-  assert.deepEqual(r.decision.rows, [{ qrId: 1, createdAt: new Date(T).toISOString() }]);
+  assert.equal(checked, true);
+  assert.deepEqual(r.decision.rows, [
+    { qrId: 1, createdAt: new Date(T).toISOString() },
+    { qrId: 2, createdAt: null },
+  ]);
 });
 
-test("время хода вышло после карточек — Quick Resto не проверяется, 500 не пишутся, не сбой", async () => {
+test("пачка из одних 500, обрезанная по времени, при живом Quick Resto записывается — очередь не стоит", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => 2000 + i);
+  const c = cards(Object.fromEntries(ids.map((id) => [id, "500" as const])));
+  const q = queue(ids);
+  let reads = 0;
+  let checks = 0;
+  const r = await runCreatedBatch({
+    ids: q.head(),
+    readCard: async (id) => {
+      reads++;
+      return c.readCard(id);
+    },
+    sleep: c.sleep,
+    // Время на карточки кончилось после пяти клиентов (по два запроса на 500).
+    keepGoing: () => reads < 10,
+    canCheck: () => true,
+    checkAlive: async () => {
+      checks++;
+    },
+  });
+  assert.equal(checks, 1);
+  assert.equal(r.error, undefined);
+  assert.equal(r.truncated, true);
+  assert.equal(r.decision.fail, null);
+  assert.deepEqual(r.decision.rows, ids.slice(0, 5).map((qrId) => ({ qrId, createdAt: null })));
+  q.save(r.decision.rows);
+  assert.deepEqual(q.head().slice(0, 1), [2005]);
+});
+
+test("не осталось времени и на проверку — Quick Resto не проверяется, 500 не пишутся, не сбой", async () => {
   const c = cards({ 1: T, 2: "500" });
   let late = false;
   let checked = false;
@@ -477,6 +512,7 @@ test("время хода вышло после карточек — Quick Resto
     },
     sleep: c.sleep,
     keepGoing: () => !late,
+    canCheck: () => !late,
     checkAlive: async () => {
       checked = true;
     },
@@ -496,6 +532,7 @@ test("чтение прервано сбоем — проверка не нуж�
     readCard: c.readCard,
     sleep: c.sleep,
     keepGoing: () => true,
+    canCheck: () => true,
     checkAlive: async () => {
       checked = true;
     },

@@ -33,6 +33,10 @@ const PAGE_ROOM_MS = 7_000;
 const MAX_PAGES = 4;
 /** Клиентов за один вызов карточек (≈ 0,5 с на клиента с паузой между запросами). */
 const CREATED_BATCH = 20;
+/** Карточки читаем, пока до конца хода больше этого; проверку, что Quick Resto отвечает
+ * (по 500 в пачке), — пока больше `CHECK_ROOM_MS`: обрезанная пачка успевает проверку. */
+const CARD_ROOM_MS = 3_000;
+const CHECK_ROOM_MS = 500;
 const RATE_LIMIT_DEFAULT_MS = 60_000;
 
 type PickedVenue = {
@@ -139,7 +143,7 @@ async function readCreated(
   deadline: number,
   counts: Counts,
 ) {
-  while (Date.now() < deadline - 1_000) {
+  while (Date.now() < deadline - CARD_ROOM_MS) {
     const ids = parseMissingClients(
       await rpc(db, "crm_guest_qr_created_missing", {
         p_venue: venue.venueId,
@@ -151,7 +155,8 @@ async function readCreated(
       ids,
       readCard: (id) => source.customer(id),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-      keepGoing: () => Date.now() < deadline - 500,
+      keepGoing: () => Date.now() < deadline - CARD_ROOM_MS,
+      canCheck: () => Date.now() < deadline - CHECK_ROOM_MS,
       checkAlive: () => source.guestGroups(),
     });
     if (decision.rows.length) {

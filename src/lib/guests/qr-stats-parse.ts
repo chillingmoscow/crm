@@ -296,22 +296,26 @@ export function decideCreatedBatch(
 }
 
 /** Одна пачка дат регистрации: карточки, проверка, что Quick Resto отвечает (только если
- * есть 500, чтение не прервано и время хода не вышло), решение. `error` — сбой чтения
- * или проверки: после записи `decision.rows` ход завершается им. `truncated` — время
- * кончилось посреди пачки (не сбой). Время вышло после карточек, а среди них есть 500, —
- * Quick Resto не проверяем (ход не тянем за срок): 500 не пишутся, их перечитает
- * следующий ход, пачка считается недочитанной. */
+ * есть 500 и чтение не прервано), решение. `error` — сбой чтения или проверки: после
+ * записи `decision.rows` ход завершается им. `truncated` — время кончилось посреди пачки
+ * (не сбой). Запасы времени разные: карточки читаются, пока `keepGoing` (до конца хода
+ * остаётся несколько секунд), проверка — пока `canCheck` (почти до конца хода), поэтому
+ * обрезанная по времени пачка всё равно проверяется и её 500 записываются без даты, а не
+ * остаются в голове очереди. Не осталось времени и на проверку — Quick Resto не
+ * спрашиваем: 500 не пишутся, пачка недочитанная, не сбой. */
 export async function runCreatedBatch(input: {
   ids: number[];
   readCard: (id: number) => Promise<unknown | null>;
   sleep: (ms: number) => Promise<void>;
   keepGoing: () => boolean;
+  /** Успеваем ли проверить, что Quick Resto отвечает. */
+  canCheck: () => boolean;
   checkAlive: () => Promise<unknown>;
   retryMs?: number;
 }): Promise<{ decision: CreatedBatchDecision; error?: unknown; truncated: boolean }> {
   const { reads, error } = await readCards(input);
   const hasMissing = error === undefined && reads.some((r) => r.kind === "missing");
-  const late = hasMissing && !input.keepGoing();
+  const late = hasMissing && !input.canCheck();
   let alive = false,
     outage: unknown;
   if (hasMissing && !late)

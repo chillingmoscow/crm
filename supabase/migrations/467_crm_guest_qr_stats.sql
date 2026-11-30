@@ -159,11 +159,12 @@ revoke all on function private.crm_guest_qr_base_group(jsonb) from public,anon,a
 -- У клиента заведения v точно нет чеков: первый полный проход накоплений закончился, а
 -- учтённого чека у клиента нет (нет строки статистики — тоже нет чеков: накопления
 -- читаются по всем клиентам сразу). Пока проход не закончился — неизвестно (false).
--- Последний законченный проход старше двух суток (полоса стоит: Quick Resto не отвечает,
--- обновление выключено) — тоже неизвестно: по устаревшим накоплениям не пропускаем и не
--- удаляем (дочитывание идёт раз в полчаса).
+-- Свежесть прохода здесь не проверяется: сохранение чтения гостей пропускает по
+-- последнему полному проходу и при стоящей полосе (иначе после удаления гостей без чеков
+-- все они завелись бы заново). Устаревшие накопления запрещают только удаление
+-- (crm_guest_qr_cleanup_ids).
 create function private.crm_guest_qr_no_checks(v uuid,q bigint) returns boolean language sql stable set search_path='' as $$
- select exists(select 1 from private.crm_guest_qr_accrual_reads r where r.venue_id=v and r.full_read_at is not null and r.last_run_at>now()-interval '2 days')
+ select exists(select 1 from private.crm_guest_qr_accrual_reads r where r.venue_id=v and r.full_read_at is not null)
   and not exists(select 1 from private.crm_guest_qr_stats s where s.venue_id=v and s.qr_id=q and s.checks>0)
 $$;
 revoke all on function private.crm_guest_qr_no_checks(uuid,bigint) from public,anon,authenticated,service_role;
@@ -518,6 +519,9 @@ end $$;
 -- логинов, машин, Face ID, согласия с правилами, автора карточки, записей истории,
 -- кроме записей синхронизации Quick Resto, и ни у одного его клиента Quick Resto не было
 -- сохранённой операции APPROVED (ever_checked — даже если её потом отменили).
+-- Накопления каждого заведения, где у гостя есть связь, должны быть свежими: последний
+-- законченный проход — не старше двух суток (дочитывание идёт раз в полчаса; полоса стоит —
+-- Quick Resto не отвечает или обновление выключено — удалять по устаревшим нельзя).
 create function private.crm_guest_qr_cleanup_ids(a uuid,v uuid) returns setof uuid language sql stable set search_path='' as $$
  select g.id from private.crm_guests g
  where g.account_id=a and g.archived_at is null and g.merged_into is null and g.legacy_id is null and g.created_by is null
@@ -525,6 +529,8 @@ create function private.crm_guest_qr_cleanup_ids(a uuid,v uuid) returns setof uu
   and exists(select 1 from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and l.venue_id=v)
   and not exists(select 1 from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id
    and not private.crm_guest_qr_skippable(l.venue_id,l.qr_id,(l.source_data->>'groupId')::bigint,private.crm_guest_qr_base_group((select s.groups from private.crm_guest_sources s where s.venue_id=l.venue_id))))
+  and not exists(select 1 from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id
+   and not exists(select 1 from private.crm_guest_qr_accrual_reads r where r.venue_id=l.venue_id and r.last_run_at>now()-interval '2 days'))
   -- Хоть раз сохранённая операция APPROVED (даже отменённая потом) — гость не удаляется.
   and not exists(select 1 from private.crm_guest_links l join private.crm_guest_qr_stats s on s.venue_id=l.venue_id and s.qr_id=l.qr_id
    where l.account_id=a and l.guest_id=g.id and s.ever_checked)
@@ -544,8 +550,8 @@ revoke all on function private.crm_guest_qr_cleanup_ids(uuid,uuid) from public,a
 -- "fullReadAt":ISO|null,"lastRunAt":ISO|null,"passRows":N|null,"skippedRows":N|null,
 -- "baseGroup":{"id","title","discountPercent"}|null}.
 -- oldestCheckAt — самая ранняя сохранённая операция накоплений заведения (оборванный
--- проход не дойдёт до года открытия заведения); lastRunAt — конец последнего прохода
--- (старше двух суток — кандидатов 0, см. crm_guest_qr_no_checks); passRows и
+-- проход не дойдёт до года, с которого ведутся накопления); lastRunAt — конец последнего прохода
+-- (старше двух суток — кандидатов 0, см. crm_guest_qr_cleanup_ids); passRows и
 -- skippedRows — строк полного прохода и пропущенных в нём по дате; baseGroup — группа,
 -- клиенты которой без чеков удаляются (null — базовой нет: удаляются только клиенты без
 -- группы). Клиентов с чеками должно быть порядка известного (≈928 за 2025–2026), строк

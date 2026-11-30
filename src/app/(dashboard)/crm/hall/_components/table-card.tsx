@@ -236,6 +236,10 @@ export function TableCard({
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,background-color,opacity] duration-300 ease-[var(--ease-soft)]",
+        // Постоянный слой: без него браузер выносит карточку в слой только на время подъёма,
+        // соседей справа и снизу (их перекрывает тень) — вместе с ней, и они сдвигаются на
+        // долю пикселя при каждом наведении (замечание 30.11.2026).
+        "md:will-change-transform",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",

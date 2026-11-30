@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Ban, Check, UserX,
+  Ban, Check, DoorOpen, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -302,42 +302,16 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     }
     if (pastAct && departure) {
       return (
-        <Popover
-          open={departOpen}
-          onOpenChange={(o) => {
-            if (arriving.has(r.id)) return;
-            setDepartOpen(o);
-            if (o) {
-              setDepartMin(departure.initial);
-              setDepartError(null);
-            }
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setDepartMin(departure.initial);
+            setDepartError(null);
+            setDepartOpen(true);
           }}
         >
-          <PopoverTrigger asChild>
-            <Button disabled={busy}>Закрыть стол</Button>
-          </PopoverTrigger>
-          <PopoverContent
-            side="top"
-            align="end"
-            sideOffset={8}
-            className="w-80 p-4"
-            onEscapeKeyDown={(e) => {
-              // Esc закрыл раскрытый список «Ушли в» — окно остаётся.
-              const target = e.target instanceof Element ? e.target : null;
-              if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
-            }}
-          >
-            <DepartureForm
-              r={r}
-              window={departure}
-              value={departMin}
-              onChange={setDepartMin}
-              pending={arriving.has(r.id)}
-              error={departError}
-              onClose={(min) => void closeAt(min)}
-            />
-          </PopoverContent>
-        </Popover>
+          Закрыть стол
+        </Button>
       );
     }
     if (!canAct) return undefined;
@@ -505,6 +479,19 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
       {dialog}
       {card.dialogs}
       <LateArrivalDialog ask={lateAsk} />
+      <DepartureDialog
+        open={departOpen && departure !== null}
+        onOpenChange={(o) => {
+          if (!arriving.has(r.id)) setDepartOpen(o);
+        }}
+        tables={tables}
+        window={departure}
+        value={departMin}
+        onChange={setDepartMin}
+        pending={arriving.has(r.id)}
+        error={departError}
+        onClose={(min) => void closeAt(min)}
+      />
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(o) => { if (!o) setConfirm(null); }}
@@ -543,12 +530,16 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
 }
 
 /**
- * Окно «Закрыть стол» прошедшего дня: когда ушли гости — от прихода до
- * «сейчас» (`departureWindow`), по умолчанию конец брони. Период стола от
- * этого времени считает база по общему правилу.
+ * Окно «Закрыть стол» прошедшего дня (`ConfirmDialog`, DS «Правила подтверждений»):
+ * одно поле «Ушли в» и одна кнопка. Варианты — от прихода до «сейчас»
+ * (`departureWindow`), по умолчанию конец резерва; у прихода и конца резерва в
+ * списке подписи «пришли» / «конец резерва» — отдельной строкой их не повторяем.
+ * Период стола от этого времени считает база по общему правилу.
  */
-function DepartureForm({
-  r,
+function DepartureDialog({
+  open,
+  onOpenChange,
+  tables,
   window: w,
   value,
   onChange,
@@ -556,41 +547,44 @@ function DepartureForm({
   error,
   onClose,
 }: {
-  r: HallDayReservation;
-  window: DepartureWindow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  tables: HallTable[];
+  window: DepartureWindow | null;
   value: number | null;
   onChange: (min: number) => void;
   pending: boolean;
   error: string | null;
   onClose: (min: number) => void;
 }) {
+  const codes = tables.map((t) => t.code).join(", ");
   return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <p className="text-sm font-semibold">Когда ушли гости</p>
-        <p className="text-[13px] text-muted-foreground">
-          Пришли в {formatClock(r.arrivedMin ?? r.startMin)} · резерв до {formatClock(r.startMin + r.durationMin)}
-        </p>
-      </div>
-      <TimeCombobox
-        label="Ушли в"
-        value={value}
-        onChange={onChange}
-        options={w.options}
-        parse={w.parse}
-        format={formatClock}
-        placeholder="Например, 0130"
-        inputMode="numeric"
-      />
-      {error && (
-        <p role="alert" className="rounded-lg bg-destructive/10 p-2.5 text-[13px] text-destructive">
-          {error}
-        </p>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      tone="default"
+      icon={DoorOpen}
+      title={tables.length > 1 ? `Закрыть столы ${codes}?` : tables.length === 1 ? `Закрыть стол ${codes}?` : "Закрыть стол?"}
+      description="Укажите, когда ушли гости: с этого времени стол свободен."
+      confirmLabel="Закрыть стол"
+      busy={pending}
+      confirmDisabled={value === null}
+      error={error}
+      onConfirm={() => value !== null && onClose(value)}
+    >
+      {w && (
+        <TimeCombobox
+          label="Ушли в"
+          value={value}
+          onChange={onChange}
+          options={w.options}
+          parse={w.parse}
+          format={formatClock}
+          placeholder="Например, 0130"
+          inputMode="numeric"
+        />
       )}
-      <Button disabled={value === null} status={pending ? "pending" : undefined} onClick={() => value !== null && onClose(value)}>
-        {value !== null ? `Закрыть стол · ушли в ${formatClock(value)}` : "Закрыть стол"}
-      </Button>
-    </div>
+    </ConfirmDialog>
   );
 }
 

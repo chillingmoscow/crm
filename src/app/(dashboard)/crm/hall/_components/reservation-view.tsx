@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import {
@@ -15,12 +15,13 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { pluralRu } from "@/lib/format/plural";
 import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
-import type { ReservationHistoryItem } from "@/lib/hall/history";
+import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
 import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
@@ -372,14 +373,24 @@ function PassItem({ r }: { r: HallDayReservation }) {
 function ReservationHistory({ r }: { r: HallDayReservation }) {
   const { day } = useHall();
   const [items, setItems] = useState<ReservationHistoryItem[] | null>(null);
+  const [more, setMore] = useState<ReservationHistoryCursor | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Новая ревизия резерва — история заново с первой порции; ответ старой порции не применяется.
+  const generation = useRef(0);
   useEffect(() => {
     let live = true;
+    generation.current += 1;
     setError(null);
+    setMoreError(null);
     loadReservationHistory(r.id)
       .then((res) => {
-        if (live) setItems(unwrapAction(res));
+        if (!live) return;
+        const page = unwrapAction(res);
+        setItems(page.items);
+        setMore(page.more);
       })
       .catch((e: unknown) => {
         if (live) setError(e instanceof Error ? e.message : "Не удалось загрузить историю резерва");
@@ -388,6 +399,26 @@ function ReservationHistory({ r }: { r: HallDayReservation }) {
       live = false;
     };
   }, [r.id, r.revision, attempt]);
+
+  const showMore = async () => {
+    if (!more || loadingMore) return;
+    const gen = generation.current;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = unwrapAction(await loadReservationHistory(r.id, more));
+      if (gen !== generation.current) return;
+      setItems((old) => {
+        const seen = new Set((old ?? []).map((i) => i.id));
+        return [...(old ?? []), ...page.items.filter((i) => !seen.has(i.id))];
+      });
+      setMore(page.more);
+    } catch (e) {
+      if (gen === generation.current) setMoreError(errorText(e, "Не удалось загрузить историю резерва"));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   if (error && !items) {
     return (
@@ -416,30 +447,47 @@ function ReservationHistory({ r }: { r: HallDayReservation }) {
   const at = (iso: string) =>
     new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: day.timezone });
   return (
-    <DrawerTimeline>
-      {items.map((item, i) => {
-        const Icon = HISTORY_ICON[item.verb] ?? Pencil;
-        return (
-          <DrawerTimelineItem
-            key={item.id}
-            last={i === items.length - 1}
-            avatar={
-              <span className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
-                <Icon className="size-4" />
-              </span>
-            }
-            title={item.text}
-            meta={`${item.actor ?? "Автоматически"} · ${at(item.at)}`}
+    <>
+      <DrawerTimeline>
+        {items.map((item, i) => {
+          const Icon = HISTORY_ICON[item.verb] ?? Pencil;
+          return (
+            <DrawerTimelineItem
+              key={item.id}
+              last={i === items.length - 1}
+              avatar={
+                <span className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
+                  <Icon className="size-4" />
+                </span>
+              }
+              title={item.text}
+              meta={`${item.actor ?? "Автоматически"} · ${at(item.at)}`}
+            >
+              {item.lines.length > 0 && (
+                <div className="space-y-0.5 text-xs text-muted-foreground">
+                  {item.lines.map((line, k) => <p key={k}>{line}</p>)}
+                </div>
+              )}
+            </DrawerTimelineItem>
+          );
+        })}
+      </DrawerTimeline>
+      {more && (
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2 text-muted-foreground"
+            disabled={loadingMore}
+            onClick={() => void showMore()}
           >
-            {item.lines.length > 0 && (
-              <div className="space-y-0.5 text-xs text-muted-foreground">
-                {item.lines.map((line, k) => <p key={k}>{line}</p>)}
-              </div>
-            )}
-          </DrawerTimelineItem>
-        );
-      })}
-    </DrawerTimeline>
+            {loadingMore ? "Загрузка…" : "Показать ещё"}
+          </Button>
+          {moreError && <span role="alert" className="text-[13px] text-destructive">{moreError}</span>}
+        </div>
+      )}
+    </>
   );
 }
 

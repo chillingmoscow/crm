@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { isStationPin, peopleWithoutPin, pickFreePin } from "./pin.ts";
+
+const allPins = () => {
+  const pins = new Set<string>();
+  for (let i = 0; i < 10000; i++) pins.add(String(i).padStart(4, "0"));
+  return pins;
+};
+
+test("pickFreePin: всегда 4 цифры, не занятый и не «0000»", () => {
+  const taken = new Set(["1234", "5555"]);
+  for (const r of [0, 0.0001, 0.1234, 0.5, 0.9999, 0.999999999]) {
+    const pin = pickFreePin(taken, () => r);
+    assert.match(pin, /^\d{4}$/);
+    assert.ok(!taken.has(pin));
+    assert.notEqual(pin, "0000");
+  }
+});
+
+test("pickFreePin: остался один свободный — его и отдаёт", () => {
+  const taken = allPins();
+  taken.delete("4821");
+  for (const r of [0, 0.5, 0.999]) assert.equal(pickFreePin(taken, () => r), "4821");
+});
+
+test("pickFreePin: «0000» свободным не считается", () => {
+  const taken = allPins();
+  taken.delete("0000");
+  assert.throws(() => pickFreePin(taken, () => 0), /Свободных ПИНов не осталось/);
+});
+
+test("pickFreePin: все 9 999 заняты — ошибка", () => {
+  const taken = allPins();
+  taken.delete("0000");
+  assert.equal(taken.size, 9999);
+  assert.throws(() => pickFreePin(taken, Math.random), /Свободных ПИНов не осталось/);
+});
+
+test("pickFreePin: занятые не из 4 цифр не мешают", () => {
+  const taken = new Set(["12345", "", "abcd"]);
+  assert.match(pickFreePin(taken, Math.random), /^\d{4}$/);
+});
+
+test("isStationPin: только ровно 4 цифры", () => {
+  assert.equal(isStationPin("0123"), true);
+  assert.equal(isStationPin("123"), false);
+  assert.equal(isStationPin("12345"), false);
+  assert.equal(isStationPin(" 1234"), false);
+  assert.equal(isStationPin(null), false);
+  assert.equal(isStationPin(undefined), false);
+});
+
+test("peopleWithoutPin: сотрудники и подменные без ПИНа из 4 цифр", () => {
+  const employees = [
+    { id: "e1", name: "Анна", casual: false, local_user_id: "u1", quickresto_pin: null },
+    { id: "e2", name: "Борис", casual: false, local_user_id: "u2", quickresto_pin: null },
+    { id: "e3", name: "Вера", casual: false, local_user_id: "u3", quickresto_pin: "7777" },
+    // Не работает в заведении (уволен) — не считается.
+    { id: "e4", name: "Глеб", casual: false, local_user_id: "u4", quickresto_pin: null },
+    { id: "e5", name: "Дина", casual: true, local_user_id: null, quickresto_pin: null },
+    { id: "e6", name: "Ефим", casual: true, local_user_id: null, quickresto_pin: "4321" },
+    // Не отмечается (не участвует в учёте) — не считается.
+    { id: "e7", name: "Жанна", casual: false, local_user_id: "u7", quickresto_pin: null },
+    { id: "e8", name: "Зоя", casual: true, local_user_id: null, quickresto_pin: "12" },
+    // Штатный без учётной записи — карточки нет, ПИН выдать негде.
+    { id: "e9", name: "Иван", casual: false, local_user_id: null, quickresto_pin: null },
+  ];
+  const staffPins = new Map<string, string | null>([
+    ["u1", "1234"],
+    ["u2", null],
+    ["u3", "123"],
+    ["u7", null],
+  ]);
+  const names = peopleWithoutPin({ employees, staffPins, marks: (id) => id !== "e7" });
+  assert.deepEqual(names, ["Борис", "Вера", "Дина", "Зоя"]);
+});

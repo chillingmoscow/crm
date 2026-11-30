@@ -1,5 +1,4 @@
 import "server-only";
-import { randomInt } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { decryptSecret } from "@/lib/integrations/crypto";
@@ -14,6 +13,7 @@ import {
 } from "@/lib/integrations/quickresto/client";
 import { runProvisionStep, type ProvisionStep } from "../candidates/provision-state";
 import { splitCasualName } from "./casual-name";
+import { pickFreePinSecure, venueTakenPins } from "../people/pin-taken";
 
 // A casual worker gets only a Quick Resto employee (name, role, PIN) and the
 // warehouse links of the venue. No guest, bonus account or chats: those belong
@@ -229,13 +229,12 @@ export async function provisionCasualQuickResto(employeeId: string): Promise<{ p
       }
     }
     if (!steps.employee?.pin) {
-      const used = new Set((await allEmployees()).map((e) => String(e.pin ?? "")));
-      let pin = "";
-      for (let i = 0; i < 100 && !pin; i++) {
-        const p = String(randomInt(1000, 10000));
-        if (!used.has(p)) pin = p;
-      }
-      if (!pin) throw new Error("Не удалось подобрать свободный PIN");
+      // Свободный и в кассе, и в заведении: занятый в заведении ПИН база не примет (467).
+      const used = new Set([
+        ...(await allEmployees()).map((e) => String(e.pin ?? "")),
+        ...(await venueTakenPins(claim.venue_id, db)),
+      ]);
+      const pin = pickFreePinSecure(used);
       steps.employee = { state: "prepared", pin };
       await save();
     }

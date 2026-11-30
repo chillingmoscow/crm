@@ -47,6 +47,7 @@ import { PayrollTransferDrawer } from "./payroll-transfer-drawer";
 import { PayrollPaymentForm } from "@/app/(dashboard)/people/payroll/_components/payroll-payment-form";
 import paymentStyle from "@/app/(dashboard)/people/payroll/_components/payroll-payment-form.module.css";
 import { EmployeeConditionDrawer, type ConditionMode } from "./employee-pay-conditions";
+import { CasualPinDialog } from "./casual-pin-dialog";
 import { PayrollDetailDialog } from "./payroll-detail-dialog";
 
 /** Сколько строк раскрытой статьи видно до «Показать все». */
@@ -101,6 +102,7 @@ export function StaffPaySheet({
   onChange: () => Promise<void>;
 }) {
   const [condition, setCondition] = useState<ConditionMode | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [dayId, setDayId] = useState<string | null>(null);
@@ -159,6 +161,8 @@ export function StaffPaySheet({
   const canPay = can("payroll.pay") && can("finance.create_transaction");
   const canReview = can("payroll.review");
   const canConfigure = can("payroll.configure");
+  // ПИН подменного видит и меняет тот, кто меняет данные сотрудников (как ПИН штатного).
+  const canEditPin = Boolean(employee.casual) && can("people.edit_staff");
 
   const name = monthName(month);
   const earned = row?.earned ?? 0,
@@ -512,10 +516,25 @@ export function StaffPaySheet({
           employee={employee}
           month={month}
           canConfigure={canConfigure}
+          canEditPin={canEditPin}
           context={context}
           onEdit={setCondition}
+          onEditPin={() => setPinOpen(true)}
         />
       </ProfileSection>
+
+      {canEditPin && (
+        <CasualPinDialog
+          key={`${employee.id}:${employee.quickresto_pin ?? ""}:${pinOpen}`}
+          open={pinOpen}
+          onOpenChange={setPinOpen}
+          employeeId={employee.id}
+          employeeName={employee.name}
+          venueId={data.venueId}
+          pin={employee.quickresto_pin ?? null}
+          onSaved={onChange}
+        />
+      )}
 
       {shownCondition && (
         <EmployeeConditionDrawer
@@ -816,15 +835,19 @@ function Conditions({
   employee,
   month,
   canConfigure,
+  canEditPin,
   context,
   onEdit,
+  onEditPin,
 }: {
   data: PayrollData;
   employee: PayEmployee;
   month: string;
   canConfigure: boolean;
+  canEditPin: boolean;
   context: "staff" | "payroll";
   onEdit: (mode: ConditionMode) => void;
+  onEditPin: () => void;
 }) {
   const lastDay = new Date(new Date(`${shiftMonth(month, 1)}T12:00:00Z`).getTime() - 86400000)
     .toISOString()
@@ -837,7 +860,7 @@ function Conditions({
       : source === "workstation"
         ? "По отметкам рабочей станции"
       : withCode
-        ? `По отметкам Quick Resto · PIN ${employee.quickresto_pin}`
+        ? "По отметкам Quick Resto"
         : !employee.casual && source !== "schedule"
           ? "По отметкам Quick Resto"
           : "По опубликованному графику";
@@ -890,6 +913,19 @@ function Conditions({
           <button type="button" className={link} onClick={() => onEdit("attendance")}>Изменить</button>
         ) : null,
     },
+    // ПИН подменного — тот, что выдан ему для кассы: им же он отмечается на рабочей станции.
+    ...(canEditPin
+      ? [{
+          label: "ПИН",
+          value: employee.quickresto_pin ? (
+            <span className="font-mono tabular-nums">{employee.quickresto_pin}</span>
+          ) : (
+            <span className="text-muted-foreground">Не задан</span>
+          ),
+          note: "ПИН кассы и рабочей станции — меняйте в обоих",
+          action: <button type="button" className={link} onClick={onEditPin}>Изменить</button>,
+        }]
+      : []),
     {
       label: "Надбавка за стаж",
       value: tenureStart ? `С ${fullDate(tenureStart)}` : "Дата начала не назначена",

@@ -16,6 +16,7 @@ import { createStaffWithoutEmail } from "./actions";
 import { dropStaffChatInvites, queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { normalizeTelegramId, telegramIdError } from "@/lib/people/telegram-id";
 import { processCasualDismissal } from "@/lib/payroll/casual-dismissal";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
 
 export type CasualResult = {
   id: string | null;
@@ -343,4 +344,45 @@ export async function dismissCasualEmployee(input: {
   revalidatePath("/people/payroll");
   revalidatePath("/schedule");
   return { done: pending === null, pending, error: null };
+}
+
+// ПИН подменного — тот, что выдан ему для Quick Resto: им же он входит в кассу и отмечается на
+// рабочей станции. Меняют те, кто меняет данные сотрудников (как ПИН штатного); в кассе его
+// меняют вручную. Занятый в заведении или не из 4 цифр отклоняет база (467) — её текст
+// показывается как есть. Значение ПИНа в журнал не пишется.
+export async function updateCasualPin(input: { employeeId: string; pin: string | null }): Promise<ActionResult> {
+  return actionResult(async () => {
+    const employeeId = z.string().uuid("Сотрудник не найден").parse(input.employeeId);
+    const pin = input.pin?.trim() || null;
+    const supabase = await createClient();
+    const [can, venue] = await Promise.all([getCachedPermissionChecker(), supabase.rpc("get_active_venue_id")]);
+    if (!can("people.edit_staff")) throw new Error("Нет права редактировать сотрудников");
+    const venueId = venue.data as string | null;
+    if (!venueId) throw new Error("Выберите заведение");
+    // Запись подменного читается и пишется сервером: право проверено выше, заведение — в условии.
+    const db = asLooseDb(createAdminClient());
+    const current = await db
+      .from<{ id: string; quickresto_lease_until: string | null }>("payroll_employees")
+      .select("id,quickresto_lease_until")
+      .eq("id", employeeId)
+      .eq("venue_id", venueId)
+      .eq("casual", true)
+      .eq("active", true)
+      .maybeSingle();
+    if (current.error) throw new Error(current.error.message);
+    if (!current.data) throw new Error("Подменный не найден в заведении");
+    if (current.data.quickresto_lease_until && Date.parse(current.data.quickresto_lease_until) > Date.now())
+      throw new Error("Подменного сейчас заводят в Quick Resto — повторите через минуту");
+    const updated = await db
+      .from<{ id: string }[]>("payroll_employees")
+      .update({ quickresto_pin: pin })
+      .eq("id", employeeId)
+      .eq("venue_id", venueId)
+      .eq("casual", true)
+      .select("id");
+    if (updated.error) throw new Error(errorText(updated.error, "Не удалось сохранить ПИН"));
+    if (!updated.data?.length) throw new Error("Подменный не найден в заведении");
+    revalidatePath("/people/staff");
+    revalidatePath("/people/payroll", "layout");
+  }, "Не удалось сохранить ПИН");
 }

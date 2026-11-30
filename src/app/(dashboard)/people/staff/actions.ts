@@ -8,8 +8,11 @@ import { genderSchema, type Gender } from "@/lib/people/gender";
 
 import {
   createClient,
+  getCachedActiveAccountId,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { pickFreePinSecure, quickRestoTakenPins, venueTakenPins } from "@/lib/people/pin-taken";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasCustomMailerConfig, sendInvitationEmail } from "@/lib/people/invitations/mailer";
 import { revalidatePath } from "next/cache";
@@ -290,7 +293,8 @@ export async function changeStaffDocument(input: {
   return { paths: result.data as string[], error: null };
 }
 
-// PIN кассы — venue-specific, лежит на UVR.
+// ПИН кассы и рабочей станции — venue-specific, лежит на UVR. Не из 4 цифр или занятый в
+// заведении база не примет (467): её текст («Этот ПИН уже занят в заведении») — как есть.
 export async function updateStaffTerminalPin(
   uvrId: string,
   pin: string | null,
@@ -303,10 +307,33 @@ export async function updateStaffTerminalPin(
     .update({ terminal_pin: trimmed })
     .eq("id", uvrId)
     .select("id");
-  if (error) return { error: errorText(error, "Не удалось сохранить PIN кассы") };
-  if (!updated?.length) return { error: "PIN кассы не сохранён: нет права или сотрудник уже не в заведении" };
+  if (error) return { error: errorText(error, "Не удалось сохранить ПИН") };
+  if (!updated?.length) return { error: "ПИН не сохранён: нет права или сотрудник уже не в заведении" };
   revalidatePath("/people/staff");
   return { error: null };
+}
+
+/**
+ * Свободный ПИН для сотрудника или подменного заведения: не занят ни у кого в заведении и
+ * ни у кого в кассе Quick Resto. Занятые ПИНы читает только сервер — клиент получает один
+ * свободный. Сохраняется он вместе с карточкой, как ПИН, введённый вручную.
+ */
+export async function generateStaffPin(venueId: string): Promise<ActionResult<string>> {
+  return actionResult(async () => {
+    const supabase = await createClient();
+    const [can, accountId, venue] = await Promise.all([
+      getCachedPermissionChecker(),
+      getCachedActiveAccountId(),
+      supabase.rpc("get_active_venue_id"),
+    ]);
+    if (!can("people.edit_staff")) throw new Error("Нет права редактировать сотрудников");
+    if (!accountId || !venueId || venue.data !== venueId) throw new Error("Выберите заведение");
+    const [inVenue, inQuickResto] = await Promise.all([
+      venueTakenPins(venueId),
+      quickRestoTakenPins(accountId),
+    ]);
+    return pickFreePinSecure(new Set([...inVenue, ...inQuickResto]));
+  }, "Не удалось подобрать ПИН. Попробуйте ещё раз");
 }
 
 export async function inviteStaff(data: {

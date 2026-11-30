@@ -90,7 +90,10 @@ import {
   setImportedStaffEmailAndInvite,
   updateStaffProfile,
   changeStaffDocument,
+  generateStaffPin,
 } from "../../actions";
+import { unwrapAction } from "@/lib/actions/result";
+import { cn } from "@/lib/utils";
 import { saveStaffCard, type StaffCardChanges } from "../save-actions";
 import type { StaffProfile, StaffAccountDetails } from "../../actions";
 import type { OfficialEmploymentData } from "../../official-actions";
@@ -562,6 +565,7 @@ export function StaffDetailPage({
     control,
     reset,
     watch,
+    setValue,
     formState: { errors, isDirty, dirtyFields },
   } = useForm<FormValues>({
     resolver: zodResolver(canEditPersonal ? personalSchema : schema),
@@ -671,6 +675,21 @@ export function StaffDetailPage({
       (formErrors[firstField] as { message?: string } | undefined)?.message ??
       "Заполните обязательные поля";
     toast.error(message);
+  };
+
+  // «Сгенерировать»: сервер подбирает ПИН, свободный в заведении и в кассе Quick Resto (чужие
+  // ПИНы в браузер не приходят). Сохраняется он с карточкой, через полосу «Сохранить».
+  const [generatingPin, setGeneratingPin] = useState(false);
+  const generatePin = async () => {
+    setGeneratingPin(true);
+    try {
+      const pin = unwrapAction(await generateStaffPin(venueId));
+      setValue("terminal_pin", pin, { shouldDirty: true });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось подобрать ПИН. Попробуйте ещё раз");
+    } finally {
+      setGeneratingPin(false);
+    }
   };
 
   const watchedRoleId = watch("role_id");
@@ -1645,20 +1664,40 @@ export function StaffDetailPage({
                         htmlFor="terminal_pin"
                         className="text-[13px] font-medium"
                       >
-                        PIN кассы
+                        ПИН
                       </Label>
-                      <Input
-                        id="terminal_pin"
-                        placeholder="Не задан"
-                        {...register("terminal_pin")}
-                        readOnly={!canEdit}
-                        className={!canEdit ? "bg-muted/50" : ""}
-                      />
-                      {watchedPin !== "" && !/^\d{4}$/.test(watchedPin) && (
+                      <div className="flex gap-2">
+                        <Input
+                          id="terminal_pin"
+                          placeholder="Не задан"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          {...register("terminal_pin")}
+                          readOnly={!canEdit}
+                          aria-describedby="terminal_pin_hint"
+                          className={cn("min-w-0 flex-1", watchedPin && "font-mono tabular-nums", !canEdit && "bg-muted/50")}
+                        />
+                        {canEdit && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={generatingPin}
+                            onClick={generatePin}
+                          >
+                            {generatingPin ? "Подбираем…" : "Сгенерировать"}
+                          </Button>
+                        )}
+                      </div>
+                      {dirtyFields.terminal_pin && watchedPin !== "" && !/^\d{4}$/.test(watchedPin) ? (
+                        <p className="text-xs text-destructive">ПИН — 4 цифры</p>
+                      ) : !dirtyFields.terminal_pin && watchedPin !== "" && !/^\d{4}$/.test(watchedPin) ? (
                         <p className="text-xs text-amber-700 dark:text-amber-400">
-                          На рабочей станции работает только ПИН из 4 цифр
+                          На рабочей станции работает только ПИН из 4 цифр — задайте новый
                         </p>
-                      )}
+                      ) : null}
+                      <p id="terminal_pin_hint" className="text-xs text-muted-foreground">
+                        ПИН кассы и рабочей станции — меняйте в обоих
+                      </p>
                     </div>
                   )}
                 </div>

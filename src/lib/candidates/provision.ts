@@ -15,6 +15,7 @@ import {
 import { enqueueChatInvites } from "./jobs";
 import { normalizePhone } from "./schema";
 import { runProvisionStep, type ProvisionStep } from "./provision-state";
+import { pickFreePinSecure, venueTakenPins } from "../people/pin-taken";
 type Obj = Record<string, unknown>;
 type Hire = {
   id: string;
@@ -320,16 +321,13 @@ export async function provisionCandidateHire(hireId: string) {
         const employees = await rows("personnel.employee/select", {
           showDeleted: "true",
         });
-        const used = new Set(employees.map((e) => String(e.pin ?? "")));
-        let pin = "";
-        for (let i = 0; i < 100; i++) {
-          const p = String(randomInt(1000, 10000));
-          if (!used.has(p)) {
-            pin = p;
-            break;
-          }
-        }
-        if (!pin) throw new Error("Не удалось подобрать свободный PIN");
+        // Свободный и в кассе, и в заведении: приём кладёт его в ПИН сотрудника заведения,
+        // а занятый там ПИН база не примет (467) и откатит приём.
+        const used = new Set([
+          ...employees.map((e) => String(e.pin ?? "")),
+          ...(await venueTakenPins(h.input.venue_id, db)),
+        ]);
+        const pin = pickFreePinSecure(used);
         h.provisioning.employee = { state: "prepared", pin };
         await save();
       }

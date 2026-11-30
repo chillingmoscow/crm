@@ -16,6 +16,7 @@ export const ATTENTION_KINDS = [
   "inventory_acts",
   "payout_plan",
   "medical_books",
+  "station_pins",
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
@@ -125,4 +126,15 @@ export function peopleDative(count: number): string {
 /** Первая буква заглавная: «вторая выплата» → «Вторая выплата». */
 export function capitalize(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/** «Нет ПИНа для рабочей станции: 3». */
+export function stationPinsTitle(count: number): string {
+  return `Нет ПИНа для рабочей станции: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** Первые три имени и сколько ещё: «Анна, Борис, Вера и ещё 2». */
+export function namesPreview(names: readonly string[]): string | null {
+  if (!names.length) return null;
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")} и ещё ${names.length - 3}` : names.join(", ");
 }

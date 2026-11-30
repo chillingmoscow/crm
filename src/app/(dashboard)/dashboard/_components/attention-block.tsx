@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   HeartPulse,
+  KeyRound,
   RefreshCw,
   UserPlus,
   type LucideIcon,
@@ -27,6 +28,7 @@ const ICON: Record<AttentionKind, LucideIcon> = {
   inventory_acts: ClipboardList,
   payout_plan: Banknote,
   medical_books: HeartPulse,
+  station_pins: KeyRound,
 };
 
 /** Подложка значка — тона `StatusBadge` (DS → «Статусные бейджи»). */
@@ -47,6 +49,7 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
   inventory_acts: "акты инвентаризации",
   payout_plan: "план выплат",
   medical_books: "медкнижки",
+  station_pins: "ПИНы для рабочей станции",
 };
 
 /**

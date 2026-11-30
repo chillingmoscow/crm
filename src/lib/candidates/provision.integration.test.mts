@@ -118,6 +118,12 @@ async function harness({ master = false, reuse = false, failAfter = '' } = {}) {
     '@/app/(dashboard)/inventory/actions-shared': { getConnection: async () => ({ login: 'qa', password_encrypted: 'qa' }), withBackOfficeSession: async ({run}: {run: (value: string) => unknown}) => run('qa-only') },
     '@/lib/integrations/quickresto/client': client,
     './schema': { normalizePhone: (value: string) => value.replace(/\D/g, '') },
+    './jobs': { enqueueChatInvites: async () => {} },
+    // Занятые в заведении ПИНы — из базы; подбор свободного — как в pin.ts.
+    '../people/pin-taken': {
+      venueTakenPins: async (venueId: string) => { assert.equal(venueId, 'venue-qa'); return new Set<string>(); },
+      pickFreePinSecure: (taken: ReadonlySet<string>) => { let pin: string; do pin = String(randomInt(1, 10000)).padStart(4, '0'); while (taken.has(pin)); return pin; },
+    },
   };
   async function load(file: string): Promise<vm.SourceTextModule> {
     const code = ts.transpileModule(await readFile(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;

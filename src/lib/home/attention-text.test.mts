@@ -7,9 +7,11 @@ import {
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
+  namesPreview,
   nextDaysText,
   payoutName,
   peopleDative,
+  stationPinsTitle,
   unassignedShiftsTitle,
 } from "./attention-text.ts";
 
@@ -76,4 +78,12 @@ test("медкнижки: только истекающие и непровер�
   const unknownOnly = { missing: [], expired: [], unknown: ["Кристине"], soon: [] };
   assert.equal(medicalBooksTitle(unknownOnly), "1 медкнижка не проверена");
   assert.equal(medicalBooksDetail(unknownOnly), "Кристине");
+});
+
+test("ПИН для рабочей станции: число и имена", () => {
+  assert.equal(stationPinsTitle(1), "Нет ПИНа для рабочей станции: 1");
+  assert.equal(stationPinsTitle(7), "Нет ПИНа для рабочей станции: 7");
+  assert.equal(namesPreview([]), null);
+  assert.equal(namesPreview(["Анна", "Борис"]), "Анна, Борис");
+  assert.equal(namesPreview(["Анна", "Борис", "Вера", "Глеб", "Дина"]), "Анна, Борис, Вера и ещё 2");
 });

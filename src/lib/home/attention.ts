@@ -9,6 +9,10 @@ import { dayWindow } from "@/lib/sales/time";
 import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
+import type { AttendanceRule } from "@/lib/payroll/types";
+import { peopleWithoutPin, type PinEmployee } from "@/lib/people/pin";
 
 import {
   ATTENTION_KINDS,
@@ -21,9 +25,11 @@ import {
   medicalBooksDetail,
   medicalBooksTitle,
   type MedicalBooksSummary,
+  namesPreview,
   nextDaysText,
   payoutName,
   peopleDative,
+  stationPinsTitle,
   unassignedShiftsTitle,
   type AttentionItem,
   type AttentionKind,
@@ -55,6 +61,8 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   payout_plan: (can) => can("payroll.view"),
   // Состояние медкнижки база отдаёт с правом настройки зарплаты; кнопка — в список сотрудников.
   medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
+  // ПИН выдают в карточке сотрудника — с тем же правом, с каким его там видно.
+  station_pins: (can) => can("people.edit_staff"),
 };
 
 type MedicalRow = {
@@ -234,6 +242,62 @@ const SOURCES: Record<AttentionKind, Source> = {
       detail: medicalBooksDetail(summary),
       href: "/people/staff",
       action: "Открыть",
+    };
+  },
+
+  // ПИН нужен каждому, кто отмечает приход (на станции или в кассе): действующие сотрудники
+  // зарплаты, кроме тех, кто «не участвует» в учёте или считается по графику. ПИН не из 4
+  // цифр — то же, что нет ПИНа. Читает сервер: в пункт попадают только имена, без ПИНов.
+  station_pins: async (ctx) => {
+    const db = asLooseDb(createAdminClient());
+    const [employees, staff, rules, settings] = await Promise.all([
+      fetchAllRows<PinEmployee>(() =>
+        db
+          .from<PinEmployee[]>("payroll_employees")
+          .select("id,name,casual,local_user_id,quickresto_pin")
+          .eq("account_id", ctx.accountId)
+          .eq("venue_id", ctx.venueId)
+          .eq("active", true),
+      ),
+      fetchAllRows<{ user_id: string; terminal_pin: string | null }>(() =>
+        db
+          .from<{ user_id: string; terminal_pin: string | null }[]>("user_venue_roles")
+          .select("user_id,terminal_pin")
+          .eq("venue_id", ctx.venueId)
+          .eq("status", "active")
+          .is("fired_at", null),
+      ),
+      fetchAllRows<AttendanceRule>(() =>
+        db
+          .from<AttendanceRule[]>("payroll_attendance_rules")
+          .select("id,employee_id,source,valid_from,reason,created_by,created_at")
+          .eq("venue_id", ctx.venueId),
+      ),
+      db
+        .from<{ station_marks_from: string | null }>("payroll_settings")
+        .select("station_marks_from")
+        .eq("venue_id", ctx.venueId)
+        .maybeSingle(),
+    ]);
+    if (settings.error) throw new Error(settings.error.message);
+    const staffPins = new Map(staff.map((r) => [r.user_id, r.terminal_pin]));
+    const names = peopleWithoutPin({
+      employees,
+      staffPins,
+      marks: (id) => {
+        const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from);
+        return source !== "excluded" && source !== "schedule";
+      },
+    });
+    if (!names.length) return null;
+    return {
+      kind: "station_pins",
+      count: names.length,
+      tone: "warning",
+      title: stationPinsTitle(names.length),
+      detail: namesPreview(names),
+      href: "/people/staff",
+      action: "Выдать",
     };
   },
 

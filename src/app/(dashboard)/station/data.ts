@@ -7,7 +7,8 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { type AmountRoundingScale } from "@/lib/format/amount";
 import { getActiveAccountAmountRoundingScale } from "@/lib/settings/account";
 import { createClient, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
-import { payoutRows, type StationPayoutRow } from "@/lib/workstation/home-payouts";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { plannedNote, payoutRows, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { metricsSummary, type DayMetrics, type StationMetricsRaw } from "@/lib/workstation/home-metrics";
 import { reservationsBlockData, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
 import { shiftRows, type ShiftRow, type StationShiftRaw } from "@/lib/workstation/home-shift";
@@ -99,13 +100,30 @@ export type PayoutsBlockData = {
   scale: AmountRoundingScale;
   /** Пояс заведения: «Отдано HH:MM» по его часам. */
   timezone: string;
+  /** Подпись ещё не выданных строк (`plannedNote`), на момент чтения. */
+  plannedNote: string;
 };
 
 export async function loadPayoutsBlock(): Promise<PayoutsBlockData> {
   const [client, scale, day] = await Promise.all([createClient(), getActiveAccountAmountRoundingScale(), stationDay()]);
-  // Пользовательский клиент: функция сама берёт заведение и рабочий день сессии станции
-  // и проверяет право payroll.hand_out.
-  const { data, error } = await asLooseDb(client).rpc("station_home_payouts", {});
-  if (error) throw new Error(error.message);
-  return { rows: payoutRows(data), scale, timezone: day.timezone };
+  const [payouts, settings] = await Promise.all([
+    // Пользовательский клиент: функция сама берёт заведение и рабочий день сессии станции
+    // и проверяет право payroll.hand_out.
+    asLooseDb(client).rpc("station_home_payouts", {}),
+    // Автовыдача в 14:00 — только для заведения станции (подтверждено сессией в
+    // stationDay); настройки выплат станции не видны, читает служебный клиент.
+    asLooseDb(createAdminClient())
+      .from<{ auto_issue: boolean | null }>("payroll_payout_settings")
+      .select("auto_issue")
+      .eq("venue_id", day.venueId)
+      .maybeSingle(),
+  ]);
+  if (payouts.error) throw new Error(payouts.error.message);
+  if (settings.error) throw new Error("Не удалось загрузить настройки выплат");
+  return {
+    rows: payoutRows(payouts.data),
+    scale,
+    timezone: day.timezone,
+    plannedNote: plannedNote(settings.data?.auto_issue === true, new Date(), day.timezone, day.businessDate),
+  };
 }

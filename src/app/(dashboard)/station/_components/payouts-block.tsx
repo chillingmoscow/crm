@@ -26,7 +26,8 @@ const FAILED = "Не удалось отметить выдачу";
  * «Выплаты сегодня»: кому сегодня отдать наличные по плану выплат и сколько —
  * без расшифровки. Сама выдача остаётся системной (14:00 или кнопкой в
  * «Зарплате»); «Выдал(а)» — только отметка «отдал(а) на руки», деньги и план
- * не трогает. Ещё не выданные системой — серым, без кнопки. Повторное нажатие
+ * не трогает. Ещё не выданные системой — серым, без кнопки, с подписью
+ * «Будет выдано в 14:00» или «Ещё не выдано» (`plannedNote`). Повторное нажатие
  * по отмеченной строке снимает отметку. Строка обновляется из ответа действия.
  */
 export function PayoutsBlock({ initial, className }: { initial: ActionResult<PayoutsBlockData>; className?: string }) {
@@ -42,8 +43,12 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
         update((d) => ({ ...d, rows: d.rows.map((r) => (r.rowId === next.rowId ? next : r)) }));
         // Одно уведомление на строку: новое заменяет прежнее, чтобы «Отменить»
         // из устаревшего не откатывало уже снятую отметку; отмена его закрывает.
+        // «Отменить» после снятия ставит отметку заново — с текущим временем и
+        // тем, кто вошёл, а не прежними (прежние база не хранит): об этом и
+        // говорит текст уведомления.
         if (undoable)
           toast.success(done ? "Отмечено" : "Отметка снята", {
+            description: done ? undefined : "«Отменить» поставит отметку заново, с текущим временем",
             id: `payout-${row.rowId}`,
             duration: UNDO_TOAST_MS,
             action: { label: "Отменить", onClick: () => void mark(next, !done, false) },
@@ -70,7 +75,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
         ) : (
           <ul className="-mx-2">
             {data.rows.map((row, i) => {
-              const view = payoutRowView(row, data.timezone);
+              const view = payoutRowView(row, data.timezone, data.plannedNote);
               const busy = pending.has(row.rowId);
               const planned = view.kind === "planned";
               const body = (
@@ -105,6 +110,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
                       disabled={busy}
                       onClick={() => void mark(row, false, true)}
                       aria-label={`Снять отметку о выдаче: ${row.name}`}
+                      data-tip="Нажмите, чтобы снять отметку"
                       className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
                     >
                       {body}

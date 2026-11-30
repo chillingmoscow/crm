@@ -3,7 +3,7 @@ import { ArrowRightLeft, Banknote, CalendarCheck, CheckCheck, CircleSlash, Clipb
 import type { AuditEvent } from "@/lib/audit/list";
 import type { AuditEventSpec } from "./format";
 import { formatAuditDate as formatDate } from "./labels";
-import { handOutPhrase } from "./payroll-payout-text";
+import { auditMoney, handOutPhrase } from "./payroll-payout-text";
 
 // План выплат зарплаты (миграция 391): формирование и пересчёт черновика,
 // правка строки, утверждение и отмена, выдача дня и «Выплачено» переводом,
@@ -22,11 +22,8 @@ const INFO = "text-brand bg-brand/10";
 const CREATED = "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
 const NEUTRAL = "text-muted-foreground bg-muted";
 
-function money(value: unknown): string {
-  const n = Number(value);
-  if (value == null || !Number.isFinite(n)) return "—";
-  return `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽`;
-}
+/** В деталях неизвестная сумма — «—». */
+const money = (value: unknown): string => auditMoney(value) ?? "—";
 
 const MONTHS = [
   "январь", "февраль", "март", "апрель", "май", "июнь",

@@ -62,8 +62,37 @@ function clock(iso: string, timezone: string): string {
   );
 }
 
-export function payoutRowView(row: StationPayoutRow, timezone: string): PayoutRowView {
-  if (row.state === "planned") return { amount: row.amount, kind: "planned", note: "Будет выдано в 14:00" };
+/** Час автовыдачи по плану (cron payroll, по часам заведения). */
+export const AUTO_ISSUE_HOUR = 14;
+
+function localDateHour(now: Date, timezone: string): { date: string; hour: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hourCycle: "h23",
+    timeZone: timezone,
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return { date: `${get("year")}-${get("month")}-${get("day")}`, hour: Number(get("hour")) };
+}
+
+/**
+ * Подпись ещё не выданной строки. «Будет выдано в 14:00» — только когда у
+ * заведения включена автовыдача и по часам заведения сейчас рабочий день
+ * выплаты до 14:00; иначе (автовыдача выключена, 14:00 прошло, или уже ночь
+ * после рабочего дня) обещать время нельзя — «Ещё не выдано».
+ */
+export function plannedNote(autoIssue: boolean, now: Date, timezone: string, businessDate: string): string {
+  if (!autoIssue) return "Ещё не выдано";
+  const local = localDateHour(now, timezone);
+  return local.date === businessDate && local.hour < AUTO_ISSUE_HOUR ? "Будет выдано в 14:00" : "Ещё не выдано";
+}
+
+/** `planned` — подпись ещё не выданной строки (`plannedNote`). */
+export function payoutRowView(row: StationPayoutRow, timezone: string, planned: string): PayoutRowView {
+  if (row.state === "planned") return { amount: row.amount, kind: "planned", note: planned };
   if (!row.handedOutAt) return { amount: row.issued, kind: "ready", note: null };
   const who = row.handedOutByName ? ` · ${row.handedOutByName}` : "";
   return { amount: row.issued, kind: "done", note: `Отдано ${clock(row.handedOutAt, timezone)}${who}` };

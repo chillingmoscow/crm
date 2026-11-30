@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 
@@ -29,10 +29,18 @@ export type BlockState<T> = {
 
 export function useBlockData<T>(initial: ActionResult<T>, refresh: () => Promise<ActionResult<T>>): BlockState<T> {
   const [data, setData] = useState<T | null>(initial.ok ? initial.data : null);
+  // Версия правок из действий: перечитывание, начатое до правки, своё
+  // (уже устаревшее) чтение отбрасывает и не затирает ответ действия.
+  const version = useRef(0);
   const reload = useCallback(async () => {
-    setData(unwrapAction(await refresh()));
+    const started = version.current;
+    const next = unwrapAction(await refresh());
+    if (version.current === started) setData(next);
   }, [refresh]);
-  const update = useCallback((fn: (data: T) => T) => setData((d) => (d === null ? d : fn(d))), []);
+  const update = useCallback((fn: (data: T) => T) => {
+    version.current += 1;
+    setData((d) => (d === null ? d : fn(d)));
+  }, []);
   const auto = useAutoRefresh(reload, BLOCK_REFRESH_MS);
   return { data, reload, update, ...auto };
 }

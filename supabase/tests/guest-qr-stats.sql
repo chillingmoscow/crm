@@ -148,7 +148,17 @@ declare v uuid:=current_setting('test.vp')::uuid;x jsonb;s private.crm_guest_qr_
  if (x->>'cursor')::timestamptz<>'2026-11-30T10:00:00Z' or (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>2 then raise exception 'incremental end: %',x;end if;
  x:=public.crm_guest_qr_accrual_state(v);
  if x->>'lastRunAt' is null or x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '2' then raise exception 'state after incremental: %',x;end if;
- raise notice 'PASS: accruals count distinct approved checks, repeat does not double, full pass needs confirmation';
+ -- Повторное чтение: чек 9004 клиента 802 отменён задним числом — снимается со счёта;
+ -- повтор той же строки ничего не меняет; снова APPROVED — возвращается.
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,false)));
+ select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=802;
+ if s.checks<>1 or s.turnover<>100 or s.first_check_at<>'2026-11-30T10:00:00Z' then raise exception 'late cancel: %',to_jsonb(s);end if;
+ x:=pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,false)));
+ if x->>'saved' is distinct from '0' or (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>1 then raise exception 'repeated cancel changed: %',x;end if;
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300)));
+ select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=802;
+ if s.checks<>2 or s.turnover<>400 then raise exception 'approved again: %',to_jsonb(s);end if;
+ raise notice 'PASS: accruals count distinct approved checks, repeat does not double, full pass needs confirmation, late cancel uncounts';
 end $$;
 
 -- Пустой полный проход не закрывается: иначе «без чеков» стали бы все клиенты.

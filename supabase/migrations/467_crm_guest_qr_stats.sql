@@ -39,9 +39,10 @@ alter table private.crm_guest_qr_stats enable row level security;
 revoke all on private.crm_guest_qr_stats from public,anon,authenticated,service_role;
 
 -- Чек клиента из накоплений: одна строка на чек. Отменённые операции хранятся с
--- approved=false (видно, что чек прочитан), но в счёт и оборот не идут. Чек с хотя бы
--- одной операцией APPROVED — учтённый: если та же строка придёт позже APPROVED, флаг
--- поднимается; обратно не опускается (повтор строки ничего не меняет).
+-- approved=false (видно, что чек прочитан), но в счёт и оборот не идут. Статус чека —
+-- из последнего прочтения его строки: чек, позже отменённый в Quick Resto (APPROVED →
+-- CANCELLED), при повторном полном чтении перестаёт считаться, и наоборот. Повтор той же
+-- строки ничего не меняет.
 -- total — сумма чека (totalSum накопления), а не сумма бонусов. Персональных данных нет.
 create table private.crm_guest_qr_checks(
  account_id uuid not null,
@@ -251,13 +252,15 @@ declare a uuid:=private.crm_guest_qr_venue(p_venue);s private.crm_guest_qr_accru
  touched:=array(select(r->>'qrId')::bigint from jsonb_array_elements(good) r
   union select c.qr_id from private.crm_guest_qr_checks c where c.venue_id=p_venue and c.order_id in(select(r->>'orderId')::bigint from jsonb_array_elements(good) r));
  -- Несколько операций одного чека на странице (начисление и списание бонусов) — одна
- -- строка: сначала APPROVED.
+ -- строка: сначала APPROVED. Статус, сумма, время и клиент чека — из этой строки
+-- (поздняя отмена снимает чек со счёта клиента); без изменений строка не переписывается.
  insert into private.crm_guest_qr_checks(account_id,venue_id,order_id,qr_id,reg_time,total,approved)
   select distinct on(x.o) a,p_venue,x.o,x.q,x.t,x.total,x.ok from(
    select(r->>'orderId')::bigint o,(r->>'qrId')::bigint q,private.crm_guest_qr_iso(r->'regTime') t,(r->>'total')::numeric total,(r->>'approved')::boolean ok from jsonb_array_elements(good) r
   )x order by x.o,x.ok desc,x.t
-  on conflict(venue_id,order_id) do update set qr_id=excluded.qr_id,reg_time=excluded.reg_time,total=excluded.total,approved=true
-   where not private.crm_guest_qr_checks.approved and excluded.approved;
+  on conflict(venue_id,order_id) do update set qr_id=excluded.qr_id,reg_time=excluded.reg_time,total=excluded.total,approved=excluded.approved
+   where(private.crm_guest_qr_checks.qr_id,private.crm_guest_qr_checks.reg_time,private.crm_guest_qr_checks.total,private.crm_guest_qr_checks.approved)
+    is distinct from(excluded.qr_id,excluded.reg_time,excluded.total,excluded.approved);
  get diagnostics n=row_count;
  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,first_check_at,last_check_at,turnover,stats_at)
   select a,p_venue,t.q,c.n,c.f,c.l,coalesce(c.total,0),now() from unnest(touched) t(q)

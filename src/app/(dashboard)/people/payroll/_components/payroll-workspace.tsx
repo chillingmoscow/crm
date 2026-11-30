@@ -25,6 +25,7 @@ import {
   Users,
   Plus,
   CalendarDays,
+  CircleHelp,
 } from "lucide-react";
 import {
   Dialog,
@@ -141,9 +142,12 @@ export function PayrollWorkspace({
   venueName = null,
   initialOverviewOpen,
   initialAttention,
+  openCreate,
 }: {
   data: PayrollData;
   initialMonth: string;
+  /** `?create=payment|entry` — быстрое действие палитры ⌘K: открыть форму выплаты или премии/штрафа. */
+  openCreate?: "payment" | "entry";
   /** Выбор «Обзора» из cookie — сервер рисует его сразу в нужном состоянии. */
   initialOverviewOpen?: boolean;
   /** «Ждут проверки» за месяц — сервером, чтобы уведомление не сдвигало страницу. */
@@ -456,6 +460,18 @@ export function PayrollWorkspace({
     setEntryFor(employeeId);
     setEntryOpen(true);
   };
+  // ?create= из палитры открывает форму один раз — и когда страница уже
+  // открыта: открываем и убираем параметр из адреса (месяц оставляем).
+  useEffect(() => {
+    if (!openCreate) return;
+    if (openCreate === "payment" && can("pay")) openPay();
+    if (openCreate === "entry" && can("review")) openEntry("deduction");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("create");
+    router.replace(`${url.pathname}${url.search}`, { scroll: false });
+    // Только по приходу параметра.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openCreate]);
   const openTransfer = (employeeId?: string) => {
     setTransferFor(employeeId);
     setTransferOpen(true);
@@ -1232,19 +1248,22 @@ function PlanMetrics({ view }: { view: PayoutPlanView | null }) {
       {outlook ? (
         <Metric
           label={
+            // Разбивка по способам — в подсказке у «?», а не строкой под
+            // числом: три суммы в узкой клетке переносились в груду текста.
             <span
-              data-tip="Сколько понадобится за месяц после этой выплаты"
-              data-tip-sub={`Наличными — начислено и прогноз оставшихся смен минус выданное и эта выплата; по счёту и клинерам — по начисленному на сегодня. Надбавки KPI ещё не подведены и не входят.${outlook.overpaid ? ` Переплаты (${formatRub(outlook.overpaid)}) не уменьшают сумму — их вычтут в следующем месяце.` : ""}`}
+              className="inline-flex items-center gap-1"
+              data-tip={[
+                `Наличными ${formatRub(outlook.cash)}`,
+                outlook.official ? `официально ${formatRub(outlook.official)}` : null,
+                outlook.invoice ? `по счёту ${formatRub(outlook.invoice)}` : null,
+              ].filter(Boolean).join(" · ")}
+              data-tip-sub={`Сколько понадобится за месяц после этой выплаты. Наличными — начислено и прогноз оставшихся смен минус выданное и эта выплата; по счёту и клинерам — по начисленному на сегодня. Надбавки KPI ещё не подведены и не входят.${outlook.overpaid ? ` Переплаты (${formatRub(outlook.overpaid)}) не уменьшают сумму — их вычтут в следующем месяце.` : ""}`}
             >
               Ко второй выплате
+              <CircleHelp className="size-3.5" aria-hidden />
             </span>
           }
           value={<AnimatedMoney value={outlook.total} />}
-          hint={[
-            `наличными ${formatRub(outlook.cash)}`,
-            outlook.official ? `официально ${formatRub(outlook.official)}` : null,
-            outlook.invoice ? `по счёту ${formatRub(outlook.invoice)}` : null,
-          ].filter(Boolean).join(" · ")}
         />
       ) : (
         <Metric label="Осталось выдать" value={<AnimatedMoney value={view ? total - issued : null} />} />

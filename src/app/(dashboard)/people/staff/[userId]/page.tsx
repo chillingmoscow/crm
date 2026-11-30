@@ -326,6 +326,7 @@ export default async function StaffMemberPage({
       return loadStaffMonthStats({
         venueId,
         userId,
+        roleId: uvr.role_id ?? null,
         today: businessDate(new Date(), clock.timezone, clock.dayStartHour),
         clock,
         canViewSchedule,

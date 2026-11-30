@@ -18,7 +18,7 @@ export const metadata: Metadata = { title: "Зарплата" };
 export default async function PayrollPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; tab?: string }>;
+  searchParams: Promise<{ month?: string; tab?: string; create?: string }>;
 }) {
   const query = await searchParams;
   const month =
@@ -66,6 +66,7 @@ export default async function PayrollPage({
       venueName={data.venueName ?? null}
       initialOverviewOpen={overviewOpen}
       initialAttention={attention}
+      openCreate={query.create === "payment" || query.create === "entry" ? query.create : undefined}
     />
   );
 }

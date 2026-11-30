@@ -338,6 +338,21 @@ export function HallClient({
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
   }, [createRequested, bookingGuest, canManage, noTablesForBooking, openBooking, writeParams]);
 
+  // Резерв по ссылке с главной станции: /crm/hall?reservation=<id>&date=<день> —
+  // открыть его мини-карточку, когда день загружен, и убрать параметр из адреса.
+  // Резерва в дне нет (отменили, перенесли) — просто убрать параметр.
+  // Сегодняшняя дата из ссылки тоже уходит: экран и дальше идёт за «сегодня».
+  const reservationRequested = params.get("reservation");
+  const dayReservations = day.reservations;
+  const handledReservation = useRef<string | null>(null);
+  useEffect(() => {
+    if (!reservationRequested || live.loading || handledReservation.current === reservationRequested) return;
+    handledReservation.current = reservationRequested;
+    writeParams({ reservation: null });
+    if (dateParam === today) setDate(null);
+    if (dayReservations.some((r) => r.id === reservationRequested)) selectReservation(reservationRequested);
+  }, [reservationRequested, live.loading, dayReservations, dateParam, today, setDate, selectReservation, writeParams]);
+
   const scope = useMemo(() => ({
     ...hallScope(day.tables, day.reservations, hallIds),
     carryOver: hallScope(day.tables, day.carryOver, hallIds).reservations,

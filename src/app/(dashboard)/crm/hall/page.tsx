@@ -27,7 +27,8 @@ export const metadata: Metadata = { title: "Резервы" };
 export default async function HallPage({
   searchParams,
 }: {
-  searchParams: Promise<{ date?: string; create?: string; guest?: string }>;
+  /** `reservation` — открыть этот резерв (ссылка с главной станции); читает экран. */
+  searchParams: Promise<{ date?: string; create?: string; guest?: string; reservation?: string }>;
 }) {
   if (!(await getCachedUser())) redirect("/login");
   const [can, venueId, query] = await Promise.all([

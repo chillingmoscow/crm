@@ -1,0 +1,116 @@
+import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { Suspense, type ReactNode } from "react";
+import { LayoutDashboard } from "lucide-react";
+
+import { PageFrame } from "@/components/shared/page-frame";
+import { EmptyState } from "@/components/ui/empty-state";
+import { actionResult } from "@/lib/actions/result";
+import { formatWeekdayDayMonth } from "@/lib/format/date";
+import { asLooseDb } from "@/lib/supabase/loose";
+import { createClient, getCachedPermissionChecker, getCachedWorkstationState } from "@/lib/supabase/server";
+import { enabledHomeBlocks, HOME_BLOCK_META, type HomeBlock } from "@/lib/workstation/home-blocks";
+import { homeGridSpans, type GridSpan } from "@/lib/workstation/home-layout";
+import { stationDay, type StationDay } from "@/lib/workstation/station-day";
+
+import { HomeSectionSkeleton } from "../dashboard/_components/section";
+import { ReservationsBlock } from "./_components/reservations-block";
+import { StationHeader } from "./_components/station-header";
+import { TasksBlock } from "./_components/tasks-block";
+import { loadReservationsBlock, loadTasksBlock } from "./data";
+
+export const metadata: Metadata = { title: "Главная" };
+
+const LOAD_FAILED = "Не удалось загрузить блок";
+
+async function ReservationsSection() {
+  return <ReservationsBlock initial={await actionResult(loadReservationsBlock, LOAD_FAILED)} />;
+}
+
+async function TasksSection() {
+  return <TasksBlock initial={await actionResult(loadTasksBlock, LOAD_FAILED)} />;
+}
+
+/**
+ * Блоки главной: код блока → право, без которого блок не показывается, и
+ * серверная часть (первая загрузка; дальше блок обновляется сам). Новый блок —
+ * одна запись здесь. «Показатели», «Смена сейчас» и «Выплаты» появятся
+ * следующими задачами; пока их нет в списке, они не рисуются.
+ */
+const BLOCKS: Partial<Record<HomeBlock, { permission: string; rows: number; render: () => ReactNode }>> = {
+  reservations: { permission: "crm.view_reservations", rows: 4, render: () => <ReservationsSection /> },
+  tasks: { permission: "schedule.review", rows: 4, render: () => <TasksSection /> },
+};
+
+const SPAN: Record<GridSpan, string> = {
+  5: "lg:col-span-5",
+  6: "lg:col-span-6",
+  7: "lg:col-span-7",
+  12: "lg:col-span-12",
+};
+
+/** Включённые блоки заведения ([] или сбой чтения — порядок по умолчанию, все включены). */
+async function loadEnabledBlocks(): Promise<HomeBlock[]> {
+  const supabase = asLooseDb(await createClient());
+  const { data, error } = await supabase.rpc("station_home_blocks", {});
+  if (error) console.error("[station] home blocks:", error.message);
+  return enabledHomeBlocks(error ? null : data);
+}
+
+/**
+ * «Главная» рабочей станции — панель смены из блоков, которые заведение
+ * включило в карточке заведения, в заданном порядке. Только в сессии станции;
+ * обычный вход уходит на свою главную.
+ */
+export default async function StationHomePage() {
+  const state = await getCachedWorkstationState();
+  if (state.kind !== "station") redirect("/dashboard");
+
+  const [can, blocks, day] = await Promise.all([
+    getCachedPermissionChecker(),
+    loadEnabledBlocks(),
+    stationDay().catch((error: unknown): StationDay | null => {
+      console.error("[station] day:", error);
+      return null;
+    }),
+  ]);
+  const visible = blocks.filter((b) => {
+    const entry = BLOCKS[b];
+    return entry && can(entry.permission);
+  });
+  const spans = homeGridSpans(visible);
+  const date = day ? (formatWeekdayDayMonth(day.businessDate) ?? day.businessDate) : null;
+
+  return (
+    <PageFrame className="flex flex-col gap-6">
+      <StationHeader
+        date={date ?? "сегодня"}
+        venueName={state.context.venueName}
+        dayStartHour={day?.dayStartHour ?? null}
+        canCreateReservation={can("crm.manage_reservations")}
+      />
+      {visible.length === 0 ? (
+        <EmptyState
+          icon={LayoutDashboard}
+          title="На главной пока нет блоков"
+          description="Блоки выбирает управляющий в карточке заведения, во вкладке «Рабочие станции»"
+        />
+      ) : (
+        <div className="grid items-start gap-6 lg:grid-cols-12">
+          {visible.map((block, i) => {
+            const entry = BLOCKS[block]!;
+            return (
+              <div key={block} className={`min-w-0 ${SPAN[spans[i]]}`}>
+                <Suspense
+                  fallback={<HomeSectionSkeleton title={HOME_BLOCK_META[block].title} rows={entry.rows} avatar={false} />}
+                >
+                  {entry.render()}
+                </Suspense>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </PageFrame>
+  );
+}

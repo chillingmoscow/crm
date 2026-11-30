@@ -1,0 +1,122 @@
+"use client";
+
+import { useState } from "react";
+import dynamic from "next/dynamic";
+
+import { StatusBadge } from "@/components/ui/status-badge";
+import { EditDrawer } from "@/components/ui/edit-drawer";
+import { useExitValue } from "@/hooks/use-exit-value";
+import type { ActionResult } from "@/lib/actions/result";
+import { taskStatus } from "@/lib/schedule/tasks";
+import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
+import { taskWhen } from "@/lib/workstation/home-tasks";
+
+import { BlockEmpty } from "../../dashboard/_components/section";
+import { STATUS_TONE } from "../../schedule/_components/task-list-view";
+import { refreshTasksBlock } from "../actions";
+import type { TasksBlockData } from "../data";
+import { BlockFrame, useBlockData } from "./block-frame";
+
+// Отчёт задачи тяжёлый (чек-лист, фото, инструкция) — грузится по первому нажатию.
+const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").then((m) => m.TaskReport), {
+  loading: () => (
+    <div
+      role="status"
+      aria-label="Загрузка отчёта задачи"
+      className="h-72 w-full animate-pulse rounded-xl bg-muted motion-reduce:animate-none"
+    />
+  ),
+});
+
+
+/**
+ * «Задачи на сегодня»: «Готово N из M» с полоской, строки — название, кто
+ * отвечает, срок, статус. Нажатие открывает отчёт задачи в панели: там
+ * «Принять» и «Вернуть» (право `schedule.review` в наборе станции).
+ */
+export function TasksBlock({ initial, className }: { initial: ActionResult<TasksBlockData>; className?: string }) {
+  const state = useBlockData(initial, refreshTasksBlock);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const shownId = useExitValue(openId);
+  const shown = shownId ? (state.data?.rows.find((o) => o.id === shownId) ?? null) : null;
+
+  return (
+    <>
+      <BlockFrame
+        title={HOME_BLOCK_META.tasks.title}
+        what="задачи"
+        link={{ href: "/schedule?view=tasks", label: "Все задачи" }}
+        state={state}
+        className={className}
+      >
+        {(data) => {
+          if (data.total === 0) return <BlockEmpty>Задач на сегодня нет</BlockEmpty>;
+          const pct = Math.round((data.done / data.total) * 100);
+          return (
+            <>
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  Готово {data.done} из {data.total}
+                </span>
+                <span className="tabular-nums">{pct}%</span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label="Готово задач"
+                aria-valuemin={0}
+                aria-valuemax={data.total}
+                aria-valuenow={data.done}
+                className="mb-3 mt-1.5 h-1.5 overflow-hidden rounded-full bg-brand/[0.12]"
+              >
+                <div
+                  className="h-full rounded-full bg-brand transition-[width] duration-500 ease-[var(--ease-soft)]"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <ul className="-mx-2">
+                {data.rows.map((o, i) => {
+                  const when = taskWhen(o, data.timezone);
+                  const sub = [o.employee_name || "Без сотрудника", when].filter(Boolean).join(" · ");
+                  return (
+                    <li key={o.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
+                      <button
+                        type="button"
+                        onClick={() => setOpenId(o.id)}
+                        className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+                        </span>
+                        <StatusBadge tone={STATUS_TONE[o.status]} className="shrink-0">
+                          {taskStatus[o.status]}
+                        </StatusBadge>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          );
+        }}
+      </BlockFrame>
+      {shown && state.data ? (
+        <EditDrawer
+          open={openId !== null}
+          onOpenChange={(open) => !open && setOpenId(null)}
+          title={shown.snapshot?.name ?? "Задача"}
+          description={`${taskStatus[shown.status]} · ${shown.employee_name || "Без сотрудника"}`}
+        >
+          <TaskReport
+            key={shown.id}
+            embedded
+            occurrence={shown}
+            data={state.data}
+            onClose={() => setOpenId(null)}
+            onSaved={state.retry}
+          />
+        </EditDrawer>
+      ) : null}
+    </>
+  );
+}

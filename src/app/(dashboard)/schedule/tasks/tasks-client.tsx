@@ -278,8 +278,14 @@ function TaskScreen({
   backHref = "/schedule/tasks",
   showFooterActions = true,
   aside,
+  embedded = false,
 }: {
   title: string;
+  /**
+   * Экран внутри панели (главная станции): заголовок и подзаголовок — в шапке
+   * панели, поэтому без крошек и строки описания.
+   */
+  embedded?: boolean;
   backLabel?: string;
   backHref?: string;
   showFooterActions?: boolean;
@@ -357,7 +363,7 @@ function TaskScreen({
     >
       <TaskPageTitle title={title} />
       <TaskHeaderActions>{actions}</TaskHeaderActions>
-      <Breadcrumbs
+      {!embedded && <Breadcrumbs
         items={[
           { label: "График работы" },
           {
@@ -374,9 +380,9 @@ function TaskScreen({
           },
           { label: title },
         ]}
-      />
+      />}
       <CardBody aside={aside}>
-        {description && (
+        {description && !embedded && (
           <p className="text-sm leading-relaxed text-muted-foreground">
             {description}
           </p>
@@ -1087,11 +1093,14 @@ export function TaskReport({
   data,
   onClose,
   onSaved,
+  embedded = false,
 }: {
   occurrence: TaskOccurrence;
   data: Pick<TaskData, "userId" | "permissions" | "timezone">;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  /** Отчёт в панели главной станции: без крошек и описания (они в шапке панели). */
+  embedded?: boolean;
 }) {
   const [answers, setAnswers] = useState<Record<string, Answer>>(o.answers),
     [comment, setComment] = useState(o.review_comment),
@@ -1245,6 +1254,7 @@ export function TaskReport({
   return (
     <TaskScreen
       aside={reportAside}
+      embedded={embedded}
       onBack={onClose}
       backLabel="К расписанию"
       backHref="/schedule"

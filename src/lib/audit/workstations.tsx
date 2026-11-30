@@ -1,13 +1,14 @@
 import {
   Ban,
-  CircleCheck,
-  CircleX,
   Globe,
   KeyRound,
   LogIn,
   LogOut,
   MonitorCheck,
+  MonitorCog,
   MonitorOff,
+  RefreshCw,
+  Ticket,
   type LucideIcon,
 } from "lucide-react";
 
@@ -26,15 +27,16 @@ const DANGER = "text-destructive bg-destructive/10";
 const MUTED = "text-muted-foreground bg-muted";
 
 const LOOK: Record<string, [LucideIcon, string]> = {
-  "org.workstation.approved": [MonitorCheck, SUCCESS],
-  "org.workstation.rejected": [CircleX, MUTED],
+  "org.workstation.created": [MonitorCog, INFO],
+  "org.workstation.code_issued": [Ticket, INFO],
+  "org.workstation.activated": [MonitorCheck, SUCCESS],
+  "org.workstation.codes_reset": [RefreshCw, WARNING],
   "org.workstation.revoked": [MonitorOff, DANGER],
   "org.workstation.blocked": [Ban, DANGER],
   "org.workstation.login": [LogIn, SUCCESS],
   "org.workstation.logout": [LogOut, MUTED],
   "org.workstation.pin_locked": [KeyRound, WARNING],
   "org.workstation.ip_changed": [Globe, WARNING],
-  "role.station_only_changed": [CircleCheck, INFO],
 };
 
 export const workstationAuditSpecs: Record<string, AuditEventSpec> =

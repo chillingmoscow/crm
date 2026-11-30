@@ -1,12 +1,13 @@
-// Фразы журнала рабочих станций (`org.workstation.*`, миграция 451) и переключателя
-// «только с рабочей станции» у должности (`role.station_only_changed`, миграция 450).
+// Фразы журнала рабочих станций (`org.workstation.*`, миграция 451).
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет workstations.tsx.
 // Автор действия выводится лентой перед фразой («Система» для событий без автора),
 // «(а)» согласует с полом автора gender.ts.
 
 export const WORKSTATION_VERBS = [
-  "approved",
-  "rejected",
+  "created",
+  "code_issued",
+  "activated",
+  "codes_reset",
   "revoked",
   "blocked",
   "login",
@@ -16,10 +17,7 @@ export const WORKSTATION_VERBS = [
 ] as const;
 export type WorkstationVerb = (typeof WORKSTATION_VERBS)[number];
 
-export const WORKSTATION_AUDIT_CODES: string[] = [
-  ...WORKSTATION_VERBS.map((v) => `org.workstation.${v}`),
-  "role.station_only_changed",
-];
+export const WORKSTATION_AUDIT_CODES: string[] = WORKSTATION_VERBS.map((v) => `org.workstation.${v}`);
 
 const BLOCK_REASONS: Record<string, string> = {
   key_reuse: "ключ использован на двух компьютерах",
@@ -54,15 +52,24 @@ export function workstationPhrase(code: string, d: Record<string, unknown>): Wor
   const text = (t: string, lines: string[] = []): WorkstationPhrase => ({ text: t, lines });
 
   switch (code) {
-    case "org.workstation.approved": {
-      const requested = str(d.requestName);
+    case "org.workstation.created":
+      return text(`добавил(а) рабочую станцию${quoted}`);
+    case "org.workstation.code_issued":
+      return text(`выдал(а) код подключения станции${quoted}`);
+    case "org.workstation.activated":
+      return text(`подключил(а) рабочую станцию${quoted}`);
+    case "org.workstation.codes_reset": {
+      // Одна строка на заведение: затронутые станции — в details.stations.
+      const list = Array.isArray(d.stations) ? d.stations : [];
+      const names = list
+        .map((x) => str((x as { name?: unknown } | null)?.name))
+        .filter(Boolean)
+        .map((n) => `«${n}»`);
       return text(
-        `подтвердил(а) рабочую станцию${quoted}`,
-        requested && requested !== name ? [`Имя в запросе: «${requested}»`] : [],
+        "Система сбросила коды подключения станций: слишком много неверных попыток",
+        names.length ? [`Станции: ${names.join(", ")}`] : [],
       );
     }
-    case "org.workstation.rejected":
-      return text(`отклонил(а) запрос рабочей станции${quoted}`);
     case "org.workstation.revoked":
       return text(`отозвал(а) рабочую станцию${quoted}`);
     case "org.workstation.blocked": {
@@ -92,10 +99,6 @@ export function workstationPhrase(code: string, d: Record<string, unknown>): Wor
         `заметил(а), что ${name ? `станция${quoted}` : "рабочая станция"} работает с нового адреса${ip ? ` ${ip}` : ""}`,
       );
     }
-    case "role.station_only_changed":
-      return text(
-        `${d.station_only === true ? "включил(а)" : "выключил(а)"} для должности${quoted} вход только с рабочей станции`,
-      );
     default:
       return text("");
   }

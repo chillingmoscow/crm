@@ -15,43 +15,68 @@ const like = (pattern: string, code: string) =>
       .join("")}$`,
   ).test(code);
 
-test("у каждого кода станции из миграции 451 есть фраза", () => {
-  const sql = readFileSync(
-    new URL("../../../supabase/migrations/451_workstation_registration.sql", import.meta.url),
-    "utf8",
-  );
-  // Коды журнала — третий аргумент ws_audit; типы уведомлений (ws_notify) — отдельный список.
+const SQL_451 = readFileSync(
+  new URL("../../../supabase/migrations/451_workstation_registration.sql", import.meta.url),
+  "utf8",
+);
+
+test("у каждого кода станции из миграции 451 есть фраза, и наоборот", () => {
+  // Код журнала — третий аргумент ws_audit.
   const codes = [
-    ...new Set([...sql.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
+    ...new Set([...SQL_451.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
   ];
-  assert.ok(codes.length >= 8, "коды в 451 не найдены");
+  assert.deepEqual(codes.sort(), [
+    "org.workstation.activated",
+    "org.workstation.blocked",
+    "org.workstation.code_issued",
+    "org.workstation.codes_reset",
+    "org.workstation.created",
+    "org.workstation.ip_changed",
+    "org.workstation.login",
+    "org.workstation.logout",
+    "org.workstation.pin_locked",
+    "org.workstation.revoked",
+  ]);
   for (const code of codes) assert.ok(WORKSTATION_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
-  // И наоборот: фраз для кодов, которых база не пишет, нет.
-  for (const code of WORKSTATION_AUDIT_CODES.filter((c) => c.startsWith("org.workstation.")))
+  for (const code of WORKSTATION_AUDIT_CODES)
     assert.ok(codes.includes(code), `фраза для кода, которого нет в 451: ${code}`);
 });
 
 test("коды станции: раздел «Организация» и категория действия", () => {
   const cats = ["created", "changed", "deleted", "restored", "moved"].map((c) => categoriesToLikePatterns([c]));
   for (const code of WORKSTATION_AUDIT_CODES) {
-    assert.equal(auditModuleOf(code), code.startsWith("role.") ? "roles" : "org", code);
+    assert.equal(auditModuleOf(code), "org", code);
     assert.ok(cats.some((list) => list.some((p) => like(p, code))), `${code} не попадает ни в одну категорию`);
   }
-  assert.equal(auditModuleOf("role.station_only_changed"), "roles");
-  assert.ok(cats.some((list) => list.some((p) => like(p, "role.station_only_changed"))));
+  const inCat = (cat: string, code: string) => categoriesToLikePatterns([cat]).some((p) => like(p, code));
+  assert.ok(inCat("created", "org.workstation.created"));
+  assert.ok(inCat("created", "org.workstation.code_issued"));
+  assert.ok(inCat("changed", "org.workstation.activated"));
+  assert.ok(inCat("changed", "org.workstation.codes_reset"));
 });
 
-test("подтверждение, отклонение, отзыв", () => {
-  assert.equal(workstationPhrase("org.workstation.approved", { name: "Бар" }).text, "подтвердил(а) рабочую станцию «Бар»");
-  assert.equal(workstationPhrase("org.workstation.rejected", { name: "Бар" }).text, "отклонил(а) запрос рабочей станции «Бар»");
-  assert.equal(workstationPhrase("org.workstation.revoked", { name: "Бар" }).text, "отозвал(а) рабочую станцию «Бар»");
-  assert.equal(workstationPhrase("org.workstation.requested", { name: "Бар" }).text, "");
+test("добавление, код, подключение, отзыв", () => {
+  const t = (code: string, d: Record<string, unknown> = { name: "Бар" }) => workstationPhrase(code, d).text;
+  assert.equal(t("org.workstation.created"), "добавил(а) рабочую станцию «Бар»");
+  assert.equal(t("org.workstation.code_issued"), "выдал(а) код подключения станции «Бар»");
+  assert.equal(t("org.workstation.activated"), "подключил(а) рабочую станцию «Бар»");
+  assert.equal(t("org.workstation.revoked"), "отозвал(а) рабочую станцию «Бар»");
+  // Событий «подтверждение / отклонение / запрос» больше нет.
+  for (const gone of ["approved", "rejected", "requested"]) assert.equal(t(`org.workstation.${gone}`), "");
+  assert.equal(t("role.station_only_changed"), "");
 });
 
-test("подтверждение с другим именем из запроса: показываем исходное", () => {
-  const p = workstationPhrase("org.workstation.approved", { name: "Бар", requestName: "Компьютер 1" });
-  assert.deepEqual(p.lines, ["Имя в запросе: «Компьютер 1»"]);
-  assert.deepEqual(workstationPhrase("org.workstation.approved", { name: "Бар", requestName: "Бар" }).lines, []);
+test("сброс кодов: системная фраза, станции в строках", () => {
+  const p = workstationPhrase("org.workstation.codes_reset", {
+    stations: [
+      { id: "a", name: "Бар", status: "pending" },
+      { id: "b", name: "Зал", status: "active" },
+    ],
+    misses: 300,
+  });
+  assert.equal(p.text, "Система сбросила коды подключения станций: слишком много неверных попыток");
+  assert.deepEqual(p.lines, ["Станции: «Бар», «Зал»"]);
+  assert.deepEqual(workstationPhrase("org.workstation.codes_reset", {}).lines, []);
 });
 
 test("блокировка: причины", () => {
@@ -102,26 +127,17 @@ test("без имени станции фраза не ломается", () => 
   assert.equal(workstationPhrase("org.workstation.login", {}).text, "начал(а) работу на рабочей станции");
 });
 
-test("переключатель «только с рабочей станции» у роли", () => {
-  assert.equal(
-    workstationPhrase("role.station_only_changed", { name: "Хостес", station_only: true }).text,
-    "включил(а) для должности «Хостес» вход только с рабочей станции",
-  );
-  assert.equal(
-    workstationPhrase("role.station_only_changed", { name: "Хостес", station_only: false }).text,
-    "выключил(а) для должности «Хостес» вход только с рабочей станции",
-  );
-});
-
 test("уведомления станции зарегистрированы", () => {
-  const sql = readFileSync(
-    new URL("../../../supabase/migrations/451_workstation_registration.sql", import.meta.url),
-    "utf8",
-  );
-  const types = [...new Set([...sql.matchAll(/ws_notify\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]))];
+  // Типы приходят из ws_notify(станция, тип, …) и ws_notify_venue(заведение, тип, …).
+  const types = [
+    ...new Set(
+      [...SQL_451.matchAll(/ws_notify(?:_venue)?\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]),
+    ),
+  ];
   assert.deepEqual(types.sort(), [
-    "org.workstation.approved",
+    "org.workstation.activated",
     "org.workstation.blocked",
+    "org.workstation.codes_reset",
     "org.workstation.pin_locked",
     "org.workstation.session_reuse",
   ]);
@@ -130,4 +146,5 @@ test("уведомления станции зарегистрированы", (
     assert.equal(spec.verb, null);
     assert.notEqual(spec.icon, getNotificationTypeSpec("unknown.type").icon, type);
   }
+  assert.equal(getNotificationTypeSpec("org.workstation.approved").icon, getNotificationTypeSpec("unknown.type").icon);
 });

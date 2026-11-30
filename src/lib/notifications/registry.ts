@@ -19,6 +19,7 @@ import {
   UserMinus,
   UserPlus,
   MonitorCheck,
+  RefreshCw,
   KeyRound,
   LogOut,
   ShieldAlert,
@@ -276,7 +277,8 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
   },
 
   // Рабочие станции (миграция 451 пишет категорию 'system' — раздел реестра тот же).
-  "org.workstation.approved": { category: "system", icon: MonitorCheck, verb: null },
+  "org.workstation.activated": { category: "system", icon: MonitorCheck, verb: null },
+  "org.workstation.codes_reset": { category: "system", icon: RefreshCw, verb: null },
   "org.workstation.blocked": { category: "system", icon: ShieldAlert, verb: null },
   "org.workstation.pin_locked": { category: "system", icon: KeyRound, verb: null },
   "org.workstation.session_reuse": { category: "system", icon: LogOut, verb: null },

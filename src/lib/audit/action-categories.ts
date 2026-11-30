@@ -36,7 +36,7 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
   // `_sent`: напоминание прочитать (`kb_page.reminder_sent`), оповещения
   // кассы и гостей (`cash.control.alert_sent`, `crm.guest.notification_sent`).
   // `.rows_added` — в план выплат дописаны сотрудники (`payroll.payout_plan.rows_added`).
-  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added"],
+  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added", ".code_issued"],
   // Приём в команду (сотрудник, кандидат) и увольнение с закрытием доступов.
   // `.ended` — официальное увольнение (`payroll.official_employment.ended`),
   // `.converted_to_staff` — перевод разового в штат.
@@ -114,6 +114,9 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".login",
     ".logout",
     ".pin_locked",
+    // Подключение станции кодом и сброс кодов после перебора.
+    ".activated",
+    ".codes_reset",
   ],
   // `.revoked` — отзыв рабочей станции (`org.workstation.revoked`).
   deleted: [".deleted", ".archived", ".cancelled", ".revoked"],

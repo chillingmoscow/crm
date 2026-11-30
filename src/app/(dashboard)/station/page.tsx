@@ -14,14 +14,24 @@ import { homeGridSpans, type GridSpan } from "@/lib/workstation/home-layout";
 import { stationDay, type StationDay } from "@/lib/workstation/station-day";
 
 import { BlockError, HomeSectionSkeleton } from "../dashboard/_components/section";
+import { MetricsBlock } from "./_components/metrics-block";
 import { ReservationsBlock } from "./_components/reservations-block";
+import { ShiftBlock } from "./_components/shift-block";
 import { StationHeader } from "./_components/station-header";
 import { TasksBlock } from "./_components/tasks-block";
-import { loadReservationsBlock, loadTasksBlock } from "./data";
+import { loadMetricsBlock, loadReservationsBlock, loadShiftBlock, loadTasksBlock } from "./data";
 
 export const metadata: Metadata = { title: "Главная" };
 
 const LOAD_FAILED = "Не удалось загрузить блок";
+
+async function MetricsSection() {
+  return <MetricsBlock initial={await actionResult(loadMetricsBlock, LOAD_FAILED)} />;
+}
+
+async function ShiftSection() {
+  return <ShiftBlock initial={await actionResult(loadShiftBlock, LOAD_FAILED)} />;
+}
 
 async function ReservationsSection() {
   return <ReservationsBlock initial={await actionResult(loadReservationsBlock, LOAD_FAILED)} />;
@@ -32,12 +42,15 @@ async function TasksSection() {
 }
 
 /**
- * Блоки главной: код блока → право, без которого блок не показывается, и
- * серверная часть (первая загрузка; дальше блок обновляется сам). Новый блок —
- * одна запись здесь. «Показатели», «Смена сейчас» и «Выплаты» появятся
- * следующими задачами; пока их нет в списке, они не рисуются.
+ * Блоки главной: код блока → право, без которого блок не показывается (null —
+ * хватает входа станции: данные отдаёт только сессия станции), и серверная
+ * часть (первая загрузка; дальше блок обновляется сам). Новый блок — одна
+ * запись здесь. «Выплаты» появятся следующей задачей; пока их нет в списке,
+ * они не рисуются.
  */
-const BLOCKS: Partial<Record<HomeBlock, { permission: string; rows: number; render: () => ReactNode }>> = {
+const BLOCKS: Partial<Record<HomeBlock, { permission: string | null; rows: number; render: () => ReactNode }>> = {
+  metrics: { permission: null, rows: 3, render: () => <MetricsSection /> },
+  shift: { permission: null, rows: 4, render: () => <ShiftSection /> },
   reservations: { permission: "crm.view_reservations", rows: 4, render: () => <ReservationsSection /> },
   tasks: { permission: "schedule.review", rows: 4, render: () => <TasksSection /> },
 };
@@ -84,7 +97,7 @@ export default async function StationHomePage() {
   ]);
   const visible = blocks.filter((b) => {
     const entry = BLOCKS[b];
-    return entry && can(entry.permission);
+    return entry && (entry.permission === null || can(entry.permission));
   });
   const spans = homeGridSpans(visible);
   const date = day ? (formatWeekdayDayMonth(day.businessDate) ?? day.businessDate) : null;
@@ -110,7 +123,7 @@ export default async function StationHomePage() {
             return (
               <div key={block} className={`min-w-0 ${SPAN[spans[i]]}`}>
                 <Suspense
-                  fallback={<HomeSectionSkeleton title={HOME_BLOCK_META[block].title} rows={entry.rows} avatar={false} />}
+                  fallback={<HomeSectionSkeleton title={HOME_BLOCK_META[block].title} rows={entry.rows} avatar={block === "shift"} />}
                 >
                   {entry.render()}
                 </Suspense>

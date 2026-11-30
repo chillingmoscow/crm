@@ -256,8 +256,8 @@ const ACCENT: Record<TableCardModel["tone"], string> = {
 };
 
 /**
- * Нижняя строка — одной высоты у всех карточек: постоянная кнопка («Пришли»,
- * «Вернуть в работу») и сведения (следующий резерв, итог подбора).
+ * Нижняя строка — одной высоты у всех карточек: сведения слева (следующий резерв,
+ * итог подбора), постоянная кнопка («Пришли», «Вернуть в работу») — справа.
  * `quiet` — свободный стол: без черты, пока строка пустая.
  */
 function CardFooter({ info, action, quiet }: { info: ReactNode; action: ReactNode; quiet: boolean }) {
@@ -267,11 +267,12 @@ function CardFooter({ info, action, quiet }: { info: ReactNode; action: ReactNod
       className={cn(
         "mt-auto flex h-12 shrink-0 items-center gap-3 overflow-hidden border-t px-4 text-[13px] text-muted-foreground",
         quiet && empty ? "border-transparent" : "border-border/60",
-        action && "md:pl-3",
+        action && "md:pr-3",
       )}
     >
-      {action && <div className="hidden md:flex">{action}</div>}
-      <div className="flex min-w-0">{info}</div>
+      {/* Сведения слева, постоянная кнопка — в правом конце строки. */}
+      <div className="flex min-w-0 flex-1">{info}</div>
+      {action && <div className="hidden shrink-0 md:flex">{action}</div>}
     </div>
   );
 }

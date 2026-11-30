@@ -204,8 +204,10 @@ do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other u
  insert into public.schedule_shifts(venue_id,payroll_employee_id,payroll_model_id,title,starts_at,ends_at,published)values
   (pg_temp.id('vh'),ec,pm,'QA разовая',(d::timestamp+interval '14 hours') at time zone c.tz,(d::timestamp+interval '20 hours') at time zone c.tz,true)
   returning id into casual;
- -- Не считаются: отметка eu прошлого дня без смены и отметка eu, связанная с другой сменой.
+ -- Не считаются: отметка eu прошлого дня без смены, отметка eu, связанная с другой сменой, и
+ -- несвязанная отметка eu, закончившаяся до начала дневной смены (приход на другую смену).
  insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,ends_at,employee_id,shift_id,status)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990008,(d::timestamp+interval '8 hours') at time zone c.tz,(d::timestamp+interval '11 hours') at time zone c.tz,eu,null,'confirmed'),
   (pg_temp.id('a'),pg_temp.id('vh'),d-1,990004,((d-1)::timestamp+interval '11 hours') at time zone c.tz,((d-1)::timestamp+interval '19 hours') at time zone c.tz,eu,null,'unplanned'),
   (pg_temp.id('a'),pg_temp.id('vh'),d,990005,(d::timestamp+interval '9 hours') at time zone c.tz,(d::timestamp+interval '10 hours') at time zone c.tz,eu,prev,'deviation');
  perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));

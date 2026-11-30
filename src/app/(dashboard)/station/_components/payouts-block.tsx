@@ -80,7 +80,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
               const planned = view.kind === "planned";
               const body = (
                 <>
-                  <PersonAvatar src={null} name={row.name} interactive={false} />
+                  <PersonAvatar src={row.avatarUrl} name={row.name} interactive={false} />
                   <span className="min-w-0 flex-1">
                     <span className={cn("block truncate text-sm font-medium", planned && "text-muted-foreground")}>
                       {row.name}

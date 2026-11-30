@@ -26,8 +26,8 @@
 -- станции, которыми владеет supabase_admin.
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 463_workstation_home.sql
 
--- 1. Набор станции и новое право. Право — только системной роли владельца (владелец может
--- всё, как workstation.access в 455); должностям его выдают вручную.
+-- 1. Набор станции и новое право. Право получают системная роль владельца и все должности с
+-- доступом к станции (раздел 7): переключатель «Доступ к рабочей станции» выдаёт оба права.
 insert into public.permissions(code,module,description)
 values('payroll.hand_out','workstation','Отмечать выдачу зарплаты на руки')
 on conflict(code) do update set module=excluded.module,description=excluded.description;
@@ -95,7 +95,8 @@ create function private.ws_home_payouts(v uuid,d date,p_row uuid) returns jsonb
  select coalesce(jsonb_agg(jsonb_build_object(
    'rowId',r.id,'planId',r.plan_id,'employeeId',r.employee_id,'name',e.name,
    'amount',r.amount,'issued',r.issued,'state',r.state,
-   'handedOutAt',r.handed_out_at,'handedOutByName',private.ws_person_name(r.handed_out_by))
+   'handedOutAt',r.handed_out_at,'handedOutByName',private.ws_person_name(r.handed_out_by),
+   'avatarUrl',(select pf.avatar_url from public.profiles pf where pf.id=e.local_user_id))
   order by e.name,r.id),'[]'::jsonb)
  from public.payroll_payout_rows r
  join public.payroll_payout_plans pl on pl.account_id=r.account_id and pl.id=r.plan_id
@@ -189,6 +190,9 @@ declare c record;begin
         and a.status in('confirmed','deviation','open','unplanned')
         and (a.shift_id=s.id
          or (a.shift_id is null and a.business_date=c.business_date and a.employee_id is not null
+          -- Несвязанная отметка — только та, что пересекается со сменой: при двух сменах в день
+          -- приход на первую не засчитывается второй.
+          and a.starts_at<s.ends_at and (a.ends_at is null or a.ends_at>s.starts_at)
           and (a.employee_id=s.payroll_employee_id
            or (s.user_id is not null and exists(select 1 from public.payroll_employees pe
                 where pe.venue_id=a.venue_id and pe.id=a.employee_id and pe.local_user_id=s.user_id))))))) j

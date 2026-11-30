@@ -13,6 +13,7 @@ const base: StationPayoutRow = {
   state: "issued",
   handedOutAt: null,
   handedOutByName: null,
+  avatarUrl: null,
 };
 
 test("ещё не выданная системой — сумма по плану, серым, без кнопки", () => {
@@ -39,6 +40,8 @@ test("ответ функции: числа из строк, мусор отбр
   assert.equal(rows.length, 1);
   assert.equal(rows[0].amount, 18400.5);
   assert.equal(rows[0].issued, 100);
+  assert.equal(rows[0].avatarUrl, null);
+  assert.equal(payoutRows([{ ...base, avatarUrl: "https://x/a.jpg" }])[0].avatarUrl, "https://x/a.jpg");
   assert.deepEqual(payoutRows(null), []);
 });
 

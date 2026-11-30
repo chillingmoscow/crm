@@ -16,6 +16,8 @@ export type StationPayoutRow = {
   state: StationPayoutState;
   handedOutAt: string | null;
   handedOutByName: string | null;
+  /** Фото сотрудника (если карточка Quick Resto связана с пользователем). */
+  avatarUrl: string | null;
 };
 
 const num = (v: unknown): number => {
@@ -41,6 +43,7 @@ export function payoutRow(raw: unknown): StationPayoutRow | null {
     state,
     handedOutAt: str(r.handedOutAt),
     handedOutByName: str(r.handedOutByName),
+    avatarUrl: str(r.avatarUrl),
   };
 }
 

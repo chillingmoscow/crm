@@ -4,7 +4,7 @@ import {
   getCachedUser,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
-import { loadGuests } from "./actions";
+import { guestDuplicateCount, loadGuests } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
 import { CrmNoAccess } from "../_components/crm-no-access";
@@ -34,5 +34,8 @@ export default async function GuestsPage({
     sort: "name",
     desc: false,
   }));
-  return <GuestsClient key={data.venueId} initial={data} />;
+  // Сколько пар ждёт «Разбора дублей» — только владельцу (canConfigure = владелец аккаунта),
+  // лёгким подсчётом без самих пар. Не получилось узнать — кнопки просто нет.
+  const duplicates = data.canConfigure ? await guestDuplicateCount(data.venueId) : null;
+  return <GuestsClient key={data.venueId} initial={data} duplicates={duplicates?.ok ? duplicates.data : 0} />;
 }

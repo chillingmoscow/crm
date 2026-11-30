@@ -53,8 +53,36 @@ export type Guest = {
   archived: boolean;
   createdAt: string;
   updatedAt: string;
+  /**
+   * «С нами с»: самая ранняя из дат — создание карточки или карточка в источнике (Notion, Glide).
+   * Календарная дата в поясе заведения, `YYYY-MM-DD`.
+   */
+  since: string;
   data: GuestData;
   photoUrl?: string | null;
+};
+/** Карточка пары в «Разборе дублей»: гость и число его визитов (пришли, без отменённых). */
+export type GuestDuplicateSide = Guest & { visits: number };
+/**
+ * Пара карточек, похожих на одного человека: из переноса Notion или с совпавшим
+ * телефоном. `a` показывается слева, `b` — справа.
+ */
+export type GuestDuplicate = {
+  id: string;
+  source: "notion" | "phone_conflict";
+  a: GuestDuplicateSide;
+  b: GuestDuplicateSide;
+};
+/**
+ * Открытые пары: `open` — сколько всего, `rows` — не больше 200 первых.
+ * `canReview: false` — не владелец: пар не читали, экран объясняет, что разбор — у владельца.
+ */
+export type GuestDuplicateList = { venueId: string; canReview: boolean; open: number; rows: GuestDuplicate[] };
+/** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
+export type GuestOrigin = {
+  source: "glide" | "notion" | "bot";
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 export type GuestHistory = {
   id: number;
@@ -84,7 +112,27 @@ export type GuestDetail = Guest & {
   lastVisit?: string | null;
   /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
   today?: string | null;
+  /** Источники гостя, ранние сверху. Только с правом на подробности: без него — `undefined`, а не «источников нет». */
+  origins?: GuestOrigin[];
+  /**
+   * Кальянные предпочтения со страниц Notion: свойство («Крепость», «Миксы», …) → значения.
+   * Только с правом на подробности; `{}` — свойств нет. Порядок свойств — `NOTION_PREF_KEYS`.
+   */
+  notionPrefs?: Record<string, string[]>;
 };
+/** Свойства Notion для блока «Из Notion» во вкладке «Предпочтения» — в этом порядке. */
+export const NOTION_PREF_KEYS = [
+  "Крепость",
+  "Миксы",
+  "Любит",
+  "Не любит",
+  "Фрукты",
+  "Премиум",
+  "Любимые зоны",
+  "Время посещения",
+  "Настольные игры",
+  "Игры PlayStation",
+] as const;
 export type GuestFilters = {
   search: string;
   group: string;
@@ -92,7 +140,7 @@ export type GuestFilters = {
   archived: boolean;
   page: number;
   size: number;
-  sort: "name" | "group" | "birthday" | "updated";
+  sort: "name" | "group" | "birthday" | "updated" | "since";
   desc: boolean;
 };
 export type GuestList = {
@@ -192,8 +240,11 @@ export const guestHistoryActions: Record<string, string> = {
   source_updated: "Обновлена из Quick Resto",
   source_missing: "Нет в текущей базе Quick Resto",
   legacy_imported: "Перенесена из Glide",
+  notion_imported: "Перенесена из Notion",
   source_linked: "Связана с Quick Resto по телефону",
   phone_conflict: "Телефон совпал с другим гостем",
+  merged_from: "Объединена с другой карточкой",
+  merged_into: "Объединена в другую карточку",
 };
 
 /** Заметка сотрудника о госте (о визите, если оставлена из резерва). */

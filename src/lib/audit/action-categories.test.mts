@@ -35,3 +35,13 @@ test("зарплата: дата приёма из карточки — «Изм
   assert.ok(matches("created", "payroll.payout_plan.rows_added"));
   assert.ok(!matches("created", "payroll.adjustment.photo_added"));
 });
+
+test("гости: слияние карточек и «разные гости» — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.merged"));
+  assert.ok(matches("changed", "crm.guest.dup_kept"));
+});
+
+test("гости: перенос из Glide и Notion — «Создание»", () => {
+  assert.ok(matches("created", "crm.guest.legacy_imported"));
+  assert.ok(matches("created", "crm.guest.notion_imported"));
+});

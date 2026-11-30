@@ -50,7 +50,11 @@ declare o uuid;a uuid;va uuid;ha uuid;hk uuid;dr uuid;uh uuid:=gen_random_uuid()
  insert into public.profiles(id,first_name,last_name,active_venue_id)select u,'QA',n,va from unnest(array[uh,uk,ud,uh2,ub],array['Хостес','Кальянщик','Директор','Хостес2','Бан'])x(u,n)
   on conflict(id)do update set active_venue_id=excluded.active_venue_id,first_name=excluded.first_name,last_name=excluded.last_name;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(uh,va,ha,'active','8801'),
-  (uk,va,hk,'active','8802'),(ud,va,dr,'active','8804'),(uh2,va,ha,'active','8804'),(ub,va,ha,'active','8806');
+  (uk,va,hk,'active','8802'),(ud,va,dr,'active','8804'),(ub,va,ha,'active','8806');
+ -- Совпавший ПИН — старые данные: триггер ПИНа (467) такое не пропустит, вставка в обход триггеров.
+ set local session_replication_role=replica;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(uh2,va,ha,'active','8804');
+ set local session_replication_role=origin;
  update auth.users set banned_until=now()+interval '1 day' where id=ub;
  perform set_config('test.'||k,v::text,true)from(values('o',o),('a',a),('va',va),('ha',ha),('hk',hk),('dr',dr),
   ('uh',uh),('uk',uk),('ud',ud),('uh2',uh2),('ub',ub))x(k,v);
@@ -471,7 +475,9 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  -- Любой неуспех идёт в счётчик: общий ПИН и «станция не нужна» тоже (иначе ответы
  -- подсказывают, чей ПИН).
  update auth.users set banned_until=null where id=pg_temp.id('ub');
+ set local session_replication_role=replica; -- совпавший ПИН в обход триггера 467
  update public.user_venue_roles set terminal_pin='8804' where user_id=pg_temp.id('ub');
+ set local session_replication_role=origin;
  update public.user_venue_roles set fired_at=null,role_id=pg_temp.id('hk') where user_id=pg_temp.id('uh2');
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
  perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix ambiguous: '||r::text);

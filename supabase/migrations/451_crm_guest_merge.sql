@@ -29,7 +29,8 @@ create index crm_guest_origins_guest on private.crm_guest_origins(account_id,gue
 alter table private.crm_guest_origins enable row level security;
 revoke all on private.crm_guest_origins from public,anon,authenticated,service_role;
 insert into private.crm_guest_origins(account_id,guest_id,source,external_id,data)
- select account_id,id,'glide',legacy_id,legacy_data from private.crm_guests where legacy_id is not null;
+ select account_id,id,'glide',legacy_id,legacy_data from private.crm_guests where length(legacy_id) between 1 and 200;
+-- Слишком длинный или пустой id Glide не переносится (ограничение external_id), а не валит миграцию.
 
 -- 2. Куда объединён гость. Удаление оставшегося гостя снимает ссылку, не архив.
 alter table private.crm_guests add column merged_into uuid,
@@ -90,13 +91,21 @@ revoke all on function private.crm_guest_merge_data(jsonb,jsonb) from public,ano
 -- 4. Перенос второго гостя (p_drop) в оставляемого (p_keep) в аккаунте a; v — заведение,
 -- от имени которого показываются имена и пишется история (может быть null). p_actor —
 -- пользователь (null — система: перенос, сервисные задания); p_reason дописывается к
--- причине в истории. Блокировки — как у карточки: аккаунт, затем строки гостей по id.
+-- причине в истории. Блокировки — как у карточки: аккаунт, затем строки гостей по id
+-- (no key update: проверки FK резервов и заметок берут key share и не ждут), затем номер.
+-- Анкеты склеиваются по тому, что карточка показывает (данные Quick Resto + свои):
+-- имя, контакты и дата рождения из Quick Resto у оставляемого не перетираются чужими
+-- своими. В local_data пишутся только поля, которые после переноса показывались бы иначе.
 create function private.crm_guest_merge_core(a uuid,v uuid,p_keep uuid,p_drop uuid,p_actor uuid,p_reason text) returns void language plpgsql set search_path='' as $$
-declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;drop_data jsonb;merged jsonb;passes jsonb;actor text;extra text:=coalesce('. '||nullif(trim(p_reason),''),'');cn text;begin
+declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;drop_data jsonb;drop_frozen jsonb;kv jsonb;dv jsonb;merged jsonb;eff jsonb;patch jsonb:='{}';fld text;
+ drop_legacy_id text;drop_legacy_data jsonb;passes jsonb;actor text;extra text:=coalesce('. '||nullif(trim(p_reason),''),'');cn text;
+ -- Группа и скидка — свои у каждого заведения (связь Quick Resto), в анкету не склеиваются.
+ per_venue constant text[]:=array['groupId','groupTitle','discountPercent','issues','sourceMissing'];
+ birth constant text[]:=array['day','month','year'];begin
  if a is null or p_keep is null or p_drop is null then raise exception 'Выберите карточки для объединения';end if;
  if p_keep=p_drop then raise exception 'Нельзя объединить карточку гостя саму с собой';end if;
  perform private.crm_guest_phone_lock(a,null);
- perform 1 from private.crm_guests where id in(p_keep,p_drop) order by id for update;
+ perform 1 from private.crm_guests where id in(p_keep,p_drop) order by id for no key update;
  select * into k from private.crm_guests where id=p_keep;
  select * into d from private.crm_guests where id=p_drop;
  -- Гость другого аккаунта (в том числе пара из разных аккаунтов) — как несуществующий.
@@ -109,6 +118,12 @@ declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;
  end if;
  keep_name:=private.crm_guest_name(k,v);drop_name:=private.crm_guest_name(d,v);
  drop_data:=private.crm_guest_data(d,v);
+ -- До переноса связей: что показывает каждая карточка (без полей заведения).
+ kv:=((private.crm_guest_source(k,v)||k.local_data)-per_venue)||jsonb_build_object('logins',k.logins,'cars',to_jsonb(k.cars));
+ drop_frozen:=(private.crm_guest_source(d,v)||d.local_data)-per_venue;
+ dv:=drop_frozen||jsonb_build_object('logins',d.logins,'cars',to_jsonb(d.cars));
+ merged:=private.crm_guest_merge_data(kv,dv);
+ drop_legacy_id:=d.legacy_id;drop_legacy_data:=d.legacy_data;
 
  -- Резервы. Смена гостя сбрасывает «пропуск заказан» (446), но человек тот же:
  -- отметку возвращаем отдельным обновлением, которое триггер не трогает.
@@ -127,19 +142,41 @@ declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;
   where f.o<>p_keep on conflict do nothing;
  delete from private.crm_guest_friends where account_id=a and(guest_a=p_drop or guest_b=p_drop);
  update private.crm_guest_origins set guest_id=p_keep where account_id=a and guest_id=p_drop;
- update private.crm_guest_events set guest_id=p_keep where account_id=a and guest_id=p_drop;
+ -- События: ключ дня рождения содержит id гостя (crm_guest_notify_due, 431). Ключ переводим
+ -- на оставляемого, чтобы уведомление не пришло второй раз; если у него такое событие
+ -- уже есть — ключ второго остаётся (уведомление по нему уже было).
+ update private.crm_guest_events e set guest_id=p_keep,
+  event_key=case when not exists(select 1 from private.crm_guest_events x where x.venue_id=e.venue_id and x.event_key=replace(e.event_key,':'||p_drop||':',':'||p_keep||':'))
+   then replace(e.event_key,':'||p_drop||':',':'||p_keep||':') else e.event_key end,
+  payload=case when e.payload?'guestId' then jsonb_set(e.payload,'{guestId}',to_jsonb(p_keep)) else e.payload end
+  where e.account_id=a and e.guest_id=p_drop;
+ -- Гости, раньше объединённые во второго, теперь указывают на оставляемого.
+ update private.crm_guests set merged_into=p_keep where account_id=a and merged_into=p_drop;
 
- -- Анкета, логины и машины — одним правилом; Face ID — у любого; правила — раннее согласие.
- merged:=private.crm_guest_merge_data(k.local_data||jsonb_build_object('logins',k.logins,'cars',to_jsonb(k.cars)),
-  d.local_data||jsonb_build_object('logins',d.logins,'cars',to_jsonb(d.cars)));
  -- Сначала второй: в архиве и без ключа телефона, чтобы номер мог перейти к оставляемому.
- update private.crm_guests set archived_at=now(),merged_into=p_keep,phone_key=null,revision=revision+1,updated_at=now() where id=p_drop returning * into d;
- update private.crm_guests set local_data=merged-array['logins','cars'],
+ -- Его анкета фиксируется вместе с данными Quick Resto: связи ушли, а архивная карточка
+ -- должна показывать то же имя. Перенос Glide переходит к оставляемому, если у того нет своего.
+ update private.crm_guests set local_data=drop_frozen,archived_at=now(),merged_into=p_keep,phone_key=null,
+  legacy_id=case when k.legacy_id is null then null else drop_legacy_id end,legacy_data=case when k.legacy_id is null and drop_legacy_id is not null then '{}' else drop_legacy_data end,
+  revision=revision+1,updated_at=now() where id=p_drop returning * into d;
+ -- Что оставляемый показывает после переноса связей; разница с итогом склейки — в local_data.
+ -- День, месяц и год пишутся вместе (null перекрывает год из Quick Resto).
+ eff:=(private.crm_guest_source(k,v)||k.local_data)-per_venue;
+ for fld in select x from jsonb_object_keys(merged)x where x<>all(array['logins','cars']||birth) loop
+  if merged->fld is distinct from eff->fld then patch:=patch||jsonb_build_object(fld,merged->fld);end if;
+ end loop;
+ if exists(select 1 from unnest(birth)b where merged->b is distinct from eff->b) then
+  patch:=patch||jsonb_build_object('day',merged->'day','month',merged->'month','year',merged->'year');
+ end if;
+ -- Логины, машины и Face ID — у любой карточки; правила — более раннее согласие.
+ update private.crm_guests set local_data=local_data||patch,
   logins=case when jsonb_typeof(merged->'logins')='array' then merged->'logins' else '[]' end,
   cars=case when jsonb_typeof(merged->'cars')='array' then array(select jsonb_array_elements_text(merged->'cars')) else '{}' end,
   face_id=k.face_id or d.face_id,rules_ack_at=least(k.rules_ack_at,d.rules_ack_at),venue_id=coalesce(k.venue_id,d.venue_id),
+  legacy_id=coalesce(k.legacy_id,drop_legacy_id),legacy_data=case when k.legacy_id is null and drop_legacy_id is not null then drop_legacy_data else k.legacy_data end,
   revision=revision+1,updated_at=now() where id=p_keep;
- perform private.crm_guest_set_key(p_keep,v,false,true);
+ -- Ключ телефона: set_key сам берёт блокировку номера (locked=false).
+ perform private.crm_guest_set_key(p_keep,v,false,false);
  select * into k from private.crm_guests where id=p_keep;
 
  actor:=case when p_actor is null then 'Система' else coalesce((select nullif(trim(concat_ws(' ',first_name,last_name)),'') from public.profiles where id=p_actor),'Пользователь') end;

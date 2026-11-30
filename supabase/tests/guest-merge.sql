@@ -89,7 +89,7 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
   values(a,va,d,current_date,now(),120,2,'call',now(),u) returning id into res;
  insert into private.crm_guest_notes(account_id,guest_id,venue_id,body,author_id)values(a,d,va,'QA заметка',u)returning id into note;
  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,vb,d,900000451),(a,va,k,900000452);
- insert into private.crm_guest_events(account_id,venue_id,event_key,kind,guest_id,payload)values(a,va,'qa-merge-'||d,'birthday',d,'{}')returning id into ev;
+ insert into private.crm_guest_events(account_id,venue_id,event_key,kind,guest_id,payload)values(a,va,'birthday:p:'||d||':2025','birthday',d,'{}')returning id into ev;
  insert into private.crm_guest_origins(account_id,guest_id,source,external_id)values(a,d,'notion','qa-notion-page');
  perform pg_temp.as_owner();
  perform public.crm_guest_merge(va,k,d,gen_random_uuid());
@@ -100,6 +100,76 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if (select guest_id from private.crm_guest_events where id=ev) is distinct from k then raise exception 'merge moves event';end if;
  if (select guest_id from private.crm_guest_origins where account_id=a and source='notion' and external_id='qa-notion-page') is distinct from k then raise exception 'merge moves origin';end if;
  raise notice 'PASS: merge moves';
+end $$;
+
+-- merge effective data: имя, контакты и ДР из Quick Resto у оставляемого не перетираются своими полями второго;
+-- данные Quick Resto второго (только из связи) не теряются ни у оставляемого, ни в архивной карточке.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;vb uuid:=current_setting('test.vb')::uuid;k uuid;d uuid;d2 uuid;x jsonb;begin
+ k:=pg_temp.mk('{}','9035550101');
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values(a,va,k,900000471,'{"name":"Пётр Сидоров","contacts":"+79035550101","day":1,"month":2,"year":null}');
+ d:=pg_temp.mk('{"name":"Петя","contacts":"+79035550102","day":9,"month":9,"year":1990,"work":"Почта"}','9035550102');
+ perform pg_temp.as_owner();
+ perform public.crm_guest_merge(va,k,d,gen_random_uuid());
+ x:=public.crm_guest_detail(va,k)->'data';
+ if x->>'name' is distinct from 'Пётр Сидоров' or x->'day' is distinct from '1' or x->'month' is distinct from '2' or x?'year' and x->'year'<>'null' or x->>'work' is distinct from 'Почта' then raise exception 'effective keep data overwritten: %',x;end if;
+ if x->>'contacts' is distinct from E'+79035550101\n+79035550102' then raise exception 'effective contacts: %',x->>'contacts';end if;
+ if (select phone_key from private.crm_guests where id=k) is distinct from '9035550101' then raise exception 'effective phone key changed';end if;
+ if (select local_data?|array['name','day','month','year'] from private.crm_guests where id=k) then raise exception 'QR fields copied into local data: %',(select local_data from private.crm_guests where id=k);end if;
+ -- Второй только с данными Quick Resto (в другом заведении): поля переходят, архивная карточка сохраняет имя.
+ d2:=pg_temp.mk('{}');
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values(a,vb,d2,900000472,'{"name":"Только QR","alcohol":"Ром","groupTitle":"Gold","discountPercent":10}');
+ perform public.crm_guest_merge(va,k,d2,gen_random_uuid());
+ x:=public.crm_guest_detail(va,k)->'data';
+ if x->>'name' is distinct from 'Пётр Сидоров' or x->>'alcohol' is distinct from 'Ром' then raise exception 'drop QR data lost: %',x;end if;
+ if (select local_data?|array['groupTitle','discountPercent'] from private.crm_guests where id=k) then raise exception 'venue group copied into local data';end if;
+ if public.crm_guest_detail(va,d2)->'data'->>'name' is distinct from 'Только QR' then raise exception 'archived drop lost its name: %',public.crm_guest_detail(va,d2)->'data';end if;
+ raise notice 'PASS: merge effective data';
+end $$;
+
+-- merge chain, Glide и события: объединённые ранее во второго указывают на оставляемого;
+-- перенос Glide переходит, если у оставляемого его нет; ключ дня рождения — на оставляемого.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;k uuid;d uuid;c uuid;k2 uuid;d2 uuid;begin
+ k:=pg_temp.mk('{"name":"QA Chain keep"}');d:=pg_temp.mk('{"name":"QA Chain drop"}');c:=pg_temp.mk('{"name":"QA Chain old"}');
+ update private.crm_guests set legacy_id='qa-legacy-drop',legacy_data='{"x":1}' where id=d;
+ insert into private.crm_guest_events(account_id,venue_id,event_key,kind,guest_id,payload)values
+  (a,va,'birthday:p:'||d||':2026','birthday',d,jsonb_build_object('guestId',d)),
+  (a,va,'birthday_upcoming:p:'||d||':2026','birthday_upcoming',d,'{}'),
+  (a,va,'birthday_upcoming:p:'||k||':2026','birthday_upcoming',k,'{}');
+ perform pg_temp.as_owner();
+ perform public.crm_guest_merge(va,d,c,gen_random_uuid());
+ perform public.crm_guest_merge(va,k,d,gen_random_uuid());
+ if (select merged_into from private.crm_guests where id=c) is distinct from k then raise exception 'merge chain not repointed';end if;
+ if (select legacy_id from private.crm_guests where id=k) is distinct from 'qa-legacy-drop' or (select legacy_data from private.crm_guests where id=k) is distinct from '{"x":1}'::jsonb
+  or (select legacy_id from private.crm_guests where id=d) is not null then raise exception 'legacy not moved';end if;
+ if not exists(select 1 from private.crm_guest_events where venue_id=va and event_key='birthday:p:'||k||':2026' and guest_id=k and payload->>'guestId'=k::text) then raise exception 'birthday event key not moved';end if;
+ if (select count(*) from private.crm_guest_events where venue_id=va and event_key='birthday_upcoming:p:'||k||':2026')<>1
+  or (select guest_id from private.crm_guest_events where venue_id=va and event_key='birthday_upcoming:p:'||d||':2026') is distinct from k then raise exception 'conflicting event key handled wrong';end if;
+ -- У оставляемого свой перенос Glide — у второго остаётся его.
+ k2:=pg_temp.mk('{"name":"QA Legacy keep"}');d2:=pg_temp.mk('{"name":"QA Legacy drop"}');
+ update private.crm_guests set legacy_id='qa-legacy-k2' where id=k2;update private.crm_guests set legacy_id='qa-legacy-d2' where id=d2;
+ perform public.crm_guest_merge(va,k2,d2,gen_random_uuid());
+ if (select legacy_id from private.crm_guests where id=k2) is distinct from 'qa-legacy-k2' or (select legacy_id from private.crm_guests where id=d2) is distinct from 'qa-legacy-d2' then raise exception 'legacy overwritten';end if;
+ raise notice 'PASS: merge chain, legacy and events';
+end $$;
+
+-- merge refusals: гость другого аккаунта и гость в архиве.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;k uuid;d uuid;fo uuid;ou uuid;ac uuid;begin
+ k:=pg_temp.mk('{"name":"QA Refuse keep"}');d:=pg_temp.mk('{"name":"QA Refuse drop"}');
+ ou:=gen_random_uuid();
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)values(ou,'authenticated','authenticated','crm-merge-'||ou||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name)values(ou,'QA')on conflict(id)do nothing;
+ insert into public.accounts(name,owner_id)values('QA merge foreign',ou)returning id into ac;
+ insert into private.crm_guests(account_id,local_data)values(ac,'{"name":"QA Foreign"}')returning id into fo;
+ perform pg_temp.as_owner();
+ begin perform public.crm_guest_merge(va,k,fo,gen_random_uuid());raise exception 'foreign drop merged';exception when raise_exception then if sqlerrm<>'Гость недоступен' then raise;end if;end;
+ begin perform public.crm_guest_merge(va,fo,k,gen_random_uuid());raise exception 'foreign keep merged';exception when raise_exception then if sqlerrm<>'Гость недоступен' then raise;end if;end;
+ update private.crm_guests set archived_at=now() where id=d;
+ begin perform public.crm_guest_merge(va,k,d,gen_random_uuid());raise exception 'archived drop merged';exception when raise_exception then if sqlerrm<>'Гость в архиве — сначала восстановите карточку' then raise;end if;end;
+ begin perform public.crm_guest_merge(va,d,k,gen_random_uuid());raise exception 'archived keep merged';exception when raise_exception then if sqlerrm<>'Гость в архиве — сначала восстановите карточку' then raise;end if;end;
+ raise notice 'PASS: merge refusals';
 end $$;
 
 -- merge friends: keep–X, drop–X, keep–drop → одна пара keep–X, без пары гостя с самим собой.
@@ -178,7 +248,7 @@ end $$;
 -- Источники: Glide перенесён из legacy_id; таблица и внутренние функции закрыты, команда — для authenticated.
 do $$
 declare f text;begin
- if exists(select 1 from private.crm_guests g where g.legacy_id is not null and not exists(select 1 from private.crm_guest_origins o where o.account_id=g.account_id and o.guest_id=g.id and o.source='glide' and o.external_id=g.legacy_id)) then raise exception 'glide origins not backfilled';end if;
+ if exists(select 1 from private.crm_guests g where length(g.legacy_id) between 1 and 200 and g.legacy_id not like 'qa-legacy-%' and not exists(select 1 from private.crm_guest_origins o where o.account_id=g.account_id and o.guest_id=g.id and o.source='glide' and o.external_id=g.legacy_id)) then raise exception 'glide origins not backfilled';end if;
  if has_table_privilege('authenticated','private.crm_guest_origins','select') or has_table_privilege('anon','private.crm_guest_origins','select') or has_table_privilege('service_role','private.crm_guest_origins','select') then raise exception 'origins open';end if;
  if has_function_privilege('anon','public.crm_guest_merge(uuid,uuid,uuid,uuid)','execute') or not has_function_privilege('authenticated','public.crm_guest_merge(uuid,uuid,uuid,uuid)','execute') then raise exception 'crm_guest_merge privileges';end if;
  foreach f in array array['private.crm_guest_merge_data(jsonb,jsonb)','private.crm_guest_merge_core(uuid,uuid,uuid,uuid,uuid,text)'] loop

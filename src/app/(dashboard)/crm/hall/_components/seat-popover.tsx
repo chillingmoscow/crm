@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Clock, Crown, Gamepad2, Minus, Plus, Search, Users, X } from "lucide-react";
+import { AlertTriangle, Clock, Crown, Gamepad2, Minus, Plus, Search, UserPlus, Users, X } from "lucide-react";
+import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,7 @@ import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { tableFit } from "@/lib/hall/capacity";
+import { friendLine, friendsInHall, type FriendInHall } from "@/lib/hall/friends";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { GuestHit } from "@/lib/hall/map";
@@ -189,6 +191,7 @@ export function SeatPopover({
             Гость <span className="font-normal text-muted-foreground">необязательно</span>
           </div>
           {guest ? <PickedGuest guest={guest} onClear={() => setGuest(null)} /> : <GuestSearch onPick={setGuest} />}
+          {guest && <FriendsToJoin key={guest.id} guest={guest} party={party} onJoined={onClose} />}
         </div>
 
         {occupied || closed ? (
@@ -271,6 +274,65 @@ export function SeatPopover({
           Разместить
         </Button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * «Знакомые в зале» выбранного гостя: кто из знакомых сейчас за столом и сколько там
+ * мест до максимума. «Подсадить» добавляет гостей к резерву знакомого (число гостей
+ * резерва + N) — стол знакомого занят, отдельной посадки за ним быть не может. Мест
+ * не хватает — кнопки нет. Только с правом на подробности (сервер иначе не отдаёт).
+ */
+function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit; party: number; onJoined: () => void }) {
+  const hall = useHall();
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const friends = hall.day.canSeeDetails ? friendsInHall(guest.friendIds, "", hall.occupancy, hall.day.tables) : [];
+  if (friends.length === 0) return null;
+  const join = async (f: FriendInHall) => {
+    const r = hall.occupancy.find((x) => x.id === f.reservationId);
+    if (!r || pending) return;
+    setPending(f.reservationId);
+    setError(null);
+    try {
+      await hall.apply(
+        await reservationCommand("update", { id: r.id, revision: r.revision, request: randomUuid(), input: { partySize: r.partySize + party } }),
+      );
+      toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
+      onJoined();
+    } catch (e) {
+      setError(errorText(e, "Не удалось подсадить гостей"));
+    } finally {
+      setPending(null);
+    }
+  };
+  return (
+    <div className="mt-3 space-y-2">
+      <p className="text-[13px] font-medium">Знакомые в зале</p>
+      <ul className="space-y-1.5">
+        {friends.map((f) => (
+          <li key={f.reservationId} className="flex items-center gap-2 text-[13px]">
+            <span className={cn("min-w-0 flex-1", f.free < party && "text-muted-foreground")}>{friendLine(f)}</span>
+            {f.free >= party && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0"
+                status={pending === f.reservationId ? "pending" : undefined}
+                disabled={pending !== null}
+                data-tip={`Добавить ${guestCount(party)} к резерву: ${f.name}`}
+                onClick={() => void join(f)}
+              >
+                <UserPlus />
+                Подсадить
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
     </div>
   );
 }

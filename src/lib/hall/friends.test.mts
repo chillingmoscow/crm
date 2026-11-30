@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { friendsInHall } from "./friends.ts";
+import { friendLine, friendsInHall } from "./friends.ts";
 import type { HallDayReservation } from "./map.ts";
 import type { HallTable } from "./types.ts";
 
@@ -24,4 +24,12 @@ test("знакомые в зале: только сидящие знакомые
     ["r4", "1", 0],
   ]);
   assert.deepEqual(friendsInHall([], "self", occ, tables), []);
+});
+
+test("строка знакомого: стол и свободные места словами", () => {
+  const f = { reservationId: "r", name: "Анна Белова", tables: ["VIP-1"], tableIds: ["t"], free: 2 };
+  assert.equal(friendLine(f), "Анна Белова · стол VIP-1 · свободно 2 места");
+  assert.equal(friendLine({ ...f, free: 0 }), "Анна Белова · стол VIP-1 · мест нет");
+  assert.equal(friendLine({ ...f, free: 5, tables: ["2", "3"] }), "Анна Белова · столы 2, 3 · свободно 5 мест");
+  assert.equal(friendLine({ ...f, free: 1 }), "Анна Белова · стол VIP-1 · свободно 1 место");
 });

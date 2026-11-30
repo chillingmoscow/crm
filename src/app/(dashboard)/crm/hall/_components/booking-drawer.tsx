@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { BookingStepDetails, depositAmountValue, needsPhone, type BookingChannel, type DetailsValue } from "./booking-step-details";
 import { BookingStepGuest } from "./booking-step-guest";
+import { friendsInHall } from "@/lib/hall/friends";
 import { BookingStepTables } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { useHall, type BookingPrefill } from "./hall-context";
@@ -111,6 +112,12 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const dayData = sameDay ? day : other?.date === when.date ? other.day : null;
 
   const favIds = useMemo(() => (guest?.kind === "existing" ? guest.guest.favTableIds : []), [guest]);
+  // Знакомые гостя за столами сейчас — в шаге «Стол» группой сверху (резерв на сегодня,
+  // гость из базы, с правом на подробности: иначе знакомых сервер не отдаёт).
+  const friendTables =
+    guest?.kind === "existing" && when.date === today && hall.day.canSeeDetails
+      ? friendsInHall(guest.guest.friendIds, "", hall.occupancy, hall.day.tables)
+      : [];
   const ranking = useMemo(() => {
     if (!dayData || when.startMin === null) return null;
     return rankTables(dayData.tables, dayOccupancy(dayData), {
@@ -417,6 +424,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
               onRetry={() => void loadOther(when.date)}
               error={error}
               prefillMiss={prefillMiss}
+              friends={friendTables}
             />
           )}
           {step === 4 && created && details && guest && (

@@ -43,7 +43,8 @@ async function guestExtras(
   supabase: Awaited<ReturnType<typeof createClient>>,
   venueId: string,
   ids: string[],
-  before: string,
+  /** Последний визит раньше этой даты; null — раньше сегодняшнего рабочего дня. */
+  before: string | null,
 ): Promise<GuestExtras> {
   const out = new Map<string, { photoUrl: string | null; lastVisit: string | null; usualTime: string | null; friendIds: string[] }>();
   if (ids.length === 0) return out;
@@ -117,9 +118,15 @@ export async function searchGuests(query: string): Promise<ActionResult<GuestHit
     const { data, error } = await supabase.rpc("crm_guest_search", { p_venue: venueId, p_query: q });
     if (error) throw new Error(error.message);
     const details = (await getCachedPermissions()).includes("crm.view_guest_details");
-    return (Array.isArray(data) ? data : [])
+    const hits = (Array.isArray(data) ? data : [])
       .map((row) => mapGuestHit(row, details))
       .filter((hit): hit is GuestHit => hit !== null);
+    // Фото, привычки и знакомые найденного гостя: «Знакомые в зале» при посадке и в шаге «Стол».
+    const extras = await guestExtras(supabase, venueId, hits.map((h) => h.id), null);
+    return hits.map((h) => {
+      const e = extras.get(h.id);
+      return e ? { ...h, ...e } : h;
+    });
   }, "Не удалось найти гостей");
 }
 

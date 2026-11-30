@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { formatRub } from "@/components/shared/money";
 import { countRu } from "@/lib/format/plural";
 import type { FitRow, TablePair, TableRanking, UnfitRow } from "@/lib/hall/booking";
+import { friendLine, type FriendInHall } from "@/lib/hall/friends";
 import { capacityText } from "@/lib/hall/capacity";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
@@ -35,6 +36,7 @@ export function BookingStepTables({
   error,
   prefillMiss,
   emptyText = "На это время свободных столов нет. Вернитесь и сдвиньте время или уменьшите продолжительность.",
+  friends = [],
 }: {
   /** null — день ещё грузится. */
   ranking: TableRanking | null;
@@ -52,6 +54,8 @@ export function BookingStepTables({
   prefillMiss?: { table: HallTable; row: UnfitRow | null } | null;
   /** Свободных столов нет совсем (пересадка — свой текст). */
   emptyText?: string;
+  /** Знакомые гостя за столами сейчас (резерв на сегодня, гость из базы): группой сверху. */
+  friends?: FriendInHall[];
 }) {
   const [showUnfit, setShowUnfit] = useState(false);
 
@@ -67,6 +71,29 @@ export function BookingStepTables({
           Стол {prefillMiss.table.code} не подходит:{" "}
           {prefillMiss.row ? unfitText(prefillMiss.row, reservations) : "не используется в этот день"}
         </Warning>
+      )}
+      {ranking && friends.length > 0 && (
+        <DrawerSection title="Знакомые гостя за столами" description="Можно подсадить, если место есть и время не пересекается">
+          <div className="flex flex-col gap-2">
+            {friends.map((f) => {
+              // Стол знакомого отмечается, как любой стол, если подходит на всё время резерва.
+              const fit = f.tableIds.length > 0 && f.tableIds.every((id) => ranking.fit.some((row) => row.table.id === id));
+              const unfit = fit ? null : ranking.unfit.find((row) => f.tableIds.includes(row.table.id)) ?? null;
+              const on = fit && f.tableIds.every((id) => selected.includes(id));
+              return (
+                <RowShell
+                  key={f.reservationId}
+                  on={on}
+                  disabled={!fit}
+                  onClick={() => f.tableIds.filter((id) => selected.includes(id) === on).forEach(onToggle)}
+                  code={f.tables.join("+")}
+                  title={<span className="truncate">{friendLine(f)}</span>}
+                  sub={fit ? "стол свободен на время резерва" : unfit ? unfitText(unfit, reservations) : "занят"}
+                />
+              );
+            })}
+          </div>
+        </DrawerSection>
       )}
       <DrawerSection
         title="Свободные столы"

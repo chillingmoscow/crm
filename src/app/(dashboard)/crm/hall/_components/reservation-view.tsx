@@ -22,7 +22,7 @@ import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import type { ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
-import { friendsInHall } from "@/lib/hall/friends";
+import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
 import { formatClock, formatDuration } from "@/lib/hall/time";
@@ -426,8 +426,7 @@ function WhatToKnow({ guest, r }: { guest: HallGuest; r: HallDayReservation }) {
       ? [{
           key: "friends",
           label: "Знакомые в зале",
-          values: friends.map((f) =>
-            `${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")} · ${f.free ? `свободно ${f.free} ${pluralRu(f.free, "место", "места", "мест")}` : "мест нет"}`),
+          values: friends.map(friendLine),
         }]
       : []),
   ];

@@ -5,7 +5,9 @@ import type { HallTable } from "./types.ts";
 export type FriendInHall = {
   reservationId: string;
   name: string;
+  /** Номера столов («VIP-1») и их id — для шага «Стол» нового резерва. */
   tables: string[];
+  tableIds: string[];
   /** Свободных мест до максимума столов (не меньше нуля). */
   free: number;
 };
@@ -28,7 +30,21 @@ export function friendsInHall(
     .map((r) => {
       const own = r.tableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
       const max = own.reduce((n, t) => n + t.maxGuests, 0);
-      return { reservationId: r.id, name: r.guest!.name, tables: own.map((t) => t.code), free: Math.max(0, max - r.partySize) };
+      return {
+        reservationId: r.id,
+        name: r.guest!.name,
+        tables: own.map((t) => t.code),
+        tableIds: own.map((t) => t.id),
+        free: Math.max(0, max - r.partySize),
+      };
     })
     .sort((a, b) => b.free - a.free);
+}
+
+/** «Анна Белова · стол VIP-1 · свободно 2 места» / «… · мест нет». */
+export function friendLine(f: FriendInHall): string {
+  const tables = `${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`;
+  const n = f.free;
+  const free = n === 0 ? "мест нет" : `свободно ${n} ${n % 10 === 1 && n % 100 !== 11 ? "место" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "места" : "мест"}`;
+  return `${f.name} · ${tables} · ${free}`;
 }

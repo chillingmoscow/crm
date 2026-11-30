@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CUSTOM_LEVEL,
-  NO_ACCESS_LEVEL,
+  LEVEL_LABELS,
   PERMISSION_GROUPS,
-  PERMISSION_SECTIONS,
+  PERMISSION_SUBSECTIONS,
   codeOrder,
   detectLevel,
+  fallbackSubsection,
+  subsectionCodes,
 } from "./permission-modules.ts";
+import { NAV_SECTIONS } from "../../../../../../components/shared/nav-sections.ts";
 
 /**
  * Снимок справочника прав из локальной БД. Обновлять, когда миграция
@@ -15,8 +17,8 @@ import {
  *
  *   docker exec supabase_db_crm psql -U postgres -At -c "select '  \"'||module||'\": ['||string_agg('\"'||code||'\"', ', ' order by code)||'],' from permissions group by module order by module"
  *
- * Новое право нужно ещё и положить в уровень раздела (permission-modules.ts),
- * иначе тест ниже упадёт: раздел с таким правом показывался бы «Своим
+ * Новое право нужно ещё и положить в уровень подраздела (permission-modules.ts),
+ * иначе тест ниже упадёт: подраздел с таким правом показывался бы «Своим
  * набором», а выбор «Полного доступа» молча снимал бы новое право.
  */
 const DB_PERMISSIONS: Record<string, string[]> = {
@@ -29,131 +31,157 @@ const DB_PERMISSIONS: Record<string, string[]> = {
   "inventory_stores": ["inventory.manage_stores", "inventory.view_stores"],
   "kb": ["kb.ask_ai", "kb.comment_pages", "kb.create_pages", "kb.delete_pages", "kb.edit_any_page", "kb.edit_own_pages", "kb.export_pages", "kb.import_pages", "kb.lock_pages", "kb.manage_attachments", "kb.manage_required_reading", "kb.manage_templates", "kb.use_ai", "kb.view_analytics", "kb.view_pages", "kb.view_version_history"],
   "org": ["org.delete_legal_entity", "org.delete_venue", "org.manage_account", "org.manage_legal_entities", "org.manage_venues", "org.view_account", "org.view_audit", "org.view_legal_entities", "org.view_venues"],
-  "payroll": ["payroll.approve", "payroll.configure", "payroll.pay", "payroll.review", "payroll.sync", "payroll.view"],
+  "payroll": ["payroll.approve", "payroll.configure", "payroll.pay", "payroll.review", "payroll.sync", "payroll.view", "payroll.view_own"],
   "people": ["people.delete_department", "people.delete_role", "people.delete_staff", "people.edit_staff", "people.invite_staff", "people.manage_candidates", "people.manage_roles", "people.terminate_staff", "people.view_roles", "people.view_staff", "people.view_staff_details"],
-  "sales": ["sales.adjust_shifts", "sales.configure_shifts", "sales.export_shifts", "sales.plan", "sales.sync_shifts", "sales.view_shifts"],
+  "sales": ["sales.adjust_shifts", "sales.configure_shifts", "sales.export_shifts", "sales.plan", "sales.sync_shifts", "sales.view_own_upsells", "sales.view_shifts"],
   "schedule_checklists": ["schedule.checklist_archive", "schedule.checklist_create", "schedule.checklist_edit", "schedule.checklist_publish", "schedule.review"],
   "schedule_shifts": ["schedule.qualifications", "schedule.shift_assign", "schedule.shift_copy", "schedule.shift_create", "schedule.shift_delete", "schedule.shift_edit", "schedule.shift_publish", "schedule.view_all"],
   "schedule_templates": ["schedule.template_archive", "schedule.template_copy", "schedule.template_create", "schedule.template_edit"],
   "settings": ["settings.manage_billing", "settings.manage_integrations", "settings.manage_notifications", "settings.use_dadata"],
+  // Из ветки claude/workstation-plan (451): до её вливания подраздел скрыт — кода нет в БД.
+  "workstation": ["workstation.access"],
+};
+const ALL_CODES = Object.values(DB_PERMISSIONS).flat();
+
+const sub = (id: string) => {
+  const s = PERMISSION_SUBSECTIONS.find((x) => x.id === id);
+  assert.ok(s, `нет подраздела ${id}`);
+  return s;
 };
 
-const sectionCodes = (modules: readonly string[]) =>
-  new Set(modules.flatMap((m) => DB_PERMISSIONS[m] ?? []));
-
-test("каждый модуль БД входит ровно в один раздел", () => {
+test("каждый код БД — ровно в одном подразделе", () => {
   const seen = new Map<string, string>();
-  for (const s of PERMISSION_SECTIONS) {
-    for (const m of s.modules) {
-      assert.ok(!seen.has(m), `модуль ${m} сразу в «${seen.get(m)}» и «${s.label}»`);
-      seen.set(m, s.label);
+  for (const s of PERMISSION_SUBSECTIONS) {
+    for (const code of subsectionCodes(s)) {
+      assert.ok(!seen.has(code), `${code} сразу в «${seen.get(code)}» и «${s.label}»`);
+      seen.set(code, s.label);
     }
   }
-  for (const m of Object.keys(DB_PERMISSIONS)) {
-    assert.ok(seen.has(m), `модуль ${m} не разложен ни в один раздел`);
-  }
+  for (const code of ALL_CODES) assert.ok(seen.has(code), `${code} не разложен ни в один подраздел`);
+  for (const code of seen.keys()) assert.ok(ALL_CODES.includes(code), `${code} нет в справочнике`);
 });
 
-test("id разделов и групп уникальны, уровни внутри раздела тоже", () => {
-  const sectionIds = PERMISSION_SECTIONS.map((s) => s.id);
-  assert.equal(new Set(sectionIds).size, sectionIds.length);
+test("id групп и подразделов уникальны, уровни внутри подраздела тоже", () => {
+  const ids = PERMISSION_SUBSECTIONS.map((s) => s.id);
+  assert.equal(new Set(ids).size, ids.length);
   const groupIds = PERMISSION_GROUPS.map((g) => g.id);
   assert.equal(new Set(groupIds).size, groupIds.length);
-  for (const s of PERMISSION_SECTIONS) {
-    const ids = s.levels.map((l) => l.id);
-    assert.equal(new Set(ids).size, ids.length, s.label);
-    assert.ok(!ids.includes(NO_ACCESS_LEVEL.id) && !ids.includes(CUSTOM_LEVEL.id), s.label);
-    assert.ok(s.levels.length > 0, s.label);
+  for (const s of PERMISSION_SUBSECTIONS) {
+    const levelIds = s.levels.map((l) => l.id);
+    assert.equal(new Set(levelIds).size, levelIds.length, s.label);
+    assert.ok(s.levels.length > 0 || s.note, `${s.label}: ни уровней, ни подсказки`);
   }
 });
 
-test("коды уровней существуют в справочнике и принадлежат модулям раздела", () => {
-  for (const s of PERMISSION_SECTIONS) {
-    const own = sectionCodes(s.modules);
-    for (const level of s.levels) {
-      for (const code of level.codes) {
-        assert.ok(own.has(code), `«${s.label}» / «${level.label}»: ${code} нет среди прав раздела`);
-      }
-      assert.equal(new Set(level.codes).size, level.codes.length, `${s.label}: дубли в «${level.label}»`);
-    }
+test("уровни идут по шкале Своё → Просмотр → Работа → Полный", () => {
+  const scale = ["own", "view", "work", "full"];
+  for (const s of PERMISSION_SUBSECTIONS) {
+    const idx = s.levels.map((l) => scale.indexOf(l.id));
+    assert.ok(idx.every((i, n) => i >= 0 && (n === 0 || i > idx[n - 1])), `${s.label}: ${s.levels.map((l) => l.id)}`);
+    for (const l of s.levels) assert.equal(l.label, LEVEL_LABELS[l.id], `${s.label} / ${l.id}`);
   }
 });
 
-test("каждый уровень — строгое подмножество следующего", () => {
-  for (const s of PERMISSION_SECTIONS) {
+test("уровни кумулятивны, последний — все коды подраздела", () => {
+  for (const s of PERMISSION_SUBSECTIONS) {
     for (let i = 1; i < s.levels.length; i++) {
-      const prev = s.levels[i - 1];
       const next = new Set(s.levels[i].codes);
-      for (const code of prev.codes) {
-        assert.ok(next.has(code), `${s.label}: ${code} из «${prev.label}» нет в «${s.levels[i].label}»`);
-      }
-      assert.ok(next.size > prev.codes.length, `${s.label}: «${s.levels[i].label}» ничего не добавляет`);
+      for (const code of s.levels[i - 1].codes) assert.ok(next.has(code), `${s.label}: ${code} пропал в «${s.levels[i].label}»`);
+      assert.ok(next.size > s.levels[i - 1].codes.length, `${s.label}: «${s.levels[i].label}» ничего не добавляет`);
+    }
+    if (s.levels.length) {
+      const top = s.levels[s.levels.length - 1].codes;
+      assert.deepEqual([...top].sort(), [...subsectionCodes(s)].sort(), s.label);
     }
   }
 });
 
-test("последний уровень раздела — все его права", () => {
-  for (const s of PERMISSION_SECTIONS) {
-    const top = new Set(s.levels[s.levels.length - 1].codes);
-    assert.deepEqual([...top].sort(), [...sectionCodes(s.modules)].sort(), s.label);
-  }
+test("порядок групп — как в меню, «Рабочая станция» последней", () => {
+  const nav = NAV_SECTIONS.map((s) => s.label);
+  const groups = PERMISSION_GROUPS.map((g) => g.label);
+  assert.equal(groups[groups.length - 1], "Рабочая станция");
+  assert.deepEqual(groups.slice(0, -1), nav);
 });
 
-test("уровень определяется по набору: точное совпадение, пусто, свой набор", () => {
-  for (const s of PERMISSION_SECTIONS) {
-    for (const level of s.levels) {
-      assert.equal(detectLevel(s.levels, new Set(level.codes)), level.id, `${s.label} / ${level.label}`);
+test("«Своё» без кодов — только у floor-подразделов, и у них первым", () => {
+  for (const s of PERMISSION_SUBSECTIONS) {
+    const empty = s.levels.filter((l) => l.codes.length === 0);
+    if (s.floor) {
+      assert.equal(s.levels[0].id, "own", s.label);
+      assert.equal(s.levels[0].codes.length, 0, s.label);
+      assert.equal(empty.length, 1, s.label);
+    } else {
+      assert.equal(empty.length, 0, `${s.label}: пустой уровень без floor`);
     }
-    assert.equal(detectLevel(s.levels, new Set()), NO_ACCESS_LEVEL.id);
+  }
+  assert.ok(sub("schedule_shifts").floor);
+  assert.ok(sub("schedule_tasks").floor);
+});
+
+test("переключатель — ровно один уровень", () => {
+  for (const s of PERMISSION_SUBSECTIONS.filter((x) => x.toggle)) assert.equal(s.levels.length, 1, s.label);
+  const ws = sub("workstation_access");
+  assert.ok(ws.toggle);
+  assert.deepEqual([...ws.levels[0].codes], ["workstation.access"]);
+});
+
+test("раскладка по спецификации: своё у зарплаты, допродаж, актов", () => {
+  assert.deepEqual([...sub("payroll").levels[0].codes], ["payroll.view_own"]);
+  assert.equal(sub("payroll").levels[0].id, "own");
+  assert.deepEqual(sub("upsells").levels.map((l) => l.id), ["own"]);
+  assert.deepEqual([...sub("upsells").levels[0].codes], ["sales.view_own_upsells"]);
+  assert.ok(sub("upsells").note);
+  const acts = sub("inventory_acts");
+  assert.deepEqual(acts.levels.map((l) => l.id), ["own", "work", "full"]);
+  assert.deepEqual([...acts.levels[0].codes].sort(), ["inventory.comment_results", "inventory.fill_assigned_documents", "inventory.view_results"]);
+  assert.ok(sub("supplies").note && sub("supplies").levels.length === 0);
+  assert.ok(sub("writeoffs").note && sub("writeoffs").levels.length === 0);
+});
+
+test("опасные права — только на верхнем уровне, должности — отдельно от сотрудников", () => {
+  const dangerous = ["people.manage_roles", "people.delete_staff", "org.delete_legal_entity", "finance.delete_bank_account", "settings.manage_billing"];
+  for (const s of PERMISSION_SUBSECTIONS) {
+    for (const level of s.levels.slice(0, -1)) {
+      for (const code of dangerous) assert.ok(!level.codes.includes(code), `${code} в «${s.label} / ${level.label}»`);
+    }
+  }
+  assert.ok(subsectionCodes(sub("roles")).has("people.manage_roles"));
+  assert.ok(!subsectionCodes(sub("staff")).has("people.manage_roles"));
+});
+
+test("detectLevel: пусто, точное совпадение, свой набор", () => {
+  for (const s of PERMISSION_SUBSECTIONS.filter((x) => x.levels.length)) {
+    for (const level of s.levels) assert.equal(detectLevel(s, new Set(level.codes)), level.id, `${s.label} / ${level.label}`);
+    assert.equal(detectLevel(s, new Set()), s.floor ? "own" : "none", s.label);
     const top = s.levels[s.levels.length - 1].codes;
-    if (top.length > 1) {
-      // Полный набор без одного права, не совпадающий с промежуточным уровнем.
+    if (top.length > 1 && s.levels.length > 0) {
       const partial = new Set(top);
-      partial.delete(top[0]);
-      assert.equal(detectLevel(s.levels, partial), CUSTOM_LEVEL.id, s.label);
+      partial.delete(top[top.length - 1]);
+      const matches = s.levels.some((l) => l.codes.length === partial.size && l.codes.every((c) => partial.has(c)));
+      if (!matches) assert.equal(detectLevel(s, partial), "custom", s.label);
     }
   }
 });
 
-test("уровень узнаётся, даже если части прав ещё нет в БД", () => {
-  const acts = PERMISSION_SECTIONS.find((s) => s.id === "inventory_acts");
-  assert.ok(acts);
+test("detectLevel узнаёт уровень, если части прав ещё нет в БД", () => {
+  const acts = sub("inventory_acts");
   const full = acts.levels[acts.levels.length - 1];
   const available = new Set(full.codes.filter((c) => c !== "inventory.post_deductions"));
-  assert.equal(detectLevel(acts.levels, available, available), "full");
-  assert.equal(detectLevel(acts.levels, available), CUSTOM_LEVEL.id);
+  assert.equal(detectLevel(acts, available, available), "full");
+  assert.equal(detectLevel(acts, available), "custom");
 });
 
-test("акты: удержания — только «Полный доступ», разнос списаний — уже у «Редактора»", () => {
-  const acts = PERMISSION_SECTIONS.find((s) => s.id === "inventory_acts");
-  assert.ok(acts);
-  const level = (id: string) => new Set(acts.levels.find((l) => l.id === id)?.codes);
-  assert.ok(level("full").has("inventory.post_deductions"));
-  assert.ok(!level("editor").has("inventory.post_deductions"));
-  assert.ok(level("editor").has("inventory.assign_writeoff_pool"));
+test("новое право из миграции без раскладки — в «Другом», уровень его не теряет", () => {
+  for (const s of PERMISSION_SUBSECTIONS) assert.ok(!subsectionCodes(s).has("x.new"));
+  const other = fallbackSubsection("x", ["x.new", "x.other"]);
+  assert.equal(other.id, "module:x");
+  assert.deepEqual(other.levels.map((l) => l.id), ["full"]);
+  assert.deepEqual([...other.levels[0].codes], ["x.new", "x.other"]);
 });
 
-test("опасные права — только на верхнем уровне", () => {
-  const dangerous = [
-    "people.manage_roles",
-    "people.delete_staff",
-    "org.delete_legal_entity",
-    "finance.delete_bank_account",
-    "settings.manage_billing",
-  ];
-  for (const s of PERMISSION_SECTIONS) {
-    s.levels.slice(0, -1).forEach((level) => {
-      for (const code of dangerous) {
-        assert.ok(!level.codes.includes(code), `${code} не должно быть в «${s.label} / ${level.label}»`);
-      }
-    });
-  }
-});
-
-test("порядок прав в «Отдельных правах» идёт от младшего уровня", () => {
-  const crm = PERMISSION_SECTIONS.find((s) => s.id === "crm");
-  assert.ok(crm);
-  const order = codeOrder(crm);
+test("порядок прав в панели идёт от младшего уровня", () => {
+  const guests = sub("guests");
+  const order = codeOrder(guests);
   assert.ok(order.get("crm.view_guests")! < order.get("crm.adjust_loyalty_balance")!);
-  assert.equal(order.size, sectionCodes(crm.modules).size);
+  assert.equal(order.size, subsectionCodes(guests).size);
 });

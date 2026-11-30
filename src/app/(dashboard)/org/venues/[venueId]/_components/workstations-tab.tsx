@@ -20,6 +20,7 @@ import {
 import type { WorkstationRequest, WorkstationRow } from "../workstation-read";
 
 const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone }> = {
+  pending: { label: "Ждёт подключения", tone: "warning" },
   active: { label: "Работает", tone: "success" },
   revoked: { label: "Отозвана", tone: "neutral" },
   blocked: { label: "Заблокирована", tone: "danger" },

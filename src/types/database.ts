@@ -4387,27 +4387,20 @@ export type Database = {
         Args: { p_ids: string[]; p_venue: string }
         Returns: undefined
       }
+      workstation_activate: {
+        Args: { p_code_hash: string; p_ip: string | null; p_key_hash: string }
+        Returns: Json
+      }
       workstation_context: { Args: never; Returns: Json }
+      workstation_create: {
+        Args: { p_name: string; p_venue: string }
+        Returns: Json
+      }
       workstation_flag_foreign: { Args: { p_session: string }; Returns: undefined }
       workstation_list: { Args: { p_venue: string }; Returns: Json }
+      workstation_new_code: { Args: { p_station: string }; Returns: Json }
       workstation_pin_login: {
         Args: { p_ip: string | null; p_key_hash: string; p_pin: string; p_station: string }
-        Returns: Json
-      }
-      workstation_request_create: {
-        Args: { p_ip: string | null; p_name: string; p_poll_hash: string }
-        Returns: Json
-      }
-      workstation_request_decide: {
-        Args: { p_approve: boolean; p_name: string | null; p_request: string; p_venue: string }
-        Returns: string | null
-      }
-      workstation_request_find: {
-        Args: { p_code: string; p_venue: string }
-        Returns: Json
-      }
-      workstation_request_poll: {
-        Args: { p_key_hash: string; p_poll_hash: string; p_request: string }
         Returns: Json
       }
       workstation_revoke: { Args: { p_station: string }; Returns: undefined }

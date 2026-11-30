@@ -1,16 +1,25 @@
--- Рабочая станция заведения, этап 0а, часть 2: регистрация по коду, ключ станции,
--- вход по ПИНу и сессии станции. Дизайн — docs/superpowers/specs/2026-11-28-workstation-design.md,
--- §2, §3, §5. Таблицы станций и правило прав — миграция 450.
+-- Рабочая станция заведения, часть 2: подключение одноразовым кодом, ключ станции,
+-- вход по ПИНу и сессии станции. Дизайн — docs/superpowers/specs/2026-11-28-workstation-design.md
+-- (§2, §5) и docs/superpowers/specs/2026-11-30-workstation-v2-design.md (§3). Таблицы станций
+-- и правило прав — миграция 450.
 --
 -- Что появляется:
---   * private.workstation_requests — запросы «сделать станцией» с 4-значным кодом, живут 10 минут;
+--   * у станции — состояние «ждёт подключения» (pending) и код подключения: 6 цифр, 15 минут,
+--     один раз; в базе только sha256 hex кода, уникален среди действующих;
+--   * private.workstation_activation_misses — неверные коды: не больше 5 с адреса за
+--     10 минут; 300 по системе за 10 минут гасят все действующие коды;
 --   * серверные функции (только service_role, их зовёт сервер Next по ключу сервиса):
---     workstation_request_create / _poll, workstation_touch, workstation_pin_login,
+--     workstation_activate, workstation_touch, workstation_pin_login,
 --     workstation_session_open / _close, workstation_flag_foreign;
---   * функции для управляющего (authenticated): workstation_request_find / _decide,
+--   * функции для управляющего (authenticated): workstation_create, workstation_new_code,
 --     workstation_revoke, workstation_list, workstation_context.
 --
--- Секреты в базу не приходят: ключ станции и секрет поллинга — sha256 hex, считает сервер Next.
+-- Код живёт в строке станции, а не в отдельной таблице: у станции не больше одного
+-- действующего кода («Новый код» заменяет прежний), история кодов не нужна — она в журнале.
+--
+-- Секреты в базу не приходят: ключ станции и код подключения — sha256 hex (строки кода
+-- из 6 цифр в UTF-8), считает сервер Next. Сам код база генерирует и отдаёт только
+-- управляющему, который его выдал.
 --
 -- Ключ (дизайн §2 «Как ловим копирование»): ключ меняется при входе по ПИНу и не чаще раза
 -- в 15 минут. Сервер помнит предыдущий ключ и принимает его, пока новый ни разу не
@@ -31,43 +40,31 @@
 --
 -- Тексты отказов — по-русски: сервер показывает их пользователю как есть.
 
--- 1. Запросы на регистрацию.
-create table private.workstation_requests(
- id uuid primary key default gen_random_uuid(),
- code text not null check(code ~ '^[0-9]{4}$'),
- name text not null check(length(trim(name)) between 1 and 60),
- ip text,
- poll_hash text not null check(poll_hash ~ '^[0-9a-f]{64}$'),
- status text not null default 'pending' check(status in('pending','approved','rejected','claimed')),
- account_id uuid,
- venue_id uuid,
- workstation_id uuid,
- decided_by uuid,
- decided_at timestamptz,
- created_at timestamptz not null default now(),
- expires_at timestamptz not null default now()+interval '10 minutes',
- -- Тенантность (docs/CONVENTIONS.md): станция того же аккаунта. Пока запрос не решён,
- -- account_id и workstation_id пусты; MATCH SIMPLE (по умолчанию) не проверяет строку,
- -- где пуста хоть одна колонка, а подтверждённый запрос заполняет обе сразу.
- foreign key(account_id,workstation_id) references private.workstations(account_id,id) on delete cascade
-);
--- Код однозначен среди ожидающих: управляющий вводит его с экрана компьютера.
-create unique index workstation_requests_pending_code_uidx on private.workstation_requests(code) where status='pending';
-create index workstation_requests_ip_idx on private.workstation_requests(ip,created_at);
-create index workstation_requests_created_idx on private.workstation_requests(created_at);
-create index workstation_requests_account_station_idx on private.workstation_requests(account_id,workstation_id);
-alter table private.workstation_requests enable row level security;
-revoke all on private.workstation_requests from public,anon,authenticated;
+-- 1. Код подключения.
+-- pending — станция создана, компьютер ещё не подключён: ключа нет, входа по ПИНу нет.
+alter table private.workstations drop constraint workstations_status_check,
+ add constraint workstations_status_check check(status in('pending','active','revoked','blocked'));
+-- Код: хэш, срок и кто выдал (от его имени событие «подключена» и approved_by).
+alter table private.workstations
+ add column activation_code_hash text check(activation_code_hash ~ '^[0-9a-f]{64}$'),
+ add column activation_expires_at timestamptz,
+ add column activation_issued_by uuid,
+ add constraint workstations_activation_code_check
+  check((activation_code_hash is null)=(activation_expires_at is null) and (activation_code_hash is null)=(activation_issued_by is null));
+-- Хэш однозначен: истёкшие коды гасит выдача нового, так что среди непустых — только
+-- действующие и недавно истёкшие.
+create unique index workstations_activation_code_uidx on private.workstations(activation_code_hash) where activation_code_hash is not null;
 
--- Промахи управляющего при поиске запроса по коду: не больше 10 за 10 минут, иначе
--- 4-значный код перебирается (чужой компьютер подтвердили бы по угаданному коду).
-create table private.workstation_find_misses(
- user_id uuid not null,
+-- Неверные коды подключения: по ним считаются лимиты с адреса и по системе. Попытка,
+-- отклонённая лимитом, сюда не пишется — код не проверялся.
+create table private.workstation_activation_misses(
+ ip text not null,
  at timestamptz not null default now()
 );
-create index workstation_find_misses_user_idx on private.workstation_find_misses(user_id,at);
-alter table private.workstation_find_misses enable row level security;
-revoke all on private.workstation_find_misses from public,anon,authenticated;
+create index workstation_activation_misses_ip_idx on private.workstation_activation_misses(ip,at);
+create index workstation_activation_misses_at_idx on private.workstation_activation_misses(at);
+alter table private.workstation_activation_misses enable row level security;
+revoke all on private.workstation_activation_misses from public,anon,authenticated;
 
 -- Ключ, который заменили при «потерянном ответе»: если его предъявят позже, им пользуется
 -- второй браузер (клон получил новый ключ раньше законного). Время последней записи
@@ -183,112 +180,112 @@ declare w private.workstations;f timestamptz[];begin
  end if;
 end $$;
 
--- Подтверждать, отзывать и видеть станции — управляющий или владелец (org.manage_venues в
--- заведении); в сессии станции этого права нет ни у кого.
+-- Создавать, отзывать, видеть станции и выдавать коды — управляющий или владелец
+-- (org.manage_venues в заведении); в сессии станции этого права нет ни у кого.
 create function private.ws_require_manager(p_venue uuid) returns uuid
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
-declare uid uuid:=auth.uid();begin
+declare uid uuid:=(select auth.uid());begin
  if uid is null or p_venue is null or not public.has_venue_permission(p_venue,'org.manage_venues') then
-  raise exception 'Подтверждать станции может только управляющий или владелец';
+  raise exception 'Нет права управлять рабочими станциями заведения';
  end if;
  return uid;
 end $$;
 
--- 3. Регистрация по коду.
-
-create function public.workstation_request_create(p_name text,p_ip text,p_poll_hash text) returns jsonb
+-- Выдать станции новый код подключения (прежний код станции перестаёт действовать).
+-- Код — 6 цифр из криптостойкого случайного gen_random_uuid (первые 48 бит v4 случайны),
+-- в базе остаётся только его хэш. Блокировка — чтобы два кода не совпали в гонке.
+create function private.ws_issue_code(p_station uuid,p_user uuid) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare nm text:=trim(coalesce(p_name,''));c text;r private.workstation_requests;i integer:=0;begin
- if length(nm) not between 1 and 60 then raise exception 'Название станции — от 1 до 60 символов';end if;
- if p_poll_hash is null or p_poll_hash!~'^[0-9a-f]{64}$' then raise exception 'Не удалось создать запрос';end if;
- -- Один запрос за раз: лимиты и выбор кода без гонок.
- perform pg_advisory_xact_lock(hashtext('workstation_request_create'));
- update private.workstation_requests set status='rejected' where status='pending' and expires_at<=now();
- delete from private.workstation_requests where created_at<now()-interval '1 day' and status<>'approved';
- delete from private.workstation_find_misses where at<now()-interval '1 day';
- if (select count(*) from private.workstation_requests where ip is not distinct from p_ip and created_at>now()-interval '10 minutes')>=5
-  or (select count(*) from private.workstation_requests where status='pending')>=1000 then
-  raise exception 'Слишком много запросов, попробуйте через несколько минут';
- end if;
+declare c text;h text;i integer:=0;exp timestamptz:=now()+interval '15 minutes';begin
+ perform pg_advisory_xact_lock(hashtext('workstation_activation'));
+ update private.workstations set activation_code_hash=null,activation_expires_at=null,activation_issued_by=null
+  where activation_code_hash is not null and activation_expires_at<=now();
  loop
-  c:=lpad(floor(random()*10000)::int::text,4,'0');
-  exit when not exists(select 1 from private.workstation_requests where status='pending' and code=c);
+  c:=lpad((('x'||substr(replace(gen_random_uuid()::text,'-',''),1,12))::bit(48)::bigint%1000000)::text,6,'0');
+  h:=encode(sha256(convert_to(c,'UTF8')),'hex');
+  exit when not exists(select 1 from private.workstations where activation_code_hash=h and id<>p_station);
   i:=i+1;
-  if i>100 then raise exception 'Слишком много запросов, попробуйте через несколько минут';end if;
+  if i>100 then raise exception 'Не удалось выдать код, попробуйте ещё раз';end if;
  end loop;
- insert into private.workstation_requests(code,name,ip,poll_hash)values(c,nm,p_ip,p_poll_hash)returning * into r;
- return jsonb_build_object('requestId',r.id,'code',r.code,'expiresAt',r.expires_at);
+ update private.workstations set activation_code_hash=h,activation_expires_at=exp,activation_issued_by=p_user where id=p_station;
+ return jsonb_build_object('code',c,'expiresAt',exp);
 end $$;
 
--- Заведение указывает подтверждающий: вводит код с экрана компьютера на вкладке заведения.
--- Аноним не видит ни одного заведения, а список чужих запросов никому не показывается.
--- Промах возвращается в {error}, а не исключением: иначе откатилась бы запись промаха,
--- и лимит перебора кодов не работал бы.
-create function public.workstation_request_find(p_venue uuid,p_code text) returns jsonb
- language plpgsql security definer set search_path=public,pg_catalog as $$
-declare uid uuid;r private.workstation_requests;begin
- uid:=private.ws_require_manager(p_venue);
- -- Параллельные запросы одного пользователя не должны проскочить мимо счёта промахов.
- perform pg_advisory_xact_lock(hashtextextended('ws_find:'||uid::text,0));
- delete from private.workstation_find_misses where user_id=uid and at<=now()-interval '10 minutes';
- if (select count(*) from private.workstation_find_misses where user_id=uid)>=10 then
-  raise exception 'Слишком много попыток, попробуйте через несколько минут';
- end if;
- select * into r from private.workstation_requests where status='pending' and code=trim(coalesce(p_code,'')) and expires_at>now();
- if not found then
-  insert into private.workstation_find_misses(user_id)values(uid);
-  return jsonb_build_object('error','Запрос с таким кодом не найден или истёк');
- end if;
- return jsonb_build_object('requestId',r.id,'name',r.name,'ip',r.ip,'createdAt',r.created_at);
-end $$;
+-- 3. Подключение кодом.
 
-create function public.workstation_request_decide(p_request uuid,p_venue uuid,p_approve boolean,p_name text) returns uuid
+-- Управляющий создаёт станцию в своём заведении и сразу получает код для неё.
+create function public.workstation_create(p_venue uuid,p_name text) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare uid uuid;r private.workstation_requests;a uuid;nm text;w uuid;begin
+declare uid uuid;nm text:=trim(coalesce(p_name,''));a uuid;w uuid;c jsonb;begin
  uid:=private.ws_require_manager(p_venue);
- if p_approve is null then raise exception 'Укажите, подтвердить ли запрос';end if;
- select * into r from private.workstation_requests where id=p_request for update;
- if not found or r.status<>'pending' or r.expires_at<=now() then raise exception 'Запрос с таким кодом не найден или истёк';end if;
+ if length(nm) not between 1 and 60 then raise exception 'Название станции — от 1 до 60 символов';end if;
  select account_id into a from public.venues where id=p_venue and archived_at is null;
  if a is null then raise exception 'Заведение не найдено';end if;
- if not p_approve then
-  update private.workstation_requests set status='rejected',account_id=a,venue_id=p_venue,decided_by=uid,decided_at=now() where id=r.id;
-  perform private.ws_audit(p_venue,uid,'org.workstation.rejected',null,
-   jsonb_build_object('requestId',r.id,'name',r.name,'code',r.code,'ip',r.ip));
-  return null;
- end if;
- nm:=coalesce(nullif(trim(coalesce(p_name,'')),''),r.name);
- if length(nm)>60 then raise exception 'Название станции — от 1 до 60 символов';end if;
- insert into private.workstations(account_id,venue_id,name,status,approved_by,approved_at,last_ip)
-  values(a,p_venue,nm,'active',uid,now(),r.ip)returning id into w;
- update private.workstation_requests set status='approved',account_id=a,venue_id=p_venue,workstation_id=w,decided_by=uid,decided_at=now() where id=r.id;
- perform private.ws_audit(p_venue,uid,'org.workstation.approved',w,
-  jsonb_build_object('name',nm,'requestId',r.id,'requestName',r.name,'code',r.code,'ip',r.ip));
- perform private.ws_notify(w,'org.workstation.approved','Новая рабочая станция «'||nm||'»',uid);
- return w;
+ insert into private.workstations(account_id,venue_id,name,status)values(a,p_venue,nm,'pending')returning id into w;
+ c:=private.ws_issue_code(w,uid);
+ perform private.ws_audit(p_venue,uid,'org.workstation.created',w,jsonb_build_object('name',nm));
+ return jsonb_build_object('stationId',w)||c;
 end $$;
 
--- Компьютер опрашивает свой запрос секретом поллинга. Неверный секрет и неизвестный запрос
--- неотличимы (expired). Ключ записывается один раз — при первом опросе после подтверждения.
-create function public.workstation_request_poll(p_request uuid,p_poll_hash text,p_key_hash text) returns jsonb
+-- «Новый код»: для станции, которая ждёт подключения, потеряла ключ или заблокирована.
+-- Прежний ключ действует, пока новым кодом не подключились.
+create function public.workstation_new_code(p_station uuid) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare r private.workstation_requests;begin
- select * into r from private.workstation_requests where id=p_request and poll_hash=p_poll_hash for update;
- if not found then return jsonb_build_object('status','expired');end if;
- if r.status='pending' then
-  return jsonb_build_object('status',case when r.expires_at>now() then 'pending' else 'expired' end);
- elsif r.status='rejected' then
-  return jsonb_build_object('status','rejected');
- elsif r.status='claimed' then
-  return jsonb_build_object('status','expired');
+declare w private.workstations;uid uuid;c jsonb;begin
+ select * into w from private.workstations where id=p_station for update;
+ if not found then raise exception 'Станция не найдена';end if;
+ uid:=private.ws_require_manager(w.venue_id);
+ if w.status='revoked' then raise exception 'Станция отозвана — новый код не выдать';end if;
+ c:=private.ws_issue_code(w.id,uid);
+ perform private.ws_audit(w.venue_id,uid,'org.workstation.code_issued',w.id,
+  jsonb_build_object('name',w.name,'status',w.status,'expiresAt',c->'expiresAt'));
+ return c;
+end $$;
+
+-- Компьютер у стойки вводит код. Отказ — в {error}, а не исключением: иначе откатилась бы
+-- запись промаха и лимиты не работали бы. Неизвестный, истёкший, погашенный и уже
+-- использованный код неотличимы.
+-- Адрес без значения считается одним адресом «unknown» — сервер Next передаёт адрес всегда.
+create function public.workstation_activate(p_code_hash text,p_key_hash text,p_ip text) returns jsonb
+ language plpgsql security definer set search_path=public,pg_catalog as $$
+declare v_ip text:=coalesce(nullif(trim(p_ip),''),'unknown');w private.workstations;n integer;r record;vn text;begin
+ if p_key_hash is null or p_key_hash!~'^[0-9a-f]{64}$' then raise exception 'Не удалось подключить станцию';end if;
+ -- Одна активация за раз: счёт промахов и сброс кодов без гонок.
+ perform pg_advisory_xact_lock(hashtext('workstation_activation'));
+ delete from private.workstation_activation_misses where at<=now()-interval '10 minutes';
+ if (select count(*) from private.workstation_activation_misses m where m.ip=v_ip)>=5 then
+  return jsonb_build_object('error','Слишком много попыток, попробуйте через несколько минут');
  end if;
- if p_key_hash is null or p_key_hash!~'^[0-9a-f]{64}$' then raise exception 'Не удалось получить ключ станции';end if;
- update private.workstation_requests set status='claimed' where id=r.id;
- -- Станцию успели отозвать до первого опроса — ключ не выдаём.
- update private.workstations set key_hash=p_key_hash,prev_key_hash=null,lost_key_hash=null,new_key_seen=true,key_rotated_at=now(),last_seen_at=now()
-  where id=r.workstation_id and status='active' and key_hash is null;
- if not found then return jsonb_build_object('status','expired');end if;
- return jsonb_build_object('status','approved','workstationId',r.workstation_id);
+ select * into w from private.workstations where activation_code_hash=p_code_hash and activation_expires_at>now()
+  and status in('pending','active','blocked') for update;
+ if not found then
+  insert into private.workstation_activation_misses(ip)values(v_ip);
+  -- Перебор с многих адресов: гасим все действующие коды, управляющие выдадут новые.
+  if (select count(*) from private.workstation_activation_misses)>=300 then
+   for r in update private.workstations set activation_code_hash=null,activation_expires_at=null,activation_issued_by=null
+     where activation_code_hash is not null and activation_expires_at>now() returning id,venue_id,name,status loop
+    perform private.ws_audit(r.venue_id,null,'org.workstation.codes_reset',r.id,
+     jsonb_build_object('name',r.name,'status',r.status,'misses',300,'windowMinutes',10));
+    perform private.ws_notify(r.id,'org.workstation.codes_reset','Коды подключения станций сброшены — выдайте новый',null);
+   end loop;
+   update private.workstations set activation_code_hash=null,activation_expires_at=null,activation_issued_by=null
+    where activation_code_hash is not null;
+   delete from private.workstation_activation_misses;
+  end if;
+  return jsonb_build_object('error','Код не подошёл');
+ end if;
+ -- Новый ключ: прежний (если был) перестаёт действовать, открытые входы закрываются.
+ n:=private.ws_close_sessions(w.id,'replaced');
+ update private.workstations set status='active',key_hash=p_key_hash,prev_key_hash=null,lost_key_hash=null,new_key_seen=true,
+  key_rotated_at=now(),activation_code_hash=null,activation_expires_at=null,activation_issued_by=null,
+  approved_by=w.activation_issued_by,approved_at=now(),closed_by=null,closed_at=null,close_reason=null,
+  last_seen_at=now(),last_ip=coalesce(nullif(trim(p_ip),''),last_ip)
+  where id=w.id;
+ perform private.ws_audit(w.venue_id,w.activation_issued_by,'org.workstation.activated',w.id,
+  jsonb_build_object('name',w.name,'previousStatus',w.status,'ip',nullif(trim(p_ip),''),'closedSessions',n));
+ perform private.ws_notify(w.id,'org.workstation.activated','Станция „'||w.name||'“ подключена',w.activation_issued_by);
+ select name into vn from public.venues where id=w.venue_id;
+ return jsonb_build_object('stationId',w.id,'name',w.name,'venueName',vn);
 end $$;
 
 -- 4. Ключ станции на каждом запросе.
@@ -378,8 +375,9 @@ declare t jsonb;w private.workstations;users uuid[];u uuid;em text;begin
   return jsonb_build_object('error','Слишком много неверных ПИНов. Попробуйте через '
    ||greatest(1,ceil(extract(epoch from w.pin_locked_until-now())/60))::int||' мин.');
  end if;
- if coalesce(trim(p_pin),'')='' then return jsonb_build_object('error','Введите ПИН');end if;
- select array_agg(m) into users from private.ws_match_pin(w.venue_id,trim(p_pin)) m;
+ -- ПИН — ровно 4 цифры. Другой ввод — опечатка, а не догадка: в счёт неудач не идёт.
+ if p_pin is null or p_pin!~'^[0-9]{4}$' then return jsonb_build_object('error','Введите ПИН из 4 цифр');end if;
+ select array_agg(m) into users from private.ws_match_pin(w.venue_id,p_pin) m;
  if users is null then
   perform private.ws_pin_fail(w.id,p_ip);
   return jsonb_build_object('error','Неверный ПИН');
@@ -456,7 +454,8 @@ declare w private.workstations;uid uuid;n integer;begin
  if not found then raise exception 'Станция не найдена';end if;
  uid:=private.ws_require_manager(w.venue_id);
  if w.status='revoked' then return;end if;
- update private.workstations set status='revoked',closed_by=uid,closed_at=now(),close_reason='revoked' where id=w.id;
+ update private.workstations set status='revoked',closed_by=uid,closed_at=now(),close_reason='revoked',
+  activation_code_hash=null,activation_expires_at=null,activation_issued_by=null where id=w.id;
  n:=private.ws_close_sessions(w.id,'revoked');
  perform private.ws_audit(w.venue_id,uid,'org.workstation.revoked',w.id,
   jsonb_build_object('name',w.name,'previousStatus',w.status,'closedSessions',n));
@@ -469,10 +468,13 @@ declare d date;begin
  d:=private.crm_venue_today(p_venue);
  return coalesce((select jsonb_agg(jsonb_build_object(
    'id',w.id,'name',w.name,'status',w.status,'approvedBy',private.ws_person_name(w.approved_by),'approvedAt',w.approved_at,
-   'lastSeenAt',w.last_seen_at,'lastIp',w.last_ip,'closeReason',w.close_reason,
+   'lastSeenAt',w.last_seen_at,'lastIp',w.last_ip,'closeReason',w.close_reason,'createdAt',w.created_at,
+   -- Сам код не возвращается: его видит только выдавший, в ответе create / new_code.
+   'codeExpiresAt',case when w.activation_code_hash is not null and w.activation_expires_at>now() then w.activation_expires_at end,
    'activeUser',case when w.status='active' then(select private.ws_person_name(s.user_id) from private.workstation_sessions s
      where s.workstation_id=w.id and s.closed_at is null and s.business_date=d order by s.opened_at desc limit 1)end)
-   order by w.status<>'active',w.approved_at desc nulls last,w.created_at desc)
+   order by case w.status when 'active' then 0 when 'pending' then 1 when 'blocked' then 2 else 3 end,
+    w.approved_at desc nulls last,w.created_at desc)
   from private.workstations w where w.venue_id=p_venue),'[]'::jsonb);
 end $$;
 
@@ -498,49 +500,50 @@ revoke all on function private.ws_require_manager(uuid) from public,anon,authent
 revoke all on function private.ws_pin_eligible(uuid,uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_pin_fail(uuid,text) from public,anon,authenticated,service_role;
 
-revoke all on function public.workstation_request_create(text,text,text) from public,anon,authenticated;
-revoke all on function public.workstation_request_poll(uuid,text,text) from public,anon,authenticated;
+revoke all on function private.ws_issue_code(uuid,uuid) from public,anon,authenticated,service_role;
+
+revoke all on function public.workstation_activate(text,text,text) from public,anon,authenticated;
 revoke all on function public.workstation_touch(uuid,text,text,text,uuid) from public,anon,authenticated;
 revoke all on function public.workstation_pin_login(uuid,text,text,text) from public,anon,authenticated;
 revoke all on function public.workstation_session_open(uuid,uuid,uuid) from public,anon,authenticated;
 revoke all on function public.workstation_session_close(uuid,text,uuid) from public,anon,authenticated;
 revoke all on function public.workstation_flag_foreign(uuid) from public,anon,authenticated;
-grant execute on function public.workstation_request_create(text,text,text),public.workstation_request_poll(uuid,text,text),
+grant execute on function public.workstation_activate(text,text,text),
  public.workstation_touch(uuid,text,text,text,uuid),public.workstation_pin_login(uuid,text,text,text),
  public.workstation_session_open(uuid,uuid,uuid),public.workstation_session_close(uuid,text,uuid),public.workstation_flag_foreign(uuid)
  to service_role;
 
-revoke all on function public.workstation_request_find(uuid,text) from public,anon;
-revoke all on function public.workstation_request_decide(uuid,uuid,boolean,text) from public,anon;
-revoke all on function public.workstation_revoke(uuid) from public,anon;
-revoke all on function public.workstation_list(uuid) from public,anon;
-revoke all on function public.workstation_context() from public,anon;
-grant execute on function public.workstation_request_find(uuid,text),public.workstation_request_decide(uuid,uuid,boolean,text),
- public.workstation_revoke(uuid),public.workstation_list(uuid),public.workstation_context() to authenticated,service_role;
+-- Функции управляющего работают от пользователя (auth.uid()); у ключа сервиса их нет.
+revoke all on function public.workstation_create(uuid,text) from public,anon,service_role;
+revoke all on function public.workstation_new_code(uuid) from public,anon,service_role;
+revoke all on function public.workstation_revoke(uuid) from public,anon,service_role;
+revoke all on function public.workstation_list(uuid) from public,anon,service_role;
+revoke all on function public.workstation_context() from public,anon,service_role;
+grant execute on function public.workstation_create(uuid,text),public.workstation_new_code(uuid),
+ public.workstation_revoke(uuid),public.workstation_list(uuid),public.workstation_context() to authenticated;
 
 -- REVOKE/GRANT от не-владельца молча не меняют ничего — проверяем результат.
 do $$declare f text;begin
  foreach f in array array['private.ws_person_name(uuid)','private.ws_audit(uuid,uuid,text,uuid,jsonb)','private.ws_alert_recipients(uuid)',
   'private.ws_notify(uuid,text,text,uuid)','private.ws_close_sessions(uuid,text,uuid)','private.ws_block(uuid,text)',
-  'private.ws_match_pin(uuid,text)','private.ws_require_manager(uuid)','private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)'] loop
+  'private.ws_match_pin(uuid,text)','private.ws_require_manager(uuid)','private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)',
+  'private.ws_issue_code(uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;
- foreach f in array array['public.workstation_request_create(text,text,text)','public.workstation_request_poll(uuid,text,text)',
+ foreach f in array array['public.workstation_activate(text,text,text)',
   'public.workstation_touch(uuid,text,text,text,uuid)','public.workstation_pin_login(uuid,text,text,text)',
   'public.workstation_session_open(uuid,uuid,uuid)','public.workstation_session_close(uuid,text,uuid)','public.workstation_flag_foreign(uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then
    raise exception 'Серверная функция станции: права не применились: %',f;end if;
  end loop;
- foreach f in array array['public.workstation_request_find(uuid,text)','public.workstation_request_decide(uuid,uuid,boolean,text)',
+ foreach f in array array['public.workstation_create(uuid,text)','public.workstation_new_code(uuid)',
   'public.workstation_revoke(uuid)','public.workstation_list(uuid)','public.workstation_context()'] loop
-  if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then
+  if has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') or not has_function_privilege('authenticated',f,'execute') then
    raise exception 'Функция управления станциями: права не применились: %',f;end if;
  end loop;
- if has_table_privilege('authenticated','private.workstation_requests','select') or has_table_privilege('anon','private.workstation_requests','select') then
-  raise exception 'Запросы станций доступны снаружи';end if;
- if has_table_privilege('authenticated','private.workstation_find_misses','select') or has_table_privilege('anon','private.workstation_find_misses','insert') then
-  raise exception 'Промахи поиска запросов доступны снаружи';end if;
+ if has_table_privilege('authenticated','private.workstation_activation_misses','select') or has_table_privilege('anon','private.workstation_activation_misses','insert') then
+  raise exception 'Промахи кодов подключения доступны снаружи';end if;
  -- Функции закрывают входы GoTrue и читают его таблицы с правами владельца. Без этих прав
  -- закрытый вход станции жил бы до конца JWT, а проверка повторного токена падала бы.
  if not has_table_privilege(current_user,'auth.sessions','DELETE')

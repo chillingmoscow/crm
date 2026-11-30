@@ -1,4 +1,4 @@
--- Регистрация станции, ключ, вход по ПИНу и сессии (миграция 451). Всё откатывается.
+-- Подключение станции кодом, ключ, вход по ПИНу и сессии (миграция 451). Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/workstation-registration.sql
 begin;
 -- Действовать от имени пользователя u в сессии session (session_id из JWT GoTrue).
@@ -56,122 +56,187 @@ declare o uuid;a uuid;va uuid;ha uuid;hk uuid;dr uuid;uh uuid:=gen_random_uuid()
   ('uh',uh),('uk',uk),('ud',ud),('uh2',uh2),('ub',ub))x(k,v);
 end $$;
 
--- request_flow
+-- create_and_activate: директор создаёт станцию и получает код, компьютер подключается кодом.
 do $$
-declare r jsonb;f jsonb;p jsonb;w uuid;n integer;begin
- perform pg_temp.as_server();
- r:=public.workstation_request_create('Стойка','10.1.1.1',pg_temp.h('poll1'));
- perform pg_temp.ok(r->>'code' ~ '^[0-9]{4}$','request code: '||r::text);
- perform pg_temp.ok((r->>'expiresAt')::timestamptz>now()+interval '9 minutes','request expires in 10 minutes');
- perform set_config('test.req',r->>'requestId',true);
- -- Поллинг до решения — pending; чужой poll_hash ничего не раскрывает.
- p:=public.workstation_request_poll(pg_temp.id('req'),pg_temp.h('poll1'),pg_temp.h('k0'));
- perform pg_temp.ok(p->>'status'='pending','poll before decision: '||p::text);
- p:=public.workstation_request_poll(pg_temp.id('req'),pg_temp.h('other'),pg_temp.h('kx'));
- perform pg_temp.ok(p->>'status'='expired' and p->'workstationId' is null,'poll with foreign hash: '||p::text);
+declare r jsonb;a jsonb;l jsonb;e jsonb;w uuid;n integer;begin
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
- f:=public.workstation_request_find(pg_temp.id('va'),r->>'code');
- perform pg_temp.ok(f->>'name'='Стойка' and f->>'ip'='10.1.1.1' and (f->>'requestId')::uuid=pg_temp.id('req'),'request_find: '||f::text);
- perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),'abcd')->>'error'='Запрос с таким кодом не найден или истёк','find unknown code');
- w:=public.workstation_request_decide(pg_temp.id('req'),pg_temp.id('va'),true,'Стойка у входа');
- perform pg_temp.ok((select status='active' and name='Стойка у входа' and approved_by=pg_temp.id('ud') and key_hash is null
-  from private.workstations where id=w),'decide: station active');
- perform pg_temp.ok((select status='approved' and workstation_id=w from private.workstation_requests where id=pg_temp.id('req')),'decide: request approved');
- select count(*) into n from public.audit_logs where action_code='org.workstation.approved' and entity_id=w and user_id=pg_temp.id('ud');
- perform pg_temp.ok(n=1,'audit org.workstation.approved: '||n);
- -- Уведомление о новой станции — владельцу, но не самому подтвердившему и не ограниченной роли.
- perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.approved' and entity_id=w and user_id=pg_temp.id('o') and pushed_at is null),
-  'approved notification to owner');
- perform pg_temp.ok(not exists(select 1 from public.notifications where type='org.workstation.approved' and entity_id=w and user_id in(pg_temp.id('ud'),pg_temp.id('uh'))),
-  'approved notification to actor or restricted role');
- perform pg_temp.fails(format('select public.workstation_request_decide(%L,%L,true,null)',pg_temp.id('req'),pg_temp.id('va')),'Запрос с таким кодом не найден или истёк');
+ r:=public.workstation_create(pg_temp.id('va'),'  Стойка у входа ');
+ perform pg_temp.ok(r->>'code' ~ '^[0-9]{6}$','code of 6 digits: '||r::text);
+ perform pg_temp.ok((r->>'expiresAt')::timestamptz between now()+interval '14 minutes' and now()+interval '15 minutes','code lives 15 minutes: '||r::text);
+ w:=(r->>'stationId')::uuid;
+ perform pg_temp.ok((select status='pending' and name='Стойка у входа' and key_hash is null and approved_by is null
+  and activation_code_hash=pg_temp.h(r->>'code') and activation_issued_by=pg_temp.id('ud') from private.workstations where id=w),'created station pending, only hash stored');
+ perform pg_temp.ok(not exists(select 1 from private.workstations where activation_code_hash=r->>'code'),'plain code stored');
+ select count(*) into n from public.audit_logs where action_code='org.workstation.created' and entity_id=w and user_id=pg_temp.id('ud')
+  and details->>'name'='Стойка у входа';
+ perform pg_temp.ok(n=1,'audit created: '||n);
+ l:=public.workstation_list(pg_temp.id('va'));
+ select x into e from jsonb_array_elements(l) x where (x->>'id')::uuid=w;
+ perform pg_temp.ok(e->>'status'='pending' and (e->>'codeExpiresAt')::timestamptz=(r->>'expiresAt')::timestamptz
+  and not e ? 'code' and not e ? 'codeHash','list shows pending with code expiry: '||coalesce(e::text,'null'));
+ perform pg_temp.fails(format('select public.workstation_create(%L,%L)',pg_temp.id('va'),'   '),'Название станции — от 1 до 60 символов');
  perform pg_temp.as_server();
- p:=public.workstation_request_poll(pg_temp.id('req'),pg_temp.h('other'),pg_temp.h('kx'));
- perform pg_temp.ok(p->>'status'='expired','approved poll with foreign hash: '||p::text);
- p:=public.workstation_request_poll(pg_temp.id('req'),pg_temp.h('poll1'),pg_temp.h('k0'));
- perform pg_temp.ok(p->>'status'='approved' and (p->>'workstationId')::uuid=w,'poll approved: '||p::text);
- perform pg_temp.ok((select key_hash=pg_temp.h('k0') from private.workstations where id=w),'poll wrote key');
- p:=public.workstation_request_poll(pg_temp.id('req'),pg_temp.h('poll1'),pg_temp.h('k9'));
- perform pg_temp.ok(p->>'status'='expired','second poll: '||p::text);
- perform pg_temp.ok((select key_hash=pg_temp.h('k0') from private.workstations where id=w),'second poll overwrote key');
+ a:=public.workstation_activate(pg_temp.h(r->>'code'),pg_temp.h('k0'),'1.1.1.1');
+ perform pg_temp.ok((a->>'stationId')::uuid=w and a->>'name'='Стойка у входа'
+  and a->>'venueName'=(select name from public.venues where id=pg_temp.id('va')),'activate: '||a::text);
+ perform pg_temp.ok((select status='active' and key_hash=pg_temp.h('k0') and prev_key_hash is null and lost_key_hash is null and new_key_seen
+  and key_rotated_at>now()-interval '1 minute' and activation_code_hash is null and activation_expires_at is null
+  and approved_by=pg_temp.id('ud') and approved_at is not null and last_ip='1.1.1.1' from private.workstations where id=w),'station active with key');
+ a:=public.workstation_activate(pg_temp.h(r->>'code'),pg_temp.h('k9'),'1.1.1.1');
+ perform pg_temp.ok(a->>'error'='Код не подошёл' and not a ? 'stationId','code works once: '||a::text);
+ perform pg_temp.ok((select key_hash=pg_temp.h('k0') from private.workstations where id=w),'second activation overwrote key');
+ -- Журнал — от того, кто выдал код; уведомление — владельцу, не самому выдавшему.
+ select count(*) into n from public.audit_logs where action_code='org.workstation.activated' and entity_id=w and user_id=pg_temp.id('ud');
+ perform pg_temp.ok(n=1,'audit activated by issuer: '||n);
+ perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.activated' and entity_id=w and user_id=pg_temp.id('o')
+  and title='Станция „Стойка у входа“ подключена' and pushed_at is null),'activated notification to owner');
+ perform pg_temp.ok(not exists(select 1 from public.notifications where type='org.workstation.activated' and entity_id=w and user_id in(pg_temp.id('ud'),pg_temp.id('uh'))),
+  'activated notification to issuer or hostess');
+ perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
+ select x into e from jsonb_array_elements(public.workstation_list(pg_temp.id('va'))) x where (x->>'id')::uuid=w;
+ perform pg_temp.ok(e->>'status'='active' and e->'codeExpiresAt'='null'::jsonb,'list after activation: '||e::text);
  perform set_config('test.w',w::text,true);
- -- Отклонение.
- r:=public.workstation_request_create('Ноутбук','10.1.1.2',pg_temp.h('poll2'));
+ raise notice 'PASS: create_and_activate';
+end $$;
+
+-- code_expires
+do $$
+declare r jsonb;a jsonb;w uuid;begin
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
- perform pg_temp.ok(public.workstation_request_decide((r->>'requestId')::uuid,pg_temp.id('va'),false,null) is null,'reject returns null');
- perform pg_temp.ok(exists(select 1 from public.audit_logs where action_code='org.workstation.rejected' and details->>'requestId'=r->>'requestId'),'audit rejected');
+ r:=public.workstation_create(pg_temp.id('va'),'QA старый код');
+ w:=(r->>'stationId')::uuid;
+ update private.workstations set activation_expires_at=now()-interval '1 second' where id=w;
  perform pg_temp.as_server();
- p:=public.workstation_request_poll((r->>'requestId')::uuid,pg_temp.h('poll2'),pg_temp.h('kr'));
- perform pg_temp.ok(p->>'status'='rejected','poll rejected: '||p::text);
- raise notice 'PASS: request_flow';
-end $$;
-
--- request_expires
-do $$
-declare r jsonb;p jsonb;begin
- perform pg_temp.as_server();
- r:=public.workstation_request_create('Старый','10.1.1.3',pg_temp.h('poll3'));
- update private.workstation_requests set expires_at=now()-interval '1 second' where id=(r->>'requestId')::uuid;
+ a:=public.workstation_activate(pg_temp.h(r->>'code'),pg_temp.h('ke'),'10.1.1.3');
+ perform pg_temp.ok(a->>'error'='Код не подошёл','expired code: '||a::text);
+ perform pg_temp.ok((select status='pending' and key_hash is null from private.workstations where id=w),'expired code activated');
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
- perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code')->>'error'='Запрос с таким кодом не найден или истёк','find expired');
- perform pg_temp.fails(format('select public.workstation_request_decide(%L,%L,true,null)',r->>'requestId',pg_temp.id('va')),'Запрос с таким кодом не найден или истёк');
+ select x into a from jsonb_array_elements(public.workstation_list(pg_temp.id('va'))) x where (x->>'id')::uuid=w;
+ perform pg_temp.ok(a->'codeExpiresAt'='null'::jsonb,'list shows expired code: '||a::text);
+ -- Отзыв гасит код; отозванной станции новый код не выдать.
+ r:=public.workstation_new_code(w);
+ perform public.workstation_revoke(w);
+ perform pg_temp.ok((select status='revoked' and activation_code_hash is null from private.workstations where id=w),'revoke clears code');
+ perform pg_temp.fails(format('select public.workstation_new_code(%L)',w),'Станция отозвана');
  perform pg_temp.as_server();
- p:=public.workstation_request_poll((r->>'requestId')::uuid,pg_temp.h('poll3'),pg_temp.h('ke'));
- perform pg_temp.ok(p->>'status'='expired','poll expired: '||p::text);
- raise notice 'PASS: request_expires';
+ perform pg_temp.ok(public.workstation_activate(pg_temp.h(r->>'code'),pg_temp.h('ke'),'10.1.1.3')->>'error'='Код не подошёл','revoked station activated');
+ raise notice 'PASS: code_expires';
 end $$;
 
--- request_rate_limit
+-- activation_limits: перебор кода с одного адреса и с многих.
 do $$
-declare i integer;begin
+declare r1 jsonb;r2 jsonb;r3 jsonb;a jsonb;w1 uuid;w2 uuid;i integer;n integer;begin
+ delete from private.workstation_activation_misses;
+ perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
+ r1:=public.workstation_create(pg_temp.id('va'),'QA лимит');
+ w1:=(r1->>'stationId')::uuid;
  perform pg_temp.as_server();
- for i in 1..5 loop perform public.workstation_request_create('Спам '||i,'10.9.9.9',pg_temp.h('spam'||i));end loop;
- perform pg_temp.fails(format('select public.workstation_request_create(%L,%L,%L)','Спам 6','10.9.9.9',pg_temp.h('spam6')),'Слишком много запросов');
- perform public.workstation_request_create('Другой адрес','10.9.9.10',pg_temp.h('spam7'));
- perform pg_temp.fails(format('select public.workstation_request_create(%L,%L,%L)','','10.9.9.11',pg_temp.h('spam8')),'Название станции');
- raise notice 'PASS: request_rate_limit';
-end $$;
-
--- request_find_limit: перебор кодов управляющим упирается в лимит промахов.
-do $$
-declare r jsonb;i integer;begin
- perform pg_temp.as_server();
- r:=public.workstation_request_create('Перебор','10.1.1.9',pg_temp.h('poll9'));
- perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());
- perform pg_temp.ok((public.workstation_request_find(pg_temp.id('va'),r->>'code')->>'requestId')::uuid=(r->>'requestId')::uuid,'hit does not count');
- for i in 1..10 loop
-  perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),'x'||i)->>'error'='Запрос с таким кодом не найден или истёк','miss '||i);
+ for i in 1..5 loop
+  a:=public.workstation_activate(pg_temp.h('bad'||i),pg_temp.h('kx'),'10.7.7.1');
+  perform pg_temp.ok(a->>'error'='Код не подошёл','miss '||i||': '||a::text);
  end loop;
- perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),r->>'code'),'Слишком много попыток, попробуйте через несколько минут');
- -- Через 10 минут промахи не считаются.
- update private.workstation_find_misses set at=at-interval '11 minutes' where user_id=pg_temp.id('o');
- perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code') ? 'requestId','limit expires');
- -- Лимит — на пользователя: у директора свой счёт.
+ a:=public.workstation_activate(pg_temp.h(r1->>'code'),pg_temp.h('kl'),'10.7.7.1');
+ perform pg_temp.ok(a->>'error'='Слишком много попыток, попробуйте через несколько минут','6th from ip1 even with valid code: '||a::text);
+ perform pg_temp.ok((select status='pending' and key_hash is null from private.workstations where id=w1),'blocked ip activated the station');
+ perform pg_temp.ok((select count(*) from private.workstation_activation_misses)=5,'refused attempt counted as a miss');
+ -- Промахи старше 10 минут не считаются.
+ update private.workstation_activation_misses set at=at-interval '11 minutes' where ip='10.7.7.1';
+ a:=public.workstation_activate(pg_temp.h('bad6'),pg_temp.h('kx'),'10.7.7.1');
+ perform pg_temp.ok(a->>'error'='Код не подошёл','old misses expire: '||a::text);
+ update private.workstation_activation_misses set at=now() where ip='10.7.7.1';
+ a:=public.workstation_activate(pg_temp.h(r1->>'code'),pg_temp.h('kl'),'10.7.7.2');
+ perform pg_temp.ok((a->>'stationId')::uuid=w1,'other ip activates: '||a::text);
+ -- Общий предел: 300 промахов по системе за 10 минут гасят все действующие коды.
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
- perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code') ? 'requestId','limit is per user');
- -- Промахи старше суток чистит создание запроса.
- update private.workstation_find_misses set at=now()-interval '25 hours' where user_id=pg_temp.id('o');
+ r2:=public.workstation_create(pg_temp.id('va'),'QA сброс');
+ w2:=(r2->>'stationId')::uuid;
+ r3:=public.workstation_new_code(w1);
+ delete from private.workstation_activation_misses;
  perform pg_temp.as_server();
- perform public.workstation_request_create('Чистка','10.1.1.8',pg_temp.h('poll8'));
- perform pg_temp.ok(not exists(select 1 from private.workstation_find_misses where user_id=pg_temp.id('o')),'old misses kept');
- raise notice 'PASS: request_find_limit';
+ for i in 1..299 loop
+  perform public.workstation_activate(pg_temp.h('spray'||i),pg_temp.h('kx'),'10.8.'||(i/200)||'.'||(i%200));
+ end loop;
+ perform pg_temp.ok((select activation_code_hash is not null from private.workstations where id=w2),'codes reset before 300');
+ a:=public.workstation_activate(pg_temp.h('spray300'),pg_temp.h('kx'),'10.9.0.0');
+ perform pg_temp.ok(a->>'error'='Код не подошёл','300th miss: '||a::text);
+ perform pg_temp.ok(not exists(select 1 from private.workstations where activation_code_hash is not null or activation_expires_at is not null),'live codes left after reset');
+ perform pg_temp.ok((select status from private.workstations where id=w2)='pending' and (select status from private.workstations where id=w1)='active',
+  'reset changed station status');
+ perform pg_temp.ok(not exists(select 1 from private.workstation_activation_misses),'misses not reset');
+ a:=public.workstation_activate(pg_temp.h(r2->>'code'),pg_temp.h('kr'),'10.9.0.1');
+ perform pg_temp.ok(a->>'error'='Код не подошёл','old code after reset: '||a::text);
+ a:=public.workstation_activate(pg_temp.h(r3->>'code'),pg_temp.h('kr'),'10.9.0.1');
+ perform pg_temp.ok(a->>'error'='Код не подошёл','old code of active station after reset: '||a::text);
+ perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.codes_reset' and entity_id=w2 and user_id=pg_temp.id('o')
+  and title='Коды подключения станций сброшены — выдайте новый'),'codes_reset notification to owner');
+ perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.codes_reset' and entity_id=w1 and user_id=pg_temp.id('ud')),
+  'codes_reset notification to director');
+ select count(*) into n from public.audit_logs where action_code='org.workstation.codes_reset' and entity_id in(w1,w2) and user_id is null;
+ perform pg_temp.ok(n=2,'audit codes_reset: '||n);
+ update private.workstations set status='revoked' where id in(w1,w2);
+ raise notice 'PASS: activation_limits';
 end $$;
 
--- restricted_cannot_approve
+-- reissue_code: заблокированная станция получает новый код; прежний ключ и входы закрыты.
 do $$
-declare r jsonb;begin
+declare w5 uuid;s uuid;r jsonb;a jsonb;t jsonb;n integer;begin
  perform pg_temp.as_server();
- r:=public.workstation_request_create('Домашний','10.1.1.4',pg_temp.h('poll4'));
+ insert into private.workstations(account_id,venue_id,name,approved_by,approved_at,key_hash,key_rotated_at)
+  values(pg_temp.id('a'),pg_temp.id('va'),'QA перевыдача',pg_temp.id('o'),now(),pg_temp.h('r1'),now())returning id into w5;
+ s:=pg_temp.auth_session(pg_temp.id('uh'));
+ perform public.workstation_session_open(w5,pg_temp.id('uh'),s);
+ update private.workstations set status='blocked',close_reason='key_reuse',closed_at=now() where id=w5;
+ perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
+ r:=public.workstation_new_code(w5);
+ perform pg_temp.ok(r->>'code' ~ '^[0-9]{6}$' and (r->>'expiresAt')::timestamptz>now()+interval '14 minutes','new code: '||r::text);
+ perform pg_temp.ok(exists(select 1 from public.audit_logs where action_code='org.workstation.code_issued' and entity_id=w5 and user_id=pg_temp.id('ud')),
+  'audit code_issued');
+ perform pg_temp.ok((select status='blocked' and key_hash=pg_temp.h('r1') from private.workstations where id=w5),'new code changed the station');
+ -- Второй «Новый код» заменяет первый.
+ a:=r;r:=public.workstation_new_code(w5);
+ perform pg_temp.as_server();
+ perform pg_temp.ok(public.workstation_activate(pg_temp.h(a->>'code'),pg_temp.h('r2'),'10.10.10.10')->>'error'='Код не подошёл','replaced code still works');
+ a:=public.workstation_activate(pg_temp.h(r->>'code'),pg_temp.h('r2'),'10.10.10.10');
+ perform pg_temp.ok((a->>'stationId')::uuid=w5,'reissue activate: '||a::text);
+ perform pg_temp.ok((select status='active' and close_reason is null and closed_at is null and closed_by is null and key_hash=pg_temp.h('r2')
+  and prev_key_hash is null and lost_key_hash is null and approved_by=pg_temp.id('ud') from private.workstations where id=w5),'station after reissue');
+ perform pg_temp.ok((select count(*) from private.workstations where name='QA перевыдача')=1,'reissue created another station');
+ t:=public.workstation_touch(w5,pg_temp.h('r1'),null,'10.10.10.10',null);
+ perform pg_temp.ok(t->>'status'='unknown','old key after reissue: '||t::text);
+ perform pg_temp.ok((select closed_at is not null and close_reason='replaced' from private.workstation_sessions where session_id=s),'open session closed as replaced');
+ perform pg_temp.ok(not exists(select 1 from auth.sessions where id=s),'auth session of reissued station kept');
+ t:=public.workstation_touch(w5,pg_temp.h('r2'),null,'10.10.10.10',null);
+ perform pg_temp.ok(t->>'status'='ok','new key after reissue: '||t::text);
+ update private.workstations set status='revoked' where id=w5;
+ raise notice 'PASS: reissue_code';
+end $$;
+
+-- hostess_cannot_create: без org.manage_venues и в сессии станции (даже у владельца) — отказ.
+do $$
+declare w6 uuid;s uuid:=gen_random_uuid();r jsonb;begin
  perform pg_temp.as_(pg_temp.id('uh'),gen_random_uuid());
  perform pg_temp.ok(not public.has_venue_permission(pg_temp.id('va'),'org.manage_venues'),'fixture: hostess holds org.manage_venues');
- perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),r->>'code'),'Подтверждать станции может только управляющий или владелец');
- perform pg_temp.fails(format('select public.workstation_request_decide(%L,%L,true,null)',r->>'requestId',pg_temp.id('va')),'Подтверждать станции может только управляющий или владелец');
- perform pg_temp.fails(format('select public.workstation_revoke(%L)',pg_temp.id('w')),'Подтверждать станции может только управляющий или владелец');
- perform pg_temp.fails(format('select public.workstation_list(%L)',pg_temp.id('va')),'Подтверждать станции может только управляющий или владелец');
- -- Без права — тот же отказ.
+ perform pg_temp.fails(format('select public.workstation_create(%L,%L)',pg_temp.id('va'),'Домашний'),'Нет права');
+ perform pg_temp.fails(format('select public.workstation_new_code(%L)',pg_temp.id('w')),'Нет права');
+ perform pg_temp.fails(format('select public.workstation_revoke(%L)',pg_temp.id('w')),'Нет права');
+ perform pg_temp.fails(format('select public.workstation_list(%L)',pg_temp.id('va')),'Нет права');
  perform pg_temp.as_(pg_temp.id('uk'),gen_random_uuid());
- perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),r->>'code'),'Подтверждать станции может только управляющий или владелец');
- raise notice 'PASS: restricted_cannot_approve';
+ perform pg_temp.fails(format('select public.workstation_create(%L,%L)',pg_temp.id('va'),'Домашний'),'Нет права');
+ -- Владелец вне станции может, в сессии станции — нет.
+ perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());
+ r:=public.workstation_create(pg_temp.id('va'),'QA владелец');
+ perform pg_temp.ok(r ? 'code','owner off station creates: '||r::text);
+ insert into private.workstations(account_id,venue_id,name,approved_by,approved_at)
+  values(pg_temp.id('a'),pg_temp.id('va'),'QA станция владельца',pg_temp.id('o'),now())returning id into w6;
+ insert into private.workstation_sessions(session_id,account_id,venue_id,workstation_id,user_id,business_date)
+  values(s,pg_temp.id('a'),pg_temp.id('va'),w6,pg_temp.id('o'),private.crm_venue_today(pg_temp.id('va')));
+ perform pg_temp.as_(pg_temp.id('o'),s);
+ perform pg_temp.ok(public.is_station_session(),'fixture: owner station session');
+ perform pg_temp.fails(format('select public.workstation_create(%L,%L)',pg_temp.id('va'),'Со станции'),'Нет права');
+ perform pg_temp.fails(format('select public.workstation_new_code(%L)',pg_temp.id('w')),'Нет права');
+ perform pg_temp.fails(format('select public.workstation_list(%L)',pg_temp.id('va')),'Нет права');
+ update private.workstations set status='revoked' where id in(w6,(r->>'stationId')::uuid);
+ raise notice 'PASS: hostess_cannot_create';
 end $$;
 
 -- key_rotation_lost_response
@@ -335,8 +400,17 @@ end $$;
 do $$
 declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st timestamptz;i integer;n integer;begin
  perform pg_temp.as_server();
+ -- pin_four_digits: ПИН — ровно 4 цифры; другой ввод не идёт в счёт неудач.
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'12345','10.2.2.2');
+ perform pg_temp.ok(r->>'error'='Введите ПИН из 4 цифр','5 digits: '||r::text);
+ perform pg_temp.ok(public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'88O1','10.2.2.2')->>'error'='Введите ПИН из 4 цифр','letter in PIN');
+ perform pg_temp.ok(public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'880','10.2.2.2')->>'error'='Введите ПИН из 4 цифр','3 digits');
+ perform pg_temp.ok(public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'','10.2.2.2')->>'error'='Введите ПИН из 4 цифр','empty PIN');
+ perform pg_temp.ok(public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'٨٨٠١','10.2.2.2')->>'error'='Введите ПИН из 4 цифр','non-ASCII digits');
+ perform pg_temp.ok(public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),null,'10.2.2.2')->>'error'='Введите ПИН из 4 цифр','null PIN');
+ perform pg_temp.ok((select cardinality(pin_fail_at)=0 and pin_locked_until is null from private.workstations where id=pg_temp.id('w')),'malformed PIN counted as failure');
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');
- perform pg_temp.ok((r->>'userId')::uuid=pg_temp.id('uh') and r->>'email' like 'ws-%' and r->>'name'='QA Хостес','restricted PIN login: '||r::text);
+ perform pg_temp.ok((r->>'userId')::uuid=pg_temp.id('uh') and r->>'email' like 'ws-%' and r->>'name'='QA Хостес','hostess PIN login: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('nope'),'8801','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Станция не узнана','unknown key: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
@@ -489,27 +563,33 @@ declare t jsonb;begin
  raise notice 'PASS: revoke_closes_sessions';
 end $$;
 
--- privileges
+-- privileges: S — только service_role, A — только authenticated.
 do $$
 declare f text;begin
- foreach f in array array['public.workstation_request_create(text,text,text)','public.workstation_request_poll(uuid,text,text)',
+ foreach f in array array['public.workstation_activate(text,text,text)',
   'public.workstation_touch(uuid,text,text,text,uuid)','public.workstation_pin_login(uuid,text,text,text)',
   'public.workstation_session_open(uuid,uuid,uuid)','public.workstation_session_close(uuid,text,uuid)','public.workstation_flag_foreign(uuid)'] loop
   perform pg_temp.ok(not has_function_privilege('authenticated',f,'EXECUTE'),'authenticated can execute '||f);
   perform pg_temp.ok(not has_function_privilege('anon',f,'EXECUTE'),'anon can execute '||f);
   perform pg_temp.ok(has_function_privilege('service_role',f,'EXECUTE'),'service_role cannot execute '||f);
  end loop;
- foreach f in array array['public.workstation_request_find(uuid,text)','public.workstation_request_decide(uuid,uuid,boolean,text)',
+ foreach f in array array['public.workstation_create(uuid,text)','public.workstation_new_code(uuid)',
   'public.workstation_revoke(uuid)','public.workstation_list(uuid)','public.workstation_context()'] loop
   perform pg_temp.ok(has_function_privilege('authenticated',f,'EXECUTE'),'authenticated cannot execute '||f);
   perform pg_temp.ok(not has_function_privilege('anon',f,'EXECUTE'),'anon can execute '||f);
+  perform pg_temp.ok(not has_function_privilege('service_role',f,'EXECUTE'),'service_role can execute '||f);
  end loop;
  foreach f in array array['private.ws_block(uuid,text)','private.ws_match_pin(uuid,text)','private.ws_alert_recipients(uuid)',
-  'private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)'] loop
-  perform pg_temp.ok(not has_function_privilege('authenticated',f,'EXECUTE') and not has_function_privilege('anon',f,'EXECUTE'),'private helper exposed: '||f);
+  'private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)','private.ws_issue_code(uuid,uuid)','private.ws_require_manager(uuid)'] loop
+  perform pg_temp.ok(not has_function_privilege('authenticated',f,'EXECUTE') and not has_function_privilege('anon',f,'EXECUTE')
+   and not has_function_privilege('service_role',f,'EXECUTE'),'private helper exposed: '||f);
  end loop;
- perform pg_temp.ok(not has_table_privilege('authenticated','private.workstation_requests','select') and not has_table_privilege('anon','private.workstation_requests','select'),
-  'workstation_requests exposed');
+ perform pg_temp.ok(not has_table_privilege('authenticated','private.workstation_activation_misses','select')
+  and not has_table_privilege('anon','private.workstation_activation_misses','insert'),'activation misses exposed');
+ -- Поток запросов убран целиком.
+ perform pg_temp.ok(to_regclass('private.workstation_requests') is null and to_regclass('private.workstation_find_misses') is null,'request tables left');
+ perform pg_temp.ok(not exists(select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname='public' and p.proname like 'workstation\_request\_%'),'request functions left');
  raise notice 'PASS: privileges';
 end $$;
 rollback;

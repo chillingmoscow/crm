@@ -108,7 +108,8 @@ export function BookingStepWhen({
             inputMode="numeric"
             value={value.startMin}
             onChange={(startMin) => onChange({ startMin })}
-            options={startOptions(now)}
+            // Время резерва, которое уже не в списке (правка позднего резерва), — тоже вариант.
+            options={withCurrent(startOptions(now), value.startMin)}
             parse={parseStart}
             format={formatClock}
           />
@@ -289,4 +290,9 @@ function MonthCalendar({
       </div>
     </div>
   );
+}
+
+function withCurrent(options: { value: number; label: string }[], current: number | null) {
+  if (current === null || options.some((o) => o.value === current)) return options;
+  return [...options, { value: current, label: formatClock(current) }].sort((x, y) => x.value - y.value);
 }

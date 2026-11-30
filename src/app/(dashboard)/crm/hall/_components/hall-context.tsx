@@ -18,6 +18,8 @@ export type FinderQuery = {
   partySize: number;
   console: boolean;
   vip: boolean;
+  /** «Скоро освободятся»: подсветить столы, где гости заканчивают в ближайшие 30 минут. */
+  soonFree: boolean;
 };
 
 /** С чем открыть «Новую бронь» (`BookingDrawer`): стол и время (минуты дня на экране) с карточки или таймлайна, гость — с карточки гостя. */
@@ -103,6 +105,13 @@ export type HallContextValue = HallDayState & {
   selectedReservationId: string | null;
   /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
   selectReservation: (id: string | null, intent?: ReservationIntent) => void;
+  /**
+   * Стол, подсвеченный после действия (на ~1,4 с): синим — посадка и возврат,
+   * зелёным — «Закрыть стол» (стол освободился). Ставят действия откуда угодно:
+   * карточка, меню правой кнопки, мини-карточка.
+   */
+  flash: { tableId: string; tone: "brand" | "success" } | null;
+  flashTable: (tableId: string, tone?: "brand" | "success") => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

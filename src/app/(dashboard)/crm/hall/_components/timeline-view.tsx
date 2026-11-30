@@ -23,7 +23,9 @@ import { LateArrivalDialog } from "./late-arrival-dialog";
 const LABEL_VAR = "[--tl-label:112px] md:[--tl-label:200px]";
 
 const BAR_KIND: Record<BarKind, string> = {
-  seated: "bg-foreground text-background",
+  // В тёмной теме сплошная светлая плашка слепит в полумраке зала: там — приглушённая
+  // заливка поверх card (непрозрачная, линия «сейчас» под ней не просвечивает).
+  seated: "bg-foreground text-background dark:bg-card dark:[background-image:linear-gradient(hsl(var(--foreground)/0.2),hsl(var(--foreground)/0.2))] dark:text-foreground",
   // Оттенок поверх непрозрачного card: линия «сейчас» под плашкой не просвечивает.
   booked: "border-brand/20 bg-card [background-image:linear-gradient(hsl(var(--brand)/0.1),hsl(var(--brand)/0.1))] text-brand",
   late: "border-amber-500/40 bg-card [background-image:linear-gradient(rgb(245_158_11/0.1),rgb(245_158_11/0.1))] text-amber-700 dark:text-amber-400",
@@ -357,7 +359,8 @@ const TimelineRow = memo(function TimelineRow({
         )}
         {bars.map((bar, i) => (
           <Bar
-            key={`${bar.r.id}:${bar.from}`}
+            // Номер в ключе: частые пересадки за одну минуту дают отрезки с одним началом.
+            key={`${bar.r.id}:${bar.from}:${i}`}
             bar={bar}
             range={range}
             delay={barDelay + i}

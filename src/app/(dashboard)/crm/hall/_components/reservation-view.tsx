@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
-  ScanFace, Timer, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
+  ScanFace, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
@@ -51,12 +51,12 @@ export function tablesTitle(tables: HallTable[]): string {
 
 /**
  * Шапка панели: стол — заголовком, под ним время резерва; у сидящих сегодня — таймер
- * («Сидят 2:06 из 3:00 · пришли в 22:30») и полоска срока под шапкой.
+ * («Сидят 2:06 из 3:00 · пришли в 22:30»). Полоски срока в шапке нет: она сливалась
+ * с подчёркиванием вкладки «Резерв» сразу под шапкой.
  */
 export function useReservationHeader(r: HallDayReservation, tables: HallTable[]): {
   title: string;
   description: string;
-  progress: ReactNode;
 } {
   const { day, nowMin, isToday, today } = useHall();
   const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
@@ -66,20 +66,7 @@ export function useReservationHeader(r: HallDayReservation, tables: HallTable[])
   else if (r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")) {
     description = `${r.state === "finished" ? "Были" : "Сидят"} ${dayText}${formatClock(r.arrivedMin)}–${formatClock(r.finishedMin ?? r.startMin + r.durationMin)}`;
   }
-  const progress = s ? (
-    <span className="block h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-      <span
-        className={cn(
-          "block h-full rounded-full transition-[width,background-color] duration-700 ease-[var(--ease-soft)]",
-          s.tone === "normal" && "bg-foreground",
-          s.tone === "warning" && "bg-amber-500",
-          s.tone === "danger" && "bg-destructive",
-        )}
-        style={{ width: `${Math.round(s.progress * 100)}%` }}
-      />
-    </span>
-  ) : null;
-  return { title: tablesTitle(tables), description, progress };
+  return { title: tablesTitle(tables), description };
 }
 
 type ViewProps = {
@@ -187,19 +174,23 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
   const channel = CHANNEL[r.channel];
   const wants = [r.wants.console ? "PlayStation" : null, r.wants.vip ? "VIP" : null].filter(Boolean).join(" · ");
   const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
-  const end = r.startMin + r.durationMin;
-  const time =
-    r.arrivedMin !== null && r.state === "seated"
-      ? `${dayText}пришли в ${formatClock(r.arrivedMin)} · до ${formatClock(end)}`
-      : r.arrivedMin !== null && r.state === "finished"
-        ? `${dayText}${formatClock(r.arrivedMin)}–${formatClock(r.finishedMin ?? end)}`
-        : `${dayText}${formatClock(r.startMin)}–${formatClock(end)}`;
+  // Время — всегда время резерва; когда пришли и ушли — своей строкой.
+  const arrived = r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")
+    ? [`пришли в ${formatClock(r.arrivedMin)}`, r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null]
+      .filter(Boolean).join(" · ")
+    : null;
   return (
     <DrawerSummary label="Резерв">
-      <DrawerSummaryItem icon={<Clock />} label={r.state === "finished" ? "Были" : r.state === "seated" ? "Сидят" : "Время"}>
-        <span className="tabular-nums">{time}</span>
+      <DrawerSummaryItem icon={<Clock />} label="Время резерва">
+        <span className="tabular-nums">
+          {dayText}{formatClock(r.startMin)}–{formatClock(r.startMin + r.durationMin)} · {formatDuration(r.durationMin)}
+        </span>
       </DrawerSummaryItem>
-      <DrawerSummaryItem icon={<Timer />} label="Продолжительность">{formatDuration(r.durationMin)}</DrawerSummaryItem>
+      {arrived && (
+        <DrawerSummaryItem icon={<UserCheck />} label={r.state === "finished" ? "Были" : "Сидят"}>
+          <span className="tabular-nums">{arrived.charAt(0).toUpperCase() + arrived.slice(1)}</span>
+        </DrawerSummaryItem>
+      )}
       <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
         {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
         {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}

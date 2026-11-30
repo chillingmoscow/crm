@@ -436,7 +436,6 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const viewParts: PanelParts = {
     title: header.title,
     description: header.description,
-    headerBottom: header.progress ?? undefined,
     body: (
       <ReservationViewBody
         r={r}

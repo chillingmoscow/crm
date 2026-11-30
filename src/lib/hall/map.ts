@@ -271,6 +271,7 @@ export function mapHallDay(raw: unknown): HallDay {
       confirmed: v.confirmed === true,
       arrivedMin: min(v.arrivedAt),
       finishedMin: min(v.finishedAt),
+      ...(v.autoFinished === "closing" || v.autoFinished === "reservation_end" ? { autoFinished: v.autoFinished } : {}),
       channel: String(v.channel) as Channel,
       // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
       stints: Array.isArray(v.stints)

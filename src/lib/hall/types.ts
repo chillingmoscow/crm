@@ -55,6 +55,11 @@ export type HallReservation = {
   confirmed: boolean;
   arrivedMin: number | null;
   finishedMin: number | null;
+  /**
+   * Стол закрыт автоматически в конце рабочего дня (миграция 453): время ухода —
+   * по закрытию заведения (`closing`) или по концу резерва (`reservation_end`).
+   */
+  autoFinished?: "closing" | "reservation_end";
   channel: Channel;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];

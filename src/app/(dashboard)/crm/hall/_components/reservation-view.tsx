@@ -187,8 +187,12 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
   const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
   // Время — всегда время резерва; когда пришли и ушли — своей строкой.
   const arrived = r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")
-    ? [`пришли в ${formatClock(r.arrivedMin)}`, r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null]
-      .filter(Boolean).join(" · ")
+    ? [
+      `пришли в ${formatClock(r.arrivedMin)}`,
+      r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null,
+      // Стол закрыл не человек, а конец рабочего дня: время ухода — оценка.
+      r.state === "finished" && r.autoFinished ? autoFinishedText(r.autoFinished) : null,
+    ].filter(Boolean).join(" · ")
     : null;
   return (
     <DrawerSummary label="Резерв">
@@ -502,6 +506,10 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
 }
 
 
+
+/** Пометка автозакрытия в сводке резерва: откуда взято время ухода. */
+const autoFinishedText = (by: "closing" | "reservation_end") =>
+  by === "closing" ? "закрыт автоматически, по закрытию заведения" : "закрыт автоматически, по концу резерва";
 
 const hasHistory = (g: HallGuest) => g.stats.visits + g.stats.noshow + g.stats.cancel > 0;
 

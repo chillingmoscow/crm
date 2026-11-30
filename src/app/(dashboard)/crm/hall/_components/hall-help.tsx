@@ -26,7 +26,7 @@ const STATUSES: { status: DisplayStatus | null; tone?: StatusTone; label: string
   },
   {
     status: null, tone: "warning", label: UNCLOSED_LABEL.seated,
-    rule: "Прошедший день: стол не закрыли. «Закрыть стол» — со временем, когда ушли гости.",
+    rule: "Прошедший день: стол не закрыли. «Закрыть стол» — со временем, когда ушли гости. За час до начала дня такие столы закрываются сами — по закрытию заведения.",
   },
 ];
 

@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 451), «С нами с» (452), пары на разбор дублей (454), перенос из Notion (455). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 451), «С нами с» (452), пары на разбор дублей (454), перенос из Notion и предпочтения из Notion (455). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -682,5 +682,34 @@ declare f text;n text:='qa-notion-'||gen_random_uuid();m uuid:=current_setting('
  exception when raise_exception then if sqlerrm<>'Гость для переноса недоступен — обновите снимок гостей' then raise;end if;end;
  if pg_temp.by_notion(n) is not null then raise exception 'refused import left origin';end if;
  raise notice 'PASS: import denied';
+end $$;
+-- notion prefs (455): кальянные свойства страниц Notion (legacyData.fields и fields дублей страницы) — в карточке с правом
+-- на подробности, по порядку страниц, без пустых и повторов; у объединённых — объединение; без права ключа нет.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;n1 text:='qa-notion-'||gen_random_uuid();n2 text:='qa-notion-'||gen_random_uuid();n3 text:='qa-notion-'||gen_random_uuid();k uuid;d uuid;plain uuid;x jsonb;begin
+ perform pg_temp.imp(jsonb_build_array(
+  pg_temp.nrow(jsonb_build_array(n1,n2),'{"name":"QA Prefs Keep"}',null,jsonb_build_object('legacyData',jsonb_build_object(
+   'fields','{"Крепость":["Средний"],"Любит":["Ягоды"," Цитрус ",""],"Зона":"Веранда","Фрукты":null,"Миксы":"  ","Время посещения":"Вечер","Настольные игры":[{"x":1}]}'::jsonb,
+   'duplicates',jsonb_build_array(jsonb_build_object('notionId',n2,'fields','{"Любит":["Цитрус","Мята"],"Премиум":"Да"}'::jsonb)),
+   'clipped','{"Любит":["Хвост"]}'::jsonb))),
+  pg_temp.nrow(jsonb_build_array(n3),'{"name":"QA Prefs Drop"}',null,
+   '{"createdAt":"2022-01-01T00:00:00Z","legacyData":{"fields":{"Крепость":"Крепкий","Не любит":["Мята"],"Игры PlayStation":["FIFA","FIFA"]}}}')));
+ k:=pg_temp.by_notion(n1);d:=pg_temp.by_notion(n3);plain:=pg_temp.mk('{"name":"QA Prefs Plain"}');
+ perform pg_temp.as_owner();
+ x:=public.crm_guest_detail(va,k);
+ if x->'notionPrefs' is distinct from '{"Крепость":["Средний"],"Любит":["Ягоды","Цитрус","Мята"],"Премиум":["Да"],"Время посещения":["Вечер"]}'::jsonb then raise exception 'notion prefs: %',x->'notionPrefs';end if;
+ if public.crm_guest_detail(va,plain)->'notionPrefs' is distinct from '{}'::jsonb then raise exception 'notion prefs without notion: %',public.crm_guest_detail(va,plain)->'notionPrefs';end if;
+ -- Объединённый гость: страницы обоих, раньше созданная страница Notion — первой.
+ perform public.crm_guest_merge(va,k,d,gen_random_uuid());
+ x:=public.crm_guest_detail(va,k)->'notionPrefs';
+ if x is distinct from '{"Крепость":["Средний","Крепкий"],"Любит":["Ягоды","Цитрус","Мята"],"Не любит":["Мята"],"Премиум":["Да"],"Время посещения":["Вечер"],"Игры PlayStation":["FIFA"]}'::jsonb
+  then raise exception 'notion prefs merged: %',x;end if;
+ if x->'Крепость'->>0<>'Средний' then raise exception 'notion prefs order: %',x->'Крепость';end if;
+ -- Без права на подробности — ключа нет.
+ perform set_config('request.jwt.claim.sub',current_setting('test.m'),true);perform set_config('app.ctx_ready','0',true);
+ update public.role_permissions set granted=false where role_id=(select id from public.roles where code='qa_guest_manager' and venue_id=va) and permission_id=(select id from public.permissions where code='crm.view_guest_details');
+ x:=public.crm_guest_detail(va,k);
+ if x?'notionPrefs' then raise exception 'notion prefs without details permission: %',x->'notionPrefs';end if;
+ raise notice 'PASS: notion prefs';
 end $$;
 rollback;

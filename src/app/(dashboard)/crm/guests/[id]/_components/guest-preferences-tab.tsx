@@ -3,13 +3,15 @@ import type { ReactNode } from "react";
 import { ChefHat, Lock, type LucideIcon } from "lucide-react";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { EmptyState } from "@/components/ui/empty-state";
+import { NOTION_PREF_KEYS } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 
 /**
  * Вкладка «Предпочтения»: что гость любит заказывать. Сейчас — то, что уже
  * собирается из резервов (кальян, приставка и VIP, пожелания). Любимые позиции
  * и категории дадут чеки Quick Resto, миксы и крепость — Telegram-бот; пока их
- * нет, на их месте — тихая плашка «появится», а не пустые поля.
+ * нет, на их месте — тихая плашка «появится», а не пустые поля. Над ними — то, что
+ * перенесли со страниц прежней базы в Notion (только чтение; блока нет, если пусто).
  */
 
 function Chips({ items }: { items: string[] }) {
@@ -45,10 +47,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 export function GuestPreferencesTab({
   canDetails,
+  notionPrefs,
   visits,
   summary,
 }: {
   canDetails: boolean;
+  notionPrefs?: Record<string, string[]>;
   visits: GuestVisits | null;
   summary: GuestVisitSummary | null;
 }) {
@@ -67,8 +71,21 @@ export function GuestPreferencesTab({
         ...(fromVisits.wantsVip ? ["VIP-стол"] : []),
       ]
     : [];
+  const fromNotion = NOTION_PREF_KEYS.flatMap((k) => (notionPrefs?.[k]?.length ? [[k, notionPrefs[k]] as const] : []));
   return (
     <div className="flex flex-col gap-5">
+      {fromNotion.length > 0 && (
+        <ProfileSection title="Из Notion" description="Что записали о госте в прежней базе">
+          <div className="flex flex-col gap-4">
+            {fromNotion.map(([label, items]) => (
+              <Row key={label} label={label}>
+                <Chips items={items} />
+              </Row>
+            ))}
+          </div>
+        </ProfileSection>
+      )}
+
       <ProfileSection title="Кухня и бар" description="Любимые позиции и категории по чекам гостя">
         <Upcoming icon={ChefHat}>Появится, когда подключим чеки Quick Resto</Upcoming>
       </ProfileSection>

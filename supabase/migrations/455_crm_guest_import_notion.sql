@@ -17,6 +17,8 @@ begin;
 --    в той же транзакции. Журнал — одна строка на пакет.
 -- 3. Заполнение пар по телефону — по одному аккаунту (crm_guest_dup_seed_account):
 --    перенос держит блокировку телефонов своего аккаунта и не ждёт чужие.
+-- 4. Кальянные предпочтения из Notion (crm_guest_notion_prefs) — в карточке гостя
+--    (crm_guest_detail пересоздаётся из 452) с правом на подробности, только чтение.
 
 -- 1. Пары по совпадению телефона в одном аккаунте (тело — из 454, crm_guest_dup_seed_phones).
 -- Под исключительной блокировкой телефонов аккаунта; повторная в той же транзакции не ждёт.
@@ -237,12 +239,56 @@ end $$;
 revoke all on function public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb) from public,anon,authenticated;
 grant execute on function public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb) to service_role;
 
--- 5. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего.
+-- 5. Кальянные предпочтения из Notion: свойства страниц гостя (legacyData.fields первой страницы
+-- строки и fields её дублей в legacyData.duplicates) с ключами ниже. Значение — строка, список
+-- строк или null; в ответе — непустые строки без повторов, по порядку страниц Notion (раньше
+-- созданная — первой); у объединённых гостей — страницы обоих. Галочка «да» — «Да».
+-- Порядок ключей в карточке задаёт интерфейс. {} — свойств нет.
+create function private.crm_guest_notion_prefs(acc uuid,gid uuid) returns jsonb language sql stable set search_path='' as $$
+ with pages as(
+  select o.source_created_at,o.external_id,p.n,p.fields from private.crm_guest_origins o
+  cross join lateral(select 0::bigint n,o.data->'fields' fields
+   union all select d.n,d.x->'fields' from jsonb_array_elements(case when jsonb_typeof(o.data->'duplicates')='array' then o.data->'duplicates' else '[]' end) with ordinality d(x,n))p
+  where o.account_id=acc and o.guest_id=gid and o.source='notion' and jsonb_typeof(p.fields)='object'
+ ),vals as(
+  select k.k,trim(case jsonb_typeof(e.x) when 'string' then e.x#>>'{}' when 'number' then e.x#>>'{}' when 'boolean' then case when e.x='true' then 'Да' end end) v,
+   row_number()over(partition by k.k order by p.source_created_at nulls last,p.external_id,p.n,e.n) pos
+  from unnest(array['Крепость','Миксы','Любит','Не любит','Фрукты','Премиум','Любимые зоны','Время посещения','Настольные игры','Игры PlayStation'])k(k)
+  join pages p on p.fields?k.k
+  cross join lateral jsonb_array_elements(case when jsonb_typeof(p.fields->k.k)='array' then p.fields->k.k else jsonb_build_array(p.fields->k.k) end) with ordinality e(x,n)
+ ),firsts as(select distinct on(k,v) k,v,pos from vals where v<>'' order by k,v,pos)
+ select coalesce(jsonb_object_agg(k,list),'{}') from(select k,jsonb_agg(v order by pos) list from firsts group by k)q
+$$;
+revoke all on function private.crm_guest_notion_prefs(uuid,uuid) from public,anon,authenticated,service_role;
+
+-- 6. Карточка гостя — тело из 452, с правом на подробности добавлены notionPrefs.
+create or replace function public.crm_guest_detail(p_venue uuid,p_id uuid,p_before bigint default null) returns jsonb language plpgsql security definer set search_path='' as $$
+declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb;origins jsonb;tz text;detailed boolean:=public.has_permission('crm.view_guest_details');begin
+ select * into g from private.crm_guests where account_id=a and id=p_id;
+ if not found then raise exception 'Гость недоступен';end if;
+ if p_before is not null and p_before<=0 then raise exception 'Некорректная страница истории';end if;
+ -- История гостя — по всем заведениям аккаунта.
+ select coalesce(jsonb_agg(case when detailed then to_jsonb(h) else to_jsonb(h)-array['before_data','after_data','reason'] end order by h.id desc),'[]') into rows from(select id,action,revision,before_data,after_data,actor_name,reason,created_at from private.crm_guest_history where guest_id=g.id and account_id=a and(p_before is null or id<p_before) order by id desc limit 21)h;
+ -- Источники гостя (Notion, Glide, бот) с датами в источнике — только с правом на подробности.
+ if detailed then
+  select c.tz into tz from private.crm_hall_clock(p_venue) c;
+  select coalesce(jsonb_agg(jsonb_build_object('source',o.source,'createdAt',(o.source_created_at at time zone tz)::date,'updatedAt',(o.source_updated_at at time zone tz)::date) order by o.source_created_at nulls last,o.source,o.external_id),'[]') into origins
+   from private.crm_guest_origins o where o.account_id=a and o.guest_id=g.id;
+ end if;
+ return private.crm_guest_projection(g,p_venue,detailed)||jsonb_build_object('history',rows,'canManage',public.has_permission('crm.manage_guests') and detailed,'canDetails',detailed)
+  ||case when detailed then jsonb_build_object('origins',origins,'notionPrefs',private.crm_guest_notion_prefs(a,g.id)) else '{}'::jsonb end;
+end $$;
+
+-- 7. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего; create or replace
+-- сохраняет прежние права карточки гостя — проверяем, что они те же, что в 452.
 do $$declare f text;begin
  foreach f in array array['public.crm_guest_import_snapshot(uuid)','public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_dup_seed_account(uuid)','private.crm_guest_dup_seed_phones()','private.crm_iso_ts(text)'] loop
+ if has_function_privilege('anon','public.crm_guest_detail(uuid,uuid,bigint)','execute') or not has_function_privilege('authenticated','public.crm_guest_detail(uuid,uuid,bigint)','execute') then
+  raise exception 'Права на функцию гостей не применились: public.crm_guest_detail(uuid,uuid,bigint)';
+ end if;
+ foreach f in array array['private.crm_guest_dup_seed_account(uuid)','private.crm_guest_dup_seed_phones()','private.crm_iso_ts(text)','private.crm_guest_notion_prefs(uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;
 end $$;

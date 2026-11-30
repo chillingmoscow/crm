@@ -114,7 +114,25 @@ export type GuestDetail = Guest & {
   today?: string | null;
   /** Источники гостя, ранние сверху. Только с правом на подробности: без него — `undefined`, а не «источников нет». */
   origins?: GuestOrigin[];
+  /**
+   * Кальянные предпочтения со страниц Notion: свойство («Крепость», «Миксы», …) → значения.
+   * Только с правом на подробности; `{}` — свойств нет. Порядок свойств — `NOTION_PREF_KEYS`.
+   */
+  notionPrefs?: Record<string, string[]>;
 };
+/** Свойства Notion для блока «Из Notion» во вкладке «Предпочтения» — в этом порядке. */
+export const NOTION_PREF_KEYS = [
+  "Крепость",
+  "Миксы",
+  "Любит",
+  "Не любит",
+  "Фрукты",
+  "Премиум",
+  "Любимые зоны",
+  "Время посещения",
+  "Настольные игры",
+  "Игры PlayStation",
+] as const;
 export type GuestFilters = {
   search: string;
   group: string;

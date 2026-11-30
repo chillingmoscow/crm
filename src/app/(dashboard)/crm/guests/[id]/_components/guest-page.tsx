@@ -532,7 +532,12 @@ export function GuestPage({
           </TabsContent>
 
           <TabsContent value="preferences">
-            <GuestPreferencesTab canDetails={guest.canDetails} visits={visitsError ? null : visits} summary={summary} />
+            <GuestPreferencesTab
+              canDetails={guest.canDetails}
+              notionPrefs={guest.notionPrefs}
+              visits={visitsError ? null : visits}
+              summary={summary}
+            />
           </TabsContent>
 
           <TabsContent value="visits">

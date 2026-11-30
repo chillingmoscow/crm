@@ -1,5 +1,5 @@
 import "server-only";
-import { isAuthApiError, isAuthSessionMissingError } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError } from "@supabase/supabase-js";
 import { cookies, headers } from "next/headers";
 import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -13,6 +13,9 @@ import {
   sessionIdFromAccessToken,
   stationCookieOptions,
 } from "./key";
+import { clientIp } from "./ip";
+
+export { clientIp };
 
 /**
  * Серверная часть рабочей станции: ключ в cookie, вход по ПИНу, выход.
@@ -39,17 +42,6 @@ const TOUCH_STATUSES = new Set<WorkstationTouch["status"]>([
   "revoked",
 ]);
 
-/**
- * Внешний адрес клиента: первый адрес из `x-forwarded-for`, иначе `x-real-ip`.
- * Без адреса база считает частоту попыток в одной общей корзине, поэтому его
- * передают во все функции станции, которые принимают `p_ip`.
- */
-export function clientIp(h: Headers): string | null {
-  const forwarded = h.get("x-forwarded-for")?.split(",")[0]?.trim();
-  const ip = forwarded || h.get("x-real-ip")?.trim();
-  return ip ? ip.slice(0, 64) : null;
-}
-
 /** Ключ станции из cookie этого браузера или `null`, если его нет или он битый. */
 export async function readStation(): Promise<{ stationId: string; secret: string } | null> {
   const store = await cookies();
@@ -63,6 +55,13 @@ export async function readStation(): Promise<{ stationId: string; secret: string
  * 15 минут и сразу после входа по ПИНу. Менять ключ можно только из явных
  * точек (вход по ПИНу, страница станции, сигнал присутствия): параллельные
  * запросы со сменой ключа выглядели бы для базы как копия ключа.
+ *
+ * Cookie пишется только при `rotate` — с новым сроком 400 дней. Отдельно её
+ * не продлеваем: пока станцией пользуются, ключ меняется не реже раза в
+ * 15 минут, и это и есть «продлевается при использовании». Продление на `ok`
+ * опасно: в первые 30 с после смены база отвечает `ok` и на прежний ключ, и
+ * запоздавший ответ вернул бы в браузер старый ключ — станция заблокировала
+ * бы сама себя как копию.
  *
  * `ok` от базы не значит, что вход пользователя жив: пропавший вход база
  * закрывает молча и отвечает `ok` по ключу. Вход проверяют отдельно.
@@ -86,12 +85,9 @@ export async function touchStation(opts: {
   if (error) throw new Error(errorText(error, "Не удалось проверить рабочую станцию"));
 
   const touch = parseTouch(data);
-  const store = await cookies();
   if (touch.status === "rotate" && nextSecret) {
+    const store = await cookies();
     store.set(WS_KEY_COOKIE, formatStationCookie(station.stationId, nextSecret), stationCookieOptions());
-  } else if (touch.status === "ok") {
-    // Продлить срок: Chrome держит cookie не дольше 400 дней.
-    store.set(WS_KEY_COOKIE, formatStationCookie(station.stationId, station.secret), stationCookieOptions());
   }
   return touch;
 }
@@ -148,6 +144,11 @@ export async function openPinSession(
   }
 
   const supabase = await createClient();
+  // Прежний вход в этом браузере закрываем, а не бросаем: verifyOtp только
+  // перезапишет cookie, а строка в auth.sessions осталась бы жить. Прежний
+  // вход станции session_open ниже и так закроет как «replaced».
+  if (await currentSessionId(supabase)) await signOutHere(supabase);
+
   let accessToken: string | null = null;
   try {
     const { data: verified, error: verifyError } = await supabase.auth.verifyOtp({
@@ -179,6 +180,9 @@ export async function openPinSession(
   }
 
   // session_open сбросил время смены ключа: этот touch сменит ключ сразу.
+  // Исключение — первые 30 с после предыдущей смены: если браузер ещё шлёт
+  // прежний ключ, база отвечает `ok` без смены (иначе приняла бы запросы,
+  // ушедшие до смены, за копию). Это нормально: ключ сменит следующий touch.
   let touch: WorkstationTouch;
   try {
     touch = await touchStation({ sessionId, rotate: true });
@@ -207,15 +211,19 @@ export async function closeStationSession(
   reason: StationCloseReason,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const supabase = await createClient();
-  // getClaims проверяет токен (у GoTrue), а не верит cookie на слово: по
-  // session_id из подделанного токена закрылся бы чужой вход.
-  // Отказ GoTrue (вход уже закрыт, токен не принят) — просто выходим; а при
-  // сетевом сбое лучше повторить, чем выйти, оставив вход станции открытым.
-  const { data, error: claimsError } = await supabase.auth.getClaims();
-  if (claimsError && !isAuthApiError(claimsError) && !isAuthSessionMissingError(claimsError)) {
-    return { ok: false, error: "Не удалось завершить работу. Попробуйте ещё раз" };
+  let sessionId: string | null = null;
+  try {
+    // getClaims проверяет токен (у GoTrue), а не верит cookie на слово: по
+    // session_id из подделанного токена закрылся бы чужой вход.
+    const { data, error } = await supabase.auth.getClaims();
+    // Сетевой сбой — повторить: выход без базы оставил бы вход станции открытым.
+    if (error && isAuthRetryableFetchError(error)) {
+      return { ok: false, error: "Не удалось завершить работу. Попробуйте ещё раз" };
+    }
+    sessionId = sessionIdFromClaims(data?.claims);
+  } catch {
+    // Токен не принят (в том числе AuthInvalidJwtError) — входа нет, только выходим.
   }
-  const sessionId = sessionIdFromClaims(data?.claims);
 
   if (sessionId) {
     const admin = createAdminClient();
@@ -230,6 +238,18 @@ export async function closeStationSession(
   return { ok: true };
 }
 
+/** session_id текущего входа по проверенному токену; `null`, если входа нет. */
+async function currentSessionId(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getClaims();
+    return sessionIdFromClaims(data?.claims);
+  } catch {
+    return null;
+  }
+}
+
 function sessionIdFromClaims(claims: unknown): string | null {
   if (!claims || typeof claims !== "object") return null;
   const id = (claims as { session_id?: unknown }).session_id;
@@ -241,14 +261,12 @@ async function closeOpenedSession(
   supabase: Awaited<ReturnType<typeof createClient>>,
   sessionId: string,
 ): Promise<void> {
-  try {
-    await createAdminClient().rpc("workstation_session_close", {
-      p_session: sessionId,
-      p_reason: "manual",
-    });
-  } catch {
-    // signOut ниже всё равно гасит вход в этом браузере
-  }
+  const { error } = await createAdminClient().rpc("workstation_session_close", {
+    p_session: sessionId,
+    p_reason: "manual",
+  });
+  // signOut ниже всё равно гасит вход в этом браузере; ошибку — только в лог.
+  if (error) console.error("workstation_session_close (откат входа)", error.code, error.message);
   await signOutHere(supabase);
 }
 

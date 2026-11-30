@@ -57,19 +57,4 @@ export function stationCookieOptions(): {
   };
 }
 
-/**
- * claim `session_id` из payload JWT. Подпись не проверяется: токен только что
- * выдал GoTrue на этом же сервере, а не прислал браузер.
- */
-export function sessionIdFromAccessToken(token: string): string | null {
-  const payload = token.split(".")[1];
-  if (!payload) return null;
-  try {
-    const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-    if (!claims || typeof claims !== "object") return null;
-    const id = (claims as { session_id?: unknown }).session_id;
-    return typeof id === "string" && id ? id : null;
-  } catch {
-    return null;
-  }
-}
+export { sessionIdFromAccessToken } from "../auth/jwt.ts";

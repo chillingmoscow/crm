@@ -340,6 +340,24 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  raise notice 'PASS: dup seed';
 end $$;
 
+-- dup seed crowded: номер у 12 живых гостей — заглушка, пар нет (ни при заполнении, ни при переносе);
+-- у 10 — пары есть (предел — больше 10); у двух — одна пара.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;crowd uuid[]:='{}';ten uuid[]:='{}';x uuid;y uuid;n bigint;begin
+ crowd:=crowd||pg_temp.mk('{"name":"QA Crowded 0","contacts":"+7 903 555-04-70"}','9035550470');
+ for i in 1..11 loop crowd:=crowd||pg_temp.mk(jsonb_build_object('name','QA Crowded '||i,'contacts','8 903 555 04 70'));end loop;
+ ten:=ten||pg_temp.mk('{"name":"QA Ten 0","contacts":"+7 903 555-04-72"}','9035550472');
+ for i in 1..9 loop ten:=ten||pg_temp.mk(jsonb_build_object('name','QA Ten '||i,'contacts','8 903 555 04 72'));end loop;
+ x:=pg_temp.mk('{"name":"QA Pair X","contacts":"+7 903 555-04-71"}','9035550471');y:=pg_temp.mk('{"name":"QA Pair Y","contacts":"89035550471"}');
+ perform private.crm_guest_dup_seed_phones();
+ perform private.crm_guest_dup_seed_account(a);
+ if exists(select 1 from private.crm_guest_dup_reviews where account_id=a and(guest_a=any(crowd) or guest_b=any(crowd))) then raise exception 'dup seed crowded: pairs on placeholder';end if;
+ select count(*) into n from private.crm_guest_dup_reviews where account_id=a and source='phone_conflict' and guest_a=any(ten) and guest_b=any(ten);
+ if n<>9 then raise exception 'dup seed crowded: 10 guests gave % pairs',n;end if;
+ if (select count(*) from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y) and source='phone_conflict')<>1 then raise exception 'dup seed crowded: pair of two missing';end if;
+ raise notice 'PASS: dup seed crowded';
+end $$;
+
 -- dup keep: «разные гости» — пара закрыта как kept, в списке её нет, одна строка журнала; повтор запроса — тот же ответ.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;p uuid;req uuid:=gen_random_uuid();res jsonb;l public.audit_logs;cnt integer;begin
@@ -435,6 +453,10 @@ end $$;
 -- dup repoint race: пока слияние переводит B–X в A–X, параллельное слияние успело создать A–X.
 -- Гонку изображает триггер: перед переводом он вставляет целевую пару — перевод упирается в
 -- уникальность и закрывает B–X как merged, без английского «duplicate key».
+-- Триггер на общей таблице берёт её блокировку до конца транзакции: блок — в точке сохранения,
+-- откат к ней сразу снимает блокировку; ждать чужие блокировки — не дольше 5 с.
+savepoint race;
+set local lock_timeout='5s';
 create function pg_temp.dup_race() returns trigger language plpgsql as $f$
 begin
  if (new.guest_a,new.guest_b) is distinct from (old.guest_a,old.guest_b) then
@@ -454,6 +476,7 @@ declare va uuid:=current_setting('test.va')::uuid;ga uuid;gb uuid;gx uuid;bx uui
  if (select merged_into from private.crm_guests where id=gb) is distinct from ga then raise exception 'repoint race: merge rolled back';end if;
  raise notice 'PASS: dup repoint race';
 end $$;
+rollback to savepoint race;
 
 -- dup owner only: не-владелец со всеми правами на гостей не видит пары и не решает; функции — только для authenticated.
 do $$
@@ -598,16 +621,29 @@ declare a uuid:=current_setting('test.a')::uuid;n3 text:=current_setting('test.n
  raise notice 'PASS: import reviews';
 end $$;
 
--- import partial: часть страниц строки уже перенесена — недостающие привязываются к той же карточке, анкета и заметки не трогаются;
+-- import partial: часть страниц строки уже перенесена — недостающие привязываются к той же карточке со своими свойствами
+-- и заметками, которых у карточки нет; анкета не трогается; повтор строки — пропуск без новых заметок;
 -- страницы в разных карточках — отказ.
 do $$
-declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n1');n3 text:=current_setting('test.n3');x uuid;nn text:='qa-notion-'||gen_random_uuid();res jsonb;rev integer;notes bigint;begin
+declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n1');n2 text:=current_setting('test.n2');n3 text:=current_setting('test.n3');x uuid;
+ nn text:='qa-notion-'||gen_random_uuid();nf text:='qa-notion-'||gen_random_uuid();rw jsonb;res jsonb;rev integer;notes bigint;begin
  x:=pg_temp.by_notion(n1);rev:=(select revision from private.crm_guests where id=x);select count(*) into notes from private.crm_guest_notes where guest_id=x;
- res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,nn),'{"name":"QA Notion New","work":"Другое"}',null,
-  jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','ещё','createdAt','2022-01-01T12:00:00Z'))))));
- if res is distinct from '{"created":0,"enriched":0,"skipped":0,"partial":1,"notes":0,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import partial result: %',res;end if;
+ -- Заметка «любит веранду» уже перенесена с первой страницы — не повторяется; «ещё» — новая.
+ rw:=pg_temp.nrow(jsonb_build_array(n1,nn),'{"name":"QA Notion New","work":"Другое"}',null,
+  jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','Из Notion: любит веранду','createdAt','2022-01-01T12:00:00Z'),jsonb_build_object('body','ещё','createdAt','2022-01-01T12:00:00Z')),
+   'legacyData',jsonb_build_object('fields','{"Имя":"QA Notion New"}'::jsonb,'duplicates',jsonb_build_array(jsonb_build_object('notionId',nn,'fields','{"Кальян":"Мята"}'::jsonb)))));
+ res:=pg_temp.imp(jsonb_build_array(rw));
+ if res is distinct from '{"created":0,"enriched":0,"skipped":0,"partial":1,"notes":1,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import partial result: %',res;end if;
  if pg_temp.by_notion(nn) is distinct from x or (select source_created_at from private.crm_guest_origins where account_id=a and source='notion' and external_id=nn)<>'2021-05-06T10:00:00Z'::timestamptz then raise exception 'import partial origin';end if;
- if (select revision from private.crm_guests where id=x)<>rev or (select local_data->>'work' from private.crm_guests where id=x)<>'Банк' or (select count(*) from private.crm_guest_notes where guest_id=x)<>notes then raise exception 'import partial touched guest';end if;
+ if (select data from private.crm_guest_origins where account_id=a and source='notion' and external_id=nn) is distinct from '{"fields":{"Кальян":"Мята"}}'::jsonb then raise exception 'import partial origin data: %',(select data from private.crm_guest_origins where account_id=a and source='notion' and external_id=nn);end if;
+ if (select revision from private.crm_guests where id=x)<>rev or (select local_data->>'work' from private.crm_guests where id=x)<>'Банк' then raise exception 'import partial touched guest';end if;
+ if (select count(*) from private.crm_guest_notes where guest_id=x)<>notes+1 or (select count(*) from private.crm_guest_notes where guest_id=x and body='ещё' and author_id is null)<>1 then raise exception 'import partial notes';end if;
+ -- Повтор той же строки — пропуск, заметок не прибавилось.
+ if pg_temp.imp(jsonb_build_array(rw))->>'skipped'<>'1' or (select count(*) from private.crm_guest_notes where guest_id=x)<>notes+1 then raise exception 'import partial rerun';end if;
+ -- Новая первая страница при уже перенесённом дубле — свойства первой без дублей, которые уже есть.
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(nf,n2),'{"name":"QA Notion New"}',null,
+  jsonb_build_object('legacyData',jsonb_build_object('fields','{"A":1}'::jsonb,'duplicates',jsonb_build_array(jsonb_build_object('notionId',n2,'fields','{"B":2}'::jsonb)))))));
+ if res->>'partial'<>'1' or pg_temp.by_notion(nf) is distinct from x or (select data from private.crm_guest_origins where account_id=a and source='notion' and external_id=nf) is distinct from '{"fields":{"A":1}}'::jsonb then raise exception 'import partial first page: % %',res,(select data from private.crm_guest_origins where account_id=a and source='notion' and external_id=nf);end if;
  -- Знакомые по новой странице находят карточку.
  if pg_temp.imp('[]',jsonb_build_array(jsonb_build_object('a',nn,'b',current_setting('test.n4'))))->>'friends'<>'1' then raise exception 'import partial friend';end if;
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,n3,'qa-notion-'||gen_random_uuid()),'{"name":"QA"}')));raise exception 'pages of two guests accepted';
@@ -664,6 +700,9 @@ declare f text;n text:='qa-notion-'||gen_random_uuid();m uuid:=current_setting('
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','x','createdAt','2022-13-01T00:00:00Z'))))));raise exception 'bad note date accepted';
  exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
  if private.crm_iso_ts('2024-02-29T23:59:59.123+03:00') is distinct from '2024-02-29T20:59:59.123Z'::timestamptz or private.crm_iso_ts('2023-02-29T00:00Z') is not null then raise exception 'crm_iso_ts';end if;
+ -- Месяц вне 1–12 и день вне месяца — null, без ошибки make_date.
+ if private.crm_iso_ts('2024-13-01T00:00Z') is not null or private.crm_iso_ts('2024-00-10T00:00Z') is not null or private.crm_iso_ts('2024-04-31T00:00Z') is not null
+  or private.crm_iso_ts('1800-01-01T00:00Z') is not null or private.crm_iso_ts('не дата') is not null then raise exception 'crm_iso_ts bounds';end if;
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,jsonb_build_object('notes',(select jsonb_agg(jsonb_build_object('body','x','createdAt','2022-01-01T00:00:00Z')) from generate_series(1,51))))));raise exception '51 notes accepted';
  exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA","cars":["А1"]}')));raise exception 'cars in patch accepted';

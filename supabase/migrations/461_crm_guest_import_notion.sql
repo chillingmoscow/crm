@@ -9,7 +9,7 @@ begin;
 -- 2. crm_guest_import_notion — пакет до 1000 строк. Страница, уже перенесённая
 --    (crm_guest_origins, source='notion'), пропускается — повтор пакета безопасен; если
 --    перенесена только часть страниц строки (дубли страницы в Notion), недостающие
---    привязываются к той же карточке. Строка
+--    привязываются к той же карточке со своими свойствами и новыми заметками. Строка
 --    с guestId дополняет карточку по правилу склейки (crm_guest_merge_data, 458) так же,
 --    как слияние: имя, контакты и дата рождения из Quick Resto не перекрываются; без
 --    guestId — новый гость заведения. Заметки Notion — заметки без автора. Затем знакомые
@@ -22,14 +22,18 @@ begin;
 
 -- 1. Пары по совпадению телефона в одном аккаунте (тело — из 460, crm_guest_dup_seed_phones).
 -- Под исключительной блокировкой телефонов аккаунта; повторная в той же транзакции не ждёт.
+-- Номер больше чем у 10 живых гостей аккаунта — заглушка, пар по нему нет (как в 460).
 create function private.crm_guest_dup_seed_account(acc uuid) returns integer language plpgsql set search_path='' as $$
-declare n integer;begin
+declare n integer;crowded_max constant integer:=10;begin
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||acc,0));
+ with eff as(
+  select g.id,g.phone_key,coalesce(g.phone_key,private.crm_guest_phone_of(g.id)) k
+  from private.crm_guests g where g.account_id=acc and g.archived_at is null
+ ),crowded as(select k from eff where k is not null group by k having count(*)>crowded_max)
  insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source)
- select g.account_id,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
- from private.crm_guests g cross join lateral(select private.crm_guest_phone_of(g.id) k)p
- join private.crm_guests o on o.account_id=g.account_id and o.phone_key=p.k and o.archived_at is null and o.id<>g.id
- where g.account_id=acc and g.phone_key is null and g.archived_at is null and p.k is not null
+ select acc,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
+ from eff g join eff o on o.phone_key=g.k and o.id<>g.id
+ where g.phone_key is null and g.k is not null and not exists(select 1 from crowded c where c.k=g.k)
  on conflict do nothing;
  get diagnostics n=row_count;
  return n;
@@ -46,12 +50,14 @@ revoke all on function private.crm_guest_dup_seed_phones() from public,anon,auth
 
 -- 2. Дата из Notion (ISO с поясом) или null, если строка не дата: без исключения и без
 -- английского текста Postgres, как у «2021-02-30T00:00Z».
+-- Проверки — по шагам: make_date вызывается, только когда год и месяц уже проверены.
 create function private.crm_iso_ts(t text) returns timestamptz language plpgsql stable set search_path='' as $$
 declare m text[];begin
  m:=regexp_match(t,'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(Z|[+-](\d{2})(?::?(\d{2}))?)$');
- if m is null or m[1]::integer not between 1900 and 2100 or m[2]::integer not between 1 and 12 or m[3]::integer<1
-  or m[3]::integer>extract(day from make_date(m[1]::integer,m[2]::integer,1)+interval '1 month'-interval '1 day')
+ if m is null then return null;end if;
+ if m[1]::integer not between 1900 and 2100 or m[2]::integer not between 1 and 12 or m[3]::integer<1
   or m[4]::integer>23 or m[5]::integer>59 or coalesce(m[6]::integer,0)>59 or coalesce(m[8]::integer,0)>14 or coalesce(m[9]::integer,0)>59 then return null;end if;
+ if m[3]::integer>extract(day from make_date(m[1]::integer,m[2]::integer,1)+interval '1 month'-interval '1 day') then return null;end if;
  return t::timestamptz;
 end $$;
 revoke all on function private.crm_iso_ts(text) from public,anon,authenticated,service_role;
@@ -81,7 +87,7 @@ grant execute on function public.crm_guest_import_snapshot(uuid) to service_role
 -- Неизвестная страница или гость в знакомых и парах — пропуск (строка могла не перенестись).
 -- Даты — не позже завтрашнего дня. phoneConflicts — новые пары по телефону с гостями пакета.
 create function public.crm_guest_import_notion(p_venue uuid,p_actor uuid,p_rows jsonb,p_friends jsonb,p_reviews jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid;owner uuid;actor text;r jsonb;patch jsonb;g private.crm_guests;gid uuid;before_data jsonb;after_data jsonb;eff jsonb;merged jsonb;lpatch jsonb;fld text;
+declare a uuid;owner uuid;actor text;r jsonb;patch jsonb;dups jsonb;g private.crm_guests;gid uuid;before_data jsonb;after_data jsonb;eff jsonb;merged jsonb;lpatch jsonb;fld text;
  new_cars text[];car text;ids text[];missing text[];found_guests uuid[];touched uuid[]:='{}';phones_before integer;partial_n integer:=0;last_day integer;created_n integer:=0;enriched_n integer:=0;skipped_n integer:=0;notes_n integer:=0;friends_n integer:=0;reviews_n integer:=0;phones_n integer;n integer;res jsonb;
  uuid_re constant text:='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
  row_keys constant text[]:=array['notionIds','createdAt','updatedAt','guestId','patch','cars','faceId','notes','legacyData'];
@@ -131,15 +137,32 @@ declare a uuid;owner uuid;actor text;r jsonb;patch jsonb;g private.crm_guests;gi
   -- Машины проверяются тем же правилом, что в карточке.
   perform private.crm_validate_guest_patch(jsonb_build_object('cars',r->'cars'),a,p_venue);
   -- Уже перенесённые страницы строки: все — пропуск; часть — недостающие привязываются к той
-  -- же карточке (иначе их знакомые и пары потеряются); разные карточки — отказ.
+  -- же карточке (иначе их знакомые и пары потеряются) со своими свойствами и заметками,
+  -- анкета не трогается; разные карточки — отказ.
   select array_agg(distinct guest_id) into found_guests from private.crm_guest_origins where account_id=a and source='notion' and external_id=any(ids);
   if cardinality(found_guests)>1 then raise exception 'Страницы Notion уже перенесены в разные карточки';end if;
   if cardinality(found_guests)=1 then
    missing:=array(select i from unnest(ids)i where not exists(select 1 from private.crm_guest_origins o where o.account_id=a and o.source='notion' and o.external_id=i));
    if cardinality(missing)=0 then skipped_n:=skipped_n+1;continue;end if;
+   -- Свойства — как при полном переносе, но только новых страниц: первая страница строки
+   -- несёт legacyData со свойствами дублей среди новых; новый дубль при уже перенесённой
+   -- первой — свои свойства из legacyData.duplicates.
+   dups:=case when jsonb_typeof(r->'legacyData'->'duplicates')='array' then r->'legacyData'->'duplicates' else '[]' end;
    insert into private.crm_guest_origins(account_id,guest_id,source,external_id,source_created_at,source_updated_at,data)
-    select a,found_guests[1],'notion',i,private.crm_iso_ts(r->>'createdAt'),private.crm_iso_ts(r->>'updatedAt'),case when i=ids[1] then r->'legacyData' else '{}' end
+    select a,found_guests[1],'notion',i,private.crm_iso_ts(r->>'createdAt'),private.crm_iso_ts(r->>'updatedAt'),
+     case when i=ids[1] then((r->'legacyData')-'duplicates')||coalesce((select case when count(*)>0 then jsonb_build_object('duplicates',jsonb_agg(d.x order by d.n)) end
+       from jsonb_array_elements(dups) with ordinality d(x,n) where d.x->>'notionId'=any(missing)),'{}')
+      when ids[1]=any(missing) then '{}'
+      else coalesce((select jsonb_build_object('fields',d.x->'fields') from jsonb_array_elements(dups) with ordinality d(x,n) where d.x->>'notionId'=i order by d.n limit 1),'{}') end
     from unnest(missing)i;
+   -- Заметки строки, которых у карточки ещё нет (без автора, тот же текст и дата): заметки
+   -- уже перенесённых страниц не повторяются. Повтор пакета сюда не доходит — все страницы
+   -- строки уже привязаны, строка пропускается.
+   insert into private.crm_guest_notes(account_id,guest_id,venue_id,body,author_id,created_at)
+    select a,found_guests[1],p_venue,trim(e->>'body'),null,private.crm_iso_ts(e->>'createdAt') from jsonb_array_elements(r->'notes')e
+    where not exists(select 1 from private.crm_guest_notes x where x.account_id=a and x.guest_id=found_guests[1] and x.author_id is null
+     and x.body=trim(e->>'body') and x.created_at=private.crm_iso_ts(e->>'createdAt'));
+   get diagnostics n=row_count;notes_n:=notes_n+n;
    partial_n:=partial_n+1;continue;
   end if;
 
@@ -153,7 +176,9 @@ declare a uuid;owner uuid;actor text;r jsonb;patch jsonb;g private.crm_guests;gi
    before_data:=private.crm_guest_data(g,p_venue);
    -- Как слияние (crm_guest_merge_core, 458): склеивается то, что показывает карточка (Quick
    -- Resto + свои), в local_data — только поля, которые после склейки показывались бы иначе;
-   -- день, месяц и год — вместе.
+   -- день, месяц и год — вместе. Контакты с новыми строками из Notion ложатся в local_data
+   -- целиком, вместе с номерами из Quick Resto, — дальше их не перекрывают правки контактов в
+   -- Quick Resto (как у слияния, 460).
    eff:=(private.crm_guest_source(g,p_venue)||g.local_data)-per_venue;
    merged:=private.crm_guest_merge_data(eff,patch);
    lpatch:='{}';

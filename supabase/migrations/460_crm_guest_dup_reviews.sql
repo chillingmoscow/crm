@@ -33,18 +33,24 @@ revoke all on private.crm_guest_dup_reviews from public,anon,authenticated,servi
 
 -- 2. Пары из совпадений телефона: живой гость без ключа, чей номер — ключ другого живого
 -- гостя. Повторный вызов не дублирует пары и не открывает решённые.
+-- Номер больше чем у 10 живых гостей аккаунта (с ключом или без) — заглушка вроде
+-- «+7 000…»: пар по нему нет, как и в плане переноса Notion (PHONE_CLUSTERS_MAX в
+-- src/lib/guests/notion-import.ts — тот же предел).
 -- По аккаунту — под исключительной блокировкой телефонов аккаунта (как чтение Quick Resto):
 -- слияние и правка карточки берут её разделяемой, поэтому заполнение их дожидается, а
 -- вставка (новый снимок после блокировки) уже не видит гостей, ушедших в архив слиянием.
 create function private.crm_guest_dup_seed_phones() returns integer language plpgsql set search_path='' as $$
-declare acc uuid;n integer;total integer:=0;begin
+declare acc uuid;n integer;total integer:=0;crowded_max constant integer:=10;begin
  for acc in select distinct account_id from private.crm_guests where phone_key is null and archived_at is null order by account_id loop
   perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||acc,0));
+  with eff as(
+   select g.id,g.phone_key,coalesce(g.phone_key,private.crm_guest_phone_of(g.id)) k
+   from private.crm_guests g where g.account_id=acc and g.archived_at is null
+  ),crowded as(select k from eff where k is not null group by k having count(*)>crowded_max)
   insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source)
-  select g.account_id,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
-  from private.crm_guests g cross join lateral(select private.crm_guest_phone_of(g.id) k)p
-  join private.crm_guests o on o.account_id=g.account_id and o.phone_key=p.k and o.archived_at is null and o.id<>g.id
-  where g.account_id=acc and g.phone_key is null and g.archived_at is null and p.k is not null
+  select acc,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
+  from eff g join eff o on o.phone_key=g.k and o.id<>g.id
+  where g.phone_key is null and g.k is not null and not exists(select 1 from crowded c where c.k=g.k)
   on conflict do nothing;
   get diagnostics n=row_count;total:=total+n;
  end loop;
@@ -138,6 +144,10 @@ declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;
   revision=revision+1,updated_at=now() where id=p_drop returning * into d;
  -- Что оставляемый показывает после переноса связей; разница с итогом склейки — в local_data.
  -- День, месяц и год пишутся вместе (null перекрывает год из Quick Resto).
+ -- Контакты: если у второго есть строки, которых у оставляемого нет, в local_data ложится весь
+ -- склеенный текст — вместе с номерами из Quick Resto. Карточка дальше показывает его, и
+ -- последующие правки контактов в Quick Resto его не перекрывают (так и задумано: строки
+ -- второго не должны пропасть при следующей синхронизации; в справке это сказано).
  eff:=(private.crm_guest_source(k,v)||k.local_data)-per_venue;
  for fld in select x from jsonb_object_keys(merged)x where x<>all(array['logins','cars']||birth) loop
   if merged->fld is distinct from eff->fld then patch:=patch||jsonb_build_object(fld,merged->fld);end if;

@@ -254,15 +254,17 @@ test("planNotionImport no phone", () => {
   assert.ok(plan.rows.every((r) => r.guestId === null));
 });
 
-test("planNotionImport: без имени — «Гость из Notion», отдельной строкой", () => {
+test("planNotionImport: без имени — не переносится", () => {
   const plan = planNotionImport(
     [card({ "Имя / Фамилия": "  ", "Телефон": PHONE }), card({ "Имя / Фамилия": null, "Телефон": PHONE }), card({ "Имя / Фамилия": "Иван", "Телефон": PHONE })],
     [],
   );
-  assert.equal(plan.rows.length, 3);
-  assert.equal(plan.rows[0].patch.name, "Гость из Notion");
-  assert.equal(plan.rows[1].patch.name, "Гость из Notion");
+  assert.equal(plan.rows.length, 1);
+  assert.equal(plan.rows[0].patch.name, "Иван");
+  assert.equal(plan.stats.cards, 3);
   assert.equal(plan.stats.noName, 2);
+  assert.equal(plan.stats.mergedCards, 0);
+  assert.equal(plan.reviews.length, 0);
   for (const r of plan.rows) assertRpcRow(toRpcRow(r));
 });
 

@@ -44,7 +44,7 @@ export type NotionCardRow = {
   /** Имя со страницы (обрезанное), "" — если не указано: по нему сравниваются карточки. */
   name: string;
   phoneKey: string | null;
-  /** Анкета для p_rows.patch; без имени — «Гость из Notion». */
+  /** Анкета для p_rows.patch; пустое имя — страница не переносится (planNotionImport). */
   patch: Record<string, unknown>;
   cars: string[];
   faceId: boolean | null;
@@ -85,13 +85,13 @@ export type NotionImportPlan = {
     notes: number;
     photos: number;
     noPhone: number;
+    /** Страницы без имени: не переносятся. */
     noName: number;
     /** Номера, на которых больше 10 кластеров: пар на разбор по ним нет. */
     crowdedPhones: number;
   };
 };
 
-export const NOTION_NO_NAME = "Гость из Notion";
 export const NOTION_EXCEPTION_NOTE = "В Notion отмечен как гость с исключениями из правил";
 
 const NAME = "Имя / Фамилия";
@@ -252,7 +252,8 @@ export function cardToRow(card: NotionGuestCard): NotionCardRow {
   const patch: Record<string, unknown> = {};
 
   const name = clip(text(props[NAME]) ?? "", NAME_MAX);
-  patch.name = name || NOTION_NO_NAME;
+  // Пустое имя: такие страницы planNotionImport не переносит (решение владельца 30.11.2026).
+  patch.name = name;
 
   const contacts = text(props[PHONE]);
   if (contacts) patch.contacts = clip(contacts, TEXT_MAX);
@@ -463,8 +464,10 @@ export function planNotionImport(cards: NotionGuestCard[], crm: CrmGuestRef[]): 
     if (ids.has(normId(c.id))) throw new Error("Повторная страница в выгрузке Notion");
     ids.add(normId(c.id));
   }
-  const prepared: Prepared[] = cards
-    .map((card) => ({ card, row: cardToRow(card), t: Date.parse(iso(card.createdTime)) }))
+  const all: Prepared[] = cards.map((card) => ({ card, row: cardToRow(card), t: Date.parse(iso(card.createdTime)) }));
+  // Страницы без имени не переносим (решение владельца 30.11.2026): это пустые заготовки резервов.
+  const prepared: Prepared[] = all
+    .filter((p) => p.row.name !== "")
     .sort((x, y) => x.t - y.t || (x.card.id < y.card.id ? -1 : x.card.id > y.card.id ? 1 : 0));
 
   const clusters: Prepared[][] = [];
@@ -538,12 +541,12 @@ export function planNotionImport(cards: NotionGuestCard[], crm: CrmGuestRef[]): 
       rows: rows.length,
       created: rows.length - enriched,
       enriched,
-      mergedCards: cards.length - rows.length,
+      mergedCards: prepared.length - rows.length,
       reviewPairs: reviews.length,
       notes: rows.reduce((s, r) => s + r.notes.length, 0),
       photos: rows.reduce((s, r) => s + r.photos.length, 0),
       noPhone: prepared.filter((p) => !p.row.phoneKey).length,
-      noName: prepared.filter((p) => !p.row.name).length,
+      noName: all.length - prepared.length,
       crowdedPhones,
     },
   };

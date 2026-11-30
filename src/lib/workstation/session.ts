@@ -145,9 +145,25 @@ export async function openPinSession(
 
   const supabase = await createClient();
   // Прежний вход в этом браузере закрываем, а не бросаем: verifyOtp только
-  // перезапишет cookie, а строка в auth.sessions осталась бы жить. Прежний
-  // вход станции session_open ниже и так закроет как «replaced».
-  if (await currentSessionId(supabase)) await signOutHere(supabase);
+  // перезапишет cookie, а строка в auth.sessions осталась бы жить. Если это
+  // открытый вход этой станции, сначала закрываем его в базе («replaced», с
+  // записью в журнал): иначе, сорвись вход ниже, запись висела бы открытой до
+  // touch и закрылась бы как пропавшая. Обычный вход и вход другой станции
+  // база не трогает — их закрывает только локальный выход.
+  const previous = await currentSessionId(supabase);
+  if (previous) {
+    try {
+      const { error } = await admin.rpc("workstation_session_close", {
+        p_session: previous,
+        p_reason: "replaced",
+        p_station: station.stationId,
+      });
+      if (error) console.error("workstation_session_close (прежний вход)", error.code, error.message);
+    } catch (error) {
+      console.error("workstation_session_close (прежний вход)", error instanceof Error ? error.message : error);
+    }
+    await signOutHere(supabase);
+  }
 
   let accessToken: string | null = null;
   try {
@@ -312,6 +328,8 @@ function isNoSessionError(error: unknown): boolean {
   if (!isAuthApiError(error)) return false;
   // 400 — только отказ в refresh-токене или сессии: входа фактически нет.
   if (error.status === 400) return typeof error.code === "string" && NO_SESSION_400_CODES.has(error.code);
+  // 403 сюда попадает и с кодом `user_banned` (сотрудника заблокировали): GoTrue
+  // больше не примет этот вход, так что для станции его тоже нет — закрываем.
   return [401, 403, 404].includes(error.status);
 }
 

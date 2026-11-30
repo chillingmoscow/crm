@@ -16,7 +16,7 @@ export type WorkstationRow = {
   approvedAt: string | null;
   lastSeenAt: string | null;
   lastIp: string | null;
-  /** Для заблокированной — причина: key_reuse, session_reuse, foreign_browser. */
+  /** Для заблокированной — причина: key_reuse, foreign_browser. */
   closeReason: string | null;
   activeUser: string | null;
 };
@@ -35,5 +35,3 @@ export async function readWorkstations(venueId: string): Promise<WorkstationRow[
   if (error) throw new Error(error.message);
   return (Array.isArray(data) ? data : []) as unknown as WorkstationRow[];
 }
-
-

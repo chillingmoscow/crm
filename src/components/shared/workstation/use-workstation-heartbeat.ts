@@ -12,7 +12,8 @@ const VISIBLE_MIN_GAP_MS = 10_000;
  * сменой ключа выглядели бы для базы как копия ключа.
  *
  * Временный сбой (сеть, 5xx) игнорируется — повтор на следующем тике. Если
- * станцию не узнали, заблокировали или отозвали — уходим на /workstation.
+ * станцию не узнали, заблокировали или отозвали, или вход станции закончился
+ * (`ended`) — уходим на /workstation.
  */
 export function useWorkstationHeartbeat(): void {
   const inFlight = useRef(false);
@@ -37,6 +38,10 @@ export function useWorkstationHeartbeat(): void {
         if (status === "blocked" || status === "revoked" || status === "unknown") {
           if (window.location.pathname === "/workstation") window.location.reload();
           else window.location.assign("/workstation");
+        } else if (status === "ended" && window.location.pathname !== "/workstation") {
+          // Вход станции закончился, а ключ верный: экран станции закроет остаток
+          // как конец дня. На самом экране ПИНа остаток закрывает он сам — без перезагрузки.
+          window.location.assign("/workstation");
         }
       } catch {
         // сеть пропала — повторим на следующем тике

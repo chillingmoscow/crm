@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { AuthAlert, AuthHeader } from "@/app/(auth)/_components/auth-ui";
 import { endStaleSession, loginWithPin } from "../actions";
 
+const STALE_FAILED = "Не удалось завершить прежний вход. Обновите страницу";
+
 /** Вход в работу по ПИНу на зарегистрированной станции. */
 export function WorkstationPin({
   title,
@@ -37,14 +39,15 @@ export function WorkstationPin({
       .then((result) => {
         if (cancelled) return;
         if (!result.ok) {
-          setError(`${result.error}. Обновите страницу`);
+          // Текст отказа уже говорит «попробуйте ещё раз» — здесь путь один: обновить страницу.
+          setError(STALE_FAILED);
           return;
         }
         setReady(true);
       })
       .catch(() => {
         if (cancelled) return;
-        setError("Не удалось завершить прежний вход. Обновите страницу");
+        setError(STALE_FAILED);
       });
     return () => {
       cancelled = true;

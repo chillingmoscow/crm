@@ -49,7 +49,7 @@ revoke all on private.workstation_home from public,anon,authenticated;
 -- 3. Отметка «отдал(а) на руки».
 alter table public.payroll_payout_rows
  add column handed_out_at timestamptz,
- add column handed_out_by uuid references auth.users(id);
+ add column handed_out_by uuid references auth.users(id) on delete set null;
 comment on column public.payroll_payout_rows.handed_out_at is 'Когда отмечено «отдал(а) на руки» на рабочей станции; деньги и состояние строки не меняет';
 comment on column public.payroll_payout_rows.handed_out_by is 'Кто отметил «отдал(а) на руки» на рабочей станции';
 create index payroll_payout_rows_handed_out_by_idx on public.payroll_payout_rows(handed_out_by) where handed_out_by is not null;
@@ -104,9 +104,18 @@ create function private.ws_home_payouts(v uuid,d date,p_row uuid) returns jsonb
    and (p_row is null or r.id=p_row)
 $$;
 
+-- Показатели блока «Показатели дня»: оборот, чеки, чаевые, депозиты — остальное из строки
+-- «Смен» продаж (кальян, бар, сервис, такси, парковка…) станции не отдаём.
+create function private.ws_home_metric_fields(j jsonb) returns jsonb
+ language sql immutable set search_path=public,pg_catalog as $$
+ select coalesce(jsonb_object_agg(k,v),'{}'::jsonb) from jsonb_each(coalesce(j,'{}'::jsonb)) e(k,v)
+ where k in('turnover','checks','tips','deposits')
+$$;
+
 revoke all on function private.ws_home_venue() from public,anon,authenticated,service_role;
 revoke all on function private.ws_home_blocks_check(jsonb) from public,anon,authenticated,service_role;
 revoke all on function private.ws_home_payouts(uuid,date,uuid) from public,anon,authenticated,service_role;
+revoke all on function private.ws_home_metric_fields(jsonb) from public,anon,authenticated,service_role;
 
 -- 5. Настройка блоков.
 -- Чтение: в сессии станции — заведение станции (p_venue не важен); вне станции — тому, кто
@@ -143,16 +152,18 @@ end $$;
 
 -- 6. Данные блоков.
 -- Показатели дня: строки «Смен» продаж за рабочий день и тот же день неделей раньше. Узко:
--- только статус и посчитанные/исправленные показатели дня, без разделов продаж и финансов.
+-- статус и только поля блока (оборот, чеки, чаевые, депозиты) — посчитанные и исправленные.
 create function public.station_home_metrics() returns jsonb
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare c record;begin
  c:=private.ws_home_venue();
  return jsonb_build_object(
   'businessDate',c.business_date,
-  'today',(select jsonb_build_object('status',s.status,'calculated',s.calculated,'overrides',s.overrides)
+  'today',(select jsonb_build_object('status',s.status,'calculated',private.ws_home_metric_fields(s.calculated),
+     'overrides',private.ws_home_metric_fields(s.overrides))
     from public.sales_days s where s.venue_id=c.venue and s.business_date=c.business_date),
-  'lastWeek',(select jsonb_build_object('status',s.status,'calculated',s.calculated,'overrides',s.overrides)
+  'lastWeek',(select jsonb_build_object('status',s.status,'calculated',private.ws_home_metric_fields(s.calculated),
+     'overrides',private.ws_home_metric_fields(s.overrides))
     from public.sales_days s where s.venue_id=c.venue and s.business_date=c.business_date-7));
 end $$;
 
@@ -181,6 +192,8 @@ declare c record;begin
 end $$;
 
 -- Выплаты сегодня: наличные рабочего дня в утверждённых планах, только суммы.
+-- Проверка права: пока payroll.hand_out в наборе станции, у вошедшего с доступом оно есть
+-- всегда; отказ сработает, если право уберут из набора.
 create function public.station_home_payouts() returns jsonb
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare c record;begin
@@ -252,7 +265,8 @@ do $$declare f text;begin
          'crm.view_guests','crm.view_loyalty','crm.view_reservations',
          'kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review'] then
   raise exception 'Набор станции не совпадает с дизайном';end if;
- foreach f in array array['private.ws_home_venue()','private.ws_home_blocks_check(jsonb)','private.ws_home_payouts(uuid,date,uuid)'] loop
+ foreach f in array array['private.ws_home_venue()','private.ws_home_blocks_check(jsonb)','private.ws_home_payouts(uuid,date,uuid)',
+  'private.ws_home_metric_fields(jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;

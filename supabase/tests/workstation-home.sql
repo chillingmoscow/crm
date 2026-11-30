@@ -45,6 +45,9 @@ do $$declare f text;begin
  perform pg_temp.ok(not has_function_privilege('anon','public.station_home_metrics()','execute'),'anon: station_home_metrics');
  perform pg_temp.ok(not has_function_privilege('authenticated','private.ws_home_venue()','execute'),'ws_home_venue callable from outside');
  perform pg_temp.ok(not has_table_privilege('authenticated','private.workstation_home','select'),'workstation_home readable from outside');
+ perform pg_temp.ok(exists(select 1 from pg_constraint where conrelid='public.payroll_payout_rows'::regclass and contype='f'
+  and conkey=array[(select attnum from pg_attribute where attrelid='public.payroll_payout_rows'::regclass and attname='handed_out_by')]
+  and confdeltype='n'),'handed_out_by FK is not on delete set null');
  raise notice 'PASS: registry';
 end $$;
 
@@ -140,17 +143,18 @@ do $$declare r jsonb;begin
  perform pg_temp.ok(r->>'businessDate'=pg_temp.d()::text,'metrics businessDate: '||r::text);
  perform pg_temp.ok(r->'today'='null'::jsonb and r->'lastWeek'='null'::jsonb,'metrics without sales_days: '||r::text);
  insert into public.sales_days(account_id,venue_id,business_date,status,calculated,overrides)
-  values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.d(),'preliminary','{"revenue":100}','{}'),
-        (pg_temp.id('a'),pg_temp.id('vh'),pg_temp.d()-7,'complete','{"revenue":90}','{"tips":5}'),
+  values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.d(),'preliminary',
+         '{"turnover":100,"checks":7,"tips":10,"deposits":3,"hookah":40,"taxi":2,"tips_total":12}','{"taxi":1}'),
+        (pg_temp.id('a'),pg_temp.id('vh'),pg_temp.d()-7,'complete','{"turnover":90,"bar":50}','{"tips":5,"parking":1}'),
         (pg_temp.id('a'),pg_temp.id('vo'),pg_temp.d(),'complete','{"revenue":1}','{}');
  r:=public.station_home_metrics();
- perform pg_temp.ok(r->'today'='{"status":"preliminary","calculated":{"revenue":100},"overrides":{}}'::jsonb,'metrics today: '||r::text);
- perform pg_temp.ok(r->'lastWeek'='{"status":"complete","calculated":{"revenue":90},"overrides":{"tips":5}}'::jsonb,'metrics lastWeek: '||r::text);
+ perform pg_temp.ok(r->'today'='{"status":"preliminary","calculated":{"turnover":100,"checks":7,"tips":10,"deposits":3},"overrides":{}}'::jsonb,'metrics today: '||r::text);
+ perform pg_temp.ok(r->'lastWeek'='{"status":"complete","calculated":{"turnover":90},"overrides":{"tips":5}}'::jsonb,'metrics lastWeek: '||r::text);
  raise notice 'PASS: metrics';
 end $$;
 
 -- Смена сейчас: рабочий день D, сейчас D+1 01:xx.
-do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other uuid;r jsonb;begin
+do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other uuid;noon uuid;r jsonb;begin
  select * into c from private.crm_hall_clock(pg_temp.id('vh'));
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
   (pg_temp.id('vh'),pg_temp.id('uh'),pg_temp.id('rh'),'QA вечер',(d::timestamp+interval '22 hours') at time zone c.tz,(d::timestamp+interval '28 hours') at time zone c.tz,true)
@@ -164,12 +168,23 @@ do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other u
  insert into public.schedule_shifts(venue_id,title,starts_at,ends_at,published)values
   (pg_temp.id('vo'),'QA другое заведение',(d::timestamp+interval '12 hours') at time zone 'Europe/Moscow',(d::timestamp+interval '18 hours') at time zone 'Europe/Moscow',true)
   returning id into other;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),pg_temp.id('um'),pg_temp.id('rm'),'QA день',(d::timestamp+interval '12 hours') at time zone c.tz,(d::timestamp+interval '18 hours') at time zone c.tz,true)
+  returning id into noon;
+ -- Отметки табеля: у вечерней смены — подтверждённый приход (и более ранняя «missing», которая
+ -- не считается), у дневной — только «missing».
+ insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,shift_id,status)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990001,(d::timestamp+interval '22 hours 7 minutes') at time zone c.tz,late,'confirmed'),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990002,(d::timestamp+interval '21 hours') at time zone c.tz,late,'missing'),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990003,(d::timestamp+interval '12 hours') at time zone c.tz,noon,'missing');
  perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
  r:=public.station_home_shift();
- perform pg_temp.ok(jsonb_array_length(r)=1,'shift rows: '||r::text);
- perform pg_temp.ok((r->0->>'shiftId')::uuid=late,'late shift of business day D not shown: '||r::text);
- perform pg_temp.ok(r->0->>'name'='Анна Хостес' and r->0->>'role'='QA hostess' and r->0->>'gender'='female'
-  and (r->0->>'userId')::uuid=pg_temp.id('uh') and r->0->'casualId'='null'::jsonb and r->0->'arrivedAt'='null'::jsonb,'shift row: '||r::text);
+ perform pg_temp.ok(jsonb_array_length(r)=2,'shift rows: '||r::text);
+ perform pg_temp.ok((r->0->>'shiftId')::uuid=noon and (r->1->>'shiftId')::uuid=late,'shift order / late shift of business day D not shown: '||r::text);
+ perform pg_temp.ok(r->0->'arrivedAt'='null'::jsonb,'arrivedAt from a missing mark: '||r::text);
+ perform pg_temp.ok(r->1->>'name'='Анна Хостес' and r->1->>'role'='QA hostess' and r->1->>'gender'='female'
+  and (r->1->>'userId')::uuid=pg_temp.id('uh') and r->1->'casualId'='null'::jsonb,'shift row: '||r::text);
+ perform pg_temp.ok((r->1->>'arrivedAt')::timestamptz=(d::timestamp+interval '22 hours 7 minutes') at time zone c.tz,'arrivedAt of confirmed mark: '||r::text);
  raise notice 'PASS: shift';
 end $$;
 
@@ -252,9 +267,16 @@ declare a uuid:=pg_temp.id('a');vh uuid:=pg_temp.id('vh');vo uuid:=pg_temp.id('v
  perform pg_temp.ok((select count(*) from public.payroll_payments where venue_id in(vh,vo))=pay_before,'payroll_payments changed');
  perform pg_temp.ok((select jsonb_agg(jsonb_build_array(id,state,issued,amount) order by id) from public.payroll_payout_rows where venue_id in(vh,vo))=rows_before,'payout rows state/issued changed');
 
- -- Без права payroll.hand_out (вошедший без доступа к станции) — отказ.
+ -- Вошедший без доступа к станции — отказ раньше проверки права.
  perform pg_temp.as_(pg_temp.id('um'),pg_temp.id('sm'));
  perform pg_temp.fails('select public.station_home_payouts()','Нет доступа к рабочей станции');
+ -- Право выдачи не в наборе станции: у хостес с доступом его нет — отказ по праву. Пока право
+ -- в наборе, эта ветка недостижима; моделируем снятием из набора (откатывается).
+ update public.permissions set station_only=false where code='payroll.hand_out';
+ perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
+ perform pg_temp.fails('select public.station_home_payouts()','Нет права отмечать выдачу зарплаты');
+ perform pg_temp.fails(format('select public.station_payout_hand_out(%L,true)',r_issued),'Нет права отмечать выдачу зарплаты');
+ update public.permissions set station_only=true where code='payroll.hand_out';
  raise notice 'PASS: payouts';
 end $$;
 rollback;

@@ -994,6 +994,17 @@ const SPECS: Record<string, AuditEventSpec> = {
       </>
     ),
   },
+  "role.template_applied": {
+    icon: Key,
+    iconClass: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+    buildHeadline: (e) => (
+      <>
+        применил(а) шаблон прав{" "}
+        <strong className="font-medium">«{(e.details.template as string) || "—"}»</strong> к должности{" "}
+        <RoleName event={e} />
+      </>
+    ),
+  },
   "role.permissions_changed": {
     icon: Key,
     iconClass: "bg-amber-500/10 text-amber-700 dark:text-amber-400",

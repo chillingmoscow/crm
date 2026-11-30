@@ -226,6 +226,15 @@ export function HallClient({
     setColumnsState(next);
   }, []);
   const [fitColumns, setFitColumns] = useState<number | null>(null);
+  // Подсветка стола после действия (общая для всех видов и мини-карточки).
+  const [flash, setFlash] = useState<HallContextValue["flash"]>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  const flashTable = useCallback((tableId: string, tone: "brand" | "success" = "brand") => {
+    window.clearTimeout(flashTimer.current);
+    setFlash({ tableId, tone });
+    flashTimer.current = window.setTimeout(() => setFlash(null), 1400);
+  }, []);
   const [cardVariant, setCardVariantState] = useState<HallCardVariant>(initialCardVariant);
   const setCardVariant = useCallback((next: HallCardVariant) => {
     writePrefCookie(HALL_CARD_COOKIE, next);
@@ -357,11 +366,11 @@ export function HallClient({
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation,
+    selectedReservationId, selectReservation, flash, flashTable,
   }), [
     live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation,
+    selectedReservationId, selectReservation, flash, flashTable,
   ]);
 
   const noTables = day.tables.length === 0;

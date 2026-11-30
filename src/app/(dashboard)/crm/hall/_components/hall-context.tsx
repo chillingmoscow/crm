@@ -105,6 +105,13 @@ export type HallContextValue = HallDayState & {
   selectedReservationId: string | null;
   /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
   selectReservation: (id: string | null, intent?: ReservationIntent) => void;
+  /**
+   * Стол, подсвеченный после действия (на ~1,4 с): синим — посадка и возврат,
+   * зелёным — «Закрыть стол» (стол освободился). Ставят действия откуда угодно:
+   * карточка, меню правой кнопки, мини-карточка.
+   */
+  flash: { tableId: string; tone: "brand" | "success" } | null;
+  flashTable: (tableId: string, tone?: "brand" | "success") => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

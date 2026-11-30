@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
 import { Footprints, Instagram, MessageCircle, Phone, Send } from "lucide-react";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
@@ -314,8 +314,42 @@ export function ReservationsView() {
     columnResizeMode: "onChange",
   });
 
+  // Строка сменила место (гости пришли — из «Ожидаем» в «Сейчас в зале», сортировка) —
+  // плавно доезжает с прежнего места и на миг подсвечивается (FLIP, docs/motion.md).
+  const listRef = useRef<HTMLDivElement>(null);
+  const lastRows = useRef(new Map<string, { top: number; group: string }>());
+  const rowOrder = rows.map((r) => `${r.id}:${listGroup(r)}`).join("|");
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const base = el.getBoundingClientRect().top;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const groupOf = new Map(rows.map((r) => [r.id, listGroup(r)]));
+    const next = new Map<string, { top: number; group: string }>();
+    el.querySelectorAll<HTMLElement>("tr[data-row-id]").forEach((tr) => {
+      const id = tr.dataset.rowId!;
+      const top = tr.getBoundingClientRect().top - base;
+      const group = groupOf.get(id) ?? "";
+      next.set(id, { top, group });
+      const was = lastRows.current.get(id);
+      if (reduce || !was || Math.abs(was.top - top) < 2) return;
+      // Подсветка — только у строки, сменившей группу (пришли, закрыли); при сортировке — просто доезжает.
+      const moved = was.group !== group;
+      tr.animate(
+        moved
+          ? [{ transform: `translateY(${was.top - top}px)`, backgroundColor: "hsl(var(--brand) / 0.1)" }, { transform: "none", backgroundColor: "transparent" }]
+          : [{ transform: `translateY(${was.top - top}px)` }, { transform: "none" }],
+        { duration: moved ? 620 : 420, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+      );
+    });
+    lastRows.current = next;
+    // Строки читаем по порядку и группам (`rowOrder`), сам массив — каждый рендер новый.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowOrder]);
+
   return (
     <ListActionsContext.Provider value={actions}>
+      <div ref={listRef}>
       <DataTable
         table={table}
         label="Резервы дня"
@@ -341,6 +375,7 @@ export function ReservationsView() {
         }}
         mobile={{ label: "Резервы дня", nameColumn: "guest", statusColumn: "status" }}
       />
+      </div>
       <LateArrivalDialog ask={lateAsk} />
       {pointer.element}
     </ListActionsContext.Provider>

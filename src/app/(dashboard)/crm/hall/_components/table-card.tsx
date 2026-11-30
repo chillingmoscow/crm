@@ -69,7 +69,7 @@ export function TableCard({
   interactive: boolean;
   isToday: boolean;
   /** Подсветить карточку после действия. */
-  flash: boolean;
+  flash: "brand" | "success" | null;
   /** Открыто окно «Разместить» у этой карточки. */
   selected: boolean;
   arriving: boolean;
@@ -157,7 +157,9 @@ export function TableCard({
         variant === "accent" && !free && kind !== "closed" && ACCENT[model.tone],
         (fitOk || selected) && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
-        flash && "ring-4 ring-brand/30",
+        flash === "brand" && "ring-4 ring-brand/30",
+        // «Закрыть стол»: стол освободился — зелёная вспышка.
+        flash === "success" && "ring-4 ring-emerald-500/35",
       )}
     >
       {/* Шапка всегда в одну строку: название стола уступает место статусу. */}

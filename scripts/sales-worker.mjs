@@ -40,7 +40,8 @@ while (!stopping) {
         ((stats.supplySlices || stats.supplyPending) && !stats.supplyErrors) ||
         // Тик сверки номенклатуры пропускает очереди — следующий сразу.
         stats.nomenclatureRuns ||
-        (stats.dishPhotoRuns && !stats.dishPhotoErrors)
+        (stats.dishPhotoRuns && !stats.dishPhotoErrors) ||
+        (stats.guestQrRuns && !stats.guestQrErrors)
       )
         delay = 500;
       if (stats.slices || stats.queued)
@@ -82,6 +83,10 @@ while (!stopping) {
       if (stats.dishPhotoRuns || stats.dishPhotoErrors)
         console.log(
           `Фото блюд: ходов ${stats.dishPhotoRuns}, скачано ${stats.dishPhotosDownloaded ?? 0}, ошибок ${stats.dishPhotoErrors}`,
+        );
+      if (stats.guestQrRuns || stats.guestQrErrors)
+        console.log(
+          `Статистика клиентов Quick Resto: ходов ${stats.guestQrRuns}, страниц накоплений ${stats.guestQrPages ?? 0}, дат регистрации ${stats.guestQrCards ?? 0}, без даты ${stats.guestQrUnknown ?? 0}, ошибок ${stats.guestQrErrors}`,
         );
       if (stats.guestSlices || stats.guestErrors)
         console.log(

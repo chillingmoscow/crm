@@ -90,6 +90,18 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  if (select created_at_qr from private.crm_guest_qr_stats where venue_id=v and qr_id=701) is distinct from '2021-03-04T05:06:07Z'::timestamptz then raise exception 'null erased the date';end if;
  x:=public.crm_guest_qr_created_missing(v,10);
  if x is distinct from '{"ids":[703],"remaining":1}'::jsonb then raise exception 'missing after: %',x;end if;
+ -- Прочитанные без даты больше недели назад — снова в очереди, в её конце (раньше
+ -- прочитанные — раньше); прочитанные позже и с датой — нет.
+ update private.crm_guest_qr_stats set created_read_at=now()-interval '9 days' where venue_id=v and qr_id=705;
+ update private.crm_guest_qr_stats set created_read_at=now()-interval '8 days' where venue_id=v and qr_id in(702,701);
+ update private.crm_guest_qr_stats set created_read_at=now()-interval '6 days' where venue_id=v and qr_id=704;
+ x:=public.crm_guest_qr_created_missing(v,10);
+ if x is distinct from '{"ids":[703,705,702],"remaining":3}'::jsonb then raise exception 'weekly requeue: %',x;end if;
+ if public.crm_guest_qr_created_missing(v,2) is distinct from '{"ids":[703,705],"remaining":3}'::jsonb then raise exception 'requeue limit';end if;
+ -- Перечитали снова без даты — до следующей недели из очереди уходит.
+ perform public.crm_guest_qr_created_save(v,'[{"qrId":705,"createdAt":null},{"qrId":702,"createdAt":"2022-01-01T00:00:00.000Z"}]');
+ if public.crm_guest_qr_created_missing(v,10) is distinct from '{"ids":[703],"remaining":1}'::jsonb then raise exception 'requeue after reread';end if;
+ if (select created_at_qr from private.crm_guest_qr_stats where venue_id=v and qr_id=702) is distinct from '2022-01-01T00:00:00Z'::timestamptz then raise exception 'requeued date not saved';end if;
  perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":706,"createdAt":"04.03.2021"}]'),'Проверьте дату регистрации');
  perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":706,"createdAt":null,"name":"x"}]'),'Проверьте дату регистрации');
  perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":706,"createdAt":null},{"qrId":706,"createdAt":null}]'),'Клиент Quick Resto повторяется');
@@ -107,7 +119,7 @@ end $$;
 do $$
 declare v uuid:=current_setting('test.vp')::uuid;x jsonb;s private.crm_guest_qr_stats;page jsonb;begin
  x:=public.crm_guest_qr_accrual_state(v);
- if x is distinct from '{"phase":"backfill","offset":0,"cursor":null,"fullReadAt":null,"fullPassRows":null,"fullPassSkipped":null,"lastPassRows":null,"lastPassSkipped":null,"lastRunAt":null}'::jsonb then raise exception 'initial state: %',x;end if;
+ if x is distinct from '{"phase":"backfill","offset":0,"cursor":null,"cursorTranId":null,"fullReadAt":null,"fullPassRows":null,"fullPassSkipped":null,"lastPassRows":null,"lastPassSkipped":null,"lastRunAt":null}'::jsonb then raise exception 'initial state: %',x;end if;
  -- 9001 — две операции APPROVED одного чека (начисление и списание бонусов); 9002 —
  -- операция CANCELLED (APPROVED этого чека придёт на второй странице); 9003 — второй чек
  -- 801; 9004 — клиент 802; 9007 — возврат (сумма < 0) клиента 803; 9011 — операция
@@ -196,6 +208,32 @@ declare v uuid:=current_setting('test.vz')::uuid;begin
  if private.crm_guest_qr_no_checks(v,901) then raise exception 'no checks before full read';end if;
  delete from private.crm_guest_qr_accrual_reads where venue_id=v;delete from private.crm_guest_qr_checks where venue_id=v;delete from private.crm_guest_qr_stats where venue_id=v;
  raise notice 'PASS: empty, operation-less or unfinished pass leaves «no checks» unknown';
+end $$;
+
+-- Курсор дочитывания: наибольший id операции (список Quick Resto — по id по убыванию)
+-- двигается только в конце прохода и не назад; курсор времени — не позже закрытия прохода.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;v uuid;x jsonb;ahead text:=to_char((now()+interval '12 hours') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS".000Z"');begin
+ insert into public.venues(account_id,name)values(a,'QA qr stats cursor')returning id into v;
+ perform public.crm_guest_qr_accruals_save(v,0,2,jsonb_build_array(pg_temp.acc(901,9101,ahead,10,true,'105'),pg_temp.acc(902,9102,'2026-11-20T12:00:00.000Z',10,true,'104')),false);
+ if public.crm_guest_qr_accrual_state(v)->'cursorTranId'<>'null' then raise exception 'tran cursor moved mid pass';end if;
+ perform public.crm_guest_qr_accruals_save(v,2,1,jsonb_build_array(pg_temp.acc(903,9103,'2026-11-19T12:00:00.000Z',10,true,'103')),false);
+ x:=public.crm_guest_qr_accruals_save(v,3,0,'[]',true,3);
+ x:=public.crm_guest_qr_accrual_state(v);
+ if x->>'cursorTranId' is distinct from '105' then raise exception 'tran cursor after full pass: %',x;end if;
+ -- Касса со спешащими часами (regTime на 12 часов вперёд) не уводит курсор времени.
+ if (x->>'cursor')::timestamptz>now() then raise exception 'cursor ahead of now: %',x;end if;
+ -- Дочитывание из двух страниц: до закрытия курсор прежний.
+ perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(901,9104,'2026-11-21T12:00:00.000Z',10,true,'107')),false);
+ if public.crm_guest_qr_accrual_state(v)->>'cursorTranId'<>'105' then raise exception 'tran cursor moved before close';end if;
+ perform public.crm_guest_qr_accruals_save(v,1,1,jsonb_build_array(pg_temp.acc(901,9105,'2026-11-21T11:00:00.000Z',10,true,'106')),true,2);
+ if public.crm_guest_qr_accrual_state(v)->>'cursorTranId'<>'107' then raise exception 'tran cursor after incremental';end if;
+ -- Проход заново с 0 не тащит id прерванного прохода; меньший id курсор не опускает;
+ -- строковый id (не число) курсор не трогает.
+ perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(901,9106,'2026-11-22T12:00:00.000Z',10,true,'999')),false);
+ perform public.crm_guest_qr_accruals_save(v,0,2,jsonb_build_array(pg_temp.acc(901,9101,'2026-11-22T12:00:00.000Z',10,true,'100'),pg_temp.acc(901,9107,'2026-11-22T12:00:00.000Z',10,true,'x1')),true,2);
+ if public.crm_guest_qr_accrual_state(v)->>'cursorTranId'<>'107' then raise exception 'tran cursor went back or kept an aborted pass: %',public.crm_guest_qr_accrual_state(v);end if;
+ raise notice 'PASS: incremental cursor by operation id, time cursor capped at now';
 end $$;
 
 -- «С нами с»: самое раннее из карточки, регистрации в Quick Resto и первого чека.

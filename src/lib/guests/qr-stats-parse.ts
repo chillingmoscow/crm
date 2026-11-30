@@ -8,16 +8,12 @@
  * `regTime` (мс), сумма чека — `totalSum`, статус — `result` (APPROVED / CANCELLED).
  * Отмена чека — та же строка со статусом CANCELLED, отдельной строки не появляется.
  * Список отсортирован по id операции по убыванию: новые строки — сверху, но `regTime`
- * у строк с офлайн-касс отстаёт до суток.
+ * у строк с офлайн-касс отстаёт до суток. Поэтому дочитывание останавливается по id.
  */
 
-/** Страница полного прохода и перечитывания: 1 000 строк ≈ 9 с; 2 000 ≈ 17 с — почти
- * весь 20-секундный предел запроса к Quick Resto. */
-export const FULL_PAGE = 1000;
-/** Страница дочитывания: за полчаса новых строк единицы. */
-export const INCREMENTAL_PAGE = 250;
-/** Запас дочитывания ниже курсора: строки с офлайн-касс приходят со старым regTime. */
-export const OVERLAP_MS = 2 * 24 * 3600_000;
+/** Страница накоплений: 500 строк ≈ 4,5 с (2 000 ≈ 17 с — почти весь 20-секундный предел
+ * запроса к Quick Resto); за ход — несколько страниц, пока хватает времени. */
+export const PAGE = 500;
 /** Раз в неделю накопления перечитываются целиком — ради поздних отмен. */
 export const REREAD_EVERY_MS = 7 * 24 * 3600_000;
 /** Дочитывание новых строк — не чаще раза в полчаса. */
@@ -40,13 +36,14 @@ export type AccrualPage = {
   rows: AccrualRow[];
   /** Строки без клиента, чека, id или времени — не сохраняются. */
   dropped: number;
-  /** regTime последней строки страницы (самой старой по id), мс. */
-  lastRegTimeMs: number | null;
+  /** id последней строки страницы — самой старой: список идёт по id по убыванию. */
+  lastId: number | null;
 };
 export type AccrualState = {
   phase: "backfill" | "incremental";
   offset: number;
-  cursor: string | null;
+  /** Наибольший id операции прочитанных проходов: дочитывание идёт до него. */
+  cursorTranId: number | null;
   lastRunAt: string | null;
 };
 export type AccrualMode = "backfill" | "incremental" | "reread";
@@ -77,17 +74,17 @@ export function parseAccrualPage(raw: unknown): AccrualPage {
     throw Error("Quick Resto не подтвердил страницу накоплений");
   const rows: AccrualRow[] = [];
   let dropped = 0,
-    lastRegTimeMs: number | null = null;
+    lastId: number | null = null;
   for (const item of top.ds) {
     const wrapper = record(item);
     const row = record(wrapper?.object ?? item);
     const regMs = row?.regTime;
-    if (typeof regMs === "number" && Number.isFinite(regMs)) lastRegTimeMs = regMs;
     const id = positiveId(row?.id),
       qrId = positiveId(record(row?.tranOwner)?.id),
       orderId = positiveId(record(row?.orderWeb)?.id),
       regTime = isoFromMs(regMs),
       sum = row?.totalSum;
+    if (id !== null) lastId = id;
     if (!row || id === null || qrId === null || orderId === null || regTime === null) {
       dropped++;
       continue;
@@ -106,7 +103,7 @@ export function parseAccrualPage(raw: unknown): AccrualPage {
       approved: row.result === "APPROVED",
     });
   }
-  return { fetched: top.ds.length, rows, dropped, lastRegTimeMs };
+  return { fetched: top.ds.length, rows, dropped, lastId };
 }
 
 /** Состояние чтения накоплений из `crm_guest_qr_accrual_state`. */
@@ -126,7 +123,7 @@ export function parseAccrualState(raw: unknown): AccrualState {
   return {
     phase: s.phase,
     offset,
-    cursor: time(s.cursor),
+    cursorTranId: positiveId(s.cursorTranId),
     lastRunAt: time(s.lastRunAt),
   };
 }
@@ -142,7 +139,7 @@ export function accrualMode(
 ): AccrualMode {
   if (state.phase === "backfill") return "backfill";
   const last = rereadAt ? Date.parse(rereadAt) : NaN;
-  if (!state.cursor || !Number.isFinite(last) || now - last >= REREAD_EVERY_MS)
+  if (!state.cursorTranId || !Number.isFinite(last) || now - last >= REREAD_EVERY_MS)
     return "reread";
   return "incremental";
 }
@@ -159,26 +156,21 @@ export function accrualDue(
   return !Number.isFinite(last) || now - last >= INCREMENTAL_EVERY_MS;
 }
 
-export function accrualPageSize(mode: AccrualMode) {
-  return mode === "incremental" ? INCREMENTAL_PAGE : FULL_PAGE;
-}
-
 /** Закрывает ли страница проход. Полный проход и перечитывание закрываются только
  * пустой страницей (конец списка подтверждён). Дочитывание — на конце списка или когда
- * последняя строка страницы (самая старая по id) старше курсора с запасом: всё ниже —
- * строки, прочитанные прошлыми проходами. */
+ * последняя строка страницы (самая старая по id) уже была прочитана прошлым проходом
+ * (её id не больше курсора): всё ниже — тоже. По regTime останавливаться нельзя: у строк с
+ * офлайн-касс он отстаёт, а у касс со спешащими часами убегает вперёд. */
 export function accrualPageOutcome(
   mode: AccrualMode,
-  page: Pick<AccrualPage, "fetched" | "lastRegTimeMs">,
+  page: Pick<AccrualPage, "fetched" | "lastId">,
   count: number,
-  cursor: string | null,
+  cursorTranId: number | null,
 ): PageOutcome {
   if (page.fetched === 0) return "close";
   if (mode !== "incremental") return "continue";
   if (page.fetched < count) return "close";
-  const cursorMs = cursor ? Date.parse(cursor) : NaN;
-  if (!Number.isFinite(cursorMs)) return "continue";
-  return page.lastRegTimeMs !== null && page.lastRegTimeMs < cursorMs - OVERLAP_MS
+  return cursorTranId !== null && page.lastId !== null && page.lastId <= cursorTranId
     ? "close"
     : "continue";
 }
@@ -197,17 +189,127 @@ export function parseCustomerCreated(
   return isoFromMs(ms);
 }
 
-/** Ответ `crm_guest_qr_created_missing`. */
-export function parseMissingClients(raw: unknown): number[] {
+/** Ответ `crm_guest_qr_created_missing`: пачка и вся ли это очередь. */
+export function parseMissingClients(raw: unknown): { ids: number[]; wholeQueue: boolean } {
   const r = record(raw);
-  if (!r || !Array.isArray(r.ids))
+  if (!r || !Array.isArray(r.ids) || typeof r.remaining !== "number")
     throw Error("Не удалось получить клиентов Quick Resto без даты регистрации");
-  return r.ids.map((v) => {
+  const ids = r.ids.map((v) => {
     const id = positiveId(v);
     if (id === null)
       throw Error("Не удалось получить клиентов Quick Resto без даты регистрации");
     return id;
   });
+  return { ids, wholeQueue: r.remaining <= ids.length };
+}
+
+/** Чтение одной карточки: дата (или её нет), карточка не та (чужой id, не объект) или
+ * Quick Resto ответил 500 и на повтор. */
+export type CardRead =
+  | { id: number; kind: "card"; createdAt: string | null }
+  | { id: number; kind: "unparseable" }
+  | { id: number; kind: "missing" };
+
+/** Карточки пачки по одной, пока `keepGoing`. 500 (`readCard` → null) повторяется один раз
+ * через `retryMs`: разовый сбой не должен стоить клиенту даты. Сбой чтения (429, таймаут)
+ * прерывает пачку — прочитанное возвращается вместе с ошибкой. */
+export async function readCards(input: {
+  ids: number[];
+  readCard: (id: number) => Promise<unknown | null>;
+  sleep: (ms: number) => Promise<void>;
+  keepGoing: () => boolean;
+  retryMs?: number;
+}): Promise<{ reads: CardRead[]; error?: unknown }> {
+  const reads: CardRead[] = [];
+  try {
+    for (const id of input.ids) {
+      if (!input.keepGoing()) break;
+      let card = await input.readCard(id);
+      if (card === null) {
+        await input.sleep(input.retryMs ?? 1500);
+        card = await input.readCard(id);
+      }
+      if (card === null) {
+        reads.push({ id, kind: "missing" });
+        continue;
+      }
+      const createdAt = parseCustomerCreated(card, id);
+      reads.push(
+        createdAt === undefined
+          ? { id, kind: "unparseable" }
+          : { id, kind: "card", createdAt },
+      );
+    }
+  } catch (error) {
+    return { reads, error };
+  }
+  return { reads };
+}
+
+export type CreatedBatchDecision = {
+  rows: { qrId: number; createdAt: string | null }[];
+  dated: number;
+  unparseable: number;
+  missing: number;
+  /** Записать отсутствующих можно только после проверки, что Quick Resto отвечает. */
+  checkAlive: boolean;
+  /** Ход — с ошибкой (после записи `rows`). */
+  fail: string | null;
+};
+
+/** Что записать по пачке карточек.
+ * - Карточка с датой или без — пишется как есть.
+ * - Не та карточка (Quick Resto ответил, но не карточкой этого клиента) — «дата неизвестна»:
+ *   клиент встанет в очередь снова через неделю (`crm_guest_qr_created_missing`) и не
+ *   держит голову очереди.
+ * - 500 и на повтор — «клиента нет», только если пачка в целом читается: есть ответившие
+ *   карточки и 500 у не больше 10 % пачки. Иначе это похоже на сбой Quick Resto: ответившие
+ *   пишутся, 500 — нет, ход с ошибкой. Исключение — пачка и есть вся очередь (остались
+ *   только такие клиенты): пишутся после проверки, что Quick Resto отвечает, иначе хвост
+ *   очереди стоял бы вечно. «Нет даты» не окончательно — через неделю клиент перечитается.
+ * - Чтение прервано сбоем — 500 не пишутся. */
+export function decideCreatedBatch(
+  reads: CardRead[],
+  context: { wholeQueue: boolean; interrupted: boolean },
+): CreatedBatchDecision {
+  const rows: CreatedBatchDecision["rows"] = [];
+  let dated = 0,
+    unparseable = 0;
+  const missing: number[] = [];
+  for (const r of reads) {
+    if (r.kind === "card") {
+      rows.push({ qrId: r.id, createdAt: r.createdAt });
+      if (r.createdAt) dated++;
+    } else if (r.kind === "unparseable") {
+      rows.push({ qrId: r.id, createdAt: null });
+      unparseable++;
+    } else missing.push(r.id);
+  }
+  const responded = reads.length - missing.length;
+  const base = { dated, unparseable, missing: missing.length };
+  if (!missing.length) return { rows, ...base, checkAlive: false, fail: null };
+  if (!context.interrupted && context.wholeQueue)
+    return {
+      rows: [...rows, ...missing.map((qrId) => ({ qrId, createdAt: null }))],
+      ...base,
+      checkAlive: true,
+      fail: null,
+    };
+  if (!context.interrupted && responded > 0 && missing.length * 10 <= reads.length)
+    return {
+      rows: [...rows, ...missing.map((qrId) => ({ qrId, createdAt: null }))],
+      ...base,
+      checkAlive: false,
+      fail: null,
+    };
+  return {
+    rows,
+    ...base,
+    checkAlive: false,
+    fail: context.interrupted
+      ? null
+      : `Quick Resto не отдал карточки клиентов (${missing.length} из ${reads.length}) — повторим позже`,
+  };
 }
 
 export type AccrualSave = {
@@ -229,15 +331,16 @@ export async function advanceAccruals(input: {
   mode: AccrualMode;
   readPage: (start: number, count: number) => Promise<unknown>;
   save: (page: AccrualSave) => Promise<void>;
-  keepGoing: () => boolean;
+  /** Начинать ли следующую страницу; `pages` — сколько уже прочитано за ход. */
+  keepGoing: (pages: number) => boolean;
 }) {
   let offset = input.state.offset;
   const result = { pages: 0, rows: 0, closed: false, closedEmpty: false };
-  while (input.keepGoing()) {
-    const count = accrualPageSize(input.mode);
+  while (input.keepGoing(result.pages)) {
+    const count = PAGE;
     const page = parseAccrualPage(await input.readPage(offset, count));
     const last =
-      accrualPageOutcome(input.mode, page, count, input.state.cursor) === "close";
+      accrualPageOutcome(input.mode, page, count, input.state.cursorTranId) === "close";
     const passRows = offset + page.fetched;
     await input.save({
       offset,

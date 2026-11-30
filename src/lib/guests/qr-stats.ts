@@ -20,15 +20,18 @@ import {
   accrualDue,
   accrualMode,
   advanceAccruals,
+  decideCreatedBatch,
   parseAccrualState,
-  parseCustomerCreated,
   parseMissingClients,
+  readCards,
 } from "./qr-stats-parse";
 
 const TURN_MS = 25_000;
-/** Новую страницу накоплений начинаем, только если до конца хода хватит на медленный
- * ответ: страница 1 000 строк ≈ 9 с, предел запроса — 20 с. */
-const PAGE_START_LIMIT_MS = 14_000;
+/** Новую страницу накоплений (500 строк ≈ 4,5 с, на дальних сдвигах дольше) начинаем,
+ * только если до конца хода остаётся столько. */
+const PAGE_ROOM_MS = 7_000;
+/** Не больше страниц за ход: оставить время датам регистрации. */
+const MAX_PAGES = 4;
 /** Клиентов за один вызов карточек (≈ 0,5 с на клиента с паузой между запросами). */
 const CREATED_BATCH = 20;
 const RATE_LIMIT_DEFAULT_MS = 60_000;
@@ -42,24 +45,30 @@ type PickedVenue = {
   rereadAt: string | null;
 };
 type Source = Awaited<ReturnType<typeof financeSource>>["source"];
+type Counts = {
+  pages: number;
+  rows: number;
+  passDone: boolean;
+  /** Карточек с датой регистрации. */
+  dated: number;
+  /** Записано без даты: даты в карточке нет, карточка не та, клиента нет. */
+  unknown: number;
+  /** Из них — карточка не того клиента или не карточка. */
+  unparseable: number;
+};
 
 export type GuestQrStatsTurn =
   | { idle: true }
-  | {
-      idle: false;
-      pages: number;
-      rows: number;
-      passDone: boolean;
-      created: number;
-      unknown: number;
-      error?: string;
-    };
+  | ({ idle: false; error?: string } & Counts);
 
 async function rpc<T>(db: LooseDb, fn: string, args: Record<string, unknown>) {
   const r = await db.rpc(fn, args);
   if (r.error) throw Error(r.error.message);
   return r.data as T;
 }
+
+const isRateLimit = (e: unknown) =>
+  e instanceof SalesRateLimitError || e instanceof QuickRestoRateLimitError;
 
 /** Общая пауза подключения после 429: другие полосы её тоже соблюдают. Прежнюю, более
  * длинную паузу не сокращаем. Две записи вместо `or`: прод-PostgREST 12.2 ломается на
@@ -89,8 +98,8 @@ async function readAccruals(
   db: LooseDb,
   source: Source,
   venue: PickedVenue,
-  started: number,
-  counts: { pages: number; rows: number; passDone: boolean },
+  deadline: number,
+  counts: Counts,
 ) {
   const state = parseAccrualState(
     await rpc(db, "crm_guest_qr_accrual_state", { p_venue: venue.venueId }),
@@ -113,7 +122,7 @@ async function readAccruals(
         counts.pages++;
         counts.rows += page.fetched;
       }),
-    keepGoing: () => Date.now() - started < PAGE_START_LIMIT_MS,
+    keepGoing: (pages) => pages < MAX_PAGES && Date.now() + PAGE_ROOM_MS <= deadline,
   });
   counts.passDone = done.closed;
   // Перечитывание дошло до конца списка — следующее через неделю. Не записалось — не
@@ -122,73 +131,61 @@ async function readAccruals(
     await rpc(db, "crm_guest_qr_accrual_reread_done", { p_venue: venue.venueId });
 }
 
-/** Даты регистрации: карточки клиентов, которых ещё не читали, до конца хода. */
+/** Даты регистрации: карточки клиентов, которых ещё не читали, до конца хода. Правила
+ * записи пачки — `decideCreatedBatch`. */
 async function readCreated(
   db: LooseDb,
   source: Source,
   venue: PickedVenue,
   deadline: number,
-  counts: { created: number; unknown: number },
+  counts: Counts,
 ) {
   while (Date.now() < deadline - 1_000) {
-    const ids = parseMissingClients(
+    const { ids, wholeQueue } = parseMissingClients(
       await rpc(db, "crm_guest_qr_created_missing", {
         p_venue: venue.venueId,
         p_limit: CREATED_BATCH,
       }),
     );
     if (!ids.length) return;
-    const rows: { qrId: number; createdAt: string | null }[] = [];
-    const missing: number[] = [];
-    const save = async () => {
-      if (missing.length && !rows.length) {
-        // Все карточки пачки ответили 500 — это может быть и сбой Quick Resto. Справочник
-        // групп читается — значит, Quick Resto жив и этих клиентов правда нет.
-        await source.guestGroups();
-      }
-      const all = [
-        ...rows,
-        ...missing.map((qrId) => ({ qrId, createdAt: null })),
-      ];
-      if (!all.length) return 0;
+    const { reads, error } = await readCards({
+      ids,
+      readCard: (id) => source.customer(id),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      keepGoing: () => Date.now() < deadline - 500,
+    });
+    const decision = decideCreatedBatch(reads, {
+      // Не дочитанная по времени пачка — не вся очередь.
+      wholeQueue: wholeQueue && reads.length === ids.length,
+      interrupted: error !== undefined,
+    });
+    // Отсутствующих пишем, только убедившись, что Quick Resto отвечает.
+    if (decision.checkAlive) await source.guestGroups();
+    if (decision.rows.length) {
       const saved = await rpc<{ saved?: number; unknown?: number }>(
         db,
         "crm_guest_qr_created_save",
-        { p_venue: venue.venueId, p_rows: all },
+        { p_venue: venue.venueId, p_rows: decision.rows },
       );
-      counts.created += Number(saved?.saved ?? 0);
+      counts.dated += Number(saved?.saved ?? 0) - Number(saved?.unknown ?? 0);
       counts.unknown += Number(saved?.unknown ?? 0);
-      return all.length;
-    };
-    try {
-      for (const id of ids) {
-        if (Date.now() >= deadline - 500) break;
-        const card = await source.customer(id);
-        if (card === null) {
-          missing.push(id);
-          continue;
-        }
-        const createdAt = parseCustomerCreated(card, id);
-        // Чужая или пустая карточка — не сохраняем, перечитаем в следующий ход.
-        if (createdAt !== undefined) rows.push({ qrId: id, createdAt });
-      }
-    } catch (error) {
-      // Прочитанное до сбоя (429, таймаут) сохраняем, если Quick Resto отвечал.
-      if (rows.length) await save().catch(() => {});
-      throw error;
+      counts.unparseable += decision.unparseable;
     }
-    const done = await save();
-    // Не дочитали пачку (время, чужая карточка) — дальше в этом ходе не идём: те же
-    // клиенты снова встали бы первыми.
-    if (done < ids.length) return;
+    if (decision.unparseable)
+      console.error(
+        `[guest-qr-stats] заведение ${venue.venueId}: карточек не того клиента — ${decision.unparseable}, записаны без даты`,
+      );
+    if (error !== undefined) throw error;
+    if (decision.fail) throw Error(decision.fail);
+    // Время кончилось посреди пачки.
+    if (reads.length < ids.length) return;
   }
 }
 
 export async function processGuestQrStats(
   input: { budgetMs?: number } = {},
 ): Promise<GuestQrStatsTurn> {
-  const started = Date.now();
-  const deadline = started + (input.budgetMs ?? TURN_MS);
+  const deadline = Date.now() + (input.budgetMs ?? TURN_MS);
   const db = asLooseDb(createAdminClient());
   const picked = await db.rpc("crm_guest_qr_next_venue");
   if (picked.error)
@@ -196,37 +193,46 @@ export async function processGuestQrStats(
   const venue = picked.data as PickedVenue | null;
   if (!venue) return { idle: true };
 
-  const counts = { pages: 0, rows: 0, passDone: false, created: 0, unknown: 0 };
-  let error: string | undefined;
+  const counts: Counts = { pages: 0, rows: 0, passDone: false, dated: 0, unknown: 0, unparseable: 0 };
+  const errors: string[] = [];
+  let pauseMs: number | null = null;
+  const fail = (e: unknown, fallback: string) => {
+    if (isRateLimit(e))
+      pauseMs = e instanceof SalesRateLimitError ? e.retryAfterMs : RATE_LIMIT_DEFAULT_MS;
+    errors.push(e instanceof Error && e.message ? e.message : fallback);
+  };
+  let source: Source | null = null;
   try {
-    const { source } = await financeSource({
+    ({ source } = await financeSource({
       account_id: venue.accountId,
       venue_id: venue.venueId,
       business_date: businessDate(new Date(), venue.timezone, venue.dayStartHour),
       request: { timezone: venue.timezone, dayStartHour: venue.dayStartHour },
       provider: venue.provider,
-    });
-    await readAccruals(db, source, venue, started, counts);
-    await readCreated(db, source, venue, deadline, counts);
+    }));
   } catch (e) {
-    const limited =
-      e instanceof SalesRateLimitError || e instanceof QuickRestoRateLimitError;
-    if (limited)
-      await pauseProvider(
-        db,
-        venue.accountId,
-        e instanceof SalesRateLimitError ? e.retryAfterMs : RATE_LIMIT_DEFAULT_MS,
-      );
-    error =
-      e instanceof Error && e.message
-        ? e.message
-        : "Не удалось прочитать статистику клиентов Quick Resto";
-    console.error(
-      `[guest-qr-stats] заведение ${venue.venueId}${limited ? " (пауза)" : ""}:`,
-      error,
-    );
+    fail(e, "Не удалось проверить подключение Quick Resto");
   }
-  if (!error && counts.pages === 0 && counts.created + counts.unknown === 0)
+  // Накопления и даты регистрации — отдельно: сбой одного (таймаут страницы, сломанная
+  // карточка) не мешает другому. 429 — общая пауза: после него Quick Resto не трогаем.
+  if (source) {
+    try {
+      await readAccruals(db, source, venue, deadline, counts);
+    } catch (e) {
+      fail(e, "Не удалось прочитать накопления Quick Resto");
+    }
+    if (pauseMs === null)
+      try {
+        await readCreated(db, source, venue, deadline, counts);
+      } catch (e) {
+        fail(e, "Не удалось прочитать даты регистрации клиентов Quick Resto");
+      }
+  }
+  if (pauseMs !== null) await pauseProvider(db, venue.accountId, pauseMs);
+  const error = errors.length ? errors.join("; ") : undefined;
+  if (error)
+    console.error(`[guest-qr-stats] заведение ${venue.venueId}${pauseMs !== null ? " (пауза)" : ""}:`, error);
+  if (!error && counts.pages === 0 && counts.dated + counts.unknown === 0)
     return { idle: true };
   return { idle: false, ...counts, ...(error ? { error } : {}) };
 }

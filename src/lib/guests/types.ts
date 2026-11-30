@@ -67,6 +67,19 @@ export type Guest = {
   data: GuestData;
   photoUrl?: string | null;
 };
+/** Карточка пары в «Совпадениях телефона»: гость и число его визитов (пришли, без отменённых). */
+export type GuestPhoneMatchSide = Guest & { visits: number };
+/**
+ * Пара карточек с одним телефоном: у `a` номер записан, у `b` тот же номер в контактах,
+ * но записан быть не может — он уже у `a`. Пара определяется двумя гостями: её не хранят,
+ * а считают заново при каждом чтении.
+ */
+export type GuestPhoneMatch = { a: GuestPhoneMatchSide; b: GuestPhoneMatchSide };
+/**
+ * Пары «Совпадений телефона»: `open` — сколько всего, `rows` — не больше 200 первых.
+ * `canReview: false` — не владелец: пар не читали, экран объясняет, что разбор — у владельца.
+ */
+export type GuestPhoneMatchList = { venueId: string; canReview: boolean; open: number; rows: GuestPhoneMatch[] };
 /** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";
@@ -89,6 +102,8 @@ export type GuestDetail = Guest & {
   canDetails: boolean;
   /** «Исключения из правил» меняет только владелец аккаунта (миграция 441). */
   canBenefits?: boolean;
+  /** Объединить с другой карточкой может только владелец аккаунта (миграция 458). */
+  canMerge?: boolean;
   /** Может оставлять заметки о визитах (право на подробности и на резервы или гостей). */
   canNote?: boolean;
   /** Заметки сотрудников, новые сверху (с правом на подробности). */

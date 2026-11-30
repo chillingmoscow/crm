@@ -4889,6 +4889,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      grant_own_role_permissions: {
+        Args: { p_role_id: string }
+        Returns: undefined
+      }
       sales_my_upsells: {
         Args: { p_month: string }
         Returns: { amount: number | null; business_date: string; known: boolean }[]

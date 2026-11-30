@@ -153,6 +153,35 @@ begin
   perform pg_temp.check(n_without = 0, 'без payroll.view_own комментарий к зарплате не приходит');
 end $$;
 
+-- ── c3. Должности вне экрана «Должности» тоже получают «своё» ──
+do $$
+declare r_new uuid; r_imp uuid; n_own int;
+begin
+  -- Найм кандидата на новую должность без образца.
+  perform pg_temp.act_as(pg_temp.fx('owner'));
+  r_new := public.candidate_create_role(pg_temp.fx('v'), jsonb_build_object(
+    'name', 'Тест 454 найм', 'valid_from', '2031-01-01', 'monthly_amount', 0, 'rates', '{}'::jsonb));
+  select count(*) into n_own from public.role_permissions rp join public.permissions p on p.id = rp.permission_id
+   where rp.role_id = r_new and rp.granted and p.code in ('payroll.view_own', 'sales.view_own_upsells');
+  perform pg_temp.check(n_own = 2, 'новая должность из найма без образца — со «своим»');
+
+  -- Импорт из Quick Resto: должность без прав, затем выдача «своего».
+  insert into public.roles(venue_id, name, code) values (pg_temp.fx('v'), 'Тест 454 импорт', 'custom_test454_import') returning id into r_imp;
+  perform public.grant_own_role_permissions(r_imp);
+  select count(*) into n_own from public.role_permissions rp join public.permissions p on p.id = rp.permission_id
+   where rp.role_id = r_imp and rp.granted and p.code in ('payroll.view_own', 'sales.view_own_upsells');
+  perform pg_temp.check(n_own = 2, 'grant_own_role_permissions выдаёт оба права');
+
+  -- Снятое вручную не возвращается повторным импортом.
+  update public.role_permissions rp set granted = false from public.permissions p
+   where rp.role_id = r_imp and rp.permission_id = p.id and p.code = 'payroll.view_own';
+  perform public.grant_own_role_permissions(r_imp);
+  perform pg_temp.check(not exists (select 1 from public.role_permissions rp join public.permissions p on p.id = rp.permission_id
+   where rp.role_id = r_imp and rp.granted and p.code = 'payroll.view_own'), 'повторная выдача не возвращает снятое');
+  perform pg_temp.check(not has_function_privilege('authenticated', 'public.grant_own_role_permissions(uuid)', 'execute'),
+    'grant_own_role_permissions — только для сервера');
+end $$;
+
 -- ── d. Права на функции ─────────────────────────────────────
 select pg_temp.check(not has_function_privilege('anon', 'public.sales_my_upsells(date)', 'execute'), 'anon не вызывает sales_my_upsells');
 select pg_temp.check(not has_function_privilege('authenticated', 'private.payroll_my_employee_ids()', 'execute'), 'payroll_my_employee_ids не открыта пользователям');

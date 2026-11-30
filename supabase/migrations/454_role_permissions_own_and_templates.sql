@@ -156,6 +156,47 @@ end $$;
 revoke all on function public.seed_default_venue_roles_impl(uuid) from public, anon, authenticated;
 grant execute on function public.seed_default_venue_roles_impl(uuid) to service_role;
 
+-- 5б. Должности, которые заводятся мимо экрана «Должности» (импорт из Quick Resto при
+-- подключении, найм кандидата на новую должность без образца), тоже получают «своё»:
+-- раньше своя зарплата была видна без права. Уже существующую строку (в том числе снятое
+-- вручную право, granted = false) не трогаем.
+create function public.grant_own_role_permissions(p_role_id uuid)
+returns void
+language sql
+security definer
+set search_path = public, pg_catalog
+as $$
+  insert into public.role_permissions(role_id, permission_id, granted)
+  select p_role_id, p.id, true
+    from public.permissions p
+   where p.code in ('payroll.view_own', 'sales.view_own_upsells')
+  on conflict (role_id, permission_id) do nothing
+$$;
+revoke all on function public.grant_own_role_permissions(uuid) from public, anon, authenticated;
+grant execute on function public.grant_own_role_permissions(uuid) to service_role;
+
+-- Найм кандидата на новую должность (261): без образца — «своё». Тело — из 261.
+create or replace function public.candidate_create_role(p_venue uuid,p_input jsonb) returns uuid language plpgsql security definer set search_path=public,pg_catalog as $$
+declare a uuid:=public.get_active_account_id();u uuid:=auth.uid();r uuid;m uuid;valid date:=(p_input->>'valid_from')::date;label text:=trim(p_input->>'name');template uuid:=nullif(p_input->>'copy_role_id','')::uuid;
+begin
+ if not private.candidate_access(a,true) or not exists(select 1 from public.venues where id=p_venue and account_id=a and archived_at is null) or not private.candidate_venue_permission(u,p_venue,'people.manage_roles') or not private.candidate_venue_permission(u,p_venue,'payroll.configure') then raise exception 'Нет прав создавать должности и условия оплаты в этом заведении';end if;
+ if coalesce((p_input->>'monthly_amount')::numeric,-1)<0 or (p_input->>'monthly_amount')::numeric>1000000000 then raise exception 'Некорректный оклад';end if;
+ if jsonb_typeof(p_input->'rates') is distinct from 'object' then raise exception 'Некорректные ставки';end if;
+ if exists(select 1 from jsonb_each(p_input->'rates') counts cross join lateral jsonb_each(counts.value) days where coalesce((days.value->>'base')::numeric,-1)<0 or coalesce((days.value->>'percent')::numeric,-1)<0 or (days.value->>'percent')::numeric>100) then raise exception 'Проверьте ставки и проценты';end if;
+ if length(label) not between 2 and 100 or valid is null or extract(day from valid)<>1 then raise exception 'Укажите название и первое число месяца начала условий';end if;
+ if template is not null and not exists(select 1 from public.roles where id=template and venue_id=p_venue and archived_at is null) then raise exception 'Образец должности недоступен';end if;
+ insert into public.roles(venue_id,name,code,icon,icon_color) values(p_venue,label,'custom_'||replace(gen_random_uuid()::text,'-',''),'user','blue') returning id into r;
+ if template is not null then insert into public.role_permissions(role_id,permission_id,granted) select r,permission_id,granted from public.role_permissions where role_id=template on conflict do nothing;
+ else perform public.grant_own_role_permissions(r);end if;
+ insert into public.payroll_models(account_id,venue_id,name,role_name,role_id,is_role_default,basis,monthly_amount,tips,experience,quickresto_role_id) values(a,p_venue,label,label,r,true,coalesce(p_input->>'basis','none'),0,coalesce((p_input->>'tips')::boolean,false),false,nullif(p_input->>'quickresto_role_id','')::bigint) returning id into m;
+ insert into public.payroll_rule_versions(account_id,venue_id,model_id,valid_from,rates,experience_steps,monthly_amount,tenure_requires_exam,config,created_by,change_reason)
+ values(a,p_venue,m,valid,coalesce(p_input->'rates','{}'),'{}',coalesce((p_input->>'monthly_amount')::numeric,0),true,
+ jsonb_build_object('basis',coalesce(p_input->>'basis','none'),'tips',coalesce((p_input->>'tips')::boolean,false),'shift_pay',coalesce((p_input->>'shift_pay')::boolean,false),'experience',false,'extras_enabled',false,'knowledge_amount',coalesce((p_input->>'knowledge_amount')::numeric,0),'food_amount',coalesce((p_input->>'food_amount')::numeric,0),'cleaner_bonus',0),u,'Новая должность при найме кандидата');
+ return r;
+end $$;
+revoke all on function public.candidate_create_role(uuid,jsonb) from public,anon;
+grant execute on function public.candidate_create_role(uuid,jsonb) to authenticated;
+
 -- 6. Комментарий к записи зарплаты (staff.payroll_comment, команда записи зарплаты 382)
 -- не уходит тому, кто не видит ни своей зарплаты, ни зарплаты команды: иначе уведомление
 -- показало бы текст комментария и вело бы на «Нет доступа». Проверка на вставке, чтобы
@@ -197,6 +238,8 @@ begin
      or has_function_privilege('anon', 'private.payroll_own_employee_ids()', 'execute')
      or has_function_privilege('authenticated', 'public.seed_default_venue_roles_impl(uuid)', 'execute')
      or has_function_privilege('authenticated', 'public.seed_default_venue_roles_presets(uuid)', 'execute')
+     or has_function_privilege('authenticated', 'public.grant_own_role_permissions(uuid)', 'execute')
+     or not has_function_privilege('authenticated', 'public.candidate_create_role(uuid,jsonb)', 'execute')
   then
     raise exception '454: права на функции выставлены не так, как задумано';
   end if;

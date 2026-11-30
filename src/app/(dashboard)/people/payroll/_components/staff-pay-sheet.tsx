@@ -22,7 +22,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { countRu } from "@/lib/format/plural";
 import { accrualRole, isShiftAccrual, shiftSalary } from "@/lib/payroll/accrual-view";
 import { attendanceRuleAtDate } from "@/lib/payroll/attendance";
-import { statementRows } from "@/lib/payroll/calculate";
+import { effectivePayModel, probationCut, selectRule, statementRows } from "@/lib/payroll/calculate";
 import { officialExpectedNote, officialPartLabel, officialPaymentLabel } from "@/lib/payroll/official";
 import {
   buildPaySheet,
@@ -890,6 +890,21 @@ function Conditions({
       note: "Сумма за выход — по шкале должности.",
     },
   ];
+  // Ставка новичка — пока действует сегодня, по условиям должности сотрудника.
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: data.timezone });
+  const newbie = probationCut(
+    employee,
+    effectivePayModel(data.models.find((m) => m.id === employee.model_id) ?? null, selectRule(data.rules, employee, today)),
+    today,
+  );
+  if (newbie) {
+    const until = new Date(new Date(`${newbie.until}T12:00:00Z`).getTime() - 86400000).toISOString().slice(0, 10);
+    rows.push({
+      label: "Ставка новичка",
+      value: `По ${fullDate(until)}`,
+      note: [newbie.base ? `Выход меньше на ${formatRub(newbie.base)}` : null, newbie.percent ? `процент — на ${newbie.percent}%` : null].filter(Boolean).join(", ") + ". Срок — от даты приёма.",
+    });
+  }
   if (employee.hired_on) rows.push({ label: "Дата приёма", value: fullDate(employee.hired_on) });
   return (
     <dl className="flex flex-col">

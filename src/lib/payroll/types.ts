@@ -17,6 +17,12 @@ export type PayModel = {
   quickresto_role_id: number | null;
   monthly_amount: number;
   archived: boolean;
+  /** Пониженная ставка новичка: сколько месяцев от даты трудоустройства; 0 или нет — выключено. */
+  probation_months?: number;
+  /** На сколько рублей меньше выход в эти месяцы. */
+  probation_base_cut?: number;
+  /** На сколько процентных пунктов меньше процент от продаж в эти месяцы. */
+  probation_percent_cut?: number;
 };
 export type PayEmployee = {
   avatar_url?: string | null;
@@ -64,6 +70,9 @@ export type PayRule = {
       | "knowledge_amount"
       | "food_amount"
       | "cleaner_bonus"
+      | "probation_months"
+      | "probation_base_cut"
+      | "probation_percent_cut"
     >
   >;
 };

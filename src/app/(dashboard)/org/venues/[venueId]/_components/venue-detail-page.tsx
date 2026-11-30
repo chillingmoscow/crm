@@ -32,6 +32,8 @@ import { StockSettingsTab } from "./stock-settings-tab";
 import { VenueDangerZone } from "./venue-danger-zone";
 import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-tables-tab";
 import { VenueMainSections } from "./venue-main-sections";
+import { WorkstationsTab } from "./workstations-tab";
+import type { WorkstationRow } from "../workstation-actions";
 
 export type VenueDetail = {
   id: string;
@@ -51,7 +53,7 @@ export type VenueDetail = {
 };
 
 /** Вкладки, на которые можно сослаться через `?tab=`. */
-export type VenueTab = "main" | "tables" | "payroll" | "inventory" | "audit";
+export type VenueTab = "main" | "tables" | "payroll" | "inventory" | "workstations" | "audit";
 type TabKey = VenueTab | "danger";
 
 export function VenueDetailPage({
@@ -65,6 +67,7 @@ export function VenueDetailPage({
   canViewAudit,
   canViewStockRules,
   canConfigurePayroll,
+  workstations,
   halls,
   tables,
   archiveImpact,
@@ -85,6 +88,8 @@ export function VenueDetailPage({
   canViewStockRules: boolean;
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
+  /** Список станций; null — вкладка недоступна (нет права или ограниченная роль). */
+  workstations: WorkstationRow[] | null;
   halls: VenueHallRow[];
   tables: VenueTableRow[];
   archiveImpact: VenueArchiveImpact;
@@ -98,6 +103,7 @@ export function VenueDetailPage({
     tables: canManageTables && !isArchived,
     payroll: canConfigurePayroll && !isArchived,
     inventory: canViewStockRules && !isArchived,
+    workstations: workstations !== null && !isArchived,
     audit: canViewAudit,
     danger: isOwner && !isArchived,
   };
@@ -258,6 +264,7 @@ export function VenueDetailPage({
               {available.tables && <TabsTrigger value="tables">Столы</TabsTrigger>}
               {available.payroll && <TabsTrigger value="payroll">Оплата труда</TabsTrigger>}
               {available.inventory && <TabsTrigger value="inventory">Инвентаризация</TabsTrigger>}
+              {available.workstations && <TabsTrigger value="workstations">Рабочие станции</TabsTrigger>}
               {available.audit && <TabsTrigger value="audit">Журнал</TabsTrigger>}
               {available.danger && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
             </ProfileTabsList>
@@ -323,6 +330,12 @@ export function VenueDetailPage({
                   currency={venue.currency}
                 />
                 <StockSettingsTab key={venue.id} venueId={venue.id} />
+              </TabsContent>
+            )}
+
+            {available.workstations && workstations && (
+              <TabsContent value="workstations">
+                <WorkstationsTab venueId={venue.id} timezone={venue.timezone} initialStations={workstations} />
               </TabsContent>
             )}
 

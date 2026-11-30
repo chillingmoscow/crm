@@ -12,12 +12,13 @@ import { listLegalEntities } from "@/lib/org/legal-entities";
 import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
 import { getVenueArchiveImpact } from "../actions";
+import { readWorkstations, type WorkstationRow } from "./workstation-actions";
 import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
 
 export const metadata: Metadata = { title: "Заведение" };
 
-const TABS: VenueTab[] = ["main", "tables", "payroll", "inventory", "audit"];
+const TABS: VenueTab[] = ["main", "tables", "payroll", "inventory", "workstations", "audit"];
 
 export default async function VenueDetailServerPage({
   params,
@@ -112,6 +113,18 @@ export default async function VenueDetailServerPage({
     }));
   }
 
+  // Рабочие станции: право в этом заведении и не ограниченная роль. Второе проверяет
+  // сама workstation_list (отдельного дешёвого признака нет, роль скрыта в private):
+  // отказ управляющему-ограниченной роли = «вкладки нет». Список же и есть данные вкладки.
+  let workstations: WorkstationRow[] | null = null;
+  if (canManageTables && !venue.archived_at) {
+    try {
+      workstations = await readWorkstations(venueId);
+    } catch {
+      workstations = null;
+    }
+  }
+
   const requested = TABS.find((t) => t === tab);
 
   return (
@@ -127,6 +140,7 @@ export default async function VenueDetailServerPage({
       canViewAudit={canViewAudit}
       canViewStockRules={canViewStockRules}
       canConfigurePayroll={canConfigurePayroll}
+      workstations={workstations}
       halls={halls}
       tables={tables}
       archiveImpact={archiveImpact}

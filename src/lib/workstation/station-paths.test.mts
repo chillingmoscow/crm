@@ -1,10 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { STATION_HOME, STATION_PATHS, isStationNotification, isStationPath } from "./station-paths.ts";
+import { STATION_HOME, STATION_PATHS, isStationNavActive, isStationNotification, isStationPath } from "./station-paths.ts";
 
-test("разделы станции — «Резервы» и «Гости»", () => {
-  assert.deepEqual([...STATION_PATHS], ["/crm/hall", "/crm/guests"]);
-  assert.equal(STATION_HOME, "/crm/hall");
+test("разделы станции — Главная, Резервы, Гости, График, База знаний", () => {
+  assert.deepEqual(
+    STATION_PATHS.map((s) => s.path),
+    ["/station", "/crm/hall", "/crm/guests", "/schedule", "/knowledge"],
+  );
+  assert.equal(STATION_HOME, "/station");
+});
+
+test("график — только сам раздел, без подпутей", () => {
+  assert.equal(isStationPath("/schedule"), true);
+  assert.equal(isStationPath("/schedule?view=tasks"), true);
+  assert.equal(isStationPath("/schedule/templates"), false);
+  assert.equal(isStationPath("/schedule/attendance"), false);
+  assert.equal(isStationPath("/station"), true);
+  assert.equal(isStationPath("/knowledge/abc"), true);
 });
 
 test("раздел и его подпути разрешены", () => {
@@ -27,7 +39,7 @@ test("похожий префикс — не раздел станции", () =>
 });
 
 test("прочие разделы закрыты", () => {
-  for (const path of ["/", "/dashboard", "/finance", "/finance/transactions", "/profile", "/notifications", "/knowledge"]) {
+  for (const path of ["/", "/dashboard", "/finance", "/finance/transactions", "/profile", "/notifications"]) {
     assert.equal(isStationPath(path), false, path);
   }
 });
@@ -51,4 +63,24 @@ test("уведомления на станции — только о гостя�
   assert.equal(isStationNotification("crm.reservation.created"), false);
   assert.equal(isStationNotification("payroll.paid"), false);
   assert.equal(isStationNotification("candidate.new"), false);
+});
+
+test("exact — только точный путь; похожий префикс станции — нет", () => {
+  assert.equal(isStationPath("/schedule/"), false);
+  assert.equal(isStationPath("/stationx"), false);
+  assert.equal(isStationPath("/station/"), true);
+});
+
+test("пункт меню станции: График и Задачи различаются видом", () => {
+  assert.equal(isStationNavActive("/schedule?view=tasks", "/schedule", "tasks"), true);
+  assert.equal(isStationNavActive("/schedule", "/schedule", "tasks"), false);
+  assert.equal(isStationNavActive("/schedule", "/schedule", null), true);
+  assert.equal(isStationNavActive("/schedule", "/schedule", "list"), true);
+  assert.equal(isStationNavActive("/schedule?view=list", "/schedule", null), true);
+  assert.equal(isStationNavActive("/schedule?view=list", "/schedule", "tasks"), false);
+  assert.equal(isStationNavActive("/schedule?view=tasks", "/schedule", null), false);
+  assert.equal(isStationNavActive("/crm/guests", "/crm/guests/123", null), true);
+  assert.equal(isStationNavActive("/crm/guests", "/crm/guestsX", null), false);
+  assert.equal(isStationNavActive("/station", "/station", null), true);
+  assert.equal(isStationNavActive("/station", "/crm/hall", null), false);
 });

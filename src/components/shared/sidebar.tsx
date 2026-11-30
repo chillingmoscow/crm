@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useAppRouter } from "@/hooks/use-app-router";
 import { useNewCandidateCount } from "@/lib/candidates/use-new-candidate-count";
 import { useInboxCount } from "@/lib/finance/use-inbox-count";
@@ -49,7 +49,8 @@ import {
   StationSidebarFooter,
   StationSidebarHeader,
 } from "@/components/shared/workstation/station-person";
-import { isStationPath } from "@/lib/workstation/station-paths";
+import { isStationNavActive } from "@/lib/workstation/station-paths";
+import { STATION_NAV, type StationNavItem } from "@/lib/workstation/station-nav";
 import { SupportReportDialog } from "@/components/shared/support-report-dialog";
 import { KbNavLink } from "@/app/(dashboard)/knowledge/_components/kb-nav-link";
 import { cn } from "@/lib/utils";
@@ -192,14 +193,12 @@ function SidebarBody({
     [userPermissions],
   );
 
-  // На станции — только её разделы (дизайн §2). Права в сессии станции база
-  // и так сужает, но пункты без прав (Зарплата и т.п.) режет только этот список.
+  // На станции меню своё — `STATION_NAV` (StationNavigation ниже), обычные
+  // разделы там не рисуются.
   const isItemVisible = (item: NavItem) =>
-    (!workstation || isStationPath(item.href)) &&
-    navItemVisible(item, userPermissionsSet, activeRoleCode);
+    !workstation && navItemVisible(item, userPermissionsSet, activeRoleCode);
   const isSectionVisible = (section: NavSection) =>
-    (!workstation || !section.href || isStationPath(section.href)) &&
-    navSectionVisible(section, userPermissionsSet, activeRoleCode);
+    !workstation && navSectionVisible(section, userPermissionsSet, activeRoleCode);
   const modern = useWorkspaceAppearance();
   const pathname = usePathname();
   const supabase = createClient();
@@ -339,7 +338,9 @@ function SidebarBody({
   // Подсветка активного пункта переезжает между пунктами (docs/motion.md).
   // В меню иконками у пункта своя заливка — там она меняется на месте.
   const navRef = useRef<HTMLDivElement>(null);
-  useActiveNavGlide(navRef, pathname, !collapsed);
+  // На станции подсветкой занимается StationNavigation: там пункт зависит и
+  // от вида в адресе.
+  useActiveNavGlide(navRef, pathname, !collapsed && !workstation);
 
   // Раскрыт один раздел: открываем другой — прежний сворачивается.
   const toggleSection = (label: string) => {
@@ -396,6 +397,31 @@ function SidebarBody({
           collapsed && "px-3 gap-1 items-center",
         )}
       >
+        {workstation && (
+          // Вид из адреса читает useSearchParams — ему нужна граница Suspense
+          // (иначе статическая отрисовка падает); запасной вариант — то же меню
+          // без вида.
+          <Suspense
+            fallback={
+              <StationNavigation
+                permissions={userPermissionsSet}
+                pathname={pathname}
+                view={null}
+                collapsed={collapsed}
+                kbSidebarHidden={kbSidebarHidden}
+                navRef={navRef}
+              />
+            }
+          >
+            <StationNavigationWithView
+              permissions={userPermissionsSet}
+              pathname={pathname}
+              collapsed={collapsed}
+              kbSidebarHidden={kbSidebarHidden}
+              navRef={navRef}
+            />
+          </Suspense>
+        )}
         {visibleSections.map((section) => {
           // Flat sections (href set) — render as direct top-level link
           // in both collapsed and expanded modes.
@@ -530,20 +556,108 @@ function SidebarBody({
   );
 }
 
+// ── Меню рабочей станции: группы «Зал» и «Смена» из STATION_NAV ─
+
+type StationNavigationProps = {
+  permissions: Set<string>;
+  pathname: string;
+  collapsed: boolean;
+  kbSidebarHidden: boolean;
+  navRef: RefObject<HTMLDivElement | null>;
+};
+
+/**
+ * «График» и «Задачи» — одна страница `/schedule` с разным видом: подсветка
+ * переезжает, а меню на телефоне закрывается и при смене одного вида.
+ */
+function StationNavigationWithView(props: StationNavigationProps) {
+  const view = useSearchParams().get("view");
+  const { setOpenMobile } = useSidebar();
+  const location = props.pathname === "/schedule" ? `${props.pathname}?${view ?? ""}` : props.pathname;
+  useActiveNavGlide(props.navRef, location, !props.collapsed);
+  const prevLocation = useRef(location);
+  useEffect(() => {
+    if (prevLocation.current === location) return;
+    prevLocation.current = location;
+    setOpenMobile(false);
+  }, [location, setOpenMobile]);
+  return <StationNavigation {...props} view={view} />;
+}
+
+/**
+ * Пункты станции — плоские ссылки (как разделы без вложенных пунктов) под
+ * подписями групп; пункт без права набора станции не показывается, пустая
+ * группа — тоже. В меню иконками подписей групп нет, группы разделяет отступ.
+ */
+function StationNavigation({
+  permissions,
+  pathname,
+  view,
+  collapsed,
+  kbSidebarHidden,
+}: StationNavigationProps & { view: string | null }) {
+  const groups = STATION_NAV.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.permission || permissions.has(item.permission)),
+  })).filter((group) => group.items.length > 0);
+  return (
+    <>
+      {groups.map((group) => (
+        <div
+          key={group.title}
+          className={cn("flex flex-col gap-0.5", collapsed && "items-center gap-1")}
+        >
+          {!collapsed && (
+            <span className="px-2.5 pb-1 text-xs font-semibold tracking-wider uppercase text-muted-foreground">
+              {group.title}
+            </span>
+          )}
+          {group.items.map((item) => {
+            if (item.href === "/knowledge")
+              return (
+                <KbNavLink
+                  key={item.href}
+                  collapsed={collapsed}
+                  initialHidden={kbSidebarHidden}
+                  href={item.href}
+                />
+              );
+            const section = stationSection(item);
+            const active = isStationNavActive(item.href, pathname, view);
+            return collapsed ? (
+              <FlatCollapsedLink key={item.href} section={section} pathname={pathname} active={active} />
+            ) : (
+              <FlatExpandedLink key={item.href} section={section} pathname={pathname} active={active} />
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Пункт станции в форме плоского раздела меню. */
+function stationSection(item: StationNavItem): NavSection {
+  return { label: item.title, icon: item.icon, href: item.href, items: [] };
+}
+
 // ── Flat sections (no nested items) — direct top-level link ────
 
 function FlatExpandedLink({
   section,
   pathname,
+  active,
 }: {
   section: NavSection;
   pathname: string;
+  /** Задан снаружи (меню станции: пункт зависит и от вида в адресе). */
+  active?: boolean;
 }) {
   const Icon = section.icon;
   const href = section.href!;
-  const isActive = section.exact
-    ? pathname === href
-    : pathname === href || pathname.startsWith(`${href}/`);
+  const isActive =
+    active ??
+    (section.exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
   return (
     <Link
       href={href}
@@ -564,15 +678,18 @@ function FlatExpandedLink({
 function FlatCollapsedLink({
   section,
   pathname,
+  active,
 }: {
   section: NavSection;
   pathname: string;
+  /** Задан снаружи (меню станции: пункт зависит и от вида в адресе). */
+  active?: boolean;
 }) {
   const Icon = section.icon;
   const href = section.href!;
-  const isActive = section.exact
-    ? pathname === href
-    : pathname === href || pathname.startsWith(`${href}/`);
+  const isActive =
+    active ??
+    (section.exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
   return (
     <Link
       href={href}

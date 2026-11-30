@@ -9,7 +9,7 @@ import { shiftTemplateLabel, type Shift, type ShiftTemplate } from "@/lib/schedu
 import { dayLabel, timeInZone } from "@/lib/schedule/utils";
 
 /** Тон статуса задачи: ждёт исполнителя — серый, в работе — синий, ждёт проверки — фиолетовый. */
-const STATUS_TONE: Record<TaskOccurrence["status"], StatusTone> = {
+export const STATUS_TONE: Record<TaskOccurrence["status"], StatusTone> = {
   assigned: "neutral",
   in_progress: "info",
   submitted: "accent",

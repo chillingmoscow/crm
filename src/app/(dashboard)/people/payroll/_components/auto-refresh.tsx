@@ -45,11 +45,14 @@ export function RefreshFailedNotice({
   retry,
   retrying,
   className,
+  shown = "Суммы показаны",
 }: {
   updatedAt: Date;
   retry: () => void;
   retrying: boolean;
   className?: string;
+  /** Что показано на момент последнего удачного обновления: «Суммы показаны», «Данные показаны». */
+  shown?: string;
 }) {
   return (
     <div
@@ -57,7 +60,7 @@ export function RefreshFailedNotice({
       className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm ${className ?? ""}`}
     >
       <span>
-        Не удалось обновить данные. Суммы показаны на{" "}
+        Не удалось обновить данные. {shown} на{" "}
         {updatedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })}.
       </span>
       <Button variant="outline" size="sm" disabled={retrying} onClick={retry}>

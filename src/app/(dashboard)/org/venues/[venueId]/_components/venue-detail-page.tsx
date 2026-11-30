@@ -34,6 +34,7 @@ import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-t
 import { VenueMainSections } from "./venue-main-sections";
 import { WorkstationsTab } from "./workstations-tab";
 import type { WorkstationRow } from "../workstation-read";
+import type { HomeBlockSetting } from "@/lib/workstation/home-blocks";
 
 export type VenueDetail = {
   id: string;
@@ -89,7 +90,7 @@ export function VenueDetailPage({
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
   /** Список станций; null — вкладка недоступна (нет права в этом заведении). */
-  workstations: { rows: WorkstationRow[] | null } | null;
+  workstations: { rows: WorkstationRow[] | null; homeBlocks: HomeBlockSetting[] | null } | null;
   halls: VenueHallRow[];
   tables: VenueTableRow[];
   archiveImpact: VenueArchiveImpact;
@@ -335,7 +336,12 @@ export function VenueDetailPage({
 
             {available.workstations && workstations && kept("workstations") && (
               <TabsContent value="workstations" forceMount className="data-[state=inactive]:hidden">
-                <WorkstationsTab venueId={venue.id} timezone={venue.timezone} initialStations={workstations.rows} />
+                <WorkstationsTab
+                  venueId={venue.id}
+                  timezone={venue.timezone}
+                  initialStations={workstations.rows}
+                  initialHomeBlocks={workstations.homeBlocks}
+                />
               </TabsContent>
             )}
 

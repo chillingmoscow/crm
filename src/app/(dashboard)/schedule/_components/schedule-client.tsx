@@ -270,6 +270,11 @@ const PENDING_SHIFT = "pending:";
 /** У расписания нет сортировки: ряд условий показывает только фильтры и поиск. */
 const NO_SORTING: SortingState = [];
 
+/** Вид, доступный по праву: у сотрудника без планирования — «Список» или «Задачи». */
+function fitViewFor(planner: boolean, next: string): string {
+  return planner ? next : employeeView(next);
+}
+
 export function ScheduleClient({
   initial,
   section = "calendar",
@@ -364,7 +369,7 @@ export function ScheduleClient({
   // «Список» и «Задачи», переключаются одной кнопкой (Павел, 29.11.2026).
   // Сетки по сотрудникам и по шаблонам — у тех, кто планирует.
   const planner = data.permissions.includes("schedule.view_all");
-  const fitView = (next: string) => (planner ? next : employeeView(next));
+  const fitView = (next: string) => fitViewFor(planner, next);
   // Вид выводится из выбора и права на каждом рендере: если право поменялось,
   // пока страница открыта, вид и шапка не разойдутся.
   const [chosenView, setView] = useState<string>(initialView ?? initialPrefs.view ?? "week");
@@ -381,11 +386,28 @@ export function ScheduleClient({
       }
     } catch {}
   }, [initialView, initial.venueId, initial.userId]);
-  const changeView = (wanted: string) => {
-    const next = fitView(wanted);
+  /** Показать вид и запомнить его: из меню вида и из адреса — одинаково. */
+  const applyView = (next: string) => {
     if (next !== "tasks") serverTasksWeek.current = null;
     setView(next);
     savePref("view", next);
+  };
+  // Переход по ссылке на эту же страницу (меню станции: «График» —
+  // `/schedule?view=list`, «Задачи» — `/schedule?view=tasks`) приходит новой
+  // серверной отрисовкой без перемонтирования: вид из адреса применяем сами,
+  // как выбор в меню вида. Обновление после действия приходит с тем же видом
+  // в адресе (выбор вида пишется в адрес) и ничего не сдвигает.
+  const renderedAt = useRef(initialNow);
+  const applyViewRef = useRef(applyView);
+  applyViewRef.current = applyView;
+  useEffect(() => {
+    if (renderedAt.current === initialNow) return;
+    renderedAt.current = initialNow;
+    if (initialView) applyViewRef.current(fitViewFor(planner, initialView));
+  }, [initialNow, initialView, planner]);
+  const changeView = (wanted: string) => {
+    const next = fitView(wanted);
+    applyView(next);
     const url = new URL(window.location.href);
     if (next === "templates" || next === "tasks") url.searchParams.set("view", next);
     else url.searchParams.delete("view");

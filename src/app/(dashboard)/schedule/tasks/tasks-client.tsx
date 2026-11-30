@@ -278,8 +278,20 @@ function TaskScreen({
   backHref = "/schedule/tasks",
   showFooterActions = true,
   aside,
+  embedded = false,
+  closeRef,
 }: {
   title: string;
+  /**
+   * Экран внутри панели (главная станции): заголовок и подзаголовок — в шапке
+   * панели, поэтому без крошек и строки описания.
+   */
+  embedded?: boolean;
+  /**
+   * Закрыть экран снаружи (крестик, фон, Esc панели) через ту же проверку,
+   * что и «Назад»: с несохранёнными изменениями — «Не сохранять изменения?».
+   */
+  closeRef?: React.MutableRefObject<(() => void) | null>;
   backLabel?: string;
   backHref?: string;
   showFooterActions?: boolean;
@@ -348,6 +360,19 @@ function TaskScreen({
       document.removeEventListener("click", guardLink, true);
     };
   }, [dirty]);
+  const requestBack = () => {
+    if (busy) return;
+    setExitHref(null);
+    if (dirty) setConfirmExit(true);
+    else onBack();
+  };
+  useEffect(() => {
+    if (!closeRef) return;
+    closeRef.current = requestBack;
+    return () => {
+      closeRef.current = null;
+    };
+  });
   return (
     <section
       ref={screen}
@@ -357,7 +382,7 @@ function TaskScreen({
     >
       <TaskPageTitle title={title} />
       <TaskHeaderActions>{actions}</TaskHeaderActions>
-      <Breadcrumbs
+      {!embedded && <Breadcrumbs
         items={[
           { label: "График работы" },
           {
@@ -365,18 +390,14 @@ function TaskScreen({
             href: backHref,
             onClick: (event) => {
               event.preventDefault();
-              if (!busy) {
-                setExitHref(null);
-                if (dirty) setConfirmExit(true);
-                else onBack();
-              }
+              requestBack();
             },
           },
           { label: title },
         ]}
-      />
+      />}
       <CardBody aside={aside}>
-        {description && (
+        {description && !embedded && (
           <p className="text-sm leading-relaxed text-muted-foreground">
             {description}
           </p>
@@ -1087,11 +1108,17 @@ export function TaskReport({
   data,
   onClose,
   onSaved,
+  embedded = false,
+  closeRef,
 }: {
   occurrence: TaskOccurrence;
   data: Pick<TaskData, "userId" | "permissions" | "timezone">;
   onClose: () => void;
   onSaved: () => Promise<void>;
+  /** Отчёт в панели главной станции: без крошек и описания (они в шапке панели). */
+  embedded?: boolean;
+  /** Закрытие панели снаружи — через проверку несохранённых изменений (`TaskScreen`). */
+  closeRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const [answers, setAnswers] = useState<Record<string, Answer>>(o.answers),
     [comment, setComment] = useState(o.review_comment),
@@ -1245,6 +1272,8 @@ export function TaskReport({
   return (
     <TaskScreen
       aside={reportAside}
+      embedded={embedded}
+      closeRef={closeRef}
       onBack={onClose}
       backLabel="К расписанию"
       backHref="/schedule"

@@ -38,7 +38,7 @@ const DB_PERMISSIONS: Record<string, string[]> = {
   "schedule_shifts": ["schedule.qualifications", "schedule.shift_assign", "schedule.shift_copy", "schedule.shift_create", "schedule.shift_delete", "schedule.shift_edit", "schedule.shift_publish", "schedule.view_all"],
   "schedule_templates": ["schedule.template_archive", "schedule.template_copy", "schedule.template_create", "schedule.template_edit"],
   "settings": ["settings.manage_billing", "settings.manage_integrations", "settings.manage_notifications", "settings.use_dadata"],
-  "workstation": ["workstation.access"],
+  "workstation": ["payroll.hand_out", "workstation.access"],
 };
 const ALL_CODES = Object.values(DB_PERMISSIONS).flat();
 
@@ -121,7 +121,7 @@ test("переключатель — ровно один уровень", () => 
   for (const s of PERMISSION_SUBSECTIONS.filter((x) => x.toggle)) assert.equal(s.levels.length, 1, s.label);
   const ws = sub("workstation_access");
   assert.ok(ws.toggle);
-  assert.deepEqual([...ws.levels[0].codes], ["workstation.access"]);
+  assert.deepEqual([...ws.levels[0].codes], ["workstation.access", "payroll.hand_out"]);
 });
 
 test("рабочая станция: один подраздел-переключатель «Доступ», выдаётся и снимается", () => {
@@ -129,11 +129,12 @@ test("рабочая станция: один подраздел-переклю�
   assert.ok(group);
   assert.deepEqual(group.subsections.map((s) => s.id), ["workstation_access"]);
   const ws = sub("workstation_access");
-  assert.equal(detectLevel(ws, new Set(["workstation.access"])), "full");
+  assert.equal(detectLevel(ws, new Set(["workstation.access", "payroll.hand_out"])), "full");
   assert.equal(detectLevel(ws, new Set()), "none");
   for (const s of PERMISSION_SUBSECTIONS) {
     if (s.id === "workstation_access") continue;
     assert.ok(!subsectionCodes(s).has("workstation.access"), s.label);
+    assert.ok(!subsectionCodes(s).has("payroll.hand_out"), s.label);
   }
 });
 

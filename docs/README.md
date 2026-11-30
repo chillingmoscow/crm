@@ -39,7 +39,7 @@
 | [notifications-emitter-guide.md](notifications-emitter-guide.md) | Как добавить новое уведомление (in-app и web push) |
 | [automation-migration.md](automation-migration.md) | Перенос автоматизаций с n8n/Glide: что уже в Sheerly, что осталось и условия выключения |
 | [dev-impersonation.md](dev-impersonation.md) | Dev-инструмент «смотреть как другой пользователь» |
-| Рабочая станция заведения | Правило прав и вход станции — абзац «Рабочая станция» в [../CLAUDE.md](../CLAUDE.md); дизайн — [superpowers/specs/2026-11-30-workstation-v2-design.md](superpowers/specs/2026-11-30-workstation-v2-design.md) (этап 0б и отметка прихода ещё впереди); порядок выкатки — [superpowers/plans/2026-11-30-workstation-v2.md](superpowers/plans/2026-11-30-workstation-v2.md); справка — [handbook/org/workstations.md](handbook/org/workstations.md) |
+| Рабочая станция заведения | Правило прав и вход станции — абзац «Рабочая станция» в [../CLAUDE.md](../CLAUDE.md); дизайн — [superpowers/specs/2026-11-30-workstation-v2-design.md](superpowers/specs/2026-11-30-workstation-v2-design.md) (этап 0б и отметка прихода ещё впереди); порядок выкатки — [superpowers/plans/2026-11-30-workstation-v2.md](superpowers/plans/2026-11-30-workstation-v2.md); главная станции (блоки, график/задачи/база знаний) — спека [superpowers/specs/2026-11-30-workstation-home-design.md](superpowers/specs/2026-11-30-workstation-home-design.md) и план [superpowers/plans/2026-11-30-workstation-home.md](superpowers/plans/2026-11-30-workstation-home.md); справка — [handbook/org/workstations.md](handbook/org/workstations.md) |
 | [superpowers/specs/](superpowers/specs/) | Спеки фич, у которых ещё есть невыполненные этапы. Выполненную спеку удаляем, правила переносим в живые документы |
 
 ## Эксплуатация прода

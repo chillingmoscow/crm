@@ -15,15 +15,19 @@ const like = (pattern: string, code: string) =>
       .join("")}$`,
   ).test(code);
 
-const SQL_456 = readFileSync(
-  new URL("../../../supabase/migrations/456_workstation_registration.sql", import.meta.url),
-  "utf8",
-);
+const migration = (name: string) =>
+  readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), "utf8");
+const SQL_456 = migration("456_workstation_registration.sql");
+const SQL_463 = migration("463_workstation_home.sql");
 
-test("у каждого кода станции из миграции 456 есть фраза, и наоборот", () => {
+test("у каждого кода станции из миграций 456 и 463 есть фраза, и наоборот", () => {
   // Код журнала — третий аргумент ws_audit.
   const codes = [
-    ...new Set([...SQL_456.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
+    ...new Set(
+      [SQL_456, SQL_463].flatMap((sql) =>
+        [...sql.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]),
+      ),
+    ),
   ];
   assert.deepEqual(codes.sort(), [
     "org.workstation.activated",
@@ -31,6 +35,7 @@ test("у каждого кода станции из миграции 456 ест
     "org.workstation.code_issued",
     "org.workstation.codes_reset",
     "org.workstation.created",
+    "org.workstation.home_changed",
     "org.workstation.ip_changed",
     "org.workstation.login",
     "org.workstation.logout",
@@ -39,7 +44,40 @@ test("у каждого кода станции из миграции 456 ест
   ]);
   for (const code of codes) assert.ok(WORKSTATION_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
   for (const code of WORKSTATION_AUDIT_CODES)
-    assert.ok(codes.includes(code), `фраза для кода, которого нет в 456: ${code}`);
+    assert.ok(codes.includes(code), `фраза для кода, которого нет в 456 и 463: ${code}`);
+});
+
+test("главный экран станции: фраза и категория «Изменение»", () => {
+  assert.equal(
+    workstationPhrase("org.workstation.home_changed", { blocks: [{ block: "tasks", enabled: true }] }).text,
+    "изменил(а) главный экран станции",
+  );
+  assert.equal(workstationPhrase("org.workstation.home_changed", {}).text, "изменил(а) главный экран станции");
+  assert.deepEqual(workstationPhrase("org.workstation.home_changed", {}).lines, []);
+  assert.deepEqual(
+    workstationPhrase("org.workstation.home_changed", {
+      blocks: [
+        { block: "tasks", enabled: true },
+        { block: "metrics", enabled: true },
+        { block: "shift", enabled: true },
+        { block: "reservations", enabled: true },
+        { block: "payouts", enabled: false },
+      ],
+    }).lines,
+    [
+      "Показывать: Задачи на сегодня, Показатели дня, Смена сейчас, Резервы сегодня",
+      "Скрыты: Выплаты сегодня",
+    ],
+  );
+  const allHidden = workstationPhrase("org.workstation.home_changed", {
+    blocks: ["metrics", "shift", "reservations", "tasks", "payouts"].map((block) => ({ block, enabled: false })),
+  });
+  assert.equal(allHidden.text, "изменил(а) главный экран станции");
+  assert.deepEqual(allHidden.lines, [
+    "Все блоки скрыты",
+    "Скрыты: Показатели дня, Смена сейчас, Резервы сегодня, Задачи на сегодня, Выплаты сегодня",
+  ]);
+  assert.ok(categoriesToLikePatterns(["changed"]).some((p) => like(p, "org.workstation.home_changed")));
 });
 
 test("коды станции: раздел «Организация» и категория действия", () => {

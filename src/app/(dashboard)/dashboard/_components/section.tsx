@@ -106,15 +106,32 @@ export function MetricStripSkeleton({ count, label }: { count: number; label: st
   );
 }
 
-/** Блок не загрузился: предупреждение и «Повторить» (перечитывает страницу). */
-export function BlockError({ what }: { what: string }) {
+/**
+ * Блок не загрузился: предупреждение и «Повторить». Без `onRetry` кнопка
+ * перечитывает страницу; с `onRetry` — только сам блок (главная станции).
+ */
+export function BlockError({
+  what,
+  onRetry,
+  retrying = false,
+}: {
+  what: string;
+  onRetry?: () => void;
+  retrying?: boolean;
+}) {
   return (
     <div
       role="alert"
       className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
     >
       Не удалось загрузить {what}
-      <RetryButton />
+      {onRetry ? (
+        <Button variant="outline" size="sm" className="min-w-28" disabled={retrying} onClick={onRetry}>
+          {retrying ? "Повторяем…" : "Повторить"}
+        </Button>
+      ) : (
+        <RetryButton />
+      )}
     </div>
   );
 }

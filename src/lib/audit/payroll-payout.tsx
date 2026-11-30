@@ -1,8 +1,9 @@
-import { ArrowRightLeft, Banknote, CalendarCheck, CheckCheck, CircleSlash, ClipboardList, Pencil, ScanSearch, Settings2, Target, Wine } from "lucide-react";
+import { ArrowRightLeft, Banknote, CalendarCheck, CheckCheck, CircleSlash, ClipboardList, HandCoins, Pencil, ScanSearch, Settings2, Target, Undo2, Wine } from "lucide-react";
 
 import type { AuditEvent } from "@/lib/audit/list";
 import type { AuditEventSpec } from "./format";
 import { formatAuditDate as formatDate } from "./labels";
+import { auditMoney, handOutPhrase } from "./payroll-payout-text";
 
 // План выплат зарплаты (миграция 391): формирование и пересчёт черновика,
 // правка строки, утверждение и отмена, выдача дня и «Выплачено» переводом,
@@ -14,16 +15,15 @@ import { formatAuditDate as formatDate } from "./labels";
 // KPI старших (миграция 415): условия KPI должности, итоги месяца, план
 // продаж алкоголя — пишет база в payroll_kpi_terms_save, payroll_kpi_save и
 // sales_alcohol_plan_save.
+// Рабочая станция (миграция 463): отметка «Выдал(а)» — только «отдал(а) на
+// руки», деньги и строку плана не меняет; фразы — payroll-payout-text.ts.
 
 const INFO = "text-brand bg-brand/10";
 const CREATED = "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
 const NEUTRAL = "text-muted-foreground bg-muted";
 
-function money(value: unknown): string {
-  const n = Number(value);
-  if (value == null || !Number.isFinite(n)) return "—";
-  return `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽`;
-}
+/** В деталях неизвестная сумма — «—». */
+const money = (value: unknown): string => auditMoney(value) ?? "—";
 
 const MONTHS = [
   "январь", "февраль", "март", "апрель", "май", "июнь",
@@ -205,6 +205,18 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
         </div>
       );
     },
+  },
+  "payroll.payout_plan.handed_out": {
+    icon: HandCoins,
+    iconClass: CREATED,
+    buildHeadline: (e) => <>{handOutPhrase("payroll.payout_plan.handed_out", e.details)}</>,
+    buildDetails: () => <p className="text-xs text-muted-foreground">На рабочей станции · отметка о выдаче на руки</p>,
+  },
+  "payroll.payout_plan.hand_out_cancelled": {
+    icon: Undo2,
+    iconClass: NEUTRAL,
+    buildHeadline: (e) => <>{handOutPhrase("payroll.payout_plan.hand_out_cancelled", e.details)}</>,
+    buildDetails: () => <p className="text-xs text-muted-foreground">На рабочей станции</p>,
   },
   "payroll.payout_alert.resolved": {
     icon: CheckCheck,

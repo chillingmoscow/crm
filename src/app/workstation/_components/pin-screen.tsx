@@ -7,6 +7,7 @@ import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-wor
 import { cn } from "@/lib/utils";
 import { writeArrival } from "@/lib/workstation/arrival";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
+import { STATION_HOME } from "@/lib/workstation/station-paths";
 import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
 import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, type EntryPhase } from "./entry-greeting";
 import { PIN_LENGTH, PinDots, PinKeypad } from "./pin-pad";
@@ -16,7 +17,6 @@ import styles from "./workstation.module.css";
 
 const STALE_FAILED = "Не удалось завершить прежний вход. Обновите страницу";
 const LAST_GREETING_KEY = "ws_last_greeting";
-const HALL = "/crm/hall";
 
 /** Пауза после четвёртой цифры до ответа на экране (как в макете). */
 const SUBMIT_PAUSE_MS = 250;
@@ -54,7 +54,7 @@ function saveLastGreeting(phrase: string): void {
  * 3×4 и ввод с физической клавиатуры. После четвёртой цифры — `loginWithPin`;
  * отказ — точки краснеют, встряхиваются, текст с сервера. Успех — анимация
  * входа по макету: точки слетаются → одна вырастает в аватар → «Доброй
- * смены, <имя>!» по буквам, фраза, полоска → «Резервы» (клик, Enter — сразу).
+ * смены, <имя>!» по буквам, фраза, полоска → «Главная» (клик, Enter — сразу).
  */
 export function PinScreen({
   top,
@@ -134,12 +134,12 @@ export function PinScreen({
   }, [stale, setReady]);
 
   // Вход открыт, а приветствия нет (страницу перерисовали вне нашего входа) —
-  // здесь делать нечего, уходим в «Резервы».
+  // здесь делать нечего, уходим на «Главную».
   useEffect(() => {
-    if (signedIn && phaseRef.current === "input" && !busyRef.current) router.replace(HALL);
+    if (signedIn && phaseRef.current === "input" && !busyRef.current) router.replace(STATION_HOME);
   }, [signedIn, phaseRef, busyRef, router]);
 
-  /** Уход в «Резервы» (по таймеру, клику, Enter). */
+  /** Уход на «Главную» (по таймеру, клику, Enter). */
   const leave = useCallback(() => setLeaving(true), []);
 
   // Где сейчас аватар — для «прилёта в меню», затем переход.
@@ -161,7 +161,7 @@ export function PinScreen({
         at: Date.now(),
       });
     }
-    router.replace(HALL);
+    router.replace(STATION_HOME);
   }, [leaving, person, router, clearTimers]);
 
   /** Успешный вход: анимация по шагам макета. */
@@ -171,7 +171,7 @@ export function PinScreen({
       saveLastGreeting(next);
       setPerson(who);
       setPhrase(next);
-      router.prefetch(HALL);
+      router.prefetch(STATION_HOME);
       if (who.avatarUrl) new Image().src = who.avatarUrl;
 
       if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -316,7 +316,7 @@ export function PinScreen({
       {person && greeting && (
         <EntryGreeting phase={phase} leaving={leaving} person={person} phrase={phrase} />
       )}
-      {/* Клик в любом месте во время приветствия — сразу в «Резервы». */}
+      {/* Клик в любом месте во время приветствия — сразу на «Главную». */}
       {greeting && (
         <button
           type="button"

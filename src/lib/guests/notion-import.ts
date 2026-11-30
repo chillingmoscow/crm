@@ -117,11 +117,6 @@ const LIST_FIELDS: [string, string][] = [
   [LOYALTY, "benefits"],
 ];
 const NOTE_FIELDS = ["Комментарий", "Комментарий / КМ", "Обратная связь", "Comment"];
-// «Исключение» своего поля не имеет и остаётся в legacyData как есть.
-const MAPPED = new Set([
-  NAME, PHONE, BIRTHDAY, REGULAR, FACE_ID, CARS, COMPANY,
-  ...TEXT_FIELDS.map(([p]) => p), ...LIST_FIELDS.map(([p]) => p), ...NOTE_FIELDS,
-]);
 
 // Пределы crm_validate_guest_patch (441) и crm_guest_import_notion (461); длина — в символах, как length() в Postgres.
 const NAME_MAX = 500;
@@ -187,10 +182,6 @@ function list(v: unknown): string[] {
   return xs.map(text).filter((x): x is string => x !== null);
 }
 
-const scalar = (x: unknown) => typeof x === "string" || (typeof x === "number" && Number.isFinite(x));
-/** Строка, число или список из них — то, что text() и list() разбирают без потерь. */
-const textLike = (v: unknown) => scalar(v) || (Array.isArray(v) && v.every(scalar));
-
 function isEmpty(v: unknown): boolean {
   return v === null || v === undefined || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
 }
@@ -206,22 +197,19 @@ function lastDay(month: number, year: number): number {
 }
 
 /** Список анкеты в пределах базы: не больше 50 значений по 500 знаков. */
-function clipList(xs: string[]): { list: string[]; lossy: boolean } {
-  const out = xs.slice(0, LIST_MAX).map((x) => clip(x, ITEM_MAX));
-  return { list: out, lossy: xs.length > LIST_MAX || out.some((x, i) => x !== xs[i]) };
+function clipList(xs: string[]): string[] {
+  return xs.slice(0, LIST_MAX).map((x) => clip(x, ITEM_MAX));
 }
 
 /** Номера машин: по запятым (и «;», переводам строк), без пробелов, заглавными, 1–20 знаков, без повторов. */
-function parseCars(v: unknown): { cars: string[]; lossy: boolean } {
+function parseCars(v: unknown): string[] {
   const cars: string[] = [];
-  let lossy = false;
   for (const part of list(v).flatMap((s) => s.split(/[,;\n]/))) {
     const car = part.replace(/\s+/g, "").toUpperCase();
-    if (!car) continue;
-    if (chars(car).length > CAR_MAX || (cars.length >= CARS_MAX && !cars.includes(car))) lossy = true;
-    else if (!cars.includes(car)) cars.push(car);
+    if (!car || chars(car).length > CAR_MAX || cars.includes(car) || cars.length >= CARS_MAX) continue;
+    cars.push(car);
   }
-  return { cars, lossy };
+  return cars;
 }
 
 /** «<поле>» из Notion: текст — частями до 1000 знаков (префикс в каждой), по пробелу, если он близко к краю. */
@@ -249,34 +237,25 @@ function noteChunks(field: string, raw: unknown, createdAt: string): NotionNote[
 }
 
 /**
- * Страница Notion → анкета, машины, Face ID, заметки и прочие свойства (legacyData.fields).
+ * Страница Notion → анкета, машины, Face ID, заметки и все свойства страницы (legacyData.fields).
+ * В legacyData.fields — каждое непустое свойство как было, в том числе разобранные в анкету:
+ * у второй и следующих страниц кластера (legacyData.duplicates) и у страницы, дополнившей
+ * гостя базы, склейка оставляет одно значение, а исходные значения страницы остаются здесь.
  * Значение, которое пришлось обрезать или отбросить (длинный текст, год вне 1900–2100, номер
- * длиннее 20 знаков, свойство не того вида), кроме того остаётся в legacyData.fields как было.
- * Пустые свойства и «Постоянный гость» = false не переносятся. «Исключение» без «Лояльности»
- * даёт заметку; в кластере заметку решает склеенная анкета (planNotionImport).
+ * длиннее 20 знаков, свойство не того вида), — тоже только здесь.
+ * Пустые свойства и «Постоянный гость» = false в анкету не переносятся. «Исключение» без
+ * «Лояльности» даёт заметку; в кластере заметку решает склеенная анкета (planNotionImport).
  */
 export function cardToRow(card: NotionGuestCard): NotionCardRow {
   const props = card.props ?? {};
-  const lossy = new Set<string>();
-  // Свойство не того вида (строка в галочке, объект в тексте) не разбирается — сохраняется как есть.
-  for (const k of MAPPED) {
-    const v = props[k];
-    if (isEmpty(v)) continue;
-    if (!(k === REGULAR ? typeof v === "boolean" : k === FACE_ID ? typeof v === "boolean" || textLike(v) : textLike(v))) lossy.add(k);
-  }
   const createdAt = iso(card.createdTime);
   const patch: Record<string, unknown> = {};
 
-  const rawName = text(props[NAME]) ?? "";
-  const name = clip(rawName, NAME_MAX);
-  if (name !== rawName) lossy.add(NAME);
+  const name = clip(text(props[NAME]) ?? "", NAME_MAX);
   patch.name = name || NOTION_NO_NAME;
 
   const contacts = text(props[PHONE]);
-  if (contacts) {
-    patch.contacts = clip(contacts, TEXT_MAX);
-    if (patch.contacts !== contacts) lossy.add(PHONE);
-  }
+  if (contacts) patch.contacts = clip(contacts, TEXT_MAX);
 
   const birthday = text(props[BIRTHDAY]);
   if (birthday) {
@@ -287,35 +266,27 @@ export function cardToRow(card: NotionGuestCard): NotionCardRow {
       patch.day = d;
       patch.month = mo;
       if (yearOk) patch.year = y;
-      else lossy.add(BIRTHDAY);
-    } else lossy.add(BIRTHDAY);
+    }
   }
 
-  for (const [prop, key] of TEXT_FIELDS) {
-    const v = text(props[prop]);
-    if (!v) continue;
-    patch[key] = clip(v, TEXT_MAX);
-    if (patch[key] !== v) lossy.add(prop);
+  for (const [p, key] of TEXT_FIELDS) {
+    const v = text(props[p]);
+    if (v) patch[key] = clip(v, TEXT_MAX);
   }
-  for (const [prop, key] of LIST_FIELDS) {
-    const { list: xs, lossy: cut } = clipList(list(props[prop]));
+  for (const [p, key] of LIST_FIELDS) {
+    const xs = clipList(list(props[p]));
     if (xs.length) patch[key] = xs;
-    if (cut) lossy.add(prop);
   }
   if (props[REGULAR] === true) patch.regular = true;
 
   const faceId = props[FACE_ID] === true || text(props[FACE_ID]) !== null ? true : null;
-  const { cars, lossy: carsLossy } = parseCars(props[CARS]);
-  if (carsLossy) lossy.add(CARS);
+  const cars = parseCars(props[CARS]);
 
   const notes = NOTE_FIELDS.flatMap((f) => noteChunks(f, props[f], createdAt));
   if (props[EXCEPTION] === true && list(props[LOYALTY]).length === 0) notes.push({ body: NOTION_EXCEPTION_NOTE, createdAt });
 
   const fields: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(props)) {
-    if (isEmpty(v) || (MAPPED.has(k) && !lossy.has(k))) continue;
-    fields[clean(k)] = scrub(v);
-  }
+  for (const [k, v] of Object.entries(props)) if (!isEmpty(v)) fields[clean(k)] = scrub(v);
 
   return { name, phoneKey: phoneKey(text(props[PHONE])), patch, cars, faceId, notes, legacyData: { fields } };
 }

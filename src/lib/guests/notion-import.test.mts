@@ -147,7 +147,9 @@ test("cardToRow fields", () => {
   }
   assert.equal(r.notes.slice(0, 3).reduce((s, n) => s + n.body.length - "«Комментарий» из Notion: ".length, 0), 2500);
   assert.equal(r.notes[3].body, "«Комментарий / КМ» из Notion: Любит угловой стол");
-  assert.deepEqual(r.legacyData, { fields: { "Кальян": ["Мята"], "Клиент QR": true, "Исключение": true } });
+  // В legacyData.fields — все непустые свойства страницы как были, разобранные в анкету тоже.
+  const nonEmpty = Object.fromEntries(Object.entries(c.props).filter(([k]) => !["Обратная связь", "Comment", "Зона"].includes(k)));
+  assert.deepEqual(r.legacyData, { fields: nonEmpty });
 });
 
 test("cardToRow: пустые поля, ДР вне диапазона, без Face ID", () => {
@@ -158,7 +160,7 @@ test("cardToRow: пустые поля, ДР вне диапазона, без F
   assert.deepEqual(r.cars, []);
   assert.deepEqual(r.notes, []);
   // Год вне 1900–2100 отброшен — исходная дата остаётся в legacyData.
-  assert.deepEqual(r.legacyData, { fields: { "День рождения": "1800-05-07" } });
+  assert.deepEqual(r.legacyData, { fields: { "Имя / Фамилия": "Олег", "День рождения": "1800-05-07", "Постоянный гость": false } });
 });
 
 test("cardToRow: «Исключение» без «Лояльности» → заметка", () => {
@@ -361,7 +363,7 @@ test("planNotionImport: склейка сверх пределов — хвос�
 test("cardToRow: \\u0000 убирается из текста и legacyData", () => {
   const r = cardToRow(card({ "Имя / Фамилия": "Ив\u0000ан", "Кальян": ["Мя\u0000та"], "Ключ\u0000": "x" }));
   assert.equal(r.name, "Иван");
-  assert.deepEqual(r.legacyData, { fields: { "Кальян": ["Мята"], "Ключ": "x" } });
+  assert.deepEqual(r.legacyData, { fields: { "Имя / Фамилия": "Иван", "Кальян": ["Мята"], "Ключ": "x" } });
 });
 
 test("cardToRow: свойство не того вида — в legacyData.fields", () => {
@@ -369,7 +371,27 @@ test("cardToRow: свойство не того вида — в legacyData.field
   assert.equal(r.patch.regular, undefined);
   assert.equal(r.patch.contacts, undefined);
   assert.deepEqual(r.patch.hobbies, ["Кино"]);
-  assert.deepEqual(r.legacyData.fields, { "Постоянный гость": "да", "Телефон": { number: "+7 916" }, "Хобби": ["Кино", { x: 1 }] });
+  assert.deepEqual(r.legacyData.fields, { "Имя / Фамилия": "Иван", "Постоянный гость": "да", "Телефон": { number: "+7 916" }, "Хобби": ["Кино", { x: 1 }] });
+});
+
+test("planNotionImport: значения второй страницы кластера, проигравшие склейку, — в legacyData.duplicates", () => {
+  const a = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "День рождения": "1990-03-05", "Место работы": "Яндекс" });
+  const b = card({ "Имя / Фамилия": "Иван Петров", "Телефон": "8 916 123 45 67", "День рождения": "1991-07-08", "Место работы": "Сбер" });
+  const plan = planNotionImport([a, b], []);
+  assert.equal(plan.rows.length, 1);
+  const row = plan.rows[0];
+  assert.deepEqual([row.patch.day, row.patch.month, row.patch.year, row.patch.work], [5, 3, 1990, "Яндекс"]);
+  assert.deepEqual((row.legacyData.fields as Record<string, unknown>)["День рождения"], "1990-03-05");
+  assert.deepEqual(row.legacyData.duplicates, [{ notionId: b.id, fields: b.props }]);
+  assertRpcRow(toRpcRow(row));
+});
+
+test("planNotionImport: страница, дополнившая гостя базы, хранит свои значения", () => {
+  const guestId = "11111111-2222-3333-4444-555555555555";
+  const c = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "День рождения": "1990-03-05" });
+  const plan = planNotionImport([c], [{ id: guestId, name: "Иван Петров", phoneKey: KEY }]);
+  assert.equal(plan.rows[0].guestId, guestId);
+  assert.deepEqual(plan.rows[0].legacyData.fields, c.props);
 });
 
 test("planNotionImport: «Исключение» в кластере — по склеенной «Лояльности»", () => {

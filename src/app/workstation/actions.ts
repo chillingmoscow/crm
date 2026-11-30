@@ -19,7 +19,7 @@ export type StationPerson = {
 
 /**
  * Вход в работу по ПИНу. Возвращает, кого приветствовать (имя, инициалы,
- * фото, пол для фразы); после приветствия клиент сам переходит в «Резервы».
+ * фото, пол для фразы); после приветствия клиент сам переходит на «Главную».
  */
 export async function loginWithPin(pin: string): Promise<ActionResult<StationPerson>> {
   return actionResult(async () => {

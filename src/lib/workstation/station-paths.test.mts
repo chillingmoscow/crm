@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { STATION_HOME, STATION_PATHS, isStationNotification, isStationPath } from "./station-paths.ts";
+import { STATION_HOME, STATION_PATHS, isStationNavActive, isStationNotification, isStationPath } from "./station-paths.ts";
 
 test("разделы станции — Главная, Резервы, Гости, График, База знаний", () => {
   assert.deepEqual(
@@ -69,4 +69,18 @@ test("exact — только точный путь; похожий префик�
   assert.equal(isStationPath("/schedule/"), false);
   assert.equal(isStationPath("/stationx"), false);
   assert.equal(isStationPath("/station/"), true);
+});
+
+test("пункт меню станции: График и Задачи различаются видом", () => {
+  assert.equal(isStationNavActive("/schedule?view=tasks", "/schedule", "tasks"), true);
+  assert.equal(isStationNavActive("/schedule", "/schedule", "tasks"), false);
+  assert.equal(isStationNavActive("/schedule", "/schedule", null), true);
+  assert.equal(isStationNavActive("/schedule", "/schedule", "list"), true);
+  assert.equal(isStationNavActive("/schedule?view=list", "/schedule", null), true);
+  assert.equal(isStationNavActive("/schedule?view=list", "/schedule", "tasks"), false);
+  assert.equal(isStationNavActive("/schedule?view=tasks", "/schedule", null), false);
+  assert.equal(isStationNavActive("/crm/guests", "/crm/guests/123", null), true);
+  assert.equal(isStationNavActive("/crm/guests", "/crm/guestsX", null), false);
+  assert.equal(isStationNavActive("/station", "/station", null), true);
+  assert.equal(isStationNavActive("/station", "/crm/hall", null), false);
 });

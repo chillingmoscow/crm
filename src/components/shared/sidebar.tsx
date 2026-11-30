@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useAppRouter } from "@/hooks/use-app-router";
 import { useNewCandidateCount } from "@/lib/candidates/use-new-candidate-count";
 import { useInboxCount } from "@/lib/finance/use-inbox-count";
@@ -49,7 +49,8 @@ import {
   StationSidebarFooter,
   StationSidebarHeader,
 } from "@/components/shared/workstation/station-person";
-import { isStationPath } from "@/lib/workstation/station-paths";
+import { isStationNavActive } from "@/lib/workstation/station-paths";
+import { STATION_NAV, type StationNavItem } from "@/lib/workstation/station-nav";
 import { SupportReportDialog } from "@/components/shared/support-report-dialog";
 import { KbNavLink } from "@/app/(dashboard)/knowledge/_components/kb-nav-link";
 import { cn } from "@/lib/utils";
@@ -192,14 +193,12 @@ function SidebarBody({
     [userPermissions],
   );
 
-  // На станции — только её разделы (дизайн §2). Права в сессии станции база
-  // и так сужает, но пункты без прав (Зарплата и т.п.) режет только этот список.
+  // На станции меню своё — `STATION_NAV` (StationNavigation ниже), обычные
+  // разделы там не рисуются.
   const isItemVisible = (item: NavItem) =>
-    (!workstation || isStationPath(item.href)) &&
-    navItemVisible(item, userPermissionsSet, activeRoleCode);
+    !workstation && navItemVisible(item, userPermissionsSet, activeRoleCode);
   const isSectionVisible = (section: NavSection) =>
-    (!workstation || !section.href || isStationPath(section.href)) &&
-    navSectionVisible(section, userPermissionsSet, activeRoleCode);
+    !workstation && navSectionVisible(section, userPermissionsSet, activeRoleCode);
   const modern = useWorkspaceAppearance();
   const pathname = usePathname();
   const supabase = createClient();
@@ -339,7 +338,11 @@ function SidebarBody({
   // Подсветка активного пункта переезжает между пунктами (docs/motion.md).
   // В меню иконками у пункта своя заливка — там она меняется на месте.
   const navRef = useRef<HTMLDivElement>(null);
-  useActiveNavGlide(navRef, pathname, !collapsed);
+  // На станции «График» и «Задачи» — одна страница с разным видом: подсветка
+  // переезжает и при смене вида.
+  const searchParams = useSearchParams();
+  const view = searchParams.get("view");
+  useActiveNavGlide(navRef, workstation && pathname === "/schedule" ? `${pathname}?${view ?? ""}` : pathname, !collapsed);
 
   // Раскрыт один раздел: открываем другой — прежний сворачивается.
   const toggleSection = (label: string) => {
@@ -396,6 +399,15 @@ function SidebarBody({
           collapsed && "px-3 gap-1 items-center",
         )}
       >
+        {workstation && (
+          <StationNavigation
+            permissions={userPermissionsSet}
+            pathname={pathname}
+            view={view}
+            collapsed={collapsed}
+            kbSidebarHidden={kbSidebarHidden}
+          />
+        )}
         {visibleSections.map((section) => {
           // Flat sections (href set) — render as direct top-level link
           // in both collapsed and expanded modes.
@@ -527,6 +539,106 @@ function SidebarBody({
       )}
       <SupportReportDialog open={supportOpen} onOpenChange={setSupportOpen} />
     </>
+  );
+}
+
+// ── Меню рабочей станции: группы «Зал» и «Смена» из STATION_NAV ─
+
+/**
+ * Пункты станции — плоские ссылки (как разделы без вложенных пунктов) под
+ * подписями групп; пункт без права набора станции не показывается, пустая
+ * группа — тоже. В меню иконками подписей групп нет, группы разделяет отступ.
+ */
+function StationNavigation({
+  permissions,
+  pathname,
+  view,
+  collapsed,
+  kbSidebarHidden,
+}: {
+  permissions: Set<string>;
+  pathname: string;
+  view: string | null;
+  collapsed: boolean;
+  kbSidebarHidden: boolean;
+}) {
+  const groups = STATION_NAV.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.permission || permissions.has(item.permission)),
+  })).filter((group) => group.items.length > 0);
+  return (
+    <>
+      {groups.map((group) => (
+        <div
+          key={group.title}
+          className={cn("flex flex-col gap-0.5", collapsed && "items-center gap-1")}
+        >
+          {!collapsed && (
+            <span className="px-2.5 pb-1 text-xs font-semibold tracking-wider uppercase text-muted-foreground">
+              {group.title}
+            </span>
+          )}
+          {group.items.map((item) =>
+            item.href === "/knowledge" ? (
+              <KbNavLink
+                key={item.href}
+                collapsed={collapsed}
+                initialHidden={kbSidebarHidden}
+                href={item.href}
+              />
+            ) : (
+              <StationNavLink
+                key={item.href}
+                item={item}
+                collapsed={collapsed}
+                active={isStationNavActive(item.href, pathname, view)}
+              />
+            ),
+          )}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function StationNavLink({
+  item,
+  collapsed,
+  active,
+}: {
+  item: StationNavItem;
+  collapsed: boolean;
+  active: boolean;
+}) {
+  const Icon = item.icon;
+  if (collapsed) {
+    return (
+      <Link
+        href={item.href}
+        aria-label={item.title}
+        aria-current={active ? "page" : undefined}
+        data-tip={item.title}
+        className={cn(
+          "flex items-center justify-center size-10 rounded-lg text-sidebar-foreground transition-colors hover:bg-sidebar-accent",
+          active && "bg-sidebar-accent",
+        )}
+      >
+        <Icon className="w-[18px] h-[18px]" />
+      </Link>
+    );
+  }
+  return (
+    <Link
+      href={item.href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent",
+        active && "bg-sidebar-accent text-sidebar-accent-foreground",
+      )}
+    >
+      <Icon className="nav-icon w-[18px] h-[18px] shrink-0" />
+      <span className="flex-1 text-left">{item.title}</span>
+    </Link>
   );
 }
 

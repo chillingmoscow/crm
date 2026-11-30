@@ -381,6 +381,17 @@ export function ScheduleClient({
       }
     } catch {}
   }, [initialView, initial.venueId, initial.userId]);
+  // Переход по ссылке на эту же страницу (меню станции: «График» —
+  // `/schedule?view=list`, «Задачи» — `/schedule?view=tasks`) приходит новой
+  // серверной отрисовкой без перемонтирования: вид из адреса применяем сами.
+  // Обновление после действия приходит с тем же видом в адресе (выбор вида
+  // пишется в адрес) и ничего не сдвигает.
+  const renderedAt = useRef(initialNow);
+  useEffect(() => {
+    if (renderedAt.current === initialNow) return;
+    renderedAt.current = initialNow;
+    if (initialView) setView(initialView);
+  }, [initialNow, initialView]);
   const changeView = (wanted: string) => {
     const next = fitView(wanted);
     if (next !== "tasks") serverTasksWeek.current = null;

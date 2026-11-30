@@ -58,3 +58,17 @@ export const STATION_NOTIFICATION_PREFIX = "crm.guest.";
 export function isStationNotification(type: string): boolean {
   return type.startsWith(STATION_NOTIFICATION_PREFIX);
 }
+
+/**
+ * Активен ли пункт меню станции на этой странице. «График» и «Задачи» — одна
+ * страница `/schedule` с разным видом: «Задачи» — при `view=tasks`, «График» —
+ * при любом другом виде. Остальные пункты — по пути и его подпутям.
+ */
+export function isStationNavActive(href: string, pathname: string, view: string | null): boolean {
+  const [path, query = ""] = href.split("?", 2);
+  if (path === "/schedule") {
+    const itemTasks = new URLSearchParams(query).get("view") === "tasks";
+    return pathname === path && itemTasks === (view === "tasks");
+  }
+  return pathname === path || pathname.startsWith(`${path}/`);
+}

@@ -509,8 +509,8 @@ const WORKSTATION: PermissionGroupDef = {
       toggle: true,
       levels: levels({
         id: "full",
-        description: "На компьютере заведения: резервы и гости. Вне станции действуют остальные права должности",
-        add: ["workstation.access"],
+        description: "На компьютере заведения: главная смены, резервы, гости, график, задачи и база знаний",
+        add: ["workstation.access", "payroll.hand_out"],
       }),
     },
   ],

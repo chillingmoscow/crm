@@ -432,7 +432,12 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
       if (next.year != null && (next.day == null || next.month == null || !dateExists(next.day, next.month, next.year))) next.year = null;
       return next;
     });
-  const dateError = draft.day && draft.month && !dateExists(draft.day, draft.month, 2000) ? "Такой даты нет" : null;
+  const dateError =
+    !!draft.day !== !!draft.month
+      ? "Укажите и день, и месяц — или сотрите оба"
+      : draft.day && draft.month && !dateExists(draft.day, draft.month, 2000)
+        ? "Такой даты нет"
+        : null;
   const [contactsInvalid, setContactsInvalid] = useState(false);
   const invalid = contactsInvalid || !!nameError || !!dateError;
   useEffect(() => onInvalidChange(invalid), [invalid, onInvalidChange]);

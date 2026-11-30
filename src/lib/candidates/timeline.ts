@@ -1,11 +1,13 @@
 import { APPOINTMENT_TITLES, appointmentOutcomeLabel } from "./appointment-labels.ts";
 import { STATUSES } from "./types.ts";
-import type { Appointment, Candidate, CandidateEvent, CandidateStatus } from "./types.ts";
+import type { Appointment, Candidate, CandidateEvent, CandidateStatus, Comment } from "./types.ts";
 
 /**
  * «Ход подбора» во вкладке «Коммуникация»: только шаги пути кандидата —
  * анкета пришла, смена этапа, назначения, переносы и итоги встреч. Правки
- * полей, комментарии и файлы остаются в «Журнале».
+ * полей, комментарии и файлы остаются в «Журнале». Исключение — причина
+ * отказа: «Не подходит» без комментария не ставится, и этот комментарий
+ * показываем под шагом (`note`).
  */
 export type TimelineItem = {
   id: string;
@@ -13,6 +15,8 @@ export type TimelineItem = {
   title: string;
   detail: string | null;
   actor: string | null;
+  /** Причина отказа: комментарий к «Не подходит» или к итогу «Не прошёл». */
+  note?: string | null;
 };
 
 // Назначение встречи меняет этап той же операцией: обе записи журнала
@@ -45,7 +49,7 @@ const MEETING_MOVED: Record<Appointment["kind"], string> = {
 };
 
 type MeetingSnapshot = Partial<
-  Pick<Appointment, "kind" | "appointment_date" | "starts_at" | "timezone" | "outcome">
+  Pick<Appointment, "kind" | "appointment_date" | "starts_at" | "timezone" | "outcome" | "notes">
 >;
 
 /** «21 ноября, 14:00» во времени места встречи; без времени — только дата. */
@@ -71,9 +75,24 @@ const statusChange = (event: CandidateEvent) => {
   return typeof next === "string" && next in STATUSES ? (next as CandidateStatus) : null;
 };
 
+/**
+ * Комментарий, с которым анкету перевели в «Не подходит»: `candidate_reject`
+ * пишет этап и комментарий одной транзакцией — у них один автор и одно время.
+ */
+function rejectReason(event: CandidateEvent, comments: Comment[]): string | null {
+  const at = Date.parse(event.created_at);
+  const match = comments.find(
+    (c) =>
+      c.author_id === event.actor_id &&
+      Math.abs(Date.parse(c.created_at) - at) <= SAME_OPERATION_MS,
+  );
+  return match?.body.trim() || null;
+}
+
 export function candidateTimeline(
   candidate: Pick<Candidate, "submitted_at" | "source">,
   events: CandidateEvent[],
+  comments: Comment[] = [],
 ): TimelineItem[] {
   const ordered = [...events].sort(
     (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
@@ -113,6 +132,7 @@ export function candidateTimeline(
           title: `${APPOINTMENT_TITLES[kind]}: ${appointmentOutcomeLabel(kind, after.outcome).toLowerCase()}`,
           detail: null,
           actor,
+          note: after.outcome === "rejected" ? after.notes?.trim() || null : null,
         });
       }
       continue;
@@ -127,7 +147,14 @@ export function candidateTimeline(
           Math.abs(Date.parse(m.created_at) - Date.parse(event.created_at)) <= SAME_OPERATION_MS,
       );
     if (coveredByMeeting) continue;
-    items.push({ id: event.id, at: event.created_at, title: STAGE_TITLES[next] ?? STATUSES[next], detail: null, actor });
+    items.push({
+      id: event.id,
+      at: event.created_at,
+      title: STAGE_TITLES[next] ?? STATUSES[next],
+      detail: null,
+      actor,
+      note: next === "rejected" ? rejectReason(event, comments) : null,
+    });
   }
   return items;
 }

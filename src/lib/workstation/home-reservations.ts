@@ -17,16 +17,19 @@ export const OVERDUE_HIDE_MIN = 60;
  * уже прошло, но не больше `OVERDUE_HIDE_MIN` минут назад) тем самым первыми;
  * опоздавшие дольше не показываются и не считаются: иначе забытые неявки дня
  * вытеснили бы вечерних гостей. `limit` строк, остальные — счётчиком и временем
- * начала первого из них. `seatedTables` — сколько разных столов сейчас занято сидящими.
+ * начала первого из них. `staleCount` — сколько таких скрытых опоздавших (на главной
+ * честно говорим, что они есть). `seatedTables` — сколько разных столов сейчас занято сидящими.
  * `nowMin` — «сейчас» в минутах рабочего дня (`HallDay.nowMin`).
  */
 export function pickUpcoming<R extends HallReservation>(
   reservations: R[],
   nowMin: number,
   limit = 5,
-): { rows: R[]; restCount: number; restAfter: string | null; seatedTables: number } {
-  const waiting = reservations
-    .filter((r) => r.state === "booked" && r.startMin >= nowMin - OVERDUE_HIDE_MIN)
+): { rows: R[]; restCount: number; restAfter: string | null; staleCount: number; seatedTables: number } {
+  const booked = reservations.filter((r) => r.state === "booked");
+  const fresh = (r: R) => r.startMin >= nowMin - OVERDUE_HIDE_MIN;
+  const waiting = booked
+    .filter(fresh)
     .sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id));
   const rows = waiting.slice(0, limit);
   const rest = waiting.slice(limit);
@@ -35,6 +38,7 @@ export function pickUpcoming<R extends HallReservation>(
     rows,
     restCount: rest.length,
     restAfter: rest.length ? formatClock(rest[0].startMin) : null,
+    staleCount: booked.length - waiting.length,
     seatedTables: seated.size,
   };
 }
@@ -66,6 +70,8 @@ export type ReservationsBlockData = {
   rows: ReservationsBlockRow[];
   restCount: number;
   restAfter: string | null;
+  /** Ждём дольше часа после начала — без отметки прихода; закрывают в «Резервах». */
+  staleCount: number;
   seatedTables: number;
 };
 
@@ -101,6 +107,7 @@ export function reservationsBlockData(day: HallDay): ReservationsBlockData {
     rows,
     restCount: picked.restCount,
     restAfter: picked.restAfter,
+    staleCount: picked.staleCount,
     seatedTables: picked.seatedTables,
   };
 }
@@ -115,4 +122,14 @@ export function reservationsFooter(d: Pick<ReservationsBlockData, "restCount" | 
   if (!parts.length) return null;
   const text = parts.join(" · ");
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Пустой список: «нет вообще» — только если и скрытых опоздавших нет. */
+export function reservationsEmptyText(d: Pick<ReservationsBlockData, "staleCount">): string {
+  return d.staleCount > 0 ? "Ближайших резервов нет" : "Резервов на сегодня нет";
+}
+
+/** «3 не пришли — в «Резервах»»; null — скрытых опоздавших нет. */
+export function staleText(staleCount: number): string | null {
+  return staleCount > 0 ? `${staleCount.toLocaleString("ru-RU")} не пришли — в «Резервах»` : null;
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HallDayReservation, HallGuest } from "../hall/map.ts";
-import { pickUpcoming, reservationMarks, reservationsFooter, tablesText } from "./home-reservations.ts";
+import { pickUpcoming, reservationMarks, reservationsEmptyText, reservationsFooter, staleText, tablesText } from "./home-reservations.ts";
 
 function r(id: string, startMin: number, state: HallDayReservation["state"], tableIds = [`t-${id}`]): HallDayReservation {
   return {
@@ -69,6 +69,18 @@ test("опоздавший на 30 мин — первым; на 90 мин — �
   assert.deepEqual(out.rows.map((x) => x.id), ["late30", "next"]);
   assert.equal(out.restCount, 1);
   assert.equal(out.restAfter, "22:00");
+  assert.equal(out.staleCount, 1);
+});
+
+test("только скрытые опоздавшие — «Ближайших резервов нет» и ссылка на «Резервы»", () => {
+  const now = 22 * 60;
+  const out = pickUpcoming([r("a", 19 * 60, "booked"), r("b", 20 * 60, "booked"), r("s", 21 * 60, "seated")], now);
+  assert.deepEqual(out.rows, []);
+  assert.equal(out.staleCount, 2);
+  assert.equal(reservationsEmptyText(out), "Ближайших резервов нет");
+  assert.equal(staleText(out.staleCount), "2 не пришли — в «Резервах»");
+  assert.equal(reservationsEmptyText({ staleCount: 0 }), "Резервов на сегодня нет");
+  assert.equal(staleText(0), null);
 });
 
 test("столы: номер — «Стол N», код с именем — как есть", () => {

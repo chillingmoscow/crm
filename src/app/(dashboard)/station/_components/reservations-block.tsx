@@ -5,7 +5,7 @@ import Link from "next/link";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { ActionResult } from "@/lib/actions/result";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
-import { reservationsFooter, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
+import { reservationsEmptyText, reservationsFooter, staleText, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { refreshReservationsBlock } from "../actions";
@@ -33,10 +33,11 @@ export function ReservationsBlock({
     >
       {(data) => {
         const footer = reservationsFooter(data);
+        const stale = staleText(data.staleCount);
         return (
           <>
             {data.rows.length === 0 ? (
-              <BlockEmpty>Резервов на сегодня нет</BlockEmpty>
+              <BlockEmpty>{reservationsEmptyText(data)}</BlockEmpty>
             ) : (
               <ul className="-mx-2">
                 {data.rows.map((r, i) => (
@@ -60,7 +61,17 @@ export function ReservationsBlock({
                 ))}
               </ul>
             )}
-            {footer ? <p className="mt-3 text-xs text-muted-foreground">{footer}</p> : null}
+            {footer || stale ? (
+              <p className="mt-3 text-xs text-muted-foreground">
+                {footer}
+                {footer && stale ? " · " : null}
+                {stale ? (
+                  <Link href="/crm/hall" className="text-brand outline-none focus-visible:underline">
+                    {stale}
+                  </Link>
+                ) : null}
+              </p>
+            ) : null}
           </>
         );
       }}

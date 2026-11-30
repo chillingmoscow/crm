@@ -70,12 +70,7 @@ export function BookingStepDetails({
   const known = guest.kind === "existing" && (guest.guest.flags.regular || guest.guest.rulesAckAt !== null) ? guest.guest : null;
   const guestCars = guest.kind === "existing" ? guest.guest.cars : [];
   const allCars = [...new Set([...guestCars, ...value.newCars])];
-  const [plate, setPlate] = useState("");
-
-  const addPlate = () => {
-    const p = plate.trim().toUpperCase().replace(/\s+/g, "");
-    if (!p) return;
-    setPlate("");
+  const addPlate = (p: string) => {
     if (allCars.includes(p)) {
       if (!value.cars.includes(p)) onChange({ cars: [...value.cars, p] });
       return;
@@ -141,45 +136,7 @@ export function BookingStepDetails({
         title="Машины"
         actions={<span className="text-[13px] text-muted-foreground">для пропуска</span>}
       >
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            {allCars.map((c) => {
-              const on = value.cars.includes(c);
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  aria-pressed={on}
-                  onClick={() => toggleCar(c)}
-                  className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[13px] tracking-wide transition-colors duration-200",
-                    "hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
-                    on ? "border-brand bg-brand/10 text-brand hover:border-brand" : "text-muted-foreground",
-                  )}
-                >
-                  <Car />
-                  {c}
-                </button>
-              );
-            })}
-            <input
-              aria-label="Номер машины"
-              placeholder="+ номер"
-              maxLength={PLATE_MAX}
-              value={plate}
-              onChange={(e) => setPlate(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addPlate();
-                }
-              }}
-              onBlur={addPlate}
-              className="h-8 w-36 rounded-full border border-dashed border-input bg-transparent px-3 font-mono text-[13px] uppercase tracking-wide outline-none transition-colors placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground focus:border-solid focus:border-brand focus:ring-2 focus:ring-brand/30"
-            />
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">Новый номер сохранится в карточке гостя</p>
-        </div>
+        <CarsPicker cars={allCars} selected={value.cars} onToggle={toggleCar} onAdd={addPlate} />
       </DrawerSection>
 
       <DrawerSection title="Кальян к приходу">
@@ -345,5 +302,68 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * Номера машин для пропуска: чипы (отмеченные — в резерве) и поле «+ номер».
+ * Новый номер добавляется и сразу отмечается; сохранится и в карточке гостя.
+ * Общий для шага «Детали» новой брони и «Правки резерва».
+ */
+export function CarsPicker({ cars, selected, onToggle, onAdd }: {
+  /** Все номера-чипы: гостя, резерва и добавленные сейчас. */
+  cars: string[];
+  selected: string[];
+  onToggle: (plate: string) => void;
+  /** Новый номер (уже в верхнем регистре, без пробелов). */
+  onAdd: (plate: string) => void;
+}) {
+  const [plate, setPlate] = useState("");
+  const add = () => {
+    const p = plate.trim().toUpperCase().replace(/\s+/g, "");
+    if (!p) return;
+    setPlate("");
+    onAdd(p);
+  };
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        {cars.map((c) => {
+          const on = selected.includes(c);
+          return (
+            <button
+              key={c}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onToggle(c)}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 font-mono text-[13px] tracking-wide transition-colors duration-200",
+                "hover:border-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5",
+                on ? "border-brand bg-brand/10 text-brand hover:border-brand" : "text-muted-foreground",
+              )}
+            >
+              <Car />
+              {c}
+            </button>
+          );
+        })}
+        <input
+          aria-label="Номер машины"
+          placeholder="+ номер"
+          maxLength={PLATE_MAX}
+          value={plate}
+          onChange={(e) => setPlate(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          onBlur={add}
+          className="h-8 w-36 rounded-full border border-dashed border-input bg-transparent px-3 font-mono text-[13px] uppercase tracking-wide outline-none transition-colors placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground focus:border-solid focus:border-brand focus:ring-2 focus:ring-brand/30"
+        />
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">Новый номер сохранится в карточке гостя</p>
+    </div>
   );
 }

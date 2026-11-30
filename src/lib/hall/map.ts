@@ -134,7 +134,8 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     phone: canSeeDetails ? str(g.phone) : null,
     flags: {
       regular: flags.regular === true,
-      faceId: flags.faceId === true,
+      // Face ID — подробность гостя, как в карточке гостя: без права метки нет.
+      faceId: canSeeDetails && flags.faceId === true,
       birthdayToday: flags.birthdayToday === true,
       oftenLate: isOftenLate(stats.visits, stats.late),
     },

@@ -94,28 +94,26 @@ async function loadGuestImpl(
   id: string,
   before?: number,
 ): Promise<GuestDetail> {
-  const s = await scope(venue),
-    r = await s.db.rpc("crm_guest_detail", {
-      p_venue: s.venueId,
-      p_id: readValue(z.string().uuid(), id),
-      p_before: before ?? null,
-    });
-  if (r.error) throw Error(r.error.message);
-  const base = r.data as GuestDetail;
-  const [g, owner, perms, visits, notes, friends] = await Promise.all([
-    photo(s, base),
+  const s = await scope(venue);
+  const guestId = readValue(z.string().uuid(), id);
+  // Карточка, «владелец ли», «последний визит» и частые часы, заметки и знакомые — одним
+  // заходом, параллельно. Заметки и знакомые база отдаёт только с правом на подробности;
+  // без него — ошибка, и карточка просто без этих блоков.
+  const [r, owner, perms, visits, notes, friends] = await Promise.all([
+    s.db.rpc("crm_guest_detail", { p_venue: s.venueId, p_id: guestId, p_before: before ?? null }),
     s.db.rpc("is_account_owner", { p_account_id: s.account }),
     getCachedPermissions(),
-    // «Последний визит» (раньше сегодняшнего рабочего дня) и приходы для частых часов.
-    s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [base.id], p_before: null }),
-    base.canDetails ? s.db.rpc("crm_guest_notes", { p_venue: s.venueId, p_guest: base.id }) : null,
-    base.canDetails ? s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: base.id }) : null,
+    s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [guestId], p_before: null }),
+    s.db.rpc("crm_guest_notes", { p_venue: s.venueId, p_guest: guestId }),
+    s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: guestId }),
   ]);
+  if (r.error) throw Error(r.error.message);
+  const g = await photo(s, r.data as GuestDetail);
   g.canBenefits = owner.data === true;
-  g.canNote = base.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
+  g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
   // Не получилось прочитать дополнительное — карточка без этих строк, а не ошибка.
-  g.notes = notes && !notes.error ? parseNotes(notes.data) : [];
-  g.friends = friends && !friends.error ? friendListSchema.catch([]).parse(friends.data) : [];
+  g.notes = g.canDetails && !notes.error ? parseNotes(notes.data) : [];
+  g.friends = g.canDetails && !friends.error ? friendListSchema.catch([]).parse(friends.data) : [];
   const v = visitSchema.safeParse(visits.error ? null : visits.data);
   if (!v.success) return { ...g, lastVisit: null, today: null, usualTime: null };
   const own = v.data.guests[0];

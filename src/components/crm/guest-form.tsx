@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { AtSign, Car, Heart, Mail, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
 import { MultiOptionPicker } from "@/components/shared/multi-option-picker";
 import { Button } from "@/components/ui/button";
@@ -31,15 +31,33 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
  */
 
 type Draft = GuestEditable;
+
+/** Есть ли такой день в месяце этого года (29.02 — только в високосный). */
+function dateExists(day: number, month: number, year: number): boolean {
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
 type SetDraft = (fn: (d: Draft) => Draft) => void;
 const NONE = "__none";
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({ label, hint, error, id, children }: {
+  label: string;
+  hint?: string;
+  /** Ошибка у поля — красной строкой вместо подсказки. */
+  error?: string | null;
+  /** id поля ввода: подпись становится `<label htmlFor>`. */
+  id?: string;
+  children: ReactNode;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-2 text-sm">
-      <span className="font-medium">{label}</span>
+      {id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
       {children}
-      {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+      {error ? (
+        <span role="alert" className="text-xs text-destructive">{error}</span>
+      ) : (
+        hint && <span className="text-xs text-muted-foreground">{hint}</span>
+      )}
     </div>
   );
 }
@@ -109,13 +127,21 @@ const isLogin = (k: ContactKind): k is LoginKind => k === "telegram" || k === "w
 
 type Row = { key: number; kind: ContactKind; value: string };
 
+/** Логинов мессенджеров у гостя — не больше (как проверяет база). */
+const LOGINS_MAX = 20;
+
 /**
  * Контакты строками: телефоны и почта (из текста «Контактов»), логины мессенджеров.
  * Текст «Контактов» без телефонов и почты — строкой «Прочее», если в нём что-то было.
  * Старое поле Instagram показывается строкой Instagram и при правке переезжает в логины.
- * Сердечко у строки — предпочтительный способ связи (по виду, поле `channels`).
+ * Сердечко у строки — предпочтительный способ связи (по виду, поле `channels`); старые
+ * отметки не из списка видов («Звонок») — тихими чипами с крестиком.
+ *
+ * Текст `contacts` пересобирается, только если правили телефоны, почту или «Прочее»:
+ * правка Telegram, WhatsApp или Instagram (они в `logins`) его не трогает. Недописанный
+ * телефон — ошибка у строки, сохранить нельзя (`onError`).
  */
-function Contacts({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
+function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDraft; onError: (error: boolean) => void }) {
   const [init] = useState(() => {
     const { phones, emails, other } = splitContacts(draft.contacts);
     let n = 0;
@@ -131,32 +157,52 @@ function Contacts({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   const [rows, setRows] = useState<Row[]>(init.rows);
   const [other, setOther] = useState(init.other);
   const [next, setNext] = useState(init.next);
+  // Строки телефонов, в которых что-то набрано, но номер не дописан (PhoneInput отдаёт "").
+  const [partial, setPartial] = useState<ReadonlySet<number>>(() => new Set());
   const preferred = new Set(draft.channels ?? []);
-  const emit = (r: Row[], o: string) => {
+  const kinds = new Set<string>(Object.values(CONTACT_LABEL));
+  const legacyChannels = (draft.channels ?? []).filter((c) => !kinds.has(c));
+  const logins = rows.filter((r) => isLogin(r.kind)).length;
+  useEffect(() => onError(partial.size > 0), [partial, onError]);
+  const emit = (r: Row[], o: string, contactsChanged: boolean, loginsChanged: boolean) => {
     setDraft((d) => ({
       ...d,
-      contacts: joinContacts(
-        r.filter((x) => x.kind === "phone").map((x) => x.value),
-        r.filter((x) => x.kind === "email").map((x) => x.value),
-        o,
-      ),
-      logins: r
-        .filter((x): x is Row & { kind: LoginKind } => isLogin(x.kind) && x.value.trim() !== "")
-        .map((x) => ({ kind: x.kind, value: x.value.trim() })),
-      // Старое поле Instagram — теперь строкой среди логинов.
-      ...(d.instagram ? { instagram: null } : {}),
+      ...(contactsChanged
+        ? {
+            contacts: joinContacts(
+              r.filter((x) => x.kind === "phone").map((x) => x.value),
+              r.filter((x) => x.kind === "email").map((x) => x.value),
+              o,
+            ),
+          }
+        : {}),
+      ...(loginsChanged
+        ? {
+            logins: r
+              .filter((x): x is Row & { kind: LoginKind } => isLogin(x.kind) && x.value.trim() !== "")
+              .map((x) => ({ kind: x.kind, value: x.value.trim() })),
+            // Старое поле Instagram — теперь строкой среди логинов.
+            ...(d.instagram ? { instagram: null } : {}),
+          }
+        : {}),
     }));
   };
-  const update = (r: Row[]) => {
+  const update = (r: Row[], changed: Row["kind"]) => {
     setRows(r);
-    emit(r, other);
+    emit(r, other, !isLogin(changed), isLogin(changed));
   };
   const add = (kind: ContactKind) => {
     setRows((r) => [...r, { key: next, kind, value: "" }]);
     setNext((n) => n + 1);
   };
-  const togglePreferred = (kind: ContactKind) => {
-    const label = CONTACT_LABEL[kind];
+  const forgetPartial = (key: number) =>
+    setPartial((p) => {
+      if (!p.has(key)) return p;
+      const n = new Set(p);
+      n.delete(key);
+      return n;
+    });
+  const togglePreferred = (label: string) => {
     setDraft((d) => {
       const cur = d.channels ?? [];
       return { ...d, channels: cur.includes(label) ? cur.filter((c) => c !== label) : [...cur, label] };
@@ -171,70 +217,126 @@ function Contacts({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
             <Button type="button" variant="outline" size="sm"><Plus />Добавить</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {CONTACT_KINDS.map((k) => (
-              <DropdownMenuItem key={k} onSelect={() => add(k)}>
-                {ICON[k]}
-                {CONTACT_LABEL[k]}
-              </DropdownMenuItem>
-            ))}
+            {CONTACT_KINDS.map((k) => {
+              const full = isLogin(k) && logins >= LOGINS_MAX;
+              return (
+                <DropdownMenuItem key={k} disabled={full} onSelect={() => add(k)}>
+                  {ICON[k]}
+                  {CONTACT_LABEL[k]}
+                  {full && <span className="ml-auto text-xs text-muted-foreground">не больше {LOGINS_MAX}</span>}
+                </DropdownMenuItem>
+              );
+            })}
           </DropdownMenuContent>
         </DropdownMenu>
       }
     >
-      {rows.length === 0 && !other && <p className="text-sm text-muted-foreground">Контактов пока нет</p>}
+      {rows.length === 0 && !other && legacyChannels.length === 0 && <p className="text-sm text-muted-foreground">Контактов пока нет</p>}
       {rows.length > 0 && (
         <div className="flex flex-col gap-2">
           {rows.map((r) => {
             const label = CONTACT_LABEL[r.kind];
             const liked = preferred.has(label);
-            const set = (value: string) => update(rows.map((x) => (x.key === r.key ? { ...x, value } : x)));
+            const set = (value: string) => update(rows.map((x) => (x.key === r.key ? { ...x, value } : x)), r.kind);
+            const incomplete = r.kind === "phone" && partial.has(r.key);
             return (
-              <div key={r.key} className="flex items-center gap-2">
-                <span className="flex w-28 shrink-0 items-center gap-2 text-sm text-muted-foreground">
-                  {ICON[r.kind]}
-                  {label}
-                </span>
-                {r.kind === "phone" ? (
-                  <PhoneInput value={r.value} onChange={set} aria-label={label} className="min-w-0 flex-1" />
-                ) : (
-                  <Input
-                    value={r.value}
-                    onChange={(e) => set(e.target.value)}
-                    placeholder={PLACEHOLDER[r.kind]}
-                    type={r.kind === "email" ? "email" : "text"}
-                    maxLength={200}
-                    aria-label={label}
-                    className="min-w-0 flex-1"
-                  />
+              <div key={r.key} className="flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <span className="flex w-28 shrink-0 items-center gap-2 text-sm text-muted-foreground">
+                    {ICON[r.kind]}
+                    {label}
+                  </span>
+                  {r.kind === "phone" ? (
+                    <PhoneInput
+                      value={r.value}
+                      onChange={set}
+                      // Набрано, но не номер целиком: PhoneInput отдаёт "" — помним, чтобы не потерять молча.
+                      onInput={(e) => {
+                        const digits = e.currentTarget.value.replace(/\D/g, "");
+                        setPartial((p) => {
+                          const n = new Set(p);
+                          if (digits.length > 1 && digits.length < 11) n.add(r.key);
+                          else n.delete(r.key);
+                          return n;
+                        });
+                      }}
+                      aria-label={label}
+                      aria-invalid={incomplete || undefined}
+                      className="min-w-0 flex-1"
+                    />
+                  ) : (
+                    <Input
+                      value={r.value}
+                      onChange={(e) => set(e.target.value)}
+                      placeholder={PLACEHOLDER[r.kind]}
+                      type={r.kind === "email" ? "email" : "text"}
+                      maxLength={200}
+                      aria-label={label}
+                      className="min-w-0 flex-1"
+                    />
+                  )}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-pressed={liked}
+                    aria-label={`Предпочтительный способ связи: ${label}`}
+                    data-tip={liked ? "Предпочтительный способ связи" : "Отметить как предпочтительный"}
+                    onClick={() => togglePreferred(label)}
+                  >
+                    <Heart className={cn(liked && "fill-current text-rose-500")} />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Убрать: ${label}`}
+                    data-tip="Убрать"
+                    onClick={() => {
+                      forgetPartial(r.key);
+                      update(rows.filter((x) => x.key !== r.key), r.kind);
+                    }}
+                  >
+                    <X />
+                  </Button>
+                </div>
+                {incomplete && <p role="alert" className="pl-[120px] text-xs text-destructive">Допишите телефон или удалите строку</p>}
+                {isLogin(r.kind) && r.value.length >= 200 && (
+                  <p className="pl-[120px] text-xs text-muted-foreground">Не больше 200 знаков</p>
                 )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-pressed={liked}
-                  aria-label={`Предпочтительный способ связи: ${label}`}
-                  data-tip={liked ? "Предпочтительный способ связи" : "Отметить как предпочтительный"}
-                  onClick={() => togglePreferred(r.kind)}
-                >
-                  <Heart className={cn(liked && "fill-current text-rose-500")} />
-                </Button>
-                <Button type="button" variant="ghost" size="icon" aria-label={`Убрать: ${label}`} data-tip="Убрать" onClick={() => update(rows.filter((x) => x.key !== r.key))}>
-                  <X />
-                </Button>
               </div>
             );
           })}
         </div>
       )}
+      {legacyChannels.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">Ещё отмечено:</span>
+          {legacyChannels.map((c) => (
+            <span key={c} className="inline-flex h-6 items-center gap-1 rounded-md bg-muted pl-2 pr-1 text-xs">
+              {c}
+              <button
+                type="button"
+                aria-label={`Убрать отметку: ${c}`}
+                className="flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                onClick={() => togglePreferred(c)}
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {other && (
-        <Field label="Прочее" hint="Что было записано в контактах кроме телефонов и почты">
+        <Field label="Прочее" id="guest-contacts-other" hint="Что было записано в контактах кроме телефонов и почты">
           <Textarea
+            id="guest-contacts-other"
             rows={2}
             maxLength={2000}
             value={other}
             onChange={(e) => {
               setOther(e.target.value);
-              emit(rows, e.target.value);
+              emit(rows, e.target.value, true, false);
             }}
           />
         </Field>
@@ -301,7 +403,7 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   );
 }
 
-export function GuestForm({ draft, setDraft, isNew, canBenefits, photo }: {
+export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange }: {
   draft: Draft;
   setDraft: SetDraft;
   isNew: boolean;
@@ -309,6 +411,8 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo }: {
   canBenefits: boolean;
   /** Фото и кнопки к нему — первой строкой раздела «Основное». */
   photo: ReactNode;
+  /** Есть ошибка у поля (недописанный телефон, нет имени, нет такой даты) — «Сохранить» выключена. */
+  onInvalidChange: (invalid: boolean) => void;
 }) {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   // Имя и фамилия — два поля, в базе одно `name` (поиск и показ имени — по нему).
@@ -318,30 +422,49 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo }: {
     setName(next);
     set("name", joinName(next.first, next.last));
   };
+  const nameError = !name.first.trim() && name.last.trim() ? "Укажите имя" : null;
+  // День рождения: год в форме не спрашиваем, но он может быть записан. Стёрли день или
+  // месяц — год тоже уходит (база требует день и месяц вместе с годом). Новая дата со
+  // старым годом невозможна (29.02 в невисокосный год) — год сбрасывается.
+  const setBirthday = (part: "day" | "month", v: number | null) =>
+    setDraft((d) => {
+      const next = { ...d, [part]: v };
+      if (next.year != null && (next.day == null || next.month == null || !dateExists(next.day, next.month, next.year))) next.year = null;
+      return next;
+    });
+  const dateError =
+    !!draft.day !== !!draft.month
+      ? "Укажите и день, и месяц — или сотрите оба"
+      : draft.day && draft.month && !dateExists(draft.day, draft.month, 2000)
+        ? "Такой даты нет"
+        : null;
+  const [contactsInvalid, setContactsInvalid] = useState(false);
+  const invalid = contactsInvalid || !!nameError || !!dateError;
+  useEffect(() => onInvalidChange(invalid), [invalid, onInvalidChange]);
   return (
     <>
       <DrawerSection title="Основное">
         {photo}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Имя">
-            <Input value={name.first} onChange={(e) => setPart("first", e.target.value)} maxLength={200} autoFocus={isNew} />
+          <Field label="Имя" id="guest-first-name" error={nameError}>
+            <Input id="guest-first-name" value={name.first} onChange={(e) => setPart("first", e.target.value)} maxLength={200} autoFocus={isNew} aria-invalid={!!nameError || undefined} />
           </Field>
-          <Field label="Фамилия">
-            <Input value={name.last} onChange={(e) => setPart("last", e.target.value)} maxLength={280} />
+          <Field label="Фамилия" id="guest-last-name">
+            <Input id="guest-last-name" value={name.last} onChange={(e) => setPart("last", e.target.value)} maxLength={280} />
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <OneOf label="Пол" value={draft.gender} options={GUEST_GENDER} onChange={(v) => set("gender", v)} />
-          <Field label="День рождения">
+          <Field label="День рождения" error={dateError}>
             <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
-              <Select value={draft.day ? String(draft.day) : NONE} onValueChange={(v) => set("day", v === NONE ? null : Number(v))}>
+              <Select value={draft.day ? String(draft.day) : NONE} onValueChange={(v) => setBirthday("day", v === NONE ? null : Number(v))}>
                 <SelectTrigger aria-label="День"><SelectValue placeholder="День" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>—</SelectItem>
                   {Array.from({ length: 31 }, (_, i) => <SelectItem key={i} value={String(i + 1)}>{i + 1}</SelectItem>)}
                 </SelectContent>
               </Select>
-              <Select value={draft.month ? String(draft.month) : NONE} onValueChange={(v) => set("month", v === NONE ? null : Number(v))}>
+              <Select value={draft.month ? String(draft.month) : NONE} onValueChange={(v) => setBirthday("month", v === NONE ? null : Number(v))}>
                 <SelectTrigger aria-label="Месяц"><SelectValue placeholder="Месяц" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>—</SelectItem>
@@ -352,18 +475,18 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo }: {
           </Field>
         </div>
       </DrawerSection>
-      <Contacts draft={draft} setDraft={setDraft} />
+      <Contacts draft={draft} setDraft={setDraft} onError={setContactsInvalid} />
       <Cars draft={draft} setDraft={setDraft} />
       <DrawerSection title="О госте">
         <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
         <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
         <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
-        <Field label="Место работы">
-          <Input value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
+        <Field label="Место работы" id="guest-work">
+          <Input id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
         </Field>
         <OneOf label="Перемещения" value={draft.mobility} options={GUEST_MOBILITY} onChange={(v) => set("mobility", v)} />
-        <Field label="Заметки">
-          <Textarea rows={3} maxLength={4000} value={draft.note ?? ""} onChange={(e) => set("note", e.target.value || null)} />
+        <Field label="Заметки" id="guest-note">
+          <Textarea id="guest-note" rows={3} maxLength={4000} value={draft.note ?? ""} onChange={(e) => set("note", e.target.value || null)} />
         </Field>
       </DrawerSection>
       <DrawerSection title="Отметки">

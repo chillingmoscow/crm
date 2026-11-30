@@ -57,6 +57,9 @@ export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onR
 }) {
   const d = detail.data;
   const preferred = new Set(d.channels ?? []);
+  // Старые отметки «Каналы связи» не из видов контактов («Звонок») — тихой строкой.
+  const kinds = new Set<string>(Object.values(CONTACT_LABEL));
+  const legacyChannels = (d.channels ?? []).filter((c) => !kinds.has(c));
   const heart = (kind: ContactKind) =>
     preferred.has(CONTACT_LABEL[kind]) ? (
       <Heart aria-label="Предпочтительный способ связи" className="mt-2 size-4 shrink-0 fill-current text-rose-500" />
@@ -95,7 +98,7 @@ export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onR
     <div className="flex flex-col gap-5">
       {marks.length > 0 && <div className="flex flex-wrap gap-2">{marks}</div>}
 
-      {detail.canDetails && (contacts.length > 0 || other) && (
+      {detail.canDetails && (contacts.length > 0 || other || legacyChannels.length > 0) && (
         <DrawerSection title="Контакты">
           <DrawerSummary label="Контакты гостя">
             {contacts.map((c) => (
@@ -103,6 +106,11 @@ export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onR
                 <span className={cn(c.kind === "phone" && "tabular-nums")}>{c.value}</span>
               </DrawerSummaryItem>
             ))}
+            {legacyChannels.length > 0 && (
+              <DrawerSummaryItem icon={<Heart />} label="Ещё отмечено">
+                <span className="text-muted-foreground">{legacyChannels.join(", ")}</span>
+              </DrawerSummaryItem>
+            )}
             {other && (
               <DrawerSummaryItem icon={<StickyNote />} label="Прочее">
                 <span className="whitespace-pre-wrap">{other}</span>

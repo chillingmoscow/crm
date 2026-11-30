@@ -29,8 +29,7 @@ import { focusOverlayContent } from "@/lib/overlay-focus";
 interface EditDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Обычно строка; узел — когда название само кнопка (имя гостя в мини-карточке резерва). */
-  title: React.ReactNode;
+  title: string;
   description?: string;
   titleAccessory?: React.ReactNode;
   /** Действия в шапке слева от крестика: обычно меню «⋯» карточки. */
@@ -45,8 +44,6 @@ interface EditDrawerProps {
   headerBottom?: React.ReactNode;
   /** Слева от заголовка: аватар человека (карточка гостя в «Зале»). */
   titleLeading?: React.ReactNode;
-  /** Строка под подзаголовком, вплотную к нему. */
-  headerMeta?: React.ReactNode;
   /** Esc: `preventDefault()` оставляет панель открытой (Esc закрыл раскрытый список внутри). */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }
@@ -64,7 +61,6 @@ export function EditDrawer({
   focusContentOnOpen = true,
   headerBottom,
   titleLeading,
-  headerMeta,
   onEscapeKeyDown,
 }: EditDrawerProps) {
   return (
@@ -97,7 +93,6 @@ export function EditDrawer({
                     {description}
                   </SheetDescription>
                 )}
-                {headerMeta && <div className="mt-0.5">{headerMeta}</div>}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {headerActions}

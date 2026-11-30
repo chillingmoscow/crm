@@ -2,16 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { joinContacts, joinName, normalizePlate, normalizePlates, splitContacts, splitName, toE164, withCurrent } from "./options.ts";
 
-test("контакты: телефоны в E.164, остальное — в «Прочее»", () => {
-  assert.deepEqual(splitContacts("+7 (916) 111-22-33, @marina_k\n89161112244 рабочий\nMarina@Mail.ru"), {
+test("контакты: телефоны и почта отдельно, остальное — в «Прочее» как написано", () => {
+  assert.deepEqual(splitContacts("+7 (916) 111-22-33, @marina_k\n89161112244\nMarina@Mail.ru"), {
     phones: ["+79161112233", "+79161112244"],
-    emails: ["marina@mail.ru"],
-    other: "@marina_k\nрабочий",
+    emails: ["Marina@Mail.ru"],
+    other: "@marina_k",
   });
   assert.deepEqual(splitContacts(null), { phones: [], emails: [], other: "" });
   assert.deepEqual(splitContacts("9161112233"), { phones: ["+79161112233"], emails: [], other: "" });
-  // Повтор номера — один раз.
   assert.deepEqual(splitContacts("89161112233; +79161112233").phones, ["+79161112233"]);
+});
+
+test("контакты: подпись не отрывается от номера, ИНН — не телефон, регистр почты сохраняется", () => {
+  assert.deepEqual(splitContacts("Жена: +7 916 111-22-33"), { phones: [], emails: [], other: "Жена: +7 916 111-22-33" });
+  assert.deepEqual(splitContacts("ИНН 7701234567"), { phones: [], emails: [], other: "ИНН 7701234567" });
+  assert.deepEqual(splitContacts("Ivan.Petrov@Example.COM").emails, ["Ivan.Petrov@Example.COM"]);
+  // Цифры через пробелы без префикса — только мобильный на 9, как в базе.
+  assert.equal(toE164("495 123 45 67"), null);
+  assert.equal(toE164("8 495 123 45 67"), "+74951234567");
 });
 
 test("контакты: обратно в текст, пустое — null", () => {

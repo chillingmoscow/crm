@@ -1,8 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { LogOut, MonitorSmartphone } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { takeArrival, type WorkstationArrival } from "@/lib/workstation/arrival";
@@ -76,29 +76,50 @@ export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
   const { pending, end } = useEndWork();
   const avatarRef = useRef<HTMLSpanElement>(null);
   const nameRef = useRef<HTMLSpanElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   useArrivalFlight(avatarRef, nameRef);
   if (!station) return null;
   const name = station.userName || "Сотрудник";
 
   if (collapsed) {
+    // Свёрнутое меню: только аватар, как у обычного профиля; кто вошёл и
+    // выход — во всплывающем окне. Подвал той же высоты, что развёрнутый.
     return (
-      <div className="flex flex-col items-center gap-2">
-        <span ref={avatarRef} className="inline-flex" aria-label={`Работает: ${name}`} role="img">
-          <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
-        </span>
-        <IconTooltip label="Завершить работу" side="right">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Завершить работу"
-            disabled={pending}
-            onClick={end}
-            className="text-muted-foreground hover:text-foreground"
+      <Popover open={menuOpen} onOpenChange={setMenuOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Работает: ${name}`}
+            className="mx-auto inline-flex shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <LogOut />
-          </Button>
-        </IconTooltip>
-      </div>
+            <span ref={avatarRef} className="inline-flex">
+              <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
+            </span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align="start" side="right" sideOffset={12} className="w-[240px] p-1.5">
+          <div className="flex items-center gap-2.5 px-2 py-1.5">
+            <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate text-sm font-semibold leading-tight">{name}</span>
+              <span className="truncate text-xs leading-tight text-muted-foreground">Работает сейчас</span>
+            </span>
+          </div>
+          <div className="my-1 h-px bg-border" />
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => {
+              setMenuOpen(false);
+              end();
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-semibold text-destructive transition-colors hover:bg-destructive/5 disabled:opacity-50"
+          >
+            <LogOut className="size-4" />
+            Завершить работу
+          </button>
+        </PopoverContent>
+      </Popover>
     );
   }
 

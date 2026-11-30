@@ -31,11 +31,6 @@
   height: 80px;
   padding: 12px;
 }
-/* Станция в свёрнутом меню: аватар и выход друг под другом, подвал выше. */
-.workspace [data-sidebar="footer"][data-station-stack],
-.modernFooter[data-station-stack] {
-  height: auto;
-}
 .workspace [data-dashboard-topbar] {
   height: 68px;
   min-height: 68px;

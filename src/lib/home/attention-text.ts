@@ -15,6 +15,7 @@ export const ATTENTION_KINDS = [
   "candidates",
   "inventory_acts",
   "payout_plan",
+  "medical_books",
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
@@ -78,6 +79,42 @@ export function inventoryReviewDetail(ready: number, total: number): string | nu
 export function payoutName(month: string, payoutNo: number): string {
   const name = MONTHS_GENITIVE[Number(month.slice(5, 7)) - 1] ?? "месяц";
   return `${payoutNo === 2 ? "вторая" : "первая"} выплата за ${name}`;
+}
+
+/** Медкнижки сотрудников, которым она нужна по должности. */
+export type MedicalBooksSummary = {
+  /** «Не предоставлена». */
+  missing: string[];
+  /** Срок «Действует до» прошёл. */
+  expired: string[];
+  /** «Нужно уточнить». */
+  unknown: string[];
+  /** Истекает в ближайшие 30 дней. */
+  soon: string[];
+};
+
+/** «3 сотрудника без медкнижки · 1 просроченная медкнижка». */
+export function medicalBooksTitle(s: MedicalBooksSummary): string {
+  const parts = [
+    s.missing.length ? `${countRu(s.missing.length, "сотрудник", "сотрудника", "сотрудников")} без медкнижки` : "",
+    s.expired.length ? countRu(s.expired.length, "просроченная медкнижка", "просроченные медкнижки", "просроченных медкнижек") : "",
+  ].filter(Boolean);
+  if (parts.length) return parts.join(" · ");
+  if (s.soon.length)
+    return `${countRu(s.soon.length, "медкнижка истекает", "медкнижки истекают", "медкнижек истекают")} в ближайшие 30 дней`;
+  return `${countRu(s.unknown.length, "медкнижка не проверена", "медкнижки не проверены", "медкнижек не проверены")}`;
+}
+
+/** Кто именно (первые три) и что ещё в очереди: «Гамлет, Дмитрий и ещё 4 · у 1 не отмечено, есть ли медкнижка». */
+export function medicalBooksDetail(s: MedicalBooksSummary): string | null {
+  const urgent = [...s.missing, ...s.expired];
+  const named = urgent.length ? urgent : s.soon.length ? s.soon : s.unknown;
+  const names = named.length > 3 ? `${named.slice(0, 3).join(", ")} и ещё ${named.length - 3}` : named.join(", ");
+  const extra = [
+    urgent.length && s.soon.length ? `у ${s.soon.length} истекает в ближайшие 30 дней` : "",
+    (urgent.length || s.soon.length) && s.unknown.length ? `у ${s.unknown.length} не отмечено, есть ли медкнижка` : "",
+  ].filter(Boolean);
+  return [names, ...extra].filter(Boolean).join(" · ") || null;
 }
 
 /** «8 сотрудникам». */

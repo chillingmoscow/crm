@@ -4,7 +4,11 @@
 // Чистые функции — их гоняет node --test.
 
 export type MonthKey = string; // "YYYY-MM-01"
-export type PriceChange = { date: string; percent: number };
+/**
+ * Изменение цен: `percent` — средний рост чека по всему меню; `alcoholPercent`
+ * — рост цен на алкоголь (null/нет — как весь чек).
+ */
+export type PriceChange = { date: string; percent: number; alcoholPercent?: number | null };
 /** 12 индексов, январь…декабрь, на день: средний оборот дня месяца к среднему дню года. */
 export type SeasonIndex = number[];
 export type ForecastEstimate = { key: "yoy" | "mom" | "level"; value: number; weight: number; basis: string };
@@ -30,15 +34,26 @@ export function shiftMonth(month: MonthKey, by: number): MonthKey {
 const daysIn = (m: MonthKey) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).getUTCDate();
 
 /** Уровень цен месяца: подъём внутри месяца действует с его даты — по доле дней. */
-export function priceLevel(changes: PriceChange[], month: MonthKey): number {
+export function priceLevel(changes: PriceChange[], month: MonthKey, kind: "all" | "alcohol" = "all"): number {
   const start = month.slice(0, 10);
   const days = daysIn(start);
   const end = `${start.slice(0, 8)}${String(days).padStart(2, "0")}`;
   return changes.reduce((level, c) => {
     if (c.date > end) return level;
     const f = c.date <= start ? 1 : (days - Number(c.date.slice(8, 10)) + 1) / days;
-    return level * (1 + c.percent / 100) ** f;
+    const percent = kind === "alcohol" ? (c.alcoholPercent ?? c.percent) : c.percent;
+    return level * (1 + percent / 100) ** f;
   }, 1);
+}
+
+/**
+ * Поправка доли алкоголя месяца `m` к ценам месяца `target`: при тех же
+ * продажах доля × (рост цен на алкоголь) / (рост чека). Без отдельного роста
+ * алкоголя — 1.
+ */
+export function alcoholPriceShift(changes: PriceChange[], m: MonthKey, target: MonthKey): number {
+  return (priceLevel(changes, target, "alcohol") / priceLevel(changes, m, "alcohol"))
+    / (priceLevel(changes, target) / priceLevel(changes, m));
 }
 
 /** Сумма весов дней недели за месяц; weekdayWeights[0] — понедельник. */
@@ -125,11 +140,23 @@ export function forecastTurnover(input: {
 }
 
 /** Прогноз доли алкоголя (%) на месяц `target`. */
-export function forecastShare(input: { target: MonthKey; share: Map<MonthKey, number>; complete: Set<MonthKey> }): Forecast {
+export function forecastShare(input: {
+  target: MonthKey;
+  share: Map<MonthKey, number>;
+  complete: Set<MonthKey>;
+  /** Журнал цен: доля пересчитывается, только если указан рост цен на алкоголь. */
+  prices?: PriceChange[];
+}): Forecast {
   const { target, share, complete } = input;
+  const prices = input.prices ?? [];
+  /** Доля месяца в ценах целевого месяца. */
   const a = (m: MonthKey): number | null => {
     const v = share.get(m);
-    return v == null || !complete.has(m) ? null : v;
+    return v == null || !complete.has(m) ? null : v * alcoholPriceShift(prices, m, target);
+  };
+  const priceNote = (m: MonthKey) => {
+    const k = alcoholPriceShift(prices, m, target);
+    return Math.abs(k - 1) < 0.0005 ? "" : ` · цены на алкоголь ${ratio(k)}`;
   };
   const estimates: Omit<ForecastEstimate, "weight">[] = [];
   const bases = [1, 2, 3, 4, 5, 6].map((k) => shiftMonth(target, -k)).filter((m) => a(m) !== null).slice(0, 3);
@@ -140,7 +167,7 @@ export function forecastShare(input: { target: MonthKey; share: Map<MonthKey, nu
     estimates.push({
       key: "yoy",
       value: lastYear + shift,
-      basis: `${label(shiftMonth(target, -12))}: ${lastYear.toLocaleString("ru-RU")}% · за три полных месяца доля ${shift >= 0 ? "выше" : "ниже"} прошлого года на ${Math.abs(Math.round(shift * 10) / 10).toLocaleString("ru-RU")} п. п.`,
+      basis: `${label(shiftMonth(target, -12))}: ${share.get(shiftMonth(target, -12))!.toLocaleString("ru-RU")}%${priceNote(shiftMonth(target, -12))} · за три полных месяца доля ${shift >= 0 ? "выше" : "ниже"} прошлого года на ${Math.abs(Math.round(shift * 10) / 10).toLocaleString("ru-RU")} п. п.`,
     });
   }
   if (bases.length) {
@@ -152,7 +179,7 @@ export function forecastShare(input: { target: MonthKey; share: Map<MonthKey, nu
     estimates.push({
       key: "mom",
       value: prev * step,
-      basis: `${label(base)}: ${prev.toLocaleString("ru-RU")}%${step !== 1 ? ` · год назад ${label(shiftMonth(target, -12)).split(" ")[0]} к ${label(shiftMonth(base, -12))} ${ratio(step)}` : " · без сезонной поправки"}`,
+      basis: `${label(base)}: ${share.get(base)!.toLocaleString("ru-RU")}%${priceNote(base)}${step !== 1 ? ` · год назад ${label(shiftMonth(target, -12)).split(" ")[0]} к ${label(shiftMonth(base, -12))} ${ratio(step)}` : " · без сезонной поправки"}`,
     });
   }
   return combine(estimates, FORECAST_WEIGHTS.share, (n) => Math.round(n * 10) / 10);

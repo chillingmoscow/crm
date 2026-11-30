@@ -99,6 +99,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
   // Цены
   const [day, setDay] = useState("");
   const [percent, setPercent] = useState("");
+  const [alcohol, setAlcohol] = useState("");
   const [note, setNote] = useState("");
   // Сезонность
   const [season, setSeason] = useState<string[]>([]);
@@ -114,7 +115,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
     if (!open) return;
     setTab("plan");
     setMonth(initialMonth);
-    setDay(""); setPercent(""); setNote("");
+    setDay(""); setPercent(""); setAlcohol(""); setNote("");
   }, [open, initialMonth]);
   useEffect(() => {
     if (!open) return;
@@ -157,11 +158,13 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
     const p = num(percent);
     if (!day) return toast.error("Укажите, с какого дня");
     if (p === null || !Number.isFinite(p) || p === 0) return toast.error("Укажите рост чека в процентах");
+    const a = num(alcohol);
+    if (a !== null && !Number.isFinite(a)) return toast.error("Проверьте рост цен на алкоголь");
     setBusy("price");
     try {
       // Цены и сезонность меняют прогноз: берём свежий экран, введённый план не трогаем.
-      setView(unwrapAction(await savePriceChange({ month, date: day, percent: p, note })));
-      setDay(""); setPercent(""); setNote("");
+      setView(unwrapAction(await savePriceChange({ month, date: day, percent: p, alcoholPercent: a, note })));
+      setDay(""); setPercent(""); setAlcohol(""); setNote("");
       toast.success("Изменение цен записано");
     } catch (e) {
       toast.error(message(e, "Не удалось записать изменение цен"));
@@ -309,15 +312,19 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
           {!view ? loading("h-48") : (
             <>
               <p className="text-sm text-muted-foreground">
-                Как цены влияют на прогноз: прошлые месяцы пересчитываются в цены нужного. Рост на 2% с 1-го числа поднимает
-                прогноз оборота месяца на 2%, рост с середины месяца — примерно на 1%. Прогноз доли алкоголя от цен не зависит.
+                Как цены влияют на прогноз: прошлые месяцы пересчитываются в цены нужного. Рост чека на 2% с 1-го числа поднимает
+                прогноз оборота месяца на 2%, рост с середины месяца — примерно на 1%. Если алкоголь подорожал сильнее чека, укажите
+                это в поле «Алкоголь, %» — прогноз доли алкоголя вырастет: +5% на алкоголь при +2% чека дают долю ×1,03.
               </p>
               {canEdit && (
                 <DrawerSection title="Новое изменение">
-                  <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px_120px]">
                     <Field label="С какого дня">{(control) => <DatePicker {...control} value={day} onChange={setDay} />}</Field>
                     <Field label={<span className="cursor-help" data-tip="Средний рост чека по всему меню" data-tip-sub="Подняли часть меню — пересчитайте в средний рост чека">Рост чека, %</span>}>
                       {(control) => <Input {...control} type="number" inputMode="decimal" step="0.1" className="text-base sm:text-sm" value={percent} onChange={(e) => setPercent(e.target.value)} />}
+                    </Field>
+                    <Field label={<span className="cursor-help" data-tip="Рост цен на алкоголь, если он отличается от чека" data-tip-sub="Влияет на прогноз доли алкоголя. Пусто — как весь чек; 0 — бар не дорожал">Алкоголь, %</span>}>
+                      {(control) => <Input {...control} type="number" inputMode="decimal" step="0.1" className="text-base sm:text-sm" value={alcohol} placeholder="Как чек" onChange={(e) => setAlcohol(e.target.value)} />}
                     </Field>
                   </div>
                   <Field label="Комментарий">
@@ -333,7 +340,12 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
                     {[...view.prices].reverse().map((p) => (
                       <li key={p.id} className="flex min-w-0 items-start gap-3 py-2.5 text-sm">
                         <span className="w-36 shrink-0 tabular-nums">{dayLabel(p.date)}</span>
-                        <span className="w-16 shrink-0 font-medium tabular-nums">{signed(p.percent)}</span>
+                        <span className="w-24 shrink-0 tabular-nums">
+                          <span className="font-medium">{signed(p.percent)}</span>
+                          {p.alcoholPercent != null && (
+                            <span className="block text-xs text-muted-foreground">алкоголь {signed(p.alcoholPercent)}</span>
+                          )}
+                        </span>
                         {/* Комментарий переносится, а не обрезается: в нём суть изменения. */}
                         <span className="min-w-0 flex-1 break-words text-muted-foreground">{p.note}</span>
                         {canEdit && (

@@ -17,6 +17,9 @@ import {
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
+  medicalBooksDetail,
+  medicalBooksTitle,
+  type MedicalBooksSummary,
   nextDaysText,
   payoutName,
   peopleDative,
@@ -49,6 +52,17 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
   payout_plan: (can) => can("payroll.view"),
+  // Состояние медкнижки база отдаёт с правом настройки зарплаты; кнопка — в список сотрудников.
+  medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
+};
+
+type MedicalRow = {
+  name: string;
+  roles: { requires_medical_book: boolean } | null;
+  payroll_automation_people:
+    | { medical_state: "unknown" | "missing" | "present"; valid_until: string | null }
+    | { medical_state: "unknown" | "missing" | "present"; valid_until: string | null }[]
+    | null;
 };
 
 const SOURCES: Record<AttentionKind, Source> = {
@@ -179,6 +193,45 @@ const SOURCES: Record<AttentionKind, Source> = {
       title: inventoryActsTitle(count),
       detail: inventoryReviewDetail(ready, count),
       href: "/documents/inventory",
+      action: "Открыть",
+    };
+  },
+
+  // Медкнижка нужна по должности; штраф за непредоставленную и просроченную
+  // большой, поэтому они в очереди, пока их не исправят в карточке.
+  medical_books: async (ctx) => {
+    const db = asLooseDb(await createClient());
+    const rows = await db
+      .from<MedicalRow[]>("payroll_employees")
+      .select("name, roles(requires_medical_book), payroll_automation_people(medical_state, valid_until)")
+      .eq("account_id", ctx.accountId)
+      .eq("venue_id", ctx.venueId)
+      .eq("active", true)
+      .order("name")
+      .limit(500);
+    if (rows.error) throw new Error(rows.error.message);
+    const soonUntil = addDaysIso(ctx.calendarDay, 30);
+    const summary: MedicalBooksSummary = { missing: [], expired: [], unknown: [], soon: [] };
+    for (const row of rows.data ?? []) {
+      if (!row.roles?.requires_medical_book) continue;
+      const person = Array.isArray(row.payroll_automation_people)
+        ? row.payroll_automation_people[0]
+        : row.payroll_automation_people;
+      const state = person?.medical_state ?? "unknown";
+      if (state === "missing") summary.missing.push(row.name);
+      else if (state === "unknown") summary.unknown.push(row.name);
+      else if (person?.valid_until && person.valid_until < ctx.calendarDay) summary.expired.push(row.name);
+      else if (person?.valid_until && person.valid_until <= soonUntil) summary.soon.push(row.name);
+    }
+    const count = summary.missing.length + summary.expired.length + summary.unknown.length + summary.soon.length;
+    if (!count) return null;
+    return {
+      kind: "medical_books",
+      count,
+      tone: summary.missing.length || summary.expired.length ? "danger" : "warning",
+      title: medicalBooksTitle(summary),
+      detail: medicalBooksDetail(summary),
+      href: "/people/staff",
       action: "Открыть",
     };
   },

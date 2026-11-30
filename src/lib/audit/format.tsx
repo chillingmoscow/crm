@@ -602,6 +602,7 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildDetails: (e) => (
       <p className="text-xs text-muted-foreground">
         С {String(e.details.date ?? "").split("-").reverse().join(".")} · {Number(e.details.percent) > 0 ? "+" : ""}{Number(e.details.percent).toLocaleString("ru-RU")}%
+        {e.details.alcohol_percent != null ? <> · алкоголь {Number(e.details.alcohol_percent) > 0 ? "+" : ""}{Number(e.details.alcohol_percent).toLocaleString("ru-RU")}%</> : null}
         {e.details.note ? <> · {String(e.details.note)}</> : null}
       </p>
     ),

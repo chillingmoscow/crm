@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  HeartPulse,
   RefreshCw,
   UserPlus,
   type LucideIcon,
@@ -25,6 +26,7 @@ const ICON: Record<AttentionKind, LucideIcon> = {
   candidates: UserPlus,
   inventory_acts: ClipboardList,
   payout_plan: Banknote,
+  medical_books: HeartPulse,
 };
 
 /** Подложка значка — тона `StatusBadge` (DS → «Статусные бейджи»). */
@@ -44,6 +46,7 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
   candidates: "анкеты кандидатов",
   inventory_acts: "акты инвентаризации",
   payout_plan: "план выплат",
+  medical_books: "медкнижки",
 };
 
 /**

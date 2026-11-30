@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { attendanceDecisionBlock, attendanceReviewRows, needsAttendanceReview, type AttendanceReviewInput } from "./attendance-review-rows.ts";
+import {
+  attendanceDecisionBlock,
+  attendanceExplanation,
+  attendanceReviewRows,
+  attendanceStatusLabel,
+  needsAttendanceReview,
+  type AttendanceReviewInput,
+} from "./attendance-review-rows.ts";
+import { attendanceLabels } from "./types.ts";
 
 const NOW = Date.parse("2026-11-19T12:00:00Z");
 const shift = (id: string, starts: string, ends: string) => ({
@@ -119,4 +127,77 @@ test("смену без отметки засчитывают только с п
   assert.equal(attendanceDecisionBlock(row, "confirm", { canReviewSchedule: true }), null);
   assert.notEqual(attendanceDecisionBlock(row, "confirm", { canReviewSchedule: false }), null);
   assert.equal(attendanceDecisionBlock(row, "ignore", { canReviewSchedule: false }), null);
+});
+
+const STATION = 9_000_000_000_000_001;
+const stationMark = (over: Record<string, unknown> = {}) => ({
+  id: "m1", source: "workstation", business_date: "2026-11-17", external_id: STATION, employee_id: "e1",
+  starts_at: "2026-11-17T16:52:00Z", ends_at: null, shift_id: null, role_name: "Хостес",
+  status: "unplanned", issue: "Отметка без смены", reviewed_by: null, review_reason: null, version: 1, ...over,
+}) as unknown as AttendanceReviewInput["attendance"][number];
+
+test("отметка станции без смены — «На проверке», «Отметка без смены», не «уже идёт в зарплату»", () => {
+  const rows = attendanceReviewRows(base({ attendance: [stationMark()] }), "2026-11", undefined, NOW);
+  const pendingRows = rows.filter(needsAttendanceReview);
+  assert.equal(pendingRows.length, 1);
+  const [row] = pendingRows;
+  assert.equal(row.issue, "Отметка без смены");
+  assert.equal(row.source, "workstation");
+  assert.equal(attendanceStatusLabel(row, attendanceLabels), "Отметка без смены");
+  const text = attendanceExplanation(row);
+  assert.match(text, /рабочей станции/);
+  assert.doesNotMatch(text, /уже идёт в зарплату/);
+  assert.doesNotMatch(text, /Quick Resto/);
+  // Подтвердить нечего — нет ухода; «Не учитывать» можно.
+  assert.match(attendanceDecisionBlock(row, "confirm", { canReviewSchedule: true }) ?? "", /поставьте смену/);
+  assert.equal(attendanceDecisionBlock(row, "ignore", { canReviewSchedule: true }), null);
+});
+
+test("источник отметки станции определяется и без колонки source — по номеру записи", () => {
+  const [row] = attendanceReviewRows(base({ attendance: [stationMark({ source: undefined })] }), "2026-11", undefined, NOW);
+  assert.equal(row.source, "workstation");
+  assert.equal(row.employee, "Рабочая станция · 9000000000000001");
+});
+
+test("отметка Quick Resto без графика по-прежнему «уже идёт в зарплату»", () => {
+  const [row] = attendanceReviewRows(base({
+    attendance: [stationMark({ source: "quickresto", external_id: 77, ends_at: "2026-11-17T23:00:00Z", issue: null })],
+  }), "2026-11", undefined, NOW);
+  assert.equal(attendanceStatusLabel(row, attendanceLabels), "Без графика");
+  assert.match(attendanceExplanation(row), /уже идёт в зарплату/);
+});
+
+test("повторная отметка станции не ждёт решения и подписана понятно", () => {
+  const [row] = attendanceReviewRows(base({
+    attendance: [stationMark({ status: "ignored", issue: "Повторная отметка: смена уже отмечена" })],
+  }), "2026-11", undefined, NOW);
+  assert.equal(needsAttendanceReview(row), false);
+  assert.equal(attendanceStatusLabel(row, attendanceLabels), "Повторная отметка");
+  assert.match(attendanceExplanation(row), /ещё раз/);
+  // Повтор, который управляющий сам исключил с основанием, — обычное «Не учитывать».
+  const [reviewed] = attendanceReviewRows(base({
+    attendance: [stationMark({ status: "ignored", reviewed_by: "u9", review_reason: "Ошибка", issue: "Повторная отметка: смена уже отмечена" })],
+  }), "2026-11", undefined, NOW);
+  assert.equal(attendanceStatusLabel(reviewed, attendanceLabels), attendanceLabels.ignored);
+});
+
+test("смена без отметки после перехода на станцию — «нет отметки на рабочей станции»", () => {
+  const employees = [{ id: "e1", local_user_id: "u1", name: "Иван" }] as unknown as AttendanceReviewInput["employees"];
+  const input = base({
+    employees,
+    plannedShifts: [shift("s1", "2026-11-17T10:00:00Z", "2026-11-17T20:00:00Z")],
+    sources: [complete("2026-11-17", ["s1"])],
+  });
+  const before = attendanceReviewRows({ ...input, settings: { station_marks_from: "2026-11-18" } }, "2026-11", undefined, NOW)[0];
+  assert.equal(before.issue, "В Quick Resto нет отметки выхода");
+  const after = attendanceReviewRows({ ...input, settings: { station_marks_from: "2026-11-17" } }, "2026-11", undefined, NOW)[0];
+  assert.equal(after.issue, "Нет отметки о смене на рабочей станции");
+  assert.match(attendanceExplanation(after), /на рабочей станции/);
+  // Своё правило сотрудника «Quick Resto» важнее даты перехода заведения.
+  const own = attendanceReviewRows({
+    ...input,
+    settings: { station_marks_from: "2026-11-17" },
+    attendanceRules: [{ id: "r1", employee_id: "e1", source: "quickresto", valid_from: "2026-11-17", reason: "", created_by: null, created_at: "2026-11-17T00:00:00Z" }],
+  }, "2026-11", undefined, NOW)[0];
+  assert.equal(own.issue, "В Quick Resto нет отметки выхода");
 });

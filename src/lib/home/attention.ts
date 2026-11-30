@@ -13,6 +13,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import type { AttendanceRule } from "@/lib/payroll/types";
 import { peopleWithoutPin, type PinEmployee } from "@/lib/people/pin";
+import { pickShiftlessMarks, shiftlessMarksText, type ShiftlessMarkRow } from "./shiftless-marks";
 
 import {
   ATTENTION_KINDS,
@@ -55,6 +56,8 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   finance_inbox: (can) => can("finance.view_transactions") && can("finance.create_transaction"),
   unassigned_shifts: (can) => can("schedule.view_all"),
   attendance: (can) => can("payroll.view"),
+  // Те же, кто открывает «Сверку отметок»; решать там — с правом проверки выходов.
+  shiftless_marks: (can) => can("payroll.view"),
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
@@ -153,8 +156,60 @@ const SOURCES: Record<AttentionKind, Source> = {
       count,
       tone: "warning",
       title: attendanceTitle(count),
-      detail: "Нет отметки Quick Resto или она расходится с графиком",
+      detail: "Нет отметки прихода или она расходится с графиком",
       href: `/schedule/attendance?month=${due[0].month}`,
+      action: "Проверить",
+    };
+  },
+
+  // Отметка прихода на рабочей станции без смены в графике: день не оплачивается, пока
+  // управляющий не поставит смену или не исключит отметку. Строки табеля, а не сами отметки:
+  // смену, поставленную позже, привязывает к отметке только пересчёт дня (shiftless-marks.ts).
+  shiftless_marks: async (ctx) => {
+    const db = asLooseDb(await createClient());
+    const month = ctx.businessDay.slice(0, 7);
+    // В начале месяца прошлый ещё может быть не закрыт — смотрим и его (как «Сверка отметок»).
+    const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
+    const [rows, periods] = await Promise.all([
+      fetchAllRows<ShiftlessMarkRow>(() =>
+        db
+          .from<ShiftlessMarkRow[]>("payroll_attendance")
+          .select("business_date,starts_at,employee_id,shift_id,status,source,reviewed_by")
+          .eq("venue_id", ctx.venueId)
+          .eq("source", "workstation")
+          .eq("status", "unplanned")
+          .is("shift_id", null)
+          .is("reviewed_by", null)
+          .gte("business_date", `${previous}-01`)
+          .lte("business_date", ctx.businessDay),
+      ),
+      db
+        .from<{ month: string; status: string }[]>("payroll_periods")
+        .select("month,status")
+        .eq("venue_id", ctx.venueId)
+        .in("month", [`${previous}-01`, `${month}-01`]),
+    ]);
+    if (periods.error) throw new Error(periods.error.message);
+    if (!rows.length) return null;
+    const ids = [...new Set(rows.flatMap((r) => (r.employee_id ? [r.employee_id] : [])))];
+    const people = ids.length
+      ? await db.from<{ id: string; name: string }[]>("payroll_employees").select("id,name").in("id", ids)
+      : { data: [], error: null };
+    if (people.error) throw new Error(people.error.message);
+    const marks = pickShiftlessMarks(rows, new Map((people.data ?? []).map((p) => [p.id, p.name])), {
+      closedMonths: new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7))),
+      businessDay: ctx.businessDay,
+    });
+    const text = shiftlessMarksText(marks, ctx.businessDay, ctx.timezone);
+    if (!text) return null;
+    const days = [...new Set(marks.map((m) => m.date))];
+    return {
+      kind: "shiftless_marks",
+      count: marks.length,
+      tone: "warning",
+      title: text.title,
+      detail: text.detail,
+      href: days.length === 1 ? `/schedule/attendance?date=${days[0]}` : `/schedule/attendance?month=${marks[0].date.slice(0, 7)}`,
       action: "Проверить",
     };
   },

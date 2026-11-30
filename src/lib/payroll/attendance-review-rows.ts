@@ -1,9 +1,10 @@
 import { businessDate } from "../sales/time.ts";
-import type { Attendance, PayrollData } from "./types";
+import { attendanceSourceAtDate, isStationFact } from "./attendance.ts";
+import type { Attendance, AttendanceSource, PayrollData } from "./types";
 
 /**
  * Строки сверки выходов за месяц (или один рабочий день): отметки Quick Resto
- * и опубликованные смены без отметки. Один расчёт на экран «Сверка отметок» и
+ * и рабочей станции и опубликованные смены без отметки. Один расчёт на экран «Сверка отметок» и
  * на уведомления «N выходов ждут проверки» в «Расписании» и «Зарплате» —
  * чтобы число в уведомлении совпадало со списком «На проверке».
  */
@@ -21,12 +22,36 @@ export type AttendanceReviewRow = {
   plannedShift: PayrollData["plannedShifts"][number] | null;
   noShow: boolean;
   awaitingSource: boolean;
+  /** Откуда отметка; у смены без отметки — откуда сотрудник должен был отметиться. */
+  source: AttendanceSource | null;
 };
 
 export type AttendanceReviewInput = Pick<
   PayrollData,
   "attendance" | "plannedShifts" | "sources" | "scheduleReviews" | "employees" | "timezone" | "dayStartHour"
->;
+> & {
+  /** Правила источника прихода и дата перехода на станцию — для подписи «нет отметки». */
+  attendanceRules?: PayrollData["attendanceRules"];
+  settings?: { station_marks_from?: string | null } | null;
+};
+
+/** Подпись источника отметки для экрана. */
+export const ATTENDANCE_SOURCE_LABEL: Record<AttendanceSource, string> = {
+  quickresto: "Quick Resto",
+  workstation: "Рабочая станция",
+  schedule: "По графику",
+  excluded: "Не учитывается",
+};
+
+/** Источник строки табеля: колонка из базы, иначе — по номеру записи. */
+export function attendanceMarkSource(a: Pick<Attendance, "source" | "external_id">): AttendanceSource {
+  return a.source ?? (a.external_id < 0 ? "schedule" : isStationFact(a.external_id) ? "workstation" : "quickresto");
+}
+
+/** Повторный ввод ПИНа на уже отмеченную смену: не учитывается сам, решения не ждёт. */
+export function isRepeatStationMark(a: Pick<Attendance, "status" | "reviewed_by" | "issue">): boolean {
+  return a.status === "ignored" && !a.reviewed_by && !!a.issue?.startsWith("Повторная отметка");
+}
 
 export function attendanceReviewRows(
   data: AttendanceReviewInput,
@@ -53,9 +78,10 @@ export function attendanceReviewRows(
     .map((a): AttendanceReviewRow => {
       const e = a.employee_id ? employees.get(a.employee_id) : undefined;
       const shift = a.shift_id ? shifts.get(a.shift_id) : undefined;
+      const source = attendanceMarkSource(a);
       return {
         id: a.id,
-        employee: e?.name ?? `Quick Resto · ${a.external_id}`,
+        employee: e?.name ?? `${ATTENDANCE_SOURCE_LABEL[source]} · ${a.external_id}`,
         avatar: e?.avatar_url ?? null,
         role: a.role_name,
         date: a.business_date,
@@ -67,6 +93,7 @@ export function attendanceReviewRows(
         plannedShift: null,
         noShow: false,
         awaitingSource: false,
+        source,
       };
     });
   const missing = data.plannedShifts
@@ -93,6 +120,12 @@ export function attendanceReviewRows(
       // «Засчитать» из сверки или расписания — выход по графику; запись без
       // решения или «не учитывать» — смена не оплачивается (невыход).
       const included = reviewed?.decision === "include";
+      // Откуда сотрудник должен был отметиться: с перехода заведения — рабочая станция.
+      const expected = e
+        ? attendanceSourceAtDate(data.attendanceRules ?? [], e.id, day, data.settings?.station_marks_from)
+        : data.settings?.station_marks_from && day >= data.settings.station_marks_from
+          ? "workstation"
+          : "quickresto";
       return {
         id: s.id,
         employee: e?.name ?? s.title,
@@ -105,12 +138,15 @@ export function attendanceReviewRows(
         issue:
           reviewed?.reason ??
           (source?.state === "complete"
-            ? "В Quick Resto нет отметки выхода"
+            ? expected === "workstation"
+              ? "Нет отметки о смене на рабочей станции"
+              : "В Quick Resto нет отметки выхода"
             : "Источник ещё не проверен. Отсутствие данных не означает невыход."),
         attendance: null,
         plannedShift: s,
         noShow: !!reviewed && !included,
         awaitingSource: !reviewed && source?.state !== "complete",
+        source: expected,
       };
     });
   return [
@@ -140,12 +176,16 @@ export function attendanceDecisionBlock(
   decision: AttendanceDecision,
   { canReviewSchedule }: { canReviewSchedule: boolean },
 ): string | null {
-  if (row.awaitingSource) return "Данные Quick Resto за этот день ещё не получены";
+  if (row.awaitingSource) return "Данные за этот рабочий день ещё не загружены";
   if (row.attendance) {
     if (!row.attendance.employee_id)
       return "Сначала свяжите сотрудника Quick Resto с карточкой сотрудника";
     if (decision === "confirm" && !row.attendance.ends_at)
-      return "Смена в Quick Resto не закрыта: закройте её на кассе";
+      return row.source !== "workstation"
+        ? "Смена в Quick Resto не закрыта: закройте её на кассе"
+        : row.attendance.status === "unplanned"
+          ? "У отметки нет смены в графике: поставьте смену — уход возьмётся из неё"
+          : "К отметке подходит несколько смен: оставьте в графике одну";
     return null;
   }
   if (row.plannedShift) {
@@ -155,4 +195,49 @@ export function attendanceDecisionBlock(
     return null;
   }
   return "Для этой строки решение недоступно";
+}
+
+/** Подпись состояния строки: общая метка статуса, кроме случаев отметок станции. */
+export function attendanceStatusLabel(row: AttendanceReviewRow, labels: Record<Attendance["status"], string>): string {
+  if (row.noShow) return "Невыход подтверждён";
+  if (row.awaitingSource) return "Ожидаем данные";
+  if (row.plannedShift && row.status === "confirmed") return "Засчитана";
+  const a = row.attendance;
+  if (a && isRepeatStationMark(a)) return "Повторная отметка";
+  if (a && row.source === "workstation" && a.status === "unplanned") return "Отметка без смены";
+  return labels[row.status];
+}
+
+/** Что значит строка для зарплаты и что с ней сделать (панель строки в «Сверке отметок»). */
+export function attendanceExplanation(row: AttendanceReviewRow): string {
+  if (row.awaitingSource)
+    return "Данные за этот рабочий день ещё не загружены. Отсутствие данных не означает невыход: решение станет доступно после загрузки.";
+  if (row.noShow) return "Невыход подтверждён: смена не оплачивается.";
+  const station = row.source === "workstation";
+  if (row.plannedShift)
+    return row.status === "confirmed"
+      ? "Выход засчитан по графику и оплачивается."
+      : `Смена в графике есть, а отметки ${station ? "на рабочей станции" : "в Quick Resto"} нет. Пока решения нет, смена не оплачивается. Подтвердите выход, если сотрудник работал, или «Не учитывать», если он не вышел.`;
+  const a = row.attendance;
+  if (!a) return "";
+  if (isRepeatStationMark(a))
+    return "Сотрудник ввёл ПИН ещё раз, когда смена уже была отмечена. Повторная отметка не учитывается и решения не требует: приход считается по первой.";
+  if (a.status === "ignored") return "Отметка исключена: выход не оплачивается.";
+  if (a.status === "confirmed")
+    return a.reviewed_by
+      ? "Выход подтверждён и оплачивается."
+      : "Отметка совпала с графиком, выход оплачивается.";
+  if (station && a.status === "unplanned")
+    return "Сотрудник отметил приход на рабочей станции, а смены в опубликованном графике нет. Пока смены нет, у отметки нет ухода и день не оплачивается. Поставьте смену в графике — отметка привяжется к ней, уход возьмётся из смены и опоздание посчитается при пересчёте дня. Если отметка ошибочная, выберите «Не учитывать».";
+  if (station && !a.ends_at)
+    return "К отметке подходит несколько смен в графике, поэтому начисление за день ждёт. Оставьте сотруднику одну смену в графике или выберите «Не учитывать», если отметка ошибочная.";
+  if (a.status === "unplanned")
+    return "В Quick Resto есть отметка, а смены в опубликованном графике нет. Выход уже идёт в зарплату. Подтвердите его, если это замена или подработка, или «Не учитывать», если отметка ошибочная.";
+  if (a.status === "unlinked")
+    return "Сотрудник Quick Resto не связан с сотрудником в Sheerly, поэтому начисление за день ждёт. Свяжите его в карточке сотрудника: отметка пересчитается сама.";
+  if (a.status === "open" || !a.ends_at)
+    return "Смена в Quick Resto не закрыта, поэтому начисление за день ждёт. Закройте смену на кассе: отметка обновится сама. Если отметка ошибочная, выберите «Не учитывать».";
+  return a.issue?.includes("границ")
+    ? "Отметка выходит за границы рабочего дня, поэтому начисление ждёт решения. Подтвердите выход, если сотрудник работал, или «Не учитывать»."
+    : "К отметке подходит несколько смен в графике. Выход оплачивается; подтвердите его или «Не учитывать», если отметка ошибочная.";
 }

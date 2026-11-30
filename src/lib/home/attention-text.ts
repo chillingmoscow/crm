@@ -12,6 +12,7 @@ export const ATTENTION_KINDS = [
   "finance_inbox",
   "unassigned_shifts",
   "attendance",
+  "shiftless_marks",
   "candidates",
   "inventory_acts",
   "payout_plan",

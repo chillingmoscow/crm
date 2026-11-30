@@ -283,6 +283,11 @@ export async function processPayrollDay() {
         if (created.error || !created.data)
           throw new Error("Не удалось добавить нового участника смены");
         employee = created.data;
+        // Источник прихода — как у остальных (выше): после перехода заведения на
+        // рабочую станцию отметки Quick Resto нового участника не берутся и не
+        // повисают в «Сверке отметок» несвязанными выходами.
+        employee.attendance_source = attendanceSourceAtDate(
+          attendanceRules.data ?? [], employee.id, date, settings.station_marks_from);
         employees.push(employee);
       } else if (!employee.local_user_id && linked) {
         const updated = await admin

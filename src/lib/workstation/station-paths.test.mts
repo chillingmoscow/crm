@@ -64,3 +64,9 @@ test("уведомления на станции — только о гостя�
   assert.equal(isStationNotification("payroll.paid"), false);
   assert.equal(isStationNotification("candidate.new"), false);
 });
+
+test("exact — только точный путь; похожий префикс станции — нет", () => {
+  assert.equal(isStationPath("/schedule/"), false);
+  assert.equal(isStationPath("/stationx"), false);
+  assert.equal(isStationPath("/station/"), true);
+});

@@ -39,3 +39,16 @@ test("enabledHomeBlocks пропускает выключенные", () => {
     "tasks",
   ]);
 });
+
+test("enabled без значения или не boolean — блок включён", () => {
+  const out = normalizeHomeBlocks([
+    { block: "metrics" },
+    { block: "shift", enabled: "no" },
+    { block: "tasks", enabled: 0 },
+    { block: "payouts", enabled: false },
+  ]);
+  assert.deepEqual(
+    out.map((s) => [s.block, s.enabled]),
+    [["metrics", true], ["shift", true], ["tasks", true], ["payouts", false], ["reservations", true]],
+  );
+});

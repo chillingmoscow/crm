@@ -43,7 +43,7 @@ export function isStationPath(pathname: string): boolean {
   const path = pathname.split(/[?#]/, 1)[0];
   if (!path.startsWith("/")) return false;
   return (
-    STATION_PATHS.some((s) => (s.exact ? path === s.path || path === `${s.path}/` : underPrefix(path, s.path))) ||
+    STATION_PATHS.some((s) => (s.exact ? path === s.path : underPrefix(path, s.path))) ||
     STATION_SERVICE_PATHS.some((prefix) => underPrefix(path, prefix))
   );
 }

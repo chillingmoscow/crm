@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { AtSign, Car, Heart, Mail, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
 import { MultiOptionPicker } from "@/components/shared/multi-option-picker";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { DatePicker } from "@/components/ui/date-picker";
+import { ProfileSection } from "@/components/shared/profile-section";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -22,7 +24,7 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
 
 /**
  * Форма карточки гостя по разделам: «Основное» (фото, имя, фамилия, пол, день
- * рождения днём и месяцем — год не спрашиваем и не трогаем), «Контакты» (одна кнопка
+ * рождения — полной датой в календаре), «Контакты» (одна кнопка
  * «Добавить» со списком видов: телефон с маской, Telegram, WhatsApp, Instagram, почта;
  * сердечко — предпочтительный способ связи), «Автомобили» (номера для пропуска), «О госте» (варианты из базы гостей в
  * Notion и заметки), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
@@ -32,11 +34,34 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
 
 type Draft = GuestEditable;
 
-/** Есть ли такой день в месяце этого года (29.02 — только в високосный). */
-function dateExists(day: number, month: number, year: number): boolean {
-  const d = new Date(Date.UTC(year, month - 1, day));
-  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+/**
+ * Раскладка разделов: в боковой панели (`drawer`) — плоские разделы `DrawerSection`,
+ * на странице гостя (`page`) — отдельные карточки `ProfileSection`.
+ */
+const SectionLayout = createContext<"drawer" | "page">("drawer");
+function Section({ title, description, actions, children }: Pick<ComponentProps<typeof DrawerSection>, "title" | "description" | "actions" | "children">) {
+  const layout = useContext(SectionLayout);
+  if (layout === "page")
+    return (
+      <ProfileSection title={title ?? ""} description={typeof description === "string" ? description : undefined} actions={actions}>
+        <div className="flex flex-col gap-4">{children}</div>
+      </ProfileSection>
+    );
+  return <DrawerSection title={title} description={description} actions={actions}>{children}</DrawerSection>;
 }
+
+/** Поля раздела: на странице — в две колонки, в узкой панели — столбцом. */
+function Cols({ children }: { children: ReactNode }) {
+  const layout = useContext(SectionLayout);
+  return layout === "page" ? <div className="grid gap-4 sm:grid-cols-2">{children}</div> : <>{children}</>;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** День рождения для календаря: YYYY-MM-DD, только если записан год. */
+function birthdayIso(d: Draft): string {
+  return d.day && d.month && d.year ? `${d.year}-${pad(d.month)}-${pad(d.day)}` : "";
+}
+
 type SetDraft = (fn: (d: Draft) => Draft) => void;
 const NONE = "__none";
 
@@ -209,7 +234,7 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
     });
   };
   return (
-    <DrawerSection
+    <Section
       title="Контакты"
       actions={
         <DropdownMenu>
@@ -341,7 +366,7 @@ function Contacts({ draft, setDraft, onError }: { draft: Draft; setDraft: SetDra
           />
         </Field>
       )}
-    </DrawerSection>
+    </Section>
   );
 }
 
@@ -357,7 +382,7 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
     setDraft((d) => ({ ...d, cars: normalizePlates(r.map((x) => x.value)) }));
   };
   return (
-    <DrawerSection
+    <Section
       title="Автомобили"
       description="Для пропуска на парковку"
       actions={
@@ -399,20 +424,22 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
           ))}
         </div>
       )}
-    </DrawerSection>
+    </Section>
   );
 }
 
-export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange }: {
+export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer" }: {
   draft: Draft;
   setDraft: SetDraft;
   isNew: boolean;
   /** «Исключения из правил» меняет только владелец; остальные видят их без правки. */
   canBenefits: boolean;
-  /** Фото и кнопки к нему — первой строкой раздела «Основное». */
-  photo: ReactNode;
-  /** Есть ошибка у поля (недописанный телефон, нет имени, нет такой даты) — «Сохранить» выключена. */
+  /** Фото и кнопки к нему — первой строкой раздела «Основное» (на странице гостя фото в шапке). */
+  photo?: ReactNode;
+  /** Есть ошибка у поля (недописанный телефон, нет имени) — «Сохранить» выключена. */
   onInvalidChange: (invalid: boolean) => void;
+  /** `page` — разделы карточками на странице гостя; `drawer` — в боковой панели. */
+  layout?: "drawer" | "page";
 }) {
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   // Имя и фамилия — два поля, в базе одно `name` (поиск и показ имени — по нему).
@@ -423,73 +450,60 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
     set("name", joinName(next.first, next.last));
   };
   const nameError = !name.first.trim() && name.last.trim() ? "Укажите имя" : null;
-  // День рождения: год в форме не спрашиваем, но он может быть записан. Стёрли день или
-  // месяц — год тоже уходит (база требует день и месяц вместе с годом). Новая дата со
-  // старым годом невозможна (29.02 в невисокосный год) — год сбрасывается.
-  const setBirthday = (part: "day" | "month", v: number | null) =>
-    setDraft((d) => {
-      const next = { ...d, [part]: v };
-      if (next.year != null && (next.day == null || next.month == null || !dateExists(next.day, next.month, next.year))) next.year = null;
-      return next;
-    });
-  const dateError =
-    !!draft.day !== !!draft.month
-      ? "Укажите и день, и месяц — или сотрите оба"
-      : draft.day && draft.month && !dateExists(draft.day, draft.month, 2000)
-        ? "Такой даты нет"
-        : null;
+  // День рождения — полной датой из календаря. Стёрли — уходят день, месяц и год.
+  // Раньше год не спрашивали: такая запись видна подсказкой, пока не выберут дату целиком.
+  const setBirthday = (iso: string) => {
+    const [y, m, d] = iso ? iso.split("-").map(Number) : [];
+    setDraft((old) => ({ ...old, day: d ?? null, month: m ?? null, year: y ?? null }));
+  };
+  const withoutYear =
+    draft.day && draft.month && !draft.year ? `Записано без года: ${draft.day} ${MONTHS_GENITIVE[draft.month - 1] ?? ""}. Выберите дату целиком` : null;
   const [contactsInvalid, setContactsInvalid] = useState(false);
-  const invalid = contactsInvalid || !!nameError || !!dateError;
+  const invalid = contactsInvalid || !!nameError;
   useEffect(() => onInvalidChange(invalid), [invalid, onInvalidChange]);
+  const thisYear = new Date().getFullYear();
   return (
-    <>
-      <DrawerSection title="Основное">
+    <SectionLayout.Provider value={layout}>
+      <Section title="Основное">
         {photo}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Имя" id="guest-first-name" error={nameError}>
             <Input id="guest-first-name" value={name.first} onChange={(e) => setPart("first", e.target.value)} maxLength={200} autoFocus={isNew} aria-invalid={!!nameError || undefined} />
           </Field>
           <Field label="Фамилия" id="guest-last-name">
             <Input id="guest-last-name" value={name.last} onChange={(e) => setPart("last", e.target.value)} maxLength={280} />
           </Field>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
           <OneOf label="Пол" value={draft.gender} options={GUEST_GENDER} onChange={(v) => set("gender", v)} />
-          <Field label="День рождения" error={dateError}>
-            <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2">
-              <Select value={draft.day ? String(draft.day) : NONE} onValueChange={(v) => setBirthday("day", v === NONE ? null : Number(v))}>
-                <SelectTrigger aria-label="День"><SelectValue placeholder="День" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>—</SelectItem>
-                  {Array.from({ length: 31 }, (_, i) => <SelectItem key={i} value={String(i + 1)}>{i + 1}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              <Select value={draft.month ? String(draft.month) : NONE} onValueChange={(v) => setBirthday("month", v === NONE ? null : Number(v))}>
-                <SelectTrigger aria-label="Месяц"><SelectValue placeholder="Месяц" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>—</SelectItem>
-                  {MONTHS_GENITIVE.map((m, i) => <SelectItem key={m} value={String(i + 1)}>{m}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
+          <Field label="День рождения" id="guest-birthday" hint={withoutYear ?? undefined}>
+            <DatePicker
+              id="guest-birthday"
+              value={birthdayIso(draft)}
+              onChange={setBirthday}
+              placeholder="Выберите дату"
+              startYear={thisYear - 100}
+              endYear={thisYear}
+              toDate={new Date()}
+            />
           </Field>
         </div>
-      </DrawerSection>
+      </Section>
       <Contacts draft={draft} setDraft={setDraft} onError={setContactsInvalid} />
       <Cars draft={draft} setDraft={setDraft} />
-      <DrawerSection title="О госте">
-        <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
-        <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
-        <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
-        <Field label="Место работы" id="guest-work">
-          <Input id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
-        </Field>
-        <OneOf label="Перемещения" value={draft.mobility} options={GUEST_MOBILITY} onChange={(v) => set("mobility", v)} />
+      <Section title="О госте">
+        <Cols>
+          <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
+          <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
+          <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
+          <Field label="Место работы" id="guest-work">
+            <Input id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
+          </Field>
+          <OneOf label="Перемещения" value={draft.mobility} options={GUEST_MOBILITY} onChange={(v) => set("mobility", v)} />
+        </Cols>
         <Field label="Заметки" id="guest-note">
           <Textarea id="guest-note" rows={3} maxLength={4000} value={draft.note ?? ""} onChange={(e) => set("note", e.target.value || null)} />
         </Field>
-      </DrawerSection>
-      <DrawerSection title="Отметки">
+      </Section>
+      <Section title="Отметки">
         <div className="flex items-center justify-between gap-4">
           <Label htmlFor="guest-regular">Постоянный гость</Label>
           <Switch id="guest-regular" checked={draft.regular === true} onCheckedChange={(v) => set("regular", v)} />
@@ -501,9 +515,9 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
           </div>
           <Switch id="guest-face-id" checked={draft.faceId === true} onCheckedChange={(v) => set("faceId", v)} />
         </div>
-      </DrawerSection>
+      </Section>
       {(canBenefits || (draft.benefits?.length ?? 0) > 0) && (
-        <DrawerSection title="Исключения из правил">
+        <Section title="Исключения из правил">
           <ManyOf
             label="Исключения из правил"
             value={draft.benefits}
@@ -512,8 +526,8 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
             disabled={!canBenefits}
             hint={canBenefits ? undefined : "Меняет только владелец"}
           />
-        </DrawerSection>
+        </Section>
       )}
-    </>
+    </SectionLayout.Provider>
   );
 }

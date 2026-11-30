@@ -114,7 +114,14 @@ async function loadGuestImpl(
   g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
   // Не получилось прочитать дополнительное — карточка без этих строк, а не ошибка.
   g.notes = g.canDetails && !notes.error ? parseNotes(notes.data) : [];
-  g.friends = g.canDetails && !friends.error ? friendListSchema.catch([]).parse(friends.data) : [];
+  g.friends = g.canDetails && !friends.error
+    ? friendListSchema.catch([]).parse(friends.data).map((f) => ({
+        id: f.id,
+        name: f.name,
+        // Фото — только из хранилища этого аккаунта, как у самого гостя (`photo`).
+        photoUrl: f.photoPath?.startsWith(`${s.account}/`) ? mediaUrl("crm-guest-photos", f.photoPath) : null,
+      }))
+    : [];
   const v = visitSchema.safeParse(visits.error ? null : visits.data);
   if (!v.success) return { ...g, lastVisit: null, today: null, usualTime: null };
   const own = v.data.guests[0];
@@ -160,7 +167,7 @@ function parseNotes(data: unknown): GuestNote[] {
     return n.success ? [n.data] : [];
   });
 }
-const friendListSchema = z.array(z.object({ id: z.string(), name: z.string() }));
+const friendListSchema = z.array(z.object({ id: z.string(), name: z.string(), photoPath: z.string().nullish() }));
 async function saveGuestImpl(input: {
   venue: string;
   action: "create" | "update" | "archive" | "restore";
@@ -345,6 +352,7 @@ export async function findGuests(venue: string, query: string): Promise<ActionRe
         id: g.id,
         name: g.data.name ?? "без имени",
         hint: phone ? formatPhoneDisplay(phone) : (g.data.groupTitle ?? null),
+        photoUrl: g.photoUrl ?? null,
       };
     });
   }, "Не удалось найти гостей");

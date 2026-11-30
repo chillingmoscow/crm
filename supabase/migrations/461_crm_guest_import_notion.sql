@@ -10,17 +10,17 @@ begin;
 --    (crm_guest_origins, source='notion'), пропускается — повтор пакета безопасен; если
 --    перенесена только часть страниц строки (дубли страницы в Notion), недостающие
 --    привязываются к той же карточке. Строка
---    с guestId дополняет карточку по правилу склейки (crm_guest_merge_data, 451) так же,
+--    с guestId дополняет карточку по правилу склейки (crm_guest_merge_data, 458) так же,
 --    как слияние: имя, контакты и дата рождения из Quick Resto не перекрываются; без
 --    guestId — новый гость заведения. Заметки Notion — заметки без автора. Затем знакомые
---    и пары на разбор дублей по страницам Notion, и пары по совпадению телефона (454) —
+--    и пары на разбор дублей по страницам Notion, и пары по совпадению телефона (460) —
 --    в той же транзакции. Журнал — одна строка на пакет.
 -- 3. Заполнение пар по телефону — по одному аккаунту (crm_guest_dup_seed_account):
 --    перенос держит блокировку телефонов своего аккаунта и не ждёт чужие.
 -- 4. Кальянные предпочтения из Notion (crm_guest_notion_prefs) — в карточке гостя
---    (crm_guest_detail пересоздаётся из 452) с правом на подробности, только чтение.
+--    (crm_guest_detail пересоздаётся из 459) с правом на подробности, только чтение.
 
--- 1. Пары по совпадению телефона в одном аккаунте (тело — из 454, crm_guest_dup_seed_phones).
+-- 1. Пары по совпадению телефона в одном аккаунте (тело — из 460, crm_guest_dup_seed_phones).
 -- Под исключительной блокировкой телефонов аккаунта; повторная в той же транзакции не ждёт.
 create function private.crm_guest_dup_seed_account(acc uuid) returns integer language plpgsql set search_path='' as $$
 declare n integer;begin
@@ -58,7 +58,7 @@ revoke all on function private.crm_iso_ts(text) from public,anon,authenticated,s
 
 -- 3. Снимок гостей для сопоставления: [{id, name, phoneKey, hasPhoto}]. Ключ — записанный или
 -- первый номер в контактах (у гостя, чей номер совпал с другим, ключ снят). hasPhoto — у
--- карточки уже есть фото (пустота — как у склейки, 451): скрипт тогда не загружает фото из
+-- карточки уже есть фото (пустота — как у склейки, 458): скрипт тогда не загружает фото из
 -- Notion, склейка его всё равно не возьмёт.
 create function public.crm_guest_import_snapshot(p_venue uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare a uuid;begin
@@ -151,7 +151,7 @@ declare a uuid;owner uuid;actor text;r jsonb;patch jsonb;g private.crm_guests;gi
    end if;
    if not found or g.archived_at is not null then raise exception 'Гость для переноса недоступен — обновите снимок гостей';end if;
    before_data:=private.crm_guest_data(g,p_venue);
-   -- Как слияние (crm_guest_merge_core, 451): склеивается то, что показывает карточка (Quick
+   -- Как слияние (crm_guest_merge_core, 458): склеивается то, что показывает карточка (Quick
    -- Resto + свои), в local_data — только поля, которые после склейки показывались бы иначе;
    -- день, месяц и год — вместе.
    eff:=(private.crm_guest_source(g,p_venue)||g.local_data)-per_venue;
@@ -261,7 +261,7 @@ create function private.crm_guest_notion_prefs(acc uuid,gid uuid) returns jsonb 
 $$;
 revoke all on function private.crm_guest_notion_prefs(uuid,uuid) from public,anon,authenticated,service_role;
 
--- 6. Карточка гостя — тело из 452, с правом на подробности добавлены notionPrefs.
+-- 6. Карточка гостя — тело из 459, с правом на подробности добавлены notionPrefs.
 create or replace function public.crm_guest_detail(p_venue uuid,p_id uuid,p_before bigint default null) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb;origins jsonb;tz text;detailed boolean:=public.has_permission('crm.view_guest_details');begin
  select * into g from private.crm_guests where account_id=a and id=p_id;
@@ -280,7 +280,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb
 end $$;
 
 -- 7. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего; create or replace
--- сохраняет прежние права карточки гостя — проверяем, что они те же, что в 452.
+-- сохраняет прежние права карточки гостя — проверяем, что они те же, что в 459.
 do $$declare f text;begin
  foreach f in array array['public.crm_guest_import_snapshot(uuid)','public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;

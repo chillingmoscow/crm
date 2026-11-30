@@ -1,14 +1,14 @@
 begin;
 -- Гости: пары на разбор дублей.
 -- Владелец решает по паре карточек, похожих на одного человека: «один человек» —
--- карточки объединяются (crm_guest_merge_core, 451), «разные гости» — пара закрывается
+-- карточки объединяются (crm_guest_merge_core, 458), «разные гости» — пара закрывается
 -- и больше не предлагается. Пары приходят из переноса Notion (source='notion') и из
 -- совпадений телефона (source='phone_conflict'): у гостя ключ телефона снят, потому что
 -- номер уже записан у другого живого гостя (crm_guest_set_key, 431).
 -- Пара хранится по порядку id (guest_a<guest_b), одна на аккаунт и двух гостей: решение
 -- «разные гости» не пропадает при повторном заполнении. Слияние (и из «Разбора дублей»,
 -- и с карточки гостя) переводит открытые пары второго гостя на оставляемого —
--- crm_guest_merge_core пересоздаётся из 451 с этим шагом.
+-- crm_guest_merge_core пересоздаётся из 458 с этим шагом.
 
 -- 1. Пары.
 create table private.crm_guest_dup_reviews(
@@ -53,7 +53,7 @@ end $$;
 revoke all on function private.crm_guest_dup_seed_phones() from public,anon,authenticated,service_role;
 select private.crm_guest_dup_seed_phones();
 
--- 3. Слияние переводит пары второго гостя на оставляемого (тело — из 451).
+-- 3. Слияние переводит пары второго гостя на оставляемого (тело — из 458).
 create or replace function private.crm_guest_merge_core(a uuid,v uuid,p_keep uuid,p_drop uuid,p_actor uuid,p_reason text) returns void language plpgsql set search_path='' as $$
 declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;drop_data jsonb;drop_frozen jsonb;kv jsonb;dv jsonb;merged jsonb;eff jsonb;patch jsonb:='{}';fld text;
  drop_legacy_id text;drop_legacy_data jsonb;passes jsonb;actor text;extra text:=coalesce('. '||nullif(trim(p_reason),''),'');cn text;
@@ -111,7 +111,7 @@ declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;
   where e.account_id=a and e.guest_id=p_drop;
  -- Гости, раньше объединённые во второго, теперь указывают на оставляемого.
  update private.crm_guests set merged_into=p_keep where account_id=a and merged_into=p_drop;
- -- Пары на разбор дублей (454): открытые пары второго переходят на оставляемого. Пара с ним
+ -- Пары на разбор дублей (460): открытые пары второго переходят на оставляемого. Пара с ним
  -- самим и повтор пары, которая у оставляемого уже есть (в любом статусе), закрываются как merged.
  for dup in select * from private.crm_guest_dup_reviews where account_id=a and status='open' and p_drop in(guest_a,guest_b) order by id for update loop
   other:=case when dup.guest_a=p_drop then dup.guest_b else dup.guest_a end;

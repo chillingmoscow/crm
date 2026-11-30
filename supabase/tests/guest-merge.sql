@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 451), «С нами с» (452), пары на разбор дублей (454), перенос из Notion и предпочтения из Notion (455). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), пары на разбор дублей (460), перенос из Notion и предпочтения из Notion (461). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -273,7 +273,7 @@ declare f text;begin
  raise notice 'PASS: origins and privileges';
 end $$;
 
--- since (452): «С нами с» — самая ранняя дата: создание карточки или карточка в источнике.
+-- since (459): «С нами с» — самая ранняя дата: создание карточки или карточка в источнике.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;n uuid;plain uuid;x jsonb;l jsonb;begin
  n:=pg_temp.mk('{"name":"QA Since Notion"}');plain:=pg_temp.mk('{"name":"QA Since Plain"}');
@@ -304,7 +304,7 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if x?'origins' or coalesce(x->>'since','') not like '2022-03-01%' then raise exception 'origins without details permission: %',x;end if;
  raise notice 'PASS: since';
 end $$;
--- Пары на разбор дублей (454). Пара — по порядку id; проверка по своей строке (в общей базе бывают чужие пары).
+-- Пары на разбор дублей (460). Пара — по порядку id; проверка по своей строке (в общей базе бывают чужие пары).
 create function pg_temp.pair(x uuid,y uuid,src text default 'notion') returns uuid language sql as $f$
  insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source) values(current_setting('test.a')::uuid,least(x,y),greatest(x,y),src) returning id
 $f$;
@@ -476,7 +476,7 @@ declare va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;p uuid;f text;be
   or has_table_privilege('authenticated','private.crm_guest_dup_reviews','select') or has_table_privilege('anon','private.crm_guest_dup_reviews','select') then raise exception 'dup internals open';end if;
  raise notice 'PASS: dup owner only';
 end $$;
--- Перенос из Notion (455): сервисные функции, вызов — от сервиса (здесь postgres), права — через has_function_privilege.
+-- Перенос из Notion (461): сервисные функции, вызов — от сервиса (здесь postgres), права — через has_function_privilege.
 -- Строка переноса: всё, кроме notionIds, patch и guestId, — по умолчанию.
 create function pg_temp.nrow(ids jsonb,patch jsonb,guest uuid default null,extra jsonb default '{}') returns jsonb language sql as $f$
  select jsonb_build_object('notionIds',ids,'createdAt','2021-05-06T10:00:00.000Z','updatedAt','2024-01-02T03:04:05Z','guestId',guest,'patch',patch,
@@ -683,7 +683,7 @@ declare f text;n text:='qa-notion-'||gen_random_uuid();m uuid:=current_setting('
  if pg_temp.by_notion(n) is not null then raise exception 'refused import left origin';end if;
  raise notice 'PASS: import denied';
 end $$;
--- notion prefs (455): кальянные свойства страниц Notion (legacyData.fields и fields дублей страницы) — в карточке с правом
+-- notion prefs (461): кальянные свойства страниц Notion (legacyData.fields и fields дублей страницы) — в карточке с правом
 -- на подробности, по порядку страниц, без пустых и повторов; у объединённых — объединение; без права ключа нет.
 do $$
 declare va uuid:=current_setting('test.va')::uuid;n1 text:='qa-notion-'||gen_random_uuid();n2 text:='qa-notion-'||gen_random_uuid();n3 text:='qa-notion-'||gen_random_uuid();k uuid;d uuid;plain uuid;x jsonb;begin

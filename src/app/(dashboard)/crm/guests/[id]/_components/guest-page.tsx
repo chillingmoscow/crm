@@ -135,7 +135,7 @@ export function GuestPage({
   const today = visits?.today ?? guest.today ?? localToday();
   const birthday = birthdayBadge(daysUntilBirthday(guest.data.day, guest.data.month, today));
   // «Гость с …» — та же дата, что «С нами с» в списке и сводке (карточка в CRM или раньше,
-  // в Notion/Glide), если первый визит не раньше неё. Без «since» (сборка раньше миграции 452) —
+  // в Notion/Glide), если первый визит не раньше неё. Без «since» (сборка раньше миграции 459) —
   // дата создания карточки.
   const firstVisit = summary?.firstVisit?.businessDate;
   const sinceAt = guest.since || guest.createdAt;

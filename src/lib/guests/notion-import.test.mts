@@ -19,7 +19,7 @@ function card(props: Record<string, unknown>, opts: Partial<Omit<NotionGuestCard
   };
 }
 
-// Зеркало проверок crm_guest_import_notion (455) и crm_validate_guest_patch (441) для строки.
+// Зеркало проверок crm_guest_import_notion (461) и crm_validate_guest_patch (441) для строки.
 const ROW_KEYS = ["notionIds", "createdAt", "updatedAt", "guestId", "patch", "cars", "faceId", "notes", "legacyData"];
 const PATCH_KEYS = [
   "name", "contacts", "instagram", "gender", "day", "month", "year", "regular", "recognized", "sociability",

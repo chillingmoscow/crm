@@ -1,5 +1,7 @@
 # Этап 1: слияние гостей, перенос из Notion, «Разбор дублей» — план
 
+> **Номера миграций после перенумерации (30.11.2026):** 451 → 458 (`crm_guest_merge`), 452 → 459 (`crm_guest_since`), 454 → 460 (`crm_guest_dup_reviews`), 455 → 461 (`crm_guest_import_notion`). Ниже в тексте — старые номера.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** в CRM появляется слияние двух гостей, все 4 652 карточки Notion «CRM» переносятся

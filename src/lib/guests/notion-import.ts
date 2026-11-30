@@ -24,7 +24,7 @@
 //                       остальное (formula, rollup, …) — любое JSON-значение, уходит в legacyData.
 //                     «Face ID» — select с единственным вариантом «Face ID»: не null → true.
 //
-// Строки плана — формат p_rows public.crm_guest_import_notion (455) плюс `photos`: RPC не
+// Строки плана — формат p_rows public.crm_guest_import_notion (461) плюс `photos`: RPC не
 // принимает лишних ключей, поэтому скрипт шлёт `toRpcRow(row)`, а фото загружает сам и
 // пишет путь в `patch.photoPath`.
 import { mergeGuestData, namesMatch, phoneKey } from "./merge-rules.ts";
@@ -68,7 +68,7 @@ export type RpcRow = {
 /** Строка плана: RpcRow и фото страниц (скрипт убирает их через toRpcRow перед вызовом RPC). */
 export type ImportRow = RpcRow & { photos: string[] };
 
-/** Гость базы из снимка (455). hasPhoto план не использует — по нему скрипт решает, грузить ли фото. */
+/** Гость базы из снимка (461). hasPhoto план не использует — по нему скрипт решает, грузить ли фото. */
 export type CrmGuestRef = { id: string; name: string; phoneKey: string; hasPhoto?: boolean };
 
 export type NotionImportPlan = {
@@ -123,7 +123,7 @@ const MAPPED = new Set([
   ...TEXT_FIELDS.map(([p]) => p), ...LIST_FIELDS.map(([p]) => p), ...NOTE_FIELDS,
 ]);
 
-// Пределы crm_validate_guest_patch (441) и crm_guest_import_notion (455); длина — в символах, как length() в Postgres.
+// Пределы crm_validate_guest_patch (441) и crm_guest_import_notion (461); длина — в символах, как length() в Postgres.
 const NAME_MAX = 500;
 const TEXT_MAX = 4000;
 const ITEM_MAX = 500;

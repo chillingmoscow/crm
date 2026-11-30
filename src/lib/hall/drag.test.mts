@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tableCard } from "./card.ts";
-import { dragSource, dropTargets, refusalText, soonOnTable, withPending } from "./drag.ts";
+import { dragSource, dropTargets, pendingMoves, refusalText, soonOnTable, withPending, type PendingMoves } from "./drag.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (code: string, over: Partial<HallTable> = {}): HallTable => ({
@@ -106,16 +106,100 @@ test("drop targets: a soon booking that overlaps the moved one stays a refusal",
   assert.equal(refusalText(v.get("t2")!), "Занят 20:50–22:50");
 });
 
-test("pending move: shown on the new table until the server sends another revision", () => {
+test("drag source: a late booking is dragged; past and future days are view-only", () => {
+  const t1 = table("1");
+  // Опаздывают: резерв на 20:00, сейчас 20:30.
+  const late = res("late", { startMin: 20 * 60 });
+  const model = tableCard(t1, [late], NOW, true, false);
+  assert.equal(model.kind, "waiting");
+  assert.equal(dragSource(model)?.id, "late");
+  // Прошедший день: незакрытые гости — «Не закрыт», не тащатся.
+  const seated = res("s", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  assert.equal(dragSource(tableCard(t1, [seated], NOW, false, true)), null);
+  // Будущий день: «сейчас» нет, карточка свободна с резервом тихой строкой — не тащится.
+  const future = res("f", { startMin: 20 * 60 + 15 });
+  assert.equal(dragSource(tableCard(t1, [future], NOW, false, false)), null);
+});
+
+test("drop targets: a table held by a multi-table booking is busy", () => {
+  const tables = [table("1"), table("2"), table("3"), table("4")];
+  const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 180 });
+  const pair = res("p", { tableIds: ["t2", "t3"], startMin: 21 * 60, durationMin: 120 });
+  const v = dropTargets(tables, [r, pair], r, NOW);
+  assert.equal(refusalText(v.get("t2")!), "Занят 21:00–23:00");
+  assert.equal(refusalText(v.get("t3")!), "Занят 21:00–23:00");
+  assert.deepEqual(v.get("t4"), { ok: true });
+});
+
+test("drop targets: a booking keeps its PlayStation / VIP wishes, seated guests do not", () => {
+  const tables = [table("1"), table("2", { console: "ps5" }), table("3"), table("4", { isVip: true, maxGuests: 6 })];
+  const ps = { console: true, vip: false };
+  const booking = res("b", { startMin: 21 * 60 });
+  const v = dropTargets(tables, [booking], booking, NOW, ps);
+  assert.equal(v.get("t2")?.ok, true);
+  assert.equal(refusalText(v.get("t3")!), "Нет PlayStation");
+  const vip = dropTargets(tables, [booking], booking, NOW, { console: false, vip: true });
+  assert.equal(refusalText(vip.get("t3")!), "Не VIP");
+  assert.equal(vip.get("t4")?.ok, true);
+  // Сидящих пересаживают, как «Пересадить»: пожелания не проверяются.
+  const seated = res("s", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  assert.equal(dropTargets(tables, [seated], seated, NOW, ps).get("t3")?.ok, true);
+});
+
+test("drop targets: moving to or from a VIP table recalculates the deposit", () => {
+  const tables = [table("1"), table("2"), table("4", { isVip: true }), table("5", { isVip: true })];
+  const r = res("r", { startMin: 21 * 60 });
+  const v = dropTargets(tables, [r], r, NOW);
+  assert.deepEqual(v.get("t2"), { ok: true });
+  assert.deepEqual(v.get("t4"), { ok: true, deposit: true });
+  // С VIP на VIP депозит по-прежнему за VIP-стол; с VIP на обычный — пересчитается.
+  const fromVip = res("v", { tableIds: ["t4"], startMin: 21 * 60 });
+  const w = dropTargets(tables, [fromVip], fromVip, NOW);
+  assert.deepEqual(w.get("t5"), { ok: true });
+  assert.deepEqual(w.get("t1"), { ok: true, deposit: true });
+});
+
+test("pending moves: shown at once, rolled back on refusal", () => {
   const a = res("a", { revision: 3, tableIds: ["t1"] });
   const b = res("b", { tableIds: ["t2"] });
   const rs = [a, b];
-  assert.equal(withPending(rs, new Map()), rs);
-  const moved = withPending(rs, new Map([["a", { revision: 3, tableIds: ["t5"] }]]));
-  assert.deepEqual(moved[0].tableIds, ["t5"]);
-  assert.equal(moved[1], b);
+  const none: PendingMoves = new Map();
+  assert.equal(withPending(rs, none), rs);
+  const started = pendingMoves(none, { type: "start", id: "a", base: 3, tableIds: ["t5"] });
+  const shown = withPending(rs, started);
+  assert.deepEqual(shown[0].tableIds, ["t5"]);
+  assert.equal(shown[0].revision, 3);
+  assert.equal(shown[1], b);
   assert.deepEqual(a.tableIds, ["t1"]);
-  // Сервер прислал новую ревизию — перенос больше не накладывается.
-  const fresh = [{ ...a, revision: 4, tableIds: ["t5"] }, b];
-  assert.equal(withPending(fresh, new Map([["a", { revision: 3, tableIds: ["t9"] }]])), fresh);
+  // Отказ базы — бронь там, где она по данным сервера.
+  const failed = pendingMoves(started, { type: "fail", id: "a" });
+  assert.equal(withPending(rs, failed), rs);
+  assert.equal(pendingMoves(failed, { type: "fail", id: "a" }), failed);
+});
+
+test("pending moves: a confirmed move keeps the server revision while the day is not re-read", () => {
+  const a = res("a", { revision: 3, tableIds: ["t1"] });
+  let m = pendingMoves(new Map(), { type: "start", id: "a", base: 3, tableIds: ["t5"] });
+  m = pendingMoves(m, { type: "confirm", id: "a", revision: 4 });
+  // Перечитать день не удалось: на экране бронь ревизии 3 — карточка остаётся на новом столе,
+  // а следующая команда уйдёт с ревизией 4.
+  m = pendingMoves(m, { type: "sync", rs: [a] });
+  const shown = withPending([a], m)[0];
+  assert.deepEqual(shown.tableIds, ["t5"]);
+  assert.equal(shown.revision, 4);
+  // «Отменить»: обратный перенос поверх подтверждённого — с той же базой 3, ревизией с сервера.
+  m = pendingMoves(m, { type: "start", id: "a", base: 3, tableIds: ["t1"] });
+  assert.deepEqual(withPending([a], m)[0].tableIds, ["t1"]);
+  m = pendingMoves(m, { type: "confirm", id: "a", revision: 5 });
+  assert.equal(withPending([a], m)[0].revision, 5);
+  // День перечитали — сервер прислал свою ревизию, показанный перенос больше не нужен.
+  const fresh = [{ ...a, revision: 5 }];
+  const synced = pendingMoves(m, { type: "sync", rs: fresh });
+  assert.equal(synced.size, 0);
+  assert.equal(withPending(fresh, synced), fresh);
+  // Бронь пропала (отменили на другом устройстве) — тоже убрать; ничего не изменилось — тот же объект.
+  const other = pendingMoves(new Map(), { type: "start", id: "x", base: 1, tableIds: ["t2"] });
+  assert.equal(pendingMoves(other, { type: "sync", rs: [a] }).size, 0);
+  assert.equal(pendingMoves(synced, { type: "sync", rs: fresh }), synced);
+  assert.equal(pendingMoves(synced, { type: "confirm", id: "a", revision: 9 }), synced);
 });

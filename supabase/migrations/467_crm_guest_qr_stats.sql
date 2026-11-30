@@ -176,9 +176,9 @@ revoke all on function private.crm_guest_qr_unpublished(uuid,jsonb,jsonb) from p
 -- 3. Сервисные функции обработчика (только service_role).
 -- Даты регистрации пачкой: [{"qrId":123,"createdAt":"2024-05-01T10:00:00.000Z"|null}], не
 -- больше 5 000 строк и 1 МБ. null или дата вне 2000-01-01…завтра — даты нет: клиент
--- считается прочитанным и больше не запрашивается (плохая карточка не держит
--- обработчик), прежняя дата не стирается. Строка не в формате ISO — отказ (ошибка
--- обработчика). {"saved":n,"unknown":<сколько без даты>}.
+-- считается прочитанным (плохая карточка не держит обработчик) и снова попадает в очередь
+-- crm_guest_qr_created_missing через неделю; прежняя дата не стирается. Строка не в
+-- формате ISO — отказ (ошибка обработчика). {"saved":n,"unknown":<сколько без даты>}.
 create function public.crm_guest_qr_created_save(p_venue uuid,p_rows jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_qr_venue(p_venue);n integer;unknown integer;begin
  if jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows)>5000 or octet_length(p_rows::text)>1000000 then raise exception 'Проверьте пачку дат регистрации клиентов Quick Resto';end if;

@@ -20,10 +20,9 @@ import {
   accrualDue,
   accrualMode,
   advanceAccruals,
-  decideCreatedBatch,
   parseAccrualState,
   parseMissingClients,
-  readCards,
+  runCreatedBatch,
 } from "./qr-stats-parse";
 
 const TURN_MS = 25_000;
@@ -141,26 +140,20 @@ async function readCreated(
   counts: Counts,
 ) {
   while (Date.now() < deadline - 1_000) {
-    const { ids, wholeQueue } = parseMissingClients(
+    const ids = parseMissingClients(
       await rpc(db, "crm_guest_qr_created_missing", {
         p_venue: venue.venueId,
         p_limit: CREATED_BATCH,
       }),
     );
     if (!ids.length) return;
-    const { reads, error } = await readCards({
+    const { decision, error, truncated } = await runCreatedBatch({
       ids,
       readCard: (id) => source.customer(id),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       keepGoing: () => Date.now() < deadline - 500,
+      checkAlive: () => source.guestGroups(),
     });
-    const decision = decideCreatedBatch(reads, {
-      // Не дочитанная по времени пачка — не вся очередь.
-      wholeQueue: wholeQueue && reads.length === ids.length,
-      interrupted: error !== undefined,
-    });
-    // Отсутствующих пишем, только убедившись, что Quick Resto отвечает.
-    if (decision.checkAlive) await source.guestGroups();
     if (decision.rows.length) {
       const saved = await rpc<{ saved?: number; unknown?: number }>(
         db,
@@ -175,10 +168,11 @@ async function readCreated(
       console.error(
         `[guest-qr-stats] заведение ${venue.venueId}: карточек не того клиента — ${decision.unparseable}, записаны без даты`,
       );
+    // Сбой чтения или проверки (в том числе 429 — по нему ставится пауза).
     if (error !== undefined) throw error;
     if (decision.fail) throw Error(decision.fail);
-    // Время кончилось посреди пачки.
-    if (reads.length < ids.length) return;
+    // Время кончилось посреди пачки — не сбой: прочитанное записано.
+    if (truncated) return;
   }
 }
 

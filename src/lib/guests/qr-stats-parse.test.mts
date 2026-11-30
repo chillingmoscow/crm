@@ -14,6 +14,7 @@ import {
   parseCustomerCreated,
   parseMissingClients,
   readCards,
+  runCreatedBatch,
   type AccrualState,
   type CardRead,
 } from "./qr-stats-parse.ts";
@@ -299,10 +300,9 @@ test("дата регистрации из карточки клиента", () 
   assert.equal(parseCustomerCreated([], 77), undefined);
 });
 
-test("клиенты без даты регистрации: пачка и вся ли это очередь", () => {
-  assert.deepEqual(parseMissingClients({ ids: [3, 2, 1], remaining: 10 }), { ids: [3, 2, 1], wholeQueue: false });
-  assert.deepEqual(parseMissingClients({ ids: [3, 2], remaining: 2 }), { ids: [3, 2], wholeQueue: true });
-  assert.deepEqual(parseMissingClients({ ids: [], remaining: 0 }), { ids: [], wholeQueue: true });
+test("клиенты без даты регистрации", () => {
+  assert.deepEqual(parseMissingClients({ ids: [3, 2, 1], remaining: 10 }), [3, 2, 1]);
+  assert.deepEqual(parseMissingClients({ ids: [], remaining: 0 }), []);
   assert.throws(() => parseMissingClients({ ids: [0], remaining: 1 }));
   assert.throws(() => parseMissingClients({ ids: [1] }));
   assert.throws(() => parseMissingClients(null));
@@ -337,7 +337,6 @@ function cards(map: Record<number, number | "500" | "500once" | "other" | "throw
     },
   };
 }
-const ids20 = Array.from({ length: 20 }, (_, i) => 1000 + i);
 
 test("карточки: 500 повторяется один раз, разовый сбой даёт дату", async () => {
   const c = cards({ 1: T, 2: "500once", 3: "500", 4: "other" });
@@ -364,53 +363,119 @@ test("карточки: сбой чтения прерывает пачку, п�
   assert.deepEqual(timed.reads.map((r) => r.id), [1]);
 });
 
-const reads20 = (missing: number, extra: CardRead[] = []): CardRead[] => [
-  ...ids20.slice(0, 20 - missing - extra.length).map((id) => ({ id, kind: "card" as const, createdAt: "2023-01-01T00:00:00.000Z" })),
-  ...extra,
-  ...ids20.slice(20 - missing).map((id) => ({ id, kind: "missing" as const })),
-];
-
-test("пачка: 500 у не больше 10 % — клиентов нет, записываются без даты", () => {
-  const d = decideCreatedBatch(reads20(2), { wholeQueue: false, interrupted: false });
-  assert.equal(d.fail, null);
-  assert.equal(d.checkAlive, false);
-  assert.equal(d.rows.length, 20);
-  assert.deepEqual(d.rows.slice(-2), [{ qrId: 1018, createdAt: null }, { qrId: 1019, createdAt: null }]);
-  assert.equal(d.missing, 2);
-  assert.equal(d.dated, 18);
+test("пачка: 500 при живом Quick Resto — без даты, при неживом — не пишутся", () => {
+  const reads: CardRead[] = [
+    { id: 1, kind: "card", createdAt: "2023-01-01T00:00:00.000Z" },
+    { id: 2, kind: "card", createdAt: null },
+    { id: 3, kind: "unparseable" },
+    { id: 4, kind: "missing" },
+  ];
+  const alive = decideCreatedBatch(reads, { alive: true });
+  assert.equal(alive.fail, null);
+  assert.deepEqual(alive.rows, [
+    { qrId: 1, createdAt: "2023-01-01T00:00:00.000Z" },
+    { qrId: 2, createdAt: null },
+    { qrId: 3, createdAt: null },
+    { qrId: 4, createdAt: null },
+  ]);
+  assert.deepEqual([alive.dated, alive.unparseable, alive.missing], [1, 1, 1]);
+  const down = decideCreatedBatch(reads, { alive: false });
+  assert.deepEqual(down.rows.map((r) => r.qrId), [1, 2, 3]);
+  assert.match(down.fail ?? "", /1 клиентов не записаны/);
+  // Без 500 проверка не нужна.
+  assert.equal(decideCreatedBatch(reads.slice(0, 3), { alive: false }).fail, null);
 });
 
-test("пачка: 500 больше 10 % — сбой: пишутся только ответившие, ход с ошибкой", () => {
-  const d = decideCreatedBatch(reads20(3), { wholeQueue: false, interrupted: false });
-  assert.deepEqual(d.rows.map((r) => r.qrId), ids20.slice(0, 17));
-  assert.match(d.fail ?? "", /3 из 20/);
-  // Ни одна карточка не ответила — тоже сбой.
-  const none = decideCreatedBatch([{ id: 1, kind: "missing" }], { wholeQueue: false, interrupted: false });
-  assert.deepEqual(none.rows, []);
-  assert.ok(none.fail);
+// Очередь дат регистрации в памяти: голова — первые 20 id без записи.
+function queue(ids: number[]) {
+  const pending = new Set(ids);
+  return {
+    head: () => [...pending].slice(0, 20),
+    save: (rows: { qrId: number }[]) => rows.forEach((r) => pending.delete(r.qrId)),
+    pending,
+  };
+}
+
+test("500 в голове очереди при живом Quick Resto пишутся без даты — очередь идёт дальше", async () => {
+  for (const k of [3, 20]) {
+    const ids = Array.from({ length: 30 }, (_, i) => 1000 + i);
+    const map: Record<number, number | "500"> = {};
+    ids.forEach((id, i) => (map[id] = i < k ? "500" : T));
+    const c = cards(map);
+    const q = queue(ids);
+    let checks = 0;
+    for (let batch = 0; batch < 2; batch++) {
+      const { decision, error, truncated } = await runCreatedBatch({
+        ids: q.head(),
+        readCard: c.readCard,
+        sleep: c.sleep,
+        keepGoing: () => true,
+        checkAlive: async () => {
+          checks++;
+        },
+      });
+      assert.equal(error, undefined);
+      assert.equal(decision.fail, null);
+      assert.equal(truncated, false);
+      q.save(decision.rows);
+    }
+    assert.equal(q.pending.size, 0, `k=${k}: очередь не продвинулась`);
+    assert.ok(checks >= 1);
+  }
 });
 
-test("пачка: хвост очереди из одних 500 — после проверки, что Quick Resto отвечает", () => {
-  const d = decideCreatedBatch([{ id: 7, kind: "missing" }, { id: 8, kind: "missing" }], { wholeQueue: true, interrupted: false });
-  assert.equal(d.checkAlive, true);
-  assert.equal(d.fail, null);
-  assert.deepEqual(d.rows, [{ qrId: 7, createdAt: null }, { qrId: 8, createdAt: null }]);
+test("Quick Resto не отвечает: 500 не пишутся, ответившие — да, ход с ошибкой", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => 1000 + i);
+  const map: Record<number, number | "500"> = {};
+  ids.forEach((id, i) => (map[id] = i < 5 ? "500" : T));
+  const c = cards(map);
+  const outage = Error("Quick Resto: ошибка чтения (502)");
+  const r = await runCreatedBatch({
+    ids,
+    readCard: c.readCard,
+    sleep: c.sleep,
+    keepGoing: () => true,
+    checkAlive: async () => {
+      throw outage;
+    },
+  });
+  assert.equal(r.error, outage);
+  assert.deepEqual(r.decision.rows.map((x) => x.qrId), ids.slice(5));
+  assert.equal(r.decision.missing, 5);
 });
 
-test("пачка: чтение прервано — 500 не пишутся, ответившие — да", () => {
-  const d = decideCreatedBatch(
-    [{ id: 1, kind: "card", createdAt: null }, { id: 2, kind: "missing" }],
-    { wholeQueue: true, interrupted: true },
-  );
-  assert.deepEqual(d.rows, [{ qrId: 1, createdAt: null }]);
-  assert.equal(d.fail, null);
-  assert.equal(d.checkAlive, false);
+test("пачка, не дочитанная по времени, — не сбой: пишется прочитанное", async () => {
+  const c = cards({ 1: T, 2: "500", 3: T });
+  let n = 0;
+  const r = await runCreatedBatch({
+    ids: [1, 2, 3],
+    readCard: c.readCard,
+    sleep: c.sleep,
+    keepGoing: () => n++ < 2,
+    checkAlive: async () => {},
+  });
+  assert.equal(r.error, undefined);
+  assert.equal(r.truncated, true);
+  assert.equal(r.decision.fail, null);
+  assert.deepEqual(r.decision.rows, [
+    { qrId: 1, createdAt: new Date(T).toISOString() },
+    { qrId: 2, createdAt: null },
+  ]);
 });
 
-test("пачка: не та карточка пишется без даты (через неделю — снова в очереди) и считается", () => {
-  const d = decideCreatedBatch(reads20(0, [{ id: 1019, kind: "unparseable" }]), { wholeQueue: false, interrupted: false });
-  assert.equal(d.fail, null);
-  assert.equal(d.unparseable, 1);
-  assert.deepEqual(d.rows.at(-1), { qrId: 1019, createdAt: null });
-  assert.equal(d.dated, 19);
+test("чтение прервано сбоем — проверка не нужна, 500 не пишутся", async () => {
+  const c = cards({ 1: "500", 2: T, 3: "throw" });
+  let checked = false;
+  const r = await runCreatedBatch({
+    ids: [1, 2, 3],
+    readCard: c.readCard,
+    sleep: c.sleep,
+    keepGoing: () => true,
+    checkAlive: async () => {
+      checked = true;
+    },
+  });
+  assert.ok(r.error instanceof Error);
+  assert.equal(checked, false);
+  assert.deepEqual(r.decision.rows.map((x) => x.qrId), [2]);
 });

@@ -176,8 +176,8 @@ export function accrualPageOutcome(
 }
 
 /** Дата регистрации из карточки клиента (public API: `createTime` строкой ISO; в
- * бэк-офисе — мс). `undefined` — карточка чужая или не карточка: не сохранять,
- * перечитать позже; `null` — даты в карточке нет. */
+ * бэк-офисе — мс). `undefined` — карточка чужая или не карточка (обработчик записывает
+ * клиента без даты, через неделю он снова в очереди); `null` — даты в карточке нет. */
 export function parseCustomerCreated(
   raw: unknown,
   id: number,
@@ -189,18 +189,17 @@ export function parseCustomerCreated(
   return isoFromMs(ms);
 }
 
-/** Ответ `crm_guest_qr_created_missing`: пачка и вся ли это очередь. */
-export function parseMissingClients(raw: unknown): { ids: number[]; wholeQueue: boolean } {
+/** Ответ `crm_guest_qr_created_missing`: пачка клиентов. */
+export function parseMissingClients(raw: unknown): number[] {
   const r = record(raw);
   if (!r || !Array.isArray(r.ids) || typeof r.remaining !== "number")
     throw Error("Не удалось получить клиентов Quick Resto без даты регистрации");
-  const ids = r.ids.map((v) => {
+  return r.ids.map((v) => {
     const id = positiveId(v);
     if (id === null)
       throw Error("Не удалось получить клиентов Quick Resto без даты регистрации");
     return id;
   });
-  return { ids, wholeQueue: r.remaining <= ids.length };
 }
 
 /** Чтение одной карточки: дата (или её нет), карточка не та (чужой id, не объект) или
@@ -251,26 +250,22 @@ export type CreatedBatchDecision = {
   dated: number;
   unparseable: number;
   missing: number;
-  /** Записать отсутствующих можно только после проверки, что Quick Resto отвечает. */
-  checkAlive: boolean;
   /** Ход — с ошибкой (после записи `rows`). */
   fail: string | null;
 };
 
 /** Что записать по пачке карточек.
  * - Карточка с датой или без — пишется как есть.
- * - Не та карточка (Quick Resto ответил, но не карточкой этого клиента) — «дата неизвестна»:
- *   клиент встанет в очередь снова через неделю (`crm_guest_qr_created_missing`) и не
- *   держит голову очереди.
- * - 500 и на повтор — «клиента нет», только если пачка в целом читается: есть ответившие
- *   карточки и 500 у не больше 10 % пачки. Иначе это похоже на сбой Quick Resto: ответившие
- *   пишутся, 500 — нет, ход с ошибкой. Исключение — пачка и есть вся очередь (остались
- *   только такие клиенты): пишутся после проверки, что Quick Resto отвечает, иначе хвост
- *   очереди стоял бы вечно. «Нет даты» не окончательно — через неделю клиент перечитается.
- * - Чтение прервано сбоем — 500 не пишутся. */
+ * - Не та карточка (Quick Resto ответил, но не карточкой этого клиента) — «дата неизвестна».
+ * - 500 и на повтор — «дата неизвестна», если Quick Resto в этом ходе отвечает (`alive`:
+ *   справочник групп прочитан). «Без даты» не окончательно: через неделю клиент снова в
+ *   очереди (`crm_guest_qr_created_missing`), поэтому разовый сбой стоит недели, а
+ *   несуществующий клиент не держит голову очереди. Quick Resto не отвечает или чтение
+ *   прервано сбоем — 500 не пишутся, остальное пишется.
+ * Пачка, не дочитанная по времени, — не сбой: пишется прочитанное. */
 export function decideCreatedBatch(
   reads: CardRead[],
-  context: { wholeQueue: boolean; interrupted: boolean },
+  context: { alive: boolean },
 ): CreatedBatchDecision {
   const rows: CreatedBatchDecision["rows"] = [];
   let dated = 0,
@@ -285,30 +280,48 @@ export function decideCreatedBatch(
       unparseable++;
     } else missing.push(r.id);
   }
-  const responded = reads.length - missing.length;
   const base = { dated, unparseable, missing: missing.length };
-  if (!missing.length) return { rows, ...base, checkAlive: false, fail: null };
-  if (!context.interrupted && context.wholeQueue)
+  if (!missing.length) return { rows, ...base, fail: null };
+  if (context.alive)
     return {
       rows: [...rows, ...missing.map((qrId) => ({ qrId, createdAt: null }))],
       ...base,
-      checkAlive: true,
-      fail: null,
-    };
-  if (!context.interrupted && responded > 0 && missing.length * 10 <= reads.length)
-    return {
-      rows: [...rows, ...missing.map((qrId) => ({ qrId, createdAt: null }))],
-      ...base,
-      checkAlive: false,
       fail: null,
     };
   return {
     rows,
     ...base,
-    checkAlive: false,
-    fail: context.interrupted
-      ? null
-      : `Quick Resto не отдал карточки клиентов (${missing.length} из ${reads.length}) — повторим позже`,
+    fail: `Quick Resto не отвечает — карточки ${missing.length} клиентов не записаны, повторим позже`,
+  };
+}
+
+/** Одна пачка дат регистрации: карточки, проверка, что Quick Resto отвечает (только если
+ * есть 500 и чтение не прервано), решение. `error` — сбой чтения или проверки: после
+ * записи `decision.rows` ход завершается им. `truncated` — время кончилось посреди пачки
+ * (не сбой). */
+export async function runCreatedBatch(input: {
+  ids: number[];
+  readCard: (id: number) => Promise<unknown | null>;
+  sleep: (ms: number) => Promise<void>;
+  keepGoing: () => boolean;
+  checkAlive: () => Promise<unknown>;
+  retryMs?: number;
+}): Promise<{ decision: CreatedBatchDecision; error?: unknown; truncated: boolean }> {
+  const { reads, error } = await readCards(input);
+  let alive = false,
+    outage: unknown;
+  if (error === undefined && reads.some((r) => r.kind === "missing"))
+    try {
+      await input.checkAlive();
+      alive = true;
+    } catch (e) {
+      outage = e;
+    }
+  const failure = error !== undefined ? error : outage;
+  return {
+    decision: decideCreatedBatch(reads, { alive }),
+    ...(failure !== undefined ? { error: failure } : {}),
+    truncated: reads.length < input.ids.length,
   };
 }
 

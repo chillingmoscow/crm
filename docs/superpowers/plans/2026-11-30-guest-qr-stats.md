@@ -33,7 +33,7 @@
 
 ## Global Constraints
 
-- Миграция `466_crm_guest_qr_stats.sql` (main заканчивается на 465; открытые #846 — 463,
+- Миграция `467_crm_guest_qr_stats.sql` (main заканчивается на 466; открытые #846 — 463,
   #732 — 457; перепроверить перед PR). `set search_path=''`, revoke/grant +
   `has_function_privilege`, сервисные функции — только `service_role`. Тексты по-русски.
   `create or replace` — тело из последней версии (`crm_guest_since` — 459;
@@ -46,7 +46,7 @@
   не автоматически.
 - Локальная база общая: без `pnpm db:reset`.
 
-### Task 1: Миграция 466
+### Task 1: Миграция 467
 
 - Таблица `private.crm_guest_qr_stats(account_id, venue_id, qr_id bigint, created_at_qr
   timestamptz, checks integer not null default 0, first_check_at timestamptz, last_check_at

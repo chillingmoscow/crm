@@ -44,12 +44,14 @@ export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
     wishes: wishes.optional(), confirmed: z.boolean().optional(), wants: wants.nullable().optional(),
   }).strict(),
   details: z.object({
-    cars: z.array(z.string().trim().min(1, "Проверьте номера машин").max(20, "Проверьте номера машин")).max(20, "Проверьте номера машин").optional(),
+    cars: z.array(z.string().trim().min(1, "Проверьте номера автомобилей").max(20, "Проверьте номера автомобилей")).max(20, "Проверьте номера автомобилей").optional(),
     hookah: z.object({ prepare: z.boolean(), mix: z.string().max(200, "Проверьте кальян к приходу").nullable().optional() }).strict().nullable().optional(),
     rulesAck: z.boolean().optional(),
     wishes: wishes.optional(),
     channel: z.enum(["call", "telegram", "whatsapp", "instagram", "walk_in"]).optional(),
     phone: z.string().max(40, "Проверьте номер телефона гостя").nullable().optional(),
+    /** Записать новые номера автомобилей и в карточку гостя (переключатель в форме). */
+    carsToGuest: z.boolean().optional(),
   }).strict(),
   deposit: z.object({
     final: z.number({ message: "Проверьте сумму депозита" }).min(0, "Проверьте сумму депозита"),

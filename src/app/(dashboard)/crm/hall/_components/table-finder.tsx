@@ -92,7 +92,7 @@ export function TableFinder() {
         )}
       </div>
       <span className="text-[13px] font-medium text-brand" aria-live="polite">
-        {finder.soonFree
+        {finder.soonFree && hall.isToday
           ? count ? `Скоро ${pluralRu(count, "освободится", "освободятся", "освободятся")} ${countRu(count, "стол", "стола", "столов")}` : "В ближайшие 30 минут столы не освобождаются"
           : count
             ? `${pluralRu(count, "Подходит", "Подходят", "Подходят")} ${countRu(count, "стол", "стола", "столов")}`

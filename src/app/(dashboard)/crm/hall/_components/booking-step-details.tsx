@@ -143,7 +143,8 @@ export function BookingStepDetails({
           selected={value.cars}
           onToggle={toggleCar}
           onAdd={addPlate}
-          remember={guest.kind === "existing" && value.newCars.some((c) => value.cars.includes(c))
+          // И у нового гостя: карточка создана вместе с резервом, номер можно записать в неё.
+          remember={value.newCars.some((c) => value.cars.includes(c))
             ? { value: value.carsToGuest, onChange: (carsToGuest) => onChange({ carsToGuest }) }
             : null}
         />
@@ -361,7 +362,7 @@ export function CarsPicker({ cars, selected, onToggle, onAdd, remember = null }:
           );
         })}
         <input
-          aria-label="Номер машины"
+          aria-label="Номер автомобиля"
           placeholder="+ номер"
           maxLength={PLATE_MAX}
           value={plate}
@@ -377,13 +378,15 @@ export function CarsPicker({ cars, selected, onToggle, onAdd, remember = null }:
         />
       </div>
       {remember && (
-        <label htmlFor={rememberId} className="mt-3 flex cursor-pointer items-center justify-between gap-3 text-[13px]">
-          <span>
+        // Переключатель рядом с подписью, а не внутри неё: внутри клик по бегунку
+        // подпись повторяет — и переключатель тут же возвращается обратно.
+        <div className="mt-3 flex items-center justify-between gap-3 text-[13px]">
+          <label htmlFor={rememberId} className="cursor-pointer">
             Запомнить новый номер в карточке гостя
-            <span className="block text-xs text-muted-foreground">Не включайте, если приехал на чужой машине или такси</span>
-          </span>
+            <span className="block text-xs text-muted-foreground">Не включайте, если приехал на чужом автомобиле или такси</span>
+          </label>
           <Switch id={rememberId} checked={remember.value} onCheckedChange={remember.onChange} />
-        </label>
+        </div>
       )}
     </div>
   );

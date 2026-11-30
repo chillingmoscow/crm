@@ -38,7 +38,8 @@ export function SegmentSwitch<T extends string | number>({
           data-tip={o.tip}
           onClick={() => value !== o.value && onChange(o.value)}
           className={cn(
-            "h-full whitespace-nowrap rounded-[6px] px-3 text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40",
+            "h-full whitespace-nowrap rounded-[6px] px-3 text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none",
+            o.disabled && "opacity-40",
             buttonClassName,
             value === o.value && "bg-background text-brand shadow-sm hover:text-brand",
           )}

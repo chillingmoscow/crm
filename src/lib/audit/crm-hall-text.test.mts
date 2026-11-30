@@ -49,7 +49,7 @@ function reservationPhrase(code: string, d: Record<string, unknown>) {
 
 const seatedDetails = { action: "seat", state: "seated", tables: ["4"], after: { late_min: 12 }, guest: "Аня", date: "2026-11-29" };
 
-test("посадка: стол и опоздание; без брони — без опоздания", () => {
+test("посадка: стол и опоздание; без резерва — без опоздания", () => {
   assert.equal(reservationPhrase("crm.reservation.seated", seatedDetails).text, "посадил(а) гостей за стол 4, опоздание 12 мин");
   assert.equal(reservationPhrase("crm.reservation.seated", { ...seatedDetails, after: { late_min: 0 } }).text, "посадил(а) гостей за стол 4");
   // Опоздание больше 15 минут, хостес выбрала «Пришли вовремя, отмечаю позже».

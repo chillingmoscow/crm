@@ -40,3 +40,11 @@ test("«Зарплата» видна со своей зарплатой или 
   assert.equal(navItemVisible(item, new Set(["payroll.view_own"]), "custom_waiter"), true);
   assert.equal(navItemVisible(item, new Set(["payroll.view"]), "custom_manager"), true);
 });
+
+test("со своими допродажами виден только пункт «Допродажи», не «Смены» и «Статистика»", () => {
+  const own = new Set(["sales.view_own_upsells"]);
+  assert.equal(navItemVisible(navItem("Допродажи"), own, "custom_waiter"), true);
+  assert.equal(navItemVisible(navItem("Смены"), own, "custom_waiter"), false);
+  assert.equal(navItemVisible(navItem("Статистика"), own, "custom_waiter"), false);
+  assert.equal(navItemVisible(navItem("Допродажи"), new Set(["sales.view_shifts"]), "custom_manager"), true);
+});

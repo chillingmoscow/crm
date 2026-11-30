@@ -9,7 +9,8 @@ import {
 } from "@/lib/supabase/server";
 import { dateInZone } from "@/lib/schedule/utils";
 import { unwrapAction } from "@/lib/actions/result";
-import { loadAdditional, loadUpsellRanking } from "./actions";
+import { loadAdditional, loadMyUpsells, loadUpsellRanking } from "./actions";
+import { MyUpsells } from "./my-upsells";
 import { additionalLatestMonth } from "@/lib/sales/additional-month";
 import { validDate } from "@/lib/sales/time";
 import { AdditionalClient } from "./additional-client";
@@ -25,8 +26,13 @@ export default async function AdditionalPage({
   searchParams: Promise<{ day?: string; tab?: string }>;
 }) {
   if (!(await getCachedUser())) redirect("/login");
-  if (!(await getCachedPermissionChecker())("sales.view_shifts"))
-    return <SalesNoAccess page="Допродажи" />;
+  const can = await getCachedPermissionChecker();
+  if (!can("sales.view_shifts")) {
+    if (!can("sales.view_own_upsells")) return <SalesNoAccess page="Допродажи" />;
+    // Только своя прибавка: без выручки смен, рейтинга и чужих сумм.
+    const month = dateInZone(new Date(), "Europe/Moscow").slice(0, 7);
+    return <MyUpsells initial={await loadMyUpsells(month).then(unwrapAction)} currentMonth={month} />;
+  }
   const query = await searchParams;
   // Ссылка на день (из журнала событий: обсуждение дня) открывает его панель.
   const initialDay =

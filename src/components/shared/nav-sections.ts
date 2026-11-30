@@ -180,7 +180,8 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: ChartColumn,
         permission: "sales.view_shifts",
       },
-      { title: "Допродажи", href: "/sales/additional", icon: HandCoins, permission: "sales.view_shifts" },
+      // Свои допродажи — без права на смены: только своя прибавка.
+      { title: "Допродажи", href: "/sales/additional", icon: HandCoins, permissions: ["sales.view_own_upsells", "sales.view_shifts"] },
     ],
   },
   {

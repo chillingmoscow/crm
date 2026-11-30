@@ -123,6 +123,10 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Подключение станции кодом и сброс кодов после перебора.
     ".activated",
     ".codes_reset",
+    // Отметка «Выдал(а)» на станции и её снятие — только отметка, деньги не
+    // двигает (`payroll.payout_plan.handed_out` / `hand_out_cancelled`).
+    ".handed_out",
+    ".hand_out_cancelled",
   ],
   // `.revoked` — отзыв рабочей станции (`org.workstation.revoked`).
   deleted: [".deleted", ".archived", ".cancelled", ".revoked"],

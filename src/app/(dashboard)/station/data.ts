@@ -7,6 +7,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { type AmountRoundingScale } from "@/lib/format/amount";
 import { getActiveAccountAmountRoundingScale } from "@/lib/settings/account";
 import { createClient, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
+import { payoutRows, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { metricsSummary, type DayMetrics, type StationMetricsRaw } from "@/lib/workstation/home-metrics";
 import { reservationsBlockData, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
 import { shiftRows, type ShiftRow, type StationShiftRaw } from "@/lib/workstation/home-shift";
@@ -90,4 +91,21 @@ export async function loadShiftBlock(): Promise<ShiftBlockData> {
   if (error) throw new Error(error.message);
   // Статусы считаются на сервере в момент чтения: блок перечитывает себя раз в минуту.
   return { rows: shiftRows((data as StationShiftRaw[] | null) ?? [], new Date(), day.timezone) };
+}
+
+export type PayoutsBlockData = {
+  rows: StationPayoutRow[];
+  /** «Округление сумм» аккаунта. */
+  scale: AmountRoundingScale;
+  /** Пояс заведения: «Отдано HH:MM» по его часам. */
+  timezone: string;
+};
+
+export async function loadPayoutsBlock(): Promise<PayoutsBlockData> {
+  const [client, scale, day] = await Promise.all([createClient(), getActiveAccountAmountRoundingScale(), stationDay()]);
+  // Пользовательский клиент: функция сама берёт заведение и рабочий день сессии станции
+  // и проверяет право payroll.hand_out.
+  const { data, error } = await asLooseDb(client).rpc("station_home_payouts", {});
+  if (error) throw new Error(error.message);
+  return { rows: payoutRows(data), scale, timezone: day.timezone };
 }

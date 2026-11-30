@@ -1,14 +1,19 @@
 "use server";
 
 import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { asLooseDb } from "@/lib/supabase/loose";
+import { createClient } from "@/lib/supabase/server";
+import { payoutRow, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import type { ReservationsBlockData } from "@/lib/workstation/home-reservations";
 
 import {
   loadMetricsBlock,
+  loadPayoutsBlock,
   loadReservationsBlock,
   loadShiftBlock,
   loadTasksBlock,
   type MetricsBlockData,
+  type PayoutsBlockData,
   type ShiftBlockData,
   type TasksBlockData,
 } from "./data";
@@ -35,4 +40,27 @@ export async function refreshMetricsBlock(): Promise<ActionResult<MetricsBlockDa
 
 export async function refreshShiftBlock(): Promise<ActionResult<ShiftBlockData>> {
   return actionResult(loadShiftBlock, FALLBACK);
+}
+
+export async function refreshPayoutsBlock(): Promise<ActionResult<PayoutsBlockData>> {
+  return actionResult(loadPayoutsBlock, FALLBACK);
+}
+
+/**
+ * «Выдал(а)» (`done = true`) и снятие отметки (`false`) — только отметка
+ * «отдал(а) на руки»: деньги, финансы и состояние строки плана не меняются.
+ * Права, рабочий день и журнал проверяет и пишет база; ответ — обновлённая
+ * строка, блок кладёт её в своё состояние.
+ */
+export async function markHandedOut(rowId: string, done: boolean): Promise<ActionResult<StationPayoutRow>> {
+  return actionResult(async () => {
+    const { data, error } = await asLooseDb(await createClient()).rpc("station_payout_hand_out", {
+      p_row: rowId,
+      p_done: done,
+    });
+    if (error) throw new Error(error.message);
+    const row = payoutRow(data);
+    if (!row) throw new Error("Не удалось отметить выдачу");
+    return row;
+  }, "Не удалось отметить выдачу");
 }

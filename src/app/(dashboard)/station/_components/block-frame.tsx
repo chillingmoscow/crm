@@ -19,6 +19,8 @@ export type BlockState<T> = {
   /** null — первая загрузка не удалась и повтор пока тоже. */
   data: T | null;
   reload: () => Promise<void>;
+  /** Правка из ответа действия блока — без перечитывания (`revalidatePath` не ждём). */
+  update: (fn: (data: T) => T) => void;
   failed: boolean;
   updatedAt: Date;
   retry: () => Promise<void>;
@@ -30,8 +32,9 @@ export function useBlockData<T>(initial: ActionResult<T>, refresh: () => Promise
   const reload = useCallback(async () => {
     setData(unwrapAction(await refresh()));
   }, [refresh]);
+  const update = useCallback((fn: (data: T) => T) => setData((d) => (d === null ? d : fn(d))), []);
   const auto = useAutoRefresh(reload, BLOCK_REFRESH_MS);
-  return { data, reload, ...auto };
+  return { data, reload, update, ...auto };
 }
 
 /**

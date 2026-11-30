@@ -1,0 +1,140 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import { toast } from "sonner";
+
+import { PersonAvatar } from "@/components/people/person-avatar";
+import { Money } from "@/components/shared/money";
+import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { errorText } from "@/lib/actions/error-text";
+import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { cn } from "@/lib/utils";
+import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
+import { payoutRowView, type StationPayoutRow } from "@/lib/workstation/home-payouts";
+
+import { BlockEmpty } from "../../dashboard/_components/section";
+import { markHandedOut, refreshPayoutsBlock } from "../actions";
+import type { PayoutsBlockData } from "../data";
+import { BlockFrame, useBlockData } from "./block-frame";
+
+/** Сколько висит уведомление с «Отменить» — как в «Резервах». */
+const UNDO_TOAST_MS = 15_000;
+const FAILED = "Не удалось отметить выдачу";
+
+/**
+ * «Выплаты сегодня»: кому сегодня отдать наличные по плану выплат и сколько —
+ * без расшифровки. Сама выдача остаётся системной (14:00 или кнопкой в
+ * «Зарплате»); «Выдал(а)» — только отметка «отдал(а) на руки», деньги и план
+ * не трогает. Ещё не выданные системой — серым, без кнопки. Повторное нажатие
+ * по отмеченной строке снимает отметку. Строка обновляется из ответа действия.
+ */
+export function PayoutsBlock({ initial, className }: { initial: ActionResult<PayoutsBlockData>; className?: string }) {
+  const state = useBlockData(initial, refreshPayoutsBlock);
+  const { update } = state;
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+
+  const mark = useCallback(
+    async (row: StationPayoutRow, done: boolean, undoable: boolean): Promise<void> => {
+      setPending((s) => new Set(s).add(row.rowId));
+      try {
+        const next = unwrapAction(await markHandedOut(row.rowId, done));
+        update((d) => ({ ...d, rows: d.rows.map((r) => (r.rowId === next.rowId ? next : r)) }));
+        // Одно уведомление на строку: новое заменяет прежнее, чтобы «Отменить»
+        // из устаревшего не откатывало уже снятую отметку; отмена его закрывает.
+        if (undoable)
+          toast.success(done ? "Отмечено" : "Отметка снята", {
+            id: `payout-${row.rowId}`,
+            duration: UNDO_TOAST_MS,
+            action: { label: "Отменить", onClick: () => void mark(next, !done, false) },
+          });
+        else toast.dismiss(`payout-${row.rowId}`);
+      } catch (e) {
+        toast.error(errorText(e, FAILED));
+      } finally {
+        setPending((s) => {
+          const out = new Set(s);
+          out.delete(row.rowId);
+          return out;
+        });
+      }
+    },
+    [update],
+  );
+
+  return (
+    <BlockFrame title={HOME_BLOCK_META.payouts.title} what="выплаты" state={state} className={className}>
+      {(data) =>
+        data.rows.length === 0 ? (
+          <BlockEmpty>Выплат сегодня нет</BlockEmpty>
+        ) : (
+          <ul className="-mx-2">
+            {data.rows.map((row, i) => {
+              const view = payoutRowView(row, data.timezone);
+              const busy = pending.has(row.rowId);
+              const planned = view.kind === "planned";
+              const body = (
+                <>
+                  <PersonAvatar src={null} name={row.name} interactive={false} />
+                  <span className="min-w-0 flex-1">
+                    <span className={cn("block truncate text-sm font-medium", planned && "text-muted-foreground")}>
+                      {row.name}
+                    </span>
+                    {planned ? <span className="block truncate text-xs text-muted-foreground">{view.note}</span> : null}
+                    {/* На телефоне «Отдано …» — под именем: справа ему с суммой не хватает места. */}
+                    {view.kind === "done" ? (
+                      <StatusBadge tone="success" className="mt-1 sm:hidden">
+                        {view.note}
+                      </StatusBadge>
+                    ) : null}
+                  </span>
+                  <Money
+                    value={view.amount}
+                    scale={data.scale}
+                    className={cn("shrink-0 text-sm font-medium tabular-nums", planned && "text-muted-foreground")}
+                  />
+                </>
+              );
+              const style = { animationDelay: `${Math.min(i, 15) * 40}ms` };
+
+              if (view.kind === "done")
+                return (
+                  <li key={row.rowId} className="table-row-in" style={style}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void mark(row, false, true)}
+                      aria-label={`Снять отметку о выдаче: ${row.name}`}
+                      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                    >
+                      {body}
+                      <StatusBadge tone="success" className="hidden shrink-0 sm:inline-flex">
+                        {view.note}
+                      </StatusBadge>
+                    </button>
+                  </li>
+                );
+
+              return (
+                <li key={row.rowId} className="table-row-in flex items-center gap-3 rounded-md px-2 py-2" style={style}>
+                  {body}
+                  {view.kind === "ready" ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      disabled={busy}
+                      onClick={() => void mark(row, true, true)}
+                    >
+                      Выдал(а)
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )
+      }
+    </BlockFrame>
+  );
+}

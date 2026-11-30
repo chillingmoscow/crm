@@ -15,11 +15,12 @@ import { stationDay, type StationDay } from "@/lib/workstation/station-day";
 
 import { BlockError, HomeSectionSkeleton } from "../dashboard/_components/section";
 import { MetricsBlock } from "./_components/metrics-block";
+import { PayoutsBlock } from "./_components/payouts-block";
 import { ReservationsBlock } from "./_components/reservations-block";
 import { ShiftBlock } from "./_components/shift-block";
 import { StationHeader } from "./_components/station-header";
 import { TasksBlock } from "./_components/tasks-block";
-import { loadMetricsBlock, loadReservationsBlock, loadShiftBlock, loadTasksBlock } from "./data";
+import { loadMetricsBlock, loadPayoutsBlock, loadReservationsBlock, loadShiftBlock, loadTasksBlock } from "./data";
 
 export const metadata: Metadata = { title: "Главная" };
 
@@ -41,18 +42,22 @@ async function TasksSection() {
   return <TasksBlock initial={await actionResult(loadTasksBlock, LOAD_FAILED)} />;
 }
 
+async function PayoutsSection() {
+  return <PayoutsBlock initial={await actionResult(loadPayoutsBlock, LOAD_FAILED)} />;
+}
+
 /**
  * Блоки главной: код блока → право, без которого блок не показывается (null —
  * хватает входа станции: данные отдаёт только сессия станции), и серверная
  * часть (первая загрузка; дальше блок обновляется сам). Новый блок — одна
- * запись здесь (`avatar` — скелетон со строками-людьми). «Выплаты» появятся
- * следующей задачей; пока их нет в списке, они не рисуются.
+ * запись здесь (`avatar` — скелетон со строками-людьми).
  */
-const BLOCKS: Partial<Record<HomeBlock, { permission: string | null; rows: number; avatar?: boolean; render: () => ReactNode }>> = {
+const BLOCKS: Record<HomeBlock, { permission: string | null; rows: number; avatar?: boolean; render: () => ReactNode }> = {
   metrics: { permission: null, rows: 3, render: () => <MetricsSection /> },
   shift: { permission: null, rows: 4, avatar: true, render: () => <ShiftSection /> },
   reservations: { permission: "crm.view_reservations", rows: 4, render: () => <ReservationsSection /> },
   tasks: { permission: "schedule.review", rows: 4, render: () => <TasksSection /> },
+  payouts: { permission: "payroll.hand_out", rows: 3, avatar: true, render: () => <PayoutsSection /> },
 };
 
 const SPAN: Record<GridSpan, string> = {
@@ -119,7 +124,7 @@ export default async function StationHomePage() {
       ) : (
         <div className="grid items-start gap-6 lg:grid-cols-12">
           {visible.map((block, i) => {
-            const entry = BLOCKS[block]!;
+            const entry = BLOCKS[block];
             return (
               <div key={block} className={`min-w-0 ${SPAN[spans[i]]}`}>
                 <Suspense

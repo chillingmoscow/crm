@@ -3,20 +3,21 @@
 -- Заведение закончило работу, а столы остались «Сидят — стол не закрыт» — их забыли
 -- закрыть. За час до начала следующего рабочего дня (sales_settings.day_start_hour,
 -- private.crm_hall_clock) сидящие гости закончившегося дня и всех прошлых дней
--- закрываются сами. Время ухода — закрытие заведения в тот день недели (часы работы
--- заведения, venues.working_hours); если часы не заданы или день отмечен выходным — конец
--- резерва. В любом случае не раньше прихода (и пересадки за стол) и не позже конца
--- рабочего дня резерва. Когда чеки свяжутся с Quick Resto, время ухода поправим по
--- закрытию чека — такие резервы отличает reservations.auto_finished.
+-- закрываются сами. Правило одно: время ухода — закрытие заведения (часы работы того
+-- дня недели, venues.working_hours). Часы не заполнены или день отмечен выходным —
+-- закрытием считается момент автозакрытия (за час до начала дня). Гости, пришедшие после
+-- закрытия, уйти раньше прихода не могут — тогда время прихода (и пересадки за стол).
+-- Когда чеки свяжутся с Quick Resto, время ухода поправим по закрытию чека — такие
+-- резервы отличает reservations.auto_finished.
 --
 -- Резервы «ждём», на которые гости не пришли, не трогаем: неявку отмечает человек.
 -- Запускает cron «Смен» (/api/cron/sales-shifts) на каждом тике; повтор безопасен —
 -- закрываются только ещё сидящие. Отменить автозакрытие из уведомления нельзя.
 
 alter table public.reservations
- add column auto_finished text,
- add constraint reservations_auto_finished check(auto_finished is null or(auto_finished in('closing','reservation_end') and state='finished'));
-comment on column public.reservations.auto_finished is 'Стол закрыт автоматически в конце дня: closing — время ухода по закрытию заведения, reservation_end — по концу резерва';
+ add column auto_finished boolean not null default false,
+ add constraint reservations_auto_finished check(not auto_finished or state='finished');
+comment on column public.reservations.auto_finished is 'Стол закрыт автоматически в конце рабочего дня: время ухода — закрытие заведения, а не отметка хостес';
 grant select(auto_finished) on public.reservations to authenticated;
 
 -- Закрытие заведения в рабочий день d: часы работы того дня недели («close», местное
@@ -35,7 +36,7 @@ revoke all on function private.crm_hall_closing_at(uuid,date,text,integer) from 
 -- Закрыть сидящих, у кого до конца рабочего дня резерва остался час или меньше.
 -- Только для cron (service_role). Возвращает число закрытых резервов.
 create function public.crm_hall_autoclose() returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$
-declare v uuid;tz text;dsh integer;r public.reservations;day_end timestamptz;closing timestamptz;src text;
+declare v uuid;tz text;dsh integer;r public.reservations;day_end timestamptz;closing timestamptz;
  left_at timestamptz;nxt timestamptz;tbls jsonb;closed integer:=0;
 begin
  for v in select distinct x.venue_id from public.reservations x where x.state='seated' and not x.voided loop
@@ -44,13 +45,12 @@ begin
     and now()>=private.crm_business_day_end(x.business_date,tz,dsh)-interval '1 hour'
     order by x.business_date,x.starts_at for update skip locked loop
    day_end:=private.crm_business_day_end(r.business_date,tz,dsh);
-   closing:=private.crm_hall_closing_at(v,r.business_date,tz,dsh);
-   src:=case when closing is null then 'reservation_end' else 'closing' end;
+   -- Закрытие заведения; часы не заданы или выходной — момент автозакрытия.
+   closing:=coalesce(private.crm_hall_closing_at(v,r.business_date,tz,dsh),day_end-interval '1 hour');
    select max(x.since) into nxt from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null;
-   left_at:=coalesce(closing,r.starts_at+make_interval(mins=>r.duration_min));
-   left_at:=least(left_at,now(),day_end-interval '1 minute');
+   left_at:=least(closing,now(),day_end-interval '1 minute');
    left_at:=greatest(left_at,r.arrived_at,nxt);
-   update public.reservations set state='finished',finished_at=left_at,auto_finished=src,revision=revision+1,updated_at=now()
+   update public.reservations set state='finished',finished_at=left_at,auto_finished=true,revision=revision+1,updated_at=now()
     where id=r.id returning * into r;
    -- Периоды столов — как у «Закрыть стол» (crm_reservation_command): открытые строки
    -- заканчиваются уходом, но не позже конца резерва.
@@ -68,7 +68,7 @@ begin
      'state',r.state,'date',r.business_date,
      'start',to_char(r.starts_at at time zone tz,'HH24:MI'),'end',to_char((r.starts_at+make_interval(mins=>r.duration_min)) at time zone tz,'HH24:MI'),
      'guest',(select private.crm_guest_name(g,v) from private.crm_guests g where g.id=r.guest_id),
-     'backdated',true,'auto',true,'leftBy',src,'left',to_char(r.finished_at at time zone tz,'HH24:MI')));
+     'backdated',true,'auto',true,'left',to_char(r.finished_at at time zone tz,'HH24:MI')));
    closed:=closed+1;
   end loop;
  end loop;

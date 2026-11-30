@@ -200,9 +200,8 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         const left = str(d, "left");
         const date = str(d, "date");
         if (date) lines.push(`Рабочий день ${dayMonth(date)}`);
-        const by = d.leftBy === "closing" ? " (закрытие заведения)" : d.leftBy === "reservation_end" ? " (конец резерва)" : "";
         const one = tables.length <= 1;
-        return { text: `${what} ${one ? "закрыт" : "закрыты"} автоматически в конце дня${left ? `: ушли в ${left}${by}` : ""}`, lines };
+        return { text: `${what} ${one ? "закрыт" : "закрыты"} автоматически в конце дня${left ? `: ушли в ${left} (закрытие заведения)` : ""}`, lines };
       }
       // Стол прошлого рабочего дня закрыли задним числом — со временем ухода гостей.
       if (d.backdated === true) {

@@ -35,14 +35,14 @@ declare u uuid;a uuid;va uuid;h uuid;begin
  perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);
 end $$;
 
--- Прошедшие дни: уход — закрытие заведения; пришли после закрытия — приход; выходной — конец резерва.
+-- Прошедшие дни: уход — закрытие заведения; пришли после закрытия — приход; выходной — момент автозакрытия.
 do $$
 declare va uuid:=current_setting('test.va')::uuid;today date;d0 date;d1 date;r1 uuid;r2 uuid;r3 uuid;res jsonb;x public.reservations;l public.audit_logs;
  key text;begin
  perform pg_temp.clock(9);
  today:=private.crm_business_date(now(),'Europe/Moscow',9);
  d0:=today-2;d1:=today-3;
- -- d1 — выходной: время ухода берётся из конца резерва.
+ -- d1 — выходной: закрытием считается момент автозакрытия, за час до начала дня (08:00).
  key:=(array['mon','tue','wed','thu','fri','sat','sun'])[extract(isodow from d1)::integer];
  update public.venues set working_hours=working_hours||jsonb_build_object(key,'{"closed":true}'::jsonb) where id=va;
  r1:=pg_temp.seated(d0,pg_temp.at(d0,'22:30'),180,pg_temp.at(d0,'22:39'),'AC1');
@@ -53,27 +53,27 @@ declare va uuid:=current_setting('test.va')::uuid;today date;d0 date;d1 date;r1 
  if (res->>'closed')::integer<3 then raise exception 'autoclose closed %, want at least 3',res;end if;
 
  select * into x from public.reservations where id=r1;
- if x.state<>'finished' or x.finished_at<>pg_temp.at(d0+1,'02:00') or x.auto_finished<>'closing' or x.revision<>2 then
+ if x.state<>'finished' or x.finished_at<>pg_temp.at(d0+1,'02:00') or not x.auto_finished or x.revision<>2 then
   raise exception 'closing time: got % % % rev %',x.state,x.finished_at,x.auto_finished,x.revision;end if;
  -- Стол свободен с конца резерва (уход позже конца — период не растёт).
  if (select upper(period) from public.reservation_tables where reservation_id=r1)<>pg_temp.at(d0+1,'01:30') then
   raise exception 'table period not closed at reservation end';end if;
  select * into l from public.audit_logs where entity_id=r1 and action_code='crm.reservation.finished';
- if l.user_id is not null or l.details->>'auto'<>'true' or l.details->>'leftBy'<>'closing' or l.details->>'left'<>'02:00'
+ if l.user_id is not null or l.details->>'auto'<>'true' or l.details->>'left'<>'02:00'
   or l.details->'tables'<>'["AC1"]' or l.details->>'backdated'<>'true' then raise exception 'audit row wrong: %',to_jsonb(l);end if;
 
  select * into x from public.reservations where id=r2;
- if x.finished_at<>pg_temp.at(d0+1,'02:30') or x.auto_finished<>'closing' then raise exception 'arrived after closing: got %',x.finished_at;end if;
+ if x.finished_at<>pg_temp.at(d0+1,'02:30') or not x.auto_finished then raise exception 'arrived after closing: got %',x.finished_at;end if;
 
  select * into x from public.reservations where id=r3;
- if x.finished_at<>pg_temp.at(d1,'22:00') or x.auto_finished<>'reservation_end' then raise exception 'day off: got % %',x.finished_at,x.auto_finished;end if;
+ if x.finished_at<>pg_temp.at(d1+1,'08:00') or not x.auto_finished then raise exception 'day off: got % %',x.finished_at,x.auto_finished;end if;
 
  -- Повтор ничего не трогает.
  perform public.crm_hall_autoclose();
  if (select revision from public.reservations where id=r1)<>2
   or (select count(*) from public.audit_logs where entity_id=r1 and action_code='crm.reservation.finished')<>1 then
   raise exception 'second run changed a closed reservation';end if;
- raise notice 'PASS: past days closed at venue closing / arrival / reservation end';
+ raise notice 'PASS: past days closed at venue closing (day off: auto-close moment), not before arrival';
 end $$;
 
 -- Текущий день: до конца дня больше часа — сидят дальше; меньше часа — закрываются, уход не позже «сейчас».
@@ -92,7 +92,7 @@ declare h integer:=extract(hour from now() at time zone 'Europe/Moscow')::intege
  r:=pg_temp.seated(bd,now()-interval '30 minutes',180,now()-interval '30 minutes','AC5');
  perform public.crm_hall_autoclose();
  select * into x from public.reservations where id=r;
- if x.state<>'finished' or x.finished_at>now() or x.finished_at<x.arrived_at or x.auto_finished is null then
+ if x.state<>'finished' or x.finished_at>now() or x.finished_at<x.arrived_at or not x.auto_finished then
   raise exception 'hour before the day start: got % % %',x.state,x.finished_at,x.auto_finished;end if;
  raise notice 'PASS: only the last hour of the business day closes today''s tables';
 end $$;

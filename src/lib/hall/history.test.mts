@@ -30,7 +30,7 @@ test("история резерва: автор неизвестен — дво�
 
 test("история резерва: автозакрытие в конце дня — без автора, с пометкой и временем ухода", () => {
   const [item] = reservationHistory([
-    row("1", "finished", "2026-11-29T05:00:00Z", { tables: ["4"], backdated: true, auto: true, leftBy: "closing", left: "02:00" }, null),
+    row("1", "finished", "2026-11-29T05:00:00Z", { tables: ["4"], backdated: true, auto: true, left: "02:00" }, null),
   ]);
   assert.equal(item.text, "Стол 4 закрыт автоматически в конце дня: ушли в 02:00 (закрытие заведения)");
   assert.equal(item.actor, null);

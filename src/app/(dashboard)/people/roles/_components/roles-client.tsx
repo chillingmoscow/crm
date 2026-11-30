@@ -33,7 +33,15 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  SelectGroup,
+  SelectLabel,
 } from "@/components/ui/select";
+import {
+  DEFAULT_TEMPLATE_ID,
+  PERMISSION_TEMPLATES,
+  type TemplateId,
+} from "../[roleId]/_components/permission-templates";
+
 import { createRole } from "../actions";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
@@ -50,6 +58,8 @@ import {
 } from "@/components/shared/table";
 
 // ── Types ────────────────────────────────────────────────────
+
+const DEFAULT_PERM_SOURCE = `template:${DEFAULT_TEMPLATE_ID}`;
 
 type Role = {
   id: string;
@@ -151,8 +161,8 @@ export function RolesClient({
   const [newRoleName, setNewRoleName] = useState("");
   const [newRoleIcon, setNewRoleIcon] = useState<string | null>(null);
   const [newRoleIconColor, setNewRoleIconColor] = useState<string | null>(null);
-  // "" = create from scratch; otherwise = source role id to copy permissions from
-  const [copyFromRoleId, setCopyFromRoleId] = useState<string>("");
+  // Права новой должности: `template:<id>`, `none` или `role:<id>` (скопировать с должности).
+  const [permSource, setPermSource] = useState<string>(DEFAULT_PERM_SOURCE);
 
   // Roles available as a "copy from" source — exclude the role being created.
   // Sorted: system roles first, then custom by name.
@@ -204,7 +214,8 @@ export function RolesClient({
     startTransition(async () => {
       const result = await createRole({
         name,
-        copyFromRoleId: copyFromRoleId || undefined,
+        copyFromRoleId: permSource.startsWith("role:") ? permSource.slice(5) : undefined,
+        templateId: permSource.startsWith("template:") ? (permSource.slice(9) as TemplateId) : undefined,
         icon: newRoleIcon,
         iconColor: newRoleIconColor,
       });
@@ -237,7 +248,7 @@ export function RolesClient({
         setNewRoleName("");
         setNewRoleIcon(null);
         setNewRoleIconColor(null);
-        setCopyFromRoleId("");
+        setPermSource(DEFAULT_PERM_SOURCE);
         router.push(`/people/roles/${result.id}`);
       }
     });
@@ -585,11 +596,11 @@ export function RolesClient({
             setNewRoleName("");
             setNewRoleIcon(null);
             setNewRoleIconColor(null);
-            setCopyFromRoleId("");
+            setPermSource(DEFAULT_PERM_SOURCE);
           }
         }}
         title="Новая должность"
-        description="Создайте должность с нуля или скопируйте права у существующей."
+        description="Права — по шаблону, с нуля или как у существующей должности."
         footer={
           <>
             <Button variant="outline" onClick={() => setSheetOpen(false)}>
@@ -634,33 +645,42 @@ export function RolesClient({
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="copy-from" className="text-[13px] font-medium">
-            На основе существующей должности
+          <Label htmlFor="perm-source" className="text-[13px] font-medium">
+            Права
           </Label>
-          <Select
-            value={copyFromRoleId || "__none__"}
-            onValueChange={(v) => setCopyFromRoleId(v === "__none__" ? "" : v)}
-          >
-            <SelectTrigger id="copy-from">
-              <SelectValue placeholder="Не копировать — настроить с нуля" />
+          <Select value={permSource} onValueChange={setPermSource}>
+            <SelectTrigger id="perm-source">
+              <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="__none__">
-                Не копировать — настроить с нуля
-              </SelectItem>
-              {copyableRoles.map((r) => (
-                <SelectItem key={r.id} value={r.id}>
-                  {r.name}
-                  {r.venue_id === null && (
-                    <span className="text-muted-foreground"> · системная</span>
-                  )}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                <SelectLabel>Шаблон</SelectLabel>
+                {PERMISSION_TEMPLATES.map((t) => (
+                  <SelectItem key={t.id} value={`template:${t.id}`}>
+                    {t.label}
+                  </SelectItem>
+                ))}
+                <SelectItem value="none">Без прав</SelectItem>
+              </SelectGroup>
+              {copyableRoles.length > 0 ? (
+                <SelectGroup>
+                  <SelectLabel>Скопировать с должности</SelectLabel>
+                  {copyableRoles.map((r) => (
+                    <SelectItem key={r.id} value={`role:${r.id}`}>
+                      {r.name}
+                      {r.venue_id === null && <span className="text-muted-foreground"> · системная</span>}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              ) : null}
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground">
-            Скопируйте «Хостес» или «Официант», если новая должность похожа:
-            настроить только разницу прав быстрее, чем все права с нуля.
+            {permSource.startsWith("template:")
+              ? PERMISSION_TEMPLATES.find((t) => `template:${t.id}` === permSource)?.description
+              : permSource === "none"
+                ? "Только своё расписание и свои задачи — остальное настроите на вкладке «Права доступа»"
+                : "Права скопируются с выбранной должности — останется настроить разницу"}
           </p>
         </div>
       </EditDrawer>

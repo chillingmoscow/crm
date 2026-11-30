@@ -12,7 +12,7 @@
 
 ## Общие ограничения
 
-- Ветка `claude/workstation-plan`, уже перебазирована на `main` (коммит `4feeb8e1`). Миграции станции — `450_workstation_permissions.sql` и `451_workstation_registration.sql` (после перебазирования на `main` с `450_crm_guest_friends_photo` — **`451_workstation_permissions.sql` и `452_workstation_registration.sql`**; номера в задачах ниже — прежние); они не на проде и не в `main` — **правим эти файлы на месте**, новых миграций поверх не добавляем. Перед мержем ещё раз сверить номера с `origin/main` и открытыми PR.
+- Ветка `claude/workstation-plan`, уже перебазирована на `main` (коммит `4feeb8e1`). Миграции станции — `450_workstation_permissions.sql` и `451_workstation_registration.sql` (после перебазирования на `main` с `450_crm_guest_friends_photo` — `451`/`452`, после вливания `main` с 454 — **`455_workstation_permissions.sql` и `456_workstation_registration.sql`**; номера в задачах ниже — прежние); они не на проде и не в `main` — **правим эти файлы на месте**, новых миграций поверх не добавляем. Перед мержем ещё раз сверить номера с `origin/main` и открытыми PR.
 - **Никогда `pnpm db:reset`**: локальная база `supabase_db_crm` общая с другими сессиями. Локально применены старые версии 447/448 этой ветки (в `schema_migrations` как 447/448). Первый, кто трогает базу (Task 1), снимает объекты станции (`drop schema`-уровень не трогать: удалять только свои функции, таблицы `private.workstation*`, колонки `station_only`, право), накатывает недостающие миграции `main` (`447_payroll_probation_rate`, `449_crm_guest_visits` и всё, чего нет в `schema_migrations`), затем 450 и 451 через `docker exec -i supabase_db_crm psql -U postgres -1 -v ON_ERROR_STOP=1 < file`, и правит строки `schema_migrations` (убрать 447/448 станции, записать 447 payroll, 449, 450, 451). SQL-тесты: `docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/<file>.sql`.
 - Конвенции миграций — `CLAUDE.md`: `set search_path` в каждой функции, `(select auth.uid())`, revoke у `public, anon, authenticated` для серверных функций, проверка грантов `has_function_privilege`/`has_table_privilege` с `raise exception`, тексты `raise exception` по-русски, композитные FK `(account_id, …)`.
 - Набор станции (`permissions.station_only = true`): `crm.view_reservations`, `crm.manage_reservations`, `crm.cancel_reservation`, `crm.view_guests`, `crm.view_guest_details`, `crm.manage_guests`, `crm.view_loyalty`. Не в наборе: `crm.manage_loyalty`, `crm.adjust_loyalty_balance`.
@@ -222,7 +222,7 @@
 
 ## Порядок выкатки
 
-Миграции `451_workstation_permissions.sql` и `452_workstation_registration.sql` (прод self-hosted, SSH — memory `self_hosted_supabase.md`, ledger — `prod_migration_drift_122.md`). Перед мержем ещё раз сверить номера с `origin/main` и открытыми PR.
+Миграции `455_workstation_permissions.sql` и `456_workstation_registration.sql` (после вливания `main` с `454_role_permissions_own_and_templates` и PR #840 с 453; на проде до них должна стоять 454) (прод self-hosted, SSH — memory `self_hosted_supabase.md`, ledger — `prod_migration_drift_122.md`). Перед мержем ещё раз сверить номера с `origin/main` и открытыми PR.
 
 1. **Политики с `owner_id` на проде.** До применения:
    ```sql
@@ -230,14 +230,14 @@
     where schemaname = 'public' and (qual like '%owner_id%' or with_check like '%owner_id%')
     order by 1, 2;
    ```
-   Ожидаются только `accounts_select`, `accounts_update_owner`, `accounts_insert_owner` и пересоздаваемые 451 (`integration_*_owner_*`, `external_entity_links_owner_*`, `departments_select_archived_owner`, `roles_select_archived_owner`). Любая другая — разобрать до выкатки: 451 на ней упадёт целиком.
-2. **451, затем 452** — каждая одной транзакцией под `supabase_admin` (своих `begin/commit` в файлах нет):
+   Ожидаются только `accounts_select`, `accounts_update_owner`, `accounts_insert_owner` и пересоздаваемые 455 (`integration_*_owner_*`, `external_entity_links_owner_*`, `departments_select_archived_owner`, `roles_select_archived_owner`). Любая другая — разобрать до выкатки: 455 на ней упадёт целиком.
+2. **455, затем 456** — каждая одной транзакцией под `supabase_admin` (своих `begin/commit` в файлах нет):
    ```bash
-   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 451_workstation_permissions.sql
-   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 452_workstation_registration.sql
+   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 455_workstation_permissions.sql
+   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 456_workstation_registration.sql
    ```
-   452 сама проверяет, что у владельца функций есть DELETE на `auth.sessions` и SELECT на `auth.refresh_tokens`/`auth.users`, иначе падает.
-3. **Ledger:** `insert into supabase_migrations.schema_migrations(version, name) values ('451','workstation_permissions'), ('452','workstation_registration');`
+   456 сама проверяет, что у владельца функций есть DELETE на `auth.sessions` и SELECT на `auth.refresh_tokens`/`auth.users`, иначе падает.
+3. **Ledger:** `insert into supabase_migrations.schema_migrations(version, name) values ('455','workstation_permissions'), ('456','workstation_registration');`
 4. **Приложение** — Coolify, вручную (мерж в `main` прод не выкатывает, memory `prod_deploy_manual.md`). До деплоя старый код работает с новой базой: права считаются по новому правилу, станций ещё нет.
-5. **Настройка в интерфейсе:** у должности хостес на вкладке «Права доступа» включить «Рабочая станция → Доступ к рабочей станции» и выставить CRM «Нет» (брони и гости — только со станции). Затем в карточке заведения, вкладка «Рабочие станции», «Добавить станцию» и ввести код на компьютере у стойки.
+5. **Настройка в интерфейсе:** у должности хостес на вкладке «Права доступа» включить «Рабочая станция → Доступ к рабочей станции» и в разделе CRM поставить «Резервы» и «Гости» на «Нет доступа» (резервы и гости — только со станции; шаблон «Хостес» из 454 их включает — после шаблона снять вручную). Затем в карточке заведения, вкладка «Рабочие станции», «Добавить станцию» и ввести код на компьютере у стойки.
 6. **После выкатки:** проверить `pg_stat_statements` по `has_permission` / `ws_context` (правило станции ищет сессию по JWT на каждый вызов без кэша); включённый кэш 237 (`PGRST_DB_PRE_REQUEST`, memory `prod_perms_session_context.md`) считает его один раз на запрос.

@@ -3451,6 +3451,7 @@ export type Database = {
           icon_color: string | null
           id: string
           name: string
+          permission_template: string | null
           updated_at: string
           updated_by: string | null
           venue_id: string | null
@@ -3467,6 +3468,7 @@ export type Database = {
           icon_color?: string | null
           id?: string
           name: string
+          permission_template?: string | null
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -3483,6 +3485,7 @@ export type Database = {
           icon_color?: string | null
           id?: string
           name?: string
+          permission_template?: string | null
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -4924,6 +4927,14 @@ export type Database = {
           p_entity_type: string
         }
         Returns: undefined
+      }
+      grant_own_role_permissions: {
+        Args: { p_role_id: string }
+        Returns: undefined
+      }
+      sales_my_upsells: {
+        Args: { p_month: string }
+        Returns: { amount: number | null; business_date: string; known: boolean }[]
       }
       set_effective_role_permission: {
         Args: { p_granted: boolean; p_permission_id: string; p_role_id: string }

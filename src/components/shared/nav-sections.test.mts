@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { NAV_SECTIONS } from "./nav-sections.ts";
+import { NAV_SECTIONS, navItemVisible } from "./nav-sections.ts";
 
 test("иконки разделов и пунктов меню не повторяются", () => {
   const seen = new Map<unknown, string>();
@@ -26,4 +26,36 @@ test("сразу открывают главную страницу только
       `главная страница «${section.label}» должна быть его пунктом`,
     );
   }
+});
+
+const navItem = (title: string) => {
+  const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.title === title);
+  assert.ok(item, `нет пункта «${title}»`);
+  return item;
+};
+
+test("«Зарплата» видна со своей зарплатой или с зарплатой команды, без права — нет", () => {
+  const item = navItem("Зарплата");
+  assert.equal(navItemVisible(item, new Set(), "custom_waiter"), false);
+  assert.equal(navItemVisible(item, new Set(["payroll.view_own"]), "custom_waiter"), true);
+  assert.equal(navItemVisible(item, new Set(["payroll.view"]), "custom_manager"), true);
+});
+
+test("со своими допродажами виден только пункт «Допродажи», не «Смены» и «Статистика»", () => {
+  const own = new Set(["sales.view_own_upsells"]);
+  assert.equal(navItemVisible(navItem("Допродажи"), own, "custom_waiter"), true);
+  assert.equal(navItemVisible(navItem("Смены"), own, "custom_waiter"), false);
+  assert.equal(navItemVisible(navItem("Статистика"), own, "custom_waiter"), false);
+  assert.equal(navItemVisible(navItem("Допродажи"), new Set(["sales.view_shifts"]), "custom_manager"), true);
+});
+
+test("в меню нет допуска по коду должности — только права", () => {
+  for (const section of NAV_SECTIONS) {
+    assert.equal(section.roles, undefined, section.label);
+    for (const item of section.items) assert.equal(item.roles, undefined, `${section.label} / ${item.title}`);
+  }
+});
+
+test("«Задачи» видны проверяющему чек-листы", () => {
+  assert.equal(navItemVisible(navItem("Задачи"), new Set(["schedule.review"]), "custom_senior"), true);
 });

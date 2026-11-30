@@ -41,9 +41,11 @@
 -- уведомлений, раздают права новым должностям или уже проверяют has_permission до этого;
 -- crm_guest_import_legacy (431) вызывает только сервис. get_user_venues отдаёт владельцу на
 -- станции названия всех заведений аккаунта — принято (только названия).
+-- Права «своё» из 454 (своя зарплата, свои допродажи) в набор станции не входят; что из 454
+-- идёт мимо has_permission, закрыто в разделе 6в.
 --
 -- Применять на проде одной транзакцией под supabase_admin:
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 451_workstation_permissions.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 455_workstation_permissions.sql
 -- Итоговая проверка (раздел 8) при оставшейся политике с прямым owner_id бросает исключение,
 -- и вся миграция откатывается целиком — станция не выходит с открытым обходом владельца.
 
@@ -589,6 +591,50 @@ drop policy if exists roles_select_archived_owner on public.roles;
 create policy roles_select_archived_owner on public.roles for select
  using (archived_at is not null and venue_id is not null and public.is_account_owner(public.venue_account_id(venue_id)));
 
+-- 6в. «Своё» из 454 (payroll.view_own «Видит свою зарплату», sales.view_own_upsells «Видит
+-- свои допродажи») в набор станции не входит, поэтому на станции не действует. Допуски 454
+-- payroll_read, payroll_own_employee_ids, sales_my_upsells идут через has_permission и на
+-- станции отвечают «нет» без правки; candidate_create_role — через candidate_venue_permission
+-- (раздел 6б). Мимо has_permission в 454 остаются два места, их закрываем здесь:
+--   * seed_default_venue_roles_impl — заводит должности (с правами «своего») заведению без
+--     должностей по вызову любого участника аккаунта (seed_default_venue_roles, 229);
+--   * комментарий к зарплате (staff.payroll_comment): 454 проверяет право получателя на
+--     вставке по правам роли, а на станции своя зарплата не видна — не виден и комментарий.
+
+-- Тело — из 454, плюс отказ в сессии станции.
+create or replace function public.seed_default_venue_roles_impl(p_venue_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $fn$
+begin
+  if (private.ws_context()).station is not null then
+    raise exception 'Со станции это недоступно';
+  end if;
+  -- Как и presets: у заведения с должностями ничего не делаем. Иначе любой сотрудник
+  -- через публичную seed_default_venue_roles вернул бы снятые с должностей права.
+  if exists (select 1 from public.roles where venue_id = p_venue_id) then
+    return;
+  end if;
+  perform public.seed_default_venue_roles_presets(p_venue_id);
+  insert into public.role_permissions(role_id, permission_id, granted)
+  select r.id, p.id, true
+    from public.roles r
+    cross join public.permissions p
+   where r.venue_id = p_venue_id
+     and p.code in ('payroll.view_own', 'sales.view_own_upsells')
+  on conflict (role_id, permission_id) do update set granted = true;
+end $fn$;
+revoke all on function public.seed_default_venue_roles_impl(uuid) from public, anon, authenticated;
+grant execute on function public.seed_default_venue_roles_impl(uuid) to service_role;
+
+create policy payroll_comment_notification_select on public.notifications as restrictive for select to authenticated
+ using (type <> 'staff.payroll_comment' or not (select public.is_station_session()));
+create policy payroll_comment_notification_update on public.notifications as restrictive for update to authenticated
+ using (type <> 'staff.payroll_comment' or not (select public.is_station_session()))
+ with check (type <> 'staff.payroll_comment' or not (select public.is_station_session()));
+
 -- 7. Право доступа — системной роли владельца (владелец может всё), остальным — нет.
 -- После функций выше: триггер журнала role_permissions читает get_active_account_id.
 insert into public.role_permissions(role_id,permission_id,granted)
@@ -611,7 +657,7 @@ do $$declare f text;begin
   'private.crm_hall_device_allowed(uuid)','private.crm_guest_access(uuid,text[])','private.crm_guest_recipient(uuid,uuid)',
   'private.crm_guest_recipient_own(uuid,uuid)','private.crm_guest_people_access(uuid,boolean)',
   'private.candidate_venue_permission(uuid,uuid,text)','private.inventory_deduction_user_can_post(uuid,uuid)',
-  'private.ws_refuse_station_insert()'] loop
+  'private.ws_refuse_station_insert()','public.seed_default_venue_roles_impl(uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;
  foreach f in array array['public.has_permission(text)','public.list_my_permissions()','public.has_venue_permission(uuid,text)',

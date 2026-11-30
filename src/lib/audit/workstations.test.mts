@@ -15,15 +15,15 @@ const like = (pattern: string, code: string) =>
       .join("")}$`,
   ).test(code);
 
-const SQL_452 = readFileSync(
-  new URL("../../../supabase/migrations/452_workstation_registration.sql", import.meta.url),
+const SQL_456 = readFileSync(
+  new URL("../../../supabase/migrations/456_workstation_registration.sql", import.meta.url),
   "utf8",
 );
 
-test("у каждого кода станции из миграции 452 есть фраза, и наоборот", () => {
+test("у каждого кода станции из миграции 456 есть фраза, и наоборот", () => {
   // Код журнала — третий аргумент ws_audit.
   const codes = [
-    ...new Set([...SQL_452.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
+    ...new Set([...SQL_456.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
   ];
   assert.deepEqual(codes.sort(), [
     "org.workstation.activated",
@@ -39,7 +39,7 @@ test("у каждого кода станции из миграции 452 ест
   ]);
   for (const code of codes) assert.ok(WORKSTATION_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
   for (const code of WORKSTATION_AUDIT_CODES)
-    assert.ok(codes.includes(code), `фраза для кода, которого нет в 452: ${code}`);
+    assert.ok(codes.includes(code), `фраза для кода, которого нет в 456: ${code}`);
 });
 
 test("коды станции: раздел «Организация» и категория действия", () => {
@@ -130,7 +130,7 @@ test("уведомления станции зарегистрированы", (
   // Типы приходят из ws_notify(станция, тип, …) и ws_notify_venue(заведение, тип, …).
   const types = [
     ...new Set(
-      [...SQL_452.matchAll(/ws_notify(?:_venue)?\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]),
+      [...SQL_456.matchAll(/ws_notify(?:_venue)?\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]),
     ),
   ];
   assert.deepEqual(types.sort(), [

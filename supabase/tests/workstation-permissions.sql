@@ -1,4 +1,4 @@
--- Права на рабочей станции (миграция 451): доступ к станции и набор станции. Всё откатывается.
+-- Права на рабочей станции (миграция 455): доступ к станции и набор станции. Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/workstation-permissions.sql
 begin;
 -- Действовать от имени пользователя u в сессии session (session_id из JWT GoTrue).
@@ -264,6 +264,58 @@ reset role;
 do $$begin
  perform pg_temp.ok((select login from public.integration_connections where provider='qa_ws_probe')='qa','integration changed from station');
 end $$;
+
+-- own_permissions (454): «Видит свою зарплату» и «Видит свои допродажи» не в наборе станции —
+-- на станции не действуют ни у хостес, ни у владельца; допуски 454 мимо has_permission закрыты.
+do $$
+declare vc uuid;begin
+ perform pg_temp.grant_perm(pg_temp.id('ha'),c)from unnest(array['payroll.view_own','sales.view_own_upsells'])c;
+ perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());
+ insert into public.venues(account_id,name,type)values(pg_temp.id('a'),'QA station C (no roles)','restaurant')returning id into vc;
+ perform set_config('test.vc',vc::text,true);
+ insert into public.notifications(user_id,venue_id,type,category,title)
+  values(pg_temp.id('o'),pg_temp.id('va'),'staff.payroll_comment','staff','QA комментарий к зарплате');
+
+ -- Вне станции «своё» действует.
+ perform pg_temp.as_(pg_temp.id('uh'),gen_random_uuid());
+ perform pg_temp.ok(public.has_permission('payroll.view_own') and public.has_permission('sales.view_own_upsells'),'hostess off station: own permissions');
+ perform pg_temp.not_refused('select * from public.sales_my_upsells(current_date)','Нет доступа к своим допродажам');
+ perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());
+ perform pg_temp.ok(public.has_permission('payroll.view_own') and public.has_permission('sales.view_own_upsells'),'owner off station: own permissions');
+ perform pg_temp.ok(private.payroll_read(pg_temp.id('a'),pg_temp.id('va'),null),'owner off station: payroll_read');
+ perform pg_temp.not_refused(format('select public.seed_default_venue_roles(%L)',vc),'Со станции это недоступно');
+
+ -- На станции — нет.
+ perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
+ perform pg_temp.ok(not public.has_permission('payroll.view_own') and not public.has_permission('sales.view_own_upsells'),'hostess on station: own permissions');
+ perform pg_temp.ok(pg_temp.granted()=pg_temp.set_codes(),'hostess on station: exactly the set: '||pg_temp.granted()::text);
+ perform pg_temp.fails('select * from public.sales_my_upsells(current_date)','Нет доступа к своим допродажам');
+ perform pg_temp.ok(private.payroll_own_employee_ids()='{}'::uuid[],'hostess on station: payroll_own_employee_ids');
+ perform pg_temp.ok(not private.payroll_read(pg_temp.id('a'),pg_temp.id('va'),gen_random_uuid()),'hostess on station: payroll_read');
+ perform pg_temp.as_(pg_temp.id('o'),pg_temp.id('s4'));
+ perform pg_temp.ok(not public.has_permission('payroll.view_own') and not public.has_permission('sales.view_own_upsells'),'owner on station: own permissions');
+ perform pg_temp.fails('select * from public.sales_my_upsells(current_date)','Нет доступа к своим допродажам');
+ perform pg_temp.ok(private.payroll_own_employee_ids()='{}'::uuid[],'owner on station: payroll_own_employee_ids');
+ perform pg_temp.ok(not private.payroll_read(pg_temp.id('a'),pg_temp.id('va'),null),'owner on station: payroll_read');
+ perform pg_temp.fails(format('select public.seed_default_venue_roles(%L)',vc),'Со станции это недоступно');
+ perform pg_temp.ok(not exists(select 1 from public.roles where venue_id=vc),'roles seeded from station');
+ raise notice 'PASS: own_permissions (functions)';
+end $$;
+do $$begin perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());end $$;
+set local role authenticated;
+do $$begin
+ if (select count(*) from public.notifications where type='staff.payroll_comment' and title='QA комментарий к зарплате')<>1 then
+  raise exception 'FAIL: owner off station: payroll comment hidden';end if;
+end $$;
+reset role;
+do $$begin perform pg_temp.as_(pg_temp.id('o'),pg_temp.id('s4'));end $$;
+set local role authenticated;
+do $$begin
+ if (select count(*) from public.notifications where type='staff.payroll_comment')<>0 then
+  raise exception 'FAIL: owner on station reads payroll comments';end if;
+ raise notice 'PASS: own_permissions (RLS)';
+end $$;
+reset role;
 
 -- shift_access: кальянщик без доступа, смена сегодня в роли хостес.
 do $$

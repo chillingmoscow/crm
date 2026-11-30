@@ -242,8 +242,8 @@ export function RoleDetailPage({
     try {
       unwrapAction(await setRoleStationOnly(role.id, next));
       toast.success(next ? "Должность работает только с рабочей станции" : "Ограничение снято");
-      // Вкладка адрес не пишет, поэтому обновление данных (журнал в боковой
-      // панели) не отбрасывается. Не через startRefresh: полоса сохранения
+      // Вкладки карточки живут в состоянии и адрес не пишут (router.push есть
+      // только после удаления), поэтому router.refresh не отбрасывается. Не через startRefresh: полоса сохранения
       // показала бы второе «Изменения сохранены».
       router.refresh();
     } catch (e) {
@@ -509,7 +509,7 @@ export function RoleDetailPage({
                       Брони, «Зал» и гости открываются только на компьютере заведения. Остальные права
                       должности работают везде.
                     </p>
-                    {viewerRestricted && (
+                    {(viewerRestricted || !canManageRoles) && (
                       <p className="text-xs text-muted-foreground">
                         Изменить может управляющий или владелец
                       </p>

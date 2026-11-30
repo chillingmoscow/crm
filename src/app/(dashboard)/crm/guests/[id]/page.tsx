@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Lock, UserX } from "lucide-react";
-import { PageFrame, ProfilePageFrame } from "@/components/shared/page-frame";
+import { UserX } from "lucide-react";
+import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -13,6 +13,7 @@ import {
 } from "@/lib/supabase/server";
 import { loadGuest, loadGuestVisits } from "../actions";
 import { GuestPage, type GuestTab } from "./_components/guest-page";
+import { CrmNoAccess } from "../../_components/crm-no-access";
 
 export const metadata: Metadata = { title: "Гость" };
 
@@ -34,12 +35,7 @@ export default async function GuestServerPage({
     getCachedActiveVenueId(),
   ]);
   if (!user) redirect("/login");
-  if (!can("crm.view_guests"))
-    return (
-      <PageFrame>
-        <EmptyState icon={Lock} title="Нет доступа к гостям" description="Попросите владельца аккаунта выдать доступ" />
-      </PageFrame>
-    );
+  if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
   if (!venueId) redirect("/crm/guests");
   const guestId = id.toLowerCase();
   // Карточка и визиты — параллельно: визиты не держат шапку, но и не догружаются

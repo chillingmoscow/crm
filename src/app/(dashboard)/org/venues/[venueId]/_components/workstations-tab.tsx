@@ -225,7 +225,7 @@ export function WorkstationsTab({
           <ul className="flex flex-col divide-y">
             {stations.map((s) => {
               const status = STATUS[s.status] ?? STATUS.blocked;
-              const approved = [s.approvedBy ? `Подтвердил ${s.approvedBy}` : null, when(s.approvedAt)]
+              const approved = [s.approvedBy ? `Подключил ${s.approvedBy}` : null, when(s.approvedAt)]
                 .filter(Boolean)
                 .join(", ");
               const silent = s.status === "active" && neverReported(s);

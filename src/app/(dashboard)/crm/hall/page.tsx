@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { Lock, Store } from "lucide-react";
+import { Store } from "lucide-react";
 import { PageFrame } from "@/components/shared/page-frame";
 import { EmptyState } from "@/components/ui/empty-state";
 import { unwrapAction } from "@/lib/actions/result";
@@ -20,6 +20,7 @@ import {
 } from "@/lib/hall/view-prefs";
 import { loadHallDay, searchGuests } from "./actions";
 import { HallClient } from "./_components/hall-client";
+import { CrmNoAccess } from "../_components/crm-no-access";
 
 export const metadata: Metadata = { title: "Резервы" };
 
@@ -34,16 +35,7 @@ export default async function HallPage({
     getCachedActiveVenueId(),
     searchParams,
   ]);
-  if (!can("crm.view_reservations"))
-    return (
-      <PageFrame>
-        <EmptyState
-          icon={Lock}
-          title="Нет доступа к залу"
-          description="Попросите владельца аккаунта выдать доступ"
-        />
-      </PageFrame>
-    );
+  if (!can("crm.view_reservations")) return <CrmNoAccess title="Нет доступа к залу" can={can} />;
   if (!venueId)
     return (
       <PageFrame>

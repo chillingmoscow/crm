@@ -88,7 +88,7 @@ export function VenueDetailPage({
   canViewStockRules: boolean;
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
-  /** Список станций; null — вкладка недоступна (нет права или ограниченная роль). */
+  /** Список станций; null — вкладка недоступна (нет права в этом заведении). */
   workstations: { rows: WorkstationRow[] | null } | null;
   halls: VenueHallRow[];
   tables: VenueTableRow[];

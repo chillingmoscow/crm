@@ -3,7 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 
-/** Текст отказа workstation_list управляющему с ограниченной ролью (или без права). */
+/** Текст отказа workstation_list без права управлять заведением (в том числе на станции). */
 export const WORKSTATION_MANAGER_REFUSAL = "Нет права управлять рабочими станциями заведения";
 
 const idSchema = z.string().uuid("Заведение не найдено");
@@ -25,7 +25,7 @@ export type WorkstationRow = {
   codeExpiresAt: string | null;
 };
 
-/** Право и «не ограниченная роль» проверяет сама функция: отказ приходит русским текстом. */
+/** Право в заведении проверяет сама функция: отказ приходит русским текстом. */
 export async function readWorkstations(venueId: string): Promise<WorkstationRow[]> {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("workstation_list", { p_venue: idSchema.parse(venueId) });

@@ -114,9 +114,9 @@ export default async function VenueDetailServerPage({
     }));
   }
 
-  // Рабочие станции: право в этом заведении и не ограниченная роль. Второе проверяет
-  // сама workstation_list (отдельного дешёвого признака нет, роль скрыта в private):
-  // отказ управляющему = «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
+  // Рабочие станции: право управлять этим заведением. Окончательно его проверяет сама
+  // workstation_list (has_venue_permission; в сессии станции права нет): её отказ =
+  // «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
   let workstations: { rows: WorkstationRow[] | null } | null = null;
   if (canManageTables && !venue.archived_at) {
     try {

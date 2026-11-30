@@ -1,7 +1,7 @@
 -- Рабочая станция заведения, часть 2: подключение одноразовым кодом, ключ станции,
 -- вход по ПИНу и сессии станции. Дизайн — docs/superpowers/specs/2026-11-28-workstation-design.md
 -- (§2, §5) и docs/superpowers/specs/2026-11-30-workstation-v2-design.md (§3). Таблицы станций
--- и правило прав — миграция 450.
+-- и правило прав — миграция 451.
 --
 -- Что появляется:
 --   * у станции — состояние «ждёт подключения» (pending) и код подключения: 6 цифр, 15 минут,
@@ -500,10 +500,11 @@ declare d date;begin
   from private.workstations w where w.venue_id=p_venue),'[]'::jsonb);
 end $$;
 
--- Для полосы станции: где и кто вошёл. null — обычная сессия.
+-- Для полосы станции: где и кто вошёл. null — обычная сессия или недействующий вход
+-- станции (закрыт, другой рабочий день, станция не active): экран станции его закроет.
 create function public.workstation_context() returns jsonb
  language sql stable security definer set search_path=public,pg_catalog as $$
- select case when c.station is null then null else jsonb_build_object('stationId',c.station,'stationName',w.name,
+ select case when c.station is null or c.business_date is null then null else jsonb_build_object('stationId',c.station,'stationName',w.name,
   'venueId',c.venue,'venueName',v.name,'userName',private.ws_person_name((select auth.uid()))) end
  from private.ws_context() c
  left join private.workstations w on w.id=c.station

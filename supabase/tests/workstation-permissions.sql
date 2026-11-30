@@ -1,4 +1,4 @@
--- Права на рабочей станции (миграция 450): доступ к станции и набор станции. Всё откатывается.
+-- Права на рабочей станции (миграция 451): доступ к станции и набор станции. Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/workstation-permissions.sql
 begin;
 -- Действовать от имени пользователя u в сессии session (session_id из JWT GoTrue).
@@ -14,6 +14,13 @@ declare ok boolean:=false;begin
   if sqlerrm not like '%'||pat||'%' then raise exception 'Wrong error for %: % (expected %)',q,sqlerrm,pat;end if;
  end;
  if ok then raise exception 'Expected error "%" from %',pat,q;end if;
+end $f$;
+-- Вызов не падает отказом pat (другие ошибки допустимы: проверяем только допуск); всё,
+-- что он сделал, откатывается.
+create function pg_temp.not_refused(q text,pat text) returns void language plpgsql as $f$
+begin execute q;raise exception 'qa_rollback';
+exception when others then
+ if sqlerrm like '%'||pat||'%' then raise exception 'Refused "%" from %',sqlerrm,q;end if;
 end $f$;
 create function pg_temp.ok(ok boolean,what text) returns void language plpgsql as $f$
 begin if ok is distinct from true then raise exception 'FAIL: %',what;end if;end $f$;
@@ -107,6 +114,8 @@ declare w uuid;s uuid:=gen_random_uuid();s2 uuid:=gen_random_uuid();s3 uuid:=gen
   values(pg_temp.id('a'),'qa_ws_probe','qa','x','x','x',pg_temp.id('o'));
  -- Уведомление о госте для хостес.
  insert into public.notifications(user_id,venue_id,type,category,title)values(pg_temp.id('uh'),pg_temp.id('va'),'crm.guest.birthday','crm','QA день рождения');
+ -- Уведомление о расхождении кассы для владельца.
+ insert into public.notifications(user_id,venue_id,type,category,title)values(pg_temp.id('o'),pg_temp.id('va'),'finance.cash_discrepancy','finance','QA касса');
 end $$;
 
 -- access_without_crm: хостес без crm.* с доступом к станции.
@@ -126,6 +135,8 @@ declare c text;begin
  perform pg_temp.fails(format('select private.crm_guest_access(%L,array[%L])',pg_temp.id('va'),'crm.view_guests'),'Только с рабочей станции заведения');
  -- Право вне набора станции — обычное «нет права», не «только со станции».
  perform pg_temp.fails(format('select private.crm_guest_access(%L,array[%L])',pg_temp.id('va'),'crm.manage_loyalty'),'Нет доступа к гостям');
+ perform pg_temp.fails(format('select private.crm_guest_people_access(%L,true)',pg_temp.id('va')),'Только с рабочей станции заведения');
+ perform pg_temp.fails(format('select public.crm_guest_friends(%L,gen_random_uuid())',pg_temp.id('va')),'Только с рабочей станции заведения');
  raise notice 'PASS: access_without_crm (off station, functions)';
 
  perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
@@ -143,6 +154,7 @@ declare c text;begin
  perform pg_temp.ok(not public.crm_guest_notification_visible(pg_temp.id('vb')),'hostess on station va: guest notification of vb visible');
  perform public.crm_hall_day(pg_temp.id('va'),null);
  perform private.crm_guest_access(pg_temp.id('va'),array['crm.view_guests']);
+ perform private.crm_guest_people_access(pg_temp.id('va'),true);
  raise notice 'PASS: access_without_crm (on station, functions)';
 end $$;
 do $$begin perform pg_temp.as_(pg_temp.id('uh'),gen_random_uuid());end $$;
@@ -178,6 +190,7 @@ declare c text;begin
  -- На станции «только со станции» не подсказка: отказ — обычное «нет права».
  perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',pg_temp.id('va')),'Нет доступа к залу');
  perform pg_temp.fails(format('select private.crm_guest_access(%L,array[%L])',pg_temp.id('va'),'crm.view_guests'),'Нет доступа к гостям');
+ perform pg_temp.fails(format('select private.crm_guest_people_access(%L,false)',pg_temp.id('va')),'Нет доступа к гостям');
  perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,null,null,gen_random_uuid(),%L)',pg_temp.id('va'),'create','{}'),'Нет права менять брони');
  raise notice 'PASS: director_everywhere';
 end $$;
@@ -194,6 +207,12 @@ declare c text;bad text;begin
  update public.venues set archived_at=now() where id=pg_temp.id('vb');
  perform pg_temp.ok(not public.crm_guest_notification_visible(pg_temp.id('vb')),'owner off station: guest notification of archived vb');
  update public.venues set archived_at=null where id=pg_temp.id('vb');
+ -- Допуски мимо has_permission вне станции работают.
+ perform pg_temp.ok(private.candidate_venue_permission(pg_temp.id('o'),pg_temp.id('va'),'people.edit_staff'),'owner off station: candidate_venue_permission');
+ perform pg_temp.ok(public.can_post_inventory_deduction(pg_temp.id('va')),'owner off station: can_post_inventory_deduction');
+ perform pg_temp.ok(public.cash_control_notification_visible(pg_temp.id('va')),'owner off station: cash notification');
+ perform pg_temp.not_refused(format('select public.staff_begin_termination(%L,%L,null)',
+  (select id from public.user_venue_roles where user_id=pg_temp.id('uk') and venue_id=pg_temp.id('va')),'QA'),'Нет права увольнять сотрудника');
 
  perform pg_temp.as_(pg_temp.id('o'),pg_temp.id('s4'));
  perform pg_temp.ok(pg_temp.granted()=pg_temp.set_codes(),'owner on station: exactly the set: '||pg_temp.granted()::text);
@@ -209,6 +228,15 @@ declare c text;bad text;begin
  perform pg_temp.fails(format('select private.crm_validate_guest_patch(%L::jsonb,%L,%L)','{"benefits":["x"]}',pg_temp.id('a'),pg_temp.id('va')),
   'Исключения из правил меняет только владелец');
  perform pg_temp.ok(public.is_station_session(),'owner on station: is_station_session');
+ -- Допуски мимо has_permission (владелец по owner_id, права роли напрямую) на станции закрыты.
+ perform pg_temp.ok(not private.candidate_venue_permission(pg_temp.id('o'),pg_temp.id('va'),'people.edit_staff'),'owner on station: candidate_venue_permission');
+ perform pg_temp.fails(format('select public.staff_begin_termination(%L,%L,null)',
+  (select id from public.user_venue_roles where user_id=pg_temp.id('uk') and venue_id=pg_temp.id('va')),'QA'),'Нет права увольнять сотрудника');
+ perform pg_temp.ok(not public.can_post_inventory_deduction(pg_temp.id('va')),'owner on station: can_post_inventory_deduction');
+ perform pg_temp.ok(not public.cash_control_notification_visible(pg_temp.id('va')),'owner on station: cash notification');
+ -- Аккаунт и заведение со станции не заводятся и мимо политик.
+ perform pg_temp.fails('select public.complete_owner_onboarding(''QA'',null,''QA'',''restaurant'',null,null,''RUB'',''Europe/Moscow'',''{}''::jsonb)','Со станции это недоступно');
+ perform pg_temp.fails(format('insert into public.venues(account_id,name,type) values(%L,''QA ws venue'',''restaurant'')',pg_temp.id('a')),'Со станции это недоступно');
  raise notice 'PASS: owner_on_station (functions)';
 end $$;
 -- Прямые запросы владельца: политики с проверкой владельца закрыты на станции.
@@ -217,6 +245,7 @@ set local role authenticated;
 do $$declare n integer;begin
  if (select count(*) from public.integration_connections where provider='qa_ws_probe')<>1 then raise exception 'FAIL: owner off station: integration hidden';end if;
  if public.is_station_session() then raise exception 'FAIL: off station: is_station_session';end if;
+ if (select count(*) from public.notifications where type='finance.cash_discrepancy' and title='QA касса')<>1 then raise exception 'FAIL: owner off station: cash notification hidden';end if;
  raise notice 'PASS: owner_on_station (off station, RLS)';
 end $$;
 reset role;
@@ -227,7 +256,8 @@ do $$declare n integer;begin
  update public.integration_connections set login='hacked' where provider='qa_ws_probe';
  get diagnostics n=row_count;
  if n<>0 then raise exception 'FAIL: owner on station updated integration_connections: %',n;end if;
- perform pg_temp.fails('insert into public.accounts(name,owner_id) values(''QA ws'',auth.uid())','row-level security');
+ perform pg_temp.fails('insert into public.accounts(name,owner_id) values(''QA ws'',auth.uid())','Со станции это недоступно');
+ if (select count(*) from public.notifications where type='finance.cash_discrepancy')<>0 then raise exception 'FAIL: owner on station reads cash notifications';end if;
  raise notice 'PASS: owner_on_station (on station, RLS)';
 end $$;
 reset role;
@@ -309,9 +339,27 @@ end $$;
 do $$begin
  update private.workstation_sessions set business_date=private.crm_venue_today(pg_temp.id('va'))-1 where session_id=pg_temp.id('s');
  perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
- perform pg_temp.ok((private.ws_context()).station is null,'expired session still a station session');
+ -- Вход станции обычным не становится: никаких прав, заведение — станции.
+ perform pg_temp.ok((private.ws_context()).station=pg_temp.id('w') and (private.ws_context()).business_date is null,'expired session: ws_context');
  perform pg_temp.ok(not public.has_permission('crm.view_reservations'),'expired session keeps station permission');
- perform pg_temp.ok(public.has_permission('schedule.view_all'),'expired session is not an ordinary session');
+ perform pg_temp.ok(not public.has_permission('schedule.view_all'),'expired session works as an ordinary session');
+ perform pg_temp.ok(public.list_my_permissions()='{}','expired session list: '||public.list_my_permissions()::text);
+ perform pg_temp.ok(not public.has_venue_permission(pg_temp.id('va'),'schedule.view_all'),'expired session: has_venue_permission');
+ perform pg_temp.ok(not public.crm_guest_notification_visible(pg_temp.id('va')),'expired session: guest notification');
+ perform pg_temp.ok(public.get_active_venue_id()=pg_temp.id('va') and public.get_active_account_id()=pg_temp.id('a'),'expired session: active venue/account');
+ perform pg_temp.ok(public.workstation_context() is null,'expired session: workstation_context');
+ perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',pg_temp.id('va')),'Нет доступа к залу');
+ perform private.pgrst_pre_request();
+ perform pg_temp.ok(current_setting('app.perms',true)=',,' and not public.has_permission('schedule.view_all'),'expired session (cache): '||current_setting('app.perms',true));
+ perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
+ -- Владелец с закрытым входом станции — не владелец и без прав.
+ update private.workstation_sessions set closed_at=now(),close_reason='manual' where session_id=pg_temp.id('s4');
+ perform pg_temp.as_(pg_temp.id('o'),pg_temp.id('s4'));
+ perform pg_temp.ok(not public.is_account_owner(pg_temp.id('a')),'closed owner session: is_account_owner');
+ perform pg_temp.ok(pg_temp.granted()='{}','closed owner session: '||pg_temp.granted()::text);
+ perform pg_temp.ok(not public.has_venue_permission(pg_temp.id('vb'),'org.manage_venues'),'closed owner session: has_venue_permission');
+ perform pg_temp.ok(not private.candidate_venue_permission(pg_temp.id('o'),pg_temp.id('va'),'people.edit_staff'),'closed owner session: candidate_venue_permission');
+ update private.workstation_sessions set closed_at=null,close_reason=null where session_id=pg_temp.id('s4');
  update private.workstation_sessions set business_date=private.crm_venue_today(pg_temp.id('va')) where session_id=pg_temp.id('s');
  raise notice 'PASS: ws_session_expires_next_business_day';
 end $$;
@@ -329,13 +377,21 @@ do $$begin
  perform pg_temp.ok(not public.has_permission('crm.view_reservations'),'blocked station keeps permission');
  update private.workstations set status='active' where id=pg_temp.id('w');
  update public.venues set archived_at=now() where id=pg_temp.id('va');
- perform pg_temp.ok((private.ws_context()).station is null,'archived venue keeps station session');
+ perform pg_temp.ok((private.ws_context()).business_date is null,'archived venue keeps station session');
+ perform pg_temp.ok(not public.has_permission('schedule.view_all'),'archived venue: ordinary rights in station session');
  update public.venues set archived_at=null where id=pg_temp.id('va');
  -- Доступ сняли с роли — набор пропадает сразу.
  delete from public.role_permissions where role_id=pg_temp.id('ha') and permission_id=(select id from public.permissions where code='workstation.access');
  perform pg_temp.ok(pg_temp.granted()='{}','access removed from role, set remains: '||pg_temp.granted()::text);
  perform pg_temp.grant_perm(pg_temp.id('ha'),'workstation.access');
  perform pg_temp.ok(public.has_permission('crm.view_reservations'),'access restored, set missing');
+ -- Уволенному доступ по своей должности не действует.
+ update public.user_venue_roles set fired_at=now() where user_id=pg_temp.id('uh') and venue_id=pg_temp.id('va');
+ perform pg_temp.ok(not private.ws_has_access(pg_temp.id('uh'),pg_temp.id('va'),private.crm_venue_today(pg_temp.id('va'))),'fired hostess keeps access by role');
+ perform pg_temp.ok(pg_temp.granted()='{}','fired hostess on station: '||pg_temp.granted()::text);
+ perform pg_temp.ok(not private.crm_guest_recipient(pg_temp.id('va'),pg_temp.id('uh')),'fired hostess is a guest-notification recipient');
+ update public.user_venue_roles set fired_at=null where user_id=pg_temp.id('uh') and venue_id=pg_temp.id('va');
+ perform pg_temp.ok(public.has_permission('crm.view_reservations'),'unfired hostess lost the set');
  raise notice 'PASS: ws_closed_or_revoked';
 end $$;
 

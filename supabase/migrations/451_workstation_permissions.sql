@@ -19,22 +19,31 @@
 --
 -- Правило (дизайн §1):
 --   обычная сессия            → права своей роли в заведении, без исключений;
---   сессия станции заведения V (по session_id из JWT, запись не закрыта, станция active,
---   заведение не в архиве, рабочий день записи = сегодняшний рабочий день V):
+--   сессия станции — session_id из JWT есть в private.workstation_sessions. Обычной она не
+--   становится никогда:
+--     вход недействующий (закрыт, рабочий день записи не сегодняшний, станция не active,
+--     заведение в архиве)   → никаких прав, ни набора, ни своих;
 --     другое заведение        → нет;
 --     иначе                   → право входит в набор станции И у человека в V доступ к
 --                               станции: своя роль с workstation.access или опубликованная
---                               смена этого рабочего дня в роли с workstation.access.
+--                               смена этого рабочего дня в роли с workstation.access
+--                               (и в том и в другом случае — не уволен).
 --   Другие права в сессии станции не действуют никогда — ни свои, ни владельца аккаунта.
 --
--- Обходы мимо has_permission в CRM-миграциях 431–449 идут через is_account_owner
--- (настройки гостей 431, исключения из правил 441, удаление чужой заметки 444, удаление
--- заведений и ролей 434/435) или has_venue_permission (432) — оба закрыты на станции здесь.
--- Прямое owner_id = auth.uid() осталось только в crm_guest_import_legacy (431), её
--- вызывает сервис с явным p_actor, со станции она недоступна.
+-- Обходы мимо has_permission. Политики с прямым owner_id переведены на is_account_owner
+-- (раздел 6а), CRM-функции 431–449 идут через is_account_owner / has_permission /
+-- has_venue_permission — закрыто правкой этих функций. Функции, которые смотрят владельца
+-- или role_permissions напрямую и служат допуском (candidate_venue_permission — найм,
+-- увольнение, возврат; inventory_deduction_user_can_post — списания;
+-- cash_control_notification_visible — уведомления кассы), в сессии станции отвечают «нет»
+-- (раздел 6б); аккаунт и заведение со станции не создаются и через complete_owner_onboarding
+-- (триггер, раздел 6б). Прочие функции с owner_id / role_permissions выбирают получателей
+-- уведомлений, раздают права новым должностям или уже проверяют has_permission до этого;
+-- crm_guest_import_legacy (431) вызывает только сервис. get_user_venues отдаёт владельцу на
+-- станции названия всех заведений аккаунта — принято (только названия).
 --
 -- Применять на проде одной транзакцией под supabase_admin:
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 450_workstation_permissions.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 451_workstation_permissions.sql
 -- Итоговая проверка (раздел 8) при оставшейся политике с прямым owner_id бросает исключение,
 -- и вся миграция откатывается целиком — станция не выходит с открытым обходом владельца.
 
@@ -113,13 +122,19 @@ declare sid text;begin
  end if;
  sid:=auth.jwt()->>'session_id';
  if sid is null or sid!~'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' or auth.uid() is null then return;end if;
- select w.id,w.venue_id,w.account_id,s.business_date into station,venue,account,business_date
+ -- Вход, открытый на станции, обычным не становится никогда. Действующий (не закрыт,
+ -- станция active, заведение не в архиве, рабочий день записи — сегодняшний) — с датой;
+ -- недействующий — станция и её заведение без даты: в нём нет никаких прав, ни набора
+ -- станции, ни своих (иначе скопированный токен станции после конца дня работал бы как
+ -- обычный вход). Экран станции по workstation_context = null закроет такой вход.
+ select w.id,w.venue_id,w.account_id,
+   case when s.user_id=auth.uid() and s.closed_at is null and w.status='active' and v.archived_at is null
+     and s.business_date=private.crm_venue_today(w.venue_id) then s.business_date end
+  into station,venue,account,business_date
   from private.workstation_sessions s
   join private.workstations w on w.id=s.workstation_id
   join public.venues v on v.id=w.venue_id
- where s.session_id=sid::uuid and s.user_id=auth.uid() and s.closed_at is null
-   and w.status='active' and v.archived_at is null
-   and s.business_date=private.crm_venue_today(w.venue_id);
+ where s.session_id=sid::uuid;
 end $$;
 
 -- Границы рабочего дня d заведения v: смена относится к дню, в который началась.
@@ -145,12 +160,12 @@ $$;
 create function private.ws_has_access(u uuid,v uuid,d date) returns boolean
  language sql stable security definer set search_path=public,pg_catalog as $$
  select u is not null and v is not null and (
+  -- Доступ даёт только действующему сотруднику заведения: уволенному ничего не дают ни
+  -- должность, ни оставшаяся в графике смена.
   exists(select 1 from public.user_venue_roles uvr
    join public.role_permissions rp on rp.role_id=uvr.role_id and rp.granted
    join public.permissions p on p.id=rp.permission_id and p.code='workstation.access'
-   where uvr.user_id=u and uvr.venue_id=v and uvr.status='active')
-  -- Смена открывает доступ только действующему сотруднику заведения: уволенному
-  -- оставшаяся в графике смена ничего не даёт.
+   where uvr.user_id=u and uvr.venue_id=v and uvr.status='active' and uvr.fired_at is null)
   or (d is not null and exists(select 1 from public.user_venue_roles m
     where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null)
    and exists(select 1 from private.ws_day_bounds(v,d)b
@@ -166,7 +181,8 @@ create function private.ws_perm_in(u uuid,v uuid,code text,st uuid,sv uuid,sd da
 begin
  if u is null or v is null or code is null then return false;end if;
  if st is null then return private.ws_own(u,v,code);end if;
- if v is distinct from sv then return false;end if;
+ -- Недействующий вход станции (sd = null) — никаких прав.
+ if sd is null or v is distinct from sv then return false;end if;
  return exists(select 1 from public.permissions p where p.code=ws_perm_in.code and p.station_only)
   and private.ws_has_access(u,v,sd);
 end $$;
@@ -206,7 +222,7 @@ declare c record;begin
    where uvr.user_id=u and uvr.venue_id=v and uvr.status='active';
   return;
  end if;
- if v<>c.venue or not private.ws_has_access(u,v,c.business_date) then return;end if;
+ if c.business_date is null or v<>c.venue or not private.ws_has_access(u,v,c.business_date) then return;end if;
  return query select p.code from public.permissions p where p.station_only;
 end $$;
 
@@ -395,7 +411,7 @@ revoke all on function private.crm_guest_recipient(uuid,uuid) from public,anon,a
 create or replace function public.crm_guest_notification_visible(p_venue uuid)
 returns boolean language sql stable security definer set search_path='' as $fn$
  select case when c.station is null then private.crm_guest_recipient_own(p_venue,(select auth.uid()))
-  else p_venue=c.venue and private.ws_has_access((select auth.uid()),p_venue,c.business_date)
+  else c.business_date is not null and p_venue=c.venue and private.ws_has_access((select auth.uid()),p_venue,c.business_date)
  end
  from private.ws_context() c
 $fn$;
@@ -435,6 +451,84 @@ end $fn$;
 revoke all on function private.crm_hall_access(uuid,text) from public,anon,authenticated,service_role;
 revoke all on function private.crm_hall_device_allowed(uuid) from public,anon,authenticated,service_role;
 revoke all on function private.crm_guest_access(uuid,text[]) from public,anon,authenticated,service_role;
+
+-- Доступ к гостю из «Гостей» и «Резервов» (тело 444): в обычной сессии при доступе к станции —
+-- тот же текст «Только с рабочей станции заведения».
+create or replace function private.crm_guest_people_access(v uuid,details boolean) returns uuid language plpgsql stable set search_path='' as $fn$
+declare a uuid:=public.get_active_account_id();off_station boolean;begin
+ if auth.uid() is null or a is null then raise exception 'Нет доступа к гостям';end if;
+ if v is distinct from public.get_active_venue_id() or not exists(select 1 from public.venues where id=v and account_id=a and archived_at is null) then
+  raise exception 'Заведение изменилось. Обновите страницу';
+ end if;
+ off_station:=(private.ws_context()).station is null;
+ if not(public.has_permission('crm.view_guests') or public.has_permission('crm.view_reservations')) then
+  raise exception '%',case when off_station and (private.ws_perm_raw(auth.uid(),v,'crm.view_guests') or private.ws_perm_raw(auth.uid(),v,'crm.view_reservations'))
+   then 'Только с рабочей станции заведения' else 'Нет доступа к гостям' end;
+ end if;
+ if details and not public.has_permission('crm.view_guest_details') then
+  raise exception '%',case when off_station and private.ws_perm_raw(auth.uid(),v,'crm.view_guest_details')
+   then 'Только с рабочей станции заведения' else 'Нет права на подробности гостя' end;
+ end if;
+ return a;
+end $fn$;
+revoke all on function private.crm_guest_people_access(uuid,boolean) from public,anon,authenticated,service_role;
+
+-- 6б. Проверки прав мимо has_permission. Эти функции смотрят владельца аккаунта или
+-- role_permissions напрямую и служат допуском к действию — в сессии станции они отвечают
+-- «нет» (там действует только набор станции, а он их не касается). Остальные функции с
+-- owner_id / role_permissions — отбор получателей уведомлений, триггеры раздачи прав, или
+-- допуск в них уже идёт через has_permission / is_account_owner; список — в отчёте ревью
+-- (.superpowers/sdd/2026-11-30-workstation-v2/final-fix-report.md).
+
+-- Найм, увольнение и возврат сотрудника, должности из анкеты (тело 261).
+create or replace function private.candidate_venue_permission(u uuid,v uuid,p text) returns boolean
+ language sql stable security definer set search_path=public,pg_catalog as $fn$
+ select (private.ws_context()).station is null
+  and exists(select 1 from public.venues venue join public.accounts a on a.id=venue.account_id where venue.id=v and venue.archived_at is null and (a.owner_id=u or exists(
+ select 1 from public.user_venue_roles m join public.role_permissions rp on rp.role_id=m.role_id join public.permissions perm on perm.id=rp.permission_id
+ where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null and rp.granted and perm.code=p)))
+$fn$;
+revoke all on function private.candidate_venue_permission(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+-- Проведение и отмена списаний (тело 309).
+create or replace function private.inventory_deduction_user_can_post(p_user uuid, p_venue uuid)
+ returns boolean language sql stable security definer set search_path=public,pg_catalog as $fn$
+  select p_user is not null and p_venue is not null and (private.ws_context()).station is null and exists (
+    select 1
+    from public.user_venue_roles uvr
+    join public.venues ve on ve.id = uvr.venue_id and ve.archived_at is null
+    join public.role_permissions rp on rp.role_id = uvr.role_id and rp.granted
+    join public.permissions p on p.id = rp.permission_id
+    where uvr.user_id = p_user
+      and uvr.venue_id = p_venue
+      and uvr.status = 'active'
+      and p.code = 'inventory.post_deductions'
+  )
+$fn$;
+revoke all on function private.inventory_deduction_user_can_post(uuid, uuid) from public, anon, authenticated, service_role;
+
+-- Уведомления о расхождении кассы (тело 290): на станции не видны. Отбор получателей
+-- (cash_control_finance_recipient) не меняется — его вызывает и проведение дня.
+create or replace function public.cash_control_notification_visible(p_venue uuid) returns boolean
+ language sql stable security definer set search_path='' as $fn$
+ select (private.ws_context()).station is null and private.cash_control_finance_recipient(p_venue,auth.uid())
+$fn$;
+revoke all on function public.cash_control_notification_visible(uuid) from public,anon;
+grant execute on function public.cash_control_notification_visible(uuid) to authenticated;
+
+-- Аккаунт и заведение со станции не заводят — и мимо политик: complete_owner_onboarding
+-- (SECURITY DEFINER) создаёт аккаунт и заведение без проверки прав.
+create function private.ws_refuse_station_insert() returns trigger
+ language plpgsql security definer set search_path=public,pg_catalog as $fn$
+begin
+ if (private.ws_context()).station is not null then raise exception 'Со станции это недоступно';end if;
+ return new;
+end $fn$;
+revoke all on function private.ws_refuse_station_insert() from public,anon,authenticated,service_role;
+create trigger accounts_refuse_station_insert before insert on public.accounts
+ for each row execute function private.ws_refuse_station_insert();
+create trigger venues_refuse_station_insert before insert on public.venues
+ for each row execute function private.ws_refuse_station_insert();
 
 -- 6а. Политики, где владелец проверялся прямым owner_id = auth.uid(), — через
 -- is_account_owner, который в сессии станции отвечает false. Вне станции смысл тот же.
@@ -515,12 +609,14 @@ do $$declare f text;begin
   'private.ws_has_access(uuid,uuid,date)','private.ws_perm_in(uuid,uuid,text,uuid,uuid,date)','private.ws_perm(uuid,uuid,text)',
   'private.ws_has(text)','private.ws_perm_set(uuid,uuid)','private.ws_perm_raw(uuid,uuid,text)','private.crm_hall_access(uuid,text)',
   'private.crm_hall_device_allowed(uuid)','private.crm_guest_access(uuid,text[])','private.crm_guest_recipient(uuid,uuid)',
-  'private.crm_guest_recipient_own(uuid,uuid)'] loop
+  'private.crm_guest_recipient_own(uuid,uuid)','private.crm_guest_people_access(uuid,boolean)',
+  'private.candidate_venue_permission(uuid,uuid,text)','private.inventory_deduction_user_can_post(uuid,uuid)',
+  'private.ws_refuse_station_insert()'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;
  foreach f in array array['public.has_permission(text)','public.list_my_permissions()','public.has_venue_permission(uuid,text)',
   'public.is_account_owner(uuid)','public.get_active_venue_id()','public.get_active_account_id()','public.crm_guest_notification_visible(uuid)',
-  'public.is_station_session()'] loop
+  'public.is_station_session()','public.cash_control_notification_visible(uuid)'] loop
   if not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию станции не применились: %',f;end if;
  end loop;
  if has_table_privilege('authenticated','private.workstations','select') or has_table_privilege('authenticated','private.workstation_sessions','select')

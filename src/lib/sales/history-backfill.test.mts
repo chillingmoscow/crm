@@ -32,3 +32,15 @@ test("historyDayToEnqueue: дошёл до начала истории — ни�
 
 test("historyDayToEnqueue: загруженных дней нет совсем — ничего", () =>
   assert.equal(historyDayToEnqueue({ ...base, days: new Map() }), null));
+
+test("historyDayToEnqueue: заполняет пропуск между загруженными днями", () =>
+  assert.equal(
+    historyDayToEnqueue({ ...base, days: days([...base.days, ["2026-05-31", "ok"], ["2026-05-29", "ok"], ["2022-06-15", "ok"]]) }),
+    "2026-05-30",
+  ));
+
+test("historyDayToEnqueue: отдельный старый день не обрывает догрузку", () =>
+  assert.equal(
+    historyDayToEnqueue({ ...base, days: days([...base.days, ["2022-06-15", "ok"]]) }),
+    "2026-05-31",
+  ));

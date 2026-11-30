@@ -71,7 +71,10 @@ const DialogContent = React.forwardRef<
       className={cn(
         // Вид окна — docs/design-system.md, «Modal»: 480px, радиус 12,
         // отступы 24, полоса кнопок `DialogFooter` дотягивается до краёв.
-        "fixed left-[50%] top-[50%] z-50 grid w-full max-w-[480px] translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-xl motion-dialog sm:rounded-xl",
+        // Колонка сетки не шире окна (`minmax(0,1fr)`): иначе длинный подвал
+        // (подсказка клавиш + две длинные кнопки) раздувал её за край, а
+        // подвал мерил уже раздутую ширину и не прятал подсказку.
+        "fixed left-[50%] top-[50%] z-50 grid w-full grid-cols-[minmax(0,1fr)] max-w-[480px] translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-xl motion-dialog sm:rounded-xl",
         "group/dialog outline-none",
         className
       )}

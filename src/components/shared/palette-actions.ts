@@ -24,6 +24,9 @@ export const PALETTE_ACTION_PERMISSIONS = {
   account: ["finance.view_bank_accounts", "finance.manage_bank_accounts"],
   legalEntity: ["org.view_legal_entities", "org.manage_legal_entities"],
   kbSearch: ["kb.view_pages"],
+  // people/payroll/page.tsx пускает с payroll.view; формы — по can("pay") и can("review").
+  payrollPayment: ["payroll.view", "payroll.pay"],
+  payrollEntry: ["payroll.view", "payroll.review"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type PaletteAction = keyof typeof PALETTE_ACTION_PERMISSIONS;

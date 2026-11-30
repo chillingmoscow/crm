@@ -3003,6 +3003,8 @@ export type Database = {
           amount: number
           breakdown: Json
           employee_id: string
+          handed_out_at: string | null
+          handed_out_by: string | null
           id: string
           issued: number
           pay_date: string | null
@@ -3017,6 +3019,8 @@ export type Database = {
           amount: number
           breakdown?: Json
           employee_id: string
+          handed_out_at?: string | null
+          handed_out_by?: string | null
           id?: string
           issued?: number
           pay_date?: string | null
@@ -3031,6 +3035,8 @@ export type Database = {
           amount?: number
           breakdown?: Json
           employee_id?: string
+          handed_out_at?: string | null
+          handed_out_by?: string | null
           id?: string
           issued?: number
           pay_date?: string | null
@@ -4423,6 +4429,15 @@ export type Database = {
           p_session: string | null
           p_station: string
         }
+        Returns: Json
+      }
+      station_home_blocks: { Args: { p_venue?: string | null }; Returns: Json }
+      station_home_set: { Args: { p_blocks: Json; p_venue: string }; Returns: Json }
+      station_home_metrics: { Args: never; Returns: Json }
+      station_home_shift: { Args: never; Returns: Json }
+      station_home_payouts: { Args: never; Returns: Json }
+      station_payout_hand_out: {
+        Args: { p_done: boolean; p_row: string }
         Returns: Json
       }
       has_venue_permission: {

@@ -29,17 +29,21 @@ create function pg_temp.grant_perm(r uuid,code text) returns void language sql a
  insert into public.role_permissions(role_id,permission_id,granted)select r,id,true from public.permissions where permissions.code=$2
  on conflict(role_id,permission_id)do update set granted=true;
 $f$;
--- Набор станции и коды, которые проверяем.
+-- Набор станции (455 + 462) и коды, которые проверяем.
 create function pg_temp.set_codes() returns text[] language sql as $f$
  select array['crm.cancel_reservation','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
-  'crm.view_guests','crm.view_loyalty','crm.view_reservations']
+  'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review']
+$f$;
+-- Коды crm.* из набора станции (455).
+create function pg_temp.crm_codes() returns text[] language sql as $f$
+ select array(select c from unnest(pg_temp.set_codes())c where c like 'crm.%' order by c)
 $f$;
 -- Коды, для которых has_permission = true в текущей сессии.
 create function pg_temp.granted() returns text[] language sql as $f$
  select coalesce(array_agg(code order by code),'{}') from public.permissions where public.has_permission(code)
 $f$;
 
--- Реестр: набор станции ровно из 7 кодов, право доступа выдано системной роли владельца.
+-- Реестр: набор станции ровно из 11 кодов, право доступа выдано системной роли владельца.
 do $$begin
  perform pg_temp.ok((select array_agg(code order by code) from public.permissions where station_only)=pg_temp.set_codes(),
   'station set: '||(select array_agg(code order by code) from public.permissions where station_only)::text);
@@ -176,7 +180,7 @@ reset role;
 do $$
 declare c text;begin
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
- foreach c in array pg_temp.set_codes()||array['crm.manage_loyalty','crm.adjust_loyalty_balance','org.manage_venues'] loop
+ foreach c in array pg_temp.crm_codes()||array['crm.manage_loyalty','crm.adjust_loyalty_balance','org.manage_venues'] loop
   perform pg_temp.ok(public.has_permission(c),'director off station: '||c);
  end loop;
  perform pg_temp.ok(public.crm_guest_notification_visible(pg_temp.id('va')),'director off station: guest notification');

@@ -2,6 +2,7 @@ import {
   Ban,
   Globe,
   KeyRound,
+  LayoutDashboard,
   LogIn,
   LogOut,
   MonitorCheck,
@@ -37,6 +38,7 @@ const LOOK: Record<string, [LucideIcon, string]> = {
   "org.workstation.logout": [LogOut, MUTED],
   "org.workstation.pin_locked": [KeyRound, WARNING],
   "org.workstation.ip_changed": [Globe, WARNING],
+  "org.workstation.home_changed": [LayoutDashboard, INFO],
 };
 
 export const workstationAuditSpecs: Record<string, AuditEventSpec> =

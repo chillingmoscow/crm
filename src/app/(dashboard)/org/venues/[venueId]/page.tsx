@@ -13,7 +13,8 @@ import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
 import { getVenueArchiveImpact } from "../actions";
 import type { WorkstationRow } from "./workstation-read";
-import { readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
+import { readStationHome, readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
+import type { HomeBlockSetting } from "@/lib/workstation/home-blocks";
 import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
 
@@ -117,14 +118,20 @@ export default async function VenueDetailServerPage({
   // Рабочие станции: право управлять этим заведением. Окончательно его проверяет сама
   // workstation_list (has_venue_permission; в сессии станции права нет): её отказ =
   // «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
-  let workstations: { rows: WorkstationRow[] | null } | null = null;
+  // Главный экран станций грузится вместе со списком, чтобы секция не мигала загрузкой;
+  // его сбой не прячет вкладку — секция покажет ошибку и «Повторить».
+  let workstations: { rows: WorkstationRow[] | null; homeBlocks: HomeBlockSetting[] | null } | null = null;
   if (canManageTables && !venue.archived_at) {
-    try {
-      workstations = { rows: await readWorkstations(venueId) };
-    } catch (error) {
+    const [rowsRes, homeRes] = await Promise.allSettled([readWorkstations(venueId), readStationHome(venueId)]);
+    const homeBlocks = homeRes.status === "fulfilled" ? homeRes.value : null;
+    if (homeRes.status === "rejected") console.error("station_home_blocks", homeRes.reason);
+    if (rowsRes.status === "fulfilled") {
+      workstations = { rows: rowsRes.value, homeBlocks };
+    } else {
+      const error = rowsRes.reason;
       if (!(error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL))) {
         console.error("workstation_list", error);
-        workstations = { rows: null };
+        workstations = { rows: null, homeBlocks };
       }
     }
   }

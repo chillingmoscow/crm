@@ -31,6 +31,8 @@ import {
   revokeWorkstation,
 } from "../workstation-actions";
 import type { WorkstationRow } from "../workstation-read";
+import type { HomeBlockSetting } from "@/lib/workstation/home-blocks";
+import { StationHomeSettings } from "./station-home-settings";
 
 const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone }> = {
   pending: { label: "Ждёт подключения", tone: "warning" },
@@ -80,11 +82,14 @@ export function WorkstationsTab({
   venueId,
   timezone,
   initialStations,
+  initialHomeBlocks,
 }: {
   venueId: string;
   timezone: string;
   /** null — список не загрузился. */
   initialStations: WorkstationRow[] | null;
+  /** Блоки главного экрана станций; null — настройка не загрузилась. */
+  initialHomeBlocks: HomeBlockSetting[] | null;
 }) {
   // Список перечитываем серверным действием: адрес карточки пишется вкладкой,
   // и обновление дерева после действия может потеряться.
@@ -198,6 +203,8 @@ export function WorkstationsTab({
 
   return (
     <div className="flex flex-col gap-5">
+      <StationHomeSettings venueId={venueId} initialBlocks={initialHomeBlocks} />
+
       <ProfileSection
         title="Рабочие станции"
         description={`Активных станций: ${activeCount}`}

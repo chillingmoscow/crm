@@ -1,7 +1,9 @@
-// Фразы журнала рабочих станций (`org.workstation.*`, миграция 456).
+// Фразы журнала рабочих станций (`org.workstation.*`, миграции 456 и 462).
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет workstations.tsx.
 // Автор действия выводится лентой перед фразой («Система» для событий без автора),
 // «(а)» согласует с полом автора gender.ts.
+
+import { HOME_BLOCK_META, normalizeHomeBlocks } from "../workstation/home-blocks.ts";
 
 export const WORKSTATION_VERBS = [
   "created",
@@ -14,6 +16,7 @@ export const WORKSTATION_VERBS = [
   "logout",
   "pin_locked",
   "ip_changed",
+  "home_changed",
 ] as const;
 export type WorkstationVerb = (typeof WORKSTATION_VERBS)[number];
 
@@ -98,6 +101,19 @@ export function workstationPhrase(code: string, d: Record<string, unknown>): Wor
       return text(
         `заметил(а), что ${name ? `станция${quoted}` : "рабочая станция"} работает с нового адреса${ip ? ` ${ip}` : ""}`,
       );
+    }
+    case "org.workstation.home_changed": {
+      // details.blocks — новый список целиком: порядок показанных блоков и выключенные.
+      if (!Array.isArray(d.blocks) || d.blocks.length === 0) return text("изменил(а) главный экран станции");
+      const blocks = normalizeHomeBlocks(d.blocks);
+      const titles = (enabled: boolean) =>
+        blocks.filter((b) => b.enabled === enabled).map((b) => HOME_BLOCK_META[b.block].title);
+      const shown = titles(true);
+      const hidden = titles(false);
+      return text("изменил(а) главный экран станции", [
+        shown.length ? `Показывать: ${shown.join(", ")}` : "Все блоки скрыты",
+        ...(hidden.length ? [`Скрыты: ${hidden.join(", ")}`] : []),
+      ]);
     }
     default:
       return text("");

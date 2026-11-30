@@ -52,10 +52,23 @@ export function ActivationScreen({
   const [keyDropped, keyDroppedRef, setKeyDropped] = useRefState(!dropKey);
   const timers = useRef<number[]>([]);
 
+  const mounted = useRef(true);
+  // Таймер не срабатывает после ухода с экрана: никакого refresh от размонтированного экрана.
   const later = useCallback((ms: number, fn: () => void) => {
-    timers.current.push(window.setTimeout(fn, ms));
+    timers.current.push(
+      window.setTimeout(() => {
+        if (mounted.current) fn();
+      }, ms),
+    );
   }, []);
-  useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+  useEffect(() => {
+    mounted.current = true;
+    const list = timers.current;
+    return () => {
+      mounted.current = false;
+      list.forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
 
   useEffect(() => {
     if (!dropKey) return;

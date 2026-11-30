@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { writeArrival } from "@/lib/workstation/arrival";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
 import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
-import { EntryGreeting, type EntryPhase } from "./entry-greeting";
+import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, type EntryPhase } from "./entry-greeting";
 import { PIN_LENGTH, PinDots, PinKeypad } from "./pin-pad";
 import { StationScreen, StationSubtitle, StationTitle } from "./station-top";
 import { useRefState } from "./use-ref-state";
@@ -87,24 +87,30 @@ export function PinScreen({
   const [gather, setGather] = useState<{ x: number; y: number }[] | null>(null);
 
   const dotsRef = useRef<HTMLDivElement>(null);
-  const avatarRef = useRef<HTMLDivElement>(null);
   const timers = useRef<number[]>([]);
+  const mounted = useRef(true);
   const pressTimer = useRef<number | null>(null);
 
+  // Таймер не срабатывает после ухода с экрана: никаких переходов от размонтированного экрана.
   const later = useCallback((ms: number, fn: () => void) => {
-    timers.current.push(window.setTimeout(fn, ms));
+    timers.current.push(
+      window.setTimeout(() => {
+        if (mounted.current) fn();
+      }, ms),
+    );
   }, []);
   const clearTimers = useCallback(() => {
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
   }, []);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       clearTimers();
       if (pressTimer.current) window.clearTimeout(pressTimer.current);
-    },
-    [clearTimers],
-  );
+    };
+  }, [clearTimers]);
 
   useEffect(() => {
     if (!stale) return;
@@ -140,12 +146,15 @@ export function PinScreen({
   useEffect(() => {
     if (!leaving || !person) return;
     clearTimers();
-    const rect = avatarRef.current?.getBoundingClientRect();
-    if (rect) {
+    // Место аватара — номинальное (круг 112px, поднятый над центром экрана), а не
+    // текущий кадр: при пропуске на «слиянии» или посреди подъёма аватар ещё
+    // мал или в пути, а полёт в полосу строится от этого прямоугольника.
+    const screen = dotsRef.current?.closest("[data-station-screen]")?.getBoundingClientRect();
+    if (screen) {
       writeArrival({
-        x: rect.left,
-        y: rect.top,
-        size: rect.width,
+        x: screen.left + screen.width / 2 - AVATAR_SIZE / 2,
+        y: screen.top + screen.height / 2 - AVATAR_SIZE / 2 - AVATAR_LIFT,
+        size: AVATAR_SIZE,
         initials: person.initials,
         avatarUrl: person.avatarUrl,
         firstName: person.firstName,
@@ -253,21 +262,33 @@ export function PinScreen({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (/^\d$/.test(e.key) || e.key === "Backspace" || e.key === "Enter" || e.key === " ") {
+      // Enter и пробел нужны только приветствию (пропуск); при вводе ПИНа их не трогаем.
+      const skipKey = e.key === "Enter" || e.key === " ";
+      if (skipKey && phaseRef.current === "input") return;
+      if (/^\d$/.test(e.key) || e.key === "Backspace" || skipKey) {
         e.preventDefault();
         press(e.key);
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [press]);
+  }, [press, phaseRef]);
 
   const entering = phase !== "input";
   const greeting = phase === "merge" || phase === "avatar" || phase === "greet";
 
   return (
     <StationScreen top={top}>
-      <div className="flex flex-col items-center">
+      {/* Для чтения с экрана: сколько цифр набрано, затем приветствие. */}
+      <p aria-live="polite" className="sr-only">
+        {phase === "input" && pin.length > 0 ? `Введено ${pin.length} из ${PIN_LENGTH}` : ""}
+      </p>
+      <p aria-live="polite" className="sr-only">
+        {phase === "greet" && person
+          ? `${person.firstName ? `Доброй смены, ${person.firstName}!` : "Доброй смены!"} ${phrase}`
+          : ""}
+      </p>
+      <div className="flex flex-col items-center" aria-hidden={entering || undefined}>
         <div className={cn(entering && styles.away)}>
           <StationTitle className="text-[30px]">Войти в работу</StationTitle>
           <StationSubtitle className="mt-1.5">ПИН — тот же, что на кассе</StationSubtitle>
@@ -293,7 +314,7 @@ export function PinScreen({
         />
       </div>
       {person && greeting && (
-        <EntryGreeting ref={avatarRef} phase={phase} leaving={leaving} person={person} phrase={phrase} />
+        <EntryGreeting phase={phase} leaving={leaving} person={person} phrase={phrase} />
       )}
       {/* Клик в любом месте во время приветствия — сразу в «Резервы». */}
       {greeting && (

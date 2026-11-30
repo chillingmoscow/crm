@@ -1,11 +1,15 @@
 "use client";
 
-import { forwardRef, useState } from "react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import type { StationPerson } from "../actions";
 import styles from "./workstation.module.css";
 
 export type EntryPhase = "merge" | "avatar" | "greet";
+
+/** Круг аватара, px, и на сколько он поднимается над центром перед приветствием. */
+export const AVATAR_SIZE = 112;
+export const AVATAR_LIFT = 70;
 
 /** Шаг букв в «Доброй смены, <имя>!». */
 const LETTER_STEP_S = 0.028;
@@ -15,12 +19,19 @@ const LETTER_STEP_S = 0.028;
  * слившаяся точка вырастает в аватар (фото или инициалы), вокруг
  * прорисовывается кольцо; аватар поднимается, «Доброй смены, <имя>!»
  * появляется по буквам, под ним фраза и полоска до перехода в «Резервы».
- * Ref — на круг аватара: с него снимается прямоугольник для «прилёта в полосу».
+ * Место аватара для «прилёта в полосу» считает `PinScreen` по `AVATAR_SIZE` / `AVATAR_LIFT`.
  */
-export const EntryGreeting = forwardRef<
-  HTMLDivElement,
-  { phase: EntryPhase; leaving: boolean; person: StationPerson; phrase: string }
->(function EntryGreeting({ phase, leaving, person, phrase }, avatarRef) {
+export function EntryGreeting({
+  phase,
+  leaving,
+  person,
+  phrase,
+}: {
+  phase: EntryPhase;
+  leaving: boolean;
+  person: StationPerson;
+  phrase: string;
+}) {
   const [photoFailed, setPhotoFailed] = useState(false);
   // Ушли из «слияния» раньше времени — сразу аватар: его место нужно полосе.
   const showAvatar = phase !== "merge" || leaving;
@@ -70,7 +81,6 @@ export const EntryGreeting = forwardRef<
             />
           </svg>
           <div
-            ref={avatarRef}
             className={cn(
               styles.avatarIn,
               "grid size-28 place-items-center overflow-hidden rounded-full bg-brand/10 text-[38px] font-[650] text-brand",
@@ -119,4 +129,4 @@ export const EntryGreeting = forwardRef<
       )}
     </>
   );
-});
+}

@@ -4,7 +4,7 @@ import {
   createClient,
   getCachedActiveAccountId,
   getCachedPermissions,
-  getCachedWorkstation,
+  getCachedStationBrowserWorkstation,
 } from "@/lib/supabase/server";
 import { getActiveAccountAmountRoundingScale } from "@/lib/settings/account";
 import type { AmountRoundingScale } from "@/lib/format/amount";
@@ -31,7 +31,7 @@ export async function searchPalette(rawQuery: string): Promise<PaletteSearchResu
   if (query.length < 2) return { hits: [] };
   const [codes, workstation, supabase] = await Promise.all([
     getCachedPermissions(),
-    getCachedWorkstation(),
+    getCachedStationBrowserWorkstation(),
     createClient(),
   ]);
   const perms = new Set(codes);

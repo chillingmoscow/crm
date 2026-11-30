@@ -1,6 +1,6 @@
 "use server";
 
-import { createClient, getCachedUser, getCachedWorkstation } from "@/lib/supabase/server";
+import { createClient, getCachedUser, getCachedStationBrowserWorkstation } from "@/lib/supabase/server";
 import { STATION_NOTIFICATION_PREFIX } from "@/lib/workstation/station-paths";
 import { chunk } from "@/lib/supabase/fetch-all";
 
@@ -75,7 +75,7 @@ export async function getNotifications(
   const [supabase, user, workstation] = await Promise.all([
     createClient(),
     getCachedUser(),
-    getCachedWorkstation(),
+    getCachedStationBrowserWorkstation(),
   ]);
   if (!user) return [];
 
@@ -138,7 +138,7 @@ export async function markAllNotificationsRead(): Promise<void> {
     .eq("user_id", user.id)
     .eq("read", false);
   // На станции видны только уведомления о гостях — прочитанными делаем их же.
-  if (await getCachedWorkstation()) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
+  if (await getCachedStationBrowserWorkstation()) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
   const { error } = await query;
   if (error) console.error("[notifications] markAllNotificationsRead failed:", error.message);
 }
@@ -240,7 +240,7 @@ export async function archiveAllRead(): Promise<void> {
     .eq("read", true)
     .is("archived_at", null);
   // На станции видны только уведомления о гостях — в архив уходят они же.
-  if (await getCachedWorkstation()) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
+  if (await getCachedStationBrowserWorkstation()) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
   const { error } = await query;
   if (error) console.error("[notifications] archiveAllRead failed:", error.message);
 }

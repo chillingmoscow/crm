@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
+import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 
 export async function createClient() {
   const cookieStore = await cookies();
@@ -132,6 +133,19 @@ export const getCachedWorkstation = cache(async (): Promise<WorkstationContext |
   const state = await getCachedWorkstationState();
   return state.kind === "station" ? state.context : null;
 });
+
+/**
+ * Вход станции — только для браузера с ключом станции (cookie `ws_key`).
+ * Обычный браузер вход станции открыть не может (layout и middleware уводят
+ * такой вход), поэтому без cookie сразу `null` — без запроса к базе.
+ * Для частых путей (уведомления, палитра), где лишний RPC у всех дорог.
+ */
+export const getCachedStationBrowserWorkstation = cache(
+  async (): Promise<WorkstationContext | null> => {
+    if (!(await cookies()).has(WS_KEY_COOKIE)) return null;
+    return getCachedWorkstation();
+  },
+);
 
 function parseWorkstationContext(data: unknown): WorkstationContext | null {
   if (!data || typeof data !== "object") return null;

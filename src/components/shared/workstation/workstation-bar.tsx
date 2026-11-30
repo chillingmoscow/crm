@@ -12,6 +12,7 @@ import { useWorkstationHeartbeat } from "./use-workstation-heartbeat";
 
 type Props = {
   stationName: string;
+  venueName: string;
   userName: string;
   /** `profiles.avatar_url` вошедшего; `null` — инициалы. */
   avatarUrl: string | null;
@@ -38,14 +39,15 @@ const EASE_SOFT = "cubic-bezier(0.32, 0.72, 0, 1)";
  * Сразу после входа по ПИНу аватар прилетает сюда с экрана приветствия
  * (`takeArrival`, FLIP через Web Animations), затем проявляется имя.
  */
-export function WorkstationBar({ stationName, userName, avatarUrl }: Props) {
+export function WorkstationBar({ stationName, venueName, userName, avatarUrl }: Props) {
   useWorkstationHeartbeat();
   const { pending, end } = useEndWork();
   const miniRef = useRef<HTMLSpanElement>(null);
   const nameRef = useRef<HTMLSpanElement>(null);
   useArrivalFlight(miniRef, nameRef);
 
-  const caption = ["Рабочая станция", stationName].filter(Boolean).join(" · ");
+  // Заведение — здесь: переключателя заведений на станции нет (дизайн §2).
+  const caption = ["Рабочая станция", stationName, venueName].filter(Boolean).join(" · ");
   const name = userName || "сотрудник";
 
   return (
@@ -53,14 +55,18 @@ export function WorkstationBar({ stationName, userName, avatarUrl }: Props) {
       className="fixed inset-x-0 top-0 z-40 flex items-center gap-3 border-b border-brand/15 bg-background bg-[linear-gradient(hsl(var(--brand)/0.06),hsl(var(--brand)/0.06))] px-4 md:px-6"
       style={{ height: WORKSTATION_BAR_HEIGHT }}
     >
-      <span className="hidden shrink-0 text-[13px] text-muted-foreground sm:inline">{caption}</span>
+      {/* Не хватает места — обрезается подпись, а «Работает: <имя>» видно
+          целиком; на телефоне подписи нет, и обрезается уже имя. */}
+      <span className="hidden min-w-0 truncate text-[13px] text-muted-foreground sm:block">
+        {caption}
+      </span>
       <span ref={miniRef} className="shrink-0">
         <MiniAvatar name={name} avatarUrl={avatarUrl} />
       </span>
-      <span ref={nameRef} className="min-w-0 flex-1 truncate text-[15px] font-semibold">
+      <span ref={nameRef} className="min-w-0 truncate text-[15px] font-semibold sm:shrink-0">
         Работает: {name}
       </span>
-      <Button variant="outline" size="sm" disabled={pending} onClick={end} className="shrink-0 bg-background">
+      <Button variant="outline" size="sm" disabled={pending} onClick={end} className="ml-auto shrink-0 bg-background">
         <LogOut />
         <span className="max-sm:sr-only">Завершить работу</span>
       </Button>

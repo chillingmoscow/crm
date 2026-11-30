@@ -109,12 +109,10 @@ interface AppSidebarProps {
    *  из аккаунта недоступен: из чужой сессии выходить нечем — сначала
    *  нужно вернуться в свою. См. src/lib/impersonation. */
   isImpersonating?: boolean;
-  /** Вход рабочей станции: заведение не переключается, «выход» —
+  /** Вход рабочей станции: только её разделы, без переключателя заведений; «выход» —
    *  «Завершить работу» станции (обычный signOut оставил бы вход станции
    *  незакрытым в базе и без записи в журнале). */
   workstation?: boolean;
-  /** Название заведения станции — подпись, если его нет в `venues`. */
-  workstationVenueName?: string | null;
 }
 
 export function AppSidebar(props: AppSidebarProps) {
@@ -180,7 +178,6 @@ function SidebarBody({
   kbSidebarHidden = false,
   isImpersonating = false,
   workstation = false,
-  workstationVenueName = null,
 }: AppSidebarProps) {
   // activeRoleName / accountName в SidebarBody не нужны — раньше
   // прокидывались в ProfileMenu для верхнего user-блока, который убран.
@@ -366,6 +363,9 @@ function SidebarBody({
 
   return (
     <>
+      {/* На станции заведение одно и названо в полосе станции — переключателя нет
+          (дизайн станции §2). */}
+      {!workstation && (
       <SidebarHeader
         className={cn(
           "p-2 group-data-[collapsible=icon]:p-3",
@@ -373,18 +373,19 @@ function SidebarBody({
         )}
       >
         {modern ? (
-          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} lockedVenueName={workstationVenueName} />
+          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} />
         ) : collapsed ? (
           <div aria-hidden className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
             <Building2 className="w-[18px] h-[18px]" />
           </div>
         ) : (
-          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} lockedVenueName={workstationVenueName} />
+          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} />
         )}
         {modern && !collapsed && (
           <span className={appearance.navCaption}>Рабочее пространство</span>
         )}
       </SidebarHeader>
+      )}
 
       <SidebarContent
         ref={navRef}

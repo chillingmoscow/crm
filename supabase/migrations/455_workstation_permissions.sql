@@ -246,6 +246,13 @@ revoke all on function private.ws_perm(uuid,uuid,text) from public,anon,authenti
 revoke all on function private.ws_has(text) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_set(uuid,uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_raw(uuid,uuid,text) from public,anon,authenticated,service_role;
+-- На проде has_permission, get_active_venue_id/get_active_account_id и is_account_owner
+-- принадлежат postgres (SECURITY DEFINER), а эти функции создаёт supabase_admin: без явного
+-- права postgres не может их вызвать («permission denied for function ws_context»). Локально
+-- владелец везде postgres, и строки ниже ничего не меняют.
+grant execute on function private.ws_context() to postgres;
+grant execute on function private.ws_has(text) to postgres;
+grant execute on function private.ws_perm_set(uuid,uuid) to postgres;
 
 -- 4. Helper-функции прав и заведения: ветка кэша как в 237, иначе — правило станции.
 create or replace function public.has_permission(permission_code text)

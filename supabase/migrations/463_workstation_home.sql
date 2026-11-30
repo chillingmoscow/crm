@@ -41,7 +41,9 @@ create table private.workstation_home(
  account_id uuid not null,
  blocks jsonb not null check(jsonb_typeof(blocks)='array'),
  updated_by uuid,
- updated_at timestamptz not null default now()
+ updated_at timestamptz not null default now(),
+ -- Тенантность по docs/CONVENTIONS.md: аккаунт строки — аккаунт её заведения.
+ foreign key(account_id,venue_id) references public.venues(account_id,id) on delete cascade
 );
 alter table private.workstation_home enable row level security;
 revoke all on private.workstation_home from public,anon,authenticated;
@@ -168,7 +170,11 @@ declare c record;begin
 end $$;
 
 -- Смена сейчас: опубликованные смены с назначенным сотрудником, начавшиеся в рабочий день
--- станции (как schedule_team_shifts), с отметкой прихода из табеля.
+-- станции (как schedule_team_shifts), с отметкой прихода из табеля. Отметка — как у «Смены
+-- сейчас» на главной приложения (src/lib/home/shift-now.ts): привязанная к смене, а если
+-- сверка её со сменой не связала (приход задолго до смены, несколько подходящих смен), —
+-- отметка того же рабочего дня того же сотрудника: по payroll_employee_id смены или по
+-- карточке сотрудника Quick Resto, связанной с пользователем смены (local_user_id).
 create function public.station_home_shift() returns jsonb
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare c record;begin
@@ -179,7 +185,12 @@ declare c record;begin
     'avatarUrl',p.avatar_url,'role',coalesce(r.name,e.role_name),'gender',p.gender,
     'startsAt',s.starts_at,'endsAt',s.ends_at,
     'arrivedAt',(select min(a.starts_at) from public.payroll_attendance a
-      where a.venue_id=s.venue_id and a.shift_id=s.id and a.status in('confirmed','deviation','open','unplanned'))) j
+      where a.venue_id=s.venue_id and a.status in('confirmed','deviation','open','unplanned')
+        and (a.shift_id=s.id
+         or (a.shift_id is null and a.business_date=c.business_date and a.employee_id is not null
+          and (a.employee_id=s.payroll_employee_id
+           or (s.user_id is not null and exists(select 1 from public.payroll_employees pe
+                where pe.venue_id=a.venue_id and pe.id=a.employee_id and pe.local_user_id=s.user_id))))))) j
   from private.ws_day_bounds(c.venue,c.business_date) b
   join public.schedule_shifts s on s.venue_id=c.venue and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
    -- Свободная смена (никто не назначен) — не «кто работает».
@@ -268,7 +279,16 @@ select rp.role_id,h.id,true from public.role_permissions rp
 on conflict(role_id,permission_id) do update set granted=excluded.granted;
 
 -- 8. Проверка: состав набора станции и права. REVOKE/GRANT от не-владельца молча не меняют ничего.
-do $$declare f text;begin
+do $$declare f text;o name;begin
+ -- Функции выше зовут private-функции станции из 455/456 с правами своего владельца (того,
+ -- кто применяет миграцию). PL/pgSQL связывает вызовы поздно: применённая не тем пользователем
+ -- миграция пройдёт, а каждый блок станции упадёт с «permission denied».
+ select pg_get_userbyid(proowner) into o from pg_proc where oid='public.station_home_shift()'::regprocedure;
+ foreach f in array array['private.ws_context()','private.ws_has_access(uuid,uuid,date)','private.ws_day_bounds(uuid,date)',
+  'private.ws_require_manager(uuid)','private.ws_audit(uuid,uuid,text,uuid,jsonb)','private.ws_person_name(uuid)'] loop
+  if not has_function_privilege(o,f,'execute') then
+   raise exception 'Владелец функций главной станции (%) не может вызвать %: применяйте 463 под supabase_admin',o,f;end if;
+ end loop;
  if (select array_agg(code order by code) from public.permissions where station_only) is distinct from
    array['crm.cancel_reservation','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
          'crm.view_guests','crm.view_loyalty','crm.view_reservations',

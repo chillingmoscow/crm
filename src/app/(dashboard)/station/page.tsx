@@ -71,6 +71,9 @@ const SPAN: Record<GridSpan, string> = {
 async function loadEnabledBlocks(): Promise<HomeBlock[]> {
   const supabase = asLooseDb(await createClient());
   const { data, error } = await supabase.rpc("station_home_blocks", {});
+  // Сбой чтения настройки — намеренно не ошибка страницы: пустая станция посреди смены
+  // хуже, чем выключенный управляющим блок на экране. Утечки нет: каждый блок читает
+  // данные своей функцией с проверкой сессии станции и прав. Сбой пишем в серверный лог.
   if (error) console.error("[station] home blocks:", error.message);
   return enabledHomeBlocks(error ? null : data);
 }

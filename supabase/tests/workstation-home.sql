@@ -160,7 +160,8 @@ do $$declare r jsonb;begin
 end $$;
 
 -- Смена сейчас: рабочий день D, сейчас D+1 01:xx.
-do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other uuid;noon uuid;r jsonb;begin
+do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other uuid;noon uuid;r jsonb;
+ eu uuid;ec uuid;pm uuid;casual uuid;begin
  select * into c from private.crm_hall_clock(pg_temp.id('vh'));
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
   (pg_temp.id('vh'),pg_temp.id('uh'),pg_temp.id('rh'),'QA вечер',(d::timestamp+interval '22 hours') at time zone c.tz,(d::timestamp+interval '28 hours') at time zone c.tz,true)
@@ -191,6 +192,40 @@ do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other u
  perform pg_temp.ok(r->1->>'name'='Анна Хостес' and r->1->>'role'='QA hostess' and r->1->>'gender'='female'
   and (r->1->>'userId')::uuid=pg_temp.id('uh') and r->1->'casualId'='null'::jsonb,'shift row: '||r::text);
  perform pg_temp.ok((r->1->>'arrivedAt')::timestamptz=(d::timestamp+interval '22 hours 7 minutes') at time zone c.tz,'arrivedAt of confirmed mark: '||r::text);
+ -- Отметки, которые сверка не связала со сменой (shift_id null): засчитываются по сотруднику,
+ -- только за тот же рабочий день. Карточка Quick Resto управляющего um — eu; разовый
+ -- сотрудник ec со своей сменой casual (payroll_employee_id).
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)
+  values(pg_temp.id('a'),pg_temp.id('vh'),'QA управляющий','Управляющий',pg_temp.id('um'))returning id into eu;
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,casual)
+  values(pg_temp.id('a'),pg_temp.id('vh'),'QA разовый','Раннер',true)returning id into ec;
+ insert into public.payroll_models(account_id,venue_id,name,role_name,basis)
+  values(pg_temp.id('a'),pg_temp.id('vh'),'QA разовая модель','Раннер','none')returning id into pm;
+ insert into public.schedule_shifts(venue_id,payroll_employee_id,payroll_model_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),ec,pm,'QA разовая',(d::timestamp+interval '14 hours') at time zone c.tz,(d::timestamp+interval '20 hours') at time zone c.tz,true)
+  returning id into casual;
+ -- Не считаются: отметка eu прошлого дня без смены и отметка eu, связанная с другой сменой.
+ insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,ends_at,employee_id,shift_id,status)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d-1,990004,((d-1)::timestamp+interval '11 hours') at time zone c.tz,((d-1)::timestamp+interval '19 hours') at time zone c.tz,eu,null,'unplanned'),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990005,(d::timestamp+interval '9 hours') at time zone c.tz,(d::timestamp+interval '10 hours') at time zone c.tz,eu,prev,'deviation');
+ perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select x->'arrivedAt' from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=noon)='null'::jsonb,
+  'arrivedAt from a mark of another day / another shift: '||r::text);
+ perform pg_temp.ok((select x->'arrivedAt' from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=casual)='null'::jsonb,
+  'casual arrivedAt without marks: '||r::text);
+ -- Считаются: приход eu задолго до дневной смены (unplanned, не связан) и отметка ec без смены.
+ insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,ends_at,employee_id,shift_id,status)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990006,(d::timestamp+interval '10 hours 40 minutes') at time zone c.tz,(d::timestamp+interval '18 hours') at time zone c.tz,eu,null,'unplanned'),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990007,(d::timestamp+interval '13 hours 55 minutes') at time zone c.tz,null,ec,null,'open');
+ perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=noon)
+  =(d::timestamp+interval '10 hours 40 minutes') at time zone c.tz,'arrivedAt of an unlinked mark by local_user_id: '||r::text);
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=casual)
+  =(d::timestamp+interval '13 hours 55 minutes') at time zone c.tz,'arrivedAt of an unlinked mark by payroll_employee_id: '||r::text);
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
+  =(d::timestamp+interval '22 hours 7 minutes') at time zone c.tz,'late arrivedAt changed: '||r::text);
  raise notice 'PASS: shift';
 end $$;
 

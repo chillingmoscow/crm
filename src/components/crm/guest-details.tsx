@@ -79,8 +79,9 @@ export function GuestDetails({ detail }: { detail: GuestDetail }) {
 
   const marks: ReactNode[] = [];
   if (d.regular) marks.push(<StatusBadge key="regular" tone="accent" icon={<Gem />}>Постоянный</StatusBadge>);
-  if (d.faceId) marks.push(<StatusBadge key="face" tone="success" icon={<ScanFace />}>Face ID</StatusBadge>);
-  else if (d.recognized) marks.push(<StatusBadge key="rec" tone="neutral" icon={<ScanFace />}>Узнаём в лицо</StatusBadge>);
+  // Face ID и «узнаём в лицо» — подробности гостя: без права на них не показываем (как было до блоков).
+  if (detail.canDetails && d.faceId) marks.push(<StatusBadge key="face" tone="success" icon={<ScanFace />}>Face ID</StatusBadge>);
+  else if (detail.canDetails && d.recognized) marks.push(<StatusBadge key="rec" tone="neutral" icon={<ScanFace />}>Узнаём в лицо</StatusBadge>);
 
   return (
     <div className="flex flex-col gap-5">

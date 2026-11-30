@@ -450,20 +450,20 @@ create policy accounts_insert_not_station on public.accounts as restrictive for 
 
 do $$declare t text;begin
  foreach t in array array['integration_connections','integration_external_snapshots','integration_import_runs','external_entity_links'] loop
-  execute format('drop policy %I on public.%I',t||'_owner_select',t);
-  execute format('drop policy %I on public.%I',t||'_owner_insert',t);
-  execute format('drop policy %I on public.%I',t||'_owner_update',t);
+  execute format('drop policy if exists %I on public.%I',t||'_owner_select',t);
+  execute format('drop policy if exists %I on public.%I',t||'_owner_insert',t);
+  execute format('drop policy if exists %I on public.%I',t||'_owner_update',t);
   execute format('create policy %I on public.%I for select using (public.is_account_owner(account_id))',t||'_owner_select',t);
   execute format('create policy %I on public.%I for insert with check (public.is_account_owner(account_id))',t||'_owner_insert',t);
   execute format('create policy %I on public.%I for update using (public.is_account_owner(account_id))',t||'_owner_update',t);
  end loop;
 end $$;
 
-drop policy departments_select_archived_owner on public.departments;
+drop policy if exists departments_select_archived_owner on public.departments;
 create policy departments_select_archived_owner on public.departments for select
  using (archived_at is not null and public.is_account_owner(public.venue_account_id(venue_id)));
 
-drop policy roles_select_archived_owner on public.roles;
+drop policy if exists roles_select_archived_owner on public.roles;
 create policy roles_select_archived_owner on public.roles for select
  using (archived_at is not null and venue_id is not null and public.is_account_owner(public.venue_account_id(venue_id)));
 
@@ -500,9 +500,11 @@ do $$declare f text;begin
   raise exception 'Таблицы станций доступны снаружи';end if;
  if has_function_privilege('anon','public.is_station_session()','execute') then raise exception 'is_station_session доступна anon';end if;
  -- Ни одна политика public не проверяет владельца в обход is_account_owner, кроме оставленных выше.
+ -- Предупреждение, а не отказ: политика, добавленная на проде вне миграций, не должна ронять
+ -- выкатку. Жёсткая проверка — в supabase/tests/workstation-permissions.sql.
  if exists(select 1 from pg_policies where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%')
    and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner')) then
-  raise exception 'Осталась политика с прямой проверкой владельца: %',(select string_agg(policyname,', ') from pg_policies
+  raise warning 'Осталась политика с прямой проверкой владельца: %',(select string_agg(policyname,', ') from pg_policies
    where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%') and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner'));
  end if;
 end $$;

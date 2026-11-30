@@ -46,6 +46,12 @@ do $$begin
  perform pg_temp.ok(not exists(select 1 from pg_policies where policyname='audit_logs_crm_station'),'audit_logs_crm_station still exists');
  perform pg_temp.ok(not exists(select 1 from pg_trigger where tgname in('uvr_station_role_guard','roles_station_only_guard')),'station role triggers still exist');
  perform pg_temp.ok(has_table_privilege('authenticated','public.roles','update'),'authenticated lost update on roles');
+ -- Владелец проверяется только через is_account_owner, кроме оставленных политик accounts.
+ perform pg_temp.ok(not exists(select 1 from pg_policies where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%')
+  and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner')),'policy with direct owner_id: '||
+  coalesce((select string_agg(policyname,', ') from pg_policies where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%')
+   and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner')),''));
+ perform pg_temp.ok(exists(select 1 from pg_policies where policyname='accounts_insert_not_station' and permissive='RESTRICTIVE'),'accounts_insert_not_station missing');
  perform pg_temp.ok(not has_function_privilege('authenticated','private.ws_has_access(uuid,uuid,date)','execute')
   and not has_function_privilege('anon','private.ws_has_access(uuid,uuid,date)','execute'),'ws_has_access callable from outside');
  raise notice 'PASS: registry';

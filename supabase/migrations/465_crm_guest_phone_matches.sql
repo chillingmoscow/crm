@@ -76,8 +76,10 @@ revoke all on function public.crm_guest_phone_match_count(uuid) from public,anon
 grant execute on function public.crm_guest_phone_match_count(uuid) to authenticated;
 
 -- 4. «Разные люди»: пара запоминается и больше не показывается. Повтор безопасен:
--- уже отмеченная пара — {"changed":false}, без второй строки журнала. Если один из гостей
--- ушёл в архив (его объединили), пары уже нет — «Пара изменилась».
+-- уже отмеченная пара — {"changed":false}, без второй строки журнала. Отметить можно только
+-- пару, которая сейчас и правда совпадение телефона (crm_guest_phone_pairs, в любом порядке
+-- гостей): если одного объединили, у гостя появился свой номер или номер стал заглушкой —
+-- «Пара изменилась».
 -- Журнал — crm.guest.dup_kept по гостю слева (p_a), вторая карточка — в подробностях.
 create function public.crm_guest_not_duplicate(p_venue uuid,p_a uuid,p_b uuid) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue,true,true);ga private.crm_guests;gb private.crm_guests;n integer;begin
@@ -86,7 +88,12 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);ga private.crm_guests
  select * into ga from private.crm_guests where account_id=a and id=p_a;
  select * into gb from private.crm_guests where account_id=a and id=p_b;
  if ga.id is null or gb.id is null then raise exception 'Гость недоступен';end if;
- if ga.archived_at is not null or gb.archived_at is not null then raise exception 'Пара изменилась — обновите список';end if;
+ if exists(select 1 from private.crm_guest_not_duplicates where account_id=a and guest_a=least(p_a,p_b) and guest_b=greatest(p_a,p_b)) then
+  return jsonb_build_object('changed',false);
+ end if;
+ if not exists(select 1 from private.crm_guest_phone_pairs(a) p where(p.guest_a=p_a and p.guest_b=p_b) or(p.guest_a=p_b and p.guest_b=p_a)) then
+  raise exception 'Пара изменилась — обновите список';
+ end if;
  insert into private.crm_guest_not_duplicates(account_id,guest_a,guest_b,decided_by)
   values(a,least(p_a,p_b),greatest(p_a,p_b),auth.uid()) on conflict do nothing;
  get diagnostics n=row_count;

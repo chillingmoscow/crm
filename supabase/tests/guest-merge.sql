@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (463). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -531,7 +531,7 @@ declare va uuid:=current_setting('test.va')::uuid;k uuid;d uuid;g private.crm_gu
  raise notice 'PASS: merge core without pairs';
 end $$;
 
--- phone matches (463): живой гость без ключа телефона, чей номер — ключ другого живого гостя.
+-- phone matches (465): живой гость без ключа телефона, чей номер — ключ другого живого гостя.
 -- Пары считаются на лету; «Разные люди» убирает пару; после слияния пара пропадает;
 -- номер больше чем у 10 живых гостей — заглушка, пар нет; не владелец — отказ.
 create function pg_temp.has_pair(x jsonb,ka uuid,kb uuid) returns boolean language sql as $f$
@@ -577,6 +577,10 @@ declare va uuid:=current_setting('test.va')::uuid;a1 uuid;b1 uuid;a2 uuid;b2 uui
   is distinct from jsonb_build_object('name','QA PM Анна','otherId',b1,'otherName','QA PM Анна Q') then raise exception 'not duplicate audit details';end if;
  begin perform public.crm_guest_not_duplicate(va,a1,a1);raise exception 'self pair accepted';exception when raise_exception then if sqlerrm<>'Выберите пару гостей' then raise;end if;end;
  begin perform public.crm_guest_not_duplicate(va,a1,gen_random_uuid());raise exception 'unknown guest accepted';exception when raise_exception then if sqlerrm<>'Гость недоступен' then raise;end if;end;
+ -- Только текущая пара: два живых гостя без совпадения телефона и пара по номеру-заглушке — отказ, ничего не записано.
+ begin perform public.crm_guest_not_duplicate(va,a1,a2);raise exception 'not a pair accepted';exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ begin perform public.crm_guest_not_duplicate(va,crowd,(select id from private.crm_guests where local_data->>'name'='QA PM заглушка 1'));raise exception 'crowded pair accepted';exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ if exists(select 1 from private.crm_guest_not_duplicates where least(a1,a2) in(guest_a,guest_b) and greatest(a1,a2) in(guest_a,guest_b)) then raise exception 'not a pair stored';end if;
 
  -- Слияние: «Оставить справа» — гость без ключа остаётся и получает номер; пара пропадает.
  perform public.crm_guest_merge(va,b2,a2,gen_random_uuid());

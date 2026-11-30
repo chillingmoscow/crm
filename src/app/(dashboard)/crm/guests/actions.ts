@@ -498,12 +498,13 @@ export async function loadGuestPhoneMatches(expectedVenue?: string): Promise<Act
   return actionResult(() => loadGuestPhoneMatchesImpl(expectedVenue), "Не удалось загрузить совпадения телефона");
 }
 /**
- * Сколько пар в «Совпадениях телефона» — для кнопки в списке гостей. Вызывается только для
- * владельца (`canConfigure`): остальным база ответит отказом.
+ * Сколько пар в «Совпадениях телефона» — для кнопки в списке гостей. Список читается
+ * параллельно, поэтому владельца проверяем здесь: не владельцу — 0 без подсчёта пар.
  */
 export async function guestPhoneMatchCount(expectedVenue?: string): Promise<ActionResult<number>> {
   return actionResult(async () => {
     const s = await scope(expectedVenue);
+    if (!(await isOwner(s))) return 0;
     const r = await s.db.rpc("crm_guest_phone_match_count", { p_venue: s.venueId });
     if (r.error) throw Error(r.error.message);
     return typeof r.data === "number" ? r.data : 0;

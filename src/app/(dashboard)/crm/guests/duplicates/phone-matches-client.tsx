@@ -130,7 +130,7 @@ export function PhoneMatchesClient({
       if (action === "merge") setMerge(null);
       setPairError(null);
       // После обрыва связи пара могла уйти и по этому решению — не пугаем «нет связи».
-      toast.error(error === NO_CONNECTION ? "Пара уже разобрана" : "Пара изменилась — обновите список");
+      toast.error(error === NO_CONNECTION ? "Пара уже разобрана" : "Пара изменилась — список обновлён");
     }
   }
 
@@ -243,16 +243,17 @@ function PairCard({
           {error}
         </p>
       )}
-      <footer className="flex flex-wrap gap-2 border-t px-4 py-4 sm:px-5">
-        <Button variant="outline" disabled={locked} onClick={() => onKeep(pair.a, pair.b)}>
+      {/* На телефоне кнопки во всю ширину столбиком: подписи не обрезаются, нажимать удобно. */}
+      <footer className="flex flex-col gap-2 border-t px-4 py-4 sm:flex-row sm:flex-wrap sm:px-5">
+        <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={() => onKeep(pair.a, pair.b)}>
           <ArrowLeft className="size-4" aria-hidden />
           Оставить слева
         </Button>
-        <Button variant="outline" disabled={locked} onClick={() => onKeep(pair.b, pair.a)}>
+        <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={() => onKeep(pair.b, pair.a)}>
           <ArrowRight className="size-4" aria-hidden />
           Оставить справа
         </Button>
-        <Button variant="outline" disabled={locked} onClick={onDifferent}>
+        <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={onDifferent}>
           <Split className="size-4" aria-hidden />
           {busy?.key === pairKey(pair) && busy.action === "keep" ? "Сохраняем…" : "Разные люди"}
         </Button>
@@ -278,7 +279,7 @@ function Side({ guest }: { guest: GuestPhoneMatchSide }) {
         <GuestAvatar guest={guest} large zoom />
         <Link
           href={`/crm/guests/${guest.id}`}
-          className="min-w-0 max-w-full break-words text-base font-semibold transition-colors hover:text-brand"
+          className="min-w-0 max-w-full hyphens-auto break-words text-base font-semibold transition-colors hover:text-brand"
         >
           {nameOf(guest)}
         </Link>

@@ -348,7 +348,14 @@ export function GuestPage({
   // оставили выбранную — переходим на неё: эта ушла в архив. Страница адрес сама не пишет,
   // переход — после того как действие закончилось (CLAUDE.md, «Запись адреса…»).
   async function merge(input: { keep: string; drop: string; request: string }) {
-    await unwrap(mergeGuestsAction({ venue: venueId, ...input }));
+    try {
+      await unwrap(mergeGuestsAction({ venue: venueId, ...input }));
+    } catch (e) {
+      // Ответ мог потеряться, а объединение — пройти: карточка перечитывается при любой
+      // ошибке. Если эта карточка ушла в архив, на странице это будет видно сразу.
+      void reload(false).catch(() => {});
+      throw e;
+    }
     forgetPrefetchedGuests();
     setMergeOpen(false);
     toast.success("Карточки объединены");

@@ -24,18 +24,23 @@ export default async function GuestsPage({
   if (!(await getCachedUser())) redirect("/login");
   const can = await getCachedPermissionChecker();
   if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
-  const data = unwrapAction(await loadGuests({
-    search: "",
-    group: "",
-    birthday: "",
-    archived: false,
-    page: 0,
-    size: 25,
-    sort: "name",
-    desc: false,
-  }));
-  // Сколько пар в «Совпадениях телефона» — только владельцу (canConfigure = владелец аккаунта),
-  // лёгким подсчётом без самих пар. Не получилось узнать — кнопки просто нет.
-  const matches = data.canConfigure ? await guestPhoneMatchCount(data.venueId) : null;
-  return <GuestsClient key={data.venueId} initial={data} phoneMatches={matches?.ok ? matches.data : 0} />;
+  // Список и число пар в «Совпадениях телефона» — параллельно. Владельца (только ему кнопка)
+  // заранее не знаем: подсчёт проверяет его сам и не владельцу отвечает 0 без подсчёта пар.
+  // Не получилось узнать — кнопки просто нет.
+  const [list, matches] = await Promise.all([
+    loadGuests({
+      search: "",
+      group: "",
+      birthday: "",
+      archived: false,
+      page: 0,
+      size: 25,
+      sort: "name",
+      desc: false,
+    }),
+    guestPhoneMatchCount(),
+  ]);
+  const data = unwrapAction(list);
+  const phoneMatches = data.canConfigure && matches.ok ? matches.data : 0;
+  return <GuestsClient key={data.venueId} initial={data} phoneMatches={phoneMatches} />;
 }

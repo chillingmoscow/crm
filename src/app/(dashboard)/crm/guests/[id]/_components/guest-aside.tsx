@@ -2,10 +2,32 @@
 import { AsideInfo } from "@/components/shared/card-aside";
 import { SummaryAction, SummaryCard, SummaryRow, SummaryStat } from "@/components/shared/card-layout";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatDateCell } from "@/lib/format/date";
 import { plural } from "@/lib/guests/card";
-import { guestHistoryActions, type GuestDetail } from "@/lib/guests/types";
+import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
+
+const originNames: Record<GuestOrigin["source"], string> = {
+  notion: "Из Notion",
+  glide: "Из Glide",
+  bot: "Из Telegram-бота",
+};
+
+/**
+ * Откуда гость: по строке на источник («Из Notion · карточка от 01.03.2022»).
+ * Без права на подробности источников нет — тогда Glide узнаём по переносу.
+ * Без источников — Quick Resto или карточка, заведённая в CRM.
+ */
+function originLines(guest: GuestDetail): string[] {
+  const origins: Pick<GuestOrigin, "source" | "createdAt">[] =
+    guest.origins ?? (guest.legacyId ? [{ source: "glide", createdAt: null }] : []);
+  if (origins.length === 0) return [guest.qrId != null ? "Из Quick Resto" : "Заведён в CRM"];
+  return origins.map((o) => {
+    const date = formatDateCell(o.createdAt);
+    return date ? `${originNames[o.source]} · карточка от ${date}` : originNames[o.source];
+  });
+}
 
 /**
  * Боковая панель «Сводка» страницы гостя: то, чего нет во вкладках-формах —
@@ -25,7 +47,6 @@ export function GuestAside({
   onOpenVisits: () => void;
   onOpenHistory: () => void;
 }) {
-  const source = guest.legacyId ? "Glide" : guest.qrId ? "Quick Resto" : "Карточка заведения";
   return (
     <>
       {visits === null ? (
@@ -130,10 +151,16 @@ export function GuestAside({
         updatedAt={guest.updatedAt}
         updatedByName={null}
         extraRows={[
-          { label: "Источник", value: source },
+          { label: "С нами с", value: formatDateCell(guest.since) },
           ...(guest.qrId != null ? [{ label: "ID в Quick Resto", value: String(guest.qrId) }] : []),
         ]}
-      />
+      >
+        <ul className="flex flex-col gap-1 text-[13px] font-medium">
+          {originLines(guest).map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      </AsideInfo>
     </>
   );
 }

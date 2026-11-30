@@ -53,8 +53,16 @@ export type Guest = {
   archived: boolean;
   createdAt: string;
   updatedAt: string;
+  /** «С нами с»: самая ранняя из дат — создание карточки или карточка в источнике (Notion, Glide). */
+  since: string;
   data: GuestData;
   photoUrl?: string | null;
+};
+/** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике. */
+export type GuestOrigin = {
+  source: "glide" | "notion" | "bot";
+  createdAt: string | null;
+  updatedAt: string | null;
 };
 export type GuestHistory = {
   id: number;
@@ -84,6 +92,8 @@ export type GuestDetail = Guest & {
   lastVisit?: string | null;
   /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
   today?: string | null;
+  /** Источники гостя, ранние сверху (с правом на подробности). */
+  origins?: GuestOrigin[];
 };
 export type GuestFilters = {
   search: string;
@@ -92,7 +102,7 @@ export type GuestFilters = {
   archived: boolean;
   page: number;
   size: number;
-  sort: "name" | "group" | "birthday" | "updated";
+  sort: "name" | "group" | "birthday" | "updated" | "since";
   desc: boolean;
 };
 export type GuestList = {

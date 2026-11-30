@@ -272,4 +272,32 @@ declare f text;begin
  end loop;
  raise notice 'PASS: origins and privileges';
 end $$;
+
+-- since (452): «С нами с» — самая ранняя дата: создание карточки или карточка в источнике.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;n uuid;plain uuid;x jsonb;l jsonb;begin
+ n:=pg_temp.mk('{"name":"QA Since Notion"}');plain:=pg_temp.mk('{"name":"QA Since Plain"}');
+ insert into private.crm_guest_origins(account_id,guest_id,source,external_id,source_created_at,source_updated_at)values
+  (a,n,'notion','qa-since-page','2022-03-01','2023-05-06'),(a,n,'glide','qa-since-glide',null,null);
+ perform pg_temp.as_owner();
+ x:=public.crm_guest_detail(va,n);
+ if coalesce(x->>'since','') not like '2022-03-01%' then raise exception 'since from origin: %',x->>'since';end if;
+ if x->'origins' is distinct from jsonb_build_array(
+   jsonb_build_object('source','notion','createdAt','2022-03-01'::timestamptz,'updatedAt','2023-05-06'::timestamptz),
+   jsonb_build_object('source','glide','createdAt',null,'updatedAt',null)) then raise exception 'detail origins: %',x->'origins';end if;
+ -- Без источников — дата создания карточки.
+ x:=public.crm_guest_detail(va,plain);
+ if (x->>'since')::timestamptz is distinct from (select created_at from private.crm_guests where id=plain) or x->'origins' is distinct from '[]'::jsonb then raise exception 'since without origins: % %',x->>'since',x->'origins';end if;
+ -- Список: сортировка «С нами с» ставит гостя из Notion первым, по убыванию — не первым.
+ l:=public.crm_guest_list(va,p_sort=>'since');
+ if l->'rows'->0->>'id' is distinct from n::text or coalesce(l->'rows'->0->>'since','') not like '2022-03-01%' then raise exception 'list since asc: %',l->'rows'->0;end if;
+ l:=public.crm_guest_list(va,p_sort=>'since',p_desc=>true,p_size=>100);
+ if l->'rows'->0->>'id' = n::text then raise exception 'list since desc put notion guest first';end if;
+ -- Без права на подробности источников в карточке нет.
+ perform set_config('request.jwt.claim.sub',current_setting('test.m'),true);perform set_config('app.ctx_ready','0',true);
+ update public.role_permissions set granted=false where role_id=(select id from public.roles where code='qa_guest_manager' and venue_id=va) and permission_id=(select id from public.permissions where code='crm.view_guest_details');
+ x:=public.crm_guest_detail(va,n);
+ if x?'origins' or coalesce(x->>'since','') not like '2022-03-01%' then raise exception 'origins without details permission: %',x;end if;
+ raise notice 'PASS: since';
+end $$;
 rollback;

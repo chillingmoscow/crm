@@ -88,7 +88,7 @@ const dateTime = (v: string) =>
   });
 // ── Столбцы списка ───────────────────────────────────────────
 
-type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "updated";
+type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "since" | "updated";
 type SortKey = GuestFilters["sort"];
 
 const labels: Record<ColKey, string> = {
@@ -97,6 +97,7 @@ const labels: Record<ColKey, string> = {
   group: "Группа",
   discount: "Скидка",
   birthday: "День рождения",
+  since: "С нами с",
   updated: "Обновлено",
 };
 const columnConfig = [
@@ -105,10 +106,11 @@ const columnConfig = [
   { id: "group", defaultSize: 220 },
   { id: "discount", defaultSize: 110 },
   { id: "birthday", defaultSize: 170 },
+  { id: "since", defaultSize: 130 },
   { id: "updated", defaultSize: 150, defaultVisible: false },
 ];
 /** Столбцы, по которым сортирует сервер (id столбца = ключ сортировки). */
-const sortFields: SortKey[] = ["name", "group", "birthday", "updated"];
+const sortFields: SortKey[] = ["name", "group", "birthday", "since", "updated"];
 const pageSizes = [25, 50, 100] as const;
 
 function guestSource(g: Guest) {
@@ -385,6 +387,17 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
         ) : (
           EMPTY
         );
+      },
+    },
+    {
+      // Дата первой карточки гостя: в CRM или раньше, в прежней базе (Notion, Glide).
+      id: "since",
+      header: labels.since,
+      size: 130,
+      minSize: 110,
+      cell: ({ row }) => {
+        const value = formatDateCell(row.original.since);
+        return value ? <span className="tabular-nums">{value}</span> : EMPTY;
       },
     },
     {

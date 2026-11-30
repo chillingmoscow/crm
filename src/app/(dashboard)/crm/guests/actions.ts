@@ -66,7 +66,7 @@ async function loadGuestsImpl(
         archived: z.boolean(),
         page: z.number().int().min(0).max(100000),
         size: z.union([z.literal(25), z.literal(50), z.literal(100)]),
-        sort: z.enum(["name", "group", "birthday", "updated"]),
+        sort: z.enum(["name", "group", "birthday", "updated", "since"]),
         desc: z.boolean(),
       })
       .strict(),

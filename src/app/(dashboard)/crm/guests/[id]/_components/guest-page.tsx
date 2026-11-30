@@ -133,7 +133,12 @@ export function GuestPage({
   );
   const today = visits?.today ?? guest.today ?? localToday();
   const birthday = birthdayBadge(daysUntilBirthday(guest.data.day, guest.data.month, today));
-  const since = sinceLabel(summary?.firstVisit?.businessDate ?? guest.createdAt);
+  // «Гость с …» — та же дата, что «С нами с» в списке и сводке (карточка в CRM или раньше,
+  // в Notion/Glide), если первый визит не раньше неё. Без «since» (сборка раньше миграции 452) —
+  // дата создания карточки.
+  const firstVisit = summary?.firstVisit?.businessDate;
+  const sinceAt = guest.since || guest.createdAt;
+  const since = sinceLabel(firstVisit && firstVisit < sinceAt.slice(0, 10) ? firstVisit : sinceAt);
   const bookHref = canBook && !guest.archived ? `/crm/hall?create=reservation&guest=${guest.id}` : null;
 
   /** Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»). */

@@ -26,9 +26,9 @@ declare a uuid:=(select account_id from public.venues where id=v);provider text:
  while not (outcome->>'done')::boolean loop outcome:=public.crm_guest_publish_next(j,lease);end loop;
  return outcome;
 end $f$;
--- Строка накоплений.
-create function pg_temp.acc(q bigint,o bigint,t text,total numeric,ok boolean default true) returns jsonb language sql as $f$
- select jsonb_build_object('qrId',q,'orderId',o,'regTime',t,'total',total,'approved',ok)
+-- Строка накоплений; tranId по умолчанию — чек и время (разное время — разные операции).
+create function pg_temp.acc(q bigint,o bigint,t text,total numeric,ok boolean default true,tran text default null) returns jsonb language sql as $f$
+ select jsonb_build_object('tranId',coalesce(tran,o||'@'||t),'qrId',q,'orderId',o,'regTime',t,'total',total,'approved',ok)
 $f$;
 -- Полный проход одной страницей с подтверждением конца списка (пустая страница после неё).
 create function pg_temp.full_read(v uuid,rows jsonb) returns jsonb language plpgsql as $f$
@@ -100,36 +100,48 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  raise notice 'PASS: registration dates';
 end $$;
 
--- Накопления: разные чеки APPROVED, отменённые не считаются, повтор не удваивает, строки
--- с невозможной датой пропускаются, полный проход закрывается только подтверждённым.
+-- Накопления: операции чеков. Чек учтён, если хоть одна его операция APPROVED — от
+-- порядка страниц это не зависит; повтор не удваивает; поздняя отмена той же операции
+-- снимает чек; чек под другим клиентом пересчитывает обоих; дата вне 2000…завтра —
+-- пропуск, не ISO — отказ; полный проход закрывается только подтверждённым.
 do $$
 declare v uuid:=current_setting('test.vp')::uuid;x jsonb;s private.crm_guest_qr_stats;page jsonb;begin
  x:=public.crm_guest_qr_accrual_state(v);
- if x is distinct from '{"phase":"backfill","offset":0,"cursor":null,"fullReadAt":null,"fullPassRows":null,"lastPassRows":null,"lastRunAt":null}'::jsonb then raise exception 'initial state: %',x;end if;
- -- Чек 9001 — начисление и списание бонусов (две операции, одна строка); 9002 — отменён;
- -- 9003 — второй чек того же клиента; 9004 — другой клиент; 9007 — возврат (сумма < 0);
- -- 9008 и 9009 — даты не ISO и до 2000 года (пропуск).
+ if x is distinct from '{"phase":"backfill","offset":0,"cursor":null,"fullReadAt":null,"fullPassRows":null,"fullPassSkipped":null,"lastPassRows":null,"lastPassSkipped":null,"lastRunAt":null}'::jsonb then raise exception 'initial state: %',x;end if;
+ -- 9001 — две операции APPROVED одного чека (начисление и списание бонусов); 9002 —
+ -- операция CANCELLED (APPROVED этого чека придёт на второй странице); 9003 — второй чек
+ -- 801; 9004 — клиент 802; 9007 — возврат (сумма < 0) клиента 803; 9011 — операция
+ -- APPROVED клиента 804 (CANCELLED этого чека придёт на второй странице); 9009 — дата до
+ -- 2000 года (пропуск).
  page:=jsonb_build_array(
   pg_temp.acc(801,9001,'2026-11-20T18:00:00.000Z',1000),pg_temp.acc(801,9001,'2026-11-20T18:00:01.000Z',1000),
-  pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,false),pg_temp.acc(801,9003,'2026-10-01T18:00:00.000Z',250.5),
-  pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300),pg_temp.acc(803,9007,'2026-11-27T12:00:00.000Z',-200),
-  pg_temp.acc(801,9008,'2026-11-29',999),pg_temp.acc(801,9009,'1970-01-01T00:00:00.000Z',999));
+  pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,false,'t9002c'),pg_temp.acc(801,9003,'2026-10-01T18:00:00.000Z',250.5),
+  pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,true,'t9004'),pg_temp.acc(803,9007,'2026-11-27T12:00:00.000Z',-200,true,'t9007'),
+  pg_temp.acc(804,9011,'2026-11-26T12:00:00.000Z',700,true,'t9011a'),pg_temp.acc(801,9009,'1970-01-01T00:00:00.000Z',999));
  x:=public.crm_guest_qr_accruals_save(v,0,8,page,false);
- if x->>'offset' is distinct from '8' or x->>'phase' is distinct from 'backfill' or x->'cursor'<>'null' or x->>'skippedRows' is distinct from '2' or x->>'passRows' is distinct from '8' then raise exception 'first page: %',x;end if;
+ if x->>'offset' is distinct from '8' or x->>'phase' is distinct from 'backfill' or x->'cursor'<>'null' or x->>'skippedRows' is distinct from '1' or x->>'passRows' is distinct from '8' then raise exception 'first page: %',x;end if;
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
+ -- Две операции 9001 — один чек и одна сумма.
  if s.checks<>2 or s.turnover<>1250.5 or s.first_check_at<>'2026-10-01T18:00:00Z' or s.last_check_at<>'2026-11-20T18:00:00Z' then raise exception 'client 801: %',to_jsonb(s);end if;
  if (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>1 then raise exception 'client 802';end if;
  if (select turnover from private.crm_guest_qr_stats where venue_id=v and qr_id=803)<>-200 then raise exception 'refund total';end if;
  -- Та же страница ещё раз (проход заново с 0) — счёт тот же.
- perform public.crm_guest_qr_accruals_save(v,0,8,page,false);
+ x:=public.crm_guest_qr_accruals_save(v,0,8,page,false);
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
- if s.checks<>2 or s.turnover<>1250.5 or (select count(*) from private.crm_guest_qr_checks where venue_id=v)<>5 then raise exception 'repeat doubled: %',to_jsonb(s);end if;
- -- Страница не с того места — отказ.
+ if x->>'saved' is distinct from '0' or s.checks<>2 or s.turnover<>1250.5 or (select count(*) from private.crm_guest_qr_checks where venue_id=v)<>7 then raise exception 'repeat doubled: % %',x,to_jsonb(s);end if;
+ -- Страница не с того места, regTime не ISO, лишний ключ, нет tranId — отказ.
  perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,3,1,%L,false)',v,'[]'),'Чтение накоплений Quick Resto ушло дальше');
  perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,0,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z',10))),'Проверьте страницу накоплений');
- perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,1,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z','10'::numeric)||'{"x":1}')),'Проверьте строку накоплений');
- -- Отменённый чек позже пришёл APPROVED — учитывается один раз.
- x:=public.crm_guest_qr_accruals_save(v,8,2,jsonb_build_array(pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500),pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,false)),false);
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,1,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29',10))),'Проверьте строку накоплений');
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,1,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z',10)||'{"x":1}')),'Проверьте строку накоплений');
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,1,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z',10)-'tranId')),'Проверьте строку накоплений');
+ -- Вторая страница: APPROVED чека 9002 (CANCELLED был раньше) и CANCELLED чека 9011
+ -- (APPROVED был раньше) — оба чека учтены.
+ x:=public.crm_guest_qr_accruals_save(v,8,2,jsonb_build_array(pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,true,'t9002a'),pg_temp.acc(804,9011,'2026-11-26T12:05:00.000Z',700,false,'t9011c')),false);
+ select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
+ if s.checks<>3 or s.turnover<>1750.5 or s.last_check_at<>'2026-11-25T18:00:00Z' then raise exception 'approve after cancel: %',to_jsonb(s);end if;
+ select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=804;
+ if s.checks<>1 or s.turnover<>700 or s.first_check_at<>'2026-11-26T12:00:00Z' then raise exception 'cancel op after approve: %',to_jsonb(s);end if;
  -- Конец полного прохода: без пустой страницы, с неверным числом строк — отказ.
  perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,10,1,%L,true,11)',v,jsonb_build_array(pg_temp.acc(801,9010,'2026-09-01T00:00:00Z',10))),'Полный проход накоплений Quick Resto не подтверждён');
  perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,10,0,%L,true,9)',v,'[]'),'Число строк прохода накоплений Quick Resto не совпало');
@@ -138,39 +150,52 @@ declare v uuid:=current_setting('test.vp')::uuid;x jsonb;s private.crm_guest_qr_
  x:=public.crm_guest_qr_accruals_save(v,10,0,'[]',true,10);
  if x->>'phase' is distinct from 'incremental' or x->>'offset' is distinct from '0' or (x->>'cursor')::timestamptz<>'2026-11-28T12:00:00Z' or x->'fullReadAt'='null' or x->>'passRows' is distinct from '10' then raise exception 'last page: %',x;end if;
  x:=public.crm_guest_qr_accrual_state(v);
- if x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '10' then raise exception 'pass rows: %',x;end if;
- select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
- if s.checks<>3 or s.turnover<>1750.5 or s.last_check_at<>'2026-11-25T18:00:00Z' then raise exception 'late approve: %',to_jsonb(s);end if;
+ if x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '10' or x->>'fullPassSkipped' is distinct from '1' or x->>'lastPassSkipped' is distinct from '1' then raise exception 'pass rows: %',x;end if;
+ -- Порядок наоборот на другом чтении (9011: CANCELLED, затем APPROVED той же другой
+ -- операции) — счёт тот же.
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(804,9011,'2026-11-26T12:05:00.000Z',700,false,'t9011c')));
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(804,9011,'2026-11-26T12:00:00.000Z',700,true,'t9011a')));
+ if (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=804)<>1 then raise exception 'order of operations matters';end if;
  -- Дочитывание: новые строки, курсор сдвигается только в конце прохода; пустая страница не нужна.
  x:=public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(802,9006,'2026-11-30T10:00:00.000Z',100)),false);
- if (x->>'cursor')::timestamptz<>'2026-11-28T12:00:00Z' or x->>'offset' is distinct from '1' then raise exception 'incremental middle: %',x;end if;
- x:=public.crm_guest_qr_accruals_save(v,1,1,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300)),true,2);
+ if x->>'offset' is distinct from '1' then raise exception 'incremental middle: %',x;end if;
+ x:=public.crm_guest_qr_accruals_save(v,1,1,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,true,'t9004')),true,2);
  if (x->>'cursor')::timestamptz<>'2026-11-30T10:00:00Z' or (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>2 then raise exception 'incremental end: %',x;end if;
  x:=public.crm_guest_qr_accrual_state(v);
- if x->>'lastRunAt' is null or x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '2' then raise exception 'state after incremental: %',x;end if;
- -- Повторное чтение: чек 9004 клиента 802 отменён задним числом — снимается со счёта;
- -- повтор той же строки ничего не меняет; снова APPROVED — возвращается.
- perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,false)));
+ if x->>'lastRunAt' is null or x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '2' or x->>'lastPassSkipped' is distinct from '0' then raise exception 'state after incremental: %',x;end if;
+ -- Единственная операция чека 9004 перечитана CANCELLED — чек снят; повтор ничего не
+ -- меняет; снова APPROVED — возвращается.
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,false,'t9004')));
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=802;
- if s.checks<>1 or s.turnover<>100 or s.first_check_at<>'2026-11-30T10:00:00Z' then raise exception 'late cancel: %',to_jsonb(s);end if;
- x:=pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,false)));
+ if s.checks<>1 or s.turnover<>100 or s.first_check_at<>'2026-11-30T10:00:00Z' or not s.ever_checked then raise exception 'late cancel: %',to_jsonb(s);end if;
+ x:=pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,false,'t9004')));
  if x->>'saved' is distinct from '0' or (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>1 then raise exception 'repeated cancel changed: %',x;end if;
- perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300)));
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300,true,'t9004')));
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=802;
  if s.checks<>2 or s.turnover<>400 then raise exception 'approved again: %',to_jsonb(s);end if;
- raise notice 'PASS: accruals count distinct approved checks, repeat does not double, full pass needs confirmation, late cancel uncounts';
+ -- Операция перечитана под другим клиентом: пересчитываются оба, прежний может уйти в 0.
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(806,9007,'2026-11-27T12:00:00.000Z',-200,true,'t9007')));
+ select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=803;
+ if s.checks<>0 or s.turnover<>0 or s.first_check_at is not null or not s.ever_checked then raise exception 'old owner not recomputed: %',to_jsonb(s);end if;
+ select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=806;
+ if s.checks<>1 or s.turnover<>-200 then raise exception 'new owner not recomputed: %',to_jsonb(s);end if;
+ raise notice 'PASS: accruals: operations order-independent, repeat does not double, late cancel uncounts, owner change recomputes both, full pass needs confirmation';
 end $$;
 
--- Пустой полный проход не закрывается: иначе «без чеков» стали бы все клиенты.
+-- Пустой полный проход и проход без операций не закрываются: иначе «без чеков» стали бы
+-- все клиенты.
 do $$
 declare v uuid:=current_setting('test.vz')::uuid;begin
  perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,0,0,%L,true,0)',v,'[]'),'Полный проход накоплений Quick Resto пустой');
+ -- Строки были, но все с невозможной датой — операций нет.
+ perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(900,9201,'1999-12-31T00:00:00.000Z',100)),false);
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,1,0,%L,true,1)',v,'[]'),'Полный проход накоплений Quick Resto не дал ни одной операции');
  if private.crm_guest_qr_no_checks(v,901) or exists(select 1 from private.crm_guest_qr_accrual_reads where venue_id=v and full_read_at is not null) then raise exception 'empty pass completed';end if;
  -- Одна страница накоплений, проход не закончен — «неизвестно».
  perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(900,9200,'2026-11-30T12:00:00.000Z',100)),false);
  if private.crm_guest_qr_no_checks(v,901) then raise exception 'no checks before full read';end if;
  delete from private.crm_guest_qr_accrual_reads where venue_id=v;delete from private.crm_guest_qr_checks where venue_id=v;delete from private.crm_guest_qr_stats where venue_id=v;
- raise notice 'PASS: empty or unfinished pass leaves «no checks» unknown';
+ raise notice 'PASS: empty, operation-less or unfinished pass leaves «no checks» unknown';
 end $$;
 
 -- «С нами с»: самое раннее из карточки, регистрации в Quick Resto и первого чека.
@@ -236,7 +261,7 @@ end $$;
 do $$
 declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw')::uuid;vz uuid:=current_setting('test.vz')::uuid;u uuid:=current_setting('test.u')::uuid;
  g_plain uuid;g_plain2 uuid;g_welcome uuid;g_notion uuid;g_glide uuid;g_legacy uuid;g_res uuid;g_edit uuid;g_local uuid;g_note uuid;g_checks uuid;g_other uuid;
- g_friend uuid;g_notdup uuid;g_merged uuid;g_logins uuid;g_cars uuid;g_silver uuid;g_keyless uuid;keep uuid[];x jsonb;begin
+ g_friend uuid;g_notdup uuid;g_merged uuid;g_logins uuid;g_cars uuid;g_silver uuid;g_cancelled uuid;g_nogroup uuid;vq uuid;g_keyless uuid;keep uuid[];x jsonb;begin
  -- Гость «как из сохранения чтения»: карточка, связь, история source_created.
  create function pg_temp.qr_guest(v uuid,q bigint,k text default null,grp bigint default null) returns uuid language plpgsql as $f$
  declare g uuid;a uuid:=(select account_id from public.venues where id=v);begin
@@ -264,15 +289,26 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  g_cars:=pg_temp.qr_guest(v,973);update private.crm_guests set cars='{А123ВС77}' where id=g_cars;
  -- Скидочная группа выставлена руками — гость наш и без чеков.
  g_silver:=pg_temp.qr_guest(v,974,null,4);
+ -- Единственный чек был APPROVED, потом его отменили: чеков нет, но гость не удаляется.
+ g_cancelled:=pg_temp.qr_guest(v,975);
+ -- Вторая связь — в заведении без справочника групп (базовой группы нет), клиент с
+ -- группой: «можно пропустить» неизвестно — гость не удаляется.
+ insert into public.venues(account_id,name)values(a,'QA qr stats Q')returning id into vq;
+ insert into private.crm_guest_sources(account_id,venue_id,provider,version,source_hash,facts,groups)values(a,vq,repeat('a',64),1,'qa','[]','[]');
+ perform pg_temp.full_read(vq,jsonb_build_array(pg_temp.acc(990,9401,'2026-11-30T12:00:00.000Z',100)));
+ g_nogroup:=pg_temp.qr_guest(v,976);
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values(a,vq,g_nogroup,976,pg_temp.fact(976,'QA cleanup 976',null,1)-'id');
  -- Гость без ключа с тем же номером, что у удаляемого: номер переходит к нему.
  insert into private.crm_guests(account_id,venue_id,local_data,created_by)values(a,v,'{"name":"QA keyless","contacts":"+7 903 555-77-88"}',u)returning id into g_keyless;
- keep:=array[g_notion,g_glide,g_legacy,g_res,g_edit,g_local,g_note,g_checks,g_other,g_friend,g_notdup,g_merged,g_logins,g_cars,g_silver,g_keyless];
+ keep:=array[g_notion,g_glide,g_legacy,g_res,g_edit,g_local,g_note,g_checks,g_other,g_friend,g_notdup,g_merged,g_logins,g_cars,g_silver,g_cancelled,g_nogroup,g_keyless];
  -- До полного прочтения накоплений удалять некого.
  x:=public.crm_guest_qr_cleanup_preview(v);
- if x is distinct from '{"candidates":0,"clientsWithChecks":0,"checksCounted":0,"fullReadAt":null,"passRows":null}'::jsonb then raise exception 'preview before full read: %',x;end if;
- perform pg_temp.full_read(v,jsonb_build_array(pg_temp.acc(967,9301,'2026-11-30T12:00:00.000Z',100)));
+ if x is distinct from '{"candidates":0,"clientsWithChecks":0,"checksCounted":0,"fullReadAt":null,"passRows":null,"skippedRows":null}'::jsonb then raise exception 'preview before full read: %',x;end if;
+ perform pg_temp.full_read(v,jsonb_build_array(pg_temp.acc(967,9301,'2026-11-30T12:00:00.000Z',100),pg_temp.acc(975,9302,'2026-11-29T12:00:00.000Z',100,true,'t975')));
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(975,9302,'2026-11-29T12:00:00.000Z',100,false,'t975')));
+ if (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=975)<>0 then raise exception 'cancelled check still counted';end if;
  x:=public.crm_guest_qr_cleanup_preview(v);
- if x->>'candidates' is distinct from '3' or x->>'clientsWithChecks' is distinct from '1' or x->>'checksCounted' is distinct from '1' or x->>'passRows' is distinct from '1' or x->'fullReadAt'='null' then raise exception 'preview: %',x;end if;
+ if x->>'candidates' is distinct from '3' or x->>'clientsWithChecks' is distinct from '1' or x->>'checksCounted' is distinct from '1' or x->>'passRows' is distinct from '2' or x->>'skippedRows' is distinct from '0' or x->'fullReadAt'='null' then raise exception 'preview: %',x;end if;
  -- Число не совпало — ничего не удалено.
  perform pg_temp.fails(format('select public.crm_guest_qr_cleanup(%L,4)',v),'Гостей без чеков сейчас 3, а не 4');
  if (select count(*) from private.crm_guests where id in(g_plain,g_plain2,g_welcome))<>3 then raise exception 'mismatch deleted guests';end if;

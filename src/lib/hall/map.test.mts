@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mapGuestHit, mapHallDay, sameHallDay } from "./map.ts";
+import { dayGuestIds, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -176,4 +176,23 @@ test("sameHallDay: only «now» is ignored; carry-over, unclosed, clock count", 
   assert.equal(sameHallDay(a, mapHallDay({ ...base, unclosed: { count: 2, firstDate: "2026-11-27" } })), false);
   assert.equal(sameHallDay(a, mapHallDay({ ...base, dayStartHour: 10 })), false);
   assert.equal(sameHallDay(a, mapHallDay({ ...base, timezone: "Europe/Samara" })), false);
+});
+
+test("фото и прошлый визит гостей дня: один список гостей, склейка по id", () => {
+  const g = (id: string, name: string) => ({ ...guest({}), id, name });
+  const at = "2026-11-28T17:00:00Z";
+  const d = mapHallDay(day([
+    reservation(at, g("g1", "Марина"), { id: "r1", guestId: "g1" }),
+    reservation(at, g("g1", "Марина"), { id: "r2", guestId: "g1" }),
+    reservation(at, null, { id: "r3", guestId: null }),
+    reservation(at, g("g2", "Олег"), { id: "r4", guestId: "g2" }),
+  ]));
+  assert.deepEqual(dayGuestIds(d), ["g1", "g2"]);
+  const next = withGuestExtras(d, new Map([["g1", { photoUrl: "/api/media?x", lastVisit: "2026-11-20" }]]));
+  assert.equal(next.reservations[0].guest?.photoUrl, "/api/media?x");
+  assert.equal(next.reservations[1].guest?.lastVisit, "2026-11-20");
+  assert.equal(next.reservations[2].guest, null);
+  assert.equal(next.reservations[3].guest?.photoUrl, null);
+  assert.equal(next.reservations[3].guest?.lastVisit, null);
+  assert.equal(withGuestExtras(d, new Map()), d);
 });

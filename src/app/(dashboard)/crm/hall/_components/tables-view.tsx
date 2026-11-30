@@ -169,6 +169,7 @@ export function TablesView() {
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
                   variant={hall.cardVariant}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}

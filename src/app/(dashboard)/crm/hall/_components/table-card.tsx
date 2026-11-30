@@ -13,6 +13,7 @@ import { countRu } from "@/lib/format/plural";
 import type { HallCardVariant } from "@/lib/hall/view-prefs";
 import { cn } from "@/lib/utils";
 import type { TableFit } from "./hall-context";
+import { useGuestPrefetch } from "./use-guest-prefetch";
 
 export const NO_GUEST = "Гость без резерва";
 
@@ -54,6 +55,7 @@ export function TableCard({
   onBook,
   onArrive,
   onOpen,
+  onOpenGuest,
   variant = "classic",
   onReopen,
   reopening = false,
@@ -79,6 +81,8 @@ export function TableCard({
   onArrive: (r: HallDayReservation) => void;
   /** Открыть мини-карточку резерва. */
   onOpen: (r: HallDayReservation) => void;
+  /** Открыть полную карточку гостя (клик по имени); нет — имя открывает резерв. */
+  onOpenGuest?: (r: HallDayReservation) => void;
   /** Вид карточки: «Классика» или «Акцент» (`HALL_CARD_VARIANTS`). */
   variant?: HallCardVariant;
   /** Закрытый на сегодня стол — снова в работу. */
@@ -91,6 +95,8 @@ export function TableCard({
   const clickable = interactive && free;
   const activate = canSeat ? onSeat : onBook;
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
+  // Имя гостя (синеет при наведении) — сразу карточка гостя; остальная карточка — резерв.
+  const openName = open && main?.guest && onOpenGuest ? () => onOpenGuest(main) : open;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
   const soon = isToday && soonFree(model);
@@ -174,7 +180,7 @@ export function TableCard({
       </div>
 
       <div className="h-[92px] min-w-0 px-4 pt-3.5">
-        <CardBody model={model} onOpen={open} reason={table.closedReason} />
+        <CardBody model={model} onOpen={openName} reason={table.closedReason} />
       </div>
 
       <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
@@ -304,6 +310,10 @@ function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
   );
 }
 
+/**
+ * Аватар гостя: фото (с правом на базу гостей) или инициалы. С фото наведение и
+ * фокус открывают крупное фото (`PersonAvatar`) — новый сотрудник узнает гостя в лицо.
+ */
 export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
   if (!guest) {
     return (
@@ -312,12 +322,14 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
       </span>
     );
   }
-  return <PersonAvatar name={guest.name} interactive={false} />;
+  return <PersonAvatar name={guest.name} src={guest.photoUrl} />;
 }
 
-/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает мини-карточку резерва. */
+/** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
 function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
   const label = guest?.name ?? NO_GUEST;
+  // Наведение на имя заранее грузит карточку гостя: нажатие откроет её без ожидания.
+  const prefetch = useGuestPrefetch(onOpen ? guest?.id : null);
   return (
     <div className="flex min-w-0 items-center gap-1">
       {onOpen ? (
@@ -325,6 +337,7 @@ function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() =>
           type="button"
           data-tip={label}
           onClick={stop(onOpen)}
+          {...prefetch}
           className="min-w-0 truncate rounded-sm text-left text-sm font-semibold outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
         >
           {label}

@@ -38,7 +38,8 @@ export type BookingPrefill = {
 };
 
 /** С каким шагом открыть мини-карточку резерва (меню действий): правка, пересадка, продление, подтверждение. */
-export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show";
+/** `guest` — сразу полная карточка гостя (клик по имени гостя на карточке стола и в «Списке»). */
+export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show" | "guest";
 
 /** Подходит ли стол под условия подбора (`fitsTable`). */
 export type TableFit = ReturnType<typeof fitsTable>;
@@ -47,7 +48,7 @@ export type HallContextValue = HallDayState & {
   venueId: string;
   /** Право править справочник столов (пустой зал ведёт в карточку заведения). */
   canEditTables: boolean;
-  /** Право открыть базу гостей: ссылка «Карточка гостя ›» в мини-карточке брони. */
+  /** Право открыть базу гостей: кнопка «Карточка гостя» в мини-карточке резерва. */
   canViewGuests: boolean;
   /** Дата из адреса; null — «сегодня». */
   date: string | null;

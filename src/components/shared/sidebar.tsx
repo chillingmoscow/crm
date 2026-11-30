@@ -454,11 +454,11 @@ function SidebarBody({
           расхождение видно на стыке с KbTreeNav «Корзина» (тоже h-16),
           линии border-top перестают совпадать по горизонтали. */}
       {workstation ? (
-        // Меню профиля на станции нет: кто вошёл и выход — на виду. Высота
-        // не 64px: станции не открывают базу знаний, стыковать не с чем.
+        // Меню профиля на станции нет: кто вошёл и выход — на виду. В
+        // свёрнутом меню аватар и выход стоят друг под другом — подвал выше.
         <SidebarFooter
-          data-station=""
-          className={cn("border-t border-sidebar-border p-2 group-data-[collapsible=icon]:p-3", modern && appearance.modernFooter)}
+          data-station-stack={collapsed ? "" : undefined}
+          className={cn("h-16 border-t border-sidebar-border p-2 group-data-[collapsible=icon]:h-auto group-data-[collapsible=icon]:p-3", modern && appearance.modernFooter)}
         >
           <StationSidebarFooter collapsed={collapsed} />
         </SidebarFooter>

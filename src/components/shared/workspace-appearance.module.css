@@ -31,9 +31,9 @@
   height: 80px;
   padding: 12px;
 }
-/* Станция: под именем — кнопка «Завершить работу», подвал выше. */
-.workspace [data-sidebar="footer"][data-station],
-.modernFooter[data-station] {
+/* Станция в свёрнутом меню: аватар и выход друг под другом, подвал выше. */
+.workspace [data-sidebar="footer"][data-station-stack],
+.modernFooter[data-station-stack] {
   height: auto;
 }
 .workspace [data-dashboard-topbar] {

@@ -63,7 +63,8 @@ export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
 }
 
 /**
- * Подвал меню на станции: кто вошёл и «Завершить работу» на виду.
+ * Подвал меню на станции: кто вошёл («Работает сейчас») и выход на виду —
+ * квадратная кнопка справа с подсказкой «Завершить работу».
  *
  * Экран на станции не блокируется, поэтому аватар с именем вошедшего — то,
  * что не даёт следующему за стойкой работать под чужим именем (дизайн
@@ -102,17 +103,25 @@ export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
   }
 
   return (
-    <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 py-1">
-      <span ref={avatarRef} className="inline-flex">
+    <div className="flex w-full items-center gap-2.5">
+      <span ref={avatarRef} className="inline-flex shrink-0">
         <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
       </span>
-      <span ref={nameRef} className="truncate text-[13px] font-semibold leading-tight">
-        {name}
+      <span ref={nameRef} className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm font-semibold leading-tight">{name}</span>
+        <span className="truncate text-xs leading-tight text-muted-foreground">Работает сейчас</span>
       </span>
-      <Button variant="outline" size="sm" disabled={pending} onClick={end} className="col-start-2 w-full">
-        <LogOut />
-        Завершить работу
-      </Button>
+      <IconTooltip label="Завершить работу" side="top">
+        <button
+          type="button"
+          aria-label="Завершить работу"
+          disabled={pending}
+          onClick={end}
+          className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-input bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+        >
+          <LogOut className="size-4" />
+        </button>
+      </IconTooltip>
     </div>
   );
 }

@@ -357,8 +357,15 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         <>
           {/* Неявку база принимает только после начала брони — до него кнопки нет. */}
           {/* Пересаживают только тех, кто уже сидит; стол резерва меняют в «Изменить». */}
-          <Button variant="outline" disabled={busy} onClick={() => openConfirm("cancel")}>Отменить резерв</Button>
-          {isToday && nowMin >= r.startMin && <Button variant="outline" disabled={busy} onClick={() => openConfirm("no_show")}>Не пришли</Button>}
+          {/* Четыре текстовые кнопки в подвал не влезают: отмена и неявка — значками с подсказкой. */}
+          <Button variant="outline" size="icon" className="shrink-0" disabled={busy} aria-label="Отменить резерв" data-tip="Отменить резерв" onClick={() => openConfirm("cancel")}>
+            <Ban />
+          </Button>
+          {isToday && nowMin >= r.startMin && (
+            <Button variant="outline" size="icon" className="shrink-0" disabled={busy} aria-label="Не пришли" data-tip="Не пришли" onClick={() => openConfirm("no_show")}>
+              <UserX />
+            </Button>
+          )}
           <Button variant="outline" disabled={busy} onClick={() => { edit.begin(); setMode("edit"); }}>Изменить</Button>
           {isToday && (
             <Button

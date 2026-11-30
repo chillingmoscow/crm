@@ -96,6 +96,9 @@ declare w uuid;s uuid:=gen_random_uuid();s2 uuid:=gen_random_uuid();s3 uuid:=gen
   (s3,pg_temp.id('a'),pg_temp.id('va'),w,pg_temp.id('ud'),d),
   (s4,pg_temp.id('a'),pg_temp.id('va'),w,pg_temp.id('o'),d);
  perform set_config('test.'||k,v::text,true)from(values('w',w),('s',s),('s2',s2),('s3',s3),('s4',s4))x(k,v);
+ -- Подключение интеграции аккаунта (только владельцу, политики *_owner_*).
+ insert into public.integration_connections(account_id,provider,login,password_encrypted,password_iv,password_tag,created_by)
+  values(pg_temp.id('a'),'qa_ws_probe','qa','x','x','x',pg_temp.id('o'));
  -- Уведомление о госте для хостес.
  insert into public.notifications(user_id,venue_id,type,category,title)values(pg_temp.id('uh'),pg_temp.id('va'),'crm.guest.birthday','crm','QA день рождения');
 end $$;
@@ -182,6 +185,9 @@ declare c text;bad text;begin
  perform pg_temp.ok(public.is_account_owner(pg_temp.id('a')),'owner off station: is_account_owner');
  perform pg_temp.ok(public.has_venue_permission(pg_temp.id('vb'),'org.manage_venues'),'owner off station: has_venue_permission in vb');
  perform pg_temp.ok(public.crm_guest_notification_visible(pg_temp.id('vb')),'owner off station: guest notification of vb');
+ update public.venues set archived_at=now() where id=pg_temp.id('vb');
+ perform pg_temp.ok(not public.crm_guest_notification_visible(pg_temp.id('vb')),'owner off station: guest notification of archived vb');
+ update public.venues set archived_at=null where id=pg_temp.id('vb');
 
  perform pg_temp.as_(pg_temp.id('o'),pg_temp.id('s4'));
  perform pg_temp.ok(pg_temp.granted()=pg_temp.set_codes(),'owner on station: exactly the set: '||pg_temp.granted()::text);
@@ -196,7 +202,31 @@ declare c text;bad text;begin
  -- Обходы через is_account_owner закрыты: исключения из правил гостя (441).
  perform pg_temp.fails(format('select private.crm_validate_guest_patch(%L::jsonb,%L,%L)','{"benefits":["x"]}',pg_temp.id('a'),pg_temp.id('va')),
   'Исключения из правил меняет только владелец');
- raise notice 'PASS: owner_on_station';
+ perform pg_temp.ok(public.is_station_session(),'owner on station: is_station_session');
+ raise notice 'PASS: owner_on_station (functions)';
+end $$;
+-- Прямые запросы владельца: политики с проверкой владельца закрыты на станции.
+do $$begin perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());end $$;
+set local role authenticated;
+do $$declare n integer;begin
+ if (select count(*) from public.integration_connections where provider='qa_ws_probe')<>1 then raise exception 'FAIL: owner off station: integration hidden';end if;
+ if public.is_station_session() then raise exception 'FAIL: off station: is_station_session';end if;
+ raise notice 'PASS: owner_on_station (off station, RLS)';
+end $$;
+reset role;
+do $$begin perform pg_temp.as_(pg_temp.id('o'),pg_temp.id('s4'));end $$;
+set local role authenticated;
+do $$declare n integer;begin
+ if (select count(*) from public.integration_connections)<>0 then raise exception 'FAIL: owner on station reads integration_connections';end if;
+ update public.integration_connections set login='hacked' where provider='qa_ws_probe';
+ get diagnostics n=row_count;
+ if n<>0 then raise exception 'FAIL: owner on station updated integration_connections: %',n;end if;
+ perform pg_temp.fails('insert into public.accounts(name,owner_id) values(''QA ws'',auth.uid())','row-level security');
+ raise notice 'PASS: owner_on_station (on station, RLS)';
+end $$;
+reset role;
+do $$begin
+ perform pg_temp.ok((select login from public.integration_connections where provider='qa_ws_probe')='qa','integration changed from station');
 end $$;
 
 -- shift_access: кальянщик без доступа, смена сегодня в роли хостес.
@@ -227,6 +257,12 @@ declare c record;d date:=private.crm_venue_today(pg_temp.id('va'));st timestampt
  perform pg_temp.ok(not exists(select 1 from public.permissions where code like 'crm.%' and public.has_permission(code)),'hookah shift off station: crm.*');
  perform pg_temp.ok(public.has_permission('schedule.view_all'),'hookah shift off station: own schedule.view_all');
  perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',pg_temp.id('va')),'Только с рабочей станции заведения');
+ -- Уволенный сотрудник со сменой сегодня — набора нет.
+ update public.user_venue_roles set fired_at=now() where user_id=pg_temp.id('uk') and venue_id=pg_temp.id('va');
+ perform pg_temp.as_(pg_temp.id('uk'),pg_temp.id('s2'));
+ perform pg_temp.ok(pg_temp.granted()='{}','fired user with shift: '||pg_temp.granted()::text);
+ update public.user_venue_roles set fired_at=null where user_id=pg_temp.id('uk') and venue_id=pg_temp.id('va');
+ perform pg_temp.ok(public.has_permission('crm.view_reservations'),'unfired user with shift lost the set');
  -- Неопубликованная смена.
  update public.schedule_shifts set published=false where id=sh;
  perform pg_temp.as_(pg_temp.id('uk'),pg_temp.id('s2'));

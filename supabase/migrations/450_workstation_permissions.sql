@@ -12,7 +12,8 @@
 --   * правило private.ws_perm_in встраивается в has_permission, list_my_permissions,
 --     has_venue_permission и в кэш 237 (pgrst_pre_request), поэтому все существующие
 --     политики начинают соблюдать его без переписывания;
---   * is_account_owner в сессии станции — false: владелец на станции не владелец;
+--   * is_account_owner в сессии станции — false: владелец на станции не владелец; политики
+--     с прямым owner_id = auth.uid() переведены на is_account_owner (раздел 6а);
 --   * заведение сессии станции подменяет активное заведение профиля;
 --   * уведомления о гостях получают и те, у кого доступ к станции (видят их на станции).
 --
@@ -143,7 +144,11 @@ create function private.ws_has_access(u uuid,v uuid,d date) returns boolean
    join public.role_permissions rp on rp.role_id=uvr.role_id and rp.granted
    join public.permissions p on p.id=rp.permission_id and p.code='workstation.access'
    where uvr.user_id=u and uvr.venue_id=v and uvr.status='active')
-  or (d is not null and exists(select 1 from private.ws_day_bounds(v,d)b
+  -- Смена открывает доступ только действующему сотруднику заведения: уволенному
+  -- оставшаяся в графике смена ничего не даёт.
+  or (d is not null and exists(select 1 from public.user_venue_roles m
+    where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null)
+   and exists(select 1 from private.ws_day_bounds(v,d)b
    join public.schedule_shifts s on s.user_id=u and s.venue_id=v and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
    join public.role_permissions rp on rp.role_id=s.role_id and rp.granted
    join public.permissions p on p.id=rp.permission_id and p.code='workstation.access')))
@@ -358,28 +363,33 @@ end
 $fn$;
 
 -- 5. Гости: уведомления (решение Павла 30.11.2026) — прежним получателям и тем, у кого
--- доступ к станции в заведении по своей роли (без учёта смены). Видны они в обычной
--- сессии — по прежнему правилу (владелец или crm.view_guests в заведении уведомления);
--- в сессии станции — в её заведении тем, у кого доступ сегодня. Web push для crm.guest.*
--- выключен в 292 (pushed_at=now()), других каналов нет.
-create or replace function private.crm_guest_recipient(v uuid,u uuid) returns boolean
+-- доступ к станции в заведении по своей роли (без учёта смены). В обычной сессии видны по
+-- прежнему правилу (crm_guest_recipient_own — тело 292); в сессии станции — в её
+-- заведении тем, у кого доступ сегодня. Web push для crm.guest.* выключен в 292
+-- (pushed_at=now()), других каналов нет.
+create function private.crm_guest_recipient_own(v uuid,u uuid) returns boolean
  language sql stable security definer set search_path='' as $fn$
  select u is not null and exists(select 1 from public.venues ve join public.accounts a on a.id=ve.account_id join auth.users au on au.id=u
   where ve.id=v and ve.archived_at is null and(au.banned_until is null or au.banned_until<=now())
-   and(a.owner_id=u
-    or exists(select 1 from public.user_venue_roles m join public.roles r on r.id=m.role_id join public.role_permissions rp on rp.role_id=r.id and rp.granted
-     join public.permissions p on p.id=rp.permission_id and p.code='crm.view_guests'
-     where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null and(r.venue_id=v or r.venue_id is null))
-    or (exists(select 1 from public.user_venue_roles m where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null)
-     and private.ws_has_access(u,v,null))))
+   and(a.owner_id=u or exists(select 1 from public.user_venue_roles m join public.roles r on r.id=m.role_id join public.role_permissions rp on rp.role_id=r.id and rp.granted
+    join public.permissions p on p.id=rp.permission_id and p.code='crm.view_guests'
+    where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null and(r.venue_id=v or r.venue_id is null))))
+$fn$;
+revoke all on function private.crm_guest_recipient_own(uuid,uuid) from public,anon,authenticated,service_role;
+
+create or replace function private.crm_guest_recipient(v uuid,u uuid) returns boolean
+ language sql stable security definer set search_path='' as $fn$
+ select private.crm_guest_recipient_own(v,u)
+  or (u is not null and exists(select 1 from public.venues ve join auth.users au on au.id=u
+   where ve.id=v and ve.archived_at is null and(au.banned_until is null or au.banned_until<=now())
+    and exists(select 1 from public.user_venue_roles m where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null))
+   and private.ws_has_access(u,v,null))
 $fn$;
 revoke all on function private.crm_guest_recipient(uuid,uuid) from public,anon,authenticated,service_role;
 
 create or replace function public.crm_guest_notification_visible(p_venue uuid)
 returns boolean language sql stable security definer set search_path='' as $fn$
- select case when c.station is null
-  then exists(select 1 from public.venues ve join public.accounts a on a.id=ve.account_id where ve.id=p_venue and a.owner_id=(select auth.uid()))
-   or private.ws_own((select auth.uid()),p_venue,'crm.view_guests')
+ select case when c.station is null then private.crm_guest_recipient_own(p_venue,(select auth.uid()))
   else p_venue=c.venue and private.ws_has_access((select auth.uid()),p_venue,c.business_date)
  end
  from private.ws_context() c
@@ -421,6 +431,42 @@ revoke all on function private.crm_hall_access(uuid,text) from public,anon,authe
 revoke all on function private.crm_hall_device_allowed(uuid) from public,anon,authenticated,service_role;
 revoke all on function private.crm_guest_access(uuid,text[]) from public,anon,authenticated,service_role;
 
+-- 6а. Политики, где владелец проверялся прямым owner_id = auth.uid(), — через
+-- is_account_owner, который в сессии станции отвечает false. Вне станции смысл тот же.
+-- Пересоздаём целиком, а не replace() по тексту: на проде политики хранят uid(), локально
+-- auth.uid(). Не трогаем: accounts_select (свой аккаунт видит и любой сотрудник),
+-- accounts_update_owner (ещё и has_permission('org.manage_account') — на станции его нет),
+-- storage avatars_* (owner_id там — автор файла, а не владелец аккаунта).
+create function public.is_station_session() returns boolean
+ language sql stable security definer set search_path=public,pg_catalog as $fn$
+ select (private.ws_context()).station is not null
+$fn$;
+revoke all on function public.is_station_session() from public,anon;
+grant execute on function public.is_station_session() to authenticated;
+
+-- Новый аккаунт со станции не заводят.
+create policy accounts_insert_not_station on public.accounts as restrictive for insert to authenticated
+ with check (not (select public.is_station_session()));
+
+do $$declare t text;begin
+ foreach t in array array['integration_connections','integration_external_snapshots','integration_import_runs','external_entity_links'] loop
+  execute format('drop policy %I on public.%I',t||'_owner_select',t);
+  execute format('drop policy %I on public.%I',t||'_owner_insert',t);
+  execute format('drop policy %I on public.%I',t||'_owner_update',t);
+  execute format('create policy %I on public.%I for select using (public.is_account_owner(account_id))',t||'_owner_select',t);
+  execute format('create policy %I on public.%I for insert with check (public.is_account_owner(account_id))',t||'_owner_insert',t);
+  execute format('create policy %I on public.%I for update using (public.is_account_owner(account_id))',t||'_owner_update',t);
+ end loop;
+end $$;
+
+drop policy departments_select_archived_owner on public.departments;
+create policy departments_select_archived_owner on public.departments for select
+ using (archived_at is not null and public.is_account_owner(public.venue_account_id(venue_id)));
+
+drop policy roles_select_archived_owner on public.roles;
+create policy roles_select_archived_owner on public.roles for select
+ using (archived_at is not null and venue_id is not null and public.is_account_owner(public.venue_account_id(venue_id)));
+
 -- 7. Право доступа — системной роли владельца (владелец может всё), остальным — нет.
 -- После функций выше: триггер журнала role_permissions читает get_active_account_id.
 insert into public.role_permissions(role_id,permission_id,granted)
@@ -440,14 +486,23 @@ do $$declare f text;begin
  foreach f in array array['private.ws_context()','private.ws_day_bounds(uuid,date)','private.ws_own(uuid,uuid,text)',
   'private.ws_has_access(uuid,uuid,date)','private.ws_perm_in(uuid,uuid,text,uuid,uuid,date)','private.ws_perm(uuid,uuid,text)',
   'private.ws_has(text)','private.ws_perm_set(uuid,uuid)','private.ws_perm_raw(uuid,uuid,text)','private.crm_hall_access(uuid,text)',
-  'private.crm_hall_device_allowed(uuid)','private.crm_guest_access(uuid,text[])','private.crm_guest_recipient(uuid,uuid)'] loop
+  'private.crm_hall_device_allowed(uuid)','private.crm_guest_access(uuid,text[])','private.crm_guest_recipient(uuid,uuid)',
+  'private.crm_guest_recipient_own(uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;
  foreach f in array array['public.has_permission(text)','public.list_my_permissions()','public.has_venue_permission(uuid,text)',
-  'public.is_account_owner(uuid)','public.get_active_venue_id()','public.get_active_account_id()','public.crm_guest_notification_visible(uuid)'] loop
+  'public.is_account_owner(uuid)','public.get_active_venue_id()','public.get_active_account_id()','public.crm_guest_notification_visible(uuid)',
+  'public.is_station_session()'] loop
   if not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию станции не применились: %',f;end if;
  end loop;
  if has_table_privilege('authenticated','private.workstations','select') or has_table_privilege('authenticated','private.workstation_sessions','select')
   or has_table_privilege('anon','private.workstations','select') or has_table_privilege('anon','private.workstation_sessions','select') then
   raise exception 'Таблицы станций доступны снаружи';end if;
+ if has_function_privilege('anon','public.is_station_session()','execute') then raise exception 'is_station_session доступна anon';end if;
+ -- Ни одна политика public не проверяет владельца в обход is_account_owner, кроме оставленных выше.
+ if exists(select 1 from pg_policies where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%')
+   and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner')) then
+  raise exception 'Осталась политика с прямой проверкой владельца: %',(select string_agg(policyname,', ') from pg_policies
+   where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%') and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner'));
+ end if;
 end $$;

@@ -4583,6 +4583,7 @@ export type Database = {
       has_permission: { Args: { permission_code: string }; Returns: boolean }
       hide_system_role: { Args: { p_role_id: string }; Returns: undefined }
       is_account_owner: { Args: { p_account_id: string }; Returns: boolean }
+      is_station_session: { Args: never; Returns: boolean }
       kb_get_ancestors: {
         Args: { p_page_id: string }
         Returns: {

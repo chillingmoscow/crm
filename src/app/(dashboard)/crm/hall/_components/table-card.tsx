@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent, ReactNode } from "react";
+import { useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,26 @@ export const guestCount = (n: number) => countRu(n, "гость", "гостя", 
 export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
 
 /**
+ * Перетаскивание карточки в виде «Столы» (`TablesView`, правила — `src/lib/hall/drag.ts`).
+ * `source` — эту карточку тащат; `target` — куда можно бросить то, что тащат:
+ * «ok» — синяя рамка, «soon» — можно, но скоро чужой резерв (янтарная рамка, бросок
+ * спросит подтверждение), «refused» — карточка гаснет; `hover` — плашка, которую карточка
+ * показывает, пока над ней указатель («Пересадить за стол 5», «Занят 21:00–23:00»): наведение
+ * перерисовывает только эту карточку, а не весь зал; `overlay` — отказ базы после броска.
+ */
+export type CardDrag = {
+  draggable: boolean;
+  source: boolean;
+  target: "ok" | "soon" | "refused" | null;
+  hover: { tone: "ok" | "soon" | "refused"; text: string } | null;
+  overlay: { tone: "error"; text: string } | null;
+  onDragStart: (e: DragEvent<HTMLDivElement>) => void;
+  onDragEnd: () => void;
+  onDragOver: (e: DragEvent<HTMLDivElement>) => void;
+  onDrop: (e: DragEvent<HTMLDivElement>) => void;
+};
+
+/**
  * Карточка стола (вид «Столы», прототип `hostess-floor.html`). Все карточки одной
  * высоты, что бы на них ни было: шапка (номер, название, статус в одну строку),
  * тело (гость или ближайший резерв) и нижняя строка — у всех одинаковые.
@@ -39,6 +59,7 @@ export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "го
  * `fit` — итог «Подобрать стол»: подходит — синяя рамка и «Подходит на …»,
  * не подходит — карточка гаснет; `undefined` — подбор закрыт.
  * Кнопки действий видны только на широком экране: телефон — только просмотр.
+ * `drag` — перетаскивание (`CardDrag`); без него карточка не тащится и не принимает брошенное.
  */
 export function TableCard({
   table,
@@ -57,6 +78,7 @@ export function TableCard({
   onOpen,
   onOpenGuest,
   variant = "classic",
+  drag,
   onReopen,
   reopening = false,
 }: {
@@ -85,6 +107,7 @@ export function TableCard({
   onOpenGuest?: (r: HallDayReservation) => void;
   /** Вид карточки: «Классика» или «Акцент» (`HALL_CARD_VARIANTS`). */
   variant?: HallCardVariant;
+  drag?: CardDrag;
   /** Закрытый на сегодня стол — снова в работу. */
   onReopen?: () => void;
   reopening?: boolean;
@@ -98,7 +121,19 @@ export function TableCard({
   // Имя гостя (синеет при наведении) — сразу карточка гостя; остальная карточка — резерв.
   const openName = open && main?.guest && onOpenGuest ? () => onOpenGuest(main) : open;
   const fitOk = fit?.ok === true;
-  const dim = fit !== undefined && !fitOk;
+  // Пока тащат резерв, подсветка подбора уступает подсветке «куда можно бросить».
+  const dragging = drag?.target != null || drag?.source === true;
+  const dim = dragging ? drag?.target === "refused" || drag?.source === true : fit !== undefined && !fitOk;
+  // Указатель с тем, что тащат, над этой карточкой. Считаем входы и выходы, а не смотрим
+  // `relatedTarget`: Safari отдаёт его пустым, и плашка мигала бы на каждом дочернем элементе.
+  const depth = useRef(0);
+  const [over, setOver] = useState(false);
+  // Перенос кончился (плашки нет) — сброс: отпустили за пределами карточек.
+  if (over && !drag?.hover) {
+    depth.current = 0;
+    setOver(false);
+  }
+  const shown = (over && drag?.hover) || drag?.overlay || null;
   const soon = isToday && soonFree(model);
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
@@ -148,6 +183,27 @@ export function TableCard({
         e.preventDefault();
         activate();
       } : undefined}
+      draggable={drag?.draggable || undefined}
+      onDragStart={drag?.draggable ? drag.onDragStart : undefined}
+      onDragEnd={drag?.draggable ? drag.onDragEnd : undefined}
+      onDragEnter={drag ? (e) => {
+        drag.onDragOver(e);
+        depth.current += 1;
+        if (!over && drag.hover) setOver(true);
+      } : undefined}
+      onDragOver={drag ? (e) => {
+        drag.onDragOver(e);
+        if (!over && drag.hover) setOver(true);
+      } : undefined}
+      onDragLeave={drag ? () => {
+        depth.current = Math.max(0, depth.current - 1);
+        if (depth.current === 0) setOver(false);
+      } : undefined}
+      onDrop={drag ? (e) => {
+        depth.current = 0;
+        setOver(false);
+        drag.onDrop(e);
+      } : undefined}
       className={cn(
         "group relative flex h-full flex-col rounded-lg border bg-card shadow-sm",
         "transition-[transform,box-shadow,border-color,opacity] duration-300 ease-[var(--ease-soft)]",
@@ -159,9 +215,11 @@ export function TableCard({
         model.alert === "warning" && "border-amber-500/50",
         model.alert === "danger" && "border-destructive/40",
         kind === "closed" && "border-dashed bg-transparent shadow-none",
+        drag?.draggable && "cursor-grab active:cursor-grabbing",
         // «Акцент»: занятый стол подкрашен цветом статуса, слева — полоса.
         variant === "accent" && !free && kind !== "closed" && ACCENT[model.tone],
-        (fitOk || selected) && "border-brand ring-2 ring-brand/15",
+        ((fitOk && !dragging) || selected || drag?.target === "ok") && "border-brand ring-2 ring-brand/15",
+        drag?.target === "soon" && "border-amber-500 ring-2 ring-amber-500/20",
         dim && "opacity-40 shadow-none",
         flash === "brand" && "ring-4 ring-brand/30",
         // «Закрыть стол»: стол освободился — зелёная вспышка.
@@ -184,6 +242,29 @@ export function TableCard({
       </div>
 
       <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
+      {shown && <DropOverlay {...shown} />}
+    </div>
+  );
+}
+
+/**
+ * Плашка поверх карточки (как «тень» и запрет в графике, docs/design-system.md «Перетаскивание
+ * в сетке»): лежит поверх, высота карточки не меняется. Отказ базы — `role="alert"`.
+ */
+function DropOverlay({ tone, text }: { tone: "ok" | "soon" | "refused" | "error"; text: string }) {
+  return (
+    <div
+      role={tone === "error" ? "alert" : undefined}
+      aria-hidden={tone === "error" ? undefined : true}
+      className={cn(
+        "pointer-events-none absolute inset-1.5 z-[1] flex items-center justify-center rounded-md border-2 border-dashed bg-background/90 px-4 text-center text-sm font-medium leading-snug",
+        tone === "ok" ? "border-brand/70 text-brand"
+          : tone === "soon" ? "border-amber-500/70 text-amber-700 dark:text-amber-400"
+            : "border-destructive/60 text-destructive",
+        tone === "error" && "motion-step-in",
+      )}
+    >
+      {text}
     </div>
   );
 }

@@ -15,20 +15,20 @@ const like = (pattern: string, code: string) =>
       .join("")}$`,
   ).test(code);
 
-test("у каждого кода станции из миграции 448 есть фраза", () => {
+test("у каждого кода станции из миграции 451 есть фраза", () => {
   const sql = readFileSync(
-    new URL("../../../supabase/migrations/448_workstation_registration.sql", import.meta.url),
+    new URL("../../../supabase/migrations/451_workstation_registration.sql", import.meta.url),
     "utf8",
   );
   // Коды журнала — третий аргумент ws_audit; типы уведомлений (ws_notify) — отдельный список.
   const codes = [
     ...new Set([...sql.matchAll(/ws_audit\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1])),
   ];
-  assert.ok(codes.length >= 8, "коды в 448 не найдены");
+  assert.ok(codes.length >= 8, "коды в 451 не найдены");
   for (const code of codes) assert.ok(WORKSTATION_AUDIT_CODES.includes(code), `нет фразы для ${code}`);
   // И наоборот: фраз для кодов, которых база не пишет, нет.
   for (const code of WORKSTATION_AUDIT_CODES.filter((c) => c.startsWith("org.workstation.")))
-    assert.ok(codes.includes(code), `фраза для кода, которого нет в 448: ${code}`);
+    assert.ok(codes.includes(code), `фраза для кода, которого нет в 451: ${code}`);
 });
 
 test("коды станции: раздел «Организация» и категория действия", () => {
@@ -115,7 +115,7 @@ test("переключатель «только с рабочей станции
 
 test("уведомления станции зарегистрированы", () => {
   const sql = readFileSync(
-    new URL("../../../supabase/migrations/448_workstation_registration.sql", import.meta.url),
+    new URL("../../../supabase/migrations/451_workstation_registration.sql", import.meta.url),
     "utf8",
   );
   const types = [...new Set([...sql.matchAll(/ws_notify\([^;]*?'(org\.workstation\.[a-z_]+)'/g)].map((m) => m[1]))];

@@ -1,4 +1,4 @@
--- Рабочие права только на станции (миграция 447). Всё откатывается.
+-- Рабочие права только на станции (миграция 450). Всё откатывается.
 -- psql "$DB" -v ON_ERROR_STOP=1 -f supabase/tests/workstation-permissions.sql
 begin;
 -- Действовать от имени пользователя u в сессии session (session_id из JWT GoTrue).

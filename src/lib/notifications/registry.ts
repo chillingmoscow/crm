@@ -275,7 +275,7 @@ const REGISTRY: Record<string, NotificationTypeSpec> = {
     verb: null,
   },
 
-  // Рабочие станции (миграция 448 пишет категорию 'system' — раздел реестра тот же).
+  // Рабочие станции (миграция 451 пишет категорию 'system' — раздел реестра тот же).
   "org.workstation.approved": { category: "system", icon: MonitorCheck, verb: null },
   "org.workstation.blocked": { category: "system", icon: ShieldAlert, verb: null },
   "org.workstation.pin_locked": { category: "system", icon: KeyRound, verb: null },

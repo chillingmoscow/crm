@@ -1,4 +1,4 @@
--- Регистрация станции, ключ, вход по ПИНу и сессии (миграция 448). Всё откатывается.
+-- Регистрация станции, ключ, вход по ПИНу и сессии (миграция 451). Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/workstation-registration.sql
 begin;
 -- Действовать от имени пользователя u в сессии session (session_id из JWT GoTrue).

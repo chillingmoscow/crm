@@ -33,7 +33,7 @@ import { VenueDangerZone } from "./venue-danger-zone";
 import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-tables-tab";
 import { VenueMainSections } from "./venue-main-sections";
 import { WorkstationsTab } from "./workstations-tab";
-import type { WorkstationRow } from "../workstation-actions";
+import type { WorkstationRow } from "../workstation-read";
 
 export type VenueDetail = {
   id: string;
@@ -89,7 +89,7 @@ export function VenueDetailPage({
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
   /** Список станций; null — вкладка недоступна (нет права или ограниченная роль). */
-  workstations: WorkstationRow[] | null;
+  workstations: { rows: WorkstationRow[] | null } | null;
   halls: VenueHallRow[];
   tables: VenueTableRow[];
   archiveImpact: VenueArchiveImpact;
@@ -333,9 +333,9 @@ export function VenueDetailPage({
               </TabsContent>
             )}
 
-            {available.workstations && workstations && (
-              <TabsContent value="workstations">
-                <WorkstationsTab venueId={venue.id} timezone={venue.timezone} initialStations={workstations} />
+            {available.workstations && workstations && kept("workstations") && (
+              <TabsContent value="workstations" forceMount className="data-[state=inactive]:hidden">
+                <WorkstationsTab venueId={venue.id} timezone={venue.timezone} initialStations={workstations.rows} />
               </TabsContent>
             )}
 

@@ -12,7 +12,8 @@ import { listLegalEntities } from "@/lib/org/legal-entities";
 import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
 import { getVenueArchiveImpact } from "../actions";
-import { readWorkstations, type WorkstationRow } from "./workstation-actions";
+import type { WorkstationRow } from "./workstation-read";
+import { readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
 import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
 
@@ -115,13 +116,16 @@ export default async function VenueDetailServerPage({
 
   // Рабочие станции: право в этом заведении и не ограниченная роль. Второе проверяет
   // сама workstation_list (отдельного дешёвого признака нет, роль скрыта в private):
-  // отказ управляющему-ограниченной роли = «вкладки нет». Список же и есть данные вкладки.
-  let workstations: WorkstationRow[] | null = null;
+  // отказ управляющему = «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
+  let workstations: { rows: WorkstationRow[] | null } | null = null;
   if (canManageTables && !venue.archived_at) {
     try {
-      workstations = await readWorkstations(venueId);
-    } catch {
-      workstations = null;
+      workstations = { rows: await readWorkstations(venueId) };
+    } catch (error) {
+      if (!(error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL))) {
+        console.error("workstation_list", error);
+        workstations = { rows: null };
+      }
     }
   }
 

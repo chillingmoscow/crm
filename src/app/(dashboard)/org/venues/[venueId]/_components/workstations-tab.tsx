@@ -16,9 +16,8 @@ import {
   findWorkstationRequest,
   listWorkstations,
   revokeWorkstation,
-  type WorkstationRequest,
-  type WorkstationRow,
 } from "../workstation-actions";
+import type { WorkstationRequest, WorkstationRow } from "../workstation-read";
 
 const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone }> = {
   active: { label: "Работает", tone: "success" },
@@ -34,9 +33,7 @@ function blockReason(reason: string | null): string {
 
 /** Станция, которая после подтверждения ни разу не выходила на связь. */
 function neverReported(s: WorkstationRow): boolean {
-  if (!s.lastSeenAt) return true;
-  if (!s.approvedAt) return false;
-  return new Date(s.lastSeenAt).getTime() === new Date(s.approvedAt).getTime();
+  return !s.lastSeenAt;
 }
 
 export function WorkstationsTab({
@@ -46,11 +43,14 @@ export function WorkstationsTab({
 }: {
   venueId: string;
   timezone: string;
-  initialStations: WorkstationRow[];
+  /** null — список не загрузился. */
+  initialStations: WorkstationRow[] | null;
 }) {
   // Список перечитываем серверным действием: адрес карточки пишется вкладкой,
   // и обновление дерева после действия может потеряться.
-  const [stations, setStations] = useState(initialStations);
+  const [stations, setStations] = useState<WorkstationRow[] | null>(initialStations);
+  const [reloading, startReload] = useTransition();
+  const [reloadError, setReloadError] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [request, setRequest] = useState<WorkstationRequest | null>(null);
   const [name, setName] = useState("");
@@ -62,7 +62,7 @@ export function WorkstationsTab({
   const [revoking, startRevoke] = useTransition();
 
   const when = (value: string | null) => (value ? formatDayMonthTime(value, new Date(), timezone) : null);
-  const activeCount = stations.filter((s) => s.status === "active").length;
+  const activeCount = (stations ?? []).filter((s) => s.status === "active").length;
 
   const find = () => {
     setFindError(null);
@@ -93,9 +93,19 @@ export function WorkstationsTab({
         setName("");
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Не удалось обработать запрос");
-        // Запрос мог истечь или быть обработан: перечитываем список.
+        // Запрос мог истечь или быть обработан: убираем карточку и перечитываем список.
+        setRequest(null);
         void listWorkstations(venueId).then((r) => r.ok && setStations(r.data));
       }
+    });
+  };
+
+  const reload = () => {
+    setReloadError(null);
+    startReload(async () => {
+      const res = await listWorkstations(venueId);
+      if (res.ok) setStations(res.data);
+      else setReloadError(res.error);
     });
   };
 
@@ -176,7 +186,14 @@ export function WorkstationsTab({
       </ProfileSection>
 
       <ProfileSection title="Рабочие станции" description={`Активных станций: ${activeCount}`}>
-        {stations.length === 0 ? (
+        {stations === null ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-[13px] text-destructive">{reloadError ?? "Не удалось загрузить станции"}</p>
+            <Button variant="outline" size="sm" disabled={reloading} onClick={reload}>
+              {reloading ? "Загружаем…" : "Повторить"}
+            </Button>
+          </div>
+        ) : stations.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">
             Станций пока нет. Подключите первый компьютер по коду с его экрана
           </p>

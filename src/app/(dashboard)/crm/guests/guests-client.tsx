@@ -219,6 +219,7 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
   const card = useGuestCard({
     venueId: initial.venueId,
     onChanged: () => refresh(filtersRef.current),
+    canBenefitsNew: initial.canConfigure,
   });
   const { showGuest, startCreate } = card;
   const openGuest = card.openGuest;

@@ -96,7 +96,11 @@ async function loadGuestImpl(
       p_before: before ?? null,
     });
   if (r.error) throw Error(r.error.message);
-  const g = await photo(s, r.data as GuestDetail);
+  const [g, owner] = await Promise.all([
+    photo(s, r.data as GuestDetail),
+    s.db.rpc("is_account_owner", { p_account_id: s.account }),
+  ]);
+  g.canBenefits = owner.data === true;
   // «Последний визит» — прошлый, раньше сегодняшнего рабочего дня (`crm_guest_visit_extras`);
   // не получилось — без строки.
   const visits = await s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [g.id], p_before: null });

@@ -7,17 +7,17 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
-import { DrawerAvatar, DrawerSection, DrawerStatus, DrawerTimeline, DrawerTimelineItem } from "@/components/ui/drawer-blocks";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { DrawerAvatar, DrawerStatus, DrawerTimeline, DrawerTimelineItem } from "@/components/ui/drawer-blocks";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useExitValue } from "@/hooks/use-exit-value";
+import { GuestForm } from "./guest-form";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
+import { formatPhoneDisplay } from "@/lib/format/phone";
 import { lastVisitText } from "@/lib/guests/last-visit";
+import { splitContacts } from "@/lib/guests/options";
 import { formatGuestBirthday } from "@/lib/guests/source";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { cn } from "@/lib/utils";
@@ -52,6 +52,11 @@ const defaultActions: GuestCardActions = {
 };
 
 export type GuestCardChange = "create" | "update" | "archive" | "restore";
+
+/** Основание правки карточки — системное: форма его не спрашивает (журнал карточки его хранит). */
+const EDIT_REASON = "Изменено в карточке гостя";
+const CREATE_REASON = "Создание карточки гостя";
+const SYSTEM_REASONS = new Set([EDIT_REASON, CREATE_REASON]);
 
 /** То, что о госте уже известно до загрузки (из резерва): шапка карточки открывается сразу с ним. */
 export type GuestPreview = {
@@ -101,9 +106,21 @@ export function guestBirthday(g: Guest) {
 }
 /** Пустое значение — один приглушённый «—» (design-system, «Деньги, числа, даты»). */
 export const EMPTY = <span className="text-muted-foreground">—</span>;
-const show = (v: unknown) =>
+/** Контакты для просмотра: телефоны с маской, остальное как записано. */
+function contactsText(text: string | null | undefined): string {
+  const { phones, other } = splitContacts(text);
+  return [...phones.map((p) => formatPhoneDisplay(p)), other].filter(Boolean).join("\n");
+}
+const LOGIN_LABEL: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram" };
+const show = (v: unknown): string =>
   Array.isArray(v)
-    ? v.join(", ")
+    ? v
+        .map((x) =>
+          x && typeof x === "object" && "kind" in x && "value" in x
+            ? `${LOGIN_LABEL[String((x as { kind: unknown }).kind)] ?? ""}: ${String((x as { value: unknown }).value)}`
+            : String(x),
+        )
+        .join(", ")
     : typeof v === "boolean"
       ? v
         ? "Да"
@@ -186,21 +203,6 @@ export function GuestField({ label, children }: { label: string; children: React
     </label>
   );
 }
-function CollapsibleSection({ title, children }: { title: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <DrawerSection
-      title={title}
-      actions={
-        <Button type="button" variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Скрыть" : "Показать"}
-        </Button>
-      }
-    >
-      <ExpandPanel open={open}>{children}</ExpandPanel>
-    </DrawerSection>
-  );
-}
 /** «Изменённые поля» в истории карточки: кнопка с шевроном и раскрытие. */
 function HistoryChanges({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -242,23 +244,6 @@ function Value({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
-function ListInput({ value, onChange }: { value?: string[]; onChange: (values: string[]) => void }) {
-  const [text, setText] = useState(() => value?.join(", ") ?? "");
-  return (
-    <Input
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(
-          e.target.value
-            .split(",")
-            .map((x) => x.trim())
-            .filter(Boolean),
-        );
-      }}
-    />
-  );
-}
 
 export type GuestCard = {
   /** Карточка открыта (просмотр, правка или новый гость). */
@@ -297,6 +282,7 @@ export function useGuestCard({
   onClosed,
   onBack,
   allowArchive = true,
+  canBenefitsNew = false,
 }: {
   venueId: string;
   actions?: GuestCardActions;
@@ -308,6 +294,8 @@ export function useGuestCard({
   onBack?: () => void;
   /** Кнопка «В архив» / «Восстановить» в подвале просмотра. */
   allowArchive?: boolean;
+  /** Новый гость: можно ли задать «Исключения из правил» (только владелец). */
+  canBenefitsNew?: boolean;
 }): GuestCard {
   const { loadGuest, saveGuest, uploadGuestPhoto } = actions;
   const [detail, setDetail] = useState<GuestDetail | null>(null),
@@ -427,7 +415,8 @@ export function useGuestCard({
           revision: detail?.revision ?? 0,
           request: request.current,
           patch: detail ? patch : draft,
-          reason: reason || "Создание карточки гостя",
+          // Основание в форме не спрашиваем: в журнал карточки уходит системное.
+          reason: detail ? EDIT_REASON : CREATE_REASON,
         }),
       );
       request.current = crypto.randomUUID();
@@ -503,7 +492,8 @@ export function useGuestCard({
     const editable = Object.fromEntries(
       Object.entries(g.data).filter(
         ([k]) =>
-          k in guestFields && !["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"].includes(k),
+          (k in guestFields || k === "logins" || k === "faceId") &&
+          !["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"].includes(k),
       ),
     );
     setDraft({ name: "", ...editable } as GuestEditable);
@@ -551,7 +541,7 @@ export function useGuestCard({
         Отмена
       </Button>
       <Button
-        disabled={saving || !draft.name.trim() || (!detail ? false : !dirty) || (!!detail && !reason.trim())}
+        disabled={saving || !draft.name.trim() || (!detail ? false : !dirty)}
         onClick={() => void save()}
       >
         {saving ? "Сохраняем…" : "Сохранить"}
@@ -619,92 +609,7 @@ export function useGuestCard({
           onChange={(e) => void photoSelected(e.target.files?.[0])}
         />
       </div>
-      <GuestField label="Имя гостя">
-        <Input value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} maxLength={500} />
-      </GuestField>
-      <GuestField label="Телефон и другие контакты">
-        <Textarea
-          value={draft.contacts ?? ""}
-          onChange={(e) => setDraft((d) => ({ ...d, contacts: e.target.value || null }))}
-          maxLength={4000}
-        />
-      </GuestField>
-      <div className="grid grid-cols-3 gap-3">
-        {(["day", "month", "year"] as const).map((key, i) => (
-          <GuestField key={key} label={["День", "Месяц", "Год"][i]}>
-            <Input
-              type="number"
-              inputMode="numeric"
-              min={key === "year" ? 1900 : 1}
-              max={key === "day" ? 31 : key === "month" ? 12 : 2100}
-              placeholder="—"
-              value={draft[key] ?? ""}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  [key]: e.target.value ? Number(e.target.value) : null,
-                }))
-              }
-            />
-          </GuestField>
-        ))}
-      </div>
-      <p className="-mt-3 text-xs text-muted-foreground">Год рождения можно не указывать.</p>
-      {detail?.qrId && (
-        <div className="rounded-lg bg-muted/50 p-4 text-sm">
-          <span className="text-muted-foreground">Условия Quick Resto</span>
-          <div className="mt-1 font-medium">
-            {detail.data.groupTitle ?? "Без группы"}
-            {detail.data.discountPercent != null ? ` · скидка ${detail.data.discountPercent}%` : ""}
-          </div>
-        </div>
-      )}
-      {(["regular", "recognized"] as const).map((key) => (
-        <div key={key} className="flex items-center justify-between">
-          <Label htmlFor={`guest-${key}`}>{guestFields[key]}</Label>
-          <Switch
-            id={`guest-${key}`}
-            checked={draft[key] === true}
-            onCheckedChange={(checked) => setDraft((d) => ({ ...d, [key]: checked }))}
-          />
-        </div>
-      ))}
-      <GuestField label="Заметки">
-        <Textarea
-          rows={4}
-          maxLength={4000}
-          value={draft.note ?? ""}
-          onChange={(e) => setDraft((d) => ({ ...d, note: e.target.value || null }))}
-        />
-      </GuestField>
-      {detail && (
-        <GuestField label="Основание изменения">
-          <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} />
-        </GuestField>
-      )}
-      <CollapsibleSection title="Предпочтения и подробности">
-        <div className="space-y-4">
-          {(["instagram", "gender", "sociability", "work", "alcohol", "mobility"] as const).map((key) => (
-            <GuestField key={key} label={guestFields[key]}>
-              <Input
-                value={draft[key] ?? ""}
-                maxLength={4000}
-                onChange={(e) =>
-                  setDraft((d) => ({
-                    ...d,
-                    [key]: e.target.value || null,
-                  }))
-                }
-              />
-            </GuestField>
-          ))}
-          {(["personality", "hobbies", "channels", "benefits"] as const).map((key) => (
-            <GuestField key={key} label={guestFields[key]}>
-              <ListInput value={draft[key]} onChange={(values) => setDraft((d) => ({ ...d, [key]: values }))} />
-            </GuestField>
-          ))}
-        </div>
-      </CollapsibleSection>
+      <GuestForm draft={draft} setDraft={setDraft} isNew={!detail} canBenefits={detail ? detail.canBenefits === true : canBenefitsNew} />
     </fieldset>
   ) : detail ? (
     <>
@@ -735,11 +640,15 @@ export function useGuestCard({
                     "photoPath",
                     "issues",
                     "sourceMissing",
-                  ].includes(k) && detail.data[k as keyof GuestEditable] != null,
+                  ].includes(k) &&
+                  detail.data[k as keyof GuestEditable] != null &&
+                  // Признаки «нет» и пустые списки не показываем.
+                  detail.data[k as keyof GuestEditable] !== false &&
+                  !(Array.isArray(detail.data[k as keyof GuestEditable]) && (detail.data[k as keyof GuestEditable] as unknown[]).length === 0),
               )
               .map(([k, l]) => (
                 <Value key={k} label={l}>
-                  {show(detail.data[k as keyof GuestEditable])}
+                  {k === "contacts" ? contactsText(detail.data.contacts) : show(detail.data[k as keyof GuestEditable])}
                 </Value>
               ))}
           {!detail.canDetails && (
@@ -768,7 +677,7 @@ export function useGuestCard({
                 title={guestHistoryActions[h.action] ?? "Карточка обновлена"}
                 meta={`${h.actor_name} · ${dateTime(h.created_at)}`}
               >
-                {h.reason && <p className="text-muted-foreground">{h.reason}</p>}
+                {h.reason && !SYSTEM_REASONS.has(h.reason) && <p className="text-muted-foreground">{h.reason}</p>}
                 {h.before_data && (
                   <HistoryChanges>
                     <div className="mt-3 space-y-1">

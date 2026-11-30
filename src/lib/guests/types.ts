@@ -70,6 +70,8 @@ export type GuestDetail = Guest & {
   history: GuestHistory[];
   canManage: boolean;
   canDetails: boolean;
+  /** «Исключения из правил» меняет только владелец аккаунта (миграция 441). */
+  canBenefits?: boolean;
   /** Последний визит по броням, рабочая дата YYYY-MM-DD; null — визитов нет или не прочитан. */
   lastVisit?: string | null;
   /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
@@ -153,17 +155,19 @@ export const guestFields: Record<string, string> = {
   month: "Месяц рождения",
   year: "Год рождения",
   regular: "Постоянный гость",
-  recognized: "Узнаём в лицо",
+  recognized: "Узнаём в лицо (прежняя отметка)",
   sociability: "Общительность",
-  personality: "Характер",
-  hobbies: "Увлечения",
-  work: "Работа",
-  alcohol: "Предпочтения в напитках",
+  personality: "Тип личности",
+  hobbies: "Хобби",
+  work: "Место работы",
+  alcohol: "Алкоголь",
   channels: "Каналы связи",
-  benefits: "Привилегии",
+  benefits: "Исключения из правил",
   mobility: "Перемещения",
   note: "Заметки",
   photoPath: "Фотография",
+  logins: "Мессенджеры",
+  faceId: "Face ID",
   groupId: "Группа Quick Resto",
   groupTitle: "Группа",
   discountPercent: "Скидка",

@@ -5,8 +5,16 @@ import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
 import { avatarImageUrl } from "@/lib/people/avatar-thumb";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkInClock, type CheckInResult } from "@/lib/workstation/check-in-text";
 import { WS_KEY_COOKIE } from "@/lib/workstation/key";
-import { closeStationSession, openPinSession, readStation } from "@/lib/workstation/session";
+import {
+  checkInByPin,
+  checkInSelf,
+  closeStationSession,
+  openPinSession,
+  readStation,
+} from "@/lib/workstation/session";
+import { stationDay } from "@/lib/workstation/station-day";
 
 /** Кого приветствовать после входа по ПИНу. */
 export type StationPerson = {
@@ -20,14 +28,46 @@ export type StationPerson = {
 /**
  * Вход в работу по ПИНу. Возвращает, кого приветствовать (имя, инициалы,
  * фото, пол для фразы); после приветствия клиент сам переходит на «Главную».
+ * Заодно отмечает приход вошедшего, если сегодня у него смена (сбой отметки
+ * вход не отменяет).
  */
 export async function loginWithPin(pin: string): Promise<ActionResult<StationPerson>> {
   return actionResult(async () => {
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
     const result = await openPinSession(pin);
     if (!result.ok) throw new Error(result.error);
-    return readStationPerson(result.userId);
+    const [person] = await Promise.all([readStationPerson(result.userId), checkInSelf(result.userId)]);
+    return person;
   }, "Не удалось войти по ПИНу");
+}
+
+/**
+ * «Отметить приход» на станции по ПИНу сотрудника. Того, кто работает за
+ * станцией, не меняет. Время — по часам заведения станции.
+ */
+export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInResult>> {
+  return actionResult(async () => {
+    if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
+    const result = await checkInByPin(pin);
+    if (!result.ok) throw new Error(result.error);
+    const { mark } = result;
+    return {
+      status: mark.status,
+      time: checkInClock(mark.markedAt, await stationTimezone()),
+      name: mark.name,
+      gender: mark.gender,
+    };
+  }, "Не удалось отметить приход");
+}
+
+/** Пояс заведения станции; отметка уже записана, поэтому сбой чтения её не отменяет. */
+async function stationTimezone(): Promise<string> {
+  try {
+    return (await stationDay()).timezone;
+  } catch (error) {
+    console.error("checkInWithPin: пояс заведения не прочитан", error instanceof Error ? error.message : error);
+    return "Europe/Moscow";
+  }
 }
 
 /**

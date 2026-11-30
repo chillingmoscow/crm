@@ -1,10 +1,12 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { LogOut, MonitorSmartphone } from "lucide-react";
+import { LogOut, MonitorSmartphone, UserCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { PersonAvatar } from "@/components/people/person-avatar";
+import { CheckInDialog } from "./check-in-dialog";
 import { takeArrival, type WorkstationArrival } from "@/lib/workstation/arrival";
 import { useEndWork } from "./use-end-work";
 import { useWorkstationHeartbeat } from "./use-workstation-heartbeat";
@@ -28,36 +30,69 @@ export function StationPresence() {
 
 /**
  * Шапка меню на станции: где мы. Вместо переключателя заведений —
- * заведение у станции одно (дизайн станции §2); не нажимается.
+ * заведение у станции одно (дизайн станции §2); не нажимается. Под ней —
+ * «Отметить приход» (в свёрнутом меню — иконка с подсказкой; на телефоне —
+ * в выезжающем меню): ПИН сотрудника отмечает его приход, не меняя того,
+ * кто работает за станцией.
  */
 export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
   const station = useWorkstationInfo();
+  const [checkInOpen, setCheckInOpen] = useState(false);
   if (!station) return null;
   const place = [station.stationName, station.venueName].filter(Boolean).join(" · ");
+  const dialog = <CheckInDialog open={checkInOpen} onOpenChange={setCheckInOpen} />;
   if (collapsed) {
     return (
-      <IconTooltip label="Рабочая станция" description={place} side="right">
-        <div
-          role="img"
-          aria-label={`Рабочая станция: ${place}`}
-          className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground"
-        >
-          <MonitorSmartphone className="h-[18px] w-[18px]" />
-        </div>
-      </IconTooltip>
+      <div className="flex flex-col items-center gap-2">
+        <IconTooltip label="Рабочая станция" description={place} side="right">
+          <div
+            role="img"
+            aria-label={`Рабочая станция: ${place}`}
+            className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground"
+          >
+            <MonitorSmartphone className="h-[18px] w-[18px]" />
+          </div>
+        </IconTooltip>
+        <IconTooltip label="Отметить приход" side="right">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label="Отметить приход"
+            className="size-10"
+            onClick={() => setCheckInOpen(true)}
+          >
+            <UserCheck className="size-[18px]" />
+          </Button>
+        </IconTooltip>
+        {dialog}
+      </div>
     );
   }
   return (
-    <div className="flex items-center gap-2 p-2">
-      <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-        <MonitorSmartphone className="h-4 w-4" />
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 p-2">
+        <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <MonitorSmartphone className="h-4 w-4" />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-0">
+          <span className="truncate text-[13px] font-bold leading-tight">Рабочая станция</span>
+          {place && (
+            <span className="truncate text-xs leading-tight text-muted-foreground">{place}</span>
+          )}
+        </div>
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-0">
-        <span className="truncate text-[13px] font-bold leading-tight">Рабочая станция</span>
-        {place && (
-          <span className="truncate text-xs leading-tight text-muted-foreground">{place}</span>
-        )}
-      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="w-full"
+        onClick={() => setCheckInOpen(true)}
+      >
+        <UserCheck className="size-4" />
+        Отметить приход
+      </Button>
+      {dialog}
     </div>
   );
 }

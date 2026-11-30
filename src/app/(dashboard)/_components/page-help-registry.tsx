@@ -73,7 +73,7 @@ export const PAGE_HELP_ENTRIES: PageHelpEntry[] = [
   { match: p => p === "/people/departments" || p.startsWith("/people/departments/"), title: "Подразделения", Content: DepartmentsHelp },
   { match: p => p === "/org/stores", title: "Склады", Content: StoresHelp },
   { match: p => p === "/crm/hall", title: "Резервы", Content: HallHelp },
-  { match: p => p === "/crm/guests", title: "Гости", Content: GuestsHelp },
+  { match: p => p === "/crm/guests" || p.startsWith("/crm/guests/"), title: "Гости", Content: GuestsHelp },
   { match: p => p === "/finance/accounts" || p.startsWith("/finance/accounts/"), title: "Счета и кассы", Content: AccountsHelp },
   { match: p => p === "/documents/supplies", title: "Приходные накладные", Content: SuppliesHelp },
   { match: p => p === "/finance/transactions", title: "Транзакции", Content: TransactionsHelp },

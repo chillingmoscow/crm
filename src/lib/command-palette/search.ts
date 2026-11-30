@@ -170,7 +170,7 @@ async function searchGuests(db: LooseDb, venueId: VenueLookup, query: string): P
       id: g.id,
       title: g.data.name || "Гость",
       subtitle: g.data.groupTitle || undefined,
-      href: `/crm/guests?guest=${g.id}`,
+      href: `/crm/guests/${g.id}`,
       // Тот же постоянный адрес, что в списке гостей (actions.ts → photo).
       avatarUrl:
         path && account && path.startsWith(`${account}/`)

@@ -1,5 +1,4 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- Private signed photo URLs are served directly, never cached by the image optimizer. */
 import {
   useCallback,
   useEffect,
@@ -8,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   getCoreRowModel,
@@ -22,10 +22,7 @@ import {
   RefreshCw,
   Camera,
   Archive,
-  ArchiveRestore,
-  RotateCcw,
   Undo2,
-  ChevronRight,
   SearchX,
   Users,
 } from "lucide-react";
@@ -33,7 +30,7 @@ import { toast } from "sonner";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { personInitials } from "@/lib/format/initials";
+import { GuestAvatar, ListInput } from "./_components/guest-ui";
 import {
   DataTable,
   TableColumnManager,
@@ -58,7 +55,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   DrawerAvatar,
   DrawerSection,
-  DrawerStatus,
   DrawerTimeline,
   DrawerTimelineItem,
 } from "@/components/ui/drawer-blocks";
@@ -70,17 +66,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { useExitValue } from "@/hooks/use-exit-value";
-import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { formatDateCell } from "@/lib/format/date";
 import { formatGuestBirthday } from "@/lib/guests/source";
 import {
   defaultGuestRules,
   guestFields,
-  guestHistoryActions,
   type GuestList,
-  type GuestDetail,
   type Guest,
   type GuestEditable,
   type GuestFilters,
@@ -88,7 +80,6 @@ import {
 } from "@/lib/guests/types";
 import {
   loadGuests as loadGuestsAction,
-  loadGuest as loadGuestAction,
   saveGuest as saveGuestAction,
   uploadGuestPhoto as uploadGuestPhotoAction,
   guestConfiguration as guestConfigurationAction,
@@ -100,8 +91,6 @@ import { unwrapAction } from "@/lib/actions/result";
 // становится исключением с русским текстом для прежних try/catch.
 const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
   unwrapAction(await loadGuestsAction(...a));
-const loadGuest = async (...a: Parameters<typeof loadGuestAction>) =>
-  unwrapAction(await loadGuestAction(...a));
 const saveGuest = async (...a: Parameters<typeof saveGuestAction>) =>
   unwrapAction(await saveGuestAction(...a));
 const uploadGuestPhoto = async (...a: Parameters<typeof uploadGuestPhotoAction>) =>
@@ -160,35 +149,6 @@ function birthday(g: Guest) {
 }
 /** Пустое значение в таблице — один приглушённый «—» (design-system, «Деньги, числа, даты»). */
 const EMPTY = <span className="text-muted-foreground">—</span>;
-function GuestAvatar({
-  guest,
-  large = false,
-}: {
-  guest: Guest;
-  large?: boolean;
-}) {
-  const [failed, setFailed] = useState<string | null>(null);
-  return (
-    <span
-      className={cn(
-        // Без фото — инициалы на bg-muted, как у людей (PersonAvatar).
-        "flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted font-medium text-muted-foreground",
-        large ? "size-14 text-base" : "size-9 text-xs",
-      )}
-    >
-      {guest.photoUrl && failed !== guest.photoUrl ? (
-        <img
-          src={guest.photoUrl}
-          alt=""
-          className="size-full object-cover"
-          onError={() => setFailed(guest.photoUrl ?? null)}
-        />
-      ) : (
-        personInitials(guest.data.name)
-      )}
-    </span>
-  );
-}
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex min-w-0 flex-col gap-2 text-sm">
@@ -224,47 +184,6 @@ function CollapsibleSection({
     </DrawerSection>
   );
 }
-/** «Изменённые поля» в истории карточки: кнопка с шевроном и раскрытие. */
-function HistoryChanges({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="mt-2 text-xs">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1 text-muted-foreground transition-colors duration-200 hover:text-foreground"
-      >
-        <ChevronRight
-          className={cn("motion-chevron size-3.5", open && "rotate-90")}
-        />
-        Изменённые поля
-      </button>
-      <ExpandPanel open={open}>{children}</ExpandPanel>
-    </div>
-  );
-}
-/** Заглушка карточки гостя, пока она загружается. */
-function GuestCardSkeleton() {
-  return (
-    <div role="status" aria-label="Загружаем карточку" className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Skeleton className="size-14 shrink-0 rounded-full" />
-        <div className="min-w-0 flex-1 space-y-2">
-          <Skeleton className="h-5 w-1/2" />
-          <Skeleton className="h-4 w-1/3" />
-        </div>
-      </div>
-      <Skeleton className="h-9 w-full" />
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="space-y-1.5">
-          <Skeleton className="h-3 w-24" />
-          <Skeleton className="h-4 w-2/3" />
-        </div>
-      ))}
-    </div>
-  );
-}
 /** Заглушка настроек гостей, пока они загружаются. */
 function SettingsSkeleton() {
   return (
@@ -278,20 +197,7 @@ function SettingsSkeleton() {
     </div>
   );
 }
-function Value({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-4 border-b py-3 last:border-0">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="min-w-0 whitespace-pre-wrap break-words">
-        {children && children !== "—" ? children : EMPTY}
-      </span>
-    </div>
-  );
-}
-/** Гость по ссылке `?guest=<id>`, прочитанный сервером (`page.tsx`), или почему его не открыть. */
-export type LinkedGuest = { guest: GuestDetail } | { error: string };
-
-export function GuestsClient({ initial, linked }: { initial: GuestList; linked?: LinkedGuest }) {
+export function GuestsClient({ initial }: { initial: GuestList }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -321,41 +227,22 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
   const [data, setData] = useState(initial),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
-    [detail, setDetail] = useState<GuestDetail | null>(null),
     [cardOpen, setCardOpen] = useState(false),
-    [editing, setEditing] = useState(false),
     [draft, setDraft] = useState<GuestEditable>({ name: "" }),
     [photoUrl, setPhotoUrl] = useState<string | null>(null),
-    [reason, setReason] = useState(""),
-    [confirmError, setConfirmError] = useState<string | null>(null),
     [saving, setSaving] = useState(false),
-    [historyMore, setHistoryMore] = useState(false),
-    [tab, setTab] = useState("details"),
-    [confirm, setConfirm] = useState<
-      "close" | "close-settings" | "archive" | "restore" | null
-    >(null),
+    [confirm, setConfirm] = useState<"close" | "close-settings" | null>(null),
     [config, setConfig] = useState<GuestConfiguration | null>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
     [rulesReason, setRulesReason] = useState("");
   const request = useRef(crypto.randomUUID()),
     listSequence = useRef(0),
-    detailSequence = useRef(0),
     file = useRef<HTMLInputElement>(null);
   const params = useSearchParams(),
     router = useRouter();
-  const patch = Object.fromEntries(
-    Object.entries(draft).filter(
-      ([key, value]) =>
-        JSON.stringify(value) !==
-        JSON.stringify(detail?.data[key as keyof GuestEditable]),
-    ),
-  );
-  const dirty =
-    editing &&
-    (detail
-      ? Object.keys(patch).length > 0
-      : !!draft.name || Object.keys(draft).length > 1);
+  // Панель здесь — только для нового гостя: карточка открывается своей страницей.
+  const dirty = cardOpen && (!!draft.name || Object.keys(draft).length > 1);
   const refresh = useCallback(
     async (f: GuestFilters) => {
       const seq = ++listSequence.current;
@@ -395,80 +282,15 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
     }, 250);
     return () => clearTimeout(timer);
   }, [filters, refresh, initialFiltersKey]);
-  // Показать прочитанную карточку гостя: история — первые 20 записей.
-  const showGuest = useCallback((g: GuestDetail) => {
-    setHistoryMore(g.history.length > 20);
-    setDetail({ ...g, history: g.history.slice(0, 20) });
-    setDraft({ name: g.data.name ?? "" });
-    setPhotoUrl(g.photoUrl ?? null);
-  }, []);
-  const openGuest = useCallback(
-    async (id: string) => {
-      const seq = ++detailSequence.current;
-      setDetail(null);
-      setCardOpen(true);
-      setEditing(false);
-      setTab("details");
-      try {
-        const g = await loadGuest(initial.venueId, id);
-        if (seq === detailSequence.current) showGuest(g);
-      } catch (e) {
-        if (seq === detailSequence.current) {
-          toast.error(
-            e instanceof Error ? e.message : "Не удалось открыть гостя",
-          );
-          setCardOpen(false);
-        }
-      }
-    },
-    [initial.venueId, showGuest],
-  );
-  // Гость по ссылке («Карточка гостя ›» в «Зале», палитра ⌘K, журнал) прочитан
-  // сервером: панель открывается сразу, а `?guest=` уходит из адреса обычным
-  // replaceState (Next его подхватывает). Серверных действий в этот момент нет —
-  // запись адреса их не оборвёт. Новая ссылка с сервера — новый объект `linked`.
-  const handledLink = useRef<LinkedGuest | null>(null);
-  useEffect(() => {
-    if (!linked || handledLink.current === linked) return;
-    handledLink.current = linked;
-    const url = new URL(window.location.href);
-    if (url.searchParams.has("guest")) {
-      url.searchParams.delete("guest");
-      window.history.replaceState(null, "", url);
-    }
-    if ("error" in linked) {
-      toast.error(linked.error);
-      return;
-    }
-    detailSequence.current++;
-    setEditing(false);
-    setTab("details");
-    showGuest(linked.guest);
-    setCardOpen(true);
-  }, [linked, showGuest]);
+  const guestHref = (id: string) => `/crm/guests/${id}`;
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void refresh(filters);
-        if (detail && !editing && tab !== "history")
-          void loadGuest(initial.venueId, detail.id)
-            .then((g) => {
-              setHistoryMore(g.history.length > 20);
-              setDetail((old) =>
-                old?.id === g.id
-                  ? { ...g, history: g.history.slice(0, 20) }
-                  : old,
-              );
-            })
-            .catch(() => {});
-      }
+      if (document.visibilityState === "visible") void refresh(filters);
     }, 240000);
     return () => clearInterval(timer);
-  }, [refresh, filters, detail, editing, initial.venueId, tab]);
+  }, [refresh, filters]);
   function close() {
-    detailSequence.current++;
     setCardOpen(false);
-    setEditing(false);
     setConfirm(null);
   }
   function settingsOpenChange(o: boolean) {
@@ -512,14 +334,9 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
     if (data.canManage) startCreate();
   }, [createRequested, data.canManage, router]);
   function startCreate() {
-    detailSequence.current++;
-    setDetail(null);
     setDraft({ name: "" });
     setPhotoUrl(null);
-    setReason("");
     request.current = crypto.randomUUID();
-    setEditing(true);
-    setTab("details");
     setCardOpen(true);
   }
   async function save() {
@@ -527,57 +344,20 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
     try {
       const result = await saveGuest({
         venue: initial.venueId,
-        action: detail ? "update" : "create",
-        id: detail?.id ?? null,
-        revision: detail?.revision ?? 0,
+        action: "create",
+        id: null,
+        revision: 0,
         request: request.current,
-        patch: detail ? patch : draft,
-        reason: reason || "Создание карточки гостя",
+        patch: draft,
+        reason: "Создание карточки гостя",
       });
       request.current = crypto.randomUUID();
-      setEditing(false);
-      setReason("");
-      const next = await loadGuest(initial.venueId, result.id);
-      setHistoryMore(next.history.length > 20);
-      setDetail({ ...next, history: next.history.slice(0, 20) });
-      await refresh(filters);
-      toast.success("Карточка сохранена");
+      toast.success("Гость добавлен");
+      // Новый гость открывается своей страницей; панель закрывается вместе с уходом.
+      router.push(guestHref(result.id));
+      setCardOpen(false);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Не удалось сохранить");
-    } finally {
-      setSaving(false);
-    }
-  }
-  async function archive() {
-    if (
-      !detail ||
-      !confirm ||
-      confirm === "close" ||
-      confirm === "close-settings"
-    )
-      return;
-    setSaving(true);
-    setConfirmError(null);
-    try {
-      await saveGuest({
-        venue: initial.venueId,
-        action: confirm,
-        id: detail.id,
-        revision: detail.revision,
-        request: request.current,
-        patch: {},
-        reason,
-      });
-      request.current = crypto.randomUUID();
-      close();
-      setReason("");
-      await refresh(filters);
-      toast.success(
-        confirm === "archive" ? "Гость в архиве" : "Гость восстановлен",
-      );
-    } catch (e) {
-      // Ошибка остаётся в окне подтверждения, а не уходит в тост.
-      setConfirmError(e instanceof Error ? e.message : "Не удалось сохранить");
     } finally {
       setSaving(false);
     }
@@ -640,20 +420,6 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
     }, 4000);
     return () => clearInterval(timer);
   }, [settingsOpen, config, initial.venueId, refresh, filters]);
-  const discarding = confirm?.startsWith("close") ?? false;
-  // Пока окно уходит, заголовок и значок не меняются на «Восстановить».
-  const shownConfirm = useExitValue(confirm);
-  const shownDiscarding = shownConfirm?.startsWith("close") ?? false;
-  const show = (v: unknown) =>
-    Array.isArray(v)
-      ? v.join(", ")
-      : typeof v === "boolean"
-        ? v
-          ? "Да"
-          : "Нет"
-        : v == null
-          ? "—"
-          : String(v);
 
   const columns: ColumnDef<Guest>[] = [
     {
@@ -673,15 +439,14 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
         const g = row.original;
         return (
           <div className="min-w-0">
-            {/* Настоящая кнопка в ячейке имени: карточку можно открыть с клавиатуры. */}
-            <button
-              type="button"
+            {/* Настоящая ссылка в ячейке имени: страницу гостя можно открыть с клавиатуры и в новой вкладке. */}
+            <Link
+              href={guestHref(g.id)}
               className="block max-w-full truncate text-left font-medium transition-colors duration-200 hover:text-brand"
               data-tip={g.data.name}
-              onClick={() => void openGuest(g.id)}
             >
               {g.data.name}
-            </button>
+            </Link>
             <span className="mt-0.5 block truncate text-xs text-muted-foreground">
               {guestSource(g)}
             </span>
@@ -979,7 +744,7 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
               onSortingChange={changeSorting}
               sortable={sortFields}
               numeric={["discount"]}
-              onRowClick={(row) => void openGuest(row.original.id)}
+              onRowClick={(row) => router.push(guestHref(row.original.id))}
               empty={null}
               mobile={{
                 label: "Карточки гостей",
@@ -1010,107 +775,28 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
             else close();
           }
         }}
-        title={
-          editing
-            ? detail
-              ? "Редактировать гостя"
-              : "Новый гость"
-            : (detail?.data.name ?? "Гость")
-        }
-        titleAccessory={
-          detail?.archived ? <DrawerStatus label="В архиве" /> : undefined
-        }
+        title="Новый гость"
         footer={
-          editing ? (
-            <>
-              <Button
-                variant="outline"
-                disabled={saving}
-                onClick={() => {
-                  if (dirty) setConfirm("close");
-                  else close();
-                }}
-              >
-                Отмена
-              </Button>
-              <Button
-                disabled={
-                  saving ||
-                  !draft.name.trim() ||
-                  (!detail ? false : !dirty) ||
-                  (!!detail && !reason.trim())
-                }
-                onClick={() => void save()}
-              >
-                {saving ? "Сохраняем…" : "Сохранить"}
-              </Button>
-            </>
-          ) : detail?.canManage ? (
-            <>
-              <Button
-                variant="ghost"
-                className="mr-auto"
-                onClick={() => {
-                  setReason("");
-                  setConfirm(detail.archived ? "restore" : "archive");
-                }}
-              >
-                {detail.archived ? (
-                  <RotateCcw className="size-4" />
-                ) : (
-                  <Archive className="size-4" />
-                )}
-                {detail.archived ? "Восстановить" : "В архив"}
-              </Button>
-              {!detail.archived && (
-                <Button
-                  onClick={() => {
-                    const editable = Object.fromEntries(
-                      Object.entries(detail.data).filter(
-                        ([k]) =>
-                          k in guestFields &&
-                          ![
-                            "groupId",
-                            "groupTitle",
-                            "discountPercent",
-                            "sourceMissing",
-                            "issues",
-                          ].includes(k),
-                      ),
-                    );
-                    setDraft({ name: "", ...editable } as GuestEditable);
-                    setPhotoUrl(detail.photoUrl ?? null);
-                    request.current = crypto.randomUUID();
-                    setReason("");
-                    setEditing(true);
-                  }}
-                >
-                  Редактировать
-                </Button>
-              )}
-            </>
-          ) : undefined
+          <>
+            <Button
+              variant="outline"
+              disabled={saving}
+              onClick={() => {
+                if (dirty) setConfirm("close");
+                else close();
+              }}
+            >
+              Отмена
+            </Button>
+            <Button disabled={saving || !draft.name.trim()} onClick={() => void save()}>
+              {saving ? "Сохраняем…" : "Добавить гостя"}
+            </Button>
+          </>
         }
       >
-        {editing ? (
           <fieldset disabled={saving} className="space-y-5">
             <div className="flex flex-wrap items-center gap-3">
-              <GuestAvatar
-                large
-                guest={{
-                  ...(detail ?? {
-                    id: "",
-                    revision: 0,
-                    qrId: null,
-                    legacyId: null,
-                    archived: false,
-                    createdAt: "",
-                    updatedAt: "",
-                  }),
-                  data: draft,
-                  photoUrl,
-                }}
-              />
+              <GuestAvatar large guest={{ data: draft, photoUrl }} />
               <Button
                 variant="outline"
                 disabled={saving}
@@ -1179,19 +865,6 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
             <p className="-mt-3 text-xs text-muted-foreground">
               Год рождения можно не указывать.
             </p>
-            {detail?.qrId && (
-              <div className="rounded-lg bg-muted/50 p-4 text-sm">
-                <span className="text-muted-foreground">
-                  Условия Quick Resto
-                </span>
-                <div className="mt-1 font-medium">
-                  {detail.data.groupTitle ?? "Без группы"}
-                  {detail.data.discountPercent != null
-                    ? ` · скидка ${detail.data.discountPercent}%`
-                    : ""}
-                </div>
-              </div>
-            )}
             {(["regular", "recognized"] as const).map((key) => (
               <div key={key} className="flex items-center justify-between">
                 <Label htmlFor={`guest-${key}`}>{guestFields[key]}</Label>
@@ -1214,15 +887,6 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
                 }
               />
             </Field>
-            {detail && (
-              <Field label="Основание изменения">
-                <Input
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  maxLength={1000}
-                />
-              </Field>
-            )}
             <CollapsibleSection title="Предпочтения и подробности">
               <div className="space-y-4">
                 {(
@@ -1263,207 +927,24 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
               </div>
             </CollapsibleSection>
           </fieldset>
-        ) : detail ? (
-          <>
-            <div className="flex flex-wrap items-center gap-3">
-              <GuestAvatar guest={detail} large />
-              <div className="min-w-0">
-                <p className="truncate font-medium">{detail.data.name}</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {detail.data.groupTitle ?? "Без группы"}
-                  {detail.data.discountPercent != null
-                    ? ` · скидка ${detail.data.discountPercent}%`
-                    : ""}
-                </p>
-              </div>
-            </div>
-            <Tabs value={tab} onValueChange={setTab}>
-              <TabsList className="grid w-full grid-cols-2">
-                <TabsTrigger value="details">Детали</TabsTrigger>
-                <TabsTrigger value="history">История</TabsTrigger>
-              </TabsList>
-              <TabsContent value="details" className="mt-5 text-sm">
-                <Value label="День рождения">{birthday(detail)}</Value>
-                <Value label="Постоянный гость">
-                  {detail.data.regular == null
-                    ? "Не указан"
-                    : show(detail.data.regular)}
-                </Value>
-                {detail.canDetails &&
-                  Object.entries(guestFields)
-                    .filter(
-                      ([k]) =>
-                        ![
-                          "name",
-                          "day",
-                          "month",
-                          "year",
-                          "groupTitle",
-                          "groupId",
-                          "discountPercent",
-                          "regular",
-                          "photoPath",
-                          "issues",
-                          "sourceMissing",
-                        ].includes(k) &&
-                        detail.data[k as keyof GuestEditable] != null,
-                    )
-                    .map(([k, l]) => (
-                      <Value key={k} label={l}>
-                        {show(detail.data[k as keyof GuestEditable])}
-                      </Value>
-                    ))}
-                {!detail.canDetails && (
-                  <p className="mt-4 text-muted-foreground">
-                    Контакты и предпочтения доступны с правом просмотра
-                    подробностей гостей.
-                  </p>
-                )}
-                {detail.data.issues?.map((i) => (
-                  <p key={i} className="mt-4 text-muted-foreground">
-                    {i}
-                  </p>
-                ))}
-                {detail.data.sourceMissing && (
-                  <p className="mt-4 text-muted-foreground">
-                    Гостя нет в текущем полном списке Quick Resto. Карточка
-                    сохранена.
-                  </p>
-                )}
-              </TabsContent>
-              <TabsContent value="history" className="mt-5">
-                <DrawerTimeline>
-                  {detail.history.map((h, index) => (
-                    <DrawerTimelineItem
-                      key={h.id}
-                      last={index === detail.history.length - 1}
-                      avatar={<DrawerAvatar name={h.actor_name} />}
-                      title={
-                        guestHistoryActions[h.action] ?? "Карточка обновлена"
-                      }
-                      meta={`${h.actor_name} · ${dateTime(h.created_at)}`}
-                    >
-                      {h.reason && (
-                        <p className="text-muted-foreground">{h.reason}</p>
-                      )}
-                      {h.before_data && (
-                        <HistoryChanges>
-                          <div className="mt-3 space-y-1">
-                            {Object.keys({ ...h.before_data, ...h.after_data })
-                              .filter(
-                                (k) =>
-                                  JSON.stringify(
-                                    h.before_data?.[k as keyof GuestEditable],
-                                  ) !==
-                                  JSON.stringify(
-                                    h.after_data?.[k as keyof GuestEditable],
-                                  ),
-                              )
-                              .map((k) => (
-                                <p key={k} className="break-words">
-                                  <span className="text-muted-foreground">
-                                    {guestFields[k] ?? "Сведения"}:{" "}
-                                  </span>
-                                  {k === "photoPath"
-                                    ? "Фотография изменена"
-                                    : `${show(h.before_data?.[k as keyof GuestEditable])} → ${show(h.after_data?.[k as keyof GuestEditable])}`}
-                                </p>
-                              ))}
-                          </div>
-                        </HistoryChanges>
-                      )}
-                    </DrawerTimelineItem>
-                  ))}
-                </DrawerTimeline>
-                {historyMore && (
-                  <Button
-                    variant="outline"
-                    className="mt-4 w-full"
-                    onClick={async () => {
-                      try {
-                        const next = await loadGuest(
-                          initial.venueId,
-                          detail.id,
-                          detail.history[detail.history.length - 1].id,
-                        );
-                        setHistoryMore(next.history.length > 20);
-                        setDetail((old) =>
-                          old?.id === next.id
-                            ? {
-                                ...old,
-                                history: [
-                                  ...old.history,
-                                  ...next.history.slice(0, 20),
-                                ],
-                              }
-                            : old,
-                        );
-                      } catch {
-                        toast.error("Не удалось загрузить историю");
-                      }
-                    }}
-                  >
-                    Ранее
-                  </Button>
-                )}
-              </TabsContent>
-            </Tabs>
-          </>
-        ) : (
-          <GuestCardSkeleton />
-        )}
       </EditDrawer>
       <ConfirmDialog
         open={!!confirm}
         onOpenChange={(o) => {
-          if (!o) {
-            setConfirm(null);
-            setConfirmError(null);
-          }
+          if (!o) setConfirm(null);
         }}
-        title={
-          shownDiscarding
-            ? "Не сохранять изменения?"
-            : shownConfirm === "archive"
-              ? "Переместить гостя в архив?"
-              : "Восстановить гостя?"
-        }
-        description={shownDiscarding ? "Внесённые изменения будут потеряны." : undefined}
-        confirmLabel={
-          shownDiscarding
-            ? "Не сохранять"
-            : shownConfirm === "archive"
-              ? "В архив"
-              : "Восстановить"
-        }
-        pendingLabel="Сохраняем…"
-        cancelLabel={shownDiscarding ? "Продолжить редактирование" : undefined}
-        destructive={shownDiscarding}
-        tone={shownConfirm === "archive" ? "warning" : undefined}
-        icon={
-          shownDiscarding ? Undo2 : shownConfirm === "archive" ? Archive : ArchiveRestore
-        }
-        busy={saving}
-        confirmDisabled={!discarding && !reason.trim()}
-        error={confirmError}
+        title="Не сохранять изменения?"
+        description="Внесённые изменения будут потеряны."
+        confirmLabel="Не сохранять"
+        cancelLabel="Продолжить редактирование"
+        destructive
+        icon={Undo2}
         onConfirm={() =>
-          discarding
-            ? confirm === "close-settings"
-              ? (setSettingsOpen(false), setConfirm(null))
-              : close()
-            : void archive()
+          confirm === "close-settings"
+            ? (setSettingsOpen(false), setConfirm(null))
+            : close()
         }
-      >
-        {!shownDiscarding && (
-          <Field label="Основание">
-            <Textarea
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              maxLength={1000}
-            />
-          </Field>
-        )}
-      </ConfirmDialog>
+      />
       <EditDrawer
         open={settingsOpen}
         onOpenChange={settingsOpenChange}
@@ -1754,29 +1235,5 @@ function TimeField({
         }}
       />
     </Field>
-  );
-}
-
-function ListInput({
-  value,
-  onChange,
-}: {
-  value?: string[];
-  onChange: (values: string[]) => void;
-}) {
-  const [text, setText] = useState(() => value?.join(", ") ?? "");
-  return (
-    <Input
-      value={text}
-      onChange={(e) => {
-        setText(e.target.value);
-        onChange(
-          e.target.value
-            .split(",")
-            .map((x) => x.trim())
-            .filter(Boolean),
-        );
-      }}
-    />
   );
 }

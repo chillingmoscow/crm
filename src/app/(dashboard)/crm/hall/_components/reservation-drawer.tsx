@@ -492,7 +492,7 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
 function GuestLink({ id }: { id: string }) {
   return (
     <Link
-      href={`/crm/guests?guest=${id}`}
+      href={`/crm/guests/${id}`}
       className="group inline-flex items-center gap-0.5 rounded-sm text-[13px] font-medium text-brand outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       Карточка гостя

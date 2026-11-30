@@ -11,6 +11,7 @@ import {
   type GuestFilters,
   type GuestConfiguration,
 } from "@/lib/guests/types";
+import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 function readValue<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -97,6 +98,15 @@ async function loadGuestImpl(
     });
   if (r.error) throw Error(r.error.message);
   return photo(s, r.data as GuestDetail);
+}
+async function loadGuestVisitsImpl(venue: string, id: string): Promise<GuestVisits> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_visits", {
+      p_venue: s.venueId,
+      p_id: readValue(z.string().uuid(), id),
+    });
+  if (r.error) throw Error(r.error.message);
+  return parseGuestVisits(r.data);
 }
 async function saveGuestImpl(input: {
   venue: string;
@@ -209,6 +219,12 @@ export async function loadGuest(
   before?: number,
 ): Promise<ActionResult<GuestDetail>> {
   return actionResult(() => loadGuestImpl(venue, id, before), "Не удалось открыть карточку гостя");
+}
+export async function loadGuestVisits(
+  venue: string,
+  id: string,
+): Promise<ActionResult<GuestVisits>> {
+  return actionResult(() => loadGuestVisitsImpl(venue, id), "Не удалось загрузить визиты гостя");
 }
 export async function saveGuest(
   input: Parameters<typeof saveGuestImpl>[0],

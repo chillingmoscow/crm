@@ -79,6 +79,9 @@ test("только скрытые опоздавшие — «Ближайших 
   assert.equal(out.staleCount, 2);
   assert.equal(reservationsEmptyText(out), "Ближайших резервов нет");
   assert.equal(staleText(out.staleCount), "2 не пришли — в «Резервах»");
+  assert.equal(staleText(1), "1 не пришёл — в «Резервах»");
+  assert.equal(staleText(21), "21 не пришёл — в «Резервах»");
+  assert.equal(staleText(11), "11 не пришли — в «Резервах»");
   assert.equal(reservationsEmptyText({ staleCount: 0 }), "Резервов на сегодня нет");
   assert.equal(staleText(0), null);
 });

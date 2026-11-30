@@ -3,7 +3,7 @@
  * которые ещё ждём, и строка «ещё N … · сейчас сидят за N столами».
  * Чистый модуль без React и Next.
  */
-import { countRu } from "../format/plural.ts";
+import { countRu, pluralRu } from "../format/plural.ts";
 import type { HallDay, HallDayReservation } from "../hall/map.ts";
 import { reservationBadge } from "../hall/reservations.ts";
 import { formatClock } from "../hall/time.ts";
@@ -131,5 +131,5 @@ export function reservationsEmptyText(d: Pick<ReservationsBlockData, "staleCount
 
 /** «3 не пришли — в «Резервах»»; null — скрытых опоздавших нет. */
 export function staleText(staleCount: number): string | null {
-  return staleCount > 0 ? `${staleCount.toLocaleString("ru-RU")} не пришли — в «Резервах»` : null;
+  return staleCount > 0 ? `${staleCount.toLocaleString("ru-RU")} ${pluralRu(staleCount, "не пришёл", "не пришли", "не пришли")} — в «Резервах»` : null;
 }

@@ -14,7 +14,7 @@ export const CRM_RESERVATION_VERBS = [
   "cancelled",
   "no_show",
   "reverted",
-  // Пропуск на парковку (`crm_reservation_pass`, миграция 439).
+  // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
   "pass_ordered",
   "pass_cleared",
 ] as const;
@@ -235,7 +235,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
     }
     case "updated": {
       const action = str(d, "action");
-      // 445: машины, день, время или гость сменились — отметка «Пропуск заказан» снята.
+      // 446: машины, день, время или гость сменились — отметка «Пропуск заказан» снята.
       if (codes(d.fields).includes("pass_ordered_at") && obj(d.after).pass_ordered_at == null) {
         lines.push("Отметка «Пропуск заказан» снята — пропуск нужно заказать заново");
       }

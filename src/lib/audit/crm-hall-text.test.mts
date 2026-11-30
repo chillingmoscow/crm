@@ -17,10 +17,10 @@ test("у каждого кода «Зала» из базы и действий 
   const fallback = /else '([a-z_]+)' end/.exec(verbCase)?.[1];
   assert.ok(sqlVerbs.length >= 8 && fallback, "case глаголов в 432 не найден");
   const fromSql = [...new Set([...sqlVerbs, fallback!])].map((v) => `crm.reservation.${v}`);
-  // Пропуск на парковку (439): 'crm.reservation.'||case when p_ordered then '…' else '…' end.
-  const pass = read("supabase/migrations/439_reservation_parking_pass.sql");
+  // Пропуск на парковку (445): 'crm.reservation.'||case when p_ordered then '…' else '…' end.
+  const pass = read("supabase/migrations/445_reservation_parking_pass.sql");
   const passVerbs = [...(/'crm\.reservation\.'\|\|case when p_ordered then '([a-z_]+)' else '([a-z_]+)' end/.exec(pass) ?? [])].slice(1);
-  assert.equal(passVerbs.length, 2, "глаголы пропуска в 439 не найдены");
+  assert.equal(passVerbs.length, 2, "глаголы пропуска в 445 не найдены");
   fromSql.push(...passVerbs.map((v) => `crm.reservation.${v}`));
   const actions = read("src/app/(dashboard)/org/venues/[venueId]/table-actions.ts");
   const fromActions = [...actions.matchAll(/"(crm\.venue_table\.[a-z_]+)"/g)].map((m) => m[1]);
@@ -138,7 +138,7 @@ test("создание, закрытие, отмена, неявка, возвр
 test("пропуск на парковку", () => {
   assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.pass_ordered"));
   assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.pass_cleared"));
-  // Сброс отметки командой броней (445) — строкой под фразой правки.
+  // Сброс отметки командой резервов (446) — строкой под фразой правки.
   assert.ok(
     reservationPhrase("crm.reservation.updated", {
       action: "details", fields: ["cars", "pass_ordered_at", "pass_ordered_by"],

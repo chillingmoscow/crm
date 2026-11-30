@@ -1164,7 +1164,7 @@ declare acc uuid;ven uuid;begin
  raise notice 'PASS: account cascade removes the venue with its booking history';
 end $$;
 
--- parking pass (439, 445): only the reservation's own cars count; the mark lives on the reservation,
+-- parking pass (445, 446): only the reservation's own cars count; the mark lives on the reservation,
 -- does not bump its revision, logs once per change and resets when cars, day, time or guest change
 do $$
 declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;j jsonb;v uuid;rv uuid;begin
@@ -1192,7 +1192,7 @@ declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;
  if j->'pass'->>'orderedAt' is null or j->'pass'->>'by' is null then raise exception 'Hall day lost the pass mark: %',j;end if;
  perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,false);
  if (select pass_ordered_at is not null or pass_ordered_by is not null from public.reservations where id=rid) then raise exception 'Pass mark not cleared';end if;
- -- 445: unrelated edits keep the mark; other cars or another time drop it.
+ -- 446: unrelated edits keep the mark; other cars or another time drop it.
  perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,true);
  perform pg_temp.cmd('details',rid,'{"wishes":"У окна"}');
  if (select pass_ordered_at is null from public.reservations where id=rid) then raise exception 'Wishes edit dropped the pass mark';end if;

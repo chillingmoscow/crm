@@ -14,7 +14,7 @@ import { getCasualStaff } from "@/lib/payroll/casual-list";
 import { loadOnShift } from "@/lib/people/staff-presence-server";
 import { initialPeopleOverview } from "@/lib/people/overview-server";
 import { dateInZone } from "@/lib/schedule/utils";
-import { loadStaffMedicalStatuses } from "@/lib/people/medical-status-server";
+import { loadStaffMedicalStatuses, type StaffMedicalStatus } from "@/lib/people/medical-status-server";
 
 export const metadata: Metadata = { title: "Сотрудники" };
 
@@ -69,7 +69,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     onShift,
     overviewData,
     { data: venueRow },
-    medicalStatuses,
+    allMedicalStatuses,
   ] = await Promise.all([
     // Архивные должности не предлагаются ни в «Добавить», ни в фильтре.
     supabase
@@ -116,15 +116,22 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     // Пояс заведения — для «сегодня» в отметках медкнижки и дня рождения.
     supabase.from("venues").select("timezone").eq("id", venueId).maybeSingle(),
     // Медкнижка — из зарплатной карточки, как в блоке «Медкнижка» карточки
-    // сотрудника. Читается сервисным ключом, поэтому только с правом на детали.
-    can("people.view_staff") && can("people.view_staff_details")
-      ? loadStaffMedicalStatuses(venueId).catch((error: unknown) => {
+    // сотрудника. Читается клиентом пользователя: без права на состояние база
+    // отдаёт пустоту, и отметка строится по сроку из профиля.
+    accountId && can("people.view_staff") && can("people.view_staff_details")
+      ? loadStaffMedicalStatuses(accountId, venueId).catch((error: unknown) => {
           console.error("staff medical statuses unavailable:", error instanceof Error ? error.message : error);
           return {};
         })
-      : Promise.resolve({}),
+      : Promise.resolve<Record<string, StaffMedicalStatus>>({}),
   ]);
   const today = dateInZone(new Date(), venueRow?.timezone || "Europe/Moscow");
+  // В браузер — только сотрудники из списка этой страницы.
+  const medicalStatuses = Object.fromEntries(
+    staff
+      .map((m) => [m.user_id, (allMedicalStatuses as Record<string, StaffMedicalStatus>)[m.user_id]] as const)
+      .filter(([, status]) => status),
+  );
 
   // «Пригласить» и «Разовый» — по праву приглашать: его же проверяют база
   // (invitations, payroll_casual_scope) и серверные действия.

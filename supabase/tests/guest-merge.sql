@@ -616,9 +616,9 @@ declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n
 end $$;
 
 -- import phones: номер нового гостя уже у живого гостя — ключ не ставится, пара phone_conflict появляется сразу; в ответе — только
--- пары с гостями пакета (чужое совпадение заполняется, но не считается); снимок отдаёт номера.
+-- пары с гостями пакета (чужое совпадение заполняется, но не считается); снимок отдаёт номера и признак фото.
 do $$
-declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;w uuid;w2 uuid;n text:='qa-notion-'||gen_random_uuid();res jsonb;snap jsonb;begin
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;w uuid;w2 uuid;ph uuid;n text:='qa-notion-'||gen_random_uuid();res jsonb;snap jsonb;begin
  x:=pg_temp.mk('{"name":"QA Phone Base","contacts":"+7 903 555-04-55"}','9035550455');
  z:=pg_temp.mk('{"name":"QA Phone Archived","contacts":"+7 903 555-04-56"}','9035550456');update private.crm_guests set archived_at=now() where id=z;
  w:=pg_temp.mk('{"name":"QA Phone Other","contacts":"+7 903 555-04-57"}','9035550457');w2:=pg_temp.mk('{"name":"QA Phone Other 2","contacts":"89035550457"}');
@@ -627,9 +627,13 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if (select phone_key from private.crm_guests where id=y) is not null then raise exception 'import phones key taken';end if;
  if res->>'phoneConflicts'<>'1' or not exists(select 1 from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y) and source='phone_conflict' and status='open') then raise exception 'import phones pair: %',res;end if;
  if not exists(select 1 from private.crm_guest_dup_reviews where account_id=a and guest_a=least(w,w2) and guest_b=greatest(w,w2) and source='phone_conflict') then raise exception 'import phones: account seeding skipped';end if;
+ -- Фото — по показанным данным карточки; пустой путь — без фото.
+ ph:=pg_temp.mk(jsonb_build_object('name','QA Phone Photo','contacts','+7 903 555-04-58','photoPath',a||'/guests/'||gen_random_uuid()||'.jpg'),'9035550458');
+ update private.crm_guests set local_data=local_data||'{"photoPath":" "}' where id=x;
  snap:=public.crm_guest_import_snapshot(va);
- if not snap@>jsonb_build_array(jsonb_build_object('id',x,'name','QA Phone Base','phoneKey','9035550455'),jsonb_build_object('id',y,'name','QA Phone Notion','phoneKey','9035550455'))
-  or exists(select 1 from jsonb_array_elements(snap)e where e->>'id'=z::text or e->>'phoneKey' is null or e-array['id','name','phoneKey']<>'{}') then raise exception 'import snapshot';end if;
+ if not snap@>jsonb_build_array(jsonb_build_object('id',x,'name','QA Phone Base','phoneKey','9035550455','hasPhoto',false),
+   jsonb_build_object('id',y,'name','QA Phone Notion','phoneKey','9035550455','hasPhoto',false),jsonb_build_object('id',ph,'name','QA Phone Photo','phoneKey','9035550458','hasPhoto',true))
+  or exists(select 1 from jsonb_array_elements(snap)e where e->>'id'=z::text or e->>'phoneKey' is null or jsonb_typeof(e->'hasPhoto')<>'boolean' or e-array['id','name','phoneKey','hasPhoto']<>'{}') then raise exception 'import snapshot';end if;
  raise notice 'PASS: import phones';
 end $$;
 

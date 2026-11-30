@@ -4,8 +4,8 @@ begin;
 -- строк сервисным ключом от имени владельца аккаунта. Только для сервиса: у anon и
 -- authenticated права нет.
 --
--- 1. crm_guest_import_snapshot — живые гости аккаунта с ключом телефона и именем: по ним
---    скрипт находит, к какой карточке относится страница Notion.
+-- 1. crm_guest_import_snapshot — живые гости аккаунта с ключом телефона, именем и признаком
+--    фото: по ним скрипт находит, к какой карточке относится страница Notion.
 -- 2. crm_guest_import_notion — пакет до 1000 строк. Страница, уже перенесённая
 --    (crm_guest_origins, source='notion'), пропускается — повтор пакета безопасен; если
 --    перенесена только часть страниц строки (дубли страницы в Notion), недостающие
@@ -54,14 +54,17 @@ declare m text[];begin
 end $$;
 revoke all on function private.crm_iso_ts(text) from public,anon,authenticated,service_role;
 
--- 3. Снимок гостей для сопоставления: [{id, name, phoneKey}]. Ключ — записанный или
--- первый номер в контактах (у гостя, чей номер совпал с другим, ключ снят).
+-- 3. Снимок гостей для сопоставления: [{id, name, phoneKey, hasPhoto}]. Ключ — записанный или
+-- первый номер в контактах (у гостя, чей номер совпал с другим, ключ снят). hasPhoto — у
+-- карточки уже есть фото (пустота — как у склейки, 451): скрипт тогда не загружает фото из
+-- Notion, склейка его всё равно не возьмёт.
 create function public.crm_guest_import_snapshot(p_venue uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare a uuid;begin
  select account_id into a from public.venues where id=p_venue and archived_at is null;
  if a is null then raise exception 'Заведение недоступно';end if;
- return(select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'name',s.name,'phoneKey',s.k) order by s.id),'[]')
-  from(select g.id,private.crm_guest_name(g,p_venue) name,coalesce(g.phone_key,private.crm_guest_phone_of(g.id)) k
+ return(select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'name',s.name,'phoneKey',s.k,'hasPhoto',s.photo) order by s.id),'[]')
+  from(select g.id,private.crm_guest_name(g,p_venue) name,coalesce(g.phone_key,private.crm_guest_phone_of(g.id)) k,
+    not private.crm_json_blank(private.crm_guest_data(g,p_venue)->'photoPath') photo
    from private.crm_guests g where g.account_id=a and g.archived_at is null)s where s.k is not null);
 end $$;
 revoke all on function public.crm_guest_import_snapshot(uuid) from public,anon,authenticated;

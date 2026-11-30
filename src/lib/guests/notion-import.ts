@@ -68,7 +68,8 @@ export type RpcRow = {
 /** Строка плана: RpcRow и фото страниц (скрипт убирает их через toRpcRow перед вызовом RPC). */
 export type ImportRow = RpcRow & { photos: string[] };
 
-export type CrmGuestRef = { id: string; name: string; phoneKey: string };
+/** Гость базы из снимка (455). hasPhoto план не использует — по нему скрипт решает, грузить ли фото. */
+export type CrmGuestRef = { id: string; name: string; phoneKey: string; hasPhoto?: boolean };
 
 export type NotionImportPlan = {
   rows: ImportRow[];
@@ -323,6 +324,29 @@ export function cardToRow(card: NotionGuestCard): NotionCardRow {
 export function toRpcRow(row: ImportRow): RpcRow {
   const { notionIds, createdAt, updatedAt, guestId, patch, cars, faceId, notes, legacyData } = row;
   return { notionIds, createdAt, updatedAt, guestId, patch, cars, faceId, notes, legacyData };
+}
+
+/**
+ * Пакеты для вызова RPC по порядку: не больше maxCount элементов и maxBytes байт в сумме
+ * (размер — sizeOf). Элемент крупнее maxBytes в пакет не помещается — ошибка.
+ */
+export function packBatches<T>(items: T[], maxCount: number, maxBytes: number, sizeOf: (x: T) => number): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  let size = 0;
+  for (const x of items) {
+    const n = sizeOf(x);
+    if (n > maxBytes) throw new Error("Строка переноса гостя не помещается в пакет");
+    if (cur.length > 0 && (cur.length >= maxCount || size + n > maxBytes)) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(x);
+    size += n;
+  }
+  if (cur.length) out.push(cur);
+  return out;
 }
 
 type Prepared = { card: NotionGuestCard; row: NotionCardRow; t: number };

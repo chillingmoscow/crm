@@ -4415,7 +4415,7 @@ export type Database = {
       }
       workstation_revoke: { Args: { p_station: string }; Returns: undefined }
       workstation_session_close: {
-        Args: { p_reason: string; p_session: string }
+        Args: { p_reason: string; p_session: string; p_station?: string }
         Returns: undefined
       }
       workstation_session_open: {

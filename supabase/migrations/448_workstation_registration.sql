@@ -20,12 +20,14 @@
 -- его предъявление — тоже два браузера.
 --
 -- Вход станции: пропавшая строка auth.sessions закрывает только этот вход (выход на всех
--- устройствах, срок сессии); блокирует станцию лишь отозванное GoTrue семейство
--- refresh-токенов при живой сессии — признак повторного использования токена.
+-- устройствах, срок сессии). Отозванное GoTrue семейство refresh-токенов при живой сессии
+-- (токен входа предъявили снова — входом пользуется ещё одно устройство) тоже закрывает
+-- только вход и сообщает управляющему: станцию не блокирует, ключ станции не скомпрометирован.
 --
 -- Функции удаляют строки auth.sessions (закрытый вход станции должен перестать работать
--- сразу, а не по истечении JWT): владелец функций должен иметь DELETE на auth.sessions.
--- Локально это postgres; на проде применять под тем, кто владеет функциями (supabase_admin).
+-- сразу, а не по истечении JWT) и читают auth.refresh_tokens и auth.users: владелец функций
+-- должен иметь эти права. Локально это postgres; на проде применять под supabase_admin —
+-- проверка в конце миграции.
 --
 -- Тексты отказов — по-русски: сервер показывает их пользователю как есть.
 
@@ -39,17 +41,21 @@ create table private.workstation_requests(
  status text not null default 'pending' check(status in('pending','approved','rejected','claimed')),
  account_id uuid,
  venue_id uuid,
- workstation_id uuid references private.workstations on delete cascade,
+ workstation_id uuid,
  decided_by uuid,
  decided_at timestamptz,
  created_at timestamptz not null default now(),
- expires_at timestamptz not null default now()+interval '10 minutes'
+ expires_at timestamptz not null default now()+interval '10 minutes',
+ -- Тенантность (docs/CONVENTIONS.md): станция того же аккаунта. Пока запрос не решён,
+ -- account_id и workstation_id пусты; MATCH SIMPLE (по умолчанию) не проверяет строку,
+ -- где пуста хоть одна колонка, а подтверждённый запрос заполняет обе сразу.
+ foreign key(account_id,workstation_id) references private.workstations(account_id,id) on delete cascade
 );
 -- Код однозначен среди ожидающих: управляющий вводит его с экрана компьютера.
 create unique index workstation_requests_pending_code_uidx on private.workstation_requests(code) where status='pending';
 create index workstation_requests_ip_idx on private.workstation_requests(ip,created_at);
 create index workstation_requests_created_idx on private.workstation_requests(created_at);
-create index workstation_requests_workstation_idx on private.workstation_requests(workstation_id);
+create index workstation_requests_account_station_idx on private.workstation_requests(account_id,workstation_id);
 alter table private.workstation_requests enable row level security;
 revoke all on private.workstation_requests from public,anon,authenticated;
 
@@ -105,7 +111,7 @@ $$;
 create function private.ws_notify(p_station uuid,p_type text,p_title text,p_actor uuid) returns void
  language sql security definer set search_path=public,pg_catalog as $$
  insert into public.notifications(user_id,venue_id,type,category,title,link,actor_user_id,entity_type,entity_id,payload)
- select r,w.venue_id,p_type,'system',p_title,'/org/venues/'||w.venue_id,p_actor,'workstation',w.id,
+ select r,w.venue_id,p_type,'system',p_title,'/org/venues/'||w.venue_id||'?tab=workstations',p_actor,'workstation',w.id,
   jsonb_build_object('stationName',w.name,'preview_kind','generic')
  from private.workstations w,private.ws_alert_recipients(w.venue_id) r
  where w.id=p_station and r is distinct from p_actor
@@ -128,7 +134,7 @@ end $$;
 create function private.ws_block(p_station uuid,p_reason text) returns void
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare w private.workstations;n integer;begin
- if p_reason not in('key_reuse','session_reuse','foreign_browser') then raise exception 'Неизвестная причина блокировки станции';end if;
+ if p_reason not in('key_reuse','foreign_browser') then raise exception 'Неизвестная причина блокировки станции';end if;
  select * into w from private.workstations where id=p_station for update;
  if not found or w.status<>'active' then return;end if;
  update private.workstations set status='blocked',closed_at=now(),closed_by=null,close_reason=p_reason where id=p_station;
@@ -137,7 +143,7 @@ declare w private.workstations;n integer;begin
   jsonb_build_object('name',w.name,'reason',p_reason,'closedSessions',n,'lastIp',w.last_ip));
  perform private.ws_notify(w.id,'org.workstation.blocked',
   case p_reason when 'key_reuse' then 'Ключ станции «'||w.name||'» использован на двух компьютерах — станция заблокирована'
-   else 'Вход станции «'||w.name||'» открыт на другом устройстве — станция заблокирована' end,null);
+   else 'Вход станции «'||w.name||'» перенесён в другой браузер — станция заблокирована' end,null);
 end $$;
 
 -- Кто из сотрудников заведения вводит этот ПИН. Сейчас — ПИН терминала Quick Resto;
@@ -161,19 +167,22 @@ create function private.ws_pin_eligible(u uuid,v uuid) returns boolean
 $$;
 
 -- Неудачная попытка ПИНа (любая: неизвестный, общий у нескольких, не нужна станция) —
--- в счётчик, иначе разные ответы подсказывают, чей это ПИН. Пятая подряд закрывает ввод.
+-- в счёт, иначе разные ответы подсказывают, чей это ПИН. Пятая за 15 минут закрывает ввод.
+-- Окно, а не «подряд»: удачный вход счёт не сбрасывает, иначе перебор чередовали бы
+-- со своим ПИНом.
 create function private.ws_pin_fail(p_station uuid,p_ip text) returns void
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare w private.workstations;begin
+declare w private.workstations;f timestamptz[];begin
  select * into w from private.workstations where id=p_station for update;
- if w.pin_failures+1>=5 then
-  update private.workstations set pin_failures=0,pin_locked_until=now()+interval '5 minutes' where id=w.id;
+ f:=array(select x from unnest(w.pin_fail_at) x where x>now()-interval '15 minutes' order by x)||now();
+ if cardinality(f)>=5 then
+  update private.workstations set pin_fail_at='{}',pin_locked_until=now()+interval '5 minutes' where id=w.id;
   perform private.ws_audit(w.venue_id,null,'org.workstation.pin_locked',w.id,
-   jsonb_build_object('name',w.name,'ip',p_ip,'failures',5,'lockedMinutes',5));
+   jsonb_build_object('name',w.name,'ip',p_ip,'failures',5,'windowMinutes',15,'lockedMinutes',5));
   perform private.ws_notify(w.id,'org.workstation.pin_locked',
-   'На станции «'||w.name||'» 5 раз подряд ввели неверный ПИН — ввод закрыт на 5 минут',null);
+   'На станции «'||w.name||'» 5 раз за 15 минут ввели неверный ПИН — ввод закрыт на 5 минут',null);
  else
-  update private.workstations set pin_failures=pin_failures+1 where id=w.id;
+  update private.workstations set pin_fail_at=f where id=w.id;
  end if;
 end $$;
 
@@ -312,11 +321,14 @@ declare w private.workstations;st text;s private.workstation_sessions;begin
    elsif exists(select 1 from auth.refresh_tokens where session_id=p_session)
      and not exists(select 1 from auth.refresh_tokens where session_id=p_session and not revoked) then
     -- GoTrue отозвал всё семейство refresh-токенов: уже заменённый токен предъявили снова,
-    -- входом пользуются два устройства.
+    -- входом пользуется ещё одно устройство. Закрываем вход и сообщаем; станцию не
+    -- блокируем — ключ станции этим не скомпрометирован, на ней можно войти заново.
     update private.workstation_sessions set closed_at=now(),close_reason='session_reuse' where session_id=p_session;
     delete from auth.sessions where id=p_session and user_id=s.user_id;
-    perform private.ws_block(w.id,'session_reuse');
-    st:='blocked';
+    perform private.ws_audit(w.venue_id,s.user_id,'org.workstation.logout',w.id,
+     jsonb_build_object('name',w.name,'sessionId',p_session,'reason','session_reuse'));
+    perform private.ws_notify(w.id,'org.workstation.session_reuse',
+     'Вход станции «'||w.name||'» открыт на другом устройстве — вход закрыт',null);
    end if;
   end if;
   if st='blocked' then null;
@@ -385,7 +397,6 @@ declare t jsonb;w private.workstations;users uuid[];u uuid;em text;begin
   perform private.ws_pin_fail(w.id,p_ip);
   return jsonb_build_object('error','Рабочая станция нужна только для работы в зале');
  end if;
- update private.workstations set pin_failures=0 where id=w.id;
  select email into em from auth.users where id=u;
  return jsonb_build_object('userId',u,'email',em,'name',private.ws_person_name(u));
 end $$;
@@ -412,13 +423,16 @@ declare w private.workstations;n integer;begin
   jsonb_build_object('name',w.name,'sessionId',p_session,'replacedSessions',n));
 end $$;
 
-create function public.workstation_session_close(p_session uuid,p_reason text) returns void
+-- p_station — закрыть, только если это вход именно этой станции (вход по ПИНу закрывает
+-- прежний вход браузера как «replaced»; вход другой станции оставляет её touch).
+create function public.workstation_session_close(p_session uuid,p_reason text,p_station uuid default null) returns void
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare s private.workstation_sessions;nm text;begin
- if p_reason is null or p_reason not in('manual','day_end') then raise exception 'Неизвестная причина закрытия входа';end if;
+ if p_reason is null or p_reason not in('manual','day_end','replaced') then raise exception 'Неизвестная причина закрытия входа';end if;
  -- Только вход станции и только его владельца: чужой вход этой функцией не закрыть.
  select * into s from private.workstation_sessions where session_id=p_session for update;
  if not found then return;end if;
+ if p_station is not null and s.workstation_id is distinct from p_station then return;end if;
  delete from auth.sessions where id=p_session and user_id=s.user_id;
  if s.closed_at is not null then return;end if;
  update private.workstation_sessions set closed_at=now(),close_reason=p_reason where session_id=p_session;
@@ -493,11 +507,11 @@ revoke all on function public.workstation_request_poll(uuid,text,text) from publ
 revoke all on function public.workstation_touch(uuid,text,text,text,uuid) from public,anon,authenticated;
 revoke all on function public.workstation_pin_login(uuid,text,text,text) from public,anon,authenticated;
 revoke all on function public.workstation_session_open(uuid,uuid,uuid) from public,anon,authenticated;
-revoke all on function public.workstation_session_close(uuid,text) from public,anon,authenticated;
+revoke all on function public.workstation_session_close(uuid,text,uuid) from public,anon,authenticated;
 revoke all on function public.workstation_flag_foreign(uuid) from public,anon,authenticated;
 grant execute on function public.workstation_request_create(text,text,text),public.workstation_request_poll(uuid,text,text),
  public.workstation_touch(uuid,text,text,text,uuid),public.workstation_pin_login(uuid,text,text,text),
- public.workstation_session_open(uuid,uuid,uuid),public.workstation_session_close(uuid,text),public.workstation_flag_foreign(uuid)
+ public.workstation_session_open(uuid,uuid,uuid),public.workstation_session_close(uuid,text,uuid),public.workstation_flag_foreign(uuid)
  to service_role;
 
 revoke all on function public.workstation_request_find(uuid,text) from public,anon;
@@ -518,7 +532,7 @@ do $$declare f text;begin
  end loop;
  foreach f in array array['public.workstation_request_create(text,text,text)','public.workstation_request_poll(uuid,text,text)',
   'public.workstation_touch(uuid,text,text,text,uuid)','public.workstation_pin_login(uuid,text,text,text)',
-  'public.workstation_session_open(uuid,uuid,uuid)','public.workstation_session_close(uuid,text)','public.workstation_flag_foreign(uuid)'] loop
+  'public.workstation_session_open(uuid,uuid,uuid)','public.workstation_session_close(uuid,text,uuid)','public.workstation_flag_foreign(uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then
    raise exception 'Серверная функция станции: права не применились: %',f;end if;
  end loop;
@@ -531,4 +545,11 @@ do $$declare f text;begin
   raise exception 'Запросы станций доступны снаружи';end if;
  if has_table_privilege('authenticated','private.workstation_find_misses','select') or has_table_privilege('anon','private.workstation_find_misses','insert') then
   raise exception 'Промахи поиска запросов доступны снаружи';end if;
+ -- Функции закрывают входы GoTrue и читают его таблицы с правами владельца. Без этих прав
+ -- закрытый вход станции жил бы до конца JWT, а проверка повторного токена падала бы.
+ if not has_table_privilege(current_user,'auth.sessions','DELETE')
+  or not has_table_privilege(current_user,'auth.refresh_tokens','SELECT')
+  or not has_table_privilege(current_user,'auth.users','SELECT') then
+  raise exception 'У роли % нет прав на auth.sessions (DELETE), auth.refresh_tokens и auth.users (SELECT): применяйте миграцию под supabase_admin',current_user;
+ end if;
 end $$;

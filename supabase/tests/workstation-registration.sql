@@ -302,20 +302,31 @@ declare w3 uuid;t jsonb;s uuid;n integer;begin
  perform pg_temp.ok(t->>'status'='ok','live refresh token: '||t::text);
  update auth.refresh_tokens set revoked=true where session_id=s;
  t:=public.workstation_touch(w3,pg_temp.h('c1'),null,'10.4.4.4',s);
- perform pg_temp.ok(t->>'status'='blocked','refresh token family revoked: '||t::text);
- perform pg_temp.ok((select status='blocked' and close_reason='session_reuse' from private.workstations where id=w3),'session reuse blocks');
- perform pg_temp.ok((select close_reason='session_reuse' from private.workstation_sessions where session_id=s),'reused session reason');
+ -- Закрывается только вход, станция работает дальше.
+ perform pg_temp.ok(t->>'status'='ok','refresh token family revoked keeps station: '||t::text);
+ perform pg_temp.ok((select status='active' and close_reason is null from private.workstations where id=w3),'session reuse must not block');
+ perform pg_temp.ok((select closed_at is not null and close_reason='session_reuse' from private.workstation_sessions where session_id=s),'reused session closed');
  perform pg_temp.ok(not exists(select 1 from auth.sessions where id=s),'reused auth session deleted');
- select count(*) into n from public.audit_logs where action_code='org.workstation.blocked' and entity_id=w3 and details->>'reason'='session_reuse';
- perform pg_temp.ok(n=1,'audit blocked session_reuse: '||n);
- perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.blocked' and entity_id=w3 and user_id=pg_temp.id('ud')
-  and title like '%открыт на другом устройстве%'),'session_reuse notification');
+ select count(*) into n from public.audit_logs where action_code='org.workstation.logout' and entity_id=w3 and user_id=pg_temp.id('uh')
+  and details->>'reason'='session_reuse';
+ perform pg_temp.ok(n=1,'audit logout session_reuse: '||n);
+ perform pg_temp.ok(not exists(select 1 from public.audit_logs where action_code='org.workstation.blocked' and entity_id=w3),'session reuse audited as blocked');
+ perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.session_reuse' and entity_id=w3 and user_id=pg_temp.id('ud')
+  and title='Вход станции «QA гардероб» открыт на другом устройстве — вход закрыт'
+  and link='/org/venues/'||pg_temp.id('va')||'?tab=workstations'),'session_reuse notification');
+ perform pg_temp.ok(not exists(select 1 from public.notifications where type='org.workstation.blocked' and entity_id=w3),'session reuse notified as blocked');
+ -- Повторный touch по закрытому входу ничего больше не пишет.
+ t:=public.workstation_touch(w3,pg_temp.h('c1'),null,'10.4.4.4',s);
+ perform pg_temp.ok(t->>'status'='ok','touch after reuse: '||t::text);
+ perform pg_temp.ok((select count(*) from public.notifications where type='org.workstation.session_reuse' and entity_id=w3 and user_id=pg_temp.id('ud'))=1,'reuse notified twice');
  -- Сессия станции пришла из чужого браузера.
  update private.workstations set status='active',close_reason=null,closed_at=null where id=w3;
  s:=pg_temp.auth_session(pg_temp.id('uh'));
  perform public.workstation_session_open(w3,pg_temp.id('uh'),s);
  perform public.workstation_flag_foreign(s);
  perform pg_temp.ok((select status='blocked' and close_reason='foreign_browser' from private.workstations where id=w3),'foreign browser blocks');
+ perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.blocked' and entity_id=w3 and user_id=pg_temp.id('ud')
+  and title like '%перенесён в другой браузер — станция заблокирована'),'foreign browser notification');
  perform pg_temp.ok((select close_reason='foreign_browser' from private.workstation_sessions where session_id=s),'foreign session reason');
  perform pg_temp.ok(not exists(select 1 from auth.sessions where id=s),'foreign auth session deleted');
  raise notice 'PASS: session_lost_and_foreign_browser';
@@ -347,9 +358,27 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  perform pg_temp.ok(r->>'error'='Неверный ПИН','fired: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8806','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Неверный ПИН','banned: '||r::text);
- -- Успешный вход сбрасывает счётчик.
+ -- Пятая неудача за 15 минут закрывает ввод, удачный вход между ними счёт не сбрасывает.
+ -- Неудачи старше 15 минут не считаются.
+ perform pg_temp.ok((select cardinality(pin_fail_at)=0 and pin_locked_until>now() from private.workstations where id=pg_temp.id('w')),
+  'five failures in window lock');
+ update private.workstations set pin_locked_until=null,
+  pin_fail_at=array[now()-interval '20 minutes',now()-interval '16 minutes',now()-interval '1 minute',now()-interval '1 minute'] where id=pg_temp.id('w');
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');
- perform pg_temp.ok(r ? 'userId' and (select pin_failures=0 from private.workstations where id=pg_temp.id('w')),'success resets failures: '||r::text);
+ perform pg_temp.ok(r ? 'userId' and (select cardinality(pin_fail_at)=4 from private.workstations where id=pg_temp.id('w')),'success keeps failures: '||r::text);
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform pg_temp.ok(r->>'error'='Неверный ПИН','old failures expire: '||r::text);
+ perform pg_temp.ok((select cardinality(pin_fail_at)=3 and pin_locked_until is null from private.workstations where id=pg_temp.id('w')),'window drops old failures');
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');
+ perform pg_temp.ok(r ? 'userId','success between guesses: '||r::text);
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform pg_temp.ok(r->>'error'='Неверный ПИН','5th in window keeps its text: '||r::text);
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');
+ perform pg_temp.ok(r->>'error' like 'Слишком много неверных ПИНов%','alternating with valid login still locks: '||r::text);
+ update private.workstations set pin_locked_until=null,pin_fail_at='{}' where id=pg_temp.id('w');
+ delete from public.audit_logs where action_code='org.workstation.pin_locked' and entity_id=pg_temp.id('w');
+ delete from public.notifications where type='org.workstation.pin_locked' and entity_id=pg_temp.id('w');
  for i in 1..5 loop
   r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
   perform pg_temp.ok(r->>'error'='Неверный ПИН','wrong PIN '||i||': '||r::text);
@@ -416,6 +445,17 @@ declare s1 uuid;s2 uuid;n integer;begin
  perform pg_temp.ok(not exists(select 1 from auth.sessions where id=s1),'manual close deletes auth session');
  perform pg_temp.ok(exists(select 1 from public.audit_logs where action_code='org.workstation.logout' and user_id=pg_temp.id('uh') and details->>'reason'='manual'),'audit logout');
  perform pg_temp.fails(format('select public.workstation_session_close(%L,%L)',gen_random_uuid(),'whatever'),'Неизвестная причина закрытия входа');
+ -- Вход по ПИНу закрывает прежний вход браузера, только если он этой станции.
+ s1:=pg_temp.auth_session(pg_temp.id('uh'));
+ perform public.workstation_session_open(pg_temp.id('w'),pg_temp.id('uh'),s1);
+ perform public.workstation_session_close(s1,'replaced',gen_random_uuid());
+ perform pg_temp.ok((select closed_at is null from private.workstation_sessions where session_id=s1) and exists(select 1 from auth.sessions where id=s1),
+  'other station closed the session');
+ perform public.workstation_session_close(s1,'replaced',pg_temp.id('w'));
+ perform pg_temp.ok((select close_reason='replaced' from private.workstation_sessions where session_id=s1) and not exists(select 1 from auth.sessions where id=s1),
+  'replaced close');
+ perform pg_temp.ok(exists(select 1 from public.audit_logs where action_code='org.workstation.logout' and details->>'sessionId'=s1::text and details->>'reason'='replaced'),
+  'audit logout replaced');
  -- Обычный вход (не станции) этой функцией не закрыть.
  s1:=pg_temp.auth_session(pg_temp.id('ud'));
  perform public.workstation_session_close(s1,'manual');
@@ -455,7 +495,7 @@ do $$
 declare f text;begin
  foreach f in array array['public.workstation_request_create(text,text,text)','public.workstation_request_poll(uuid,text,text)',
   'public.workstation_touch(uuid,text,text,text,uuid)','public.workstation_pin_login(uuid,text,text,text)',
-  'public.workstation_session_open(uuid,uuid,uuid)','public.workstation_session_close(uuid,text)','public.workstation_flag_foreign(uuid)'] loop
+  'public.workstation_session_open(uuid,uuid,uuid)','public.workstation_session_close(uuid,text,uuid)','public.workstation_flag_foreign(uuid)'] loop
   perform pg_temp.ok(not has_function_privilege('authenticated',f,'EXECUTE'),'authenticated can execute '||f);
   perform pg_temp.ok(not has_function_privilege('anon',f,'EXECUTE'),'anon can execute '||f);
   perform pg_temp.ok(has_function_privilege('service_role',f,'EXECUTE'),'service_role cannot execute '||f);

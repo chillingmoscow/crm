@@ -323,4 +323,24 @@ declare x record;p1 text[];p2 text[];v1 uuid;v2 uuid;a1 uuid;a2 uuid;h1 boolean[
  end loop;
  raise notice 'PASS: pre_request_cache_matches';
 end $$;
+-- audit_restricted_other_venue: ограничение журнала — по заведению строки. uz ограничен в vb и
+-- неограничен в va с org.view_audit; активное заведение va — события crm.* заведения vb не видны,
+-- события crm.* заведения va видны.
+do $$begin
+ perform pg_temp.grant_perm(pg_temp.id('dr'),'org.view_audit');
+ update public.profiles set active_venue_id=pg_temp.id('va') where id=pg_temp.id('uz');
+ insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,details)
+  values(pg_temp.id('a'),pg_temp.id('vb'),pg_temp.id('o'),'crm.qa.other_venue_probe','qa','{}');
+ perform pg_temp.as_(pg_temp.id('uz'),gen_random_uuid());
+ perform pg_temp.ok(public.get_active_venue_id()=pg_temp.id('va') and public.has_permission('org.view_audit'),'uz: active va with org.view_audit');
+end $$;
+set local role authenticated;
+do $$begin
+ if exists(select 1 from public.audit_logs where action_code='crm.qa.other_venue_probe') then
+  raise exception 'FAIL: crm audit of restricted venue visible from another venue';end if;
+ if not exists(select 1 from public.audit_logs where action_code='crm.qa.station_probe') then
+  raise exception 'FAIL: crm audit of unrestricted venue hidden';end if;
+ raise notice 'PASS: audit_restricted_other_venue';
+end $$;
+reset role;
 rollback;

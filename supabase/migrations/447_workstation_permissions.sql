@@ -77,7 +77,9 @@ create table private.workstations(
  key_rotated_at timestamptz,
  last_seen_at timestamptz,
  last_ip text,
- pin_failures integer not null default 0,
+ -- Времена неверных ПИНов за последние 15 минут: окно, а не счётчик подряд, — иначе
+ -- удачный вход между догадками обнулял бы перебор.
+ pin_fail_at timestamptz[] not null default '{}',
  pin_locked_until timestamptz,
  closed_by uuid,
  closed_at timestamptz,
@@ -92,13 +94,16 @@ create table private.workstation_sessions(
  session_id uuid primary key,
  account_id uuid not null,
  venue_id uuid not null,
- workstation_id uuid not null references private.workstations on delete cascade,
+ workstation_id uuid not null,
  user_id uuid not null references public.profiles(id) on delete cascade,
  business_date date not null,
  opened_at timestamptz not null default now(),
  closed_at timestamptz,
- close_reason text check(close_reason in('manual','replaced','day_end','revoked','blocked','foreign_browser','session_lost'))
+ close_reason text check(close_reason in('manual','replaced','day_end','revoked','blocked','foreign_browser','session_lost')),
+ -- Тенантность (docs/CONVENTIONS.md): станция того же аккаунта.
+ foreign key(account_id,workstation_id) references private.workstations(account_id,id) on delete cascade
 );
+create index workstation_sessions_account_station_idx on private.workstation_sessions(account_id,workstation_id);
 create index workstation_sessions_open_idx on private.workstation_sessions(workstation_id) where closed_at is null;
 create index workstation_sessions_user_idx on private.workstation_sessions(user_id);
 
@@ -236,12 +241,16 @@ create function private.ws_perm_raw(u uuid,v uuid,code text) returns boolean
  select u is not null and v is not null and (private.ws_own(u,v,code) or private.ws_shift(u,v,code,private.crm_venue_today(v)))
 $$;
 
--- Для политики журнала: ограниченная роль активного заведения вне станции. Без аргументов,
--- чтобы authenticated не получил вопрос «ограничена ли роль у пользователя X».
-create function private.ws_restricted_off_station() returns boolean
+-- Для политики журнала: заведения, где роль текущего пользователя ограничена станцией,
+-- кроме заведения его сессии станции (там рабочие разделы открыты). Журнал crm.* этих
+-- заведений ему не виден, даже если активное заведение — другое, неограниченное.
+-- Без аргументов, чтобы authenticated не получил вопрос «ограничена ли роль у пользователя X».
+create function private.ws_restricted_venues() returns uuid[]
  language sql stable security definer set search_path=public,pg_catalog as $$
- select (select auth.uid()) is not null and (private.ws_context()).station is null
-  and private.ws_role_restricted((select auth.uid()),public.get_active_venue_id())
+ select coalesce(array_agg(distinct uvr.venue_id),'{}'::uuid[])
+  from public.user_venue_roles uvr join public.roles r on r.id=uvr.role_id and r.station_only
+ where uvr.user_id=(select auth.uid()) and uvr.status='active'
+   and uvr.venue_id is distinct from (private.ws_context()).venue
 $$;
 
 revoke all on function private.ws_context() from public,anon,authenticated,service_role;
@@ -254,8 +263,8 @@ revoke all on function private.ws_perm(uuid,uuid,text) from public,anon,authenti
 revoke all on function private.ws_has(text) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_set(uuid,uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_raw(uuid,uuid,text) from public,anon,authenticated,service_role;
-revoke all on function private.ws_restricted_off_station() from public,anon,authenticated,service_role;
-grant execute on function private.ws_restricted_off_station() to authenticated;
+revoke all on function private.ws_restricted_venues() from public,anon,authenticated,service_role;
+grant execute on function private.ws_restricted_venues() to authenticated;
 
 -- 4. Helper-функции прав и заведения: ветка кэша как в 237, иначе — правило станции.
 create or replace function public.has_permission(permission_code text)
@@ -392,11 +401,13 @@ returns boolean language sql stable security definer set search_path='' as $fn$
   and (not private.ws_role_restricted(auth.uid(),p_venue) or coalesce((private.ws_context()).venue=p_venue,false))
 $fn$;
 
--- Журнал: события crm.* ограниченная роль видит только на станции. Отдельная
--- restrictive-политика, а не правка audit_logs_select: org.view_audit не рабочее право
--- и вне станции у ограниченной роли остаётся.
+-- Журнал: события crm.* заведения, где роль ограничена, видны только на станции этого
+-- заведения — по заведению строки, а не по активному: иначе с правом org.view_audit в
+-- другом заведении журнал ограниченного открывался бы. Отдельная restrictive-политика,
+-- а не правка audit_logs_select: org.view_audit не рабочее право и вне станции остаётся.
+-- Массив считается один раз на запрос (InitPlan).
 create policy audit_logs_crm_station on public.audit_logs as restrictive for select to authenticated
- using(action_code not like 'crm.%' or not (select private.ws_restricted_off_station()));
+ using(action_code not like 'crm.%' or venue_id is null or not (venue_id = any((select private.ws_restricted_venues())::uuid[])));
 
 -- 6. «Зал» и гости: с правом вне станции — «Только с рабочей станции заведения».
 create or replace function private.crm_hall_access(v uuid,code text) returns uuid
@@ -484,7 +495,7 @@ do $$declare f text;begin
   'private.crm_guest_access(uuid,text[])','private.uvr_station_role_guard()','private.roles_station_only_guard()'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;
- if has_function_privilege('anon','private.ws_restricted_off_station()','execute') or not has_function_privilege('authenticated','private.ws_restricted_off_station()','execute') then
+ if has_function_privilege('anon','private.ws_restricted_venues()','execute') or not has_function_privilege('authenticated','private.ws_restricted_venues()','execute') then
   raise exception 'Права на проверку журнала станции не применились';end if;
  foreach f in array array['public.role_set_station_only(uuid,boolean)','public.has_permission(text)','public.list_my_permissions()',
   'public.has_venue_permission(uuid,text)','public.get_active_venue_id()','public.get_active_account_id()','public.crm_guest_notification_visible(uuid)'] loop

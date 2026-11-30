@@ -1,5 +1,5 @@
 import "server-only";
-import { isAuthRetryableFetchError } from "@supabase/supabase-js";
+import { AuthInvalidJwtError, isAuthApiError, isAuthSessionMissingError } from "@supabase/supabase-js";
 import { cookies, headers } from "next/headers";
 import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -200,54 +200,89 @@ export async function openPinSession(
   return { ok: true };
 }
 
+const CLOSE_RETRY = "Не удалось завершить работу. Попробуйте ещё раз";
+
 /**
  * Закрыть вход станции в этом браузере. `foreign_browser` — вход станции
  * пришёл не с ключом станции: база закрывает его и блокирует станцию.
  *
  * Сначала база, потом `signOut`: иначе touch увидел бы пропавший вход раньше,
  * чем его закроют с нужной причиной.
+ *
+ * Закрывается «в отказ»: локальный выход без базы — только когда точно
+ * известно, что действующего входа нет. Любой другой сбой — `{ ok: false }`
+ * без выхода, чтобы вход станции не остался открытым в базе. Исключений не
+ * бросает.
  */
 export async function closeStationSession(
   reason: StationCloseReason,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const supabase = await createClient();
-  let sessionId: string | null = null;
   try {
-    // getClaims проверяет токен (у GoTrue), а не верит cookie на слово: по
-    // session_id из подделанного токена закрылся бы чужой вход.
-    const { data, error } = await supabase.auth.getClaims();
-    // Сетевой сбой — повторить: выход без базы оставил бы вход станции открытым.
-    if (error && isAuthRetryableFetchError(error)) {
-      return { ok: false, error: "Не удалось завершить работу. Попробуйте ещё раз" };
-    }
-    sessionId = sessionIdFromClaims(data?.claims);
-  } catch {
-    // Токен не принят (в том числе AuthInvalidJwtError) — входа нет, только выходим.
-  }
+    const supabase = await createClient();
+    const current = await verifiedSessionId(supabase);
+    if (current.kind === "error") return { ok: false, error: CLOSE_RETRY };
 
-  if (sessionId) {
+    if (current.kind === "none") {
+      // Входа нет — закрывать в базе нечего. Но «чужой браузер» без пометки
+      // в базе не отпускаем: станция должна заблокироваться.
+      if (reason === "foreign_browser") return { ok: false, error: CLOSE_RETRY };
+      await signOutHere(supabase);
+      return { ok: true };
+    }
+
     const admin = createAdminClient();
     const { error } =
       reason === "foreign_browser"
-        ? await admin.rpc("workstation_flag_foreign", { p_session: sessionId })
-        : await admin.rpc("workstation_session_close", { p_session: sessionId, p_reason: reason });
-    if (error) return { ok: false, error: errorText(error, "Не удалось завершить работу") };
-  }
+        ? await admin.rpc("workstation_flag_foreign", { p_session: current.sessionId })
+        : await admin.rpc("workstation_session_close", {
+            p_session: current.sessionId,
+            p_reason: reason,
+          });
+    if (error) return { ok: false, error: errorText(error, CLOSE_RETRY) };
 
-  await signOutHere(supabase);
-  return { ok: true };
+    await signOutHere(supabase);
+    return { ok: true };
+  } catch (error) {
+    console.error("closeStationSession", error instanceof Error ? error.message : error);
+    return { ok: false, error: CLOSE_RETRY };
+  }
+}
+
+/**
+ * session_id текущего входа по проверенному токену. getClaims проверяет токен
+ * у GoTrue, а не верит cookie на слово: по session_id из подделанного токена
+ * закрылся бы чужой вход.
+ *
+ * `none` — только точный ответ «действующего входа нет»: сессии в cookie нет,
+ * токен битый (`AuthInvalidJwtError`), GoTrue отверг токен или сессию
+ * (401/403/404 — так же их трактует сам `signOut`). Всё прочее (сеть, 5xx,
+ * исключения) — `error`.
+ */
+async function verifiedSessionId(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+): Promise<{ kind: "session"; sessionId: string } | { kind: "none" } | { kind: "error" }> {
+  try {
+    const { data, error } = await supabase.auth.getClaims();
+    if (error) return isNoSessionError(error) ? { kind: "none" } : { kind: "error" };
+    if (!data) return { kind: "none" };
+    const sessionId = sessionIdFromClaims(data.claims);
+    return sessionId ? { kind: "session", sessionId } : { kind: "error" };
+  } catch (error) {
+    return isNoSessionError(error) ? { kind: "none" } : { kind: "error" };
+  }
+}
+
+function isNoSessionError(error: unknown): boolean {
+  if (isAuthSessionMissingError(error) || error instanceof AuthInvalidJwtError) return true;
+  return isAuthApiError(error) && [401, 403, 404].includes(error.status);
 }
 
 /** session_id текущего входа по проверенному токену; `null`, если входа нет. */
 async function currentSessionId(
   supabase: Awaited<ReturnType<typeof createClient>>,
 ): Promise<string | null> {
-  try {
-    const { data } = await supabase.auth.getClaims();
-    return sessionIdFromClaims(data?.claims);
-  } catch {
-    return null;
-  }
+  const current = await verifiedSessionId(supabase);
+  return current.kind === "session" ? current.sessionId : null;
 }
 
 function sessionIdFromClaims(claims: unknown): string | null {
@@ -261,13 +296,18 @@ async function closeOpenedSession(
   supabase: Awaited<ReturnType<typeof createClient>>,
   sessionId: string,
 ): Promise<void> {
-  const { error } = await createAdminClient().rpc("workstation_session_close", {
-    p_session: sessionId,
-    p_reason: "manual",
-  });
-  // signOut ниже всё равно гасит вход в этом браузере; ошибку — только в лог.
-  if (error) console.error("workstation_session_close (откат входа)", error.code, error.message);
-  await signOutHere(supabase);
+  try {
+    const { error } = await createAdminClient().rpc("workstation_session_close", {
+      p_session: sessionId,
+      p_reason: "manual",
+    });
+    if (error) console.error("workstation_session_close (откат входа)", error.code, error.message);
+  } catch (error) {
+    console.error("workstation_session_close (откат входа)", error instanceof Error ? error.message : error);
+  } finally {
+    // Вход в этом браузере гасим в любом случае.
+    await signOutHere(supabase);
+  }
 }
 
 /**
@@ -285,8 +325,13 @@ async function signOutHere(supabase: Awaited<ReturnType<typeof createClient>>): 
     failed = true;
   }
   if (!failed) return;
-  const store = await cookies();
-  for (const c of store.getAll()) {
-    if (c.name.startsWith("sb-")) store.delete(c.name);
+  try {
+    const store = await cookies();
+    for (const c of store.getAll()) {
+      if (c.name.startsWith("sb-")) store.delete(c.name);
+    }
+  } catch (error) {
+    // Не из route handler / server action: cookie не записать. Не бросаем.
+    console.error("signOutHere: не удалось снять sb-* cookie", error instanceof Error ? error.message : error);
   }
 }

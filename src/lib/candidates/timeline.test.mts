@@ -79,3 +79,53 @@ test("timelineDate: Moscow time, year only for other years", () => {
   assert.equal(timelineDate("2025-12-31T22:30:00Z", now), "1 января, 01:30");
   assert.equal(timelineDate("2025-11-14T09:30:00Z", now), "14 ноября 2025, 12:30");
 });
+
+test("timeline: rejection shows its reason from the comment written with it", () => {
+  const comment = (id: string, at: string, body: string, author = "u") => ({
+    id, author_id: author, source_author: null, body, created_at: at, revision: 1,
+  });
+  const items = candidateTimeline(
+    { submitted_at: "2026-11-27T07:49:00Z", source: "tilda" },
+    [ev("e1", "2026-11-27T16:45:00Z", "updated", status("new", "rejected"))],
+    [
+      comment("c0", "2026-11-27T16:44:00Z", "Ранний комментарий"),
+      comment("c2", "2026-11-27T16:45:00Z", "Чужой", "x"),
+      comment("c1", "2026-11-27T16:45:00Z", "  Не говорит по-русски  "),
+    ],
+  );
+  assert.deepEqual(items.map((i) => [i.title, i.note ?? null]), [
+    ["Анкета пришла с сайта", null],
+    ["Не подходит", "Не говорит по-русски"],
+  ]);
+});
+
+test("timeline: failed meeting shows its notes", () => {
+  const before = meeting({});
+  const items = candidateTimeline(
+    { submitted_at: "2026-11-12T08:00:00Z", source: "tilda" },
+    [ev("e1", "2026-11-21T12:00:00Z", "appointment_updated", { before, after: { ...before, outcome: "rejected", notes: "Опоздал на час" } })],
+  );
+  assert.equal(items[1].note, "Опоздал на час");
+});
+
+test("timeline: a comment a second before the rejection is not its reason", () => {
+  const items = candidateTimeline(
+    { submitted_at: "2026-11-27T07:49:00Z", source: "tilda" },
+    [ev("e1", "2026-11-27T16:45:00Z", "updated", status("new", "rejected"))],
+    [{ id: "c0", author_id: "u", source_author: null, body: "Позвоню завтра", created_at: "2026-11-27T16:44:59Z", revision: 1 }],
+  );
+  assert.equal(items[1].note ?? null, null);
+});
+
+test("timeline: failed meeting outcome covers its own rejection step", () => {
+  const before = meeting({});
+  const items = candidateTimeline(
+    { submitted_at: "2026-11-12T08:00:00Z", source: "tilda" },
+    [
+      ev("e1", "2026-11-21T12:00:00Z", "appointment_updated", { before, after: { ...before, outcome: "rejected", notes: "Опоздал" } }),
+      ev("e2", "2026-11-21T12:00:00Z", "updated", status("interview", "rejected")),
+    ],
+  );
+  assert.deepEqual(items.map((i) => i.note ?? null), [null, "Опоздал"]);
+  assert.equal(items.length, 2);
+});

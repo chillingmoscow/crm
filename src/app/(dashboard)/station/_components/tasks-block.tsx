@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import dynamic from "next/dynamic";
 
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -28,7 +28,6 @@ const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").the
   ),
 });
 
-
 /**
  * «Задачи на сегодня»: «Готово N из M» с полоской, строки — название, кто
  * отвечает, срок, статус. Нажатие открывает отчёт задачи в панели: там
@@ -39,6 +38,8 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
   const [openId, setOpenId] = useState<string | null>(null);
   const shownId = useExitValue(openId);
   const shown = shownId ? (state.data?.rows.find((o) => o.id === shownId) ?? null) : null;
+  // Крестик, фон и Esc закрывают отчёт через его проверку несохранённого (замечания к возврату).
+  const closeReport = useRef<(() => void) | null>(null);
 
   return (
     <>
@@ -103,13 +104,18 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
       {shown && state.data ? (
         <EditDrawer
           open={openId !== null}
-          onOpenChange={(open) => !open && setOpenId(null)}
+          onOpenChange={(open) => {
+            if (open) return;
+            if (closeReport.current) closeReport.current();
+            else setOpenId(null);
+          }}
           title={shown.snapshot?.name ?? "Задача"}
-          description={`${taskStatus[shown.status]} · ${shown.employee_name || "Без сотрудника"}`}
+          description={`${shown.planned ? "План" : taskStatus[shown.status]} · ${shown.employee_name || "Без сотрудника"}`}
         >
           <TaskReport
             key={shown.id}
             embedded
+            closeRef={closeReport}
             occurrence={shown}
             data={state.data}
             onClose={() => setOpenId(null)}

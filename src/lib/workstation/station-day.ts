@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cache } from "react";
+
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { getCachedWorkstationState } from "@/lib/supabase/server";
@@ -24,7 +26,8 @@ export async function stationVenue(): Promise<{ venueId: string; venueName: stri
   return { venueId: state.context.venueId, venueName: state.context.venueName };
 }
 
-export async function stationDay(): Promise<StationDay> {
+/** Один раз на запрос: шапка и блок задач страницы читают одно и то же. */
+export const stationDay = cache(async (): Promise<StationDay> => {
   const { venueId, venueName } = await stationVenue();
   // Заведение подтверждено сессией станции — дальше служебный клиент: функция
   // рабочей даты доступна только ему, настройки продаж станции не видны.
@@ -43,4 +46,4 @@ export async function stationDay(): Promise<StationDay> {
     timezone: settings.data?.timezone || venue.data?.timezone || "Europe/Moscow",
     dayStartHour: settings.data?.day_start_hour ?? 9,
   };
-}
+});

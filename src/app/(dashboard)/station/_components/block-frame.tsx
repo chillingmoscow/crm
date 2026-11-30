@@ -2,10 +2,9 @@
 
 import { useCallback, useState, type ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 
-import { HomeSection, SectionLink } from "../../dashboard/_components/section";
+import { BlockError, HomeSection, SectionLink } from "../../dashboard/_components/section";
 import { RefreshFailedNotice, useAutoRefresh } from "../../people/payroll/_components/auto-refresh";
 
 /** Блок обновляется сам раз в минуту, пока вкладка видна. */
@@ -64,15 +63,7 @@ export function BlockFrame<T>({
       action={link ? <SectionLink href={link.href} label={link.label} /> : undefined}
     >
       {data === null ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm"
-        >
-          Не удалось загрузить {what}
-          <Button variant="outline" size="sm" className="min-w-28" disabled={retrying} onClick={() => void retry()}>
-            {retrying ? "Повторяем…" : "Повторить"}
-          </Button>
-        </div>
+        <BlockError what={what} onRetry={() => void retry()} retrying={retrying} />
       ) : (
         <>
           {failed ? (

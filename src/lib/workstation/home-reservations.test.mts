@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HallDayReservation, HallGuest } from "../hall/map.ts";
-import { pickUpcoming, reservationMarks, reservationsFooter } from "./home-reservations.ts";
+import { pickUpcoming, reservationMarks, reservationsFooter, tablesText } from "./home-reservations.ts";
 
 function r(id: string, startMin: number, state: HallDayReservation["state"], tableIds = [`t-${id}`]): HallDayReservation {
   return {
@@ -15,7 +15,7 @@ function r(id: string, startMin: number, state: HallDayReservation["state"], tab
 test("пять ближайших «ждём», остальные — счётчиком; сидящие — числом столов", () => {
   const booked = [19, 20, 21, 22, 23, 24, 25].map((h, i) => r(`b${i}`, h * 60, "booked"));
   const seated = [r("s1", 17 * 60, "seated", ["t1", "t2"]), r("s2", 18 * 60, "seated", ["t3"])];
-  const out = pickUpcoming([...seated, r("c", 19 * 60 + 30, "cancelled"), ...booked.reverse()]);
+  const out = pickUpcoming([...seated, r("c", 19 * 60 + 30, "cancelled"), ...booked.reverse()], 18 * 60);
   assert.deepEqual(out.rows.map((x) => x.id), ["b0", "b1", "b2", "b3", "b4"]);
   assert.equal(out.restCount, 2);
   assert.equal(out.restAfter, "00:00");
@@ -23,7 +23,7 @@ test("пять ближайших «ждём», остальные — счёт�
 });
 
 test("опоздавшие (начало в прошлом, ещё ждём) — первыми", () => {
-  const out = pickUpcoming([r("later", 21 * 60, "booked"), r("late", 18 * 60, "booked")]);
+  const out = pickUpcoming([r("later", 21 * 60, "booked"), r("late", 18 * 60, "booked")], 19 * 60);
   assert.deepEqual(out.rows.map((x) => x.id), ["late", "later"]);
   assert.equal(out.restCount, 0);
   assert.equal(out.restAfter, null);
@@ -32,6 +32,7 @@ test("опоздавшие (начало в прошлом, ещё ждём) —
 test("стол на двух сидящих резервах считается один раз; лимит задаётся", () => {
   const out = pickUpcoming(
     [r("a", 600, "seated", ["t1"]), r("b", 610, "seated", ["t1", "t2"]), r("c", 700, "booked"), r("d", 710, "booked")],
+    600,
     1,
   );
   assert.equal(out.seatedTables, 2);
@@ -56,4 +57,23 @@ test("строка внизу: остаток и сидящие, каждая ч
   assert.equal(norm(reservationsFooter({ restCount: 0, restAfter: null, seatedTables: 1 })), "Сейчас сидят за 1 столом");
   assert.equal(norm(reservationsFooter({ restCount: 1, restAfter: "23:30", seatedTables: 0 })), "Ещё 1 резерв после 23:30");
   assert.equal(reservationsFooter({ restCount: 0, restAfter: null, seatedTables: 0 }), null);
+});
+
+test("опоздавший на 30 мин — первым; на 90 мин — не в списке и не в счётчике", () => {
+  const now = 20 * 60;
+  const out = pickUpcoming(
+    [r("next", 21 * 60, "booked"), r("late30", now - 30, "booked"), r("late90", now - 90, "booked"), r("later", 22 * 60, "booked")],
+    now,
+    2,
+  );
+  assert.deepEqual(out.rows.map((x) => x.id), ["late30", "next"]);
+  assert.equal(out.restCount, 1);
+  assert.equal(out.restAfter, "22:00");
+});
+
+test("столы: номер — «Стол N», код с именем — как есть", () => {
+  assert.equal(tablesText(["1"]), "Стол 1");
+  assert.equal(tablesText(["2", "5"]), "Столы 2, 5");
+  assert.equal(tablesText(["VIP-1"]), "VIP-1");
+  assert.equal(tablesText([]), "Без стола");
 });

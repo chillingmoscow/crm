@@ -13,7 +13,7 @@ import { enabledHomeBlocks, HOME_BLOCK_META, type HomeBlock } from "@/lib/workst
 import { homeGridSpans, type GridSpan } from "@/lib/workstation/home-layout";
 import { stationDay, type StationDay } from "@/lib/workstation/station-day";
 
-import { HomeSectionSkeleton } from "../dashboard/_components/section";
+import { BlockError, HomeSectionSkeleton } from "../dashboard/_components/section";
 import { ReservationsBlock } from "./_components/reservations-block";
 import { StationHeader } from "./_components/station-header";
 import { TasksBlock } from "./_components/tasks-block";
@@ -64,7 +64,15 @@ async function loadEnabledBlocks(): Promise<HomeBlock[]> {
  */
 export default async function StationHomePage() {
   const state = await getCachedWorkstationState();
-  if (state.kind !== "station") redirect("/dashboard");
+  // Обычный вход — на свою главную. Сбой проверки входа станции (`error`) —
+  // не повод решать за человека: показываем ошибку с повтором.
+  if (state.kind === "none") redirect("/dashboard");
+  if (state.kind === "error")
+    return (
+      <PageFrame>
+        <BlockError what="главную станции" />
+      </PageFrame>
+    );
 
   const [can, blocks, day] = await Promise.all([
     getCachedPermissionChecker(),

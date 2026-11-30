@@ -61,4 +61,3 @@ export async function loadTasksBlock(): Promise<TasksBlockData> {
     permissions,
   };
 }
-

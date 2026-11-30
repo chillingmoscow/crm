@@ -9,17 +9,24 @@ import { reservationBadge } from "../hall/reservations.ts";
 import { formatClock } from "../hall/time.ts";
 import type { HallReservation, StatusTone } from "../hall/types.ts";
 
+/** Опоздавших дольше этого на главной не показываем: их закрывают в «Резервах». */
+export const OVERDUE_HIDE_MIN = 60;
+
 /**
  * Резервы, которые ещё ждём (`booked`), по времени начала — опоздавшие (начало
- * уже прошло) тем самым первыми; `limit` строк, остальные — счётчиком и временем
+ * уже прошло, но не больше `OVERDUE_HIDE_MIN` минут назад) тем самым первыми;
+ * опоздавшие дольше не показываются и не считаются: иначе забытые неявки дня
+ * вытеснили бы вечерних гостей. `limit` строк, остальные — счётчиком и временем
  * начала первого из них. `seatedTables` — сколько разных столов сейчас занято сидящими.
+ * `nowMin` — «сейчас» в минутах рабочего дня (`HallDay.nowMin`).
  */
 export function pickUpcoming<R extends HallReservation>(
   reservations: R[],
+  nowMin: number,
   limit = 5,
 ): { rows: R[]; restCount: number; restAfter: string | null; seatedTables: number } {
   const waiting = reservations
-    .filter((r) => r.state === "booked")
+    .filter((r) => r.state === "booked" && r.startMin >= nowMin - OVERDUE_HIDE_MIN)
     .sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id));
   const rows = waiting.slice(0, limit);
   const rest = waiting.slice(limit);
@@ -62,15 +69,25 @@ export type ReservationsBlockData = {
   seatedTables: number;
 };
 
+/**
+ * Столы строки как в макете: номер — «Стол 1» / «Столы 2, 5», стол с именем-кодом
+ * («VIP-1») — сам код, без «Стол».
+ */
+export function tablesText(codes: string[]): string {
+  if (codes.length === 0) return "Без стола";
+  if (codes.every((c) => /^\d+$/.test(c))) return codes.length > 1 ? `Столы ${codes.join(", ")}` : `Стол ${codes[0]}`;
+  return codes.join(", ");
+}
+
 /** День «Зала» → данные блока (сериализуемые: уходят из серверного действия). */
 export function reservationsBlockData(day: HallDay): ReservationsBlockData {
   // Гости прошлых дней, чей стол ещё не закрыли, тоже сидят сейчас.
   const all = day.carryOver.length ? [...day.reservations, ...day.carryOver] : day.reservations;
-  const picked = pickUpcoming(all);
+  const picked = pickUpcoming(all, day.nowMin);
   const tableCode = new Map(day.tables.map((t) => [t.id, t.code]));
   const rows = picked.rows.map((r): ReservationsBlockRow => {
     const codes = r.tableIds.map((id) => tableCode.get(id)).filter((c): c is string => !!c);
-    const tables = codes.length === 0 ? "Без стола" : codes.length > 1 ? `Столы ${codes.join(", ")}` : `Стол ${codes[0]}`;
+    const tables = tablesText(codes);
     return {
       id: r.id,
       time: formatClock(r.startMin),

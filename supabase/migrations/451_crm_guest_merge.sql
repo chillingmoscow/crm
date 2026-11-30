@@ -52,7 +52,8 @@ create function private.crm_json_blank(x jsonb) returns boolean language sql imm
 $$;
 revoke all on function private.crm_json_blank(jsonb) from public,anon,authenticated,service_role;
 -- Заполненное у оставляемого не перетирается, пустое берётся у второго; списки
--- объединяются без повторов в порядке «сначала свои»; день, месяц и год рождения —
+-- объединяются без повторов в порядке «сначала свои»; признаки regular и recognized —
+-- «или» (true у любой карточки); день, месяц и год рождения —
 -- одной группой (иначе склеится чужая дата). Контакты — свободный текст: строки второго,
 -- которых нет у оставляемого (тот же текст или тот же номер), дописываются ниже, чтобы
 -- телефон второй карточки не потерялся.
@@ -65,6 +66,9 @@ declare r jsonb:=coalesce(keep,'{}');o jsonb:=coalesce(other,'{}');k text;x json
   x:=r->k;
   if private.crm_json_blank(x) then
    r:=r||jsonb_build_object(k,y);
+  elsif k in('regular','recognized') and jsonb_typeof(x)='boolean' and jsonb_typeof(y)='boolean' then
+   -- Признаки «постоянный» и «узнаём в лицо» — у любой из карточек (как Face ID).
+   r:=r||jsonb_build_object(k,(x::text)::boolean or(y::text)::boolean);
   elsif k=any(lists) and jsonb_typeof(x)='array' and jsonb_typeof(y)='array' then
    r:=r||jsonb_build_object(k,(select jsonb_agg(q.e order by q.n) from(select t.e,min(t.n) n from jsonb_array_elements(x||y)with ordinality t(e,n) group by t.e)q));
   elsif k='contacts' and jsonb_typeof(x)='string' and jsonb_typeof(y)='string' then

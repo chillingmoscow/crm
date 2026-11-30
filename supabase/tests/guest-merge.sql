@@ -48,6 +48,11 @@ declare x jsonb;begin
  -- Логины и машины — объединение без повторов.
  x:=private.crm_guest_merge_data('{"logins":[{"kind":"telegram","value":"ivan"}],"cars":["А123ВС77"]}','{"logins":[{"kind":"telegram","value":"ivan"},{"kind":"instagram","value":"iv"}],"cars":["А123ВС77","В456ОР99"]}');
  if x->'logins' is distinct from '[{"kind":"telegram","value":"ivan"},{"kind":"instagram","value":"iv"}]'::jsonb or x->'cars' is distinct from '["А123ВС77","В456ОР99"]'::jsonb then raise exception 'merge lists: %',x;end if;
+ -- Признаки «постоянный» и «узнаём» — «или», как Face ID.
+ x:=private.crm_guest_merge_data('{"regular":false,"recognized":true}','{"regular":true,"recognized":false}');
+ if x->'regular' is distinct from 'true' or x->'recognized' is distinct from 'true' then raise exception 'merge flags: %',x;end if;
+ x:=private.crm_guest_merge_data('{"regular":false}','{"regular":false}');
+ if x->'regular' is distinct from 'false' then raise exception 'merge flags false: %',x;end if;
  raise notice 'PASS: merge data';
 end $$;
 

@@ -194,6 +194,8 @@ export const guestHistoryActions: Record<string, string> = {
   legacy_imported: "Перенесена из Glide",
   source_linked: "Связана с Quick Resto по телефону",
   phone_conflict: "Телефон совпал с другим гостем",
+  merged_from: "Объединена с другой карточкой",
+  merged_into: "Объединена в другую карточку",
 };
 
 /** Заметка сотрудника о госте (о визите, если оставлена из резерва). */

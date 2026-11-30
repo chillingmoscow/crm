@@ -1,68 +1,50 @@
--- Рабочая станция заведения, этап 0а, часть 1: рабочие права действуют только на станции.
--- Дизайн — docs/superpowers/specs/2026-11-28-workstation-design.md, §1, §3, §4.
+-- Рабочая станция заведения, часть 1: доступ к станции и набор станции.
+-- Дизайн — docs/superpowers/specs/2026-11-30-workstation-v2-design.md, §1
+-- (заменяет правило «ограниченной роли» этапа 0а, 2026-11-28-workstation-design.md).
 --
 -- Что меняется:
---   * permissions.station_only — «рабочее» право (брони, «Зал», гости, лояльность);
---   * roles.station_only — роль «работает только с рабочей станции»; владельцу нельзя,
---     меняется только через role_set_station_only;
+--   * permissions.station_only — «входит в набор станции»: 7 прав на резервы, гостей и
+--     просмотр лояльности; настройка программ и ручная правка баланса — не в наборе;
+--   * новое право workstation.access «Доступ к рабочей станции заведения» — при выкатке
+--     только системной роли владельца (как и все права, раздел 7), остальным включают вручную;
 --   * private.workstations / private.workstation_sessions — станции и входы на них
 --     (открывать и закрывать входы будет следующая миграция);
---   * правило private.ws_perm встраивается в has_permission, list_my_permissions,
+--   * правило private.ws_perm_in встраивается в has_permission, list_my_permissions,
 --     has_venue_permission и в кэш 237 (pgrst_pre_request), поэтому все существующие
---     политики по crm.* начинают соблюдать ограничение без переписывания;
+--     политики начинают соблюдать его без переписывания;
+--   * is_account_owner в сессии станции — false: владелец на станции не владелец;
 --   * заведение сессии станции подменяет активное заведение профиля;
---   * уведомления о гостях и записи журнала crm.* ограниченной роли — только на станции.
+--   * уведомления о гостях получают и те, у кого доступ к станции (видят их на станции).
 --
--- Правило (дизайн §1, §3 «широкие права», §4):
+-- Правило (дизайн §1):
+--   обычная сессия            → права своей роли в заведении, без исключений;
 --   сессия станции заведения V (по session_id из JWT, запись не закрыта, станция active,
 --   заведение не в архиве, рабочий день записи = сегодняшний рабочий день V):
---     другое заведение                → нет;
---     своя роль ограничена            → права своей роли ∪ рабочие права ролей
---                                       сегодняшних опубликованных смен;
---     своя роль не ограничена         → только рабочие права ролей смен (ПИН не открывает
---                                       широкие права);
---   обычная сессия: права своей роли, кроме рабочих, если роль ограничена.
+--     другое заведение        → нет;
+--     иначе                   → право входит в набор станции И у человека в V доступ к
+--                               станции: своя роль с workstation.access или опубликованная
+--                               смена этого рабочего дня в роли с workstation.access.
+--   Другие права в сессии станции не действуют никогда — ни свои, ни владельца аккаунта.
 --
--- Замер (локальная база, без кэша 237: 1000 вызовов has_permission в одном запросе, аргумент
--- зависит от строки; до — прежние тела has_permission/get_active_venue_id в той же
--- транзакции; по 5 прогонов на код, три серии):
---   seed-владелец, обычная сессия      до  95–170 мс   после 30–56 мс
---   ограниченная роль, обычная сессия                   после 38–43 мс
---   ограниченная роль, сессия станции                   после 81–88 мс
--- Быстрее прежнего: старое тело вызывало get_active_venue_id внутри соединения, новое
--- (private.ws_has) считает заведение и контекст станции один раз. Сессия станции дороже
--- обычной на поиск сессии и проверку ограничения роли, но не дороже прежнего пути.
+-- Обходы мимо has_permission в CRM-миграциях 431–449 идут через is_account_owner
+-- (настройки гостей 431, исключения из правил 441, удаление чужой заметки 444, удаление
+-- заведений и ролей 434/435) или has_venue_permission (432) — оба закрыты на станции здесь.
+-- Прямое owner_id = auth.uid() осталось только в crm_guest_import_legacy (431), её
+-- вызывает сервис с явным p_actor, со станции она недоступна.
 
--- 1. Признаки.
+-- 1. Набор станции и право доступа.
 alter table public.permissions add column station_only boolean not null default false;
+comment on column public.permissions.station_only is 'Входит в набор станции: действует в сессии рабочей станции у того, у кого доступ к станции';
 update public.permissions set station_only=true where code in(
  'crm.view_reservations','crm.manage_reservations','crm.cancel_reservation',
- 'crm.view_guests','crm.view_guest_details','crm.manage_guests',
- 'crm.view_loyalty','crm.manage_loyalty','crm.adjust_loyalty_balance');
-do $$begin
- if (select count(*) from public.permissions where station_only)<>9 then raise exception 'Не все рабочие права найдены в реестре';end if;
-end $$;
+ 'crm.view_guests','crm.view_guest_details','crm.manage_guests','crm.view_loyalty');
 
-alter table public.roles add column station_only boolean not null default false;
-
--- Владельца ограничить нельзя: иначе аккаунт может остаться без входа вне станции.
-create function private.roles_station_only_guard() returns trigger language plpgsql set search_path=public,pg_catalog as $$
-begin
- if new.station_only and new.code='owner' then raise exception 'Владельцу нельзя ограничить вход';end if;
- return new;
-end $$;
-revoke all on function private.roles_station_only_guard() from public,anon,authenticated,service_role;
-create trigger roles_station_only_guard before insert or update of station_only,code on public.roles
- for each row execute function private.roles_station_only_guard();
-
--- Переключатель меняется только через role_set_station_only: иначе ограниченная роль
--- с правом на роли сняла бы ограничение с себя прямым UPDATE.
-revoke update on public.roles from anon,authenticated;
-grant update(name,code,comment,icon,created_at,updated_at,created_by,updated_by,icon_color,department_id,venue_id,archived_at,archived_by)
- on public.roles to authenticated;
+insert into public.permissions(code,module,description)
+values('workstation.access','workstation','Доступ к рабочей станции заведения')
+on conflict(code) do update set module=excluded.module,description=excluded.description;
 
 -- 2. Станции и входы на них. Отзыв — жёсткий статус, а не archived_at: запись остаётся для
--- журнала, восстановления нет («вернуть — зарегистрировать заново», дизайн §2).
+-- журнала, восстановления нет.
 create table private.workstations(
  id uuid primary key default gen_random_uuid(),
  account_id uuid not null,
@@ -134,15 +116,6 @@ declare sid text;begin
    and s.business_date=private.crm_venue_today(w.venue_id);
 end $$;
 
--- Своя активная роль пользователя в заведении ограничена станцией. Отбор строки — тот же,
--- что у права (ws_own, ws_perm_in: только status='active', без fired_at): ограничение
--- действует всегда, когда действует право, и не может оказаться слабее его.
-create function private.ws_role_restricted(u uuid,v uuid) returns boolean
- language sql stable security definer set search_path=public,pg_catalog as $$
- select exists(select 1 from public.user_venue_roles uvr join public.roles r on r.id=uvr.role_id
-  where uvr.user_id=u and uvr.venue_id=v and uvr.status='active' and r.station_only)
-$$;
-
 -- Границы рабочего дня d заведения v: смена относится к дню, в который началась.
 create function private.ws_day_bounds(v uuid,d date,out lo timestamptz,out hi timestamptz)
  language sql stable set search_path=public,pg_catalog as $$
@@ -160,35 +133,32 @@ create function private.ws_own(u uuid,v uuid,code text) returns boolean
   where uvr.user_id=u and uvr.venue_id=v and uvr.status='active' and p.code=$3 and rp.granted)
 $$;
 
--- Рабочее право по роли опубликованной смены рабочего дня d.
-create function private.ws_shift(u uuid,v uuid,code text,d date) returns boolean
+-- Доступ к станции у u в заведении v: своя роль с workstation.access или опубликованная
+-- смена рабочего дня d в роли с workstation.access. d = null — только своя роль (так
+-- выбираются получатели уведомлений о гостях: им не важно, есть ли сегодня смена).
+create function private.ws_has_access(u uuid,v uuid,d date) returns boolean
  language sql stable security definer set search_path=public,pg_catalog as $$
- select exists(select 1 from private.ws_day_bounds(v,d)b
-  join public.schedule_shifts s on s.user_id=u and s.venue_id=v and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
-  join public.role_permissions rp on rp.role_id=s.role_id and rp.granted
-  join public.permissions p on p.id=rp.permission_id and p.code=$3 and p.station_only)
+ select u is not null and v is not null and (
+  exists(select 1 from public.user_venue_roles uvr
+   join public.role_permissions rp on rp.role_id=uvr.role_id and rp.granted
+   join public.permissions p on p.id=rp.permission_id and p.code='workstation.access'
+   where uvr.user_id=u and uvr.venue_id=v and uvr.status='active')
+  or (d is not null and exists(select 1 from private.ws_day_bounds(v,d)b
+   join public.schedule_shifts s on s.user_id=u and s.venue_id=v and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
+   join public.role_permissions rp on rp.role_id=s.role_id and rp.granted
+   join public.permissions p on p.id=rp.permission_id and p.code='workstation.access')))
 $$;
 
 -- Само правило для одного кода; контекст станции (st, sv, sd) передаётся, чтобы
 -- has_permission не искал сессию дважды.
 create function private.ws_perm_in(u uuid,v uuid,code text,st uuid,sv uuid,sd date) returns boolean
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
-declare ws boolean;own boolean;begin
+begin
  if u is null or v is null or code is null then return false;end if;
- if st is not null and v is distinct from sv then return false;end if;
- select p.station_only into ws from public.permissions p where p.code=ws_perm_in.code;
- if ws is null then return false;end if;
- own:=exists(select 1 from public.user_venue_roles uvr
-  join public.role_permissions rp on rp.role_id=uvr.role_id and rp.granted
-  join public.permissions p on p.id=rp.permission_id and p.code=ws_perm_in.code
-  where uvr.user_id=u and uvr.venue_id=v and uvr.status='active');
- if st is null then
-  return own and (not ws or not private.ws_role_restricted(u,v));
- end if;
- if private.ws_role_restricted(u,v) then
-  return own or (ws and private.ws_shift(u,v,code,sd));
- end if;
- return ws and private.ws_shift(u,v,code,sd);
+ if st is null then return private.ws_own(u,v,code);end if;
+ if v is distinct from sv then return false;end if;
+ return exists(select 1 from public.permissions p where p.code=ws_perm_in.code and p.station_only)
+  and private.ws_has_access(u,v,sd);
 end $$;
 
 create function private.ws_perm(u uuid,v uuid,code text) returns boolean
@@ -215,56 +185,39 @@ end $$;
 -- То же правило сразу для всех кодов: для list_my_permissions и кэша 237.
 create function private.ws_perm_set(u uuid,v uuid) returns setof text
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
-declare c record;restricted boolean;begin
+declare c record;begin
  if u is null or v is null then return;end if;
  c:=private.ws_context();
- if c.station is not null and v<>c.venue then return;end if;
- restricted:=private.ws_role_restricted(u,v);
- return query
-  select p.code from public.user_venue_roles uvr
-   join public.role_permissions rp on rp.role_id=uvr.role_id and rp.granted
-   join public.permissions p on p.id=rp.permission_id
-  where uvr.user_id=u and uvr.venue_id=v and uvr.status='active'
-    and case when c.station is null then not p.station_only or not restricted else restricted end
-  union
-  select p.code from private.ws_day_bounds(v,c.business_date)b
-   join public.schedule_shifts s on s.user_id=u and s.venue_id=v and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
-   join public.role_permissions rp on rp.role_id=s.role_id and rp.granted
-   join public.permissions p on p.id=rp.permission_id and p.station_only
-  where c.station is not null;
+ if c.station is null then
+  return query
+   select p.code from public.user_venue_roles uvr
+    join public.role_permissions rp on rp.role_id=uvr.role_id and rp.granted
+    join public.permissions p on p.id=rp.permission_id
+   where uvr.user_id=u and uvr.venue_id=v and uvr.status='active';
+  return;
+ end if;
+ if v<>c.venue or not private.ws_has_access(u,v,c.business_date) then return;end if;
+ return query select p.code from public.permissions p where p.station_only;
 end $$;
 
--- «Есть ли право вообще» без учёта станции — для текстов отказа: человек без права видит
--- «нет права», с правом вне станции — «только с рабочей станции».
+-- Для текстов отказа в обычной сессии: право из набора станции, и у человека есть доступ
+-- к станции сегодня — «Только с рабочей станции заведения»; иначе — обычное «нет права».
 create function private.ws_perm_raw(u uuid,v uuid,code text) returns boolean
  language sql stable security definer set search_path=public,pg_catalog as $$
- select u is not null and v is not null and (private.ws_own(u,v,code) or private.ws_shift(u,v,code,private.crm_venue_today(v)))
-$$;
-
--- Для политики журнала: заведения, где роль текущего пользователя ограничена станцией,
--- кроме заведения его сессии станции (там рабочие разделы открыты). Журнал crm.* этих
--- заведений ему не виден, даже если активное заведение — другое, неограниченное.
--- Без аргументов, чтобы authenticated не получил вопрос «ограничена ли роль у пользователя X».
-create function private.ws_restricted_venues() returns uuid[]
- language sql stable security definer set search_path=public,pg_catalog as $$
- select coalesce(array_agg(distinct uvr.venue_id),'{}'::uuid[])
-  from public.user_venue_roles uvr join public.roles r on r.id=uvr.role_id and r.station_only
- where uvr.user_id=(select auth.uid()) and uvr.status='active'
-   and uvr.venue_id is distinct from (private.ws_context()).venue
+ select u is not null and v is not null
+  and exists(select 1 from public.permissions p where p.code=$3 and p.station_only)
+  and private.ws_has_access(u,v,private.crm_venue_today(v))
 $$;
 
 revoke all on function private.ws_context() from public,anon,authenticated,service_role;
-revoke all on function private.ws_role_restricted(uuid,uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_day_bounds(uuid,date) from public,anon,authenticated,service_role;
 revoke all on function private.ws_own(uuid,uuid,text) from public,anon,authenticated,service_role;
-revoke all on function private.ws_shift(uuid,uuid,text,date) from public,anon,authenticated,service_role;
+revoke all on function private.ws_has_access(uuid,uuid,date) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_in(uuid,uuid,text,uuid,uuid,date) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm(uuid,uuid,text) from public,anon,authenticated,service_role;
 revoke all on function private.ws_has(text) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_set(uuid,uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_perm_raw(uuid,uuid,text) from public,anon,authenticated,service_role;
-revoke all on function private.ws_restricted_venues() from public,anon,authenticated,service_role;
-grant execute on function private.ws_restricted_venues() to authenticated;
 
 -- 4. Helper-функции прав и заведения: ветка кэша как в 237, иначе — правило станции.
 create or replace function public.has_permission(permission_code text)
@@ -290,6 +243,18 @@ returns boolean language sql stable security definer set search_path=public,pg_c
  select (select auth.uid()) is not null and exists(select 1 from public.venues v,private.ws_context() c where v.id=p_venue_id and v.archived_at is null and(
   (c.station is null and exists(select 1 from public.accounts ac where ac.id=v.account_id and ac.owner_id=(select auth.uid())))
   or private.ws_perm_in((select auth.uid()),p_venue_id,p_permission_code,c.station,c.venue,c.business_date)))
+$fn$;
+
+-- Владелец аккаунта в сессии станции — не владелец: иначе проверки «только владелец»
+-- (настройки и исключения гостей, чужие заметки, удаление заведений и ролей) открывались
+-- бы со станции. Контекст станции ищется только для владельца — у остальных ответ false
+-- без поиска сессии.
+create or replace function public.is_account_owner(p_account_id uuid)
+returns boolean language sql stable security definer set search_path=public,pg_catalog as $fn$
+  select case
+    when not exists (select 1 from public.accounts where id = p_account_id and owner_id = auth.uid()) then false
+    else (private.ws_context()).station is null
+  end
 $fn$;
 
 -- Сессия станции работает в заведении станции, что бы ни было выбрано в профиле
@@ -392,24 +357,35 @@ begin
 end
 $fn$;
 
--- 5. Гости: уведомления ограниченной роли — только в сессии станции этого заведения
--- (crm_emit_guest_event не трогаем: получатели те же, а web push для них уже выключен
--- в 292 через pushed_at=now(); других каналов для crm.guest.* нет).
+-- 5. Гости: уведомления (решение Павла 30.11.2026) — прежним получателям и тем, у кого
+-- доступ к станции в заведении по своей роли (без учёта смены). Видны они в обычной
+-- сессии — по прежнему правилу (владелец или crm.view_guests в заведении уведомления);
+-- в сессии станции — в её заведении тем, у кого доступ сегодня. Web push для crm.guest.*
+-- выключен в 292 (pushed_at=now()), других каналов нет.
+create or replace function private.crm_guest_recipient(v uuid,u uuid) returns boolean
+ language sql stable security definer set search_path='' as $fn$
+ select u is not null and exists(select 1 from public.venues ve join public.accounts a on a.id=ve.account_id join auth.users au on au.id=u
+  where ve.id=v and ve.archived_at is null and(au.banned_until is null or au.banned_until<=now())
+   and(a.owner_id=u
+    or exists(select 1 from public.user_venue_roles m join public.roles r on r.id=m.role_id join public.role_permissions rp on rp.role_id=r.id and rp.granted
+     join public.permissions p on p.id=rp.permission_id and p.code='crm.view_guests'
+     where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null and(r.venue_id=v or r.venue_id is null))
+    or (exists(select 1 from public.user_venue_roles m where m.user_id=u and m.venue_id=v and m.status='active' and m.fired_at is null)
+     and private.ws_has_access(u,v,null))))
+$fn$;
+revoke all on function private.crm_guest_recipient(uuid,uuid) from public,anon,authenticated,service_role;
+
 create or replace function public.crm_guest_notification_visible(p_venue uuid)
 returns boolean language sql stable security definer set search_path='' as $fn$
- select private.crm_guest_recipient(p_venue,auth.uid())
-  and (not private.ws_role_restricted(auth.uid(),p_venue) or coalesce((private.ws_context()).venue=p_venue,false))
+ select case when c.station is null
+  then exists(select 1 from public.venues ve join public.accounts a on a.id=ve.account_id where ve.id=p_venue and a.owner_id=(select auth.uid()))
+   or private.ws_own((select auth.uid()),p_venue,'crm.view_guests')
+  else p_venue=c.venue and private.ws_has_access((select auth.uid()),p_venue,c.business_date)
+ end
+ from private.ws_context() c
 $fn$;
 
--- Журнал: события crm.* заведения, где роль ограничена, видны только на станции этого
--- заведения — по заведению строки, а не по активному: иначе с правом org.view_audit в
--- другом заведении журнал ограниченного открывался бы. Отдельная restrictive-политика,
--- а не правка audit_logs_select: org.view_audit не рабочее право и вне станции остаётся.
--- Массив считается один раз на запрос (InitPlan).
-create policy audit_logs_crm_station on public.audit_logs as restrictive for select to authenticated
- using(action_code not like 'crm.%' or venue_id is null or not (venue_id = any((select private.ws_restricted_venues())::uuid[])));
-
--- 6. «Зал» и гости: с правом вне станции — «Только с рабочей станции заведения».
+-- 6. «Зал» и гости: в обычной сессии с доступом к станции — «Только с рабочей станции заведения».
 create or replace function private.crm_hall_access(v uuid,code text) returns uuid
  language plpgsql stable set search_path=public,pg_catalog as $fn$
 declare a uuid:=public.get_active_account_id();begin
@@ -423,10 +399,11 @@ declare a uuid:=public.get_active_account_id();begin
  return a;
 end $fn$;
 
--- Устройство — станция заведения, если роль ограничена; неограниченным ролям — как раньше.
+-- Проверку устройства делает правило прав (набор станции); функция остаётся ради вызовов
+-- в «Зале» (437, 445).
 create or replace function private.crm_hall_device_allowed(p_venue uuid) returns boolean
  language sql stable set search_path=public,pg_catalog as $fn$
- select not private.ws_role_restricted(auth.uid(),p_venue) or coalesce((private.ws_context()).venue=p_venue,false)
+ select true
 $fn$;
 
 create or replace function private.crm_guest_access(v uuid,codes text[]) returns uuid language plpgsql set search_path='' as $fn$
@@ -444,67 +421,32 @@ revoke all on function private.crm_hall_access(uuid,text) from public,anon,authe
 revoke all on function private.crm_hall_device_allowed(uuid) from public,anon,authenticated,service_role;
 revoke all on function private.crm_guest_access(uuid,text[]) from public,anon,authenticated,service_role;
 
--- 7. Переключатель роли. Ограниченная роль не может менять ни своё, ни чужое ограничение.
-create function public.role_set_station_only(p_role uuid,p_value boolean) returns void
- language plpgsql security definer set search_path=public,pg_catalog as $fn$
-declare r public.roles;uid uuid:=auth.uid();begin
- if uid is null then raise exception 'Нет права менять роли';end if;
- if p_value is null then raise exception 'Укажите, ограничить ли роль';end if;
- select * into r from public.roles where id=p_role for update;
- if not found then raise exception 'Роль не найдена';end if;
- if r.code='owner' then raise exception 'Владельцу нельзя ограничить вход';end if;
- if r.venue_id is null then raise exception 'Роль не найдена';end if;
- -- Право и ограничение — по заведению самой роли (и ограничение ещё по активному).
- if private.ws_role_restricted(uid,r.venue_id) or private.ws_role_restricted(uid,public.get_active_venue_id()) then
-  raise exception 'Ограниченная роль не может менять это ограничение';end if;
- if not public.has_venue_permission(r.venue_id,'people.manage_roles') then raise exception 'Нет права менять роли';end if;
- if r.archived_at is not null then raise exception 'Роль не найдена';end if;
- if r.station_only=p_value then return;end if;
- update public.roles set station_only=p_value where id=p_role;
- perform public.log_audit('role.station_only_changed','role',p_role,jsonb_build_object('name',r.name,'code',r.code,'station_only',p_value));
-end $fn$;
-revoke all on function public.role_set_station_only(uuid,boolean) from public,anon;
-grant execute on function public.role_set_station_only(uuid,boolean) to authenticated;
+-- 7. Право доступа — системной роли владельца (владелец может всё), остальным — нет.
+-- После функций выше: триггер журнала role_permissions читает get_active_account_id.
+insert into public.role_permissions(role_id,permission_id,granted)
+select r.id,p.id,true from public.roles r cross join public.permissions p
+ where r.code='owner' and p.code='workstation.access'
+on conflict(role_id,permission_id) do update set granted=excluded.granted;
 
--- Ограниченная роль не меняет роли с ограничением: свою, ограниченного коллеги и не
--- назначает ограниченную. Ограничение смотрится по заведению строки (прежнему и новому)
--- и по активному. Сервер и системные записи (auth.uid() пуст) — без проверки.
-create function private.uvr_station_role_guard() returns trigger
- language plpgsql security definer set search_path=public,pg_catalog as $fn$
-declare uid uuid:=auth.uid();begin
- if uid is null then return new;end if;
- if tg_op='UPDATE' and (new.role_id,new.user_id,new.venue_id) is not distinct from (old.role_id,old.user_id,old.venue_id) then return new;end if;
- if not(private.ws_role_restricted(uid,new.venue_id) or private.ws_role_restricted(uid,public.get_active_venue_id())
-  or (tg_op='UPDATE' and private.ws_role_restricted(uid,old.venue_id))) then return new;end if;
- if new.user_id=uid
-  or exists(select 1 from public.roles where id=new.role_id and station_only)
-  or (tg_op='UPDATE' and (old.user_id=uid or exists(select 1 from public.roles where id=old.role_id and station_only))) then
-  raise exception 'Ограниченная роль не может менять роли с ограничением по станции';
- end if;
- return new;
-end $fn$;
-revoke all on function private.uvr_station_role_guard() from public,anon,authenticated,service_role;
-create trigger uvr_station_role_guard before insert or update of role_id,user_id,venue_id on public.user_venue_roles
- for each row execute function private.uvr_station_role_guard();
-
--- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.
+-- 8. Проверка: состав реестра и права. REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;begin
- foreach f in array array['private.ws_context()','private.ws_role_restricted(uuid,uuid)','private.ws_day_bounds(uuid,date)',
-  'private.ws_own(uuid,uuid,text)','private.ws_shift(uuid,uuid,text,date)','private.ws_perm_in(uuid,uuid,text,uuid,uuid,date)','private.ws_perm(uuid,uuid,text)','private.ws_has(text)','private.ws_perm_set(uuid,uuid)',
-  'private.ws_perm_raw(uuid,uuid,text)','private.crm_hall_access(uuid,text)','private.crm_hall_device_allowed(uuid)',
-  'private.crm_guest_access(uuid,text[])','private.uvr_station_role_guard()','private.roles_station_only_guard()'] loop
+ if (select array_agg(code order by code) from public.permissions where station_only) is distinct from
+   array['crm.cancel_reservation','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
+         'crm.view_guests','crm.view_loyalty','crm.view_reservations'] then
+  raise exception 'Набор станции не совпадает с дизайном';end if;
+ if exists(select 1 from public.roles r where r.code='owner' and not exists(select 1 from public.role_permissions rp
+   join public.permissions p on p.id=rp.permission_id and p.code='workstation.access' where rp.role_id=r.id and rp.granted)) then
+  raise exception 'Право доступа к станции не выдано роли владельца';end if;
+ foreach f in array array['private.ws_context()','private.ws_day_bounds(uuid,date)','private.ws_own(uuid,uuid,text)',
+  'private.ws_has_access(uuid,uuid,date)','private.ws_perm_in(uuid,uuid,text,uuid,uuid,date)','private.ws_perm(uuid,uuid,text)',
+  'private.ws_has(text)','private.ws_perm_set(uuid,uuid)','private.ws_perm_raw(uuid,uuid,text)','private.crm_hall_access(uuid,text)',
+  'private.crm_hall_device_allowed(uuid)','private.crm_guest_access(uuid,text[])','private.crm_guest_recipient(uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;
- if has_function_privilege('anon','private.ws_restricted_venues()','execute') or not has_function_privilege('authenticated','private.ws_restricted_venues()','execute') then
-  raise exception 'Права на проверку журнала станции не применились';end if;
- foreach f in array array['public.role_set_station_only(uuid,boolean)','public.has_permission(text)','public.list_my_permissions()',
-  'public.has_venue_permission(uuid,text)','public.get_active_venue_id()','public.get_active_account_id()','public.crm_guest_notification_visible(uuid)'] loop
-  if has_function_privilege('anon',f,'execute') and f='public.role_set_station_only(uuid,boolean)' or not has_function_privilege('authenticated',f,'execute') then
-   raise exception 'Права на функцию станции не применились: %',f;end if;
+ foreach f in array array['public.has_permission(text)','public.list_my_permissions()','public.has_venue_permission(uuid,text)',
+  'public.is_account_owner(uuid)','public.get_active_venue_id()','public.get_active_account_id()','public.crm_guest_notification_visible(uuid)'] loop
+  if not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию станции не применились: %',f;end if;
  end loop;
- if has_column_privilege('authenticated','public.roles','station_only','update') or has_column_privilege('anon','public.roles','station_only','update')
-  or not has_column_privilege('authenticated','public.roles','name','update') or not has_column_privilege('authenticated','public.roles','archived_at','update') then
-  raise exception 'Права на колонки ролей не применились';end if;
  if has_table_privilege('authenticated','private.workstations','select') or has_table_privilege('authenticated','private.workstation_sessions','select')
   or has_table_privilege('anon','private.workstations','select') or has_table_privilege('anon','private.workstation_sessions','select') then
   raise exception 'Таблицы станций доступны снаружи';end if;

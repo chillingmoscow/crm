@@ -47,7 +47,7 @@ export default async function RoleDetailServerPage({
   // info card on the «Основное» tab. See migration 052.
   const { data: role } = await supabase
     .from("roles")
-    .select("id, venue_id, name, code, comment, icon, icon_color, department_id, station_only, created_at, updated_at, created_by, updated_by")
+    .select("id, venue_id, name, code, comment, icon, icon_color, department_id, created_at, updated_at, created_by, updated_by")
     .eq("id", roleId)
     .returns<{
       id: string;
@@ -58,7 +58,6 @@ export default async function RoleDetailServerPage({
       icon: string | null;
       icon_color: string | null;
       department_id: string | null;
-      station_only: boolean;
       created_at: string | null;
       updated_at: string | null;
       created_by: string | null;
@@ -152,21 +151,6 @@ export default async function RoleDetailServerPage({
           }))
       : null;
 
-  // Ограничена ли роль самого пользователя в активном заведении. Публичного
-  // флага нет, а ограниченная роль менять ограничение не вправе (база откажет).
-  // Берём свою активную должность тем же отбором, что и база (status = active).
-  const myRoles = activeVenueId
-    ? await supabase
-        .from("user_venue_roles")
-        .select("roles(station_only)")
-        .eq("user_id", user.id)
-        .eq("venue_id", activeVenueId as string)
-        .eq("status", "active")
-        .returns<{ roles: { station_only: boolean } | null }[]>()
-    : null;
-  if (myRoles?.error) throw new Error("Не удалось проверить вашу должность");
-  const viewerRestricted = (myRoles?.data ?? []).some((r) => r.roles?.station_only);
-
   const visibility = activeVenueId
     ? await asLooseDb(supabase).from("schedule_hidden_roles").select("role_id")
       .eq("venue_id", activeVenueId).eq("role_id", roleId).maybeSingle()
@@ -177,8 +161,6 @@ export default async function RoleDetailServerPage({
       role={role}
       showInSchedule={!visibility?.data}
       canEditSchedule={!!activeVenueId && can("people.manage_roles")}
-      canManageRoles={can("people.manage_roles")}
-      viewerRestricted={viewerRestricted}
       initialCompensation={query.tab === "compensation"}
       permissions={permissionsResult.data ?? []}
       rolePermissions={rolePermsResult.data ?? []}

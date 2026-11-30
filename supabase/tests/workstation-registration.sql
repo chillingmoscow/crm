@@ -43,8 +43,7 @@ declare o uuid;a uuid;va uuid;ha uuid;hk uuid;dr uuid;uh uuid:=gen_random_uuid()
  insert into public.roles(venue_id,name,code)values(va,'QA hookah','qa_hookah')returning id into hk;
  insert into public.roles(venue_id,name,code)values(va,'QA director','qa_director')returning id into dr;
  delete from public.role_permissions where role_id in(ha,hk,dr);
- update public.roles set station_only=true where id=ha;
- perform pg_temp.grant_perm(ha,c)from unnest(array['crm.view_reservations','crm.view_guests','org.manage_venues'])c;
+ perform pg_temp.grant_perm(ha,c)from unnest(array['workstation.access'])c;
  perform pg_temp.grant_perm(dr,c)from unnest(array['crm.view_reservations','org.manage_venues','people.edit_staff'])c;
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
   select u,'authenticated','authenticated','ws-'||u||'@qa.invalid','{}','{}',now(),now()from unnest(array[uh,uk,ud,uh2,ub])u;
@@ -164,7 +163,7 @@ declare r jsonb;begin
  perform pg_temp.as_server();
  r:=public.workstation_request_create('Домашний','10.1.1.4',pg_temp.h('poll4'));
  perform pg_temp.as_(pg_temp.id('uh'),gen_random_uuid());
- perform pg_temp.ok(public.has_venue_permission(pg_temp.id('va'),'org.manage_venues'),'fixture: restricted holds org.manage_venues');
+ perform pg_temp.ok(not public.has_venue_permission(pg_temp.id('va'),'org.manage_venues'),'fixture: hostess holds org.manage_venues');
  perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),r->>'code'),'Подтверждать станции может только управляющий или владелец');
  perform pg_temp.fails(format('select public.workstation_request_decide(%L,%L,true,null)',r->>'requestId',pg_temp.id('va')),'Подтверждать станции может только управляющий или владелец');
  perform pg_temp.fails(format('select public.workstation_revoke(%L)',pg_temp.id('w')),'Подтверждать станции может только управляющий или владелец');

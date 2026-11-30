@@ -96,14 +96,14 @@ create function private.ws_audit(p_venue uuid,p_user uuid,p_code text,p_entity u
 $$;
 
 -- Кому сообщать о станциях заведения: владелец аккаунта и все, у кого org.manage_venues
--- в заведении без ограниченной роли (дизайн §2 «Станции на виду»).
+-- в заведении (дизайн §2 «Станции на виду»).
 create function private.ws_alert_recipients(p_venue uuid) returns setof uuid
  language sql stable security definer set search_path=public,pg_catalog as $$
  select ac.owner_id from public.venues v join public.accounts ac on ac.id=v.account_id where v.id=p_venue and ac.owner_id is not null
  union
  select uvr.user_id from public.user_venue_roles uvr
   where uvr.venue_id=p_venue and uvr.status='active' and uvr.fired_at is null
-    and private.ws_own(uvr.user_id,p_venue,'org.manage_venues') and not private.ws_role_restricted(uvr.user_id,p_venue)
+    and private.ws_own(uvr.user_id,p_venue,'org.manage_venues')
 $$;
 
 -- Уведомление о станции получателям (кроме того, кто сам это сделал). pushed_at null —
@@ -156,14 +156,11 @@ create function private.ws_match_pin(p_venue uuid,p_pin text) returns setof uuid
     and (u.banned_until is null or u.banned_until<=now())
 $$;
 
--- Станция нужна для работы: ограниченная роль или опубликованная смена в ограниченной роли
+-- Станция нужна для работы: доступ к станции своей ролью или опубликованной сменой
 -- в этот рабочий день заведения (дизайн §3). Одно правило для входа по ПИНу и открытия сессии.
 create function private.ws_pin_eligible(u uuid,v uuid) returns boolean
  language sql stable security definer set search_path=public,pg_catalog as $$
- select private.ws_role_restricted(u,v) or exists(
-  select 1 from private.ws_day_bounds(v,private.crm_venue_today(v)) b
-   join public.schedule_shifts s on s.user_id=u and s.venue_id=v and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
-   join public.roles r on r.id=s.role_id and r.station_only)
+ select private.ws_has_access(u,v,private.crm_venue_today(v))
 $$;
 
 -- Неудачная попытка ПИНа (любая: неизвестный, общий у нескольких, не нужна станция) —
@@ -186,13 +183,12 @@ declare w private.workstations;f timestamptz[];begin
  end if;
 end $$;
 
--- Подтверждать, отзывать и видеть станции — управляющий или владелец, но не обладатель
--- ограниченной роли, даже если право у неё есть (дизайн §2).
+-- Подтверждать, отзывать и видеть станции — управляющий или владелец (org.manage_venues в
+-- заведении); в сессии станции этого права нет ни у кого.
 create function private.ws_require_manager(p_venue uuid) returns uuid
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare uid uuid:=auth.uid();begin
- if uid is null or p_venue is null or not public.has_venue_permission(p_venue,'org.manage_venues')
-  or private.ws_role_restricted(uid,p_venue) then
+ if uid is null or p_venue is null or not public.has_venue_permission(p_venue,'org.manage_venues') then
   raise exception 'Подтверждать станции может только управляющий или владелец';
  end if;
  return uid;

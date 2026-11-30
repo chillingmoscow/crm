@@ -8,7 +8,6 @@ import {
 } from "@/lib/supabase/server";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { errorText } from "@/lib/actions/error-text";
-import { actionResult } from "@/lib/actions/result";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
   deleteBlockerSections,
@@ -176,25 +175,6 @@ export async function setRoleScheduleVisibility(roleId: string, visible: boolean
   revalidatePath("/schedule");
   revalidatePath(`/people/roles/${roleId}`);
   return { error: null };
-}
-
-/**
- * «Работает только с рабочей станции»: ограниченная роль открывает брони,
- * «Зал» и гостей только на компьютере заведения. Права и отказы
- * («Нет права менять роли», «Владельцу нельзя ограничить вход», «Ограниченная
- * роль не может менять это ограничение») решает база; журнал пишет она же.
- */
-export async function setRoleStationOnly(roleId: string, value: boolean) {
-  return actionResult(async () => {
-    if (typeof value !== "boolean") throw new Error("Укажите, ограничить ли должность");
-    const supabase = await createClient();
-    const { error } = await supabase.rpc("role_set_station_only", {
-      p_role: roleId,
-      p_value: value,
-    });
-    if (error) throw new Error(error.message);
-    revalidatePath(`/people/roles/${roleId}`);
-  }, "Не удалось изменить ограничение должности");
 }
 
 // ────────────────────────────────────────────────────────────────────────

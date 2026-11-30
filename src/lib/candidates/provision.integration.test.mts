@@ -7,9 +7,9 @@ import ts from 'typescript';
 
 // Execute the actual orchestrator with closed dependency boundaries. No live
 // environment, credentials, database client or HTTP transport enter this VM.
-async function harness({ master = false, reuse = false, failAfter = '', venueTaken = new Set<string>(), prepared = '' } = {}) {
+async function harness({ master = false, reuse = false, failAfter = '', venueTaken = new Set<string>(), prepared = '', existing = [] as Record<string, unknown>[] } = {}) {
   const writes: string[] = [];
-  const employees: Record<string, unknown>[] = [];
+  const employees: Record<string, unknown>[] = [...existing];
   const guests: Record<string, unknown>[] = reuse ? [{ id: 201, firstName: 'QA', lastName: 'Test', tokens: [{ key: '+79990000000' }], customerGroup: { id: 5 } }] : [];
   const contacts: Record<string, unknown>[] = reuse ? [{ id: 501, type: 'phoneNumber', value: '+79990000000' }] : [];
   const stores = new Map<number, Record<string, unknown>[]>();
@@ -59,7 +59,8 @@ async function harness({ master = false, reuse = false, failAfter = '', venueTak
       assert.equal(fn, 'candidate_finish_hire');
       for (const key of ['employee', 'guest', 'bonus']) assert.equal(hire.provisioning[key]?.state, 'done');
       assert.ok(door && user);
-      assert.equal(hire.provisioning.employee.pin, employees[0].pin);
+      // Приём без ПИНа — только когда восстановленный сотрудник кассы с занятым ПИНом.
+      if (hire.provisioning.employee.pin !== undefined) assert.equal(hire.provisioning.employee.pin, employees[0].pin);
       finishes++; hire.state = 'complete'; return { data: 'user-qa', error: null };
     },
     auth: { admin: {
@@ -191,4 +192,14 @@ test('a prepared PIN taken in the venue meanwhile is replaced before the Quick R
   const h = await harness({ venueTaken: venueTakenExcept('4821'), prepared: '5555' }); await h.run();
   assert.equal(h.hire.provisioning.employee.pin, '4821');
   assert.equal(h.writes.filter((key) => key === 'employee').length, 1);
+});
+test('a prepared PIN taken in the venue: an employee created with it by an earlier attempt is reused, not duplicated', async () => {
+  const h = await harness({
+    venueTaken: new Set(['5555']), prepared: '5555',
+    existing: [{ id: 101, pin: '5555', firstName: 'QA', lastName: 'Test' }],
+  });
+  await h.run();
+  assert.equal(h.writes.filter((key) => key === 'employee').length, 0);
+  assert.deepEqual(h.hire.provisioning.employee, { state: 'done', id: 101 });
+  assert.equal(h.finishes, 1);
 });

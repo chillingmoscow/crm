@@ -239,6 +239,20 @@ export async function provisionCasualQuickResto(employeeId: string): Promise<Cas
     // подменного (уже сохранённый) занятым не считается.
     const venueTaken = await venueTakenPins(claim.venue_id, db);
     if (claim.quickresto_pin) venueTaken.delete(claim.quickresto_pin);
+    const desiredName = `${firstName} ${lastName}`.toLocaleLowerCase("ru");
+    // Прежде чем заменить занятый ПИН из журнала — поискать в кассе сотрудника, которого
+    // прошлая попытка могла создать с ним (по ПИНу и имени): найден один — он и есть, второго
+    // не заводим (его ПИН в заведении занят — подменного свяжут без ПИНа, ниже).
+    if (steps.employee?.state === "prepared" && steps.employee.pin && venueTaken.has(steps.employee.pin)) {
+      const old = steps.employee.pin;
+      const created = (await allEmployees()).filter(
+        (e) => e.deleted !== true && String(e.pin ?? "") === old && fullName(e) === desiredName,
+      );
+      if (created.length === 1) {
+        steps.employee = { state: "done", id: Number(created[0].id), pin: old };
+        await save();
+      }
+    }
     if (!steps.employee?.pin || (steps.employee.state === "prepared" && venueTaken.has(steps.employee.pin))) {
       // Свободный и в кассе, и в заведении.
       const used = new Set([...(await allEmployees()).map((e) => String(e.pin ?? "")), ...venueTaken]);
@@ -247,7 +261,6 @@ export async function provisionCasualQuickResto(employeeId: string): Promise<Cas
       await save();
     }
     const pin = steps.employee.pin!;
-    const desiredName = `${firstName} ${lastName}`.toLocaleLowerCase("ru");
     const qrEmployeeId = await step(
       "employee",
       () =>

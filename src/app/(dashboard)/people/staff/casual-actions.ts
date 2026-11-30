@@ -394,15 +394,27 @@ export async function updateCasualPin(input: { employeeId: string; pin: string |
     const provisioning = employeeStep
       ? { ...ledger, steps: { ...ledger!.steps, employee: { ...employeeStep, pin } } }
       : undefined;
-    const updated = await db
+    // Сравнение с прочитанным (compare-and-swap): если между чтением и записью подменного начали
+    // заводить в Quick Resto (аренда, журнал) или сменили ПИН — ничего не пишем. Условия —
+    // is/eq, без or(): PostgREST на проде падает на update().or().select().
+    const { quickresto_lease_until: lease, quickresto_pin: oldPin } = current.data;
+    let update = db
       .from<{ id: string }[]>("payroll_employees")
       .update({ quickresto_pin: pin, ...(provisioning ? { quickresto_provisioning: provisioning } : {}) })
       .eq("id", employeeId)
       .eq("venue_id", venueId)
       .eq("casual", true)
-      .select("id");
+      .eq("active", true);
+    update = lease === null ? update.is("quickresto_lease_until", null) : update.eq("quickresto_lease_until", lease);
+    update = oldPin === null ? update.is("quickresto_pin", null) : update.eq("quickresto_pin", oldPin);
+    update =
+      ledger === null
+        ? update.is("quickresto_provisioning", null)
+        : update.eq("quickresto_provisioning", JSON.stringify(ledger));
+    const updated = await update.select("id");
     if (updated.error) throw new Error(errorText(updated.error, "Не удалось сохранить ПИН"));
-    if (!updated.data?.length) throw new Error("Подменный не найден в заведении");
+    if (!updated.data?.length)
+      throw new Error("Подменного только что изменили (ПИН или заведение в Quick Resto) — обновите страницу и повторите");
     revalidatePath("/people/staff");
     revalidatePath("/people/payroll", "layout");
   }, "Не удалось сохранить ПИН");

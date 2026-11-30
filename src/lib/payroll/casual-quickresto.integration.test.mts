@@ -232,3 +232,17 @@ test("a prepared PIN taken in the venue meanwhile is replaced before the Quick R
   assert.equal(pin, "4821");
   assert.equal(h.employees.at(-1)?.pin, "4821");
 });
+
+test("a prepared PIN taken in the venue: an employee created with it by an earlier attempt is reused, not duplicated", async () => {
+  const h = await harness({
+    provisioning: { first_name: "Кристина", last_name: "Мелконян", steps: { employee: { state: "prepared", pin: "5555" } } },
+    existing: [{ id: 112, pin: "5555", firstName: "Кристина", lastName: "Мелконян", deleted: false }],
+    venueTaken: new Set(["5555"]),
+  });
+  const result = await h.run();
+  assert.deepEqual(h.writes, ["store_1"]);
+  assert.equal(h.row.quickresto_id, 112);
+  assert.equal(result.pin, null);
+  assert.equal(h.row.quickresto_pin, null);
+  assert.match(String(result.warning), /уже занят в заведении/);
+});

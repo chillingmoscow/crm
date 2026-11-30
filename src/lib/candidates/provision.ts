@@ -322,7 +322,23 @@ export async function provisionCandidateHire(hireId: string) {
       // созданием в кассе: ПИН из журнала прошлой попытки мог за это время занять другой.
       const venueTaken = await venueTakenPins(h.input.venue_id, db);
       const prepared = h.provisioning.employee;
-      if (!prepared?.pin || (prepared.state === "prepared" && venueTaken.has(prepared.pin))) {
+      // Прежде чем заменить занятый ПИН из журнала — поискать в кассе сотрудника, которого
+      // прошлая попытка могла создать с ним (по ПИНу и имени): найден один — он и есть, второго
+      // не заводим. Его ПИН в заведении занят, поэтому приём пройдёт без ПИНа (467 его не
+      // примет) — ПИН выдадут в карточке («Требует внимания» покажет сотрудника без ПИНа).
+      if (prepared?.state === "prepared" && prepared.pin && venueTaken.has(prepared.pin)) {
+        const created = (
+          await rows("personnel.employee/select", { showDeleted: "true" })
+        ).filter(
+          (e) => e.deleted !== true && String(e.pin ?? "") === prepared.pin && name(e) === desiredName,
+        );
+        if (created.length === 1) {
+          h.provisioning.employee = { state: "done", id: Number(created[0].id) };
+          await save();
+        }
+      }
+      const current = h.provisioning.employee;
+      if (!current || (current.state === "prepared" && (!current.pin || venueTaken.has(current.pin)))) {
         const employees = await rows("personnel.employee/select", {
           showDeleted: "true",
         });

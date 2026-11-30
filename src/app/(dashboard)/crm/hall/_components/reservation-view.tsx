@@ -220,7 +220,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
           <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
         </DrawerSummaryItem>
       )}
-      {/* Сюда, перед «Пожеланиями», встанет пропуск (`PassItem`) — после мержа его PR. */}
+      {/* Здесь пропуск (`PassItem`, PR пропуска). */}
       {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
       {r.hookah?.prepare && (
         <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>

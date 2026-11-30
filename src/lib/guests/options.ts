@@ -16,8 +16,6 @@ export const GUEST_HOBBIES = [
   "Спортивный зал", "Музыка", "Юмор", "Животные", "Бар-хоппинг", "Покер", "Автомобили", "Фотография",
   "Кулинария", "Рукоделие", "Бег", "Парашют", "Танцы", "Квесты", "Кино", "Путешествия", "Кальян", "Армреслинг",
 ] as const;
-/** Отношение к алкоголю: руками не заполняют — будет из анализа чеков (компания, частота); варианты — для показа старых данных. */
-export const GUEST_ALCOHOL = ["Крайне негативное", "Не употребляет", "Изредка выпивает", "Выпивает в компании", "Любит выпить"] as const;
 export const GUEST_MOBILITY = ["Без проблем", "Нормально", "Негативно", "Категорически запрещено"] as const;
 export const GUEST_GENDER = ["Мужской", "Женский"] as const;
 /** «Исключения из правил» (в Notion — «Лояльность»): меняет только владелец. */
@@ -40,47 +38,51 @@ export function withCurrent(options: readonly string[], current: readonly string
   return [...options, ...extra];
 }
 
-/** Номер телефона в тексте: «+7 916 111-22-33», «8(916)1112233», «89161112233». */
-const PHONE = /(?<!\d)(?:\+7|8|7)?[ \t(-]*\d{3}[ \t)-]*\d{3}[ \t-]*\d{2}[ \t-]*\d{2}(?!\d)/g;
-
-/** Телефон в E.164 (+7XXXXXXXXXX) или null, если это не российский номер из 10–11 цифр. */
+/**
+ * Телефон так, как его признаёт база (`crm_first_phone_key`, 431): только цифры, плюс,
+ * пробелы, скобки и дефисы; 11 цифр на 7/8 или 10 цифр на 3, 4, 8, 9 (если цифры
+ * разбиты пробелами без префикса — только мобильный на 9). Иначе (подпись, ИНН, дата)
+ * — не телефон. Возвращает E.164 (+7XXXXXXXXXX) или null.
+ */
 export function toE164(raw: string): string | null {
-  const d = raw.replace(/\D/g, "");
-  if (d.length === 10) return `+7${d}`;
+  const t = raw.trim();
+  if (!/^\+?[0-9][0-9 \t()-]*$/.test(t)) return null;
+  const d = t.replace(/\D/g, "");
   if (d.length === 11 && (d[0] === "7" || d[0] === "8")) return `+7${d.slice(1)}`;
+  if (d.length === 10 && "3489".includes(d[0])) {
+    const grouped = /[ \t]/.test(t) && !/^(\+7|8|7)[ \t(-]/.test(t);
+    return grouped && d[0] !== "9" ? null : `+7${d}`;
+  }
   return null;
 }
 
-const EMAIL = /[^\s,;<>()]+@[^\s,;<>()]+\.[a-zа-яё]{2,}/gi;
+const EMAIL_ONLY = /^[^\s,;<>()@]+@[^\s,;<>()@]+\.[a-zа-яё]{2,}$/i;
 
 /**
- * Свободный текст «Контактов» → телефоны (E.164), почта и остаток без них («Прочее»):
- * форма показывает телефоны и почту отдельными строками, а остальное не теряется.
+ * Свободный текст «Контактов» → телефоны (E.164), почта и «Прочее» — по строкам и
+ * частям строки через запятую. Часть, которая целиком телефон или целиком почта, уходит
+ * в свою строку; строка с подписью («Жена: +7 916…», «ИНН 7701234567») остаётся в
+ * «Прочем» целиком, как написана. Регистр почты не меняется.
  */
 export function splitContacts(text: string | null | undefined): { phones: string[]; emails: string[]; other: string } {
-  const src = text ?? "";
   const phones: string[] = [];
   const emails: string[] = [];
-  const noEmail = src.replace(EMAIL, (m) => {
-    const e = m.toLowerCase();
-    if (!emails.includes(e)) emails.push(e);
-    return " ";
-  });
-  const other = noEmail.replace(PHONE, (m) => {
-    const p = toE164(m);
-    if (!p) return m;
-    if (!phones.includes(p)) phones.push(p);
-    return " ";
-  });
-  return {
-    phones,
-    emails,
-    other: other
-      .split(/\n/)
-      .map((l) => l.replace(/^[\s,;]+|[\s,;]+$/g, "").replace(/\s{2,}/g, " ").replace(/\s+([,;])/g, "$1"))
-      .filter(Boolean)
-      .join("\n"),
-  };
+  const other: string[] = [];
+  for (const line of (text ?? "").split(/\n/)) {
+    const parts = line.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 0) continue;
+    const rest: string[] = [];
+    for (const part of parts) {
+      const phone = toE164(part);
+      if (phone) {
+        if (!phones.includes(phone)) phones.push(phone);
+      } else if (EMAIL_ONLY.test(part)) {
+        if (!emails.some((e) => e.toLowerCase() === part.toLowerCase())) emails.push(part);
+      } else rest.push(part);
+    }
+    if (rest.length) other.push(rest.join(", "));
+  }
+  return { phones, emails, other: other.join("\n") };
 }
 
 /** Телефоны, почта и «Прочее» обратно в текст «Контактов»; пусто — null. */

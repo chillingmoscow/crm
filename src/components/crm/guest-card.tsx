@@ -1,5 +1,5 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- Private signed photo URLs are served directly, never cached by the image optimizer. */
+/* eslint-disable @next/next/no-img-element -- Фото гостя — приватный постоянный адрес `/api/media` с кэшем браузера; оптимизатор картинок его не берёт. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Archive, ArchiveRestore, Camera, ChevronLeft, ChevronRight, RotateCcw, Undo2 } from "lucide-react";
 import { toast } from "sonner";
@@ -79,6 +79,18 @@ export function prefetchGuest(actions: GuestCardActions, venueId: string, id: st
     (): ActionResult<GuestDetail> => ({ ok: false, error: "Не удалось открыть карточку гостя" }),
   );
   prefetched.set(key, { at: Date.now(), result });
+  // Неудачную предзагрузку не держим: открытие пойдёт за карточкой заново.
+  void result.then((r) => {
+    if (!r.ok && prefetched.get(key)?.result === result) prefetched.delete(key);
+  });
+}
+/**
+ * Забыть предзагруженные карточки: после любой команды, которая меняет гостя (правка
+ * карточки, команды резерва — посадка, привязка гостя, номер в карточку), открытие
+ * должно прочитать свежую карточку.
+ */
+export function forgetPrefetchedGuests() {
+  prefetched.clear();
 }
 function takePrefetched(venueId: string, id: string): Promise<ActionResult<GuestDetail>> | null {
   const key = `${venueId}:${id}`;
@@ -301,7 +313,9 @@ export function useGuestCard({
     [historyMore, setHistoryMore] = useState(false),
     [tab, setTab] = useState("details"),
     [confirm, setConfirm] = useState<"close" | "archive" | "restore" | null>(null),
-    [preview, setPreview] = useState<GuestPreview | null>(null);
+    [preview, setPreview] = useState<GuestPreview | null>(null),
+    // Ошибка у поля формы (недописанный телефон, нет имени, нет такой даты).
+    [formInvalid, setFormInvalid] = useState(false);
   const request = useRef(randomUuid()),
     detailSequence = useRef(0),
     file = useRef<HTMLInputElement>(null);
@@ -412,6 +426,7 @@ export function useGuestCard({
         }),
       );
       request.current = randomUuid();
+      forgetPrefetchedGuests();
       setEditing(false);
       setReason("");
       const next = await unwrap(loadGuest(venueId, result.id));
@@ -532,7 +547,7 @@ export function useGuestCard({
         Отмена
       </Button>
       <Button
-        disabled={saving || !draft.name.trim() || (!detail ? false : !dirty)}
+        disabled={saving || formInvalid || !draft.name.trim() || (!detail ? false : !dirty)}
         onClick={() => void save()}
       >
         {saving ? "Сохраняем…" : "Сохранить"}
@@ -602,7 +617,14 @@ export function useGuestCard({
   );
   const body = editing ? (
     <fieldset disabled={saving} className="flex flex-col gap-5">
-      <GuestForm draft={draft} setDraft={setDraft} isNew={!detail} canBenefits={detail ? detail.canBenefits === true : canBenefitsNew} photo={photoRow} />
+      <GuestForm
+        draft={draft}
+        setDraft={setDraft}
+        isNew={!detail}
+        canBenefits={detail ? detail.canBenefits === true : canBenefitsNew}
+        photo={photoRow}
+        onInvalidChange={setFormInvalid}
+      />
     </fieldset>
   ) : detail ? (
     <>

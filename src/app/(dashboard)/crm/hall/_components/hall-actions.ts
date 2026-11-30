@@ -1,5 +1,5 @@
 import { createActionGate } from "@/lib/hall/action-gate";
-import { prefetchGuest, type GuestCardActions } from "@/components/crm/guest-card";
+import { forgetPrefetchedGuests, prefetchGuest, type GuestCardActions } from "@/components/crm/guest-card";
 import * as guests from "../../guests/actions";
 import * as server from "../actions";
 
@@ -29,7 +29,12 @@ function track<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args
 export const loadHallDay = track(server.loadHallDay);
 export const loadHallMonth = track(server.loadHallMonth);
 export const searchGuests = track(server.searchGuests);
-export const reservationCommand = track(server.reservationCommand);
+/** Команда резерва может поменять гостя (посадка, привязка, номер в карточку): предзагруженные карточки — забыть. */
+export const reservationCommand = track(async (...args: Parameters<typeof server.reservationCommand>) => {
+  const result = await server.reservationCommand(...args);
+  forgetPrefetchedGuests();
+  return result;
+});
 export const setTableClosedToday = track(server.setTableClosedToday);
 export const loadReservationHistory = track(server.loadReservationHistory);
 /** Карточка гостя в мини-карточке резерва (`useGuestCard`): действия базы гостей, учтённые в шлюзе. */

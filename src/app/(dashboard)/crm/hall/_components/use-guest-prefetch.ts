@@ -8,7 +8,7 @@ import { useHall } from "./hall-context";
 const HOVER_DELAY_MS = 120;
 
 /**
- * Предзагрузка полной карточки гостя при наведении (и фокусе) на его имя: к нажатию
+ * Предзагрузка полной карточки гостя при наведении мышью на его имя: к нажатию
  * данные уже в пути, карточка открывается без ожидания. Без доступа к базе гостей — ничего.
  */
 export function useGuestPrefetch(guestId: string | null | undefined) {
@@ -24,5 +24,6 @@ export function useGuestPrefetch(guestId: string | null | undefined) {
     cancel();
     timer.current = setTimeout(() => prefetchHallGuest(venueId, guestId), HOVER_DELAY_MS);
   };
-  return { onPointerEnter: start, onPointerLeave: cancel, onFocus: start, onBlur: cancel };
+  // Только наведение мышью: проход клавишей Tab по списку не грузит каждую карточку.
+  return { onPointerEnter: start, onPointerLeave: cancel };
 }

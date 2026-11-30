@@ -44,15 +44,16 @@ import {
 } from "../../actions";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
+import { GuestPreferencesTab } from "./guest-preferences-tab";
 import { GuestVisitsTab } from "./guest-visits-tab";
 
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 
-export type GuestTab = "main" | "preferences" | "visits" | "history" | "danger";
+export type GuestTab = "main" | "about" | "preferences" | "visits" | "history" | "danger";
 
-/** Разделы формы по вкладкам: «Основное» — кто это и как связаться, «Предпочтения» — анкета. */
+/** Разделы формы по вкладкам: «Основное» — кто это и как связаться, «О госте» — анкета. */
 const MAIN_SECTIONS: GuestFormSection[] = ["main", "contacts", "cars", "marks", "benefits"];
-const PREFERENCE_SECTIONS: GuestFormSection[] = ["about"];
+const ABOUT_SECTIONS: GuestFormSection[] = ["about"];
 const noop = () => {};
 
 /** Основание правки — системное, как в общей карточке гостя: форма его не спрашивает. */
@@ -435,13 +436,14 @@ export function GuestPage({
         <Tabs value={tab} onValueChange={(v) => setTab(v as GuestTab)}>
           <ProfileTabsList>
             <TabsTrigger value="main">Основное</TabsTrigger>
+            <TabsTrigger value="about">О госте</TabsTrigger>
             <TabsTrigger value="preferences">Предпочтения</TabsTrigger>
             <TabsTrigger value="visits">Визиты</TabsTrigger>
             <TabsTrigger value="history">История</TabsTrigger>
             {guest.canManage && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
           </ProfileTabsList>
 
-          {/* «Основное» и «Предпочтения» смонтированы всегда: у формы свои строки
+          {/* «Основное» и «О госте» смонтированы всегда: у формы свои строки
               (недописанный телефон), правка не теряется при переходе по вкладкам. */}
           <TabsContent value="main" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
             {guest.data.issues && guest.data.issues.length > 0 && (
@@ -476,17 +478,17 @@ export function GuestPage({
             )}
           </TabsContent>
 
-          <TabsContent value="preferences" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
+          <TabsContent value="about" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
             {!guest.canDetails ? (
               <EmptyState
                 icon={Lock}
-                title="Предпочтения скрыты"
+                title="Сведения скрыты"
                 description="Анкета, знакомые и заметки гостя видны с правом просмотра подробностей гостей"
               />
             ) : (
               <>
                 {/* Без права менять гостя анкета видна во «Основном», в сведениях блоками. */}
-                {canEdit && editForm(PREFERENCE_SECTIONS, noop)}
+                {canEdit && editForm(ABOUT_SECTIONS, noop)}
                 <ProfileSection
                   title="Знакомые"
                   description="Кого из гостей можно подсадить друг к другу при полной посадке"
@@ -515,6 +517,10 @@ export function GuestPage({
                 </ProfileSection>
               </>
             )}
+          </TabsContent>
+
+          <TabsContent value="preferences">
+            <GuestPreferencesTab canDetails={guest.canDetails} visits={visitsError ? null : visits} summary={summary} />
           </TabsContent>
 
           <TabsContent value="visits">

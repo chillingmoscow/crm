@@ -1,0 +1,36 @@
+/* «Показатели дня» по утверждённому макету: Оборот, Чаевые, Депозиты — три
+   равные колонки. Число — 28px (ближайший кегль шкалы к 26px макета, «число
+   показателя»), на узкой карточке 20px, как у MetricStrip. Совсем узко —
+   Оборот во всю ширину сверху, Чаевые и Депозиты под ним. */
+.wrap {
+  container-type: inline-size;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.value {
+  display: block;
+  margin-top: 8px;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 560px) {
+  .value {
+    font-size: 20px;
+    letter-spacing: -0.3px;
+  }
+}
+@container (max-width: 400px) {
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid > :first-child {
+    grid-column: 1 / -1;
+  }
+}

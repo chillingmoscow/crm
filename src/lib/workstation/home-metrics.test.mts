@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { comparisonText, dayMetrics, type StationMetricsRaw } from "./home-metrics.ts";
+import { comparisonText, dayMetrics, metricsSummary, type StationMetricsRaw } from "./home-metrics.ts";
 
 const day = (status: "preliminary" | "complete" | "imported", turnover: number, extra = {}, overrides = {}) => ({
   status,
@@ -72,4 +72,15 @@ test("подпись сравнения: день недели в нужном �
   assert.equal(comparisonText(0.05, "2026-11-28"), "+5% к прошлой субботе");
   assert.equal(comparisonText(0.05, "2026-11-29"), "+5% к прошлому воскресенью");
   assert.equal(comparisonText(0, "2026-11-29"), "0% к прошлому воскресенью");
+});
+
+test("ответ блока: подпись сравнения, пустой ответ — пусто", () => {
+  assert.deepEqual(
+    metricsSummary({ businessDate: "2026-11-27", today: day("complete", 120_000), lastWeek: day("complete", 100_000) })
+      .comparison,
+    "+20% к прошлой пятнице",
+  );
+  const empty = metricsSummary(null);
+  assert.equal(empty.metrics.empty, true);
+  assert.equal(empty.comparison, null);
 });

@@ -10,10 +10,11 @@ import { BlockEmpty } from "../../dashboard/_components/section";
 import { refreshMetricsBlock } from "../actions";
 import type { MetricsBlockData } from "../data";
 import { BlockFrame, useBlockData } from "./block-frame";
+import s from "./metrics-block.module.css";
 
 /**
- * «Показатели дня»: оборот крупно (под ним чеки и сравнение с тем же днём
- * прошлой недели, когда оба дня закрыты), ниже чаевые и депозиты. Данные —
+ * «Показатели дня»: оборот, чаевые и депозиты в ряд (под оборотом — чеки и
+ * сравнение с тем же днём прошлой недели, когда оба дня закрыты). Данные —
  * «Смены» продаж за рабочий день станции. Ссылки в продажи нет: со станции
  * ведут только станционные разделы.
  */
@@ -26,32 +27,32 @@ export function MetricsBlock({ initial, className }: { initial: ActionResult<Met
         if (m.empty) return <BlockEmpty>Данных о продажах за сегодня пока нет</BlockEmpty>;
         const checks = m.checks !== null ? countRu(m.checks, "чек", "чека", "чеков") : null;
         return (
-          <div className="space-y-5">
-            <div>
-              <p className="text-xs text-muted-foreground">Оборот</p>
-              <p className="mt-2 text-[28px] font-semibold leading-[1.2] tracking-[-0.6px] tabular-nums">
-                <AnimatedMoney value={m.turnover} scale={scale} />
-              </p>
-              {checks || comparison ? (
-                <p className="mt-1.5 text-xs text-muted-foreground">
-                  {checks}
-                  {checks && comparison ? " · " : null}
-                  {comparison ? <span className={signedAmountClass(m.vsLastWeek)}>{comparison}</span> : null}
-                </p>
-              ) : null}
-            </div>
-            <div className="grid grid-cols-2 gap-4 border-t pt-5">
+          <div className={s.wrap}>
+            <div className={s.grid}>
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground">Оборот</p>
+                <strong className={s.value}>
+                  <AnimatedMoney value={m.turnover} scale={scale} />
+                </strong>
+                {checks || comparison ? (
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    {checks}
+                    {checks && comparison ? " · " : null}
+                    {comparison ? <span className={signedAmountClass(m.vsLastWeek)}>{comparison}</span> : null}
+                  </p>
+                ) : null}
+              </div>
               <div className="min-w-0">
                 <p className="text-xs text-muted-foreground">Чаевые</p>
-                <p className="mt-1.5 text-xl font-semibold tabular-nums">
+                <strong className={s.value}>
                   <AnimatedMoney value={m.tips} scale={scale} />
-                </p>
+                </strong>
               </div>
               <div className="min-w-0">
                 <p className="text-xs text-muted-foreground">Депозиты</p>
-                <p className="mt-1.5 text-xl font-semibold tabular-nums">
+                <strong className={s.value}>
                   <AnimatedMoney value={m.deposits} scale={scale} />
-                </p>
+                </strong>
               </div>
             </div>
           </div>

@@ -65,3 +65,15 @@ export function comparisonText(change: number, businessDate: string): string {
   const weekday = new Date(`${businessDate}T00:00:00Z`).getUTCDay();
   return `${formatChange(change)} ${TO_LAST_WEEKDAY[weekday]}`;
 }
+
+/**
+ * Данные блока из ответа `station_home_metrics()`: показатели и подпись
+ * сравнения. Пустой ответ (null) — то же, что «за сегодня данных нет».
+ */
+export function metricsSummary(raw: StationMetricsRaw | null): { metrics: DayMetrics; comparison: string | null } {
+  const metrics = dayMetrics(raw ?? { businessDate: "", today: null, lastWeek: null });
+  return {
+    metrics,
+    comparison: raw && metrics.vsLastWeek !== null ? comparisonText(metrics.vsLastWeek, raw.businessDate) : null,
+  };
+}

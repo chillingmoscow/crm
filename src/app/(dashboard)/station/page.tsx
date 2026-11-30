@@ -45,12 +45,12 @@ async function TasksSection() {
  * Блоки главной: код блока → право, без которого блок не показывается (null —
  * хватает входа станции: данные отдаёт только сессия станции), и серверная
  * часть (первая загрузка; дальше блок обновляется сам). Новый блок — одна
- * запись здесь. «Выплаты» появятся следующей задачей; пока их нет в списке,
- * они не рисуются.
+ * запись здесь (`avatar` — скелетон со строками-людьми). «Выплаты» появятся
+ * следующей задачей; пока их нет в списке, они не рисуются.
  */
-const BLOCKS: Partial<Record<HomeBlock, { permission: string | null; rows: number; render: () => ReactNode }>> = {
+const BLOCKS: Partial<Record<HomeBlock, { permission: string | null; rows: number; avatar?: boolean; render: () => ReactNode }>> = {
   metrics: { permission: null, rows: 3, render: () => <MetricsSection /> },
-  shift: { permission: null, rows: 4, render: () => <ShiftSection /> },
+  shift: { permission: null, rows: 4, avatar: true, render: () => <ShiftSection /> },
   reservations: { permission: "crm.view_reservations", rows: 4, render: () => <ReservationsSection /> },
   tasks: { permission: "schedule.review", rows: 4, render: () => <TasksSection /> },
 };
@@ -123,7 +123,7 @@ export default async function StationHomePage() {
             return (
               <div key={block} className={`min-w-0 ${SPAN[spans[i]]}`}>
                 <Suspense
-                  fallback={<HomeSectionSkeleton title={HOME_BLOCK_META[block].title} rows={entry.rows} avatar={block === "shift"} />}
+                  fallback={<HomeSectionSkeleton title={HOME_BLOCK_META[block].title} rows={entry.rows} avatar={entry.avatar ?? false} />}
                 >
                   {entry.render()}
                 </Suspense>

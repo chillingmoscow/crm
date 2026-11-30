@@ -650,14 +650,18 @@ export function ShiftsClient({
           tab={drawer.tab}
           timezone={data.timezone}
           canAdjust={can("adjust")}
+          canViewPayroll={data.permissions.includes("payroll.view")}
           onBack={() => setDrawer(null)}
           onSaved={(d) => {
+            // Экран смены остаётся открытым с новыми значениями; список
+            // получает их же, чтобы после возврата не показывать старое.
             setData((x) => ({
               ...x,
               days: x.days.map((r) => (r.id === d.id ? d : r)),
             }));
-            setDrawer(null);
+            setDrawerState((x) => (x && x.day.id === d.id ? { ...x, day: d } : x));
           }}
+          onNavigate={(d, tab) => setDrawer({ day: d, tab })}
         />
       )}
       {/* Список остаётся смонтированным под экраном смены: фильтры,

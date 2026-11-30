@@ -11,7 +11,9 @@ import { SalesNoAccess } from "../_components/sales-no-access";
 
 export const metadata: Metadata = { title: "Смены" };
 
-const TABS = ["values", "cash", "employees", "comments", "history"];
+// «Обсуждение» убрано с экрана смены: старые ссылки `?tab=comments`
+// открывают «Показатели».
+const TABS = ["values", "cash", "employees", "history"];
 
 export default async function SalesShiftsPage({
   searchParams,

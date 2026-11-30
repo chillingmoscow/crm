@@ -173,7 +173,7 @@ export function TimelineView() {
   }
 
   return (
-    <div className={cn("min-w-0 rounded-lg border bg-card max-md:overflow-x-auto", LABEL_VAR)}>
+    <div data-hall-scroll className={cn("min-w-0 rounded-lg border bg-card max-md:overflow-x-auto", LABEL_VAR)}>
       <div className="relative max-md:min-w-[720px]">
         {/* Шапка с часами закреплена к окну (на широком экране над таймлайном нет прокрутки). */}
         <div className="grid grid-cols-[var(--tl-label)_1fr] rounded-t-lg border-b bg-card md:sticky md:top-0 md:z-20">

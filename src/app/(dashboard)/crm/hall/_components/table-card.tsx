@@ -128,7 +128,7 @@ export function TableCard({
     setOver(false);
   }
   const shown = (over && drag?.hover) || drag?.overlay || null;
-  const soon = soonFree(model);
+  const soon = isToday && soonFree(model);
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       {/* Подбор «Скоро освободятся» подсвечивает сидящих — у них своё время. */}

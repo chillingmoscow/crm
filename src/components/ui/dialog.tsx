@@ -140,8 +140,18 @@ const DialogFooter = ({
     check()
     const ro = new ResizeObserver(check)
     ro.observe(el)
-    return () => ro.disconnect()
-  }, [hint, children])
+    // Кнопки меняют ширину сами (подпись «Сохраняю…», появилась ещё одна) — следим и за ними.
+    for (const k of Array.from(el.children)) ro.observe(k)
+    const mo = new MutationObserver(() => {
+      for (const k of Array.from(el.children)) ro.observe(k)
+      check()
+    })
+    mo.observe(el, { childList: true, subtree: true, characterData: true })
+    return () => {
+      ro.disconnect()
+      mo.disconnect()
+    }
+  }, [hint])
   return (
     <div
       ref={ref}

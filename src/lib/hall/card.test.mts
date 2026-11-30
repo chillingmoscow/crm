@@ -76,7 +76,7 @@ test("free card: until next booking, or the whole evening", () => {
   assert.equal(c.gapMin, 75);
   assert.equal(c.following?.startMin, 1290);
   const empty = tableCard(table(), [], 1215, true);
-  assert.deepEqual(empty.free, { title: "Весь вечер", sub: "броней больше нет", dayCount: 0 });
+  assert.deepEqual(empty.free, { title: "Весь вечер", sub: "резервов больше нет", dayCount: 0 });
   assert.equal(empty.gapMin, null);
 });
 

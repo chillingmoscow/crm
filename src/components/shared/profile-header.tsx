@@ -17,6 +17,8 @@ import { flightTargetStyle } from "@/lib/people/avatar-flight-name";
  * - `flightId` — id сотрудника: сюда прилетает аватар из строки списка
  *   (`src/lib/people/avatar-flight.ts`).
  * - `avatarBadge` — метка поверх аватара (точка «Сейчас на смене»).
+ * - `titleAccessory` — рядом с именем: стрелки «Предыдущая / Следующая»
+ *   у смены.
  */
 export function ProfileHeader({
   name,
@@ -28,6 +30,7 @@ export function ProfileHeader({
   wrapName = false,
   flightId,
   avatarBadge,
+  titleAccessory,
 }: {
   name: string;
   avatarUrl?: string | null;
@@ -38,6 +41,7 @@ export function ProfileHeader({
   wrapName?: boolean;
   flightId?: string;
   avatarBadge?: ReactNode;
+  titleAccessory?: ReactNode;
 }) {
   const flight = flightId
     ? { style: flightTargetStyle(flightId), "data-avatar-flight-target": flightId }
@@ -94,14 +98,28 @@ export function ProfileHeader({
           </div>
         )}
         <div className="flex min-w-0 flex-col gap-2">
-          <h1
-            className={cn(
-              "text-[28px] font-bold leading-tight tracking-tight",
-              wrapName ? "break-words" : "truncate",
-            )}
-          >
-            {name}
-          </h1>
+          {titleAccessory ? (
+            <div className="flex min-w-0 items-center gap-3">
+              <h1
+                className={cn(
+                  "min-w-0 text-[28px] font-bold leading-tight tracking-tight",
+                  wrapName ? "break-words" : "truncate",
+                )}
+              >
+                {name}
+              </h1>
+              <div className="flex shrink-0 items-center gap-1">{titleAccessory}</div>
+            </div>
+          ) : (
+            <h1
+              className={cn(
+                "text-[28px] font-bold leading-tight tracking-tight",
+                wrapName ? "break-words" : "truncate",
+              )}
+            >
+              {name}
+            </h1>
+          )}
           {children ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               {children}

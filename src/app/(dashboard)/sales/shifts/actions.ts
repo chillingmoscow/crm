@@ -312,6 +312,52 @@ async function adjustSalesImpl(input: {
   if (r.error) throw new Error(r.error.message);
   return r.data as SalesDay;
 }
+/**
+ * Смена и её соседи для экрана смены: свежая версия самой смены (её
+ * перечитывают перед правкой — версия меняется при каждом обновлении из Quick
+ * Resto), предыдущая и следующая смены заведения (стрелки в шапке переходят и
+ * через границу месяца) и тот же день прошлой недели — база сравнения.
+ */
+async function salesDayNeighborsImpl(date: string) {
+  if (!validDate(date)) throw new Error("Выберите рабочий день");
+  const s = await scope();
+  const [current, previous, next, lastWeek] = await Promise.all([
+    s.db
+      .from<SalesDay[]>("sales_days")
+      .select("*")
+      .eq("venue_id", s.venueId)
+      .eq("business_date", date)
+      .limit(1),
+    s.db
+      .from<SalesDay[]>("sales_days")
+      .select("*")
+      .eq("venue_id", s.venueId)
+      .lt("business_date", date)
+      .order("business_date", { ascending: false })
+      .limit(1),
+    s.db
+      .from<SalesDay[]>("sales_days")
+      .select("*")
+      .eq("venue_id", s.venueId)
+      .gt("business_date", date)
+      .order("business_date", { ascending: true })
+      .limit(1),
+    s.db
+      .from<SalesDay[]>("sales_days")
+      .select("*")
+      .eq("venue_id", s.venueId)
+      .eq("business_date", addDays(date, -7))
+      .limit(1),
+  ]);
+  const error = current.error ?? previous.error ?? next.error ?? lastWeek.error;
+  if (error) throw new Error(error.message);
+  return {
+    current: current.data?.[0] ?? null,
+    previous: previous.data?.[0] ?? null,
+    next: next.data?.[0] ?? null,
+    lastWeek: lastWeek.data?.[0] ?? null,
+  };
+}
 async function salesHistoryImpl(id: string) {
   const s = await scope();
   z.string().uuid().parse(id);
@@ -527,6 +573,12 @@ export async function adjustSales(
   return actionResult(
     () => adjustSalesImpl(input),
     "Не удалось сохранить исправления",
+  );
+}
+export async function salesDayNeighbors(date: string) {
+  return actionResult(
+    () => salesDayNeighborsImpl(date),
+    "Не удалось загрузить соседние смены",
   );
 }
 export async function salesHistory(id: string) {

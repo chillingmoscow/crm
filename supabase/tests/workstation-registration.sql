@@ -150,6 +150,11 @@ declare r jsonb;i integer;begin
  -- Лимит — на пользователя: у директора свой счёт.
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
  perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code') ? 'requestId','limit is per user');
+ -- Промахи старше суток чистит создание запроса.
+ update private.workstation_find_misses set at=now()-interval '25 hours' where user_id=pg_temp.id('o');
+ perform pg_temp.as_server();
+ perform public.workstation_request_create('Чистка','10.1.1.8',pg_temp.h('poll8'));
+ perform pg_temp.ok(not exists(select 1 from private.workstation_find_misses where user_id=pg_temp.id('o')),'old misses kept');
  raise notice 'PASS: request_find_limit';
 end $$;
 
@@ -222,6 +227,15 @@ declare w4 uuid;t jsonb;begin
  t:=public.workstation_touch(w4,pg_temp.h('l2'),null,'10.6.6.6',null);
  perform pg_temp.ok(t->>'status'='blocked','lost key presented: '||t::text);
  perform pg_temp.ok((select status='blocked' and close_reason='key_reuse' from private.workstations where id=w4),'lost key blocks as key_reuse');
+ -- Обычная смена ключа забывает ключ, заменённый при «потерянном ответе».
+ update private.workstations set status='active',close_reason=null,closed_at=null,key_hash=pg_temp.h('l3'),prev_key_hash=pg_temp.h('l1'),
+  lost_key_hash=pg_temp.h('l2'),new_key_seen=false,key_rotated_at=now()-interval '16 minutes' where id=w4;
+ t:=public.workstation_touch(w4,pg_temp.h('l3'),pg_temp.h('l4'),'10.6.6.6',null);
+ perform pg_temp.ok(t->>'status'='rotate' and (select lost_key_hash is null and key_hash=pg_temp.h('l4') from private.workstations where id=w4),
+  'normal rotation clears lost key: '||t::text);
+ t:=public.workstation_touch(w4,pg_temp.h('l2'),null,'10.6.6.6',null);
+ perform pg_temp.ok(t->>'status'='unknown','forgotten lost key: '||t::text);
+ update private.workstations set status='revoked' where id=w4;
  raise notice 'PASS: lost_key_clone_blocks';
 end $$;
 

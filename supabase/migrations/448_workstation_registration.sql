@@ -200,6 +200,7 @@ declare nm text:=trim(coalesce(p_name,''));c text;r private.workstation_requests
  perform pg_advisory_xact_lock(hashtext('workstation_request_create'));
  update private.workstation_requests set status='rejected' where status='pending' and expires_at<=now();
  delete from private.workstation_requests where created_at<now()-interval '1 day' and status<>'approved';
+ delete from private.workstation_find_misses where at<now()-interval '1 day';
  if (select count(*) from private.workstation_requests where ip is not distinct from p_ip and created_at>now()-interval '10 minutes')>=5
   or (select count(*) from private.workstation_requests where status='pending')>=1000 then
   raise exception 'Слишком много запросов, попробуйте через несколько минут';
@@ -222,6 +223,8 @@ create function public.workstation_request_find(p_venue uuid,p_code text) return
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare uid uuid;r private.workstation_requests;begin
  uid:=private.ws_require_manager(p_venue);
+ -- Параллельные запросы одного пользователя не должны проскочить мимо счёта промахов.
+ perform pg_advisory_xact_lock(hashtextextended('ws_find:'||uid::text,0));
  delete from private.workstation_find_misses where user_id=uid and at<=now()-interval '10 minutes';
  if (select count(*) from private.workstation_find_misses where user_id=uid)>=10 then
   raise exception 'Слишком много попыток, попробуйте через несколько минут';
@@ -325,7 +328,7 @@ declare w private.workstations;st text;s private.workstation_sessions;begin
   elsif p_key_hash=w.key_hash then
    if not w.new_key_seen then update private.workstations set new_key_seen=true where id=w.id;end if;
    if (w.key_rotated_at is null or w.key_rotated_at<now()-interval '15 minutes') and p_new_key_hash is not null then
-    update private.workstations set prev_key_hash=key_hash,key_hash=p_new_key_hash,new_key_seen=false,key_rotated_at=now() where id=w.id;
+    update private.workstations set prev_key_hash=key_hash,key_hash=p_new_key_hash,lost_key_hash=null,new_key_seen=false,key_rotated_at=now() where id=w.id;
     st:='rotate';
    end if;
   elsif w.key_rotated_at>now()-interval '30 seconds' then

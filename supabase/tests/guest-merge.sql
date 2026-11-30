@@ -245,6 +245,22 @@ declare k uuid:=current_setting('test.basic_keep')::uuid;d uuid:=current_setting
  raise notice 'PASS: merge history';
 end $$;
 
+-- merge_data mirror: те же входы, что у mergeGuestData в src/lib/guests/merge-rules.test.mts.
+do $$
+declare x jsonb;begin
+ x:=private.crm_guest_merge_data('{"name":"Иван","work":"","hobbies":["Футбол"],"day":null}','{"name":"Ваня","work":"Яндекс","hobbies":["Кино","Футбол"],"day":3,"month":12,"year":1990}');
+ if x is distinct from '{"name":"Иван","work":"Яндекс","hobbies":["Футбол","Кино"],"day":3,"month":12,"year":1990}'::jsonb then raise exception 'merge_data mirror 1: %',x;end if;
+ x:=private.crm_guest_merge_data('{"day":1,"month":2}','{"day":3,"month":4,"year":1990}');
+ if x is distinct from '{"day":1,"month":2}'::jsonb then raise exception 'merge_data mirror 2: %',x;end if;
+ x:=private.crm_guest_merge_data('{"regular":false,"recognized":true}','{"regular":true,"recognized":false}');
+ if x is distinct from '{"regular":true,"recognized":true}'::jsonb then raise exception 'merge_data mirror 3: %',x;end if;
+ x:=private.crm_guest_merge_data(jsonb_build_object('contacts',E'+7 916 123-45-67\ntg @ivan'),jsonb_build_object('contacts',E'8 (916) 123-45-67\nTG @IVAN\n+7 926 000-11-22'));
+ if x is distinct from jsonb_build_object('contacts',E'+7 916 123-45-67\ntg @ivan\n+7 926 000-11-22') then raise exception 'merge_data mirror 4: %',x;end if;
+ x:=private.crm_guest_merge_data('{"contacts":"  "}','{"contacts":"+7 926 000-11-22"}');
+ if x is distinct from '{"contacts":"+7 926 000-11-22"}'::jsonb then raise exception 'merge_data mirror 5: %',x;end if;
+ raise notice 'PASS: merge_data mirror';
+end $$;
+
 -- Источники: Glide перенесён из legacy_id; таблица и внутренние функции закрыты, команда — для authenticated.
 do $$
 declare f text;begin

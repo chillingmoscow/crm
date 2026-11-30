@@ -74,36 +74,64 @@ declare o uuid;a uuid;vw uuid;vn uuid;vr uuid;r uuid;
   ('ew',ew),('es',es),('ez',ez),('ec',ec),('ek',ek),('en',en),('er',er),('s1',s1),('s2',s2),('s3',s3),('s4',s4))x(k,v);
 end $$;
 
--- Переход: дата и правила — только у заведения с действующей станцией.
-do $$declare n int;begin
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),'2026-11-20')='quickresto','before transition: quickresto');
- n:=private.payroll_switch_to_station_marks('2026-11-15');
- perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vw'))='2026-11-15','vw transition date');
+-- Переход: дата и правила — только у заведения с действующей станцией; дата — первый полный
+-- рабочий день (позже текущего).
+do $$declare n int;today date:=private.crm_venue_today(pg_temp.id('vw'));f date:=today+1;begin
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),f)='quickresto','before transition: quickresto');
+ perform pg_temp.fails(format('select private.payroll_switch_to_station_marks(%L)',today),'Нужен первый полный рабочий день');
+ n:=private.payroll_switch_to_station_marks(f);
+ perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vw'))=f,'vw transition date');
  perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vn')) is null,'vn has no station');
  perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vr')) is null,'vr station revoked');
  perform pg_temp.ok((select count(*) from public.payroll_attendance_rules where employee_id=pg_temp.id('ew') and source='workstation'
-  and valid_from='2026-11-15' and created_by is null and reason='Переход на отметки рабочей станции')=1,'ew switched');
+  and valid_from=f and created_by is null and reason='Переход на отметки рабочей станции')=1,'ew switched');
  perform pg_temp.ok((select count(*) from public.payroll_attendance_rules where employee_id in(pg_temp.id('ez'),pg_temp.id('ec'),pg_temp.id('ek'))
   and source='workstation')=3,'ez, ec, ek switched');
  perform pg_temp.ok(not exists(select 1 from public.payroll_attendance_rules where employee_id in(pg_temp.id('es'),pg_temp.id('en'),pg_temp.id('er'))
   and source='workstation'),'schedule source and venues without station stay');
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('es'),'2026-11-20')='schedule','es keeps schedule');
- perform pg_temp.ok(private.payroll_switch_to_station_marks('2026-11-16')=0,'second transition is a no-op');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('es'),f)='schedule','es keeps schedule');
+ perform pg_temp.ok(private.payroll_switch_to_station_marks(f+1)=0,'second transition is a no-op');
  -- Без своего правила: после даты перехода — станция, до неё — Quick Resto; без станции — Quick Resto.
  delete from public.payroll_attendance_rules where employee_id=pg_temp.id('ez');
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ez'),'2026-11-15')='workstation','default after transition');
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ez'),'2026-11-14')='quickresto','default before transition');
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('en'),'2026-11-20')='quickresto','default without station');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ez'),f)='workstation','default after transition');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ez'),today)='quickresto','default before transition');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('en'),f)='quickresto','default without station');
+ -- Дальше в тесте — прошедший день D: переход сдвинут на 15.11 (дата в прошлом — только фикстура).
+ update public.payroll_settings set station_marks_from='2026-11-15' where venue_id=pg_temp.id('vw');
+ update public.payroll_attendance_rules set valid_from='2026-11-15' where venue_id=pg_temp.id('vw') and source='workstation';
  raise notice 'PASS: transition';
+end $$;
+
+-- Приём из кандидатов (private.payroll_hire_attendance_rules, его зовёт candidate_finish_hire).
+do $$declare h1 uuid;h2 uuid;h3 uuid;h4 uuid;begin
+ perform pg_temp.ok(strpos(pg_get_functiondef('public.candidate_finish_hire(uuid)'::regprocedure),
+  'perform private.payroll_hire_attendance_rules(h.account_id,v,emp,h.input->>''attendance_source'',d,h.actor_id);')>0,
+  'candidate_finish_hire uses the hire rule helper');
+ insert into public.payroll_employees(account_id,venue_id,name,role_name)values(pg_temp.id('a'),pg_temp.id('vw'),'Нанятый до перехода','Официант')returning id into h1;
+ insert into public.payroll_employees(account_id,venue_id,name,role_name)values(pg_temp.id('a'),pg_temp.id('vw'),'Нанятый после перехода','Официант')returning id into h2;
+ insert into public.payroll_employees(account_id,venue_id,name,role_name)values(pg_temp.id('a'),pg_temp.id('vw'),'Нанятый по графику','Официант')returning id into h3;
+ insert into public.payroll_employees(account_id,venue_id,name,role_name)values(pg_temp.id('a'),pg_temp.id('vn'),'Нанятый без станции','Официант')returning id into h4;
+ -- Приём задним числом до перехода: Quick Resto до перехода, станция — с даты перехода.
+ perform private.payroll_hire_attendance_rules(pg_temp.id('a'),pg_temp.id('vw'),h1,'quickresto','2026-11-10',pg_temp.id('o'));
+ perform pg_temp.ok(private.payroll_attendance_source(h1,'2026-11-12')='quickresto' and private.payroll_attendance_source(h1,'2026-11-15')='workstation',
+  'hire before transition');
+ perform pg_temp.ok((select count(*) from public.payroll_attendance_rules where employee_id=h1)=2,'hire before transition: two rules');
+ perform private.payroll_hire_attendance_rules(pg_temp.id('a'),pg_temp.id('vw'),h2,'quickresto','2026-11-20',pg_temp.id('o'));
+ perform pg_temp.ok((select array_agg(source) from public.payroll_attendance_rules where employee_id=h2)=array['workstation'],'hire after transition');
+ perform private.payroll_hire_attendance_rules(pg_temp.id('a'),pg_temp.id('vw'),h3,'schedule','2026-11-10',pg_temp.id('o'));
+ perform pg_temp.ok((select array_agg(source) from public.payroll_attendance_rules where employee_id=h3)=array['schedule'],'hire by schedule');
+ perform private.payroll_hire_attendance_rules(pg_temp.id('a'),pg_temp.id('vn'),h4,'quickresto','2026-11-20',pg_temp.id('o'));
+ perform pg_temp.ok((select array_agg(source) from public.payroll_attendance_rules where employee_id=h4)=array['quickresto'],'hire without station');
+ raise notice 'PASS: hire';
 end $$;
 
 -- Загрузка дня D с отметками станции.
 do $$declare m1 public.payroll_station_marks;m4 public.payroll_station_marks;lease uuid:=gen_random_uuid();
  s3 public.schedule_shifts;row public.payroll_attendance;x public.payroll_adjustments;begin
  insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id)
-  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-20',pg_temp.id('ew'),pg_temp.id('s1'),pg_temp.at(19.2),pg_temp.id('w'))returning * into m1;
+  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-20',pg_temp.id('ew'),pg_temp.id('s1'),pg_temp.at(19.2)+interval '0.123456 seconds',pg_temp.id('w'))returning * into m1;
  insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id)
-  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-20',pg_temp.id('ek'),pg_temp.id('s4'),pg_temp.at(19.2),pg_temp.id('w'))returning * into m4;
+  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-20',pg_temp.id('ek'),pg_temp.id('s4'),pg_temp.at(19.2)+interval '0.987654 seconds',pg_temp.id('w'))returning * into m4;
  perform pg_temp.ok(m1.fact_id>=9000000000000001,'station fact id range');
  -- Отметка Quick Resto, загруженная раньше (до правила): после перехода не учитывается.
  insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,employee_id,starts_at,ends_at,shift_id,role_name,status)
@@ -121,9 +149,13 @@ do $$declare m1 public.payroll_station_marks;m4 public.payroll_station_marks;lea
  perform public.payroll_commit_day(jsonb_build_object('account_id',pg_temp.id('a'),'venue_id',pg_temp.id('vw'),'date','2026-11-20',
   'lease_token',lease,'accruals','[]'::jsonb,'cashbox','[]'::jsonb,'source',jsonb_build_object('shift_attendance','{}'::jsonb),
   'attendance',jsonb_build_array(
-   jsonb_build_object('external_id',m1.fact_id,'employee_id',pg_temp.id('ew'),'starts_at',m1.marked_at,'ends_at',pg_temp.at(26),
+   -- Время прихода с микросекундами — как его отдаёт PostgREST и передаёт загрузка дня.
+   jsonb_build_object('external_id',m1.fact_id,'employee_id',pg_temp.id('ew'),
+    'starts_at',to_char(m1.marked_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"'),'ends_at',pg_temp.at(26),
     'shift_id',pg_temp.id('s1'),'role_name','Официант','status','confirmed'),
-   jsonb_build_object('external_id',m4.fact_id,'employee_id',pg_temp.id('ek'),'starts_at',m4.marked_at,'ends_at',pg_temp.at(26),
+   -- Время прихода до миллисекунд (как после JS Date) тоже узнаётся.
+   jsonb_build_object('external_id',m4.fact_id,'employee_id',pg_temp.id('ek'),
+    'starts_at',to_char(m4.marked_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),'ends_at',pg_temp.at(26),
     'shift_id',pg_temp.id('s4'),'role_name','Раннер','status','confirmed'),
    -- Подменный без отметки — по графику.
    jsonb_build_object('external_id',s3.payroll_fact_id,'employee_id',pg_temp.id('ec'),'starts_at',s3.starts_at,'ends_at',s3.ends_at,

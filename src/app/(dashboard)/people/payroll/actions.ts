@@ -8,6 +8,7 @@ import { validateRates, tipBatch, tipMatch } from "@/lib/payroll/calculate";
 import { validDate, addDays, businessDate } from "@/lib/sales/time";
 import type {
   AdeskSync,
+  AttendanceSource,
   PayrollData,
   PaySettings,
   Payment,
@@ -1201,7 +1202,7 @@ export async function requeuePayrollFrom(from:string) {
  await queueChangedConditions(s,from);
 }
 
-async function setPayrollAttendanceSourceImpl(employeeId:string,source:import("@/lib/payroll/types").AttendanceSource,from:string,reason:string,expectedRuleId:string|null) {
+async function setPayrollAttendanceSourceImpl(employeeId:string,source:AttendanceSource,from:string,reason:string,expectedRuleId:string|null) {
  const s=await scope("payroll.configure");
  if(!validDate(from))throw new Error("Укажите дату начала действия");
  const result=await s.db.rpc("payroll_set_attendance_source",{p_employee_id:employeeId,p_source:source,p_valid_from:from,p_reason:reason,p_expected_rule_id:expectedRuleId});
@@ -1278,7 +1279,7 @@ export async function assignPayrollPosition(employeeId: string, roleId: string, 
 }
 export async function setPayrollAttendanceSource(
   employeeId: string,
-  source: import("@/lib/payroll/types").AttendanceSource,
+  source: AttendanceSource,
   from: string,
   reason: string,
   expectedRuleId: string | null,

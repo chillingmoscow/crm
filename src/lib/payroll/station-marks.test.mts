@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   STATION_FACT_MIN,
+  applyScheduleReviews,
   attendanceSourceAtDate,
   clocksOnPayrollShifts,
   reconcileAttendance,
@@ -71,7 +72,50 @@ test("a shift already held by another mark of the person is not taken twice", ()
     mark(),
     mark({ fact_id: STATION_FACT_MIN + 1, shift_id: null, marked_at: "2026-11-25T17:00:00.000Z" }),
   ], [shift()], [staff], date, tz, hour);
-  assert.deepEqual(rows.map((r) => [r.shift_id, r.status]), [["s", "confirmed"], [null, "unplanned"]]);
+  // Повтор на уже отмеченную смену не учитывается и оплату дня не держит.
+  assert.deepEqual(rows.map((r) => [r.shift_id, r.status]), [["s", "confirmed"], [null, "ignored"]]);
+});
+
+test("the shift goes to the person's earliest suitable mark", () => {
+  // Отметился без смены в 19:03, смену поставили, потом снова ввёл ПИН в 19:40.
+  const rows = stationAttendance([
+    mark({ fact_id: STATION_FACT_MIN + 1, shift_id: "s", marked_at: "2026-11-25T16:40:00.000Z" }),
+    mark({ shift_id: null, marked_at: "2026-11-25T16:03:00.000Z" }),
+  ], [shift()], [staff], date, tz, hour);
+  assert.deepEqual(rows.map((r) => [r.external_id, r.starts_at, r.shift_id, r.status]), [
+    [STATION_FACT_MIN, "2026-11-25T16:03:00.000Z", "s", "confirmed"],
+    [STATION_FACT_MIN + 1, "2026-11-25T16:40:00.000Z", null, "ignored"],
+  ]);
+});
+
+test("a recorded shift moved to another working day is not kept; the mark is relinked by the rule", () => {
+  const moved = shift({ starts_at: "2026-11-26T16:00:00.000Z", ends_at: "2026-11-26T23:00:00.000Z" });
+  const [alone] = stationAttendance([mark()], [moved], [staff], date, tz, hour);
+  assert.deepEqual([alone.shift_id, alone.status, alone.ends_at], [null, "unplanned", null]);
+  const [relinked] = stationAttendance([mark()], [moved, shift({ id: "s2", starts_at: "2026-11-25T15:00:00.000Z" })],
+    [staff], date, tz, hour);
+  assert.equal(relinked.shift_id, "s2");
+});
+
+test("marked_at keeps the database precision on its way to the timesheet", () => {
+  // PostgREST отдаёт микросекунды; Date обрезал бы их, и табель не узнал бы отметку.
+  const raw = "2026-11-25T16:07:00.123456+00:00";
+  const station = stationAttendance([mark({ marked_at: raw })], [shift({ ends_at: "2026-11-25T20:00:00.000Z" })], [staff], date, tz, hour);
+  const { items } = reconcileAttendance([], [staff], [shift({ ends_at: "2026-11-25T20:00:00.000Z" })], date, tz, hour, station);
+  const { items: input } = applyScheduleReviews({ items, missing: [] }, [], [], date, null);
+  const sent = JSON.parse(JSON.stringify({ attendance: input })).attendance;
+  assert.equal(sent[0].starts_at, raw);
+  assert.equal(sent[0].external_id, STATION_FACT_MIN);
+});
+
+test("a casual worker on the station without a mark is paid by the schedule", () => {
+  const casual = { ...staff, id: "c", casual: true, quickresto_id: null, local_user_id: null };
+  const own = shift({ id: "cs", user_id: null, payroll_employee_id: "c", payroll_fact_id: -11, ends_at: "2026-11-25T20:00:00.000Z" } as Partial<Shift>);
+  const reconciled = reconcileAttendance([], [casual], [own], date, tz, hour, []);
+  const { items, missing, marks } = applyScheduleReviews(reconciled, [own], [], date, null);
+  assert.deepEqual(items.map((i) => [i.external_id, i.shift_id, i.status]), [[-11, "cs", "confirmed"]]);
+  assert.deepEqual(missing, []);
+  assert.equal(marks.cs.state, "scheduled");
 });
 
 test("a mark linked to an unpublished or moved shift is relinked by the rule", () => {

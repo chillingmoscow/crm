@@ -27,8 +27,18 @@
 --     -c "set app.station_marks_from = '2026-12-02'" \
 --     -f supabase/migrations/468_payroll_workstation_source.sql
 -- Без даты миграция падает, если есть хоть одна действующая станция (на чистой базе
--- `db reset` станций нет — переход не нужен). Повторный запуск перехода ничего не меняет:
--- заведение с уже заданной датой пропускается.
+-- `db reset` станций нет — переход не нужен). Дата должна быть позже текущего рабочего дня
+-- каждого переводимого заведения (первый полный день). Повторный запуск перехода ничего не
+-- меняет: заведение с уже заданной датой пропускается.
+--
+-- Станция появилась в заведении позже (после этой миграции) — перевести его вручную, под
+-- supabase_admin, тем же переходом (он берёт только заведения с действующей станцией и без
+-- даты перехода, ставит дату и правила 'workstation' сотрудникам на Quick Resto):
+--   psql -U supabase_admin -v ON_ERROR_STOP=1 -c "
+--     select private.crm_venue_today(venue_id) as business_day, venue_id
+--       from private.workstations where status <> 'revoked';          -- дата — позже business_day
+--     select private.payroll_switch_to_station_marks('ГГГГ-ММ-ДД');    -- сколько правил добавлено"
+-- Передеплоить приложение после этого не нужно: загрузка дня читает дату из настроек.
 
 begin;
 
@@ -120,7 +130,9 @@ begin
      and not exists (
        select 1 from public.payroll_station_marks m
        where m.fact_id = new.external_id and m.account_id = new.account_id and m.venue_id = new.venue_id
-         and m.employee_id = new.employee_id and m.business_date = new.business_date and m.marked_at = new.starts_at
+         and m.employee_id = new.employee_id and m.business_date = new.business_date
+         -- До миллисекунд: время прихода проходит через JS при загрузке дня.
+         and date_trunc('milliseconds', m.marked_at) = date_trunc('milliseconds', new.starts_at)
      ) then raise exception 'Отметка рабочей станции изменилась. Повторите расчёт'; end if;
   if new.external_id < 0 and new.status = 'confirmed' and not exists (
     select 1 from public.schedule_shifts s
@@ -281,17 +293,32 @@ begin
 end $function$;
 revoke all on function private.payroll_generate_discipline() from public,anon,authenticated;
 
--- 6. Приём из кандидатов: форма найма передаёт «Quick Resto»; после перехода заведения
--- новый сотрудник — на отметках рабочей станции. Тело candidate_finish_hire (351) большое —
--- меняется одно выражение, с проверкой, что оно на месте.
+-- 6. Приём из кандидатов: форма найма передаёт «Quick Resto». В заведении, перешедшем на
+-- отметки станции, новый сотрудник — на станции: с даты приёма, если она не раньше перехода,
+-- иначе Quick Resto до перехода и станция с даты перехода (как у остальных при переходе).
+create function private.payroll_hire_attendance_rules(p_account uuid,p_venue uuid,p_employee uuid,p_source text,p_from date,p_actor uuid)
+ returns void language plpgsql security definer set search_path=public,pg_catalog as $$
+declare switch_on date;
+begin
+ select station_marks_from into switch_on from public.payroll_settings where account_id=p_account and venue_id=p_venue;
+ insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_by)
+ values(p_account,p_venue,p_employee,case when p_source='quickresto' and switch_on<=p_from then 'workstation' else p_source end,p_from,'Приём из кандидатов',p_actor);
+ if p_source='quickresto' and switch_on>p_from then
+  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_by)
+  values(p_account,p_venue,p_employee,'workstation',switch_on,'Переход на отметки рабочей станции',null);
+ end if;
+end $$;
+revoke all on function private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid) from public,anon,authenticated,service_role;
+
+-- Тело candidate_finish_hire (351) большое — меняется одна вставка, с проверкой, что она на месте.
 do $$
 declare
   definition text := pg_get_functiondef('public.candidate_finish_hire(uuid)'::regprocedure);
-  old_source text := 'values(h.account_id,v,emp,h.input->>''attendance_source'',d,''Приём из кандидатов'',h.actor_id)';
+  old_rule text := 'insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_by) values(h.account_id,v,emp,h.input->>''attendance_source'',d,''Приём из кандидатов'',h.actor_id);';
 begin
-  if strpos(definition, old_source) = 0 then raise exception 'Не найден источник прихода при приёме из кандидатов'; end if;
-  execute replace(definition, old_source,
-    'values(h.account_id,v,emp,case when h.input->>''attendance_source''=''quickresto'' and exists(select 1 from public.payroll_settings ps where ps.venue_id=v and ps.station_marks_from<=d) then ''workstation'' else h.input->>''attendance_source'' end,d,''Приём из кандидатов'',h.actor_id)');
+  if strpos(definition, old_rule) = 0 then raise exception 'Не найден источник прихода при приёме из кандидатов'; end if;
+  execute replace(definition, old_rule,
+    'perform private.payroll_hire_attendance_rules(h.account_id,v,emp,h.input->>''attendance_source'',d,h.actor_id);');
 end $$;
 
 -- 7. Переход заведений со станцией на отметки рабочей станции.
@@ -300,6 +327,12 @@ create function private.payroll_switch_to_station_marks(p_from date) returns int
 declare n integer;
 begin
  if p_from is null then raise exception 'Укажите дату перехода на отметки рабочей станции';end if;
+ -- Первый полный рабочий день: сегодняшний уже начался с отметками Quick Resto, а прошлые
+ -- дни не пересчитываются.
+ if exists(select 1 from public.payroll_settings ps join private.workstations w on w.account_id=ps.account_id and w.venue_id=ps.venue_id
+   where ps.station_marks_from is null and w.status<>'revoked' and p_from<=private.crm_venue_today(ps.venue_id)) then
+  raise exception 'Дата перехода % — не позже текущего рабочего дня заведения со станцией. Нужен первый полный рабочий день',p_from;
+ end if;
  with switched as (
   update public.payroll_settings ps set station_marks_from=p_from
    where ps.station_marks_from is null
@@ -329,10 +362,6 @@ begin
   end if;
   if raw !~ '^\d{4}-\d{2}-\d{2}$' then raise exception 'Дата перехода — в виде ГГГГ-ММ-ДД, получено «%»', raw; end if;
   d := raw::date;
-  -- Прошлые дни не пересчитываются: дата перехода — не раньше текущего рабочего дня станции.
-  if exists(select 1 from private.workstations w where w.status<>'revoked' and d<private.crm_venue_today(w.venue_id)) then
-    raise exception 'Дата перехода % уже прошла в заведении со станцией', d;
-  end if;
   n := private.payroll_switch_to_station_marks(d);
   raise notice 'Переход на отметки рабочей станции с %: правил источника добавлено — %', d, n;
 end $$;
@@ -342,12 +371,14 @@ do $$
 declare f text;
 begin
   foreach f in array array['private.payroll_attendance_source(uuid,date)','private.payroll_schedule_fact_guard()',
-    'private.payroll_generate_discipline()','private.payroll_switch_to_station_marks(date)'] loop
+    'private.payroll_generate_discipline()','private.payroll_switch_to_station_marks(date)',
+    'private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid)'] loop
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute') then
       raise exception 'Внутренняя функция % доступна пользователям', f;
     end if;
   end loop;
-  if has_function_privilege('service_role', 'private.payroll_switch_to_station_marks(date)', 'execute') then
+  if has_function_privilege('service_role', 'private.payroll_switch_to_station_marks(date)', 'execute')
+     or has_function_privilege('service_role', 'private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid)', 'execute') then
     raise exception 'Переход на отметки станции доступен ключу сервиса';
   end if;
   if has_function_privilege('anon', 'public.payroll_set_attendance_source(uuid,text,date,text,uuid)', 'execute')
@@ -358,7 +389,7 @@ begin
      or not has_column_privilege('authenticated', 'public.payroll_settings', 'station_marks_from', 'select') then
     raise exception 'Пользователь не читает источник строки табеля или дату перехода';
   end if;
-  if strpos(pg_get_functiondef('public.candidate_finish_hire(uuid)'::regprocedure), 'station_marks_from') = 0 then
+  if strpos(pg_get_functiondef('public.candidate_finish_hire(uuid)'::regprocedure), 'private.payroll_hire_attendance_rules(') = 0 then
     raise exception 'Приём из кандидатов не учитывает переход на отметки станции';
   end if;
 end $$;

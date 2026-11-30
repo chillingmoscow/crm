@@ -151,7 +151,7 @@ do $$declare r jsonb;m public.payroll_station_marks;n bigint;begin
  n:=(select count(*) from public.audit_logs where action_code='payroll.attendance.checked_in' and venue_id=pg_temp.id('vh'));
  r:=pg_temp.mark('5101');
  perform pg_temp.ok(r->>'status'='marked' and r->>'name'='Анна' and r->>'gender'='female' and (r->>'shiftId')::uuid=pg_temp.id('sh')
-  and (r->>'markedAt')::timestamptz=now(),'staff mark: '||r::text);
+  and (r->>'markedAt')::timestamptz=date_trunc('milliseconds',now()),'staff mark: '||r::text);
  select * into m from public.payroll_station_marks where employee_id=pg_temp.id('eh');
  perform pg_temp.ok(m.shift_id=pg_temp.id('sh') and m.station_id=pg_temp.id('w') and m.venue_id=pg_temp.id('vh') and m.account_id=pg_temp.id('a')
   and m.created_by=pg_temp.id('uh') and m.fact_id>=9000000000000001,'mark row: '||row_to_json(m)::text);
@@ -199,9 +199,10 @@ do $$declare r jsonb;t timestamptz;begin
  raise notice 'PASS: several shifts';
 end $$;
 
--- Без смены (черновик и вчерашняя не в счёт): отметка без смены, повтор — «уже». Смена,
--- поставленная потом, отмечается: отметка без смены этому не мешает.
-do $$declare r jsonb;s uuid;begin
+-- Без смены (черновик и вчерашняя не в счёт): отметка без смены, повтор — «уже». Смену
+-- поставили потом: следующий ввод ПИНа отдаёт её самой ранней отметке без смены, новой
+-- отметки нет, ответ — «уже» со временем той отметки.
+do $$declare r jsonb;s uuid;first public.payroll_station_marks;begin
  r:=pg_temp.mark('5103');
  perform pg_temp.ok(r->>'status'='marked' and r->'shiftId'='null'::jsonb and r->>'name'='Пётр' and r->>'gender'='male','no shift: '||r::text);
  perform pg_temp.ok((select shift_id is null and business_date=pg_temp.d() from public.payroll_station_marks where employee_id=pg_temp.id('en')),'no-shift row');
@@ -210,10 +211,18 @@ do $$declare r jsonb;s uuid;begin
  perform pg_temp.ok(pg_temp.marks(pg_temp.id('en'))=1,'no shift repeat wrote a mark');
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
   (pg_temp.id('vh'),pg_temp.id('un'),pg_temp.id('rs'),'QA поставили',now()-interval '5 minutes',now()+interval '5 hours',true)returning id into s;
+ select * into first from public.payroll_station_marks where employee_id=pg_temp.id('en');
+ update public.payroll_source_days set state='complete' where venue_id=pg_temp.id('vh') and business_date=pg_temp.d();
  r:=pg_temp.mark('5103');
- perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=s,'shift added after a shiftless mark: '||r::text);
+ perform pg_temp.ok(r->>'status'='already' and (r->>'shiftId')::uuid=s and (r->>'markedAt')::timestamptz=first.marked_at
+  and pg_temp.marks(pg_temp.id('en'))=1,'shift added after a shiftless mark: '||r::text);
+ perform pg_temp.ok((select shift_id from public.payroll_station_marks where id=first.id)=s,'shiftless mark attached to the shift');
+ perform pg_temp.ok((select state from public.payroll_source_days where venue_id=pg_temp.id('vh') and business_date=pg_temp.d())='pending',
+  'attached mark re-queues the day');
+ perform pg_temp.ok(not exists(select 1 from public.audit_logs where action_code='payroll.attendance.checked_in' and entity_id=pg_temp.id('en')
+  and (details->>'shiftId')::uuid=s),'attaching is not a new check-in in the journal');
  r:=pg_temp.mark('5103');
- perform pg_temp.ok(r->>'status'='already' and pg_temp.marks(pg_temp.id('en'))=2,'repeat after shift mark: '||r::text);
+ perform pg_temp.ok(r->>'status'='already' and pg_temp.marks(pg_temp.id('en'))=1,'repeat after shift mark: '||r::text);
  raise notice 'PASS: no shift';
 end $$;
 
@@ -267,7 +276,11 @@ do $$declare r jsonb;s3 uuid;tz text;begin
  perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('eh'))=1,'self mark twice: '||r::text);
  -- Без смены сегодня вход отметку не создаёт.
  r:=public.workstation_check_in_self(pg_temp.id('un'),pg_temp.id('w'));
- perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('en'))=2,'self mark without unmarked shift: '||r::text);
+ perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('en'))=1,'self mark without unmarked shift: '||r::text);
+ -- Вход на станцию тоже отдаёт смену ранней отметке без смены.
+ update public.payroll_station_marks set shift_id=null where employee_id=pg_temp.id('en');
+ r:=public.workstation_check_in_self(pg_temp.id('un'),pg_temp.id('w'));
+ perform pg_temp.ok(r->>'status'='already' and r->>'shiftId' is not null and pg_temp.marks(pg_temp.id('en'))=1,'self login attaches shiftless mark: '||r::text);
  -- Без карточки зарплаты и на неизвестной станции — ничего.
  r:=public.workstation_check_in_self(pg_temp.id('ux'),pg_temp.id('w'));
  perform pg_temp.ok(r->>'status'='skipped','self mark without payroll card: '||r::text);

@@ -32,7 +32,8 @@ create table public.payroll_station_marks(
  -- Смена, к которой относится приход; null — отметка без смены в графике. Удалили смену —
  -- отметка остаётся без смены.
  shift_id uuid references public.schedule_shifts(id) on delete set null,
- marked_at timestamptz not null default now(),
+ -- До миллисекунд: время прихода проходит через JS Date при загрузке дня (468).
+ marked_at timestamptz not null default date_trunc('milliseconds',now()),
  station_id uuid not null,
  -- Кто отметился (учётная запись); у подменного — null.
  created_by uuid references public.profiles(id) on delete set null,
@@ -95,7 +96,7 @@ $$;
 create function private.ws_check_in_mark(p_station uuid,p_user uuid,p_employee uuid,p_self boolean) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare w private.workstations;e public.payroll_employees;d date;b record;sh uuid;m public.payroll_station_marks;
- nm text;g text;st text;begin
+ nm text;g text;st text;attached boolean:=false;begin
  select * into w from private.workstations where id=p_station;
  d:=private.crm_venue_today(w.venue_id);
  -- Отметки одного человека — по очереди: две одновременные не займут одну смену дважды.
@@ -116,6 +117,17 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
   select * into m from public.payroll_station_marks x
    where x.employee_id=e.id and x.business_date=d
    order by x.marked_at desc,x.fact_id desc limit 1;
+ else
+  -- Человек уже отметился сегодня без смены (смену поставили позже или пришёл заранее):
+  -- смена достаётся самой ранней такой отметке, новая не пишется — иначе опоздание
+  -- считалось бы по повторному вводу ПИНа, а ранняя отметка висела бы без смены.
+  select * into m from public.payroll_station_marks x
+   where x.employee_id=e.id and x.business_date=d and x.shift_id is null
+   order by x.marked_at,x.fact_id limit 1;
+  if m.id is not null then
+   update public.payroll_station_marks set shift_id=sh where id=m.id returning * into m;
+   attached:=true;
+  end if;
  end if;
  if m.id is not null then
   st:='already';
@@ -123,6 +135,8 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
   insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,station_id,created_by)
    values(w.account_id,w.venue_id,d,e.id,sh,w.id,p_user) returning * into m;
   st:='marked';
+ end if;
+ if st='marked' or attached then
   -- День уже загружен — в пересчёт; идёт загрузка — пересчитать после неё (как правка смены, 426).
   -- Закрытый месяц не трогаем.
   update public.payroll_source_days sd
@@ -135,7 +149,7 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
   insert into public.audit_logs(account_id,legal_entity_id,venue_id,user_id,action_code,entity_type,entity_id,details)
   select w.account_id,v.default_legal_entity_id,w.venue_id,p_user,'payroll.attendance.checked_in','payroll_employee',e.id,
     jsonb_build_object('markId',m.id,'shiftId',m.shift_id,'stationId',w.id,'name',e.name)
-  from public.venues v where v.id=w.venue_id;
+  from public.venues v where v.id=w.venue_id and st='marked';
  end if;
  select nullif(trim(p.first_name),''),p.gender into nm,g from public.profiles p where p.id=p_user;
  nm:=coalesce(nm,nullif(split_part(trim(e.name),' ',1),''),e.name);

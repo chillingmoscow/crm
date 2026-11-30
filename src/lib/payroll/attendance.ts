@@ -220,12 +220,18 @@ export function reconcileAttendance(
 
 /**
  * Строки табеля из отметок рабочей станции за рабочий день — только у тех, чей
- * приход на этот день считается по станции. Приход — время отметки, уход —
- * конец смены по графику. Смена — та, что записана в отметке, а если её нет
- * (отметились без смены, смену поставили позже, смену перенесли) — по правилу
- * отметок Quick Resto: смена, в которую попала отметка, или единственная смена
- * человека в этот рабочий день не дальше SAME_DAY_GAP. Без смены — «Отметка
- * без смены» без ухода: день не оплачивается, пока управляющий не решит.
+ * приход на этот день считается по станции. Приход — время отметки как есть
+ * (строкой из базы: `Date` обрезал бы микросекунды, и табель не узнал бы
+ * отметку), уход — конец смены по графику.
+ *
+ * Смена — та, что записана в отметке, если это своя опубликованная смена того
+ * же рабочего дня; иначе (отметились без смены, смену поставили позже или
+ * перенесли на другой день) — по правилу отметок Quick Resto: смена, в которую
+ * попала отметка, или единственная смена человека в этот день не дальше
+ * SAME_DAY_GAP. Отметки идут по времени, и смена достаётся самой ранней
+ * подходящей отметке человека; повтор на уже отмеченную смену не учитывается
+ * и день не держит. Без смены — «Отметка без смены» без ухода: день не
+ * оплачивается, пока управляющий не решит.
  */
 export function stationAttendance(
   marks: StationMark[],
@@ -238,41 +244,38 @@ export function stationAttendance(
   const counted = marks
     .filter((m) => m.business_date === date &&
       employees.some((e) => e.id === m.employee_id && e.attendance_source === "workstation"))
-    .sort((a, b) => Number(a.shift_id === null) - Number(b.shift_id === null) ||
-      Date.parse(a.marked_at) - Date.parse(b.marked_at) || a.fact_id - b.fact_id);
+    .sort((a, b) => Date.parse(a.marked_at) - Date.parse(b.marked_at) || a.fact_id - b.fact_id);
   const taken = new Set<string>();
-  const rows = counted.map((m) => {
+  return counted.map((m) => {
     const e = employees.find((person) => person.id === m.employee_id)!;
-    const own = ownShifts(e, shifts).filter((s) => !taken.has(`${e.id}:${s.id}`));
+    const sameDay = ownShifts(e, shifts).filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date);
     const at = Date.parse(m.marked_at);
-    let shift = own.find((s) => s.id === m.shift_id) ?? null;
-    let ambiguous = false;
-    if (!shift) {
-      const inside = own.filter((s) => Date.parse(s.starts_at) <= at && Date.parse(s.ends_at) > at);
-      const sameDay = own.filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date);
-      const near = (s: Shift) =>
-        at >= Date.parse(s.starts_at) - SAME_DAY_GAP && at <= Date.parse(s.ends_at) + SAME_DAY_GAP;
-      const candidates = inside.length ? inside : sameDay.length === 1 && near(sameDay[0]) ? sameDay : [];
-      shift = candidates.length === 1 ? candidates[0] : null;
-      ambiguous = candidates.length > 1;
-    }
-    if (shift) taken.add(`${e.id}:${shift.id}`);
-    return {
-      fact: m.fact_id,
-      row: {
-        external_id: m.fact_id,
-        employee_id: e.id,
-        business_date: date,
-        starts_at: new Date(at).toISOString(),
-        ends_at: shift ? new Date(Date.parse(shift.ends_at)).toISOString() : null,
-        shift_id: shift?.id ?? null,
-        role_name: e.role_name,
-        status: shift ? "confirmed" : ambiguous ? "deviation" : "unplanned",
-        issue: shift ? null : ambiguous ? "Несколько подходящих смен в графике" : "Отметка без смены",
-      } satisfies AttendanceDraft,
+    const near = (s: Shift) =>
+      at >= Date.parse(s.starts_at) - SAME_DAY_GAP && at <= Date.parse(s.ends_at) + SAME_DAY_GAP;
+    const byRule = (pool: Shift[]) => {
+      const inside = pool.filter((s) => Date.parse(s.starts_at) <= at && Date.parse(s.ends_at) > at);
+      return inside.length ? inside : pool.length === 1 && near(pool[0]) ? pool : [];
     };
+    const recorded = sameDay.find((s) => s.id === m.shift_id);
+    const free = (s: Shift) => !taken.has(`${e.id}:${s.id}`);
+    const candidates = recorded && free(recorded) ? [recorded] : byRule(sameDay.filter(free));
+    const shift = candidates.length === 1 ? candidates[0] : null;
+    const repeat = !shift && !candidates.length &&
+      (recorded ? !free(recorded) : byRule(sameDay).some((s) => !free(s)));
+    if (shift) taken.add(`${e.id}:${shift.id}`);
+    const base = {
+      external_id: m.fact_id,
+      employee_id: e.id,
+      business_date: date,
+      starts_at: m.marked_at,
+      role_name: e.role_name,
+    };
+    if (shift) return { ...base, ends_at: shift.ends_at, shift_id: shift.id, status: "confirmed", issue: null } satisfies AttendanceDraft;
+    if (repeat) return { ...base, ends_at: null, shift_id: null, status: "ignored", issue: "Повторная отметка: смена уже отмечена" } satisfies AttendanceDraft;
+    return candidates.length > 1
+      ? { ...base, ends_at: null, shift_id: null, status: "deviation", issue: "Несколько подходящих смен в графике" } satisfies AttendanceDraft
+      : { ...base, ends_at: null, shift_id: null, status: "unplanned", issue: "Отметка без смены" } satisfies AttendanceDraft;
   });
-  return rows.sort((a, b) => Date.parse(a.row.starts_at) - Date.parse(b.row.starts_at) || a.fact - b.fact).map((r) => r.row);
 }
 
 export function applyScheduleReviews(

@@ -60,7 +60,7 @@ export function EntryGreeting({
   return (
     <>
       {phase === "merge" && !leaving && (
-        <div aria-hidden className={cn(styles.merge, "absolute left-1/2 top-1/2 -m-2 size-4 rounded-full bg-brand")} />
+        <div aria-hidden className={cn(styles.merge, "absolute left-1/2 top-1/2 -m-14 size-28 rounded-full bg-brand")} />
       )}
 
       {showAvatar && (

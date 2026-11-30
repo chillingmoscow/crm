@@ -20,9 +20,12 @@ import { overviewCookieName } from "@/lib/ui/overview-pref";
  *
  * Третье значение — `known`: выбор уже известен; пока его нет, данные обзора
  * не запрашиваем.
+ *
+ * `defaultOpen` — состояние, пока пользователь не выбирал сам (страница, где
+ * обзор вторичен, например «Резервы», начинает со свёрнутого).
  */
-export function useOverviewOpen(storageKey: string, initialOpen?: boolean) {
-  const [open, setOpenState] = useState(initialOpen ?? true);
+export function useOverviewOpen(storageKey: string, initialOpen?: boolean, defaultOpen = true) {
+  const [open, setOpenState] = useState(initialOpen ?? defaultOpen);
   const [known, setKnown] = useState(initialOpen !== undefined);
   useLayoutEffect(() => {
     const stored = window.localStorage.getItem(storageKey);

@@ -72,7 +72,7 @@ export function statusLabel(s: DisplayStatus, minutes: number): string {
     case "due": return "Ждём сейчас";
     case "late":
     case "late_red": return `Опаздывают ${minutes} мин`;
-    case "noshow_prompt": return `Опаздывают ${minutes} мин · не пришли?`;
+    case "noshow_prompt": return `Не пришли? · ${minutes} мин`;
     case "seated": return "Сидят";
     case "ending": return "Заканчивают";
     case "over": return "Время вышло";

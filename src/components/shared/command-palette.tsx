@@ -249,7 +249,7 @@ function Palette({
       list.push({ id: "act:income", title: "Добавить доход", hint: "Транзакции", icon: ArrowDownLeft, keywords: "операция поступление транзакция", run: () => go("/finance/transactions?create=income") });
     }
     if (can("reservation"))
-      list.push({ id: "act:reservation", title: "Новая бронь", hint: "Резервы", icon: CalendarPlus, keywords: "бронь стол гость резерв", run: () => go("/crm/hall?create=reservation") });
+      list.push({ id: "act:reservation", title: "Новый резерв", hint: "Резервы", icon: CalendarPlus, keywords: "бронь стол гость резерв", run: () => go("/crm/hall?create=reservation") });
     if (can("guest"))
       list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", run: () => go("/crm/guests?create=1") });
     if (can("casual"))

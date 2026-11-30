@@ -171,7 +171,8 @@ export function TimeCombobox({
             {suffix}
           </span>
         )}
-        <button
+        {/* Вариантов нет (сегодня уже поздно) — стрелки нет: время вводится руками. */}
+        {options.length > 0 && <button
           type="button"
           tabIndex={-1}
           aria-label={listOpen ? "Скрыть варианты" : "Показать варианты"}
@@ -183,7 +184,7 @@ export function TimeCombobox({
           }}
         >
           <ChevronDown className={cn("motion-chevron size-4", listOpen && "rotate-180")} />
-        </button>
+        </button>}
       </div>
       <div
         ref={list}

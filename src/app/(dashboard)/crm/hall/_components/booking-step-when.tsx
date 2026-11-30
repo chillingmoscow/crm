@@ -108,7 +108,8 @@ export function BookingStepWhen({
             inputMode="numeric"
             value={value.startMin}
             onChange={(startMin) => onChange({ startMin })}
-            options={startOptions(now)}
+            // Время резерва, которое уже не в списке (правка позднего резерва), — тоже вариант.
+            options={withCurrent(startOptions(now), value.startMin)}
             parse={parseStart}
             format={formatClock}
           />
@@ -264,7 +265,7 @@ function MonthCalendar({
                 type="button"
                 disabled={off}
                 aria-pressed={on}
-                aria-label={load ? `${c.day}, броней: ${load}` : String(c.day)}
+                aria-label={load ? `${c.day}, резервов: ${load}` : String(c.day)}
                 onClick={() => onPick(c.date)}
                 className={cn(
                   "relative h-9 rounded-md text-[13px] font-medium tabular-nums transition-colors duration-150",
@@ -285,8 +286,13 @@ function MonthCalendar({
             );
           })}
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">Точка под числом: на этот день уже есть брони</p>
+        <p className="mt-2 text-xs text-muted-foreground">Точка под числом: на этот день уже есть резервы</p>
       </div>
     </div>
   );
+}
+
+function withCurrent(options: { value: number; label: string }[], current: number | null) {
+  if (current === null || options.some((o) => o.value === current)) return options;
+  return [...options, { value: current, label: formatClock(current) }].sort((x, y) => x.value - y.value);
 }

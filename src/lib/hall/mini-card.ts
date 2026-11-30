@@ -25,7 +25,7 @@ export const MAX_DURATION_MIN = 900;
 export type SeatedSummary = {
   /** Сколько сидят: «1:23». */
   elapsed: string;
-  /** «из 2:30 · пришли в 19:34» или «+0:20 сверх брони». */
+  /** «из 2:30 · пришли в 19:34» или «+0:20 сверх резерва». */
   line: string;
   over: boolean;
   /** Прошедшая доля брони для полоски, 0..1. */
@@ -87,7 +87,7 @@ export function departureWindow(r: HallReservation, nowMin: number, dayStartHour
   const values = new Set([min, initial, max]);
   for (let m = Math.ceil(min / DEPARTURE_STEP_MIN) * DEPARTURE_STEP_MIN; m <= max; m += DEPARTURE_STEP_MIN) values.add(m);
   const hint = (m: number) =>
-    m === end ? "конец брони" : m === (r.arrivedMin ?? r.startMin) ? "пришли" : m === nowMin ? "сейчас" : undefined;
+    m === end ? "конец резерва" : m === (r.arrivedMin ?? r.startMin) ? "пришли" : m === nowMin ? "сейчас" : undefined;
   const options = [...values].sort((a, b) => a - b).map((m) => ({ value: m, label: formatClock(m), hint: hint(m) }));
   return {
     min, max, initial, options,

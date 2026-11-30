@@ -35,7 +35,7 @@ export async function loadHallMonth(month: string): Promise<ActionResult<{ date:
     const { data, error } = await supabase.rpc("crm_hall_month_load", { p_venue: venueId, p_month: day });
     if (error) throw new Error(error.message);
     return z.array(z.object({ date: z.string(), count: z.number() })).parse(data ?? []);
-  }, "Не удалось загрузить календарь броней");
+  }, "Не удалось загрузить календарь резервов");
 }
 
 export async function searchGuests(query: string): Promise<ActionResult<GuestHit[]>> {
@@ -121,5 +121,5 @@ export async function reservationCommand(
       ...(out.carsCapped ? { carsCapped: true } : {}),
       ...(out.lateMin !== undefined ? { lateMin: out.lateMin } : {}),
     };
-  }, "Не удалось сохранить бронь");
+  }, "Не удалось сохранить резерв");
 }

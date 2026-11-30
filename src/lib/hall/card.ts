@@ -21,8 +21,14 @@ const RING_WARN_MIN = 15;
 export type SeatedTimer = {
   /** Сколько сидят: «1:23». */
   elapsed: string;
-  /** «ещё 1:45» или «+0:45 сверх брони». */
+  /** «ещё 1:45» или «+0:45 сверх резерва». */
   rest: string;
+  /** Конец резерва: «01:30». */
+  until: string;
+  /** Сверх резерва: «+0:45»; не вышло — null. */
+  overBy: string | null;
+  /** Минут до конца резерва (меньше нуля — засиделись). */
+  remainingMin: number;
   over: boolean;
   /** До конца брони ≤ 15 мин. */
   ending: boolean;
@@ -42,7 +48,7 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   /** Бронь нижней строки «Дальше …». */
   following: R | null;
   timer: SeatedTimer | null;
-  /** Ждём — «бронь на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, бронь до 23:00». */
+  /** Ждём — «резерв на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, резерв до 23:00». */
   waitText: string | null;
   /** Свободен: крупная строка и подпись (у другого дня подписи нет — `dayCount`). */
   free: { title: string; sub: string | null; dayCount: number } | null;
@@ -52,6 +58,14 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
    */
   gapMin: number | null;
 };
+
+/** «Скоро освободится»: до конца резерва сидящих гостей столько минут или меньше. */
+export const SOON_FREE_MIN = 30;
+
+/** Стол освободится в ближайшие `SOON_FREE_MIN` минут (сидят, время ещё не вышло). */
+export function soonFree(model: Pick<TableCardModel, "kind" | "timer">): boolean {
+  return model.kind === "seated" && model.timer !== null && model.timer.remainingMin > 0 && model.timer.remainingMin <= SOON_FREE_MIN;
+}
 
 /** Длительность таймером: 105 → «1:45». */
 export function formatTimer(min: number): string {
@@ -71,7 +85,10 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
   const progress = r.durationMin > 0 ? (nowMin - r.startMin) / r.durationMin : 1;
   return {
     elapsed: formatTimer(nowMin - since),
-    rest: over ? `+${formatTimer(-remaining)} сверх брони` : `ещё ${formatTimer(remaining)}`,
+    rest: over ? `+${formatTimer(-remaining)} сверх резерва` : `ещё ${formatTimer(remaining)}`,
+    until: formatClock(end),
+    overBy: over ? `+${formatTimer(-remaining)}` : null,
+    remainingMin: remaining,
     over,
     ending: !over && remaining <= RING_WARN_MIN,
     progress: over ? 1 : Math.min(1, Math.max(0, progress)),
@@ -143,8 +160,8 @@ export function tableCard<R extends HallReservation>(
       main,
       following: booked.find((r) => r !== main) ?? null,
       waitText: main.state === "seated"
-        ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, бронь до ${end}`
-        : `бронь на ${formatClock(main.startMin)}`,
+        ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
+        : `резерв на ${formatClock(main.startMin)}`,
     };
   }
 
@@ -167,7 +184,7 @@ export function tableCard<R extends HallReservation>(
       alert: alertOf(base.tone),
       main: next,
       following: booked.find((r) => r !== next) ?? null,
-      waitText: waiting ? `бронь на ${formatClock(next.startMin)}` : `через ${Math.max(1, -late)} мин`,
+      waitText: waiting ? `резерв на ${formatClock(next.startMin)}` : `через ${Math.max(1, -late)} мин`,
     };
   }
 
@@ -185,7 +202,7 @@ export function tableCard<R extends HallReservation>(
     following: first,
     free: {
       title: first ? `До ${formatClock(first.startMin)}` : "Весь вечер",
-      sub: !isToday ? null : first ? `свободен ${formatDuration(first.startMin - nowMin)}` : "броней больше нет",
+      sub: !isToday ? null : first ? `свободен ${formatDuration(first.startMin - nowMin)}` : "резервов больше нет",
       dayCount,
     },
     gapMin: isToday && first ? first.startMin - nowMin : null,

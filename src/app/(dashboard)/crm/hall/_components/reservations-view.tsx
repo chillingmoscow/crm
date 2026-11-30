@@ -1,10 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
-import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState } from "@tanstack/react-table";
-import { Check, Footprints, Instagram, MessageCircle, Phone, Send } from "lucide-react";
-import { DataTable, useTableState } from "@/components/shared/table";
-import { Button } from "@/components/ui/button";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
+import { Footprints, Instagram, MessageCircle, Phone, Send } from "lucide-react";
+import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { countRu } from "@/lib/format/plural";
 import { formatPhoneDisplay } from "@/lib/format/phone";
@@ -14,6 +13,7 @@ import { LIST_GROUP_TITLE, listGroup, PAST_LIST_GROUP_TITLE, reservationBadge, r
 import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
+import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
@@ -50,7 +50,8 @@ const MIN_SIZE: Record<string, number> = {
   wishes: 120,
 };
 
-const ACTIONS_SIZE = 120;
+/** Сортировка кликом по заголовку — внутри групп «Сейчас в зале» / «Ожидаем» / «Завершены». */
+const SORTABLE = ["time", "guest", "party", "tables", "status", "channel"] as const;
 
 /** Откуда бронь: подпись и значок (список, «Новая бронь»). */
 export const CHANNEL: Record<Channel, { label: string; icon: ReactNode }> = {
@@ -58,7 +59,7 @@ export const CHANNEL: Record<Channel, { label: string; icon: ReactNode }> = {
   telegram: { label: "Telegram", icon: <Send /> },
   whatsapp: { label: "WhatsApp", icon: <MessageCircle /> },
   instagram: { label: "Instagram", icon: <Instagram /> },
-  walk_in: { label: "Без брони", icon: <Footprints /> },
+  walk_in: { label: "Без резерва", icon: <Footprints /> },
 };
 
 const visitsText = (n: number) => countRu(n, "визит", "визита", "визитов");
@@ -69,8 +70,9 @@ type ListActions = {
   canAct: boolean;
   /** Брони, у которых сейчас идёт «Пришли». */
   arriving: ReadonlySet<string>;
-  arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   tablesOf: (r: HallDayReservation) => HallTable[];
+  /** Действия строки — те же, что по правой кнопке. */
+  menuFor: (r: HallDayReservation) => TableRowMenuAction[];
 };
 
 /**
@@ -99,7 +101,7 @@ function TimeCell({ r }: { r: HallDayReservation }) {
     <button
       type="button"
       className="rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={`Бронь на ${formatClock(r.startMin)}: ${r.guest?.name ?? NO_GUEST}`}
+      aria-label={`Резерв на ${formatClock(r.startMin)}: ${r.guest?.name ?? NO_GUEST}`}
       aria-pressed={selectedReservationId === r.id}
       onClick={() => selectReservation(r.id)}
     >
@@ -144,26 +146,15 @@ function StatusCell({ r }: { r: HallDayReservation }) {
   );
 }
 
-function ArriveCell({ r }: { r: HallDayReservation }) {
-  const { isToday } = useHall();
-  const { canAct, wide, arriving, arrive, tablesOf } = useListActions();
-  if (!canAct || !isToday || r.state !== "booked") return null;
-  // Кнопка рисуется по праву, на телефоне её прячет CSS; нажатие — только на широком экране.
+/** «⋯» строки: «Пришли», «Изменить», «Не пришли», «Отменить резерв»… (на телефоне — нет). */
+function ActionsCell({ r }: { r: HallDayReservation }) {
+  const { canAct, wide, menuFor } = useListActions();
+  if (!canAct || !wide) return null;
+  const actions = menuFor(r);
+  if (actions.length <= 1) return null;
   return (
-    <span className="flex justify-end max-md:hidden">
-      <Button
-        size="sm"
-        variant="outline"
-        className="h-8"
-        status={arriving.has(r.id) ? "pending" : undefined}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (wide) void arrive(r, tablesOf(r));
-        }}
-      >
-        <Check />
-        Пришли
-      </Button>
+    <span className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+      <TableRowMenu actions={actions} label="Действия с резервом" />
     </span>
   );
 }
@@ -267,11 +258,11 @@ const COLUMN_DEFS: ColumnDef<HallDayReservation>[] = [
   },
   {
     id: "actions",
-    size: ACTIONS_SIZE,
-    minSize: ACTIONS_SIZE,
-    maxSize: ACTIONS_SIZE,
+    size: ROW_MENU_COLUMN_SIZE,
+    minSize: ROW_MENU_COLUMN_SIZE,
+    maxSize: ROW_MENU_COLUMN_SIZE,
     enableResizing: false,
-    cell: ({ row }) => <ArriveCell r={row.original} />,
+    cell: ({ row }) => <ActionsCell r={row.original} />,
   },
 ];
 
@@ -286,7 +277,9 @@ export function ReservationsView() {
   const { scope, day, isToday, isPast, selectedReservationId, selectReservation } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arriving, arrive, lateAsk } = useReservationActions();
+  const { arriving, arrive, finish, lateAsk } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish });
+  const pointer = usePointerMenu();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
 
   const tableById = useMemo(() => new Map(day.tables.map((t) => [t.id, t])), [day.tables]);
@@ -294,10 +287,15 @@ export function ReservationsView() {
     (r: HallDayReservation) => r.tableIds.map((id) => tableById.get(id)).filter((t): t is HallTable => t !== undefined),
     [tableById],
   );
-  const rows = useMemo(() => reservationRows(scope.reservations), [scope.reservations]);
+  const [sorting, setSorting] = useState<SortingState>([]);
+  const rows = useMemo(
+    () => sortWithinGroups(reservationRows(scope.reservations), sorting, tablesOf, (r) => reservationBadge(r, day.reservations, hall.nowMin, isToday, isPast).label),
+    [scope.reservations, sorting, tablesOf, day.reservations, hall.nowMin, isToday, isPast],
+  );
+  const menuFor = useCallback((r: HallDayReservation) => menuOf(r, tablesOf(r)), [menuOf, tablesOf]);
   const actions = useMemo<ListActions>(
-    () => ({ wide, canAct, arriving, arrive, tablesOf }),
-    [wide, canAct, arriving, arrive, tablesOf],
+    () => ({ wide, canAct, arriving, tablesOf, menuFor }),
+    [wide, canAct, arriving, tablesOf, menuFor],
   );
 
   const rowSelection = useMemo<RowSelectionState>(
@@ -316,19 +314,56 @@ export function ReservationsView() {
     columnResizeMode: "onChange",
   });
 
+  // Строка сменила место (гости пришли — из «Ожидаем» в «Сейчас в зале», сортировка) —
+  // плавно доезжает с прежнего места и на миг подсвечивается (FLIP, docs/motion.md).
+  const listRef = useRef<HTMLDivElement>(null);
+  const lastRows = useRef(new Map<string, { top: number; group: string }>());
+  const rowOrder = rows.map((r) => `${r.id}:${listGroup(r)}`).join("|");
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    const base = el.getBoundingClientRect().top;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const groupOf = new Map(rows.map((r) => [r.id, listGroup(r)]));
+    const next = new Map<string, { top: number; group: string }>();
+    el.querySelectorAll<HTMLElement>("tr[data-row-id]").forEach((tr) => {
+      const id = tr.dataset.rowId!;
+      const top = tr.getBoundingClientRect().top - base;
+      const group = groupOf.get(id) ?? "";
+      next.set(id, { top, group });
+      const was = lastRows.current.get(id);
+      if (reduce || !was || Math.abs(was.top - top) < 2) return;
+      // Подсветка — только у строки, сменившей группу (пришли, закрыли); при сортировке — просто доезжает.
+      const moved = was.group !== group;
+      tr.animate(
+        moved
+          ? [{ transform: `translateY(${was.top - top}px)`, backgroundColor: "hsl(var(--brand) / 0.1)" }, { transform: "none", backgroundColor: "transparent" }]
+          : [{ transform: `translateY(${was.top - top}px)` }, { transform: "none" }],
+        { duration: moved ? 620 : 420, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+      );
+    });
+    lastRows.current = next;
+    // Строки читаем по порядку и группам (`rowOrder`), сам массив — каждый рендер новый.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowOrder]);
+
   return (
     <ListActionsContext.Provider value={actions}>
+      <div ref={listRef}>
       <DataTable
         table={table}
-        label="Брони дня"
+        label="Резервы дня"
         labels={LABELS}
         onColumnSizingChange={st.setColumnSizing}
-        numeric={["party"]}
+        sorting={sorting}
+        onSortingChange={setSorting}
+        sortable={SORTABLE}
         controlColumns={["actions"]}
+        onRowContextMenu={canAct && wide ? (row, e) => pointer.open(e, menuFor(row.original)) : undefined}
         // И на телефоне: карточка брони там только для просмотра.
         onRowClick={(row) => selectReservation(row.original.id)}
         rowClassName={(row) => (listGroup(row.original) === "closed" ? "text-muted-foreground" : undefined)}
-        empty={isToday ? "На сегодня броней нет" : "На этот день броней нет"}
+        empty={isToday ? "На сегодня резервов нет" : "На этот день резервов нет"}
         groups={{
           key: (r) => listGroup(r),
           header: (groupRows, key) => (
@@ -338,9 +373,49 @@ export function ReservationsView() {
             </span>
           ),
         }}
-        mobile={{ label: "Брони дня", nameColumn: "guest", statusColumn: "status" }}
+        mobile={{ label: "Резервы дня", nameColumn: "guest", statusColumn: "status" }}
       />
+      </div>
       <LateArrivalDialog ask={lateAsk} />
+      {pointer.element}
     </ListActionsContext.Provider>
   );
+}
+
+const collator = new Intl.Collator("ru", { numeric: true, sensitivity: "base" });
+
+/**
+ * Сортировка по заголовкам — внутри своей группы: группы «Сейчас в зале» /
+ * «Ожидаем» / «Завершены и отмены» остаются в своём порядке (`reservationRows`).
+ */
+function sortWithinGroups(
+  rows: HallDayReservation[],
+  sorting: SortingState,
+  tablesOf: (r: HallDayReservation) => HallTable[],
+  statusOf: (r: HallDayReservation) => string,
+): HallDayReservation[] {
+  if (sorting.length === 0) return rows;
+  const key = (r: HallDayReservation, id: string): string | number => {
+    switch (id) {
+      case "time": return r.startMin;
+      case "guest": return r.guest?.name ?? "";
+      case "party": return r.partySize;
+      case "tables": return tablesOf(r).map((t) => t.code).join(", ");
+      case "status": return statusOf(r);
+      case "channel": return CHANNEL[r.channel]?.label ?? "";
+      default: return 0;
+    }
+  };
+  const compare = (a: HallDayReservation, b: HallDayReservation) => {
+    for (const s of sorting) {
+      const x = key(a, s.id);
+      const y = key(b, s.id);
+      const d = typeof x === "number" && typeof y === "number" ? x - y : collator.compare(String(x), String(y));
+      if (d !== 0) return s.desc ? -d : d;
+    }
+    return 0;
+  };
+  const order = new Map<string, number>();
+  for (const r of rows) if (!order.has(listGroup(r))) order.set(listGroup(r), order.size);
+  return [...rows].sort((a, b) => (order.get(listGroup(a))! - order.get(listGroup(b))!) || compare(a, b));
 }

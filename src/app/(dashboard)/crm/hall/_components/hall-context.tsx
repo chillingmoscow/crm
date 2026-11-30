@@ -5,6 +5,7 @@ import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
+import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
 
 /** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
 export type HallView = "cards" | "list" | "timeline";
@@ -17,6 +18,8 @@ export type FinderQuery = {
   partySize: number;
   console: boolean;
   vip: boolean;
+  /** «Скоро освободятся»: подсветить столы, где гости заканчивают в ближайшие 30 минут. */
+  soonFree: boolean;
 };
 
 /** С чем открыть «Новую бронь» (`BookingDrawer`): стол и время (минуты дня на экране) с карточки или таймлайна, гость — с карточки гостя. */
@@ -33,6 +36,9 @@ export type BookingPrefill = {
   /** По ссылке `?create=reservation&guest=<id>` гостя не нашли — сказать об этом на шаге «Гость». */
   guestNotFound?: boolean;
 };
+
+/** С каким шагом открыть мини-карточку резерва (меню действий): правка, пересадка, продление, подтверждение. */
+export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show";
 
 /** Подходит ли стол под условия подбора (`fitsTable`). */
 export type TableFit = ReturnType<typeof fitsTable>;
@@ -53,9 +59,19 @@ export type HallContextValue = HallDayState & {
   isPast: boolean;
   view: HallView;
   setView: (view: HallView) => void;
-  /** Выбранный зал (`?hall=`); null — все залы. */
-  hallId: string | null;
-  setHallId: (hallId: string | null) => void;
+  /** Выбранные залы (`?hall=id,id`, запоминаются в браузере); null — все залы. */
+  hallIds: string[] | null;
+  /** Выбрать залы: все выбранные или пусто — «Все залы» (null). */
+  setHallIds: (hallIds: string[] | null) => void;
+  /** Столов в ряд в «Столах» (запоминается в браузере); null — по ширине экрана. */
+  columns: HallColumns;
+  setColumns: (columns: HallColumns) => void;
+  /** Сколько карточек не уже `HALL_CARD_MIN_PX` помещается в ряд сейчас (меряет «Столы»); null — не мерили. */
+  fitColumns: number | null;
+  setFitColumns: (n: number | null) => void;
+  /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
+  cardVariant: HallCardVariant;
+  setCardVariant: (variant: HallCardVariant) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).
@@ -87,7 +103,15 @@ export type HallContextValue = HallDayState & {
    * своём дне: экран переходит туда и открывает бронь, когда день загрузится.
    */
   selectedReservationId: string | null;
-  selectReservation: (id: string | null) => void;
+  /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
+  selectReservation: (id: string | null, intent?: ReservationIntent) => void;
+  /**
+   * Стол, подсвеченный после действия (на ~1,4 с): синим — посадка и возврат,
+   * зелёным — «Закрыть стол» (стол освободился). Ставят действия откуда угодно:
+   * карточка, меню правой кнопки, мини-карточка.
+   */
+  flash: { tableId: string; tone: "brand" | "success" } | null;
+  flashTable: (tableId: string, tone?: "brand" | "success") => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

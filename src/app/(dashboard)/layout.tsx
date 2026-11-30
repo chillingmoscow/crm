@@ -16,6 +16,7 @@ import { TableWidthProvider } from "@/components/shared/table/table-width-contex
 import { TABLE_WIDTH_COOKIE } from "@/lib/ui/table-width-pref";
 import { PageHeaderActionsProvider } from "@/components/shared/page-header-actions";
 import { HotkeysDialogProvider } from "@/components/shared/hotkeys-dialog";
+import { NativeContextMenuGuard } from "@/components/shared/native-context-menu-guard";
 import { PageTransition } from "@/components/shared/page-transition";
 import { CommandPaletteProvider } from "@/components/shared/command-palette";
 import { KbSearchProvider } from "@/app/(dashboard)/knowledge/_components/kb-search-dialog";
@@ -245,6 +246,7 @@ export default async function DashboardLayout({
           </PageHeaderActionsProvider>
         </KbSearchProvider>
         <HotkeysDialogProvider />
+        <NativeContextMenuGuard />
       </SidebarInset>
     </WorkspaceSidebarProvider>
     </TooltipProvider>

@@ -129,11 +129,13 @@ declare sid text;begin
    and s.business_date=private.crm_venue_today(w.venue_id);
 end $$;
 
--- Своя активная роль пользователя в заведении ограничена станцией.
+-- Своя активная роль пользователя в заведении ограничена станцией. Отбор строки — тот же,
+-- что у права (ws_own, ws_perm_in: только status='active', без fired_at): ограничение
+-- действует всегда, когда действует право, и не может оказаться слабее его.
 create function private.ws_role_restricted(u uuid,v uuid) returns boolean
  language sql stable security definer set search_path=public,pg_catalog as $$
  select exists(select 1 from public.user_venue_roles uvr join public.roles r on r.id=uvr.role_id
-  where uvr.user_id=u and uvr.venue_id=v and uvr.status='active' and uvr.fired_at is null and r.station_only)
+  where uvr.user_id=u and uvr.venue_id=v and uvr.status='active' and r.station_only)
 $$;
 
 -- Границы рабочего дня d заведения v: смена относится к дню, в который началась.
@@ -273,12 +275,12 @@ returns text[] language sql stable security definer set search_path=public,pg_ca
 $fn$;
 
 -- Владелец аккаунта — как раньше, но только вне станции: в сессии станции широкие права
--- не открываются, и она работает строго в своём заведении.
+-- не открываются, и она работает строго в своём заведении. Контекст станции — один раз.
 create or replace function public.has_venue_permission(p_venue_id uuid, p_permission_code text)
 returns boolean language sql stable security definer set search_path=public,pg_catalog as $fn$
- select (select auth.uid()) is not null and exists(select 1 from public.venues v where v.id=p_venue_id and v.archived_at is null and(
-  ((private.ws_context()).station is null and exists(select 1 from public.accounts ac where ac.id=v.account_id and ac.owner_id=(select auth.uid())))
-  or private.ws_perm((select auth.uid()),p_venue_id,p_permission_code)))
+ select (select auth.uid()) is not null and exists(select 1 from public.venues v,private.ws_context() c where v.id=p_venue_id and v.archived_at is null and(
+  (c.station is null and exists(select 1 from public.accounts ac where ac.id=v.account_id and ac.owner_id=(select auth.uid())))
+  or private.ws_perm_in((select auth.uid()),p_venue_id,p_permission_code,c.station,c.venue,c.business_date)))
 $fn$;
 
 -- Сессия станции работает в заведении станции, что бы ни было выбрано в профиле
@@ -403,7 +405,8 @@ declare a uuid:=public.get_active_account_id();begin
  if auth.uid() is null or a is null then raise exception 'Нет доступа к залу';end if;
  if v is distinct from public.get_active_venue_id() or not exists(select 1 from public.venues where id=v and account_id=a and archived_at is null) then raise exception 'Заведение изменилось или недоступно';end if;
  if not public.has_permission(code) then
-  raise exception '%',case when private.ws_perm_raw(auth.uid(),v,code) then 'Только с рабочей станции заведения'
+  -- На самой станции «только со станции» не подсказка: там отказ — обычное «нет права».
+  raise exception '%',case when (private.ws_context()).station is null and private.ws_perm_raw(auth.uid(),v,code) then 'Только с рабочей станции заведения'
    else case code when 'crm.cancel_reservation' then 'Нет права отменять брони' when 'crm.manage_reservations' then 'Нет права менять брони' else 'Нет доступа к залу' end end;
  end if;
  return a;
@@ -419,7 +422,7 @@ create or replace function private.crm_guest_access(v uuid,codes text[]) returns
 declare a uuid:=public.get_active_account_id();begin
  if auth.uid() is null or a is null then raise exception 'Нет доступа к гостям';end if;
  if not exists(select 1 from unnest(codes)c where public.has_permission(c)) then
-  raise exception '%',case when exists(select 1 from unnest(codes)c where private.ws_perm_raw(auth.uid(),v,c))
+  raise exception '%',case when (private.ws_context()).station is null and exists(select 1 from unnest(codes)c where private.ws_perm_raw(auth.uid(),v,c))
    then 'Только с рабочей станции заведения' else 'Нет доступа к гостям' end;
  end if;
  if v is distinct from public.get_active_venue_id() or not exists(select 1 from public.venues where id=v and account_id=a and archived_at is null) then raise exception 'Заведение изменилось или недоступно';end if;
@@ -434,14 +437,17 @@ revoke all on function private.crm_guest_access(uuid,text[]) from public,anon,au
 create function public.role_set_station_only(p_role uuid,p_value boolean) returns void
  language plpgsql security definer set search_path=public,pg_catalog as $fn$
 declare r public.roles;uid uuid:=auth.uid();begin
- if uid is null or not public.has_permission('people.manage_roles') then raise exception 'Нет права менять роли';end if;
- if private.ws_role_restricted(uid,public.get_active_venue_id()) then raise exception 'Ограниченная роль не может менять это ограничение';end if;
+ if uid is null then raise exception 'Нет права менять роли';end if;
  if p_value is null then raise exception 'Укажите, ограничить ли роль';end if;
  select * into r from public.roles where id=p_role for update;
  if not found then raise exception 'Роль не найдена';end if;
  if r.code='owner' then raise exception 'Владельцу нельзя ограничить вход';end if;
- if r.venue_id is null or r.archived_at is not null or public.venue_account_id(r.venue_id) is distinct from public.get_active_account_id() then
-  raise exception 'Роль не найдена';end if;
+ if r.venue_id is null then raise exception 'Роль не найдена';end if;
+ -- Право и ограничение — по заведению самой роли (и ограничение ещё по активному).
+ if private.ws_role_restricted(uid,r.venue_id) or private.ws_role_restricted(uid,public.get_active_venue_id()) then
+  raise exception 'Ограниченная роль не может менять это ограничение';end if;
+ if not public.has_venue_permission(r.venue_id,'people.manage_roles') then raise exception 'Нет права менять роли';end if;
+ if r.archived_at is not null then raise exception 'Роль не найдена';end if;
  if r.station_only=p_value then return;end if;
  update public.roles set station_only=p_value where id=p_role;
  perform public.log_audit('role.station_only_changed','role',p_role,jsonb_build_object('name',r.name,'code',r.code,'station_only',p_value));
@@ -450,22 +456,24 @@ revoke all on function public.role_set_station_only(uuid,boolean) from public,an
 grant execute on function public.role_set_station_only(uuid,boolean) to authenticated;
 
 -- Ограниченная роль не меняет роли с ограничением: свою, ограниченного коллеги и не
--- назначает ограниченную. Сервер и системные записи (auth.uid() пуст) — без проверки.
+-- назначает ограниченную. Ограничение смотрится по заведению строки (прежнему и новому)
+-- и по активному. Сервер и системные записи (auth.uid() пуст) — без проверки.
 create function private.uvr_station_role_guard() returns trigger
  language plpgsql security definer set search_path=public,pg_catalog as $fn$
 declare uid uuid:=auth.uid();begin
  if uid is null then return new;end if;
- if tg_op='UPDATE' and new.role_id is not distinct from old.role_id then return new;end if;
- if not(private.ws_role_restricted(uid,new.venue_id) or private.ws_role_restricted(uid,public.get_active_venue_id())) then return new;end if;
+ if tg_op='UPDATE' and (new.role_id,new.user_id,new.venue_id) is not distinct from (old.role_id,old.user_id,old.venue_id) then return new;end if;
+ if not(private.ws_role_restricted(uid,new.venue_id) or private.ws_role_restricted(uid,public.get_active_venue_id())
+  or (tg_op='UPDATE' and private.ws_role_restricted(uid,old.venue_id))) then return new;end if;
  if new.user_id=uid
   or exists(select 1 from public.roles where id=new.role_id and station_only)
-  or (tg_op='UPDATE' and exists(select 1 from public.roles where id=old.role_id and station_only)) then
+  or (tg_op='UPDATE' and (old.user_id=uid or exists(select 1 from public.roles where id=old.role_id and station_only))) then
   raise exception 'Ограниченная роль не может менять роли с ограничением по станции';
  end if;
  return new;
 end $fn$;
 revoke all on function private.uvr_station_role_guard() from public,anon,authenticated,service_role;
-create trigger uvr_station_role_guard before insert or update of role_id on public.user_venue_roles
+create trigger uvr_station_role_guard before insert or update of role_id,user_id,venue_id on public.user_venue_roles
  for each row execute function private.uvr_station_role_guard();
 
 -- 8. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего.

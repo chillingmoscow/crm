@@ -1,4 +1,4 @@
--- Рабочие права только на станции (миграция 439). Всё откатывается.
+-- Рабочие права только на станции (миграция 447). Всё откатывается.
 -- psql "$DB" -v ON_ERROR_STOP=1 -f supabase/tests/workstation-permissions.sql
 begin;
 -- Действовать от имени пользователя u в сессии session (session_id из JWT GoTrue).
@@ -26,7 +26,7 @@ $f$;
 -- Фикстура: аккаунт seed-владельца, заведения va (seed) и vb (новое); роли; пользователи.
 do $$
 declare o uuid;a uuid;va uuid;vb uuid;ha uuid;hb uuid;hk uuid;dr uuid;uh uuid:=gen_random_uuid();uk uuid:=gen_random_uuid();
- ud uuid:=gen_random_uuid();uh2 uuid:=gen_random_uuid();begin
+ ud uuid:=gen_random_uuid();uh2 uuid:=gen_random_uuid();uz uuid:=gen_random_uuid();begin
  select id into o from auth.users where email='owner@test.com';
  perform pg_temp.as_(o,gen_random_uuid());
  a:=public.get_active_account_id();va:=public.get_active_venue_id();
@@ -43,24 +43,27 @@ declare o uuid;a uuid;va uuid;vb uuid;ha uuid;hb uuid;hk uuid;dr uuid;uh uuid:=g
  perform pg_temp.grant_perm(dr,c)from unnest(array['crm.view_reservations','crm.manage_reservations','crm.view_guests','crm.view_guest_details',
   'crm.manage_guests','org.manage_venues','people.manage_roles','people.edit_staff','schedule.view_all'])c;
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
-  select u,'authenticated','authenticated','ws-'||u||'@qa.invalid','{}','{}',now(),now()from unnest(array[uh,uk,ud,uh2])u;
- insert into public.profiles(id,first_name,active_venue_id)select u,'QA',va from unnest(array[uh,uk,ud,uh2])u
+  select u,'authenticated','authenticated','ws-'||u||'@qa.invalid','{}','{}',now(),now()from unnest(array[uh,uk,ud,uh2,uz])u;
+ insert into public.profiles(id,first_name,active_venue_id)select u,'QA',va from unnest(array[uh,uk,ud,uh2,uz])u
   on conflict(id)do update set active_venue_id=excluded.active_venue_id;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(uh,va,ha,'active'),(uh,vb,hb,'active'),
-  (uk,va,hk,'active'),(ud,va,dr,'active'),(uh2,va,ha,'active');
+  (uk,va,hk,'active'),(ud,va,dr,'active'),(uh2,va,ha,'active'),
+  -- uz: директор в va, ограниченная роль в vb.
+  (uz,va,dr,'active'),(uz,vb,hb,'active');
  perform set_config('test.'||k,v::text,true)from(values('o',o),('a',a),('va',va),('vb',vb),('ha',ha),('hb',hb),('hk',hk),('dr',dr),
-  ('uh',uh),('uk',uk),('ud',ud),('uh2',uh2))x(k,v);
+  ('uh',uh),('uk',uk),('ud',ud),('uh2',uh2),('uz',uz))x(k,v);
 end $$;
 
 -- Станция заведения va и её сессии: S — хостес uh, S2 — кальянщик uk.
 do $$
-declare w uuid;s uuid:=gen_random_uuid();s2 uuid:=gen_random_uuid();begin
+declare w uuid;s uuid:=gen_random_uuid();s2 uuid:=gen_random_uuid();s3 uuid:=gen_random_uuid();begin
  insert into private.workstations(account_id,venue_id,name,approved_by,approved_at)
   values(pg_temp.id('a'),pg_temp.id('va'),'QA стойка',pg_temp.id('o'),now())returning id into w;
  insert into private.workstation_sessions(session_id,account_id,venue_id,workstation_id,user_id,business_date)values
   (s,pg_temp.id('a'),pg_temp.id('va'),w,pg_temp.id('uh'),private.crm_venue_today(pg_temp.id('va'))),
-  (s2,pg_temp.id('a'),pg_temp.id('va'),w,pg_temp.id('uk'),private.crm_venue_today(pg_temp.id('va')));
- perform set_config('test.w',w::text,true);perform set_config('test.s',s::text,true);perform set_config('test.s2',s2::text,true);
+  (s2,pg_temp.id('a'),pg_temp.id('va'),w,pg_temp.id('uk'),private.crm_venue_today(pg_temp.id('va'))),
+  (s3,pg_temp.id('a'),pg_temp.id('va'),w,pg_temp.id('ud'),private.crm_venue_today(pg_temp.id('va')));
+ perform set_config('test.w',w::text,true);perform set_config('test.s',s::text,true);perform set_config('test.s2',s2::text,true);perform set_config('test.s3',s3::text,true);
  -- Уведомление о госте для хостес и событие crm.* в журнале, не закрытое другими restrictive-политиками.
  insert into public.notifications(user_id,venue_id,type,category,title)values(pg_temp.id('uh'),pg_temp.id('va'),'crm.guest.birthday','crm','QA день рождения');
  insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,details)
@@ -206,6 +209,13 @@ do $$begin
  -- Владелец аккаунта вне станции — как раньше.
  perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());
  perform pg_temp.ok(public.has_venue_permission(pg_temp.id('vb'),'crm.view_guests'),'owner: has_venue_permission');
+ -- Директор вошёл на станции без смены: рабочих прав нет, и отказ — обычное «нет права»,
+ -- а не «только с рабочей станции» (он и так на станции).
+ perform pg_temp.as_(pg_temp.id('ud'),pg_temp.id('s3'));
+ perform pg_temp.ok(not public.has_permission('crm.view_reservations'),'director PIN session without shift: crm.view_reservations');
+ perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',pg_temp.id('va')),'Нет доступа к залу');
+ perform pg_temp.fails(format('select private.crm_guest_access(%L,array[%L])',pg_temp.id('va'),'crm.view_guests'),'Нет доступа к гостям');
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,null,null,gen_random_uuid(),%L)',pg_temp.id('va'),'create','{}'),'Нет права менять брони');
  raise notice 'PASS: director_unaffected';
 end $$;
 
@@ -224,6 +234,16 @@ declare owner_role uuid;n integer;begin
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
  perform pg_temp.fails(format('select public.role_set_station_only(%L,true)',owner_role),'Владельцу нельзя ограничить вход');
  perform pg_temp.fails(format('select public.role_set_station_only(%L,true)',gen_random_uuid()),'Роль не найдена');
+ -- Право — по заведению роли: у директора va нет права на роли vb.
+ perform pg_temp.fails(format('select public.role_set_station_only(%L,false)',pg_temp.id('hb')),'Нет права менять роли');
+ -- Директор va с ограниченной ролью в vb не снимает ограничение роли vb (активное заведение — va).
+ perform pg_temp.as_(pg_temp.id('uz'),gen_random_uuid());
+ perform pg_temp.ok(public.get_active_venue_id()=pg_temp.id('va') and public.has_permission('people.manage_roles'),'uz fixture: director in va');
+ perform pg_temp.fails(format('select public.role_set_station_only(%L,false)',pg_temp.id('hb')),'Ограниченная роль не может менять это ограничение');
+ -- И не меняет роль ограниченного коллеги в vb (заведение строки, не активное).
+ perform pg_temp.fails(format('update public.user_venue_roles set role_id=%L where user_id=%L and venue_id=%L',pg_temp.id('hk'),pg_temp.id('uh'),pg_temp.id('vb')),
+  'Ограниченная роль не может менять роли с ограничением по станции');
+ perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
  perform pg_temp.fails(format('update public.roles set station_only=true where id=%L',owner_role),'Владельцу нельзя ограничить вход');
  -- Без права — отказ.
  perform pg_temp.as_(pg_temp.id('uk'),gen_random_uuid());
@@ -274,7 +294,7 @@ end $$;
 -- Правило одно: ws_perm по каждому коду совпадает со списком list_my_permissions (без кэша).
 do $$
 declare x record;l text[];bad text;begin
- for x in select * from(values('uh','s'),('uh',null),('uk','s2'),('uk',null),('ud',null),('o',null))t(u,s) loop
+ for x in select * from(values('uh','s'),('uh',null),('uk','s2'),('uk',null),('ud',null),('ud','s3'),('o',null),('uz',null))t(u,s) loop
   perform pg_temp.as_(pg_temp.id(x.u),coalesce(pg_temp.id(x.s),gen_random_uuid()));
   l:=public.list_my_permissions();
   select string_agg(p.code,',') into bad from public.permissions p

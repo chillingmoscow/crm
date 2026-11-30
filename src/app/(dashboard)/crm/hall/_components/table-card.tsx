@@ -110,6 +110,8 @@ export function TableCard({
   // Нижняя строка: сведения (`info`) и постоянная кнопка (`action`). Кнопок при наведении
   // нет: стол нажимают (окно посадки или мини-карточка) или правой кнопкой — меню действий.
   const info: ReactNode = fitLine ?? soonLine ?? (following ? <NextLine r={following} free={free} /> : null);
+  // Что сейчас в нижней строке — по смыслу: сменилось — строка мягко всплывает.
+  const infoKey = fitLine ? "fit" : soonLine ? "soon" : following ? `next:${following.id}` : "none";
   let action: ReactNode = null;
 
   if (kind === "closed" && canAct && isToday && onReopen) {
@@ -162,7 +164,9 @@ export function TableCard({
       <div className={cn("flex items-end gap-2 px-4", variant === "accent" ? "h-12" : "h-11")}>
         <span className={cn("min-w-5 shrink-0 font-bold leading-none tracking-tight", variant === "accent" ? "text-2xl" : "text-xl")}>{table.code}</span>
         <span className="min-w-0 flex-1 truncate text-sm leading-none text-muted-foreground">{table.name}</span>
-        <StatusBadge tone={model.tone} className="shrink-0 whitespace-nowrap">
+        {/* Сменился статус (свободен → скоро придут → сидят) — бейдж мягко всплывает.
+            Ключ по виду статуса, не по тексту: «Опаздывают 12 → 13 мин» не дёргается. */}
+        <StatusBadge key={model.status} tone={model.tone} className="hall-swap shrink-0 whitespace-nowrap">
           {model.label}
         </StatusBadge>
       </div>
@@ -171,7 +175,7 @@ export function TableCard({
         <CardBody model={model} onOpen={open} reason={table.closedReason} />
       </div>
 
-      <CardFooter info={info} action={action} quiet={free} />
+      <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
     </div>
   );
 }
@@ -262,7 +266,7 @@ const ACCENT: Record<TableCardModel["tone"], string> = {
  * итог подбора), постоянная кнопка («Пришли», «Вернуть в работу») — справа.
  * `quiet` — свободный стол: без черты, пока строка пустая.
  */
-function CardFooter({ info, action, quiet }: { info: ReactNode; action: ReactNode; quiet: boolean }) {
+function CardFooter({ info, infoKey, action, quiet }: { info: ReactNode; infoKey: string; action: ReactNode; quiet: boolean }) {
   const empty = !info && !action;
   return (
     <div
@@ -273,7 +277,7 @@ function CardFooter({ info, action, quiet }: { info: ReactNode; action: ReactNod
       )}
     >
       {/* Сведения слева, постоянная кнопка — в правом конце строки. */}
-      <div className="flex min-w-0 flex-1">{info}</div>
+      <div key={infoKey} className="hall-swap flex min-w-0 flex-1">{info}</div>
       {action && <div className="hidden shrink-0 md:flex">{action}</div>}
     </div>
   );
@@ -372,7 +376,8 @@ function TimeRing({ progress, tone, children }: { progress: number; tone: "norma
           strokeDasharray="100"
           strokeDashoffset={100 * (1 - progress)}
           className={cn(
-            "transition-[stroke-dashoffset,stroke] duration-700 ease-[var(--ease-soft)]",
+            // При появлении (гости только сели) кольцо прорисовывается от нуля до своей доли.
+            "hall-ring-draw transition-[stroke-dashoffset,stroke] duration-700 ease-[var(--ease-soft)]",
             tone === "normal" && "stroke-foreground",
             tone === "warning" && "stroke-amber-500",
             tone === "danger" && "stroke-destructive",

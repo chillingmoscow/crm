@@ -46,6 +46,22 @@ export function TablesView() {
   // Сколько карточек минимальной ширины помещается в ряд — меню «Столов в ряд» не
   // предлагает больше (иначе выбрано 5, а на экране 4).
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Сменили день — столы мягко въезжают со стороны листания (вперёд — справа, назад —
+  // слева). Анимируется весь блок, карточки не пересоздаются (docs/motion.md).
+  const shownDate = useRef(day.businessDate);
+  useLayoutEffect(() => {
+    const prev = shownDate.current;
+    shownDate.current = day.businessDate;
+    const el = rootRef.current;
+    if (!el || prev === day.businessDate) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dx = day.businessDate > prev ? 16 : -16;
+    el.animate(
+      [{ opacity: 0.35, transform: `translateX(${dx}px)` }, { opacity: 1, transform: "none" }],
+      { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    );
+  }, [day.businessDate]);
   const { setFitColumns } = hall;
   useEffect(() => {
     const el = rootRef.current;

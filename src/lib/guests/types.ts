@@ -168,7 +168,7 @@ export const guestFields: Record<string, string> = {
   photoPath: "Фотография",
   logins: "Мессенджеры",
   faceId: "Face ID",
-  cars: "Машины",
+  cars: "Автомобили",
   groupId: "Группа Quick Resto",
   groupTitle: "Группа",
   discountPercent: "Скидка",

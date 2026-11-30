@@ -24,7 +24,7 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
  * Форма карточки гостя по разделам: «Основное» (фото, имя, фамилия, пол, день
  * рождения днём и месяцем — год не спрашиваем и не трогаем), «Контакты» (одна кнопка
  * «Добавить» со списком видов: телефон с маской, Telegram, WhatsApp, Instagram, почта;
- * сердечко — предпочтительный способ связи), «Машины» (номера для пропуска), «О госте» (варианты из базы гостей в
+ * сердечко — предпочтительный способ связи), «Автомобили» (номера для пропуска), «О госте» (варианты из базы гостей в
  * Notion и заметки), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
  * владелец). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
  * входят: их дадут анализ чеков Quick Resto и Telegram-бот.
@@ -244,7 +244,7 @@ function Contacts({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
 }
 
 /**
- * Машины гостя для пропуска: номер строкой, «Добавить номер», крестик. Номера пишутся
+ * Автомобили гостя для пропуска: номер строкой, «Добавить номер», крестик. Номера пишутся
  * как в резерве — заглавными без пробелов, без повторов, до 20 (`normalizePlates`).
  */
 function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
@@ -256,7 +256,7 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   };
   return (
     <DrawerSection
-      title="Машины"
+      title="Автомобили"
       description="Для пропуска на парковку"
       actions={
         rows.length < 20 ? (
@@ -276,14 +276,14 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
       }
     >
       {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">Машин пока нет</p>
+        <p className="text-sm text-muted-foreground">Автомобилей пока нет</p>
       ) : (
         <div className="flex flex-col gap-2">
           {rows.map((r) => (
             <div key={r.key} className="flex items-center gap-2">
               <Car className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               <Input
-                aria-label="Номер машины"
+                aria-label="Номер автомобиля"
                 placeholder="А123ВС77"
                 maxLength={PLATE_MAX + 4}
                 value={r.value}

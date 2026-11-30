@@ -145,3 +145,13 @@ test("today: a table still held by yesterday's open seating reads «Сидят �
   assert.equal(c.following?.id, "n");
   assert.equal(c.timer, null);
 });
+
+test("soon free: seated with 30 minutes or less left, not over", async () => {
+  const { soonFree } = await import("./card.ts");
+  const timer = (remainingMin: number) => ({ elapsed: "", rest: "", until: "", overBy: null, over: remainingMin <= 0, ending: false, progress: 0, remainingMin });
+  assert.equal(soonFree({ kind: "seated", timer: timer(20) }), true);
+  assert.equal(soonFree({ kind: "seated", timer: timer(30) }), true);
+  assert.equal(soonFree({ kind: "seated", timer: timer(31) }), false);
+  assert.equal(soonFree({ kind: "seated", timer: timer(-5) }), false);
+  assert.equal(soonFree({ kind: "free", timer: null }), false);
+});

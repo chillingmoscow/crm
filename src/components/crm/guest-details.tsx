@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Просмотр карточки гостя («Детали») блоками: метки (постоянный, Face ID), «Контакты»
- * (иконки, сердечко — предпочтительный способ связи), «Машины» (номера для пропуска), «О госте» (заметка, день рождения,
+ * (иконки, сердечко — предпочтительный способ связи), «Автомобили» (номера для пропуска), «О госте» (заметка, день рождения,
  * анкета), «Визиты», «Исключения из правил». Пустые поля и пустые блоки не показываем.
  */
 
@@ -105,7 +105,7 @@ export function GuestDetails({ detail }: { detail: GuestDetail }) {
       )}
 
       {detail.canDetails && (d.cars?.length ?? 0) > 0 && (
-        <DrawerSection title="Машины">
+        <DrawerSection title="Автомобили">
           <span className="flex flex-wrap gap-2">
             {d.cars!.map((c) => (
               <span key={c} className="inline-flex h-7 items-center gap-1.5 rounded-md bg-muted px-2.5 font-mono text-[13px] tracking-wide">

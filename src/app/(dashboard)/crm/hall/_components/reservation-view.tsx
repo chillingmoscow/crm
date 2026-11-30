@@ -35,7 +35,7 @@ import { useGuestPrefetch } from "./use-guest-prefetch";
  * Просмотр резерва в боковой панели — вокруг стола (выбор владельца 30.11.2026):
  * шапка — стол, статус и время (`useReservationHeader`); под ней вкладки
  * «Резерв» и «История». «Резерв» — сверху сводка резерва (приход, до скольки,
- * продолжительность, стол и гости, депозит, откуда, машины, пожелания, кальян),
+ * продолжительность, стол и гости, депозит, откуда, автомобили, пожелания, кальян),
  * ниже блок «Гость» (аватар, имя → полная карточка гостя, телефон и группа,
  * метки, «Что важно знать», визиты); у посадки без гостя там же — поиск гостя.
  * «История» — журнал резерва: кто создал, перенёс, пересадил, продлил, закрыл.
@@ -163,7 +163,7 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
 
 /**
  * Сводка резерва: время (у ждущих «22:30–01:30», у сидящих «пришли в 00:24 · до 03:49»),
- * продолжительность, стол и гости с пожеланиями к столу, депозит, откуда, машины,
+ * продолжительность, стол и гости с пожеланиями к столу, депозит, откуда, автомобили,
  * пожелания, кальян к приходу.
  */
 function ReservationSummary({ r }: { r: HallDayReservation }) {
@@ -216,7 +216,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
       )}
       <DrawerSummaryItem icon={channel.icon} label="Откуда">{channel.label}</DrawerSummaryItem>
       {cars.length > 0 && (
-        <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Машины" : "Машина"}>
+        <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Автомобили" : "Автомобиль"}>
           <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
         </DrawerSummaryItem>
       )}

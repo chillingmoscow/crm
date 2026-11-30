@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ArrowRightLeft, Check, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
@@ -14,6 +15,7 @@ import {
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { WizardSteps } from "./booking-drawer";
+import { CarsPicker } from "./booking-step-details";
 import { BookingStepTables } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { loadHallDay, reservationCommand } from "./hall-actions";
@@ -112,12 +114,19 @@ export function useReservationEdit({
   const [tableIds, setTableIds] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Номера машин резерва (для пропуска) и добавленные сейчас — уходят командой `details`.
+  const [cars, setCars] = useState<string[]>([]);
+  const [addedCars, setAddedCars] = useState<string[]>([]);
+  const [carsToGuest, setCarsToGuest] = useState(false);
 
   const begin = useCallback(() => {
     const value = editValueOf(r, screenDate);
     setBase({ value, revision: r.revision });
     setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
     setTableIds(r.tableIds);
+    setCars(r.cars);
+    setAddedCars([]);
+    setCarsToGuest(false);
     setStep(1);
     setError(null);
     setNotice(null);
@@ -212,14 +221,29 @@ export function useReservationEdit({
   const consoleCode = selected.find((t) => t.console)?.console ?? null;
   const input = base && next ? updateInput(base.value, next, day.timezone, consoleCode) : {};
   const changed = Object.keys(input).length > 0;
+  const carsChanged = cars.length !== r.cars.length || cars.some((c) => !r.cars.includes(c));
+  const anyChange = changed || carsChanged;
+  // Номера видно только с правом на подробности гостя (как в мини-карточке).
+  const showCars = day.canSeeDetails;
+  const carChips = [...new Set([...(r.guest?.cars ?? []), ...r.cars, ...addedCars])];
 
   const save = async () => {
-    if (pending || !base || !next || !changed || tableIds.length === 0) return;
-    const key = `update:${r.id}:${base.revision}:${JSON.stringify(input)}`;
+    if (pending || !base || !next || !anyChange || tableIds.length === 0) return;
     setPending(true);
     setError(null);
     try {
-      await hall.apply(await reservationCommand("update", { id: r.id, revision: base.revision, request: requestFor(key), input }));
+      let revision = base.revision;
+      if (changed) {
+        const key = `update:${r.id}:${revision}:${JSON.stringify(input)}`;
+        const res = await hall.apply(await reservationCommand("update", { id: r.id, revision, request: requestFor(key), input }));
+        revision = res.revision;
+      }
+      // Машины — командой «details» (она же добавит новые номера в карточку гостя).
+      if (carsChanged) {
+        const carsInput = { cars, carsToGuest };
+        const key = `details:${r.id}:${revision}:${JSON.stringify(carsInput)}`;
+        await hall.apply(await reservationCommand("details", { id: r.id, revision, request: requestFor(key), input: carsInput }));
+      }
       const moved = "startsAt" in input;
       toast.success(moved ? `Резерв перенесён на ${dayLabel(next.date, today)}, ${formatClock(next.startMin)}` : "Резерв изменён");
       onSaved();
@@ -270,6 +294,22 @@ export function useReservationEdit({
             dayStartHour={day.dayStartHour}
           />
         )}
+        {step === 1 && when && showCars && (
+          <DrawerSection title="Автомобиль" actions={<span className="text-[13px] text-muted-foreground">для пропуска</span>}>
+            <CarsPicker
+              cars={carChips}
+              selected={cars}
+              onToggle={(c) => setCars((cs) => (cs.includes(c) ? cs.filter((x) => x !== c) : [...cs, c]))}
+              onAdd={(p) => {
+                if (!carChips.includes(p)) setAddedCars((a) => [...a, p]);
+                setCars((cs) => (cs.includes(p) ? cs : [...cs, p]));
+              }}
+              remember={r.guest && cars.some((c) => !(r.guest?.cars ?? []).some((g) => g.toUpperCase() === c.toUpperCase()))
+                ? { value: carsToGuest, onChange: setCarsToGuest }
+                : null}
+            />
+          </DrawerSection>
+        )}
         {step === 2 && when && when.startMin !== null && (
           <BookingStepTables
             ranking={ranking}
@@ -289,18 +329,26 @@ export function useReservationEdit({
     footer: step === 1 ? (
       <>
         <Button variant="ghost" className="mr-auto" onClick={onBack}><ChevronLeft />Назад</Button>
-        <Button disabled={!canTables} onClick={() => goStep(2)}>Продолжить</Button>
+        {/* Поменяли только машины — сохранить сразу, без шага «Стол». */}
+        {carsChanged && !changed ? (
+          <Button status={pending ? "pending" : undefined} onClick={() => void save()}>
+            <Check />
+            Сохранить
+          </Button>
+        ) : (
+          <Button disabled={!canTables} onClick={() => goStep(2)}>Продолжить</Button>
+        )}
       </>
     ) : (
       <>
         <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(1)}><ChevronLeft />Назад</Button>
-        <Button disabled={!changed || tableIds.length === 0 || !ranking} status={pending ? "pending" : undefined} onClick={() => void save()}>
+        <Button disabled={!anyChange || tableIds.length === 0 || !ranking} status={pending ? "pending" : undefined} onClick={() => void save()}>
           <Check />
           Сохранить
         </Button>
       </>
     ),
-    dirty: changed,
+    dirty: anyChange,
     stepKey: step,
   };
   return { begin, parts };

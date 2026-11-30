@@ -1,7 +1,8 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
-import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Camera, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Camera, Combine, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
@@ -31,6 +32,8 @@ import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { formatDateCell } from "@/lib/format/date";
+import { formatPhoneDisplay } from "@/lib/format/phone";
+import { splitContacts } from "@/lib/guests/options";
 import { birthdayBadge, daysUntilBirthday, sinceLabel } from "@/lib/guests/card";
 import { guestFields, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { summarizeVisits, type GuestVisits } from "@/lib/guests/visits";
@@ -41,12 +44,14 @@ import {
   guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
   loadGuestGameSuggestions as loadGuestGameSuggestionsAction,
+  mergeGuests as mergeGuestsAction,
   removeGuestNotionPref as removeGuestNotionPrefAction,
   saveGuest as saveGuestAction,
   uploadGuestPhoto as uploadGuestPhotoAction,
 } from "../../actions";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
+import { GuestMergeDialog } from "./guest-merge-dialog";
 import { GuestPreferencesTab } from "./guest-preferences-tab";
 import { GuestVisitsTab } from "./guest-visits-tab";
 
@@ -122,6 +127,8 @@ export function GuestPage({
   const reloadSeq = useRef(0);
   const resetPending = useRef(false);
   const [gameSuggestions, setGameSuggestions] = useState<GuestGameSuggestions | undefined>();
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const router = useRouter();
 
   const canEdit = guest.canManage && !guest.archived;
   const canEditGames = canEdit && guest.canDetails;
@@ -334,6 +341,32 @@ export function GuestPage({
       setConfirmError(e instanceof Error ? e.message : "Не удалось сохранить");
     } finally {
       setConfirmBusy(false);
+    }
+  }
+
+  // Объединение (только владелец, живой гость). Оставили эту карточку — перечитываем её;
+  // оставили выбранную — переходим на неё: эта ушла в архив. Страница адрес сама не пишет,
+  // переход — после того как действие закончилось (CLAUDE.md, «Запись адреса…»).
+  async function merge(input: { keep: string; drop: string; request: string }) {
+    try {
+      await unwrap(mergeGuestsAction({ venue: venueId, ...input }));
+    } catch (e) {
+      // Ответ мог потеряться, а объединение — пройти: карточка перечитывается при любой
+      // ошибке. Если эта карточка ушла в архив, на странице это будет видно сразу.
+      void reload(false).catch(() => {});
+      throw e;
+    }
+    forgetPrefetchedGuests();
+    setMergeOpen(false);
+    toast.success("Карточки объединены");
+    if (input.keep !== guest.id) {
+      router.push(`/crm/guests/${input.keep}`);
+      return;
+    }
+    try {
+      await reload(true);
+    } catch {
+      toast.error("Объединили, но не удалось обновить карточку. Обновите страницу");
     }
   }
 
@@ -637,6 +670,16 @@ export function GuestPage({
                   onAction={() => setConfirm("archive")}
                 />
               )}
+              {guest.canMerge && !guest.archived && (
+                <ProfileDangerAction
+                  icon={Combine}
+                  title="Объединить с другим гостем"
+                  description="Для двух карточек одного человека: визиты, заметки, знакомые и карта Quick Resto перейдут к оставленной, вторая уйдёт в архив. Отменить нельзя"
+                  actionLabel="Объединить"
+                  disabled={dirty}
+                  onAction={() => setMergeOpen(true)}
+                />
+              )}
               {dirty && !guest.archived && (
                 <p className="px-1 text-[13px] text-muted-foreground">Сначала сохраните или отмените изменения</p>
               )}
@@ -645,6 +688,23 @@ export function GuestPage({
         </Tabs>
         {bar}
       </ProfilePageFrame>
+
+      {guest.canMerge && !guest.archived && (
+        <GuestMergeDialog
+          open={mergeOpen}
+          onOpenChange={setMergeOpen}
+          guest={{
+            id: guest.id,
+            name: guest.data.name?.trim() || "без имени",
+            hint: guest.canDetails
+              ? (splitContacts(guest.data.contacts).phones.map(formatPhoneDisplay)[0] ?? guest.data.groupTitle ?? null)
+              : (guest.data.groupTitle ?? null),
+            photoUrl: guest.photoUrl ?? null,
+          }}
+          find={findGuests}
+          onMerge={merge}
+        />
+      )}
 
       <ConfirmDialog
         open={!!confirm}

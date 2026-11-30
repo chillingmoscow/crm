@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -529,5 +529,83 @@ declare va uuid:=current_setting('test.va')::uuid;k uuid;d uuid;g private.crm_gu
  select * into g from private.crm_guests where id=k;
  if g.local_data->'boardGames' is distinct from '["Uno","Мафия"]'::jsonb or g.local_data->'consoleGames' is distinct from '["FIFA"]'::jsonb then raise exception 'merge games: %',g.local_data;end if;
  raise notice 'PASS: merge core without pairs';
+end $$;
+
+-- phone matches (465): живой гость без ключа телефона, чей номер — ключ другого живого гостя.
+-- Пары считаются на лету; «Разные люди» убирает пару; после слияния пара пропадает;
+-- номер больше чем у 10 живых гостей — заглушка, пар нет; не владелец — отказ.
+create function pg_temp.has_pair(x jsonb,ka uuid,kb uuid) returns boolean language sql as $f$
+ select exists(select 1 from jsonb_array_elements(x->'rows')r where (r->'a'->>'id')::uuid=ka and (r->'b'->>'id')::uuid=kb)
+$f$;
+do $$
+declare va uuid:=current_setting('test.va')::uuid;a1 uuid;b1 uuid;a2 uuid;b2 uuid;a3 uuid;b3 uuid;crowd uuid;edge uuid;x jsonb;side jsonb;n0 integer;n integer;aud integer;i integer;f text;begin
+ perform pg_temp.as_owner();
+ n0:=public.crm_guest_phone_match_count(va);
+ -- Пара: у a1 ключ, у b1 тот же номер в контактах, ключа нет (как после синхронизации Quick Resto).
+ a1:=pg_temp.mk('{"name":"QA PM Анна","contacts":"+7 916 555-00-01"}','9165550001');
+ b1:=pg_temp.mk('{"name":"QA PM Анна Q","contacts":"89165550001"}');
+ -- Вторая пара, для слияния.
+ a2:=pg_temp.mk('{"name":"QA PM Борис","contacts":"+7 916 555-00-02"}','9165550002');
+ b2:=pg_temp.mk('{"name":"QA PM Борис Q","contacts":"8 916 555 00 02"}');
+ -- Гость без ключа и без совпадения (номера нет ни у кого) и гость без телефона — пар не дают.
+ perform pg_temp.mk('{"name":"QA PM одиночка","contacts":"+7 916 555-00-09"}');
+ perform pg_temp.mk('{"name":"QA PM без телефона"}');
+ -- Заглушка: номер у 11 живых гостей (1 с ключом + 10 без) — пар нет.
+ crowd:=pg_temp.mk('{"name":"QA PM заглушка","contacts":"+7 900 000-00-00"}','9000000000');
+ for i in 1..10 loop perform pg_temp.mk(jsonb_build_object('name','QA PM заглушка '||i,'contacts','+79000000000'));end loop;
+ -- Граница: ровно 10 живых гостей с номером (1 + 9) — пары есть.
+ edge:=pg_temp.mk('{"name":"QA PM десять","contacts":"+7 900 000-00-10"}','9000000010');
+ for i in 1..9 loop perform pg_temp.mk(jsonb_build_object('name','QA PM десять '||i,'contacts','+79000000010'));end loop;
+ x:=public.crm_guest_phone_matches(va);
+ n:=public.crm_guest_phone_match_count(va);
+ if n<>n0+11 or (x->>'open')::integer<>n then raise exception 'phone matches count: % (было %, open %)',n,n0,x->>'open';end if;
+ if not pg_temp.has_pair(x,a1,b1) or not pg_temp.has_pair(x,a2,b2) then raise exception 'phone matches pairs: %',x;end if;
+ if exists(select 1 from jsonb_array_elements(x->'rows')r where (r->'a'->>'id')::uuid=crowd) then raise exception 'crowded number gave pairs';end if;
+ if (select count(*) from jsonb_array_elements(x->'rows')r where (r->'a'->>'id')::uuid=edge)<>9 then raise exception 'ten guests on a number gave no pairs';end if;
+ -- Сторона пары: проекция карточки с подробностями и число визитов.
+ select e into side from jsonb_array_elements(x->'rows')e where (e->'a'->>'id')::uuid=a1;
+ if side->'a'->'data'->>'contacts' is distinct from '+7 916 555-00-01' or side->'b'->>'visits' is distinct from '0' or side->'a'->>'since' is null then raise exception 'phone match side: %',side;end if;
+
+ -- «Разные люди»: пара хранится по порядку id, больше не показывается, журнал — одна строка; повтор безопасен.
+ select count(*) into aud from public.audit_logs where action_code='crm.guest.dup_kept' and entity_id=a1;
+ if public.crm_guest_not_duplicate(va,a1,b1) is distinct from '{"changed":true}'::jsonb then raise exception 'not duplicate result';end if;
+ if not exists(select 1 from private.crm_guest_not_duplicates where guest_a=least(a1,b1) and guest_b=greatest(a1,b1)) then raise exception 'not duplicate stored';end if;
+ if pg_temp.has_pair(public.crm_guest_phone_matches(va),a1,b1) or public.crm_guest_phone_match_count(va)<>n-1 then raise exception 'not duplicate pair still shown';end if;
+ if public.crm_guest_not_duplicate(va,b1,a1) is distinct from '{"changed":false}'::jsonb then raise exception 'not duplicate repeat';end if;
+ if (select count(*) from public.audit_logs where action_code='crm.guest.dup_kept' and entity_id=a1)<>aud+1 then raise exception 'not duplicate audit';end if;
+ if (select details from public.audit_logs where action_code='crm.guest.dup_kept' and entity_id=a1 order by created_at desc limit 1)
+  is distinct from jsonb_build_object('name','QA PM Анна','otherId',b1,'otherName','QA PM Анна Q') then raise exception 'not duplicate audit details';end if;
+ begin perform public.crm_guest_not_duplicate(va,a1,a1);raise exception 'self pair accepted';exception when raise_exception then if sqlerrm<>'Выберите пару гостей' then raise;end if;end;
+ begin perform public.crm_guest_not_duplicate(va,a1,gen_random_uuid());raise exception 'unknown guest accepted';exception when raise_exception then if sqlerrm<>'Гость недоступен' then raise;end if;end;
+ -- Только текущая пара: два живых гостя без совпадения телефона и пара по номеру-заглушке — отказ, ничего не записано.
+ begin perform public.crm_guest_not_duplicate(va,a1,a2);raise exception 'not a pair accepted';exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ begin perform public.crm_guest_not_duplicate(va,crowd,(select id from private.crm_guests where local_data->>'name'='QA PM заглушка 1'));raise exception 'crowded pair accepted';exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ if exists(select 1 from private.crm_guest_not_duplicates where least(a1,a2) in(guest_a,guest_b) and greatest(a1,a2) in(guest_a,guest_b)) then raise exception 'not a pair stored';end if;
+
+ -- Слияние: «Оставить справа» — гость без ключа остаётся и получает номер; пара пропадает.
+ perform public.crm_guest_merge(va,b2,a2,gen_random_uuid());
+ if pg_temp.has_pair(public.crm_guest_phone_matches(va),a2,b2) or public.crm_guest_phone_match_count(va)<>n-2 then raise exception 'merged pair still shown';end if;
+ if (select phone_key from private.crm_guests where id=b2) is distinct from '9165550002' then raise exception 'kept guest has no phone key after merge';end if;
+ -- Пара со вторым в архиве — «Разные люди» отказывает: пара изменилась.
+ begin perform public.crm_guest_not_duplicate(va,a2,b2);raise exception 'stale pair accepted';exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+
+ -- Не владелец со всеми правами на гостей (подробности, снятые выше, возвращаем) — отказ.
+ update public.role_permissions set granted=true where role_id=(select id from public.roles where code='qa_guest_manager' and venue_id=va) and permission_id=(select id from public.permissions where code='crm.view_guest_details');
+ perform set_config('request.jwt.claim.sub',current_setting('test.m'),true);perform set_config('app.ctx_ready','0',true);
+ begin perform public.crm_guest_phone_matches(va);raise exception 'matches by non-owner';exception when raise_exception then if sqlerrm<>'Совпадения телефона разбирает только владелец аккаунта' then raise;end if;end;
+ begin perform public.crm_guest_phone_match_count(va);raise exception 'count by non-owner';exception when raise_exception then if sqlerrm<>'Совпадения телефона разбирает только владелец аккаунта' then raise;end if;end;
+ a3:=pg_temp.mk('{"name":"QA PM Вера","contacts":"+7 916 555-00-03"}','9165550003');
+ b3:=pg_temp.mk('{"name":"QA PM Вера Q","contacts":"+79165550003"}');
+ begin perform public.crm_guest_not_duplicate(va,a3,b3);raise exception 'not duplicate by non-owner';exception when raise_exception then if sqlerrm<>'Совпадения телефона разбирает только владелец аккаунта' then raise;end if;end;
+ perform pg_temp.as_owner();
+ if not pg_temp.has_pair(public.crm_guest_phone_matches(va),a3,b3) then raise exception 'refused not duplicate stored';end if;
+
+ -- Права: публичные функции — только authenticated; внутренние и таблица закрыты.
+ foreach f in array array['public.crm_guest_phone_matches(uuid)','public.crm_guest_phone_match_count(uuid)','public.crm_guest_not_duplicate(uuid,uuid,uuid)'] loop
+  if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'phone matches privileges: %',f;end if;
+ end loop;
+ if has_function_privilege('anon','private.crm_guest_phone_pairs(uuid)','execute') or has_function_privilege('authenticated','private.crm_guest_phone_pairs(uuid)','execute') or has_function_privilege('service_role','private.crm_guest_phone_pairs(uuid)','execute') then raise exception 'phone pairs open';end if;
+ if has_table_privilege('anon','private.crm_guest_not_duplicates','select') or has_table_privilege('authenticated','private.crm_guest_not_duplicates','select') or has_table_privilege('service_role','private.crm_guest_not_duplicates','select') then raise exception 'not duplicates table open';end if;
+ raise notice 'PASS: phone matches';
 end $$;
 rollback;

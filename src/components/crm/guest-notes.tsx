@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import type { GuestFriend, GuestNote } from "@/lib/guests/types";
 
 /** Мини-фото знакомого (или инициалы на сером): в чипе и в поиске. */
-function FriendAvatar({ friend, className }: { friend: GuestFriend; className?: string }) {
+export function FriendAvatar({ friend, className }: { friend: GuestFriend; className?: string }) {
   const [failed, setFailed] = useState(false);
   return (
     <span
@@ -143,21 +143,20 @@ export function GuestNoteComposer({ onSubmit, placeholder }: {
   );
 }
 
-/** Знакомые гостя чипами; с правом — крестик и «Добавить» с поиском по базе гостей. */
-export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemove, find }: {
-  guestId: string;
-  friends: GuestFriend[];
-  canManage: boolean;
-  onAdd: (friend: GuestFriend) => Promise<void>;
-  onRemove: (friend: GuestFriend) => Promise<void>;
+/**
+ * Поиск гостя по имени (или телефону — с правом на подробности) — список под полем,
+ * общий для «Знакомых» и «Объединить с другим гостем». Пауза 250 мс и счётчик
+ * запросов, как поиск гостя в «Разместить»: поздний ответ не перетирает свежий, и не
+ * каждая буква идёт в базу. `exclude` — кого не показывать (сам гость, уже выбранные).
+ */
+export function GuestSearch({ find, exclude, onSelect, className }: {
   find: (query: string) => Promise<GuestFriend[]>;
+  exclude?: (guest: GuestFriend) => boolean;
+  onSelect: (guest: GuestFriend) => void;
+  className?: string;
 }) {
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<GuestFriend[]>([]);
-  const [busy, setBusy] = useState(false);
-  // Как поиск гостя в «Разместить»: пауза 250 мс и счётчик запросов — поздний ответ
-  // не перетирает свежий, и не каждая буква идёт в базу.
   const seq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -171,12 +170,40 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
     timer.current = setTimeout(async () => {
       try {
         const found = await find(q);
-        if (n === seq.current) setHits(found.filter((g) => g.id !== guestId && !friends.some((f) => f.id === g.id)));
+        if (n === seq.current) setHits(exclude ? found.filter((g) => !exclude(g)) : found);
       } catch {
         if (n === seq.current) setHits([]);
       }
     }, 250);
   };
+  return (
+    <Command shouldFilter={false} className={className}>
+      <CommandInput placeholder="Имя гостя" value={query} onValueChange={search} />
+      <CommandList>
+        <CommandEmpty>{query.trim().length < 2 ? "Начните вводить имя" : "Никого не нашли"}</CommandEmpty>
+        {hits.map((g) => (
+          <CommandItem key={g.id} value={g.id} onSelect={() => onSelect(g)}>
+            <FriendAvatar friend={g} className="size-7 text-[11px]" />
+            <span className="min-w-0 flex-1 truncate">{g.name}</span>
+            {g.hint && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.hint}</span>}
+          </CommandItem>
+        ))}
+      </CommandList>
+    </Command>
+  );
+}
+
+/** Знакомые гостя чипами; с правом — крестик и «Добавить» с поиском по базе гостей. */
+export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemove, find }: {
+  guestId: string;
+  friends: GuestFriend[];
+  canManage: boolean;
+  onAdd: (friend: GuestFriend) => Promise<void>;
+  onRemove: (friend: GuestFriend) => Promise<void>;
+  find: (query: string) => Promise<GuestFriend[]>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-2">
       {friends.map((f) => (
@@ -205,16 +232,8 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
       ))}
       {friends.length === 0 && !canManage && <span className="text-sm text-muted-foreground">Знакомых пока не отметили</span>}
       {canManage && (
-        <Popover
-          open={open}
-          onOpenChange={(o) => {
-            setOpen(o);
-            if (!o) {
-              setQuery("");
-              setHits([]);
-            }
-          }}
-        >
+        // Окно закрылось — поиск размонтирован, набранное и найденное сбрасываются.
+        <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <Button type="button" variant="outline" size="sm" disabled={busy}>
               <Plus />
@@ -222,31 +241,19 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className="w-72 p-0">
-            <Command shouldFilter={false}>
-              <CommandInput placeholder="Имя гостя" value={query} onValueChange={search} />
-              <CommandList>
-                <CommandEmpty>{query.trim().length < 2 ? "Начните вводить имя" : "Никого не нашли"}</CommandEmpty>
-                {hits.map((g) => (
-                  <CommandItem
-                    key={g.id}
-                    value={g.id}
-                    onSelect={async () => {
-                      setOpen(false);
-                      setBusy(true);
-                      try {
-                        await onAdd(g);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    <FriendAvatar friend={g} className="size-7 text-[11px]" />
-                    <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                    {g.hint && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.hint}</span>}
-                  </CommandItem>
-                ))}
-              </CommandList>
-            </Command>
+            <GuestSearch
+              find={find}
+              exclude={(g) => g.id === guestId || friends.some((f) => f.id === g.id)}
+              onSelect={async (g) => {
+                setOpen(false);
+                setBusy(true);
+                try {
+                  await onAdd(g);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
           </PopoverContent>
         </Popover>
       )}

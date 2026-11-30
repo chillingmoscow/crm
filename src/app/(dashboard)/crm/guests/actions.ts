@@ -12,6 +12,8 @@ import {
   type GuestConfiguration,
   type GuestFriend,
   type GuestNote,
+  type GuestPhoneMatch,
+  type GuestPhoneMatchList,
   NOTION_PREF_KEYS,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
@@ -112,6 +114,7 @@ async function loadGuestImpl(
   if (r.error) throw Error(r.error.message);
   const g = await photo(s, r.data as GuestDetail);
   g.canBenefits = owner.data === true;
+  g.canMerge = owner.data === true;
   g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
   // Не получилось прочитать дополнительное — карточка без этих строк, а не ошибка.
   g.notes = g.canDetails && !notes.error ? parseNotes(notes.data) : [];
@@ -263,6 +266,36 @@ async function uploadGuestPhotoImpl(venue: string, form: FormData) {
       .upload(path, b, { contentType: type, upsert: false });
   if (r.error) throw Error("Не удалось загрузить фотографию");
   return { path, url: mediaUrl("crm-guest-photos", path) };
+}
+
+/** «Совпадения телефона» и объединение карточек открыты только владельцу аккаунта. */
+async function isOwner(s: Awaited<ReturnType<typeof scope>>) {
+  const r = await s.db.rpc("is_account_owner", { p_account_id: s.account });
+  return !r.error && r.data === true;
+}
+const NOT_OWNER = "Совпадения телефона разбирает только владелец аккаунта";
+// Пара из базы: проверяем то, на что опирается экран; кривая строка пропускается,
+// а не роняет весь список. Остальные поля гостя — как у списка гостей.
+const matchSideSchema = z
+  .object({ id: z.string().uuid(), data: z.object({}).passthrough(), visits: z.number().int().min(0) })
+  .passthrough();
+const matchRowSchema = z.object({ a: matchSideSchema, b: matchSideSchema });
+async function loadGuestPhoneMatchesImpl(expectedVenue?: string): Promise<GuestPhoneMatchList> {
+  const s = await scope(expectedVenue);
+  if (!(await isOwner(s))) return { venueId: s.venueId, canReview: false, open: 0, rows: [] };
+  const r = await s.db.rpc("crm_guest_phone_matches", { p_venue: s.venueId });
+  if (r.error) throw Error(r.error.message);
+  const data = r.data as { open?: unknown; rows?: unknown };
+  const rows = (Array.isArray(data?.rows) ? data.rows : []).flatMap((row) => {
+    const p = matchRowSchema.safeParse(row);
+    return p.success ? [p.data as unknown as GuestPhoneMatch] : [];
+  });
+  return {
+    venueId: s.venueId,
+    canReview: true,
+    open: typeof data?.open === "number" ? data.open : rows.length,
+    rows: await Promise.all(rows.map(async (p) => ({ a: await photo(s, p.a), b: await photo(s, p.b) }))),
+  };
 }
 
 // Действия, вызываемые из браузера, не бросают исключение: в рабочей сборке
@@ -459,4 +492,74 @@ export async function uploadGuestPhoto(
   form: FormData,
 ): Promise<ActionResult<{ path: string; url: string }>> {
   return actionResult(() => uploadGuestPhotoImpl(venue, form), "Не удалось загрузить фотографию");
+}
+/** Пары «Совпадений телефона» (только владельцу); `expectedVenue` — заведение экрана. */
+export async function loadGuestPhoneMatches(expectedVenue?: string): Promise<ActionResult<GuestPhoneMatchList>> {
+  return actionResult(() => loadGuestPhoneMatchesImpl(expectedVenue), "Не удалось загрузить совпадения телефона");
+}
+/**
+ * Сколько пар в «Совпадениях телефона» — для кнопки в списке гостей. Список читается
+ * параллельно, поэтому владельца проверяем здесь: не владельцу — 0 без подсчёта пар.
+ */
+export async function guestPhoneMatchCount(expectedVenue?: string): Promise<ActionResult<number>> {
+  return actionResult(async () => {
+    const s = await scope(expectedVenue);
+    if (!(await isOwner(s))) return 0;
+    const r = await s.db.rpc("crm_guest_phone_match_count", { p_venue: s.venueId });
+    if (r.error) throw Error(r.error.message);
+    return typeof r.data === "number" ? r.data : 0;
+  }, "Не удалось узнать число совпадений телефона");
+}
+/** «Разные люди»: пара больше не показывается. `changed: false` — её уже отметили. */
+export async function markGuestsNotDuplicate(input: {
+  venue?: string;
+  a: string;
+  b: string;
+}): Promise<ActionResult<{ changed: boolean }>> {
+  return actionResult(async () => {
+    const s = await scope(input.venue);
+    if (!(await isOwner(s))) throw Error(NOT_OWNER);
+    const f = readValue(
+      z.object({ venue: z.string().uuid().optional(), a: z.string().uuid(), b: z.string().uuid() }).strict(),
+      input,
+    );
+    const r = await s.db.rpc("crm_guest_not_duplicate", { p_venue: s.venueId, p_a: f.a, p_b: f.b });
+    if (r.error) throw Error(r.error.message);
+    return { changed: (r.data as { changed?: unknown })?.changed === true };
+  }, "Не удалось сохранить решение");
+}
+/**
+ * Объединить карточки: `keep` остаётся, `drop` переносится в неё и уходит в архив.
+ * `request` — ключ запроса: повтор после сбоя сети вернёт прежний ответ, а не объединит дважды.
+ */
+export async function mergeGuests(input: {
+  venue?: string;
+  keep: string;
+  drop: string;
+  request: string;
+}): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const s = await scope(input.venue);
+    const f = readValue(
+      z
+        .object({
+          venue: z.string().uuid().optional(),
+          keep: z.string().uuid(),
+          drop: z.string().uuid(),
+          request: z.string().uuid(),
+        })
+        .strict(),
+      input,
+    );
+    // Владельца проверяет база (crm_guest_merge, 458) — с русским текстом отказа.
+    const r = await s.db.rpc("crm_guest_merge", {
+      p_venue: s.venueId,
+      p_keep: f.keep,
+      p_drop: f.drop,
+      p_request: f.request,
+    });
+    if (r.error) throw Error(r.error.message);
+    const d = r.data as { id?: unknown; revision?: unknown };
+    return { id: String(d?.id ?? f.keep), revision: typeof d?.revision === "number" ? d.revision : 0 };
+  }, "Не удалось объединить карточки");
 }

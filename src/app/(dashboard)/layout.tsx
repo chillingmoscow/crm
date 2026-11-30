@@ -50,7 +50,9 @@ export default async function DashboardLayout({
     getCachedUser(),
     createClient(),
   ]);
-  if (!user) redirect("/login");
+  // Браузер станции без входа — на экран станции (ПИН), а не на форму входа
+  // по почте: так бывает, когда «Завершить работу» перерисовывает страницу.
+  if (!user) redirect((await readStation()) ? "/workstation" : "/login");
 
   // Рабочая станция. Server Component cookie не пишет, поэтому здесь только
   // решаем, куда уйти; закрывают входы /workstation и база.

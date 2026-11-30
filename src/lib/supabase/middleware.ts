@@ -4,6 +4,15 @@ import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
+import { sameOriginRedirectUrl } from "@/lib/http/request-host";
+
+/**
+ * Редирект на `pathname` того же адреса, по которому пришёл браузер
+ * (`sameOriginRedirectUrl`: `request.nextUrl` пишет 127.0.0.1 как localhost).
+ */
+function redirectTo(request: NextRequest, pathname: string): NextResponse {
+  return NextResponse.redirect(sameOriginRedirectUrl(request.nextUrl.clone(), request.headers, pathname));
+}
 
 export async function updateSession(request: NextRequest) {
   // Путь страницы для dashboard-layout: на станции он уводит со страниц вне
@@ -86,9 +95,13 @@ export async function updateSession(request: NextRequest) {
   const stationBrowser = request.cookies.has(WS_KEY_COOKIE);
 
   if (!user && !isPublicPath && !isTransientAuthFailure) {
-    const url = request.nextUrl.clone();
-    url.pathname = stationBrowser ? "/workstation" : "/login";
-    return NextResponse.redirect(url);
+    return redirectTo(request, stationBrowser ? "/workstation" : "/login");
+  }
+
+  // Форма входа по почте в браузере станции не нужна: туда уводят выход из
+  // аккаунта, ссылки и закладки, а станция входит по ПИНу на своём экране.
+  if (!user && stationBrowser && !isTransientAuthFailure && (pathname === "/login" || pathname === "/register")) {
+    return redirectTo(request, "/workstation");
   }
 
   // Вход в браузере станции, но не вход станции (закончился рабочий день,
@@ -105,10 +118,7 @@ export async function updateSession(request: NextRequest) {
     const target =
       error ? null : data === null ? "/workstation" : isStationPath(pathname) ? null : STATION_HOME;
     if (target) {
-      const url = request.nextUrl.clone();
-      url.pathname = target;
-      url.search = "";
-      const redirect = NextResponse.redirect(url);
+      const redirect = redirectTo(request, target);
       // Обновлённые токены сессии не теряем: /workstation закроет её сам.
       for (const cookie of supabaseResponse.cookies.getAll()) redirect.cookies.set(cookie);
       return redirect;
@@ -116,9 +126,8 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user && (pathname === "/login" || pathname === "/register")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
+    // Браузер станции — на экран станции: он сам решит, вход ли это станции.
+    return redirectTo(request, stationBrowser ? "/workstation" : "/dashboard");
   }
 
   return supabaseResponse;

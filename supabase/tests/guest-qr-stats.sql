@@ -5,23 +5,40 @@
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-qr-stats.sql
 begin;
 
--- Факт клиента Quick Resto в форме чтения гостей.
-create function pg_temp.fact(id bigint,name text,contacts text) returns jsonb language sql as $f$
- select jsonb_build_object('id',id,'name',name,'contacts',contacts,'groupId',null,'groupTitle',null,'discountPercent',null,'day',null,'month',null,'year',null,'issues','[]'::jsonb)
+-- Справочник групп: Welcome — базовая (наименьший порог), Silver — со скидкой.
+create function pg_temp.groups() returns jsonb language sql as $f$
+ select '[{"id":1,"title":"Welcome","discountPercent":0,"promotable":true,"threshold":0},{"id":4,"title":"Silver","discountPercent":5,"promotable":true,"threshold":50000}]'::jsonb
+$f$;
+-- Факт клиента Quick Resto в форме чтения гостей (группа — id из pg_temp.groups или null).
+create function pg_temp.fact(id bigint,name text,contacts text,grp bigint default null) returns jsonb language sql as $f$
+ select jsonb_build_object('id',id,'name',name,'contacts',contacts,'groupId',grp,
+  'groupTitle',(select g->'title' from jsonb_array_elements(pg_temp.groups()) g where (g->>'id')::bigint=grp),
+  'discountPercent',(select g->'discountPercent' from jsonb_array_elements(pg_temp.groups()) g where (g->>'id')::bigint=grp),
+  'day',null,'month',null,'year',null,'issues','[]'::jsonb)
 $f$;
 -- Сохранение чтения гостей заведения v до конца (crm_guest_publish + crm_guest_publish_next).
 create function pg_temp.publish(v uuid,facts jsonb) returns jsonb language plpgsql as $f$
 declare a uuid:=(select account_id from public.venues where id=v);provider text:=private.finance_execution_provider(a,v);j uuid;lease uuid:=gen_random_uuid();outcome jsonb;begin
  insert into private.crm_guest_jobs(account_id,venue_id,state,phase,cursor,payload,request,lease,claimed_at)
-  select a,v,'running','verify',jsonb_array_length(facts),jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups','[]'::jsonb,'verifiedGroups','[]'::jsonb),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now()
+  select a,v,'running','verify',jsonb_array_length(facts),jsonb_build_object('provider',provider,'first',facts,'second',facts,'groups',pg_temp.groups(),'verifiedGroups',pg_temp.groups()),jsonb_build_object('timezone',timezone,'dayStartHour',day_start_hour),lease,now()
   from public.sales_settings where venue_id=v returning id into j;
- outcome:=public.crm_guest_publish(j,lease,facts,provider,'[]','[]');
+ outcome:=public.crm_guest_publish(j,lease,facts,provider,pg_temp.groups(),pg_temp.groups());
  while not (outcome->>'done')::boolean loop outcome:=public.crm_guest_publish_next(j,lease);end loop;
  return outcome;
 end $f$;
 -- Строка накоплений.
 create function pg_temp.acc(q bigint,o bigint,t text,total numeric,ok boolean default true) returns jsonb language sql as $f$
  select jsonb_build_object('qrId',q,'orderId',o,'regTime',t,'total',total,'approved',ok)
+$f$;
+-- Полный проход одной страницей с подтверждением конца списка (пустая страница после неё).
+create function pg_temp.full_read(v uuid,rows jsonb) returns jsonb language plpgsql as $f$
+declare n integer:=jsonb_array_length(rows);begin
+ perform public.crm_guest_qr_accruals_save(v,0,n,rows,false);
+ return public.crm_guest_qr_accruals_save(v,n,0,'[]',true,n);
+end $f$;
+-- Дочитывание одной страницей.
+create function pg_temp.incr(v uuid,rows jsonb) returns jsonb language sql as $f$
+ select public.crm_guest_qr_accruals_save(v,0,jsonb_array_length(rows),rows,true,jsonb_array_length(rows))
 $f$;
 -- Ожидаемая ошибка с текстом, начинающимся с prefix.
 create function pg_temp.fails(sql text,prefix text) returns void language plpgsql as $f$
@@ -48,27 +65,34 @@ declare u uuid;a uuid;vp uuid;vw uuid;vz uuid;begin
  perform set_config('test.vp',vp::text,true);perform set_config('test.vw',vw::text,true);perform set_config('test.vz',vz::text,true);
 end $$;
 
--- Даты регистрации: пачка, null не стирает дату, список ещё не прочитанных клиентов.
+-- Базовая группа — с наименьшим порогом.
+do $$begin
+ if private.crm_guest_qr_base_group(pg_temp.groups())<>1 or private.crm_guest_qr_base_group('[{"id":9,"title":"B","discountPercent":3,"promotable":true,"threshold":100},{"id":7,"title":"A","discountPercent":0,"promotable":true,"threshold":100}]')<>7
+  or private.crm_guest_qr_base_group('[]') is not null or private.crm_guest_qr_base_group(null) is not null then raise exception 'base group';end if;
+ raise notice 'PASS: base group';
+end $$;
+
+-- Даты регистрации: пачка, null и невозможная дата — «неизвестна», но прочитана; список
+-- ещё не прочитанных клиентов.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw')::uuid;x jsonb;begin
  insert into private.crm_guest_sources(account_id,venue_id,provider,version,source_hash,facts)
-  values(a,v,repeat('a',64),1,'qa',jsonb_build_array(pg_temp.fact(701,'QA a',null),pg_temp.fact(702,'QA b',null),pg_temp.fact(703,'QA c',null)));
+  values(a,v,repeat('a',64),1,'qa',jsonb_build_array(pg_temp.fact(701,'QA a',null),pg_temp.fact(702,'QA b',null),pg_temp.fact(703,'QA c',null),pg_temp.fact(704,'QA d',null),pg_temp.fact(705,'QA e',null)));
  x:=public.crm_guest_qr_created_missing(v,10);
- if x is distinct from '{"ids":[703,702,701],"remaining":3}'::jsonb then raise exception 'missing before: %',x;end if;
- x:=public.crm_guest_qr_created_save(v,'[{"qrId":701,"createdAt":"2021-03-04T05:06:07.000Z"},{"qrId":702,"createdAt":null}]');
- if x->>'saved' is distinct from '2' then raise exception 'created save: %',x;end if;
+ if x is distinct from '{"ids":[705,704,703,702,701],"remaining":5}'::jsonb then raise exception 'missing before: %',x;end if;
+ x:=public.crm_guest_qr_created_save(v,'[{"qrId":701,"createdAt":"2021-03-04T05:06:07.000Z"},{"qrId":702,"createdAt":null},{"qrId":704,"createdAt":"2099-01-01T00:00:00Z"},{"qrId":705,"createdAt":"1970-01-01T00:00:00.000Z"}]');
+ if x is distinct from '{"saved":4,"unknown":3}'::jsonb then raise exception 'created save: %',x;end if;
  if (select created_at_qr from private.crm_guest_qr_stats where venue_id=v and qr_id=701) is distinct from '2021-03-04T05:06:07Z'::timestamptz
-  or (select created_at_qr from private.crm_guest_qr_stats where venue_id=v and qr_id=702) is not null
+  or exists(select 1 from private.crm_guest_qr_stats where venue_id=v and qr_id in(702,704,705) and(created_at_qr is not null or created_read_at is null))
   or (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=701)<>0 then raise exception 'created rows wrong';end if;
  -- Повтор без даты не стирает прочитанную дату.
  perform public.crm_guest_qr_created_save(v,'[{"qrId":701,"createdAt":null}]');
  if (select created_at_qr from private.crm_guest_qr_stats where venue_id=v and qr_id=701) is distinct from '2021-03-04T05:06:07Z'::timestamptz then raise exception 'null erased the date';end if;
  x:=public.crm_guest_qr_created_missing(v,10);
  if x is distinct from '{"ids":[703],"remaining":1}'::jsonb then raise exception 'missing after: %',x;end if;
- perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":704,"createdAt":"04.03.2021"}]'),'Проверьте дату регистрации');
- perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":704,"createdAt":"2099-01-01T00:00:00Z"}]'),'Проверьте дату регистрации');
- perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":704,"createdAt":null,"name":"x"}]'),'Проверьте дату регистрации');
- perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":704,"createdAt":null},{"qrId":704,"createdAt":null}]'),'Клиент Quick Resto повторяется');
+ perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":706,"createdAt":"04.03.2021"}]'),'Проверьте дату регистрации');
+ perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":706,"createdAt":null,"name":"x"}]'),'Проверьте дату регистрации');
+ perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,'[{"qrId":706,"createdAt":null},{"qrId":706,"createdAt":null}]'),'Клиент Quick Resto повторяется');
  perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',v,(select jsonb_agg(jsonb_build_object('qrId',i,'createdAt',null)) from generate_series(1,5001)i)),'Проверьте пачку');
  perform pg_temp.fails(format('select public.crm_guest_qr_created_missing(%L,0)',v),'Проверьте размер пачки');
  perform pg_temp.fails(format('select public.crm_guest_qr_created_save(%L,%L)',gen_random_uuid(),'[]'),'Заведение недоступно');
@@ -76,42 +100,67 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
  raise notice 'PASS: registration dates';
 end $$;
 
--- Накопления: разные чеки APPROVED, отменённые не считаются, повтор не удваивает.
+-- Накопления: разные чеки APPROVED, отменённые не считаются, повтор не удваивает, строки
+-- с невозможной датой пропускаются, полный проход закрывается только подтверждённым.
 do $$
 declare v uuid:=current_setting('test.vp')::uuid;x jsonb;s private.crm_guest_qr_stats;page jsonb;begin
  x:=public.crm_guest_qr_accrual_state(v);
- if x is distinct from '{"phase":"backfill","offset":0,"cursor":null,"fullReadAt":null,"lastRunAt":null}'::jsonb then raise exception 'initial state: %',x;end if;
+ if x is distinct from '{"phase":"backfill","offset":0,"cursor":null,"fullReadAt":null,"fullPassRows":null,"lastPassRows":null,"lastRunAt":null}'::jsonb then raise exception 'initial state: %',x;end if;
  -- Чек 9001 — начисление и списание бонусов (две операции, одна строка); 9002 — отменён;
- -- 9003 — второй чек того же клиента; 9004 — другой клиент.
+ -- 9003 — второй чек того же клиента; 9004 — другой клиент; 9007 — возврат (сумма < 0);
+ -- 9008 и 9009 — даты не ISO и до 2000 года (пропуск).
  page:=jsonb_build_array(
   pg_temp.acc(801,9001,'2026-11-20T18:00:00.000Z',1000),pg_temp.acc(801,9001,'2026-11-20T18:00:01.000Z',1000),
   pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,false),pg_temp.acc(801,9003,'2026-10-01T18:00:00.000Z',250.5),
-  pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300));
- x:=public.crm_guest_qr_accruals_save(v,0,6,page,false);
- if x->>'offset' is distinct from '6' or x->>'phase' is distinct from 'backfill' or x->'cursor'<>'null' then raise exception 'first page: %',x;end if;
+  pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300),pg_temp.acc(803,9007,'2026-11-27T12:00:00.000Z',-200),
+  pg_temp.acc(801,9008,'2026-11-29',999),pg_temp.acc(801,9009,'1970-01-01T00:00:00.000Z',999));
+ x:=public.crm_guest_qr_accruals_save(v,0,8,page,false);
+ if x->>'offset' is distinct from '8' or x->>'phase' is distinct from 'backfill' or x->'cursor'<>'null' or x->>'skippedRows' is distinct from '2' or x->>'passRows' is distinct from '8' then raise exception 'first page: %',x;end if;
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
  if s.checks<>2 or s.turnover<>1250.5 or s.first_check_at<>'2026-10-01T18:00:00Z' or s.last_check_at<>'2026-11-20T18:00:00Z' then raise exception 'client 801: %',to_jsonb(s);end if;
  if (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>1 then raise exception 'client 802';end if;
+ if (select turnover from private.crm_guest_qr_stats where venue_id=v and qr_id=803)<>-200 then raise exception 'refund total';end if;
  -- Та же страница ещё раз (проход заново с 0) — счёт тот же.
- perform public.crm_guest_qr_accruals_save(v,0,6,page,false);
+ perform public.crm_guest_qr_accruals_save(v,0,8,page,false);
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
- if s.checks<>2 or s.turnover<>1250.5 or (select count(*) from private.crm_guest_qr_checks where venue_id=v)<>4 then raise exception 'repeat doubled: %',to_jsonb(s);end if;
- -- Страница не с того места — отказ; верная следующая — последняя в проходе.
+ if s.checks<>2 or s.turnover<>1250.5 or (select count(*) from private.crm_guest_qr_checks where venue_id=v)<>5 then raise exception 'repeat doubled: %',to_jsonb(s);end if;
+ -- Страница не с того места — отказ.
  perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,3,1,%L,false)',v,'[]'),'Чтение накоплений Quick Resto ушло дальше');
- perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,6,1,%L,true)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29',10))),'Проверьте строку накоплений');
- perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,6,0,%L,true)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z',10))),'Проверьте страницу накоплений');
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,0,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z',10))),'Проверьте страницу накоплений');
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,8,1,%L,false)',v,jsonb_build_array(pg_temp.acc(801,9005,'2026-11-29T00:00:00Z','10'::numeric)||'{"x":1}')),'Проверьте строку накоплений');
  -- Отменённый чек позже пришёл APPROVED — учитывается один раз.
- x:=public.crm_guest_qr_accruals_save(v,6,2,jsonb_build_array(pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500),pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,false)),true);
- if x->>'phase' is distinct from 'incremental' or x->>'offset' is distinct from '0' or (x->>'cursor')::timestamptz<>'2026-11-28T12:00:00Z' or x->'fullReadAt'='null' then raise exception 'last page: %',x;end if;
+ x:=public.crm_guest_qr_accruals_save(v,8,2,jsonb_build_array(pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500),pg_temp.acc(801,9002,'2026-11-25T18:00:00.000Z',500,false)),false);
+ -- Конец полного прохода: без пустой страницы, с неверным числом строк — отказ.
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,10,1,%L,true,11)',v,jsonb_build_array(pg_temp.acc(801,9010,'2026-09-01T00:00:00Z',10))),'Полный проход накоплений Quick Resto не подтверждён');
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,10,0,%L,true,9)',v,'[]'),'Число строк прохода накоплений Quick Resto не совпало');
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,10,0,%L,true)',v,'[]'),'Число строк прохода накоплений Quick Resto не совпало');
+ if public.crm_guest_qr_accrual_state(v)->>'phase'<>'backfill' then raise exception 'refused end changed the phase';end if;
+ x:=public.crm_guest_qr_accruals_save(v,10,0,'[]',true,10);
+ if x->>'phase' is distinct from 'incremental' or x->>'offset' is distinct from '0' or (x->>'cursor')::timestamptz<>'2026-11-28T12:00:00Z' or x->'fullReadAt'='null' or x->>'passRows' is distinct from '10' then raise exception 'last page: %',x;end if;
+ x:=public.crm_guest_qr_accrual_state(v);
+ if x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '10' then raise exception 'pass rows: %',x;end if;
  select * into s from private.crm_guest_qr_stats where venue_id=v and qr_id=801;
  if s.checks<>3 or s.turnover<>1750.5 or s.last_check_at<>'2026-11-25T18:00:00Z' then raise exception 'late approve: %',to_jsonb(s);end if;
- -- Дочитывание: новые строки, курсор сдвигается только в конце прохода.
+ -- Дочитывание: новые строки, курсор сдвигается только в конце прохода; пустая страница не нужна.
  x:=public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(802,9006,'2026-11-30T10:00:00.000Z',100)),false);
  if (x->>'cursor')::timestamptz<>'2026-11-28T12:00:00Z' or x->>'offset' is distinct from '1' then raise exception 'incremental middle: %',x;end if;
- x:=public.crm_guest_qr_accruals_save(v,1,1,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300)),true);
+ x:=public.crm_guest_qr_accruals_save(v,1,1,jsonb_build_array(pg_temp.acc(802,9004,'2026-11-28T12:00:00.000Z',300)),true,2);
  if (x->>'cursor')::timestamptz<>'2026-11-30T10:00:00Z' or (select checks from private.crm_guest_qr_stats where venue_id=v and qr_id=802)<>2 then raise exception 'incremental end: %',x;end if;
- if (public.crm_guest_qr_accrual_state(v)->>'lastRunAt') is null then raise exception 'last run not stored';end if;
- raise notice 'PASS: accruals count distinct approved checks, repeat does not double';
+ x:=public.crm_guest_qr_accrual_state(v);
+ if x->>'lastRunAt' is null or x->>'fullPassRows' is distinct from '10' or x->>'lastPassRows' is distinct from '2' then raise exception 'state after incremental: %',x;end if;
+ raise notice 'PASS: accruals count distinct approved checks, repeat does not double, full pass needs confirmation';
+end $$;
+
+-- Пустой полный проход не закрывается: иначе «без чеков» стали бы все клиенты.
+do $$
+declare v uuid:=current_setting('test.vz')::uuid;begin
+ perform pg_temp.fails(format('select public.crm_guest_qr_accruals_save(%L,0,0,%L,true,0)',v,'[]'),'Полный проход накоплений Quick Resto пустой');
+ if private.crm_guest_qr_no_checks(v,901) or exists(select 1 from private.crm_guest_qr_accrual_reads where venue_id=v and full_read_at is not null) then raise exception 'empty pass completed';end if;
+ -- Одна страница накоплений, проход не закончен — «неизвестно».
+ perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(900,9200,'2026-11-30T12:00:00.000Z',100)),false);
+ if private.crm_guest_qr_no_checks(v,901) then raise exception 'no checks before full read';end if;
+ delete from private.crm_guest_qr_accrual_reads where venue_id=v;delete from private.crm_guest_qr_checks where venue_id=v;delete from private.crm_guest_qr_stats where venue_id=v;
+ raise notice 'PASS: empty or unfinished pass leaves «no checks» unknown';
 end $$;
 
 -- «С нами с»: самое раннее из карточки, регистрации в Quick Resto и первого чека.
@@ -132,100 +181,110 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vp
  raise notice 'PASS: since takes Quick Resto registration and first check';
 end $$;
 
--- Сохранение чтения: клиент без чеков не становится гостем, пока у него нет чека;
--- привязка к известному гостю по телефону и пометка пропавших — как раньше.
+-- Сохранение чтения: клиент без чеков в базовой группе не становится гостем, пока у него
+-- нет чека; клиент со скидочной группой переносится и без чеков; привязка к известному
+-- гостю по телефону (в том числе из Notion) и пометка пропавших — как раньше.
 do $$
-declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vp')::uuid;known uuid;facts jsonb;x jsonb;n0 bigint;begin
- -- Известный гость с телефоном клиента 813.
+declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vp')::uuid;known uuid;notion uuid;facts jsonb;x jsonb;n0 bigint;begin
+ -- Известные гости с телефонами клиентов 813 и 817; второй — из Notion.
  insert into private.crm_guests(account_id,venue_id,local_data,phone_key)values(a,v,'{"name":"QA known","contacts":"+7 903 111-22-33"}','9031112233')returning id into known;
- -- 811 — без чеков, 812 — с чеком (802 из накоплений выше — другой клиент), 813 — без чеков, но телефон известен.
- perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(812,9101,'2026-11-30T11:00:00.000Z',700)),true);
- facts:=jsonb_build_array(pg_temp.fact(811,'QA no checks','+7 903 444-55-66'),pg_temp.fact(812,'QA with check',null),pg_temp.fact(813,'QA known in QR','8 903 111 22 33'));
+ insert into private.crm_guests(account_id,venue_id,local_data,phone_key)values(a,v,'{"name":"QA notion","contacts":"+7 903 111-44-55"}','9031114455')returning id into notion;
+ insert into private.crm_guest_origins(account_id,guest_id,source,external_id)values(a,notion,'notion','qa-publish-page');
+ -- 811 — без чеков, без группы; 812 — с чеком; 813 — без чеков, телефон известен;
+ -- 815 — без чеков, Silver; 816 — без чеков, Welcome; 817 — без чеков, телефон гостя из Notion.
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(812,9101,'2026-11-30T11:00:00.000Z',700)));
+ facts:=jsonb_build_array(pg_temp.fact(811,'QA no checks','+7 903 444-55-66'),pg_temp.fact(812,'QA with check',null),pg_temp.fact(813,'QA known in QR','8 903 111 22 33'),
+  pg_temp.fact(815,'QA silver no checks',null,4),pg_temp.fact(816,'QA welcome no checks',null,1),pg_temp.fact(817,'QA notion in QR','+79031114455'));
  select count(*) into n0 from private.crm_guests where account_id=a;
  x:=pg_temp.publish(v,facts);
- if x->>'created' is distinct from '1' or x->>'skipped' is distinct from '1' or x->>'changed' is distinct from '1' then raise exception 'publish counts: %',x;end if;
- if exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=811) or (select count(*) from private.crm_guests where account_id=a)<>n0+1
-  or exists(select 1 from private.crm_guest_history h join private.crm_guests g on g.id=h.guest_id where g.account_id=a and h.after_data->>'name'='QA no checks') then raise exception 'client without checks made a guest';end if;
+ if x->>'created' is distinct from '2' or x->>'skipped' is distinct from '2' or x->>'changed' is distinct from '2' then raise exception 'publish counts: %',x;end if;
+ if exists(select 1 from private.crm_guest_links where venue_id=v and qr_id in(811,816)) or (select count(*) from private.crm_guests where account_id=a)<>n0+2
+  or exists(select 1 from private.crm_guest_history h join private.crm_guests g on g.id=h.guest_id where g.account_id=a and h.after_data->>'name' in('QA no checks','QA welcome no checks')) then raise exception 'client without checks made a guest';end if;
  if (select guest_id from private.crm_guest_links where venue_id=v and qr_id=813) is distinct from known then raise exception 'phone match did not link';end if;
+ if (select guest_id from private.crm_guest_links where venue_id=v and qr_id=817) is distinct from notion then raise exception 'phone match to a Notion guest did not link';end if;
  if not exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=812) then raise exception 'client with check not published';end if;
- if (select (details->>'skipped')::integer from public.audit_logs where venue_id=v and action_code='crm.guest.source_updated' order by id desc limit 1)<>1 then raise exception 'audit lacks skipped';end if;
- -- Тот же источник, у клиента 811 чеков нет — сохранение закрывается сразу.
+ if not exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=815) then raise exception 'discount group client skipped';end if;
+ if (select (details->>'skipped')::integer from public.audit_logs where venue_id=v and action_code='crm.guest.source_updated' order by id desc limit 1)<>2 then raise exception 'audit lacks skipped';end if;
+ -- Тот же источник, у 811 и 816 чеков нет — сохранение закрывается сразу.
  x:=pg_temp.publish(v,facts);
  if x->>'created' is distinct from '0' or x->>'version' is distinct from '1' then raise exception 'unchanged source republished: %',x;end if;
  -- У 811 появился чек: тот же источник переносит его.
- perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(811,9102,'2026-11-30T12:00:00.000Z',900)),true);
+ perform pg_temp.incr(v,jsonb_build_array(pg_temp.acc(811,9102,'2026-11-30T12:00:00.000Z',900)));
  x:=pg_temp.publish(v,facts);
- if x->>'created' is distinct from '1' or x->>'skipped' is distinct from '0' or x->>'version' is distinct from '2' or not exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=811) then raise exception 'client with a new check not published: %',x;end if;
+ if x->>'created' is distinct from '1' or x->>'skipped' is distinct from '1' or x->>'version' is distinct from '2' or not exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=811) then raise exception 'client with a new check not published: %',x;end if;
+ -- Факты чтения — по возрастанию id (как их сортирует обработчик).
  -- 812 пропал, 814 без чеков пришёл: 812 помечен пропавшим, 814 пропущен.
- x:=pg_temp.publish(v,jsonb_build_array(facts->0,facts->2,pg_temp.fact(814,'QA newcomer no checks',null)));
+ x:=pg_temp.publish(v,jsonb_build_array(facts->0,facts->2,pg_temp.fact(814,'QA newcomer no checks',null),facts->3,facts->5));
  if x->>'skipped' is distinct from '1' or x->>'created' is distinct from '0' then raise exception 'missing publish counts: %',x;end if;
  if not (select missing from private.crm_guest_links where venue_id=v and qr_id=812) or (select missing from private.crm_guest_links where venue_id=v and qr_id=811)
   or exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=814) then raise exception 'missing marks broke';end if;
- raise notice 'PASS: publish skips clients without checks and picks them up after a check';
+ raise notice 'PASS: publish skips base-group clients without checks and picks them up after a check';
 end $$;
 
--- Пока накопления не прочитаны целиком — как раньше: клиент без чеков становится гостем.
-do $$
-declare v uuid:=current_setting('test.vz')::uuid;a uuid:=current_setting('test.a')::uuid;begin
- insert into public.sales_settings(account_id,venue_id)values(a,v)on conflict(venue_id)do nothing;
- -- Одна страница накоплений, проход не закончен.
- perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(900,9200,'2026-11-30T12:00:00.000Z',100)),false);
- if private.crm_guest_qr_no_checks(v,901) then raise exception 'no checks before full read';end if;
- delete from private.crm_guest_qr_accrual_reads where venue_id=v;delete from private.crm_guest_qr_checks where venue_id=v;delete from private.crm_guest_qr_stats where venue_id=v;
- raise notice 'PASS: unknown until the first full read';
-end $$;
-
--- Удаление гостей без чеков: только нетронутые гости Quick Resto; число подтверждается.
+-- Удаление гостей без чеков: только нетронутые гости Quick Resto базовой группы; число
+-- подтверждается; preview показывает, на чём оно держится.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw')::uuid;vz uuid:=current_setting('test.vz')::uuid;u uuid:=current_setting('test.u')::uuid;
- g_plain uuid;g_plain2 uuid;g_notion uuid;g_res uuid;g_edit uuid;g_local uuid;g_note uuid;g_checks uuid;g_other uuid;g_keyless uuid;x uuid;n integer;
- qr bigint:=950;begin
+ g_plain uuid;g_plain2 uuid;g_welcome uuid;g_notion uuid;g_glide uuid;g_legacy uuid;g_res uuid;g_edit uuid;g_local uuid;g_note uuid;g_checks uuid;g_other uuid;
+ g_friend uuid;g_notdup uuid;g_merged uuid;g_logins uuid;g_cars uuid;g_silver uuid;g_keyless uuid;keep uuid[];x jsonb;begin
  -- Гость «как из сохранения чтения»: карточка, связь, история source_created.
- create function pg_temp.qr_guest(v uuid,q bigint,k text default null) returns uuid language plpgsql as $f$
+ create function pg_temp.qr_guest(v uuid,q bigint,k text default null,grp bigint default null) returns uuid language plpgsql as $f$
  declare g uuid;a uuid:=(select account_id from public.venues where id=v);begin
   insert into private.crm_guests(account_id,venue_id,phone_key)values(a,v,k)returning id into g;
-  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values(a,v,g,q,jsonb_build_object('name','QA cleanup '||q));
+  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values(a,v,g,q,pg_temp.fact(q,'QA cleanup '||q,null,grp)-'id');
   insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,after_data,actor_name,reason)values(g,a,v,'source_created',1,'{}','Quick Resto','Первое подтверждённое чтение');
   return g;
  end $f$;
- g_plain:=pg_temp.qr_guest(v,951,'9035557788');g_plain2:=pg_temp.qr_guest(v,952);
- g_notion:=pg_temp.qr_guest(v,953);insert into private.crm_guest_origins(account_id,guest_id,source,external_id)values(a,g_notion,'notion','qa-cleanup-page');
- g_res:=pg_temp.qr_guest(v,954);insert into public.reservations(account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,channel)values(a,v,g_res,current_date+30,now()+interval '30 days',120,2,'call');
- g_edit:=pg_temp.qr_guest(v,955);insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,actor_id,actor_name)values(g_edit,a,v,'updated',2,u,'QA');
- g_local:=pg_temp.qr_guest(v,956);update private.crm_guests set local_data='{"note":"любит у окна"}' where id=g_local;
- g_note:=pg_temp.qr_guest(v,957);insert into private.crm_guest_notes(account_id,guest_id,venue_id,body,author_id)values(a,g_note,v,'QA заметка',u);
- g_checks:=pg_temp.qr_guest(v,958);
+ insert into private.crm_guest_sources(account_id,venue_id,provider,version,source_hash,facts,groups)values(a,v,repeat('a',64),1,'qa','[]',pg_temp.groups());
+ g_plain:=pg_temp.qr_guest(v,951,'9035557788');g_plain2:=pg_temp.qr_guest(v,952);g_welcome:=pg_temp.qr_guest(v,953,null,1);
+ g_notion:=pg_temp.qr_guest(v,960);insert into private.crm_guest_origins(account_id,guest_id,source,external_id)values(a,g_notion,'notion','qa-cleanup-page');
+ g_glide:=pg_temp.qr_guest(v,961);insert into private.crm_guest_origins(account_id,guest_id,source,external_id)values(a,g_glide,'glide','qa-cleanup-glide');
+ g_legacy:=pg_temp.qr_guest(v,962);update private.crm_guests set legacy_id='qa-cleanup-legacy' where id=g_legacy;
+ g_res:=pg_temp.qr_guest(v,963);insert into public.reservations(account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,channel)values(a,v,g_res,current_date+30,now()+interval '30 days',120,2,'call');
+ g_edit:=pg_temp.qr_guest(v,964);insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,actor_id,actor_name)values(g_edit,a,v,'updated',2,u,'QA');
+ g_local:=pg_temp.qr_guest(v,965);update private.crm_guests set local_data='{"note":"любит у окна"}' where id=g_local;
+ g_note:=pg_temp.qr_guest(v,966);insert into private.crm_guest_notes(account_id,guest_id,venue_id,body,author_id)values(a,g_note,v,'QA заметка',u);
+ g_checks:=pg_temp.qr_guest(v,967);
  -- Связь во втором заведении, где накопления ещё не прочитаны, — неизвестно, удалять нельзя.
- g_other:=pg_temp.qr_guest(v,959);insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,vz,g_other,959);
+ g_other:=pg_temp.qr_guest(v,968);insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,vz,g_other,968);
+ g_friend:=pg_temp.qr_guest(v,969);insert into private.crm_guest_friends(account_id,guest_a,guest_b,created_by)values(a,least(g_friend,g_checks),greatest(g_friend,g_checks),u);
+ g_notdup:=pg_temp.qr_guest(v,970);insert into private.crm_guest_not_duplicates(account_id,guest_a,guest_b)values(a,least(g_notdup,g_res),greatest(g_notdup,g_res));
+ g_merged:=pg_temp.qr_guest(v,971);insert into private.crm_guests(account_id,venue_id,archived_at,merged_into)values(a,v,now(),g_merged);
+ g_logins:=pg_temp.qr_guest(v,972);update private.crm_guests set logins='[{"kind":"telegram","value":"qa"}]' where id=g_logins;
+ g_cars:=pg_temp.qr_guest(v,973);update private.crm_guests set cars='{А123ВС77}' where id=g_cars;
+ -- Скидочная группа выставлена руками — гость наш и без чеков.
+ g_silver:=pg_temp.qr_guest(v,974,null,4);
  -- Гость без ключа с тем же номером, что у удаляемого: номер переходит к нему.
  insert into private.crm_guests(account_id,venue_id,local_data,created_by)values(a,v,'{"name":"QA keyless","contacts":"+7 903 555-77-88"}',u)returning id into g_keyless;
+ keep:=array[g_notion,g_glide,g_legacy,g_res,g_edit,g_local,g_note,g_checks,g_other,g_friend,g_notdup,g_merged,g_logins,g_cars,g_silver,g_keyless];
  -- До полного прочтения накоплений удалять некого.
- if public.crm_guest_qr_cleanup_preview(v)<>0 then raise exception 'cleanup before full read';end if;
- perform public.crm_guest_qr_accruals_save(v,0,1,jsonb_build_array(pg_temp.acc(958,9301,'2026-11-30T12:00:00.000Z',100)),true);
- n:=public.crm_guest_qr_cleanup_preview(v);
- if n<>2 then raise exception 'preview: % (want 2)',n;end if;
+ x:=public.crm_guest_qr_cleanup_preview(v);
+ if x is distinct from '{"candidates":0,"clientsWithChecks":0,"checksCounted":0,"fullReadAt":null,"passRows":null}'::jsonb then raise exception 'preview before full read: %',x;end if;
+ perform pg_temp.full_read(v,jsonb_build_array(pg_temp.acc(967,9301,'2026-11-30T12:00:00.000Z',100)));
+ x:=public.crm_guest_qr_cleanup_preview(v);
+ if x->>'candidates' is distinct from '3' or x->>'clientsWithChecks' is distinct from '1' or x->>'checksCounted' is distinct from '1' or x->>'passRows' is distinct from '1' or x->'fullReadAt'='null' then raise exception 'preview: %',x;end if;
  -- Число не совпало — ничего не удалено.
- perform pg_temp.fails(format('select public.crm_guest_qr_cleanup(%L,3)',v),'Гостей без чеков сейчас 2, а не 3');
- if (select count(*) from private.crm_guests where id in(g_plain,g_plain2))<>2 then raise exception 'mismatch deleted guests';end if;
- if public.crm_guest_qr_cleanup(v,2)<>2 then raise exception 'cleanup count';end if;
- if exists(select 1 from private.crm_guests where id in(g_plain,g_plain2)) or exists(select 1 from private.crm_guest_links where venue_id=v and qr_id in(951,952))
-  or exists(select 1 from private.crm_guest_history where guest_id in(g_plain,g_plain2)) then raise exception 'plain guests not deleted';end if;
- if (select count(*) from private.crm_guests where id in(g_notion,g_res,g_edit,g_local,g_note,g_checks,g_other,g_keyless))<>8 then raise exception 'cleanup deleted a touched guest';end if;
+ perform pg_temp.fails(format('select public.crm_guest_qr_cleanup(%L,4)',v),'Гостей без чеков сейчас 3, а не 4');
+ if (select count(*) from private.crm_guests where id in(g_plain,g_plain2,g_welcome))<>3 then raise exception 'mismatch deleted guests';end if;
+ if public.crm_guest_qr_cleanup(v,3)<>3 then raise exception 'cleanup count';end if;
+ if exists(select 1 from private.crm_guests where id in(g_plain,g_plain2,g_welcome)) or exists(select 1 from private.crm_guest_links where venue_id=v and qr_id in(951,952,953))
+  or exists(select 1 from private.crm_guest_history where guest_id in(g_plain,g_plain2,g_welcome)) then raise exception 'plain guests not deleted';end if;
+ if (select count(*) from private.crm_guests where id=any(keep))<>cardinality(keep) then raise exception 'cleanup deleted a touched guest';end if;
  if (select phone_key from private.crm_guests where id=g_keyless) is distinct from '9035557788' then raise exception 'freed phone not handed over';end if;
- if (select count(*) from public.audit_logs where venue_id=v and action_code='crm.guest.deleted' and details=jsonb_build_object('count',2,'reason','Клиенты Quick Resto без чеков'))<>1 then raise exception 'cleanup audit row';end if;
+ if (select count(*) from public.audit_logs where venue_id=v and action_code='crm.guest.deleted' and details=jsonb_build_object('count',3,'reason','Клиенты Quick Resto без чеков'))<>1 then raise exception 'cleanup audit row';end if;
  -- Статистика клиентов остаётся; повтор — удалять уже некого.
- if not exists(select 1 from private.crm_guest_qr_stats where venue_id=v and qr_id=958) then raise exception 'stats lost';end if;
- if public.crm_guest_qr_cleanup_preview(v)<>0 or public.crm_guest_qr_cleanup(v,0)<>0 then raise exception 'second cleanup';end if;
- raise notice 'PASS: cleanup deletes only untouched Quick Resto guests without checks';
+ if not exists(select 1 from private.crm_guest_qr_stats where venue_id=v and qr_id=967) then raise exception 'stats lost';end if;
+ if public.crm_guest_qr_cleanup_preview(v)->>'candidates'<>'0' or public.crm_guest_qr_cleanup(v,0)<>0 then raise exception 'second cleanup';end if;
+ raise notice 'PASS: cleanup deletes only untouched base-group Quick Resto guests without checks';
 end $$;
 
 -- Права: сервисные функции — только service_role, таблицы закрыты.
 do $$declare f text;begin
  foreach f in array array['public.crm_guest_qr_created_save(uuid,jsonb)','public.crm_guest_qr_created_missing(uuid,integer)','public.crm_guest_qr_accrual_state(uuid)',
-  'public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean)','public.crm_guest_qr_cleanup_preview(uuid)','public.crm_guest_qr_cleanup(uuid,integer)'] loop
+  'public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean,integer)','public.crm_guest_qr_cleanup_preview(uuid)','public.crm_guest_qr_cleanup(uuid,integer)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'privileges: %',f;end if;
  end loop;
- if has_table_privilege('authenticated','private.crm_guest_qr_checks','select') or has_table_privilege('service_role','private.crm_guest_qr_stats','select') then raise exception 'stats tables exposed';end if;
+ if has_function_privilege('service_role','private.crm_guest_qr_skippable(uuid,bigint,bigint,bigint)','execute') or has_table_privilege('authenticated','private.crm_guest_qr_checks','select') or has_table_privilege('service_role','private.crm_guest_qr_stats','select') then raise exception 'stats tables or helpers exposed';end if;
  raise notice 'PASS: privileges';
 end $$;
 rollback;

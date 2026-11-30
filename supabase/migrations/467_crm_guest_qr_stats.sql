@@ -61,11 +61,16 @@ revoke all on private.crm_guest_qr_checks from public,anon,authenticated,service
 
 -- Чтение накоплений заведения.
 -- phase: backfill — первый полный проход ещё идёт; incremental — дочитывание новых строк.
--- read_offset — start следующей страницы текущего прохода (0 — проход начинается заново).
+-- read_offset — start следующей страницы текущего прохода (0 — проход начинается заново);
+-- он же — сколько строк прочитано в проходе до этой страницы.
 -- run_top — самая поздняя строка текущего прохода; в конце прохода она становится курсором.
 -- cursor_reg_time — regTime последней учтённой строки: дочитывание идёт до неё.
 -- full_read_at — когда первый полный проход закончился: только после него «нет чеков»
--- значит «нет чеков». last_run_at — когда закончился последний проход.
+-- значит «нет чеков». Полный проход закрывается только непустым и только пустой
+-- страницей после последней (конец списка подтверждён): оборванное или пустое чтение
+-- сделало бы «без чеков» всех клиентов.
+-- full_pass_rows — строк в том полном проходе; last_pass_rows и last_run_at — последний
+-- законченный проход.
 create table private.crm_guest_qr_accrual_reads(
  venue_id uuid primary key,
  account_id uuid not null,
@@ -74,8 +79,11 @@ create table private.crm_guest_qr_accrual_reads(
  run_top timestamptz,
  cursor_reg_time timestamptz,
  full_read_at timestamptz,
+ full_pass_rows integer check(full_pass_rows>0),
+ last_pass_rows integer check(last_pass_rows>=0),
  last_run_at timestamptz,
  updated_at timestamptz not null default now(),
+ check((full_read_at is null)=(full_pass_rows is null)),
  foreign key(account_id,venue_id) references public.venues(account_id,id) on delete cascade
 );
 create index crm_guest_qr_accrual_reads_scope on private.crm_guest_qr_accrual_reads(account_id,venue_id);
@@ -91,18 +99,31 @@ declare a uuid;begin
  return a;
 end $$;
 revoke all on function private.crm_guest_qr_venue(uuid) from public,anon,authenticated,service_role;
--- Дата из JSON: строка ISO 8601 с поясом (как Date.toISOString), не раньше 2000 года и не
--- позже завтрашнего дня. Иначе null — вызывающий отказывает с понятным текстом.
+-- Строка ISO 8601 с поясом (как Date.toISOString).
+create function private.crm_guest_qr_iso_ok(x jsonb) returns boolean language sql immutable set search_path='' as $$
+ select coalesce(jsonb_typeof(x)='string' and (x#>>'{}')~'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$',false)
+$$;
+revoke all on function private.crm_guest_qr_iso_ok(jsonb) from public,anon,authenticated,service_role;
+-- Дата из JSON: строка ISO 8601 с поясом, не раньше 2000 года и не позже завтрашнего дня;
+-- иначе null (вызывающий решает: отказ, «дата неизвестна» или пропуск строки).
 -- plpgsql, а не sql: встроенная sql-функция с константой могла бы привести строку к дате
 -- ещё при планировании, до проверки формата.
 create function private.crm_guest_qr_iso(x jsonb) returns timestamptz language plpgsql stable set search_path='' as $$
 declare t timestamptz;begin
- if jsonb_typeof(x) is distinct from 'string' or (x#>>'{}')!~'^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$' then return null;end if;
+ if not private.crm_guest_qr_iso_ok(x) then return null;end if;
  t:=(x#>>'{}')::timestamptz;
  if t<'2000-01-01T00:00:00Z'::timestamptz or t>now()+interval '1 day' then return null;end if;
  return t;
 end $$;
 revoke all on function private.crm_guest_qr_iso(jsonb) from public,anon,authenticated,service_role;
+-- Базовая группа гостей заведения — с наименьшим порогом (minTotalAmount, в справочнике
+-- групп чтения — threshold), при равенстве — с меньшим id: «Welcome», куда Quick Resto
+-- кладёт всех. Нет справочника — нет базовой группы.
+create function private.crm_guest_qr_base_group(groups jsonb) returns bigint language sql immutable set search_path='' as $$
+ select(g->>'id')::bigint from jsonb_array_elements(case when jsonb_typeof(groups)='array' then groups else '[]'::jsonb end) g
+ order by(g->>'threshold')::numeric,(g->>'id')::bigint limit 1
+$$;
+revoke all on function private.crm_guest_qr_base_group(jsonb) from public,anon,authenticated,service_role;
 -- У клиента заведения v точно нет чеков: первый полный проход накоплений закончился, а
 -- учтённого чека у клиента нет (нет строки статистики — тоже нет чеков: накопления
 -- читаются по всем клиентам сразу). Пока проход не закончился — неизвестно (false).
@@ -111,26 +132,36 @@ create function private.crm_guest_qr_no_checks(v uuid,q bigint) returns boolean 
   and not exists(select 1 from private.crm_guest_qr_stats s where s.venue_id=v and s.qr_id=q and s.checks>0)
 $$;
 revoke all on function private.crm_guest_qr_no_checks(uuid,bigint) from public,anon,authenticated,service_role;
--- В чтении facts заведения v есть клиент, которого сохранение перенесло бы сейчас: связи
--- нет, и он не «без чеков». Так клиент, пропущенный без чеков, появляется у нас, когда у
--- него появился чек, даже если сами данные клиентов в Quick Resto не менялись.
-create function private.crm_guest_qr_unpublished(v uuid,facts jsonb) returns boolean language sql stable set search_path='' as $$
- select exists(select 1 from jsonb_array_elements(facts) f
-  where not exists(select 1 from private.crm_guest_links l where l.venue_id=v and l.qr_id=(f->>'id')::bigint)
-   and not private.crm_guest_qr_no_checks(v,(f->>'id')::bigint))
+-- Клиента можно не переносить (и удалить перенесённого): чеков точно нет и группа —
+-- базовая или никакой. Группу со скидкой выше базовой ставит сотрудник руками — такой
+-- клиент наш гость и без чеков (решение владельца 30.11.2026).
+create function private.crm_guest_qr_skippable(v uuid,q bigint,group_id bigint,base_group bigint) returns boolean language sql stable set search_path='' as $$
+ select(group_id is null or group_id=base_group) and private.crm_guest_qr_no_checks(v,q)
 $$;
-revoke all on function private.crm_guest_qr_unpublished(uuid,jsonb) from public,anon,authenticated,service_role;
+revoke all on function private.crm_guest_qr_skippable(uuid,bigint,bigint,bigint) from public,anon,authenticated,service_role;
+-- В чтении facts заведения v (справочник групп groups) есть клиент, которого сохранение
+-- перенесло бы сейчас: связи нет, и пропустить его нельзя. Так клиент, пропущенный без
+-- чеков, появляется у нас, когда у него появился чек, даже если сами данные клиентов в
+-- Quick Resto не менялись.
+create function private.crm_guest_qr_unpublished(v uuid,facts jsonb,groups jsonb) returns boolean language sql stable set search_path='' as $$
+ select exists(select 1 from jsonb_array_elements(facts) f cross join(select private.crm_guest_qr_base_group(groups) base) b
+  where not exists(select 1 from private.crm_guest_links l where l.venue_id=v and l.qr_id=(f->>'id')::bigint)
+   and not private.crm_guest_qr_skippable(v,(f->>'id')::bigint,(f->>'groupId')::bigint,b.base))
+$$;
+revoke all on function private.crm_guest_qr_unpublished(uuid,jsonb,jsonb) from public,anon,authenticated,service_role;
 
 -- 3. Сервисные функции обработчика (только service_role).
 -- Даты регистрации пачкой: [{"qrId":123,"createdAt":"2024-05-01T10:00:00.000Z"|null}], не
--- больше 5 000 строк и 1 МБ. null — в карточке даты нет: клиент больше не запрашивается,
--- прежняя дата не стирается.
+-- больше 5 000 строк и 1 МБ. null или дата вне 2000-01-01…завтра — даты нет: клиент
+-- считается прочитанным и больше не запрашивается (плохая карточка не держит
+-- обработчик), прежняя дата не стирается. Строка не в формате ISO — отказ (ошибка
+-- обработчика). {"saved":n,"unknown":<сколько без даты>}.
 create function public.crm_guest_qr_created_save(p_venue uuid,p_rows jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_qr_venue(p_venue);n integer;begin
+declare a uuid:=private.crm_guest_qr_venue(p_venue);n integer;unknown integer;begin
  if jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows)>5000 or octet_length(p_rows::text)>1000000 then raise exception 'Проверьте пачку дат регистрации клиентов Quick Resto';end if;
  if exists(select 1 from jsonb_array_elements(p_rows) r where case when jsonb_typeof(r)<>'object' then true else
    not r?&array['qrId','createdAt'] or r-array['qrId','createdAt']<>'{}' or jsonb_typeof(r->'qrId')<>'number' or (r->>'qrId')!~'^[1-9][0-9]{0,15}$'
-   or (r->'createdAt'<>'null'::jsonb and private.crm_guest_qr_iso(r->'createdAt') is null) end) then
+   or (r->'createdAt'<>'null'::jsonb and not private.crm_guest_qr_iso_ok(r->'createdAt')) end) then
   raise exception 'Проверьте дату регистрации клиента Quick Resto';
  end if;
  if (select count(*)<>count(distinct r->>'qrId') from jsonb_array_elements(p_rows) r) then raise exception 'Клиент Quick Resto повторяется в пачке дат регистрации';end if;
@@ -138,7 +169,8 @@ declare a uuid:=private.crm_guest_qr_venue(p_venue);n integer;begin
   select a,p_venue,(r->>'qrId')::bigint,private.crm_guest_qr_iso(r->'createdAt'),now() from jsonb_array_elements(p_rows) r
   on conflict(venue_id,qr_id) do update set created_at_qr=coalesce(excluded.created_at_qr,private.crm_guest_qr_stats.created_at_qr),created_read_at=excluded.created_read_at;
  get diagnostics n=row_count;
- return jsonb_build_object('saved',n);
+ select count(*) into unknown from jsonb_array_elements(p_rows) r where private.crm_guest_qr_iso(r->'createdAt') is null;
+ return jsonb_build_object('saved',n,'unknown',unknown);
 end $$;
 revoke all on function public.crm_guest_qr_created_save(uuid,jsonb) from public,anon,authenticated;
 grant execute on function public.crm_guest_qr_created_save(uuid,jsonb) to service_role;
@@ -162,26 +194,36 @@ revoke all on function public.crm_guest_qr_created_missing(uuid,integer) from pu
 grant execute on function public.crm_guest_qr_created_missing(uuid,integer) to service_role;
 
 -- Состояние чтения накоплений: {"phase":"backfill"|"incremental","offset":N,"cursor":ISO|null,
--- "fullReadAt":ISO|null,"lastRunAt":ISO|null}. Заведение, где чтения ещё не было, — backfill с 0.
+-- "fullReadAt":ISO|null,"fullPassRows":N|null,"lastPassRows":N|null,"lastRunAt":ISO|null}.
+-- Заведение, где чтения ещё не было, — backfill с 0.
 create function public.crm_guest_qr_accrual_state(p_venue uuid) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_qr_venue(p_venue);s private.crm_guest_qr_accrual_reads;begin
  select * into s from private.crm_guest_qr_accrual_reads where venue_id=p_venue and account_id=a;
- return jsonb_build_object('phase',coalesce(s.phase,'backfill'),'offset',coalesce(s.read_offset,0),'cursor',s.cursor_reg_time,'fullReadAt',s.full_read_at,'lastRunAt',s.last_run_at);
+ return jsonb_build_object('phase',coalesce(s.phase,'backfill'),'offset',coalesce(s.read_offset,0),'cursor',s.cursor_reg_time,'fullReadAt',s.full_read_at,
+  'fullPassRows',s.full_pass_rows,'lastPassRows',s.last_pass_rows,'lastRunAt',s.last_run_at);
 end $$;
 revoke all on function public.crm_guest_qr_accrual_state(uuid) from public,anon,authenticated;
 grant execute on function public.crm_guest_qr_accrual_state(uuid) to service_role;
 
--- Страница накоплений. p_offset — start, с которого прочитана страница (0 — проход
--- заново, иначе ровно offset из состояния: две копии обработчика не перемежают
--- страницы); p_fetched — сколько строк отдал Quick Resto (offset следующей страницы —
--- p_offset+p_fetched; строки без клиента или чека обработчик может не передавать);
--- p_last — страница последняя в проходе (полный проход дочитан до конца списка,
--- дочитывание — до курсора). p_rows — не больше 5 000 строк и 2 МБ:
+-- Страница накоплений.
+-- p_offset — start, с которого прочитана страница (0 — проход заново, иначе ровно offset
+-- из состояния: две копии обработчика не перемежают страницы); p_fetched — сколько строк
+-- отдал Quick Resto (offset следующей страницы — p_offset+p_fetched; строки без клиента
+-- или чека обработчик может не передавать).
+-- p_last — проход закончен; тогда p_pass_rows — сколько строк обработчик прочитал за
+-- весь проход (должно быть p_offset+p_fetched). Полный проход (фаза backfill)
+-- закрывается только пустой страницей после последней (p_fetched=0 — конец списка
+-- подтверждён) и только непустым (p_pass_rows>0); иначе отказ, состояние не меняется.
+-- Дочитывание (incremental) закрывается на курсоре любой страницей.
+-- p_rows — не больше 5 000 строк и 2 МБ:
 -- [{"qrId":1,"orderId":2,"regTime":"2026-11-30T12:00:00.000Z","total":1500.5,"approved":true}].
+-- Строка с неверным или невозможным regTime (не ISO, раньше 2000 года, позже завтра)
+-- пропускается и считается в skippedRows, а не валит страницу. total может быть
+-- отрицательным (возврат) — сумма чека берётся как есть.
 -- Строки идемпотентны: повтор той же строки не меняет счёт. Агрегаты клиентов страницы
 -- пересчитываются из строк чеков.
-create function public.crm_guest_qr_accruals_save(p_venue uuid,p_offset integer,p_fetched integer,p_rows jsonb,p_last boolean) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_qr_venue(p_venue);s private.crm_guest_qr_accrual_reads;touched bigint[];page_top timestamptz;top timestamptz;n integer;begin
+create function public.crm_guest_qr_accruals_save(p_venue uuid,p_offset integer,p_fetched integer,p_rows jsonb,p_last boolean,p_pass_rows integer default null) returns jsonb language plpgsql security definer set search_path='' as $$
+declare a uuid:=private.crm_guest_qr_venue(p_venue);s private.crm_guest_qr_accrual_reads;good jsonb;skipped integer;touched bigint[];page_top timestamptz;top timestamptz;n integer;begin
  if jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows)>5000 or octet_length(p_rows::text)>2000000
   or p_offset is null or p_offset<0 or p_fetched is null or p_fetched<jsonb_array_length(p_rows) or p_fetched>5000 or p_last is null then
   raise exception 'Проверьте страницу накоплений Quick Resto';
@@ -189,23 +231,30 @@ declare a uuid:=private.crm_guest_qr_venue(p_venue);s private.crm_guest_qr_accru
  if exists(select 1 from jsonb_array_elements(p_rows) r where case when jsonb_typeof(r)<>'object' then true else
    not r?&array['qrId','orderId','regTime','total','approved'] or r-array['qrId','orderId','regTime','total','approved']<>'{}'
    or jsonb_typeof(r->'qrId')<>'number' or (r->>'qrId')!~'^[1-9][0-9]{0,15}$' or jsonb_typeof(r->'orderId')<>'number' or (r->>'orderId')!~'^[1-9][0-9]{0,15}$'
-   or private.crm_guest_qr_iso(r->'regTime') is null or jsonb_typeof(r->'approved')<>'boolean'
+   or jsonb_typeof(r->'approved')<>'boolean'
    or case when jsonb_typeof(r->'total')='number' then abs((r->>'total')::numeric)>=1e12 else true end end) then
   raise exception 'Проверьте строку накоплений Quick Resto';
  end if;
+ select coalesce(jsonb_agg(r),'[]') into good from jsonb_array_elements(p_rows) r where private.crm_guest_qr_iso(r->'regTime') is not null;
+ skipped:=jsonb_array_length(p_rows)-jsonb_array_length(good);
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-qr-accruals:'||p_venue,0));
  insert into private.crm_guest_qr_accrual_reads(venue_id,account_id) values(p_venue,a) on conflict(venue_id) do nothing;
  select * into s from private.crm_guest_qr_accrual_reads where venue_id=p_venue for update;
  if s.account_id<>a then raise exception 'Заведение недоступно';end if;
  if p_offset<>0 and p_offset<>s.read_offset then raise exception 'Чтение накоплений Quick Resto ушло дальше: следующая страница — с %',s.read_offset;end if;
+ if p_last then
+  if p_pass_rows is distinct from p_offset+p_fetched then raise exception 'Число строк прохода накоплений Quick Resto не совпало: прочитано %, передано %',p_offset+p_fetched,p_pass_rows;end if;
+  if s.phase='backfill' and p_fetched<>0 then raise exception 'Полный проход накоплений Quick Resto не подтверждён: после последней страницы нужна пустая';end if;
+  if s.phase='backfill' and p_pass_rows=0 then raise exception 'Полный проход накоплений Quick Resto пустой — чеки не подтверждены';end if;
+ end if;
  -- Клиенты, чьи агрегаты меняются: из страницы и прежние владельцы этих чеков.
- touched:=array(select(r->>'qrId')::bigint from jsonb_array_elements(p_rows) r
-  union select c.qr_id from private.crm_guest_qr_checks c where c.venue_id=p_venue and c.order_id in(select(r->>'orderId')::bigint from jsonb_array_elements(p_rows) r));
+ touched:=array(select(r->>'qrId')::bigint from jsonb_array_elements(good) r
+  union select c.qr_id from private.crm_guest_qr_checks c where c.venue_id=p_venue and c.order_id in(select(r->>'orderId')::bigint from jsonb_array_elements(good) r));
  -- Несколько операций одного чека на странице (начисление и списание бонусов) — одна
  -- строка: сначала APPROVED.
  insert into private.crm_guest_qr_checks(account_id,venue_id,order_id,qr_id,reg_time,total,approved)
   select distinct on(x.o) a,p_venue,x.o,x.q,x.t,x.total,x.ok from(
-   select(r->>'orderId')::bigint o,(r->>'qrId')::bigint q,private.crm_guest_qr_iso(r->'regTime') t,(r->>'total')::numeric total,(r->>'approved')::boolean ok from jsonb_array_elements(p_rows) r
+   select(r->>'orderId')::bigint o,(r->>'qrId')::bigint q,private.crm_guest_qr_iso(r->'regTime') t,(r->>'total')::numeric total,(r->>'approved')::boolean ok from jsonb_array_elements(good) r
   )x order by x.o,x.ok desc,x.t
   on conflict(venue_id,order_id) do update set qr_id=excluded.qr_id,reg_time=excluded.reg_time,total=excluded.total,approved=true
    where not private.crm_guest_qr_checks.approved and excluded.approved;
@@ -214,18 +263,21 @@ declare a uuid:=private.crm_guest_qr_venue(p_venue);s private.crm_guest_qr_accru
   select a,p_venue,t.q,c.n,c.f,c.l,coalesce(c.total,0),now() from unnest(touched) t(q)
   cross join lateral(select count(*)::integer n,min(k.reg_time) f,max(k.reg_time) l,sum(k.total) total from private.crm_guest_qr_checks k where k.venue_id=p_venue and k.qr_id=t.q and k.approved) c
   on conflict(venue_id,qr_id) do update set checks=excluded.checks,first_check_at=excluded.first_check_at,last_check_at=excluded.last_check_at,turnover=excluded.turnover,stats_at=excluded.stats_at;
- select max(private.crm_guest_qr_iso(r->'regTime')) into page_top from jsonb_array_elements(p_rows) r;
+ select max(private.crm_guest_qr_iso(r->'regTime')) into page_top from jsonb_array_elements(good) r;
  top:=greatest(case when p_offset=0 then null else s.run_top end,page_top);
  if p_last then
+  -- В SET справа — прежние значения строки: phase ещё прежняя фаза.
   update private.crm_guest_qr_accrual_reads set phase='incremental',read_offset=0,run_top=null,cursor_reg_time=greatest(cursor_reg_time,top),
-   full_read_at=coalesce(full_read_at,now()),last_run_at=now(),updated_at=now() where venue_id=p_venue returning * into s;
+   full_read_at=case when phase='backfill' then now() else full_read_at end,full_pass_rows=case when phase='backfill' then p_pass_rows else full_pass_rows end,
+   last_pass_rows=p_pass_rows,last_run_at=now(),updated_at=now() where venue_id=p_venue returning * into s;
  else
   update private.crm_guest_qr_accrual_reads set read_offset=p_offset+p_fetched,run_top=top,updated_at=now() where venue_id=p_venue returning * into s;
  end if;
- return jsonb_build_object('saved',n,'clients',coalesce(array_length(touched,1),0),'phase',s.phase,'offset',s.read_offset,'cursor',s.cursor_reg_time,'fullReadAt',s.full_read_at);
+ return jsonb_build_object('saved',n,'skippedRows',skipped,'clients',coalesce(array_length(touched,1),0),'phase',s.phase,'offset',s.read_offset,'cursor',s.cursor_reg_time,
+  'fullReadAt',s.full_read_at,'passRows',case when p_last then p_pass_rows else s.read_offset end);
 end $$;
-revoke all on function public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean) from public,anon,authenticated;
-grant execute on function public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean) to service_role;
+revoke all on function public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean,integer) from public,anon,authenticated;
+grant execute on function public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean,integer) to service_role;
 
 -- 4. Сохранение чтения гостей (тела — из 431).
 -- crm_guest_publish: неизменённый источник больше не закрывает задание сразу, если в нём
@@ -249,7 +301,7 @@ declare j private.crm_guest_jobs;s private.crm_guest_sources;first_sorted jsonb;
  if found and s.provider<>p_provider then raise exception 'Источник гостей изменился. Нужна сверка прежних связей';end if;
  if s.version is not null and jsonb_array_length(s.facts)>0 and jsonb_array_length(p_facts)=0 then raise exception 'Пустой источник требует проверки перед заменой базы';end if;
  hash:=md5(jsonb_build_object('provider',p_provider,'facts',p_facts,'groups',p_groups)::text);
- if s.source_hash is not distinct from hash and not private.crm_guest_qr_unpublished(j.venue_id,p_facts) then
+ if s.source_hash is not distinct from hash and not private.crm_guest_qr_unpublished(j.venue_id,p_facts,p_groups) then
   -- Источник не изменился и переносить некого: одна короткая транзакция, как раньше.
   update private.crm_guest_sources set checked_at=now() where venue_id=j.venue_id;
   perform private.crm_guest_notify_due(j.account_id,j.venue_id);
@@ -264,11 +316,11 @@ declare j private.crm_guest_jobs;s private.crm_guest_sources;first_sorted jsonb;
 end $$;
 
 -- crm_guest_publish_next: новый гость из клиента Quick Resto не заводится, если у клиента
--- точно нет чеков (crm_guest_qr_no_checks). Привязка к уже известному гостю по телефону и
+-- точно нет чеков и группа базовая или никакой (crm_guest_qr_skippable). Привязка к уже известному гостю по телефону и
 -- обновление существующих связей — как раньше. Пропущенный клиент не получает ни гостя,
 -- ни связи, ни истории и переносится следующим сохранением, когда у него появится чек.
 create or replace function public.crm_guest_publish_next(p_job uuid,p_lease uuid,p_release boolean default false) returns jsonb language plpgsql security definer set search_path='' as $$
-declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;r jsonb;data jsonb;before_data jsonb;k text;dup_keys text[];matched boolean;conflict text;other uuid;total integer;next_cursor integer;marked integer:=0;created_n integer:=0;changed_n integer:=0;skipped_n integer:=0;
+declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;r jsonb;data jsonb;before_data jsonb;k text;dup_keys text[];matched boolean;conflict text;other uuid;total integer;next_cursor integer;marked integer:=0;created_n integer:=0;changed_n integer:=0;skipped_n integer:=0;base_group bigint;
  shared_phone constant text:='Этот телефон указан у нескольких клиентов Quick Resto заведения. Карточки не объединены — проверьте контакты';begin
  select * into j from private.crm_guest_jobs where id=p_job and state='running' and phase='publish' and lease=p_lease and claimed_at>now()-interval '2 minutes' for update;
  if not found then raise exception 'Чтение передано другому обработчику';end if;
@@ -279,6 +331,7 @@ declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;
  if j.payload->>'provider' is distinct from private.finance_execution_provider(j.account_id,j.venue_id) then raise exception 'Подключение изменилось до сохранения гостей';end if;
  total:=jsonb_array_length(j.payload->'facts');next_cursor:=least(j.cursor+500,total);
  dup_keys:=array(select jsonb_array_elements_text(j.progress->'dupKeys'));
+ base_group:=private.crm_guest_qr_base_group(j.payload->'groups');
  for r,k in select f.value,private.crm_first_phone_key(f.value->>'contacts') from jsonb_array_elements(j.payload->'facts')with ordinality f(value,n) where f.n>j.cursor and f.n<=next_cursor order by f.n loop
   data:=r-'id';
   select * into l from private.crm_guest_links where venue_id=j.venue_id and qr_id=(r->>'id')::bigint for update;
@@ -297,8 +350,9 @@ declare j private.crm_guest_jobs;g private.crm_guests;l private.crm_guest_links;
     insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data) values(j.account_id,j.venue_id,g.id,(r->>'id')::bigint,data);
     update private.crm_guests set revision=revision+1,updated_at=now() where id=g.id returning * into g;
     insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_name,reason) values(g.id,j.account_id,j.venue_id,'source_linked',g.revision,before_data,private.crm_guest_data(g,j.venue_id),'Quick Resto','Клиент Quick Resto с тем же телефоном');changed_n:=changed_n+1;
-   -- Клиент без чеков (467) новым гостем не становится: ни карточки, ни связи, ни истории.
-   elsif private.crm_guest_qr_no_checks(j.venue_id,(r->>'id')::bigint) then
+   -- Клиент без чеков в базовой группе (467) новым гостем не становится: ни карточки, ни
+   -- связи, ни истории.
+   elsif private.crm_guest_qr_skippable(j.venue_id,(r->>'id')::bigint,(r->>'groupId')::bigint,base_group) then
     skipped_n:=skipped_n+1;
    else
     insert into private.crm_guests(account_id,venue_id,phone_key) values(j.account_id,j.venue_id,case when conflict is null and other is null then k end) returning * into g;
@@ -365,7 +419,8 @@ $$;
 
 -- 6. Гости без чеков, перенесённые до 467. Кандидат — живой гость аккаунта a со связью в
 -- заведении v, у которого по всем связям (во всех заведениях) чеков точно нет и которого
--- у нас никто не трогал: нет источников (Glide, Notion, бот), резервов, заметок,
+-- у нас никто не трогал, а группа во всех связях — базовая или никакой (скидку выше
+-- базовой ставят руками): нет источников (Glide, Notion, бот), резервов, заметок,
 -- знакомств, решений «разные люди», объединённых в него карточек, своих полей анкеты,
 -- логинов, машин, Face ID, согласия с правилами, автора карточки и записей истории,
 -- кроме записей синхронизации Quick Resto.
@@ -374,7 +429,8 @@ create function private.crm_guest_qr_cleanup_ids(a uuid,v uuid) returns setof uu
  where g.account_id=a and g.archived_at is null and g.merged_into is null and g.legacy_id is null and g.created_by is null
   and g.local_data='{}'::jsonb and g.logins='[]'::jsonb and g.cars='{}'::text[] and not g.face_id and g.rules_ack_at is null
   and exists(select 1 from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and l.venue_id=v)
-  and not exists(select 1 from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and not private.crm_guest_qr_no_checks(l.venue_id,l.qr_id))
+  and not exists(select 1 from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id
+   and not private.crm_guest_qr_skippable(l.venue_id,l.qr_id,(l.source_data->>'groupId')::bigint,private.crm_guest_qr_base_group((select s.groups from private.crm_guest_sources s where s.venue_id=l.venue_id))))
   and not exists(select 1 from private.crm_guest_origins o where o.account_id=a and o.guest_id=g.id)
   and not exists(select 1 from public.reservations r where r.account_id=a and r.guest_id=g.id)
   and not exists(select 1 from private.crm_guest_notes n where n.account_id=a and n.guest_id=g.id)
@@ -385,10 +441,18 @@ create function private.crm_guest_qr_cleanup_ids(a uuid,v uuid) returns setof uu
 $$;
 revoke all on function private.crm_guest_qr_cleanup_ids(uuid,uuid) from public,anon,authenticated,service_role;
 
--- Сколько гостей удалит crm_guest_qr_cleanup — число показывают владельцу до удаления.
-create function public.crm_guest_qr_cleanup_preview(p_venue uuid) returns integer language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_qr_venue(p_venue);begin
- return(select count(*) from private.crm_guest_qr_cleanup_ids(a,p_venue));
+-- Сколько гостей удалит crm_guest_qr_cleanup — число показывают владельцу до удаления,
+-- вместе с тем, на чём оно держится: {"candidates":N,"clientsWithChecks":N,
+-- "checksCounted":N,"fullReadAt":ISO|null,"passRows":N|null}. Клиентов с чеками должно
+-- быть порядка известного (≈928 за 2025–2026), строк полного прохода — больше 20 000;
+-- если нет — накопления прочитаны не целиком, удалять нельзя.
+create function public.crm_guest_qr_cleanup_preview(p_venue uuid) returns jsonb language plpgsql security definer set search_path='' as $$
+declare a uuid:=private.crm_guest_qr_venue(p_venue);r private.crm_guest_qr_accrual_reads;begin
+ select * into r from private.crm_guest_qr_accrual_reads where venue_id=p_venue and account_id=a;
+ return jsonb_build_object('candidates',(select count(*) from private.crm_guest_qr_cleanup_ids(a,p_venue)),
+  'clientsWithChecks',(select count(*) from private.crm_guest_qr_stats where venue_id=p_venue and checks>0),
+  'checksCounted',(select count(*) from private.crm_guest_qr_checks where venue_id=p_venue and approved),
+  'fullReadAt',r.full_read_at,'passRows',r.full_pass_rows);
 end $$;
 revoke all on function public.crm_guest_qr_cleanup_preview(uuid) from public,anon,authenticated;
 grant execute on function public.crm_guest_qr_cleanup_preview(uuid) to service_role;
@@ -428,11 +492,12 @@ grant execute on function public.crm_guest_qr_cleanup(uuid,integer) to service_r
 -- сохраняет прежние права — проверяем, что они те же, что в 431 и 459.
 do $$declare f text;t text;begin
  foreach f in array array['public.crm_guest_qr_created_save(uuid,jsonb)','public.crm_guest_qr_created_missing(uuid,integer)','public.crm_guest_qr_accrual_state(uuid)',
-  'public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean)','public.crm_guest_qr_cleanup_preview(uuid)','public.crm_guest_qr_cleanup(uuid,integer)',
+  'public.crm_guest_qr_accruals_save(uuid,integer,integer,jsonb,boolean,integer)','public.crm_guest_qr_cleanup_preview(uuid)','public.crm_guest_qr_cleanup(uuid,integer)',
   'public.crm_guest_publish(uuid,uuid,jsonb,text,jsonb,jsonb)','public.crm_guest_publish_next(uuid,uuid,boolean)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_qr_venue(uuid)','private.crm_guest_qr_iso(jsonb)','private.crm_guest_qr_no_checks(uuid,bigint)','private.crm_guest_qr_unpublished(uuid,jsonb)',
+ foreach f in array array['private.crm_guest_qr_venue(uuid)','private.crm_guest_qr_iso(jsonb)','private.crm_guest_qr_no_checks(uuid,bigint)','private.crm_guest_qr_unpublished(uuid,jsonb,jsonb)','private.crm_guest_qr_iso_ok(jsonb)','private.crm_guest_qr_base_group(jsonb)',
+  'private.crm_guest_qr_skippable(uuid,bigint,bigint,bigint)',
   'private.crm_guest_qr_cleanup_ids(uuid,uuid)','private.crm_guest_since(private.crm_guests)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;

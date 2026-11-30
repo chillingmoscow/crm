@@ -18,6 +18,7 @@ import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
 import { formatGuestBirthday } from "@/lib/guests/source";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
+import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import {
   loadGuest as loadGuestAction,
@@ -301,7 +302,7 @@ export function useGuestCard({
     [tab, setTab] = useState("details"),
     [confirm, setConfirm] = useState<"close" | "archive" | "restore" | null>(null),
     [preview, setPreview] = useState<GuestPreview | null>(null);
-  const request = useRef(crypto.randomUUID()),
+  const request = useRef(randomUuid()),
     detailSequence = useRef(0),
     file = useRef<HTMLInputElement>(null);
   // Свежие колбэки без пересоздания функций карточки.
@@ -388,7 +389,7 @@ export function useGuestCard({
     setDraft({ name: "" });
     setPhotoUrl(null);
     setReason("");
-    request.current = crypto.randomUUID();
+    request.current = randomUuid();
     setEditing(true);
     setTab("details");
     setOpen(true);
@@ -410,7 +411,7 @@ export function useGuestCard({
           reason: detail ? EDIT_REASON : CREATE_REASON,
         }),
       );
-      request.current = crypto.randomUUID();
+      request.current = randomUuid();
       setEditing(false);
       setReason("");
       const next = await unwrap(loadGuest(venueId, result.id));
@@ -441,7 +442,7 @@ export function useGuestCard({
           reason,
         }),
       );
-      request.current = crypto.randomUUID();
+      request.current = randomUuid();
       close();
       setReason("");
       await onChanged?.(change, detail.id);
@@ -489,7 +490,7 @@ export function useGuestCard({
     );
     setDraft({ name: "", ...editable } as GuestEditable);
     setPhotoUrl(g.photoUrl ?? null);
-    request.current = crypto.randomUUID();
+    request.current = randomUuid();
     setReason("");
     setEditing(true);
   }

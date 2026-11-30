@@ -40,6 +40,9 @@ type Props = {
   activeVenueId: string | null;
   /** Рабочая станция: работает строго в своём заведении, выбора нет. */
   locked?: boolean;
+  /** Название заведения станции — если его нет в списке заведений сотрудника
+   *  (например, на станции он только по смене). */
+  lockedVenueName?: string | null;
 };
 
 // Deterministic palette for venue tiles. The active venue uses primary
@@ -82,7 +85,7 @@ function VenueTile({ venue, isActive }: { venue: Venue; isActive: boolean }) {
   );
 }
 
-export function VenueSwitcher({ venues, activeVenueId, locked = false }: Props) {
+export function VenueSwitcher({ venues, activeVenueId, locked = false, lockedVenueName = null }: Props) {
   const modern = useWorkspaceAppearance();
   const [isOpen, setIsOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
@@ -112,11 +115,11 @@ export function VenueSwitcher({ venues, activeVenueId, locked = false }: Props) 
   const triggerBody = (
     <>
       <div className={cn("flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shrink-0", modern && appearance.venueMonogram)}>
-        {modern ? (activeVenue?.venue_name.trim().charAt(0).toUpperCase() || <Building2 size={18} />) : <Building2 className="w-4 h-4" />}
+        {modern ? ((activeVenue?.venue_name ?? (locked ? lockedVenueName : null) ?? "").trim().charAt(0).toUpperCase() || <Building2 size={18} />) : <Building2 className="w-4 h-4" />}
       </div>
       <div className="flex flex-col min-w-0 flex-1 gap-0 text-left">
         <span className="truncate text-[13px] font-bold leading-tight">
-          {activeVenue?.venue_name ?? (locked ? "Заведение станции" : "Выберите заведение")}
+          {activeVenue?.venue_name ?? (locked ? lockedVenueName || "Заведение станции" : "Выберите заведение")}
         </span>
         {activeVenue?.role_name && (
           <span className="truncate text-xs text-muted-foreground leading-tight">
@@ -135,7 +138,7 @@ export function VenueSwitcher({ venues, activeVenueId, locked = false }: Props) 
           <SidebarMenuButton
             asChild
             size="lg"
-            tooltip={activeVenue?.venue_name ?? "Заведение станции"}
+            tooltip={activeVenue?.venue_name ?? (lockedVenueName || "Заведение станции")}
             className={cn("cursor-default hover:bg-transparent active:bg-transparent", triggerClass)}
           >
             <div>{triggerBody}</div>

@@ -112,6 +112,8 @@ interface AppSidebarProps {
    *  «Завершить работу» станции (обычный signOut закрыл бы вход сотрудника
    *  на всех его устройствах и оставил бы вход станции незакрытым). */
   workstation?: boolean;
+  /** Название заведения станции — подпись, если его нет в `venues`. */
+  workstationVenueName?: string | null;
 }
 
 export function AppSidebar(props: AppSidebarProps) {
@@ -177,6 +179,7 @@ function SidebarBody({
   kbSidebarHidden = false,
   isImpersonating = false,
   workstation = false,
+  workstationVenueName = null,
 }: AppSidebarProps) {
   // activeRoleName / accountName в SidebarBody не нужны — раньше
   // прокидывались в ProfileMenu для верхнего user-блока, который убран.
@@ -221,7 +224,9 @@ function SidebarBody({
   const stationEnd = useEndWork();
 
   const handleSignOut = async () => {
-    if (workstation) {
+    // Режим просмотра важнее станции: из чужой шкуры сначала возвращаемся к
+    // себе (ниже), «Завершить работу» — только для своего входа.
+    if (workstation && !isImpersonating) {
       stationEnd.end();
       return;
     }
@@ -361,13 +366,13 @@ function SidebarBody({
         )}
       >
         {modern ? (
-          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} />
+          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} lockedVenueName={workstationVenueName} />
         ) : collapsed ? (
           <div aria-hidden className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground">
             <Building2 className="w-[18px] h-[18px]" />
           </div>
         ) : (
-          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} />
+          <VenueSwitcher venues={venues} activeVenueId={activeVenueId} locked={workstation} lockedVenueName={workstationVenueName} />
         )}
         {modern && !collapsed && (
           <span className={appearance.navCaption}>Рабочее пространство</span>

@@ -38,7 +38,8 @@ export default async function WorkstationPage() {
   }
 
   let touch: WorkstationTouch = { status: "unknown" };
-  const hasKey = Boolean(await readStation());
+  const station = await readStation();
+  const hasKey = Boolean(station);
   if (hasKey) {
     try {
       touch = await touchStation({ sessionId, rotate: false });
@@ -64,7 +65,9 @@ export default async function WorkstationPage() {
     const { data: context, error: contextError } = await supabase.rpc("workstation_context");
     // Ошибку не принимаем за «входа станции нет»: иначе исправный вход закрылся бы как остаток дня.
     if (contextError) return <CheckFailed message={CHECK_FAILED} />;
-    if (context) redirect("/crm/hall");
+    // Вход станции, но другой станции (ключ в браузере сменился) — тоже остаток.
+    const contextStation = (context as { stationId?: unknown } | null)?.stationId;
+    if (context && contextStation === station?.stationId) redirect("/crm/hall");
     stale = true;
   }
 

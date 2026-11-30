@@ -230,13 +230,16 @@ export async function closeStationSession(
       // в базе не отпускаем: станция должна заблокироваться.
       result = foreign ? { ok: false, error: CLOSE_RETRY } : { ok: true };
     } else if (current.kind === "session") {
-      const { error } = foreign
-        ? await createAdminClient().rpc("workstation_flag_foreign", { p_session: current.sessionId })
-        : await createAdminClient().rpc("workstation_session_close", {
-            p_session: current.sessionId,
-            p_reason: reason,
-          });
-      result = error ? { ok: false, error: errorText(error, CLOSE_RETRY) } : { ok: true };
+      const admin = createAdminClient();
+      if (foreign) {
+        const { error } = await admin.rpc("workstation_flag_foreign", { p_session: current.sessionId });
+        result = error ? { ok: false, error: errorText(error, CLOSE_RETRY) } : { ok: true };
+      } else {
+        // Локальный выход будет в любом случае, поэтому закрыть запись в базе
+        // пробуем дважды: после выхода session_id из cookie уже не достать.
+        result = await closeInDb(admin, current.sessionId, reason);
+        if (!result.ok) result = await closeInDb(admin, current.sessionId, reason);
+      }
     }
   } catch (error) {
     console.error("closeStationSession", error instanceof Error ? error.message : error);
@@ -245,6 +248,20 @@ export async function closeStationSession(
   // foreign_browser выходит только после успешной отметки в базе.
   if (supabase && (!foreign || result.ok)) await signOutHere(supabase);
   return result;
+}
+
+async function closeInDb(
+  admin: ReturnType<typeof createAdminClient>,
+  sessionId: string,
+  reason: StationCloseReason,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const { error } = await admin.rpc("workstation_session_close", { p_session: sessionId, p_reason: reason });
+    return error ? { ok: false, error: errorText(error, CLOSE_RETRY) } : { ok: true };
+  } catch (error) {
+    console.error("workstation_session_close", error instanceof Error ? error.message : error);
+    return { ok: false, error: CLOSE_RETRY };
+  }
 }
 
 /** session_id текущего входа станции по проверенному токену; `null`, если входа нет или проверить не удалось. */
@@ -263,7 +280,8 @@ export async function currentStationSessionId(): Promise<string | null> {
  *
  * `none` — только точный ответ «действующего входа нет»: сессии в cookie нет,
  * токен битый (`AuthInvalidJwtError`), GoTrue отверг токен или сессию
- * (400/401/403/404; 401/403/404 так же трактует сам `signOut`). Всё прочее (сеть, 5xx,
+ * (400 с кодом отказа refresh-токена или сессии; 401/403/404 — так же трактует сам
+ * `signOut`). Всё прочее (сеть, 5xx, прочие 400,
  * исключения) — `error`.
  */
 async function verifiedSessionId(
@@ -280,10 +298,21 @@ async function verifiedSessionId(
   }
 }
 
+/** Коды GoTrue на 400, означающие «этого входа больше нет». Прочие 400 — сбой, а не выход. */
+const NO_SESSION_400_CODES = new Set([
+  "refresh_token_not_found",
+  "refresh_token_already_used",
+  "session_not_found",
+  "session_expired",
+  "bad_jwt",
+]);
+
 function isNoSessionError(error: unknown): boolean {
   if (isAuthSessionMissingError(error) || error instanceof AuthInvalidJwtError) return true;
-  // 400 — refresh-токен не принят (invalid_grant): входа фактически нет.
-  return isAuthApiError(error) && [400, 401, 403, 404].includes(error.status);
+  if (!isAuthApiError(error)) return false;
+  // 400 — только отказ в refresh-токене или сессии: входа фактически нет.
+  if (error.status === 400) return typeof error.code === "string" && NO_SESSION_400_CODES.has(error.code);
+  return [401, 403, 404].includes(error.status);
 }
 
 /** session_id текущего входа по проверенному токену; `null`, если входа нет. */

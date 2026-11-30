@@ -42,8 +42,14 @@ export async function endStaleSession(): Promise<ActionResult<void>> {
   }, "Не удалось завершить прежний вход");
 }
 
-/** Забыть ключ станции в этом браузере (станция отключена или ключ не узнан). */
+/**
+ * Забыть ключ станции в этом браузере (станция отключена или ключ не узнан).
+ * Вход, ещё открытый в браузере, закрываем до того, как ключ пропадёт: иначе
+ * после новой регистрации он остался бы входом станции без её ключа, и
+ * dashboard-layout принял бы его за унесённый и заблокировал бы станцию.
+ */
 export async function dropStationKey(): Promise<void> {
+  await closeStationSession("manual");
   const store = await cookies();
   store.delete(WS_KEY_COOKIE);
   store.delete(WS_REQUEST_COOKIE);

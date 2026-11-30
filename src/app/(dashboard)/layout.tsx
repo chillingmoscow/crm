@@ -265,6 +265,7 @@ export default async function DashboardLayout({
         kbSidebarHidden={kbSidebarHidden}
         isImpersonating={Boolean(activeImpersonation)}
         workstation={Boolean(workstation)}
+        workstationVenueName={workstation?.venueName ?? null}
       />
       {/* min-w-0: SidebarInset и вложенный <main> — флекс-элементы с
           дефолтным min-width:auto. Без этого широкий потомок (напр. таблица

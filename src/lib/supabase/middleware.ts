@@ -92,7 +92,9 @@ export async function updateSession(request: NextRequest) {
   // станции, он закроет этот вход. Проверка здесь, а не только в
   // dashboard-layout: layout при переходах внутри приложения заново не
   // выполняется. Ошибка проверки — не повод уводить: решит следующий запрос.
-  if (user && stationBrowser && !isPublicPath) {
+  // Вызов server action (`next-action`) не уводим: ответ-редирект ему не
+  // нужен, а рабочие права вне входа станции и так отнимает база.
+  if (user && stationBrowser && !isPublicPath && !request.headers.has("next-action")) {
     const { data, error } = await supabase.rpc("workstation_context");
     if (!error && data === null) {
       const url = request.nextUrl.clone();

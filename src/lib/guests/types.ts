@@ -61,6 +61,20 @@ export type Guest = {
   data: GuestData;
   photoUrl?: string | null;
 };
+/** Карточка пары в «Разборе дублей»: гость и число его визитов (пришли, без отменённых). */
+export type GuestDuplicateSide = Guest & { visits: number };
+/**
+ * Пара карточек, похожих на одного человека: из переноса Notion или с совпавшим
+ * телефоном. `a` показывается слева, `b` — справа.
+ */
+export type GuestDuplicate = {
+  id: string;
+  source: "notion" | "phone_conflict";
+  a: GuestDuplicateSide;
+  b: GuestDuplicateSide;
+};
+/** Открытые пары: `open` — сколько всего, `rows` — не больше 200 первых. */
+export type GuestDuplicateList = { venueId: string; open: number; rows: GuestDuplicate[] };
 /** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";

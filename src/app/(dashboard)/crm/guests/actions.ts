@@ -12,6 +12,8 @@ import {
   type GuestConfiguration,
   type GuestFriend,
   type GuestNote,
+  type GuestDuplicate,
+  type GuestDuplicateList,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { usualTimeText } from "@/lib/guests/usual-time";
@@ -264,6 +266,62 @@ async function uploadGuestPhotoImpl(venue: string, form: FormData) {
   return { path, url: mediaUrl("crm-guest-photos", path) };
 }
 
+/** Разбор дублей открыт только владельцу аккаунта (как настройки гостей). */
+async function isOwner(s: Awaited<ReturnType<typeof scope>>) {
+  const r = await s.db.rpc("is_account_owner", { p_account_id: s.account });
+  return !r.error && r.data === true;
+}
+async function loadGuestDuplicatesImpl(expectedVenue?: string): Promise<GuestDuplicateList> {
+  const s = await scope(expectedVenue);
+  if (!(await isOwner(s))) throw Error("Разбор дублей доступен владельцу");
+  const r = await s.db.rpc("crm_guest_dup_list", { p_venue: s.venueId });
+  if (r.error) throw Error(r.error.message);
+  const data = r.data as { open?: unknown; rows?: unknown };
+  const rows = Array.isArray(data?.rows) ? (data.rows as GuestDuplicate[]) : [];
+  return {
+    venueId: s.venueId,
+    open: typeof data?.open === "number" ? data.open : rows.length,
+    rows: await Promise.all(
+      rows.map(async (p) => ({
+        ...p,
+        a: await photo(s, p.a),
+        b: await photo(s, p.b),
+      })),
+    ),
+  };
+}
+async function decideGuestDuplicateImpl(input: {
+  id: string;
+  action: "merge" | "keep";
+  keepId?: string;
+  request: string;
+  venue?: string;
+}): Promise<{ status: "merged" | "kept" }> {
+  const s = await scope(input.venue);
+  const f = readValue(
+    z
+      .object({
+        id: z.string().uuid(),
+        action: z.enum(["merge", "keep"]),
+        keepId: z.string().uuid().optional(),
+        request: z.string().uuid(),
+        venue: z.string().uuid().optional(),
+      })
+      .strict()
+      .refine((v) => v.action !== "merge" || !!v.keepId),
+    input,
+  );
+  const r = await s.db.rpc("crm_guest_dup_decide", {
+    p_venue: s.venueId,
+    p_id: f.id,
+    p_action: f.action,
+    p_keep: f.keepId ?? null,
+    p_request: f.request,
+  });
+  if (r.error) throw Error(r.error.message);
+  return { status: (r.data as { status?: unknown })?.status === "merged" ? "merged" : "kept" };
+}
+
 // Действия, вызываемые из браузера, не бросают исключение: в рабочей сборке
 // Next.js заменил бы русский текст ошибки (например, «Гость с таким телефоном
 // уже есть») английской заглушкой. Клиент разворачивает результат `unwrapAction`.
@@ -403,4 +461,33 @@ export async function uploadGuestPhoto(
   form: FormData,
 ): Promise<ActionResult<{ path: string; url: string }>> {
   return actionResult(() => uploadGuestPhotoImpl(venue, form), "Не удалось загрузить фотографию");
+}
+/** Открытые пары «Разбора дублей» (только владельцу); `expectedVenue` — заведение экрана. */
+export async function loadGuestDuplicates(
+  expectedVenue?: string,
+): Promise<ActionResult<GuestDuplicateList>> {
+  return actionResult(() => loadGuestDuplicatesImpl(expectedVenue), "Не удалось загрузить пары гостей");
+}
+/**
+ * Сколько пар ждёт разбора — для кнопки в списке гостей. Не владельцу — 0 без
+ * запроса пар: сама база отказала бы ему с ошибкой.
+ */
+export async function guestDuplicateCount(): Promise<ActionResult<number>> {
+  return actionResult(async () => {
+    const s = await scope();
+    if (!(await isOwner(s))) return 0;
+    const r = await s.db.rpc("crm_guest_dup_list", { p_venue: s.venueId });
+    if (r.error) throw Error(r.error.message);
+    const open = (r.data as { open?: unknown })?.open;
+    return typeof open === "number" ? open : 0;
+  }, "Не удалось узнать число пар гостей");
+}
+/** Решение по паре: `merge` — оставить `keepId`, второго объединить в него; `keep` — разные люди. */
+export async function decideGuestDuplicate(
+  input: Parameters<typeof decideGuestDuplicateImpl>[0],
+): Promise<ActionResult<{ status: "merged" | "kept" }>> {
+  return actionResult(
+    () => decideGuestDuplicateImpl(input),
+    input.action === "merge" ? "Не удалось объединить карточки" : "Не удалось сохранить решение",
+  );
 }

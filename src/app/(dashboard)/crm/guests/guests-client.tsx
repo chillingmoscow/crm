@@ -9,7 +9,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -28,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { TimePicker } from "@/components/ui/time-picker";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -135,7 +136,34 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial }: { initial: GuestList }) {
+/**
+ * Кнопка-счётчик «Разбор дублей» в ряду инструментов (design-system, «Кнопки»):
+ * иконка и число, подпись — в подсказке; ведёт на экран разбора. Вид — как у
+ * `ToolbarCountButton` в «Расписании», но это ссылка, а не окно.
+ */
+function DuplicatesButton({ count }: { count: number }) {
+  const label = `Разбор дублей · ${count.toLocaleString("ru-RU")}`;
+  return (
+    <Tooltip delayDuration={450}>
+      <TooltipTrigger asChild>
+        <Button
+          variant="outline"
+          size="sm"
+          asChild
+          className="touch-target h-8 gap-1 border-border px-2 text-muted-foreground hover:border-brand/40 hover:bg-background hover:text-foreground sm:h-9 sm:px-2.5 [&_svg]:h-3.5 [&_svg]:w-3.5 sm:[&_svg]:h-4 sm:[&_svg]:w-4"
+        >
+          <Link href="/crm/guests/duplicates" aria-label={label}>
+            <Combine />
+            <span className="text-[13px] font-medium tabular-nums text-foreground">{count.toLocaleString("ru-RU")}</span>
+          </Link>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={6}>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function GuestsClient({ initial, duplicates = 0 }: { initial: GuestList; duplicates?: number }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -504,6 +532,9 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
                 >
                   <Archive />
                 </TableIconButton>
+                {data.canConfigure && duplicates > 0 && (
+                  <DuplicatesButton count={duplicates} />
+                )}
                 {data.canConfigure && (
                   <TableIconButton
                     label="Настройки гостей"

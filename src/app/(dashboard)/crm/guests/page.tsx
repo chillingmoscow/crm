@@ -7,7 +7,7 @@ import {
   getCachedUser,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
-import { loadGuests } from "./actions";
+import { guestDuplicateCount, loadGuests } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
 
@@ -34,15 +34,21 @@ export default async function GuestsPage({
         />
       </PageFrame>
     );
-  const data = unwrapAction(await loadGuests({
-    search: "",
-    group: "",
-    birthday: "",
-    archived: false,
-    page: 0,
-    size: 25,
-    sort: "name",
-    desc: false,
-  }));
-  return <GuestsClient key={data.venueId} initial={data} />;
+  // Сколько пар ждёт «Разбора дублей» (только владельцу) — параллельно со списком;
+  // не получилось узнать — кнопки просто нет.
+  const [list, duplicates] = await Promise.all([
+    loadGuests({
+      search: "",
+      group: "",
+      birthday: "",
+      archived: false,
+      page: 0,
+      size: 25,
+      sort: "name",
+      desc: false,
+    }),
+    guestDuplicateCount(),
+  ]);
+  const data = unwrapAction(list);
+  return <GuestsClient key={data.venueId} initial={data} duplicates={duplicates.ok ? duplicates.data : 0} />;
 }

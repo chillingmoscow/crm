@@ -9,6 +9,8 @@ import { formatClock, formatDuration } from "@/lib/hall/time";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
 
+/** Полоса показателей тянется на высоту ряда — вровень с графиком по часам. */
+const STRIP_FILL = "h-full [&>div]:h-full";
 const percent = (share: number) => Math.round(share * 100);
 const formatPercent = (n: number) => `${Math.round(n)} %`;
 const formatTurnover = (n: number) => n.toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -41,7 +43,7 @@ export function HallOverview() {
 /** Другой день: «сейчас» к нему не относится — пик, брони дня и оборачиваемость. */
 function DayMetrics({ o }: { o: HallOverviewData }) {
   return (
-    <MetricStrip label="Зал за день">
+    <MetricStrip label="Зал за день" className={STRIP_FILL}>
       <Metric
         label="Пик загрузки"
         value={<AnimatedNumber value={o.peak ? percent(o.peak.share) : 0} format={formatPercent} />}
@@ -78,7 +80,7 @@ function TurnoverMetric({ o }: { o: HallOverviewData }) {
 
 function TodayMetrics({ o }: { o: HallOverviewData }) {
   return (
-    <MetricStrip label="Зал сейчас">
+    <MetricStrip label="Зал сейчас" className={STRIP_FILL}>
       <Metric
         label="В зале сейчас"
         value={
@@ -133,19 +135,19 @@ function HourlyLoad({ bars }: { bars: HourBar[] }) {
   return (
     <section
       aria-label="Загрузка столов по часам"
-      className="rounded-xl border border-border bg-card px-4 pb-3 pt-4"
+      className="flex h-full flex-col rounded-xl border border-border bg-card px-4 pb-3 pt-4"
       data-testid="hall-hourly-load"
     >
-      <div className="mb-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-        <span className="font-medium">Загрузка столов по часам</span>
-        <span className="flex items-center gap-1.5" aria-hidden>
+      <div className="mb-3 flex items-center justify-between gap-3 whitespace-nowrap text-xs text-muted-foreground">
+        <span className="truncate font-medium">Загрузка по часам</span>
+        <span className="flex shrink-0 items-center gap-1.5" aria-hidden>
           <i className={cn("inline-block size-2 rounded-[2px]", PHASE_BAR.past)} />
           было
           <i className={cn("ml-1.5 inline-block size-2 rounded-[2px]", PHASE_BAR.ahead)} />
           по резервам
         </span>
       </div>
-      <div role="img" aria-label={summary} className="flex h-[88px] items-stretch gap-1">
+      <div role="img" aria-label={summary} className="flex min-h-[72px] flex-1 items-stretch gap-1">
         {bars.map((b, i) => (
           <div
             key={b.hourMin}

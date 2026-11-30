@@ -32,7 +32,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { reservationCommand } from "./hall-actions";
-import { useHall } from "./hall-context";
+import { useHall, type ReservationIntent } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
 import { CHANNEL } from "./reservations-view";
@@ -57,7 +57,13 @@ import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reser
  * резерв «ждём» — «Отменить резерв» и «Не пришли» (право отмены), стол «сидят» — «Закрыть стол» со
  * временем ухода (право менять брони). Отказ базы показывается здесь же.
  */
-export function ReservationDrawer({ open, reservationId, onClose }: { open: boolean; reservationId: string; onClose: () => void }) {
+export function ReservationDrawer({ open, reservationId, intent, onClose }: {
+  open: boolean;
+  reservationId: string;
+  /** Сразу открыть шаг: правка, пересадка, продление, подтверждение неявки или отмены. */
+  intent?: ReservationIntent;
+  onClose: () => void;
+}) {
   const { day } = useHall();
   const live = day.reservations.find((x) => x.id === reservationId) ?? null;
   // Бронь пропала из дня (перенесли на другой день) — панель доигрывает уход с последней копией.
@@ -65,7 +71,7 @@ export function ReservationDrawer({ open, reservationId, onClose }: { open: bool
   if (live) last.current = live;
   const r = live ?? last.current;
   if (!r) return null;
-  return <ReservationPanel r={r} gone={live === null} open={open && live !== null} onClose={onClose} />;
+  return <ReservationPanel r={r} gone={live === null} open={open && live !== null} intent={intent} onClose={onClose} />;
 }
 
 type Mode = "view" | "edit" | "move";
@@ -77,8 +83,9 @@ type Confirm = { kind: ConfirmKind; revision: number };
 /** Первое поле шага — фокус после «Изменить», «Пересадить» и смены шага (кнопка, по которой нажали, пропала). */
 const FIRST_FIELD = 'input:not([disabled]), textarea:not([disabled]), [role="combobox"]:not([aria-disabled="true"]), [role="radio"], button:not([disabled])';
 
-function ReservationPanel({ r, gone, open, onClose }: {
+function ReservationPanel({ r, gone, open, intent, onClose }: {
   r: HallDayReservation;
+  intent?: ReservationIntent;
   /** Брони больше нет в этом дне (перенесли на другой день, удалили): на экране — последняя копия. */
   gone: boolean;
   open: boolean;
@@ -243,6 +250,28 @@ function ReservationPanel({ r, gone, open, onClose }: {
   };
 
   const busy = arriving.has(r.id) || attachPending;
+
+  // Открыли из меню действий — сразу нужный шаг, один раз за открытие панели.
+  const intentDone = useRef(false);
+  useEffect(() => {
+    if (intentDone.current || !intent) return;
+    intentDone.current = true;
+    if (intent === "edit" && canAct && r.state === "booked") {
+      edit.begin();
+      setMode("edit");
+    } else if (intent === "move" && canAct && r.state === "seated") {
+      move.begin();
+      setMode("move");
+    } else if (intent === "extend" && canAct && r.state === "seated") {
+      setCustom(null);
+      setExtendError(null);
+      setExtendOpen(true);
+    } else if ((intent === "cancel" || intent === "no_show") && (canAct || pastAct) && r.state === "booked") {
+      openConfirm(intent);
+    }
+    // Только при открытии панели: дальше шаги переключают кнопки.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const viewFooter = (() => {
     if (pastAct && r.state === "booked") {
       return (
@@ -312,8 +341,15 @@ function ReservationPanel({ r, gone, open, onClose }: {
         <>
           {/* Неявку база принимает только после начала брони — до него кнопки нет. */}
           {/* Пересаживают только тех, кто уже сидит; стол резерва меняют в «Изменить». */}
-          <Button variant="outline" disabled={busy} onClick={() => openConfirm("cancel")}>Отменить резерв</Button>
-          {isToday && nowMin >= r.startMin && <Button variant="outline" disabled={busy} onClick={() => openConfirm("no_show")}>Не пришли</Button>}
+          {/* Четыре текстовые кнопки в подвал не влезают: отмена и неявка — значками с подсказкой. */}
+          <Button variant="outline" size="icon" className="shrink-0" disabled={busy} aria-label="Отменить резерв" data-tip="Отменить резерв" onClick={() => openConfirm("cancel")}>
+            <Ban />
+          </Button>
+          {isToday && nowMin >= r.startMin && (
+            <Button variant="outline" size="icon" className="shrink-0" disabled={busy} aria-label="Не пришли" data-tip="Не пришли" onClick={() => openConfirm("no_show")}>
+              <UserX />
+            </Button>
+          )}
           <Button variant="outline" disabled={busy} onClick={() => { edit.begin(); setMode("edit"); }}>Изменить</Button>
           {isToday && (
             <Button
@@ -581,7 +617,7 @@ function ViewBody({
         )}
         <DrawerSummaryItem icon={channel.icon} label="Откуда">{channel.label}</DrawerSummaryItem>
         {cars.length > 0 && (
-          <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Машины" : "Машина"}>
+          <DrawerSummaryItem icon={<Car />} label={cars.length > 1 ? "Автомобили" : "Автомобиль"}>
             <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
           </DrawerSummaryItem>
         )}

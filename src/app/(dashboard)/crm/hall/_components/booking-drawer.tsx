@@ -60,6 +60,9 @@ const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.
  * Ошибка базы (стол заняли из другой вкладки) показывается в шаге, введённое
  * не теряется.
  */
+/** Сколько галочка «Готово» видна до закрытия панели, мс. */
+const DONE_HOLD_MS = 650;
+
 export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefill: BookingPrefill; onClose: () => void }) {
   const hall = useHall();
   const { day, today } = hall;
@@ -197,7 +200,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       };
       setCreated(made);
       setDetails({
-        phone: "", rulesAck: false, cars: initialCars, newCars: [],
+        phone: "", rulesAck: false, cars: initialCars, newCars: [], carsToGuest: false,
         hookah: false, channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "",
       });
       // Бронь на экране: если зал стола скрыт — добавить его к выбранным.
@@ -234,7 +237,11 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     if (details.channel !== created.channel) input.channel = details.channel;
     if (details.wishes.trim()) input.wishes = details.wishes.trim();
     if (details.hookah) input.hookah = { prepare: true, mix: null };
-    if (!sameSet(details.cars, created.initialCars)) input.cars = details.cars;
+    if (!sameSet(details.cars, created.initialCars)) {
+      input.cars = details.cars;
+      // Новые номера — в карточку гостя, только если хостес включила «Запомнить».
+      input.carsToGuest = details.carsToGuest;
+    }
     if (details.rulesAck) input.rulesAck = true;
     if (details.phone && needsPhone(guest)) input.phone = details.phone;
     const detailsJson = JSON.stringify(input);
@@ -267,12 +274,16 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         setCreated((c) => (c ? { ...c, revision: res.revision } : c));
       }
       doneToast(created);
-      onClose();
+      // «Готово» на мгновение становится галочкой — и панель уезжает (docs/motion.md).
+      setDone(true);
+      window.setTimeout(onClose, DONE_HOLD_MS);
     } catch (e) {
       setError(errorText(e, "Не удалось сохранить детали резерва. Проверьте соединение и повторите"));
       setPending(false);
     }
   };
+
+  const [done, setDone] = useState(false);
 
   const skip = () => {
     if (created) doneToast(created);
@@ -336,7 +347,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     return (
       <>
         <Button variant="outline" disabled={pending} onClick={skip}>Пропустить</Button>
-        <Button disabled={depositInvalid} status={pending ? "pending" : undefined} onClick={() => void finish()}>Готово</Button>
+        <Button disabled={depositInvalid} status={done ? "success" : pending ? "pending" : undefined} onClick={() => void finish()}>Готово</Button>
       </>
     );
   })();

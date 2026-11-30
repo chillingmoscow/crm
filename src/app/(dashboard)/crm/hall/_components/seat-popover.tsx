@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Armchair, CalendarPlus, Check, Clock, Minus, Plus, Search, X } from "lucide-react";
+import { AlertTriangle, Clock, Crown, Gamepad2, Minus, Plus, Search, Users, X } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
-import { capacityText, tableFit } from "@/lib/hall/capacity";
+import { tableFit } from "@/lib/hall/capacity";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { GuestHit } from "@/lib/hall/map";
@@ -32,8 +32,9 @@ export type SeatedResult = { id: string; revision: number; lateMin?: number };
 /**
  * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
- * следующей брони, «Забронировать» / «Разместить» (посадка без брони). Ошибка базы («Стол ещё
- * занят…») — здесь же, над кнопками.
+ * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Описания
+ * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы
+ * («Стол ещё занят…») — здесь же, над кнопками.
  */
 export function SeatPopover({
   table,
@@ -73,12 +74,19 @@ export function SeatPopover({
   const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
 
-  const sub = [
-    table.name,
-    `гостей ${capacityText(table)}`,
-    table.console?.toUpperCase(),
-    table.isVip && table.vipHourPrice ? `${table.vipHourPrice.toLocaleString("ru-RU")} ₽/ч` : null,
-  ].filter(Boolean).join(" · ");
+  // Свойства стола — чипами со значками, а не строкой через точки.
+  const facts: { key: string; icon: ReactNode; text: string; tip?: string }[] = [
+    {
+      key: "guests",
+      icon: <Users />,
+      text: table.comfortGuests >= table.maxGuests ? guestCount(table.maxGuests) : `${table.comfortGuests}–${table.maxGuests} гостей`,
+      tip: table.comfortGuests >= table.maxGuests ? undefined : `Комфортно ${table.comfortGuests}, максимум ${table.maxGuests}`,
+    },
+    ...(table.console ? [{ key: "console", icon: <Gamepad2 />, text: table.console.toUpperCase() }] : []),
+    ...(table.isVip
+      ? [{ key: "vip", icon: <Crown />, text: table.vipHourPrice ? `VIP · ${table.vipHourPrice.toLocaleString("ru-RU")} ₽/ч` : "VIP" }]
+      : []),
+  ];
 
   // Сажать можно любую компанию: за большой стол — одного, если других мест нет;
   // тесно — с подсказкой стола («подставить стул»).
@@ -123,8 +131,19 @@ export function SeatPopover({
       <div className="flex items-start gap-3 px-4 pb-3 pt-4">
         <div className="min-w-0">
           <h3 className="text-base font-semibold tracking-tight">Разместить за столом {table.code}</h3>
-          <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{sub}</p>
-          {table.description ? <TableDescription text={table.description} /> : null}
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="mr-0.5 truncate text-[13px] text-muted-foreground">{table.name}</span>
+            {facts.map((f) => (
+              <span
+                key={f.key}
+                data-tip={f.tip}
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-muted px-2 text-xs tabular-nums text-foreground/80 [&_svg]:size-3.5 [&_svg]:text-muted-foreground"
+              >
+                {f.icon}
+                {f.text}
+              </span>
+            ))}
+          </div>
         </div>
         <Button variant="ghost" size="icon" className="-mr-2 -mt-1 ml-auto size-8 shrink-0" aria-label="Закрыть" onClick={onClose}>
           <X />
@@ -196,9 +215,7 @@ export function SeatPopover({
               {formatDuration(walkInMinutes(gap))}.
             </Note>
           )
-        ) : (
-          <Note icon={<Check />}>Резервов на стол больше нет: разместим на 3 ч.</Note>
-        )}
+        ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
 
         {!closed && (
           <div className="flex flex-col gap-2">
@@ -248,11 +265,9 @@ export function SeatPopover({
 
       <div className="flex gap-2 border-t px-4 py-3">
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
-          <CalendarPlus />
           Резерв
         </Button>
         <Button size="sm" className="flex-1" disabled={blocked} status={pending ? "pending" : undefined} onClick={() => void submit()}>
-          <Armchair />
           Разместить
         </Button>
       </div>
@@ -271,24 +286,6 @@ function Note({ warn = false, icon, children }: { warn?: boolean; icon: ReactNod
       {icon}
       <div>{children}</div>
     </div>
-  );
-}
-
-/** Описание зоны: две строки, по нажатию — целиком (у VIP-комнат оно длинное). */
-function TableDescription({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      onClick={() => setOpen((v) => !v)}
-      className={cn(
-        "mt-1.5 block w-full whitespace-pre-line text-left text-[13px] text-muted-foreground hover:text-foreground",
-        !open && "line-clamp-2",
-      )}
-    >
-      {text}
-    </button>
   );
 }
 

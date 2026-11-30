@@ -5,8 +5,16 @@
 // страницу рисует сервер, и с cookie она сразу приходит в нужном виде —
 // скрытый зал не мелькает до загрузки скриптов, карточки не перестраиваются.
 
-/** Сколько столов в ряд можно выбрать; null — «Авто» (по ширине экрана). */
-export const HALL_COLUMN_OPTIONS = [3, 4, 5, 6] as const;
+/**
+ * Сколько столов в ряд можно выбрать; null — «Авто». Шести нет: карточка уже
+ * ~300px не вмещает гостя и время. Выбранное число — потолок: на узком экране
+ * карточки не сжимаются уже `HALL_CARD_MIN_PX`, ряд становится короче.
+ */
+export const HALL_COLUMN_OPTIONS = [3, 4, 5] as const;
+/** Самая узкая карточка, в которую помещается всё: аватар, имя, время, статус. */
+export const HALL_CARD_MIN_PX = 300;
+/** «Авто»: комфортная ширина карточки — столько, сколько влезает по ~340px. */
+export const HALL_CARD_AUTO_PX = 340;
 export type HallColumns = (typeof HALL_COLUMN_OPTIONS)[number] | null;
 
 export const HALL_COLUMNS_COOKIE = "sheerly_hall_columns";
@@ -56,4 +64,18 @@ export function writePrefCookie(name: string, value: string | null) {
   document.cookie = value === null
     ? `${name}=; path=/; max-age=0; samesite=lax`
     : `${name}=${encodeURIComponent(value)}; path=/; max-age=31536000; samesite=lax`;
+}
+
+/**
+ * Вид карточки стола — выбор сотрудника в этом браузере: «Классика» или
+ * «Акцент» (занятый стол подкрашен цветом статуса, слева — полоса).
+ */
+export const HALL_CARD_VARIANTS = [
+  { value: "classic", label: "Классика" },
+  { value: "accent", label: "Акцент" },
+] as const;
+export type HallCardVariant = (typeof HALL_CARD_VARIANTS)[number]["value"];
+export const HALL_CARD_COOKIE = "sheerly_hall_card";
+export function parseHallCardVariant(value: string | null | undefined): HallCardVariant {
+  return HALL_CARD_VARIANTS.find((v) => v.value === value)?.value ?? "classic";
 }

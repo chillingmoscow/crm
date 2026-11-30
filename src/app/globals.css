@@ -4868,3 +4868,31 @@ html.theme-transition *::after {
 .odometer-blur {
   animation: odometer-blur var(--odo-duration) linear 150ms both;
 }
+
+/* ──── «Резервы»: смены на карточке стола ─────────────────────────
+   Статус и нижняя строка сменяются мягко (новое всплывает на 3px и
+   проявляется), кольцо времени после «Пришли» прорисовывается от нуля.
+   `key` по содержимому — анимация только при смене, не при фоновом
+   обновлении того же значения (docs/motion.md). */
+@keyframes hall-swap {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hall-swap {
+  animation: hall-swap 320ms var(--ease-soft) both;
+}
+@keyframes hall-ring-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+/* backwards, не both: после прорисовки кольцо снова двигается переходом раз в минуту. */
+.hall-ring-draw {
+  animation: hall-ring-draw 900ms var(--ease-draw) backwards;
+}

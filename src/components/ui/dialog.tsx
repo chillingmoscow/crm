@@ -118,25 +118,57 @@ const DialogFooter = ({
   hint,
   children,
   ...props
-}: React.HTMLAttributes<HTMLDivElement> & { hint?: React.ReactNode }) => (
-  <div
-    className={cn(
-      "-mx-6 -mb-6 mt-2 flex flex-col-reverse gap-2 border-t bg-muted/50 py-3 pl-6 pr-4 sm:flex-row sm:items-center sm:justify-end sm:rounded-b-xl",
-      // Иконка-кнопка (size="icon") остаётся квадратной.
-      "[&>button:not([data-size=icon])]:w-full sm:[&>button:not([data-size=icon])]:w-auto",
-      DIALOG_FOOTER_CTA_CLASS,
-      className
-    )}
-    {...props}
-  >
-    {hint ? (
-      <div className="mr-auto hidden items-center gap-1.5 text-xs text-muted-foreground sm:flex">
-        {hint}
-      </div>
-    ) : null}
-    {children}
-  </div>
-)
+}: React.HTMLAttributes<HTMLDivElement> & { hint?: React.ReactNode }) => {
+  // Подсказка с клавишами («Esc отмена») уходит, если с ней кнопки не помещаются
+  // (длинная «Продолжить редактирование»), — кнопка не вылезает за край окна.
+  const ref = React.useRef<HTMLDivElement>(null)
+  const [crowded, setCrowded] = React.useState(false)
+  React.useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !hint) return
+    const check = () => {
+      const hintEl = el.querySelector<HTMLElement>("[data-dialog-hint]")
+      if (!hintEl) return
+      // Ширина подвала с подсказкой: сумма детей и промежутков против доступной.
+      const kids = Array.from(el.children) as HTMLElement[]
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0
+      const need = kids.reduce((w, k) => w + (k === hintEl ? hintEl.scrollWidth : k.offsetWidth), 0) + gap * (kids.length - 1)
+      const style = getComputedStyle(el)
+      const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      setCrowded(need > room + 0.5)
+    }
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [hint, children])
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        "-mx-6 -mb-6 mt-2 flex flex-col-reverse gap-2 border-t bg-muted/50 py-3 pl-6 pr-4 sm:flex-row sm:items-center sm:justify-end sm:rounded-b-xl",
+        // Иконка-кнопка (size="icon") остаётся квадратной.
+        "[&>button:not([data-size=icon])]:w-full sm:[&>button:not([data-size=icon])]:w-auto",
+        DIALOG_FOOTER_CTA_CLASS,
+        className
+      )}
+      {...props}
+    >
+      {hint ? (
+        <div
+          data-dialog-hint
+          className={cn(
+            "mr-auto hidden items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground sm:flex",
+            crowded && "sm:invisible sm:absolute",
+          )}
+        >
+          {hint}
+        </div>
+      ) : null}
+      {children}
+    </div>
+  )
+}
 DialogFooter.displayName = "DialogFooter"
 
 const DialogTitle = React.forwardRef<

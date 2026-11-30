@@ -27,6 +27,8 @@ export type SeatedTimer = {
   until: string;
   /** Сверх резерва: «+0:45»; не вышло — null. */
   overBy: string | null;
+  /** Минут до конца резерва (меньше нуля — засиделись). */
+  remainingMin: number;
   over: boolean;
   /** До конца брони ≤ 15 мин. */
   ending: boolean;
@@ -57,6 +59,14 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   gapMin: number | null;
 };
 
+/** «Скоро освободится»: до конца резерва сидящих гостей столько минут или меньше. */
+export const SOON_FREE_MIN = 30;
+
+/** Стол освободится в ближайшие `SOON_FREE_MIN` минут (сидят, время ещё не вышло). */
+export function soonFree(model: Pick<TableCardModel, "kind" | "timer">): boolean {
+  return model.kind === "seated" && model.timer !== null && model.timer.remainingMin > 0 && model.timer.remainingMin <= SOON_FREE_MIN;
+}
+
 /** Длительность таймером: 105 → «1:45». */
 export function formatTimer(min: number): string {
   const m = Math.max(0, Math.round(min));
@@ -78,6 +88,7 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
     rest: over ? `+${formatTimer(-remaining)} сверх резерва` : `ещё ${formatTimer(remaining)}`,
     until: formatClock(end),
     overBy: over ? `+${formatTimer(-remaining)}` : null,
+    remainingMin: remaining,
     over,
     ending: !over && remaining <= RING_WARN_MIN,
     progress: over ? 1 : Math.min(1, Math.max(0, progress)),

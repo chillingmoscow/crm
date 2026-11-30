@@ -56,22 +56,23 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dayOccupancy, type GuestHit, type HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
-import { dayLabel } from "@/lib/hall/booking";
+import { dayLabel, LAST_START_MIN } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
 import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
+import { soonFree, tableCard } from "@/lib/hall/card";
 import { useHallDay } from "@/lib/hall/use-hall-day";
 import {
-  HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallColumns,
+  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
 import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { toast } from "sonner";
-import { validDate } from "@/lib/sales/time";
+import { addDays, validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
 import {
-  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type TableFit,
+  HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type ReservationIntent, type TableFit,
 } from "./hall-context";
 import { BookingDrawer } from "./booking-drawer";
 import { actionGate } from "./hall-actions";
@@ -108,6 +109,7 @@ export function HallClient({
   initialOverviewOpen,
   initialHallIds,
   initialColumns,
+  initialCardVariant,
   canEditTables,
   canViewGuests,
   bookingGuest,
@@ -119,6 +121,8 @@ export function HallClient({
   initialHallIds: string[] | null;
   /** Столов в ряд, выбранных в этом браузере (cookie); null — по ширине экрана. */
   initialColumns: HallColumns;
+  /** Вид карточки стола из cookie: «Классика» или «Акцент». */
+  initialCardVariant: HallCardVariant;
   canEditTables: boolean;
   canViewGuests: boolean;
   /**
@@ -221,6 +225,21 @@ export function HallClient({
     writePrefCookie(HALL_COLUMNS_COOKIE, next === null ? null : String(next));
     setColumnsState(next);
   }, []);
+  const [fitColumns, setFitColumns] = useState<number | null>(null);
+  // Подсветка стола после действия (общая для всех видов и мини-карточки).
+  const [flash, setFlash] = useState<HallContextValue["flash"]>(null);
+  const flashTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
+  const flashTable = useCallback((tableId: string, tone: "brand" | "success" = "brand") => {
+    window.clearTimeout(flashTimer.current);
+    setFlash({ tableId, tone });
+    flashTimer.current = window.setTimeout(() => setFlash(null), 1400);
+  }, []);
+  const [cardVariant, setCardVariantState] = useState<HallCardVariant>(initialCardVariant);
+  const setCardVariant = useCallback((next: HallCardVariant) => {
+    writePrefCookie(HALL_CARD_COOKIE, next);
+    setCardVariantState(next);
+  }, []);
   const setDate = useCallback((next: string | null) => {
     const value = next === null || next === today ? null : next;
     setNav((n) => ({ ...n, date: value }));
@@ -230,7 +249,7 @@ export function HallClient({
   const [overviewOpen, setOverviewOpen] = useOverviewOpen(OVERVIEW_KEYS.hall, initialOverviewOpen, false);
   const [finderOpen, setFinderOpenState] = useState(false);
   const [finder, setFinderState] = useState<FinderQuery>({
-    startMin: Math.ceil(initial.nowMin / 30) * 30, durationMin: 180, partySize: 4, console: false, vip: false,
+    startMin: Math.ceil(initial.nowMin / 30) * 30, durationMin: 180, partySize: 4, console: false, vip: false, soonFree: false,
   });
   const { nowMin } = live;
   const setFinderOpen = useCallback((open: boolean) => {
@@ -253,11 +272,14 @@ export function HallClient({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // Каждое открытие мини-карточки — с чистого просмотра (key), закрытая доигрывает уход.
   const [selectSeq, setSelectSeq] = useState(0);
+  // Шаг, с которым открыть мини-карточку (меню действий); живёт до следующего выбора.
+  const [selectIntent, setSelectIntent] = useState<ReservationIntent | undefined>(undefined);
   // Гость прошлого дня (`carryOver`): стол закрывают в том дне со временем ухода —
   // экран переходит в тот день и открывает бронь, когда он загрузится.
   const [pendingOpen, setPendingOpen] = useState<{ id: string; date: string } | null>(null);
   const carryOver = day.carryOver;
-  const selectReservation = useCallback((id: string | null) => {
+  const selectReservation = useCallback((id: string | null, intent?: ReservationIntent) => {
+    setSelectIntent(intent);
     const carried = id === null ? undefined : carryOver.find((r) => r.id === id);
     if (carried?.carriedFrom) {
       setPendingOpen({ id: carried.id, date: carried.carriedFrom });
@@ -326,24 +348,78 @@ export function HallClient({
   // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
   const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
     if (!finderOpen) return null;
+    // «Скоро освободятся»: только сидящие, у кого до конца резерва ≤ 30 минут.
+    if (finder.soonFree) {
+      const isToday = day.businessDate === today;
+      return new Map(scope.tables.map((t) => [t.id, isToday && soonFree(tableCard(t, occupancy, nowMin, true))
+        ? { ok: true as const, nextStartMin: null }
+        : { ok: false as const, reason: "busy" as const }]));
+    }
+    // Сегодня после последнего времени прихода подбирать нечего — столы не подсвечиваются.
+    if (day.businessDate === today && Math.ceil(nowMin / 30) * 30 > LAST_START_MIN) return null;
     return new Map(scope.tables.map((t) => [t.id, fitsTable(t, occupancy, { ...finder, nowMin })]));
-  }, [finderOpen, scope.tables, occupancy, finder, nowMin]);
+  }, [finderOpen, scope.tables, occupancy, finder, nowMin, day.businessDate, today]);
 
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, scope, occupancy,
+    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation,
+    selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation,
+    selectedReservationId, selectReservation, flash, flashTable,
   ]);
 
   const noTables = day.tables.length === 0;
   const wide = useWideScreen();
+
+  // Горячие клавиши хостес (справка — Shift+?, `src/lib/hotkeys.ts`). По коду клавиши,
+  // а не символу: работают и в русской раскладке. Не мешают вводу и открытым окнам.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (t?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='combobox']")) return;
+      if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) return;
+      const shown = date ?? today;
+      switch (e.code) {
+        case "KeyN":
+          if (!canManage || noTables || !wide) return;
+          openBooking();
+          break;
+        case "ArrowLeft":
+          setDate(addDays(shown, -1));
+          break;
+        case "ArrowRight":
+          setDate(addDays(shown, 1));
+          break;
+        case "KeyT":
+          setDate(null);
+          break;
+        case "KeyF":
+          if (noTables || !wide) return;
+          setFinderOpen(!finderOpen);
+          break;
+        case "Digit1":
+          setView("cards");
+          break;
+        case "Digit2":
+          setView("list");
+          break;
+        case "Digit3":
+          setView("timeline");
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView]);
   // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
   const unclosed = day.businessDate === today && wide && !venueChanged ? day.unclosed : null;
 
@@ -458,6 +534,7 @@ export function HallClient({
           key={selectSeq}
           open={selectedReservationId !== null}
           reservationId={shownReservation}
+          intent={selectIntent}
           onClose={closeReservation}
         />
       )}

@@ -16,9 +16,9 @@ export const GUEST_HOBBIES = [
   "Спортивный зал", "Музыка", "Юмор", "Животные", "Бар-хоппинг", "Покер", "Автомобили", "Фотография",
   "Кулинария", "Рукоделие", "Бег", "Парашют", "Танцы", "Квесты", "Кино", "Путешествия", "Кальян", "Армреслинг",
 ] as const;
+/** Отношение к алкоголю: руками не заполняют — будет из анализа чеков (компания, частота); варианты — для показа старых данных. */
 export const GUEST_ALCOHOL = ["Крайне негативное", "Не употребляет", "Изредка выпивает", "Выпивает в компании", "Любит выпить"] as const;
 export const GUEST_MOBILITY = ["Без проблем", "Нормально", "Негативно", "Категорически запрещено"] as const;
-export const GUEST_CHANNELS = ["Телефон", "Telegram", "WhatsApp", "Instagram"] as const;
 export const GUEST_GENDER = ["Мужской", "Женский"] as const;
 /** «Исключения из правил» (в Notion — «Лояльность»): меняет только владелец. */
 export const GUEST_BENEFITS = [
@@ -51,14 +51,22 @@ export function toE164(raw: string): string | null {
   return null;
 }
 
+const EMAIL = /[^\s,;<>()]+@[^\s,;<>()]+\.[a-zа-яё]{2,}/gi;
+
 /**
- * Свободный текст «Контактов» → телефоны (E.164) и остаток без них («Прочее»): форма
- * показывает телефоны полями с маской, а остальное не теряется.
+ * Свободный текст «Контактов» → телефоны (E.164), почта и остаток без них («Прочее»):
+ * форма показывает телефоны и почту отдельными строками, а остальное не теряется.
  */
-export function splitContacts(text: string | null | undefined): { phones: string[]; other: string } {
+export function splitContacts(text: string | null | undefined): { phones: string[]; emails: string[]; other: string } {
   const src = text ?? "";
   const phones: string[] = [];
-  const other = src.replace(PHONE, (m) => {
+  const emails: string[] = [];
+  const noEmail = src.replace(EMAIL, (m) => {
+    const e = m.toLowerCase();
+    if (!emails.includes(e)) emails.push(e);
+    return " ";
+  });
+  const other = noEmail.replace(PHONE, (m) => {
     const p = toE164(m);
     if (!p) return m;
     if (!phones.includes(p)) phones.push(p);
@@ -66,6 +74,7 @@ export function splitContacts(text: string | null | undefined): { phones: string
   });
   return {
     phones,
+    emails,
     other: other
       .split(/\n/)
       .map((l) => l.replace(/^[\s,;]+|[\s,;]+$/g, "").replace(/\s{2,}/g, " ").replace(/\s+([,;])/g, "$1"))
@@ -74,8 +83,36 @@ export function splitContacts(text: string | null | undefined): { phones: string
   };
 }
 
-/** Телефоны и «Прочее» обратно в текст «Контактов»; пусто — null. */
-export function joinContacts(phones: readonly string[], other: string): string | null {
-  const lines = [...phones.filter((p) => toE164(p) !== null), other.trim()].filter(Boolean);
+/** Телефоны, почта и «Прочее» обратно в текст «Контактов»; пусто — null. */
+export function joinContacts(phones: readonly string[], emails: readonly string[], other: string): string | null {
+  const lines = [
+    ...phones.filter((p) => toE164(p) !== null),
+    ...emails.map((e) => e.trim()).filter(Boolean),
+    other.trim(),
+  ].filter(Boolean);
   return lines.length ? lines.join("\n") : null;
 }
+
+/**
+ * Имя и фамилия гостя в одном поле `name` (как «Имя / Фамилия» в Notion): имя — первое
+ * слово, фамилия — остальное. Поиск и показ имени идут по `name` как раньше.
+ */
+export function splitName(name: string | null | undefined): { first: string; last: string } {
+  const t = (name ?? "").trim().replace(/\s+/g, " ");
+  const i = t.indexOf(" ");
+  return i < 0 ? { first: t, last: "" } : { first: t.slice(0, i), last: t.slice(i + 1) };
+}
+export function joinName(first: string, last: string): string {
+  return [first.trim(), last.trim()].filter(Boolean).join(" ");
+}
+
+/** Виды контакта: строки формы и «предпочтительный» (сердечко) — по виду, в поле `channels`. */
+export const CONTACT_KINDS = ["phone", "telegram", "whatsapp", "instagram", "email"] as const;
+export type ContactKind = (typeof CONTACT_KINDS)[number];
+export const CONTACT_LABEL: Record<ContactKind, string> = {
+  phone: "Телефон",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  instagram: "Instagram",
+  email: "Email",
+};

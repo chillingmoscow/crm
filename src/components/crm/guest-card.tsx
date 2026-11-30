@@ -12,12 +12,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useExitValue } from "@/hooks/use-exit-value";
+import { GuestDetails } from "./guest-details";
 import { GuestForm } from "./guest-form";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
-import { formatPhoneDisplay } from "@/lib/format/phone";
-import { lastVisitText } from "@/lib/guests/last-visit";
-import { splitContacts } from "@/lib/guests/options";
 import { formatGuestBirthday } from "@/lib/guests/source";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { cn } from "@/lib/utils";
@@ -106,11 +104,6 @@ export function guestBirthday(g: Guest) {
 }
 /** Пустое значение — один приглушённый «—» (design-system, «Деньги, числа, даты»). */
 export const EMPTY = <span className="text-muted-foreground">—</span>;
-/** Контакты для просмотра: телефоны с маской, остальное как записано. */
-function contactsText(text: string | null | undefined): string {
-  const { phones, other } = splitContacts(text);
-  return [...phones.map((p) => formatPhoneDisplay(p)), other].filter(Boolean).join("\n");
-}
 const LOGIN_LABEL: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram" };
 const show = (v: unknown): string =>
   Array.isArray(v)
@@ -183,7 +176,13 @@ export function GuestAvatar({ guest, large = false, zoom = false }: {
           {circle}
         </button>
       </HoverCardTrigger>
-      <HoverCardContent side="bottom" align="start" collisionPadding={16} className="w-80 max-w-[calc(100vw-32px)] p-2">
+      <HoverCardContent
+        side="bottom"
+        align="start"
+        collisionPadding={16}
+        // Курсор сквозь фото: иначе проход по закрывающемуся фото открывал его снова (мигание).
+        className="pointer-events-none w-80 max-w-[calc(100vw-32px)] p-2"
+      >
         <img
           src={photo}
           alt={`Фотография: ${guest.data.name}`}
@@ -233,14 +232,6 @@ function GuestCardSkeleton() {
           <Skeleton className="h-4 w-2/3" />
         </div>
       ))}
-    </div>
-  );
-}
-function Value({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-4 border-b py-3 last:border-0">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="min-w-0 whitespace-pre-wrap break-words">{children && children !== "—" ? children : EMPTY}</span>
     </div>
   );
 }
@@ -503,7 +494,6 @@ export function useGuestCard({
     setEditing(true);
   }
 
-  const lastVisit = detail?.lastVisit && detail.today ? lastVisitText(detail.lastVisit, detail.today) : null;
   const discarding = confirm === "close";
   // Пока окно уходит, заголовок и значок не меняются на «Восстановить».
   const shownConfirm = useExitValue(confirm);
@@ -567,8 +557,7 @@ export function useGuestCard({
     </>
   ) : back ?? undefined;
 
-  const body = editing ? (
-    <fieldset disabled={saving} className="space-y-5">
+  const photoRow = (
       <div className="flex flex-wrap items-center gap-3">
         <GuestAvatar
           large
@@ -609,7 +598,10 @@ export function useGuestCard({
           onChange={(e) => void photoSelected(e.target.files?.[0])}
         />
       </div>
-      <GuestForm draft={draft} setDraft={setDraft} isNew={!detail} canBenefits={detail ? detail.canBenefits === true : canBenefitsNew} />
+  );
+  const body = editing ? (
+    <fieldset disabled={saving} className="flex flex-col gap-5">
+      <GuestForm draft={draft} setDraft={setDraft} isNew={!detail} canBenefits={detail ? detail.canBenefits === true : canBenefitsNew} photo={photoRow} />
     </fieldset>
   ) : detail ? (
     <>
@@ -618,54 +610,8 @@ export function useGuestCard({
           <TabsTrigger value="details">Детали</TabsTrigger>
           <TabsTrigger value="history">История</TabsTrigger>
         </TabsList>
-        <TabsContent value="details" className="mt-5 text-sm">
-          {lastVisit && <Value label="Последний визит">{lastVisit}</Value>}
-          <Value label="День рождения">{guestBirthday(detail)}</Value>
-          <Value label="Постоянный гость">
-            {detail.data.regular == null ? "Не указан" : show(detail.data.regular)}
-          </Value>
-          {detail.canDetails &&
-            Object.entries(guestFields)
-              .filter(
-                ([k]) =>
-                  ![
-                    "name",
-                    "day",
-                    "month",
-                    "year",
-                    "groupTitle",
-                    "groupId",
-                    "discountPercent",
-                    "regular",
-                    "photoPath",
-                    "issues",
-                    "sourceMissing",
-                  ].includes(k) &&
-                  detail.data[k as keyof GuestEditable] != null &&
-                  // Признаки «нет» и пустые списки не показываем.
-                  detail.data[k as keyof GuestEditable] !== false &&
-                  !(Array.isArray(detail.data[k as keyof GuestEditable]) && (detail.data[k as keyof GuestEditable] as unknown[]).length === 0),
-              )
-              .map(([k, l]) => (
-                <Value key={k} label={l}>
-                  {k === "contacts" ? contactsText(detail.data.contacts) : show(detail.data[k as keyof GuestEditable])}
-                </Value>
-              ))}
-          {!detail.canDetails && (
-            <p className="mt-4 text-muted-foreground">
-              Контакты и предпочтения доступны с правом просмотра подробностей гостей.
-            </p>
-          )}
-          {detail.data.issues?.map((i) => (
-            <p key={i} className="mt-4 text-muted-foreground">
-              {i}
-            </p>
-          ))}
-          {detail.data.sourceMissing && (
-            <p className="mt-4 text-muted-foreground">
-              Гостя нет в текущем полном списке Quick Resto. Карточка сохранена.
-            </p>
-          )}
+        <TabsContent value="details" className="mt-5">
+          <GuestDetails detail={detail} />
         </TabsContent>
         <TabsContent value="history" className="mt-5">
           <DrawerTimeline>

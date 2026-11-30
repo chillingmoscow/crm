@@ -496,8 +496,8 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  perform set_config('test.n1',n1,true);perform set_config('test.n2',n2,true);
  res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,n2),'{"name":"QA Notion New","work":"Банк","day":5,"month":6,"hobbies":["Кино"]}',null,
   jsonb_build_object('cars','["а123вс77"," А123ВС77 ","В456ОР99"]'::jsonb,'faceId',true,'legacyData','{"Имя":"QA Notion New"}'::jsonb,
-   'notes',jsonb_build_array(jsonb_build_object('body','Из Notion: любит веранду','createdAt','2022-01-01T12:00:00Z'))))));
- if res is distinct from '{"created":1,"enriched":0,"skipped":0,"notes":1,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import new result: %',res;end if;
+   'notes',jsonb_build_array(jsonb_build_object('body','  Из Notion: любит веранду ','createdAt','2022-01-01T12:00:00Z'))))));
+ if res is distinct from '{"created":1,"enriched":0,"skipped":0,"partial":0,"notes":1,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import new result: %',res;end if;
  select * into g from private.crm_guests where id=pg_temp.by_notion(n1);
  if g.id is null or pg_temp.by_notion(n2) is distinct from g.id then raise exception 'import new origins guest';end if;
  if g.venue_id<>va or g.created_by<>u or g.archived_at is not null or g.local_data->>'name'<>'QA Notion New' or g.local_data->>'work'<>'Банк' or (g.local_data->>'day')::int<>5
@@ -553,10 +553,10 @@ end $$;
 do $$
 declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n1');n2 text:=current_setting('test.n2');res jsonb;guests bigint;notes bigint;begin
  select count(*) into guests from private.crm_guests where account_id=a;select count(*) into notes from private.crm_guest_notes where account_id=a;
- res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n2,'qa-notion-other-'||gen_random_uuid()),'{"name":"QA Notion New"}',null,
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,n2),'{"name":"QA Notion New"}',null,
   jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','Из Notion: любит веранду','createdAt','2022-01-01T12:00:00Z')))),
   pg_temp.nrow(jsonb_build_array(current_setting('test.n_enrich')),'{"work":"Другое"}',current_setting('test.enrich')::uuid)));
- if res is distinct from '{"created":0,"enriched":0,"skipped":2,"notes":0,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import twice result: %',res;end if;
+ if res is distinct from '{"created":0,"enriched":0,"skipped":2,"partial":0,"notes":0,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import twice result: %',res;end if;
  if (select count(*) from private.crm_guests where account_id=a)<>guests or (select count(*) from private.crm_guest_notes where account_id=a)<>notes then raise exception 'import twice added rows';end if;
  if (select local_data->>'work' from private.crm_guests where id=current_setting('test.enrich')::uuid)<>'Завод' then raise exception 'import twice changed guest';end if;
  -- Пакет без изменений журнал не пишет.
@@ -587,7 +587,7 @@ declare a uuid:=current_setting('test.a')::uuid;n3 text:=current_setting('test.n
  y:=pg_temp.by_notion(n3);z:=pg_temp.by_notion(n4);
  res:=pg_temp.imp('[]','[]',jsonb_build_array(jsonb_build_object('notionId',n3,'otherNotionId',n4),jsonb_build_object('notionId',n3,'guestId',k),
   jsonb_build_object('notionId','qa-notion-unknown','guestId',k),jsonb_build_object('notionId',n3,'guestId',gen_random_uuid()),jsonb_build_object('notionId',n3,'otherNotionId',n3)));
- if res is distinct from '{"created":0,"enriched":0,"skipped":0,"notes":0,"friends":0,"reviews":2,"phoneConflicts":0}'::jsonb then raise exception 'import reviews result: %',res;end if;
+ if res is distinct from '{"created":0,"enriched":0,"skipped":0,"partial":0,"notes":0,"friends":0,"reviews":2,"phoneConflicts":0}'::jsonb then raise exception 'import reviews result: %',res;end if;
  if (select count(*) from private.crm_guest_dup_reviews where account_id=a and source='notion' and status='open' and ((guest_a,guest_b)=(least(y,z),greatest(y,z)) or (guest_a,guest_b)=(least(y,k),greatest(y,k))))<>2 then raise exception 'import reviews rows';end if;
  update private.crm_guest_dup_reviews set status='kept' where account_id=a and guest_a=least(y,z) and guest_b=greatest(y,z);
  res:=pg_temp.imp('[]','[]',jsonb_build_array(jsonb_build_object('notionId',n4,'otherNotionId',n3)));
@@ -598,15 +598,35 @@ declare a uuid:=current_setting('test.a')::uuid;n3 text:=current_setting('test.n
  raise notice 'PASS: import reviews';
 end $$;
 
--- import phones: номер нового гостя уже у живого гостя — ключ не ставится, пара phone_conflict появляется сразу; снимок отдаёт номера.
+-- import partial: часть страниц строки уже перенесена — недостающие привязываются к той же карточке, анкета и заметки не трогаются;
+-- страницы в разных карточках — отказ.
 do $$
-declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;n text:='qa-notion-'||gen_random_uuid();res jsonb;snap jsonb;begin
+declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n1');n3 text:=current_setting('test.n3');x uuid;nn text:='qa-notion-'||gen_random_uuid();res jsonb;rev integer;notes bigint;begin
+ x:=pg_temp.by_notion(n1);rev:=(select revision from private.crm_guests where id=x);select count(*) into notes from private.crm_guest_notes where guest_id=x;
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,nn),'{"name":"QA Notion New","work":"Другое"}',null,
+  jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','ещё','createdAt','2022-01-01T12:00:00Z'))))));
+ if res is distinct from '{"created":0,"enriched":0,"skipped":0,"partial":1,"notes":0,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import partial result: %',res;end if;
+ if pg_temp.by_notion(nn) is distinct from x or (select source_created_at from private.crm_guest_origins where account_id=a and source='notion' and external_id=nn)<>'2021-05-06T10:00:00Z'::timestamptz then raise exception 'import partial origin';end if;
+ if (select revision from private.crm_guests where id=x)<>rev or (select local_data->>'work' from private.crm_guests where id=x)<>'Банк' or (select count(*) from private.crm_guest_notes where guest_id=x)<>notes then raise exception 'import partial touched guest';end if;
+ -- Знакомые по новой странице находят карточку.
+ if pg_temp.imp('[]',jsonb_build_array(jsonb_build_object('a',nn,'b',current_setting('test.n4'))))->>'friends'<>'1' then raise exception 'import partial friend';end if;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,n3,'qa-notion-'||gen_random_uuid()),'{"name":"QA"}')));raise exception 'pages of two guests accepted';
+ exception when raise_exception then if sqlerrm<>'Страницы Notion уже перенесены в разные карточки' then raise;end if;end;
+ raise notice 'PASS: import partial';
+end $$;
+
+-- import phones: номер нового гостя уже у живого гостя — ключ не ставится, пара phone_conflict появляется сразу; в ответе — только
+-- пары с гостями пакета (чужое совпадение заполняется, но не считается); снимок отдаёт номера.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;w uuid;w2 uuid;n text:='qa-notion-'||gen_random_uuid();res jsonb;snap jsonb;begin
  x:=pg_temp.mk('{"name":"QA Phone Base","contacts":"+7 903 555-04-55"}','9035550455');
  z:=pg_temp.mk('{"name":"QA Phone Archived","contacts":"+7 903 555-04-56"}','9035550456');update private.crm_guests set archived_at=now() where id=z;
+ w:=pg_temp.mk('{"name":"QA Phone Other","contacts":"+7 903 555-04-57"}','9035550457');w2:=pg_temp.mk('{"name":"QA Phone Other 2","contacts":"89035550457"}');
  res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA Phone Notion","contacts":"8 903 555 04 55"}')));
  y:=pg_temp.by_notion(n);
  if (select phone_key from private.crm_guests where id=y) is not null then raise exception 'import phones key taken';end if;
- if (res->>'phoneConflicts')::int<1 or not exists(select 1 from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y) and source='phone_conflict' and status='open') then raise exception 'import phones pair: %',res;end if;
+ if res->>'phoneConflicts'<>'1' or not exists(select 1 from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y) and source='phone_conflict' and status='open') then raise exception 'import phones pair: %',res;end if;
+ if not exists(select 1 from private.crm_guest_dup_reviews where account_id=a and guest_a=least(w,w2) and guest_b=greatest(w,w2) and source='phone_conflict') then raise exception 'import phones: account seeding skipped';end if;
  snap:=public.crm_guest_import_snapshot(va);
  if not snap@>jsonb_build_array(jsonb_build_object('id',x,'name','QA Phone Base','phoneKey','9035550455'),jsonb_build_object('id',y,'name','QA Phone Notion','phoneKey','9035550455'))
   or exists(select 1 from jsonb_array_elements(snap)e where e->>'id'=z::text or e->>'phoneKey' is null or e-array['id','name','phoneKey']<>'{}') then raise exception 'import snapshot';end if;
@@ -630,6 +650,16 @@ declare f text;n text:='qa-notion-'||gen_random_uuid();m uuid:=current_setting('
  exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,'{"createdAt":"вчера"}')));raise exception 'bad date accepted';
  exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ -- Дата по образцу ISO, но несуществующая, — наш текст, а не ошибка Postgres; дата в будущем — отказ.
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,'{"updatedAt":"2021-02-30T00:00Z"}')));raise exception 'Feb 30 accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,'{"createdAt":"2021-01-01T25:00:00+03:00"}')));raise exception 'hour 25 accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,jsonb_build_object('createdAt',to_char((now()+interval '3 days') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')))));raise exception 'future date accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','x','createdAt','2022-13-01T00:00:00Z'))))));raise exception 'bad note date accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ if private.crm_iso_ts('2024-02-29T23:59:59.123+03:00') is distinct from '2024-02-29T20:59:59.123Z'::timestamptz or private.crm_iso_ts('2023-02-29T00:00Z') is not null then raise exception 'crm_iso_ts';end if;
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,jsonb_build_object('notes',(select jsonb_agg(jsonb_build_object('body','x','createdAt','2022-01-01T00:00:00Z')) from generate_series(1,51))))));raise exception '51 notes accepted';
  exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
  begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA","cars":["А1"]}')));raise exception 'cars in patch accepted';

@@ -48,3 +48,14 @@ test("со своими допродажами виден только пунк�
   assert.equal(navItemVisible(navItem("Статистика"), own, "custom_waiter"), false);
   assert.equal(navItemVisible(navItem("Допродажи"), new Set(["sales.view_shifts"]), "custom_manager"), true);
 });
+
+test("в меню нет допуска по коду должности — только права", () => {
+  for (const section of NAV_SECTIONS) {
+    assert.equal(section.roles, undefined, section.label);
+    for (const item of section.items) assert.equal(item.roles, undefined, `${section.label} / ${item.title}`);
+  }
+});
+
+test("«Задачи» видны проверяющему чек-листы", () => {
+  assert.equal(navItemVisible(navItem("Задачи"), new Set(["schedule.review"]), "custom_senior"), true);
+});

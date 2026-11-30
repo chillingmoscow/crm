@@ -153,7 +153,7 @@ export const NAV_SECTIONS: NavSection[] = [
         title: "Задачи",
         href: "/schedule/tasks",
         icon: ListTodo,
-        permissions: ["schedule.view_all", "schedule.checklist_create", "schedule.checklist_edit"],
+        permissions: ["schedule.view_all", "schedule.review", "schedule.checklist_create", "schedule.checklist_edit"],
       },
       {
         title: "Шаблоны смен",
@@ -295,21 +295,18 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/catalog/ingredients",
         icon: Carrot,
         permission: "inventory.view_products",
-        roles: ["owner", "admin", "manager"],
       },
       {
         title: "Блюда",
         href: "/catalog/dishes",
         icon: UtensilsCrossed,
         permission: "inventory.view_products",
-        roles: ["owner", "admin", "manager"],
       },
       {
         title: "Полуфабрикаты",
         href: "/catalog/semi-products",
         icon: FlaskConical,
         permission: "inventory.view_products",
-        roles: ["owner", "admin", "manager"],
       },
     ],
   },
@@ -327,7 +324,6 @@ export const NAV_SECTIONS: NavSection[] = [
           "inventory.manage_documents",
           "inventory.fill_assigned_documents",
         ],
-        roles: ["owner", "admin", "manager", "hostess", "waiter"],
       },
       {
         // Приходные накладные Quick Resto и их оплата. Жили в «Финансах» как
@@ -342,7 +338,6 @@ export const NAV_SECTIONS: NavSection[] = [
         href: "/documents/writeoffs",
         icon: PackageMinus,
         permission: "inventory.view_results",
-        roles: ["owner", "admin", "manager"],
       },
     ],
   },

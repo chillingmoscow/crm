@@ -1,9 +1,10 @@
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { readStation, touchStation, type WorkstationTouch } from "@/lib/workstation/session";
+import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 import { ActivationScreen } from "./_components/activation-screen";
 import { PinScreen } from "./_components/pin-screen";
 import { StationScreen, StationSubtitle, StationTitle } from "./_components/station-top";
@@ -52,7 +53,10 @@ export default async function WorkstationPage() {
   // Ключ был, но станцию отключили, заблокировали или не узнали — «Станция
   // отключена» и клетки для нового кода; ключа нет — просто подключение.
   if (touch.status !== "ok" && touch.status !== "rotate") {
-    return <ActivationScreen disabled={hasKey} dropKey={hasKey} />;
+    // Битая cookie ключа (не разобралась) — тоже забыть: как неузнанный ключ,
+    // но без «Станция отключена» — станции у такого браузера и не было.
+    const brokenKey = !hasKey && (await cookies()).has(WS_KEY_COOKIE);
+    return <ActivationScreen disabled={hasKey} dropKey={hasKey || brokenKey} />;
   }
 
   // Ключ верный. Вход станции уже открыт — сразу в «Резервы»; иной вход в

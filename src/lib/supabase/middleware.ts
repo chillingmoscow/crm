@@ -2,7 +2,7 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
-import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
+import { WS_KEY_COOKIE, parseStationCookie } from "@/lib/workstation/cookie-names";
 import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
 import { sameOriginRedirectUrl } from "@/lib/http/request-host";
 
@@ -92,7 +92,7 @@ export async function updateSession(request: NextRequest) {
   // Supabase SSR — их мы тоже не роняем на /login по transient-ошибке.
   // Браузер рабочей станции обычным входом не работает: без входа — на экран
   // станции (ПИН), а не на форму входа по почте.
-  const stationBrowser = request.cookies.has(WS_KEY_COOKIE);
+  const stationBrowser = parseStationCookie(request.cookies.get(WS_KEY_COOKIE)?.value) !== null;
 
   if (!user && !isPublicPath && !isTransientAuthFailure) {
     return redirectTo(request, stationBrowser ? "/workstation" : "/login");

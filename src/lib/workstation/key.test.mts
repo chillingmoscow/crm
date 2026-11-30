@@ -57,3 +57,13 @@ test("stationCookieOptions", () => {
   assert.equal(opts.maxAge, WS_KEY_MAX_AGE);
   assert.equal(opts.secure, process.env.NODE_ENV === "production");
 });
+
+test("parseStationCookie из cookie-names — тот же разбор, что видит middleware", async () => {
+  const edge = await import("./cookie-names.ts");
+  assert.equal(edge.parseStationCookie("bogus"), null);
+  assert.equal(edge.parseStationCookie("00000000-0000-0000-0000-000000000000"), null);
+  assert.deepEqual(edge.parseStationCookie("00000000-0000-0000-0000-000000000000.s"), {
+    stationId: "00000000-0000-0000-0000-000000000000",
+    secret: "s",
+  });
+});

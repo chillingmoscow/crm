@@ -1,7 +1,6 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -16,39 +15,23 @@ const buttonClass = cn(
   "aria-expanded:border-brand aria-expanded:text-foreground aria-expanded:shadow-[0_0_0_2px_hsl(var(--brand)/0.16)]",
 );
 
-type Common = {
+/**
+ * Кнопка-счётчик входящих в ряду инструментов (design-system, «Кнопки»):
+ * иконка и число, подпись — в подсказке. По нажатию — список во всплывающем
+ * окне (`children`, как «Заявки на замену» в графике).
+ * Вид и размер — как у `TableIconButton` рядом, чтобы ряд держал одну высоту;
+ * `TableIconButton` сам не умеет ни окно, ни число.
+ */
+export function ToolbarCountButton(props: {
   icon: ReactNode;
   count: number;
   /** Подпись подсказки: «Заявки на замену». Число к ней дописывается. */
   label: string;
-};
-
-/**
- * Кнопка-счётчик входящих в ряду инструментов (design-system, «Кнопки»):
- * иконка и число, подпись — в подсказке. По нажатию — список во всплывающем
- * окне (`children`) или переход на свой экран (`href`, «Разбор дублей» гостей).
- * Вид и размер — как у `TableIconButton` рядом, чтобы ряд держал одну высоту;
- * `TableIconButton` сам не умеет ни окно, ни число.
- */
-export function ToolbarCountButton(
-  props: Common &
-    (
-      | {
-          href: string;
-          open?: never;
-          onOpenChange?: never;
-          children?: never;
-          contentClassName?: never;
-        }
-      | {
-          href?: never;
-          open?: boolean;
-          onOpenChange?: (open: boolean) => void;
-          children: ReactNode;
-          contentClassName?: string;
-        }
-    ),
-) {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+  contentClassName?: string;
+}) {
   const { icon, count, label } = props;
   const full = `${label}: ${count.toLocaleString("ru-RU")}`;
   const inner = (
@@ -57,20 +40,6 @@ export function ToolbarCountButton(
       <span className="text-[13px] font-medium tabular-nums text-foreground">{count.toLocaleString("ru-RU")}</span>
     </>
   );
-
-  if (props.href !== undefined)
-    return (
-      <Tooltip delayDuration={450}>
-        <TooltipTrigger asChild>
-          <Button variant="outline" size="sm" asChild className={buttonClass}>
-            <Link href={props.href} aria-label={full}>
-              {inner}
-            </Link>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent sideOffset={6}>{full}</TooltipContent>
-      </Tooltip>
-    );
 
   return (
     <Popover open={props.open} onOpenChange={props.onOpenChange}>

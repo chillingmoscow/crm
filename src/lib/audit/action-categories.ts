@@ -84,6 +84,10 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // (`crm.guest.merged`, `crm.guest.dup_kept`).
     ".merged",
     ".dup_kept",
+    // Гости: удалена отметка «Из Notion»; игры со страниц Notion перенесены в анкету
+    // (`crm.guest.notion_pref_removed`, `crm.guest.notion_games_moved`).
+    ".notion_pref_removed",
+    ".notion_games_moved",
     // Расписание: публикация, решения по чек-листам, заменам и отчётам.
     ".published",
     ".applied",

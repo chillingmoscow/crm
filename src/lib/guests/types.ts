@@ -1,4 +1,7 @@
 import { z } from "zod";
+/** Игр в списке гостя — не больше, длина названия — до (как проверяет база, миграция 462). */
+export const GAMES_MAX = 50;
+export const GAME_MAX_LENGTH = 100;
 export const guestDataSchema = z
   .object({
     name: z.string().trim().min(1).max(500),
@@ -34,6 +37,9 @@ export const guestDataSchema = z
       .optional(),
     cars: z.array(z.string().trim().min(1).max(20)).max(20).optional(),
     faceId: z.boolean().nullable().optional(),
+    // Анкета во вкладке «Предпочтения»: варианты из базы гостей и новые, введённые сотрудником.
+    boardGames: z.array(z.string().trim().min(1).max(GAME_MAX_LENGTH)).max(GAMES_MAX).optional(),
+    consoleGames: z.array(z.string().trim().min(1).max(GAME_MAX_LENGTH)).max(GAMES_MAX).optional(),
   })
   .strict();
 export type GuestLogin = NonNullable<z.infer<typeof guestDataSchema>["logins"]>[number];
@@ -61,23 +67,6 @@ export type Guest = {
   data: GuestData;
   photoUrl?: string | null;
 };
-/** Карточка пары в «Разборе дублей»: гость и число его визитов (пришли, без отменённых). */
-export type GuestDuplicateSide = Guest & { visits: number };
-/**
- * Пара карточек, похожих на одного человека: из переноса Notion или с совпавшим
- * телефоном. `a` показывается слева, `b` — справа.
- */
-export type GuestDuplicate = {
-  id: string;
-  source: "notion" | "phone_conflict";
-  a: GuestDuplicateSide;
-  b: GuestDuplicateSide;
-};
-/**
- * Открытые пары: `open` — сколько всего, `rows` — не больше 200 первых.
- * `canReview: false` — не владелец: пар не читали, экран объясняет, что разбор — у владельца.
- */
-export type GuestDuplicateList = { venueId: string; canReview: boolean; open: number; rows: GuestDuplicate[] };
 /** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";
@@ -130,8 +119,6 @@ export const NOTION_PREF_KEYS = [
   "Премиум",
   "Любимые зоны",
   "Время посещения",
-  "Настольные игры",
-  "Игры PlayStation",
 ] as const;
 export type GuestFilters = {
   search: string;
@@ -225,6 +212,8 @@ export const guestFields: Record<string, string> = {
   logins: "Мессенджеры",
   faceId: "Face ID",
   cars: "Автомобили",
+  boardGames: "Настольные игры",
+  consoleGames: "Игры PlayStation",
   groupId: "Группа Quick Resto",
   groupTitle: "Группа",
   discountPercent: "Скидка",
@@ -245,6 +234,7 @@ export const guestHistoryActions: Record<string, string> = {
   phone_conflict: "Телефон совпал с другим гостем",
   merged_from: "Объединена с другой карточкой",
   merged_into: "Объединена в другую карточку",
+  notion_pref_removed: "Удалена отметка Notion",
 };
 
 /** Заметка сотрудника о госте (о визите, если оставлена из резерва). */

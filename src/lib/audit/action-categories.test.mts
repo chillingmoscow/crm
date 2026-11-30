@@ -41,6 +41,13 @@ test("гости: слияние карточек и «разные гости»
   assert.ok(matches("changed", "crm.guest.dup_kept"));
 });
 
+test("гости: удаление отметки Notion и перенос игр в анкету — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.notion_pref_removed"));
+  assert.ok(matches("changed", "crm.guest.notion_games_moved"));
+  assert.ok(!matches("deleted", "crm.guest.notion_pref_removed"));
+  assert.ok(!matches("moved", "crm.guest.notion_games_moved"));
+});
+
 test("гости: перенос из Glide и Notion — «Создание»", () => {
   assert.ok(matches("created", "crm.guest.legacy_imported"));
   assert.ok(matches("created", "crm.guest.notion_imported"));

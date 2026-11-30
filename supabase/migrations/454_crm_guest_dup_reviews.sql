@@ -22,7 +22,7 @@ create table private.crm_guest_dup_reviews(
  decided_at timestamptz,
  created_at timestamptz not null default now(),
  check(guest_a<guest_b),
- unique(account_id,guest_a,guest_b),
+ constraint crm_guest_dup_reviews_pair unique(account_id,guest_a,guest_b),
  foreign key(account_id,guest_a) references private.crm_guests(account_id,id) on delete cascade,
  foreign key(account_id,guest_b) references private.crm_guests(account_id,id) on delete cascade
 );
@@ -33,15 +33,22 @@ revoke all on private.crm_guest_dup_reviews from public,anon,authenticated,servi
 
 -- 2. Пары из совпадений телефона: живой гость без ключа, чей номер — ключ другого живого
 -- гостя. Повторный вызов не дублирует пары и не открывает решённые.
+-- По аккаунту — под исключительной блокировкой телефонов аккаунта (как чтение Quick Resto):
+-- слияние и правка карточки берут её разделяемой, поэтому заполнение их дожидается, а
+-- вставка (новый снимок после блокировки) уже не видит гостей, ушедших в архив слиянием.
 create function private.crm_guest_dup_seed_phones() returns integer language plpgsql set search_path='' as $$
-declare n integer;begin
- insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source)
- select g.account_id,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
- from private.crm_guests g cross join lateral(select private.crm_guest_phone_of(g.id) k)p
- join private.crm_guests o on o.account_id=g.account_id and o.phone_key=p.k and o.archived_at is null and o.id<>g.id
- where g.phone_key is null and g.archived_at is null and p.k is not null
- on conflict do nothing;
- get diagnostics n=row_count;return n;
+declare acc uuid;n integer;total integer:=0;begin
+ for acc in select distinct account_id from private.crm_guests where phone_key is null and archived_at is null order by account_id loop
+  perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||acc,0));
+  insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source)
+  select g.account_id,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
+  from private.crm_guests g cross join lateral(select private.crm_guest_phone_of(g.id) k)p
+  join private.crm_guests o on o.account_id=g.account_id and o.phone_key=p.k and o.archived_at is null and o.id<>g.id
+  where g.account_id=acc and g.phone_key is null and g.archived_at is null and p.k is not null
+  on conflict do nothing;
+  get diagnostics n=row_count;total:=total+n;
+ end loop;
+ return total;
 end $$;
 revoke all on function private.crm_guest_dup_seed_phones() from public,anon,authenticated,service_role;
 select private.crm_guest_dup_seed_phones();
@@ -111,7 +118,15 @@ declare k private.crm_guests;d private.crm_guests;keep_name text;drop_name text;
   if other=p_keep or exists(select 1 from private.crm_guest_dup_reviews x where x.account_id=a and x.guest_a=least(p_keep,other) and x.guest_b=greatest(p_keep,other)) then
    update private.crm_guest_dup_reviews set status='merged',decided_by=p_actor,decided_at=now() where id=dup.id;
   else
-   update private.crm_guest_dup_reviews set guest_a=least(p_keep,other),guest_b=greatest(p_keep,other) where id=dup.id;
+   -- Параллельное слияние могло только что перевести в ту же пару другую (её ещё не видно
+   -- в проверке выше): тогда эта — повтор и закрывается так же.
+   begin
+    update private.crm_guest_dup_reviews set guest_a=least(p_keep,other),guest_b=greatest(p_keep,other) where id=dup.id;
+   exception when unique_violation then
+    get stacked diagnostics cn=constraint_name;
+    if cn<>'crm_guest_dup_reviews_pair' then raise;end if;
+    update private.crm_guest_dup_reviews set status='merged',decided_by=p_actor,decided_at=now() where id=dup.id;
+   end;
   end if;
  end loop;
 
@@ -203,8 +218,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);prior private.crm_gue
  if p.guest_a<>ga or p.guest_b<>gb then raise exception 'Пара изменилась — обновите список';end if;
  if (p_keep is not null and p_keep not in(p.guest_a,p.guest_b)) or (p_action='merge' and p_keep is null) then raise exception 'Оставить можно только одну из карточек пары';end if;
  keep_id:=coalesce(p_keep,p.guest_a);other_id:=case when keep_id=p.guest_a then p.guest_b else p.guest_a end;
- -- Имена — до слияния: после него связи Quick Resto (и имя из них) уже у оставляемого.
- select private.crm_guest_name(g,p_venue) into keep_name from private.crm_guests g where g.id=keep_id;
+ -- Имя второго — до слияния: после него связи Quick Resto (и имя из них) уже у оставляемого.
  select private.crm_guest_name(g,p_venue) into other_name from private.crm_guests g where g.id=other_id;
  if p_action='merge' then
   perform private.crm_guest_merge_core(a,p_venue,keep_id,other_id,auth.uid(),'Разбор дублей');
@@ -216,6 +230,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);prior private.crm_gue
   result:=jsonb_build_object('status','merged');
  else
   update private.crm_guest_dup_reviews set status='kept',decided_by=auth.uid(),decided_at=now() where id=p_id;
+  select private.crm_guest_name(g,p_venue) into keep_name from private.crm_guests g where g.id=keep_id;
   insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details)
    values(a,p_venue,auth.uid(),'crm.guest.dup_kept','guest',keep_id,jsonb_build_object('name',keep_name,'otherId',other_id,'otherName',other_name));
   result:=jsonb_build_object('status','kept');

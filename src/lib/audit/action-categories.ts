@@ -80,6 +80,10 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".note_deleted",
     ".friend_added",
     ".friend_removed",
+    // Гости: слияние карточек и решение «разные гости» в разборе дублей
+    // (`crm.guest.merged`, `crm.guest.dup_kept`).
+    ".merged",
+    ".dup_kept",
     // Расписание: публикация, решения по чек-листам, заменам и отчётам.
     ".published",
     ".applied",

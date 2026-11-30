@@ -314,13 +314,17 @@ $f$;
 
 -- dup seed: гость без ключа телефона с номером другого живого гостя → одна открытая пара; повтор не дублирует.
 do $$
-declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;p private.crm_guest_dup_reviews;r jsonb;n integer;begin
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;p private.crm_guest_dup_reviews;r jsonb;n integer;begin
  x:=pg_temp.mk('{"name":"QA Dup phone X","contacts":"+7 903 555-04-54"}','9035550454');
  y:=pg_temp.mk('{"name":"QA Dup phone Y","contacts":"8 903 555 04 54"}');
  insert into public.reservations(account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,channel,state,arrived_at,finished_at)
   values(a,va,x,current_date-1,now()-interval '1 day',120,2,'call','finished',now()-interval '1 day',now()-interval '22 hours'),(a,va,x,current_date,now(),120,2,'call','booked',null,null);
+ -- Гость в архиве с тем же номером пары не получает.
+ z:=pg_temp.mk('{"name":"QA Dup phone Z","contacts":"89035550454"}');
+ update private.crm_guests set archived_at=now() where id=z;
  perform private.crm_guest_dup_seed_phones();
  perform private.crm_guest_dup_seed_phones();
+ if exists(select 1 from private.crm_guest_dup_reviews where account_id=a and z in(guest_a,guest_b)) then raise exception 'dup seed paired archived guest';end if;
  select count(*) into n from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y);
  select * into p from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y);
  if n<>1 or p.source<>'phone_conflict' or p.status<>'open' then raise exception 'dup seed: % rows, %',n,to_jsonb(p);end if;
@@ -340,6 +344,8 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  x:=pg_temp.mk('{"name":"QA Dup keep X"}');y:=pg_temp.mk('{"name":"QA Dup keep Y"}');p:=pg_temp.pair(x,y);
  perform pg_temp.as_owner();
  cnt:=(public.crm_guest_dup_list(va)->>'open')::integer;
+ begin perform public.crm_guest_dup_decide(va,p,'keep',gen_random_uuid(),gen_random_uuid());raise exception 'keep with foreign guest accepted';
+ exception when raise_exception then if sqlerrm<>'Оставить можно только одну из карточек пары' then raise;end if;end;
  res:=public.crm_guest_dup_decide(va,p,'keep',null,req);
  if res is distinct from '{"status":"kept"}'::jsonb then raise exception 'dup keep result: %',res;end if;
  if (select status from private.crm_guest_dup_reviews where id=p)<>'kept' or (select decided_by from private.crm_guest_dup_reviews where id=p) is distinct from current_setting('test.u')::uuid
@@ -394,6 +400,44 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if pg_temp.listed(bc) is null or pg_temp.listed(ad) is null or pg_temp.listed(bd) is not null then raise exception 'repoint: list';end if;
  if exists(select 1 from private.crm_guest_dup_reviews where account_id=a and status='open' and gb in(guest_a,guest_b)) then raise exception 'repoint: open pair with merged guest';end if;
  raise notice 'PASS: dup repoint';
+end $$;
+
+-- dup repoint kept: у оставляемого пара A–X решена «разные гости»; открытая B–X после слияния B в A
+-- закрывается как merged, A–X остаётся kept.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;ga uuid;gb uuid;gx uuid;ax uuid;bx uuid;begin
+ ga:=pg_temp.mk('{"name":"QA Dup kept A"}');gb:=pg_temp.mk('{"name":"QA Dup kept B"}');gx:=pg_temp.mk('{"name":"QA Dup kept X"}');
+ ax:=pg_temp.pair(ga,gx);bx:=pg_temp.pair(gb,gx);
+ perform pg_temp.as_owner();
+ perform public.crm_guest_dup_decide(va,ax,'keep',ga,gen_random_uuid());
+ perform public.crm_guest_merge(va,ga,gb,gen_random_uuid());
+ if (select status<>'merged' or guest_a<>least(gb,gx) or guest_b<>greatest(gb,gx) from private.crm_guest_dup_reviews where id=bx) then raise exception 'repoint kept: B–X %',(select to_jsonb(r) from private.crm_guest_dup_reviews r where id=bx);end if;
+ if (select status from private.crm_guest_dup_reviews where id=ax)<>'kept' then raise exception 'repoint kept: A–X reopened';end if;
+ if pg_temp.listed(ax) is not null or pg_temp.listed(bx) is not null then raise exception 'repoint kept: listed';end if;
+ raise notice 'PASS: dup repoint kept';
+end $$;
+
+-- dup repoint race: пока слияние переводит B–X в A–X, параллельное слияние успело создать A–X.
+-- Гонку изображает триггер: перед переводом он вставляет целевую пару — перевод упирается в
+-- уникальность и закрывает B–X как merged, без английского «duplicate key».
+create function pg_temp.dup_race() returns trigger language plpgsql as $f$
+begin
+ if (new.guest_a,new.guest_b) is distinct from (old.guest_a,old.guest_b) then
+  insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source) values(new.account_id,new.guest_a,new.guest_b,'notion');
+ end if;
+ return new;
+end $f$;
+do $$
+declare va uuid:=current_setting('test.va')::uuid;ga uuid;gb uuid;gx uuid;bx uuid;begin
+ ga:=pg_temp.mk('{"name":"QA Dup race A"}');gb:=pg_temp.mk('{"name":"QA Dup race B"}');gx:=pg_temp.mk('{"name":"QA Dup race X"}');
+ bx:=pg_temp.pair(gb,gx);
+ create trigger qa_dup_race before update on private.crm_guest_dup_reviews for each row execute function pg_temp.dup_race();
+ perform pg_temp.as_owner();
+ perform public.crm_guest_merge(va,ga,gb,gen_random_uuid());
+ drop trigger qa_dup_race on private.crm_guest_dup_reviews;
+ if (select status<>'merged' or guest_a<>least(gb,gx) or guest_b<>greatest(gb,gx) from private.crm_guest_dup_reviews where id=bx) then raise exception 'repoint race: B–X %',(select to_jsonb(r) from private.crm_guest_dup_reviews r where id=bx);end if;
+ if (select merged_into from private.crm_guests where id=gb) is distinct from ga then raise exception 'repoint race: merge rolled back';end if;
+ raise notice 'PASS: dup repoint race';
 end $$;
 
 -- dup owner only: не-владелец со всеми правами на гостей не видит пары и не решает; функции — только для authenticated.

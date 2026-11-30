@@ -46,6 +46,8 @@ create index payroll_station_marks_employee_idx on public.payroll_station_marks(
 create index payroll_station_marks_station_idx on public.payroll_station_marks(account_id,station_id);
 create index payroll_station_marks_shift_idx on public.payroll_station_marks(shift_id) where shift_id is not null;
 create index payroll_station_marks_day_idx on public.payroll_station_marks(venue_id,business_date);
+-- Отметки человека за день (выбор смены, «уже отметились»).
+create index payroll_station_marks_employee_day_idx on public.payroll_station_marks(employee_id,business_date);
 create index payroll_station_marks_created_by_idx on public.payroll_station_marks(created_by) where created_by is not null;
 alter table public.payroll_station_marks enable row level security;
 -- Пользователям — только через функции; сервер (загрузка дня) читает ключом сервиса.
@@ -53,7 +55,8 @@ revoke all on public.payroll_station_marks from public,anon,authenticated;
 
 -- 2. Кто вводит ПИН. Сотрудник — с карточкой зарплаты этого заведения (employee_id) или без
 -- неё (null); подменный — без учётной записи (user_id null). Подменный, у которого есть
--- учётная запись с тем же ПИНом, — тот же человек: одна строка.
+-- учётная запись с тем же ПИНом, — тот же человек: одна строка (если эта учётная запись
+-- действует — тот же отбор, что в первой части, иначе подменный остаётся сам по себе).
 create function private.ws_pin_people(p_venue uuid,p_pin text) returns table(user_id uuid,employee_id uuid)
  language sql stable security definer set search_path=public,pg_catalog as $$
  select uvr.user_id,pe.id from public.user_venue_roles uvr
@@ -66,8 +69,9 @@ create function private.ws_pin_people(p_venue uuid,p_pin text) returns table(use
  select null::uuid,e.id from public.payroll_employees e
   where e.venue_id=p_venue and e.casual and e.active
     and e.quickresto_pin is not null and e.quickresto_pin=p_pin
-    and not exists(select 1 from public.user_venue_roles x
-     where x.user_id=e.local_user_id and x.venue_id=e.venue_id and x.status='active' and x.fired_at is null and x.terminal_pin=p_pin)
+    and not exists(select 1 from public.user_venue_roles x join auth.users xu on xu.id=x.user_id
+     where x.user_id=e.local_user_id and x.venue_id=e.venue_id and x.status='active' and x.fired_at is null and x.terminal_pin=p_pin
+       and (xu.banned_until is null or xu.banned_until<=now()))
 $$;
 
 -- Вход по ПИНу (456): тот же отбор, только учётные записи — подменный на станцию не входит.
@@ -82,10 +86,12 @@ $$;
 -- смена и приход сотрудника считается по станции; иначе ничего не делает.
 --
 -- Рабочий день — станции (crm_venue_today): отметка в 00:30 относится к вчерашнему дню.
--- Смена — ближайшая по началу неотмеченная опубликованная смена человека в этот рабочий
--- день. Нет неотмеченных — «уже отметились» (время последней отметки дня). Отметка без смены
--- за день уже есть — тоже «уже»: когда управляющий поставит смену, она привяжется к той
--- отметке, второй приход на ту же смену не нужен.
+-- Смена — опубликованная неотмеченная смена человека в этот рабочий день, которая ещё не
+-- кончилась и начинается не позже чем через 4 часа; из таких — самая ранняя. Закончившаяся
+-- смена и смена далеко впереди не берутся: случайный повторный ввод ПИНа не «приходит»
+-- на вторую смену дня раньше времени. Подходящей нет: отметка за день уже есть — «уже
+-- отметились» (время последней отметки), нет — отметка без смены. Отметка без смены не
+-- мешает потом отметиться на смену, которую поставили позже.
 create function private.ws_check_in_mark(p_station uuid,p_user uuid,p_employee uuid,p_self boolean) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare w private.workstations;e public.payroll_employees;d date;b record;sh uuid;m public.payroll_station_marks;
@@ -98,18 +104,20 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
  select * into b from private.ws_day_bounds(w.venue_id,d);
  select s.id into sh from public.schedule_shifts s
   where s.venue_id=w.venue_id and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
+    and s.ends_at>now() and s.starts_at-interval '4 hours'<=now()
     and (s.payroll_employee_id=e.id or (coalesce(p_user,e.local_user_id) is not null and s.user_id=coalesce(p_user,e.local_user_id)))
     and not exists(select 1 from public.payroll_station_marks x where x.employee_id=e.id and x.shift_id=s.id)
-  order by abs(extract(epoch from s.starts_at-now())),s.starts_at,s.id
+  order by s.starts_at,s.id
   limit 1;
  if p_self and (sh is null or private.payroll_attendance_source(e.id,d) is distinct from 'workstation') then
   return jsonb_build_object('status','skipped');
  end if;
- select * into m from public.payroll_station_marks x
-  where x.employee_id=e.id and x.business_date=d and (sh is null or x.shift_id is null)
-  order by x.marked_at desc,x.fact_id desc limit 1;
+ if sh is null then
+  select * into m from public.payroll_station_marks x
+   where x.employee_id=e.id and x.business_date=d
+   order by x.marked_at desc,x.fact_id desc limit 1;
+ end if;
  if m.id is not null then
-  if p_self then return jsonb_build_object('status','skipped');end if;
   st:='already';
  else
   insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,station_id,created_by)
@@ -161,6 +169,8 @@ declare t jsonb;w private.workstations;n integer;p record;begin
  end if;
  select * into p from private.ws_pin_people(w.venue_id,p_pin);
  if p.employee_id is null then
+  -- Как любой неуспех ПИНа (456) — в счёт неудач.
+  perform private.ws_pin_fail(w.id,p_ip);
   return jsonb_build_object('error','Обратитесь к управляющему: вас нет в зарплатном учёте');
  end if;
  return private.ws_check_in_mark(w.id,p.user_id,p.employee_id,false);
@@ -183,13 +193,16 @@ declare w private.workstations;e uuid;begin
 end $$;
 
 -- 6. ПИН: 4 цифры и свободен в заведении. Проверяется только новое или изменённое непустое
--- значение. Занят — у другого действующего сотрудника или подменного (тот же отбор, что у
+-- значение. INSERT … ON CONFLICT (импорт Quick Resto при подключении) вызывает триггер
+-- вставки до проверки конфликта: ПИН, уже сохранённый у этой же строки, не проверяется. Занят — у другого действующего сотрудника или подменного (тот же отбор, что у
 -- входа и отметки). Блокировка заведения — чтобы два одновременных сохранения не заняли один ПИН.
 create function private.ws_pin_guard_staff() returns trigger
  language plpgsql security definer set search_path=public,pg_catalog as $$
 begin
  if new.terminal_pin is null or new.terminal_pin='' then return new;end if;
  if tg_op='UPDATE' and new.terminal_pin is not distinct from old.terminal_pin then return new;end if;
+ if tg_op='INSERT' and exists(select 1 from public.user_venue_roles x
+   where x.user_id=new.user_id and x.venue_id=new.venue_id and x.terminal_pin=new.terminal_pin) then return new;end if;
  if new.terminal_pin!~'^[0-9]{4}$' then raise exception 'ПИН — 4 цифры';end if;
  perform pg_advisory_xact_lock(hashtextextended('ws_pin:'||new.venue_id::text,0));
  if exists(select 1 from private.ws_pin_people(new.venue_id,new.terminal_pin) p
@@ -203,8 +216,11 @@ end $$;
 create function private.ws_pin_guard_casual() returns trigger
  language plpgsql security definer set search_path=public,pg_catalog as $$
 begin
- if new.quickresto_pin is null or new.quickresto_pin='' then return new;end if;
+ -- ПИН кассы, оставшийся у карточки после перевода подменного в штат (412), не используется.
+ if not new.casual or new.quickresto_pin is null or new.quickresto_pin='' then return new;end if;
  if tg_op='UPDATE' and new.quickresto_pin is not distinct from old.quickresto_pin then return new;end if;
+ if tg_op='INSERT' and exists(select 1 from public.payroll_employees x
+   where x.id=new.id and x.quickresto_pin=new.quickresto_pin) then return new;end if;
  if new.quickresto_pin!~'^[0-9]{4}$' then raise exception 'ПИН — 4 цифры';end if;
  perform pg_advisory_xact_lock(hashtextextended('ws_pin:'||new.venue_id::text,0));
  if exists(select 1 from private.ws_pin_people(new.venue_id,new.quickresto_pin) p

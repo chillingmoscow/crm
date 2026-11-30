@@ -50,7 +50,8 @@ end $$;
 -- Фикстура: заведение vh, где сейчас 00:xx по местному времени (рабочий день с 09:00 —
 -- значит, ещё вчерашний), и vo. Станция w с ключом k.
 --   uh — хостес (доступ к станции), ПИН 5101, смена D 22:00–04:00;
---   us — сотрудник, ПИН 5102, две смены: D 12:00–18:00 и D 22:00–04:00;
+--   us — сотрудник, ПИН 5102: закончившаяся смена D 12:00–18:00, смена «сейчас» (началась
+--        10 минут назад) и смена через 5 часов;
 --   un — сотрудник без смены, ПИН 5103;   ux — сотрудник без карточки зарплаты, ПИН 5104;
 --   ec — подменный, ПИН кассы 5105, смена D 20:00–02:00;
 --   ud — сотрудник с ПИНом 5106 и подменный ecd с тем же ПИНом (старые данные).
@@ -58,7 +59,7 @@ do $$
 declare o uuid;a uuid;vh uuid;vo uuid;rh uuid;rs uuid;w uuid;h int;tz text;d date;pm uuid;
  uh uuid:=gen_random_uuid();us uuid:=gen_random_uuid();un uuid:=gen_random_uuid();ux uuid:=gen_random_uuid();ud uuid:=gen_random_uuid();
  eh uuid;es uuid;en uuid;ed uuid;ec uuid;ecd uuid;
- sh uuid;s1 uuid;s2 uuid;sc uuid;begin
+ sh uuid;s0 uuid;s1 uuid;s2 uuid;sc uuid;begin
  select id into o from auth.users where email='owner@test.com';
  perform set_config('request.jwt.claim.sub',o::text,true),
   set_config('request.jwt.claims',jsonb_build_object('sub',o,'role','authenticated')::text,true),set_config('app.ctx_ready','0',true);
@@ -101,9 +102,11 @@ declare o uuid;a uuid;vh uuid;vo uuid;rh uuid;rs uuid;w uuid;h int;tz text;d dat
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
   (vh,uh,rh,'QA вечер',(d::timestamp+interval '22 hours') at time zone tz,(d::timestamp+interval '28 hours') at time zone tz,true)returning id into sh;
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
-  (vh,us,rs,'QA день',(d::timestamp+interval '12 hours') at time zone tz,(d::timestamp+interval '18 hours') at time zone tz,true)returning id into s1;
+  (vh,us,rs,'QA день',(d::timestamp+interval '12 hours') at time zone tz,(d::timestamp+interval '18 hours') at time zone tz,true)returning id into s0;
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
-  (vh,us,rs,'QA вечер 2',(d::timestamp+interval '22 hours') at time zone tz,(d::timestamp+interval '28 hours') at time zone tz,true)returning id into s2;
+  (vh,us,rs,'QA сейчас',now()-interval '10 minutes',now()+interval '3 hours',true)returning id into s1;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (vh,us,rs,'QA позже',now()+interval '5 hours',now()+interval '10 hours',true)returning id into s2;
  -- Черновик и смена прошлого рабочего дня не отмечаются.
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
   (vh,un,rs,'QA черновик',(d::timestamp+interval '20 hours') at time zone tz,(d::timestamp+interval '26 hours') at time zone tz,false),
@@ -116,7 +119,7 @@ declare o uuid;a uuid;vh uuid;vo uuid;rh uuid;rs uuid;w uuid;h int;tz text;d dat
  insert into public.payroll_source_days(venue_id,account_id,business_date,state)values(vh,a,d,'complete');
  perform set_config('test.'||k,v::text,true)from(values('o',o),('a',a),('vh',vh),('vo',vo),('rh',rh),('rs',rs),
   ('uh',uh),('us',us),('un',un),('ux',ux),('ud',ud),('eh',eh),('es',es),('en',en),('ed',ed),('ec',ec),('ecd',ecd),
-  ('sh',sh),('s1',s1),('s2',s2),('sc',sc),('w',w))x(k,v);
+  ('sh',sh),('s0',s0),('s1',s1),('s2',s2),('sc',sc),('w',w))x(k,v);
  perform set_config('test.d',d::text,true);
 end $$;
 
@@ -171,26 +174,46 @@ do $$declare r jsonb;m public.payroll_station_marks;n bigint;begin
  raise notice 'PASS: staff mark';
 end $$;
 
--- Две смены в рабочий день: первая отметка — ближайшая (вечерняя), вторая — оставшаяся; дальше «уже».
-do $$declare r jsonb;begin
+-- Несколько смен в рабочий день: закончившаяся не берётся, идущая — да; повторный ввод через
+-- минуту — «уже», а не приход на смену через 5 часов; следующая смена отмечается не раньше
+-- чем за 4 часа до начала.
+do $$declare r jsonb;t timestamptz;begin
  r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'first of two shifts: '||r::text);
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s1'),'current shift: '||r::text);
+ -- Отметка была минуту назад.
+ update public.payroll_station_marks set marked_at=marked_at-interval '1 minute' where employee_id=pg_temp.id('es') returning marked_at into t;
  r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s1'),'second of two shifts: '||r::text);
+ perform pg_temp.ok(r->>'status'='already' and (r->>'markedAt')::timestamptz=t and (r->>'shiftId')::uuid=pg_temp.id('s1'),'repeat after a minute: '||r::text);
+ perform pg_temp.ok(pg_temp.marks(pg_temp.id('es'))=1,'repeat after a minute wrote a mark');
+ -- Следующая смена начинается через 4 ч 1 мин — ещё рано; через 4 ч — уже можно.
+ update public.schedule_shifts set starts_at=now()+interval '4 hours 1 minute' where id=pg_temp.id('s2');
  r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='already','third mark: '||r::text);
- perform pg_temp.ok(pg_temp.marks(pg_temp.id('es'))=2,'two shifts → two marks');
- raise notice 'PASS: two shifts';
+ perform pg_temp.ok(r->>'status'='already','next shift more than 4 h ahead: '||r::text);
+ update public.schedule_shifts set starts_at=now()+interval '4 hours' where id=pg_temp.id('s2');
+ r:=pg_temp.mark('5102');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'next shift 4 h ahead: '||r::text);
+ r:=pg_temp.mark('5102');
+ perform pg_temp.ok(r->>'status'='already' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'all shifts marked: '||r::text);
+ perform pg_temp.ok(pg_temp.marks(pg_temp.id('es'))=2
+  and not exists(select 1 from public.payroll_station_marks where shift_id=pg_temp.id('s0')),'ended shift marked / marks count');
+ raise notice 'PASS: several shifts';
 end $$;
 
--- Без смены (черновик и вчерашняя не в счёт): отметка без смены, повтор — «уже».
-do $$declare r jsonb;begin
+-- Без смены (черновик и вчерашняя не в счёт): отметка без смены, повтор — «уже». Смена,
+-- поставленная потом, отмечается: отметка без смены этому не мешает.
+do $$declare r jsonb;s uuid;begin
  r:=pg_temp.mark('5103');
  perform pg_temp.ok(r->>'status'='marked' and r->'shiftId'='null'::jsonb and r->>'name'='Пётр' and r->>'gender'='male','no shift: '||r::text);
  perform pg_temp.ok((select shift_id is null and business_date=pg_temp.d() from public.payroll_station_marks where employee_id=pg_temp.id('en')),'no-shift row');
  r:=pg_temp.mark('5103');
  perform pg_temp.ok(r->>'status'='already','no shift repeat: '||r::text);
  perform pg_temp.ok(pg_temp.marks(pg_temp.id('en'))=1,'no shift repeat wrote a mark');
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),pg_temp.id('un'),pg_temp.id('rs'),'QA поставили',now()-interval '5 minutes',now()+interval '5 hours',true)returning id into s;
+ r:=pg_temp.mark('5103');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=s,'shift added after a shiftless mark: '||r::text);
+ r:=pg_temp.mark('5103');
+ perform pg_temp.ok(r->>'status'='already' and pg_temp.marks(pg_temp.id('en'))=2,'repeat after shift mark: '||r::text);
  raise notice 'PASS: no shift';
 end $$;
 
@@ -208,7 +231,7 @@ do $$declare r jsonb;begin
 end $$;
 
 -- Отказы: неверный ПИН (в счёт), совпавший ПИН (в счёт, ничего не пишется), без карточки
--- зарплаты, формат, блокировка ввода, чужой ключ.
+-- зарплаты (в счёт), формат, блокировка ввода, чужой ключ.
 do $$declare r jsonb;f int;begin
  f:=pg_temp.fails_n();
  r:=pg_temp.mark('0000');
@@ -217,9 +240,9 @@ do $$declare r jsonb;f int;begin
  perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему' and pg_temp.fails_n()=f+2,'shared PIN: '||r::text);
  perform pg_temp.ok(pg_temp.marks(pg_temp.id('ed'))=0 and pg_temp.marks(pg_temp.id('ecd'))=0,'shared PIN wrote a mark');
  r:=pg_temp.mark('5104');
- perform pg_temp.ok(r->>'error'='Обратитесь к управляющему: вас нет в зарплатном учёте' and pg_temp.fails_n()=f+2,'no payroll card: '||r::text);
+ perform pg_temp.ok(r->>'error'='Обратитесь к управляющему: вас нет в зарплатном учёте' and pg_temp.fails_n()=f+3,'no payroll card: '||r::text);
  r:=pg_temp.mark('51a1');
- perform pg_temp.ok(r->>'error'='Введите ПИН из 4 цифр' and pg_temp.fails_n()=f+2,'malformed PIN: '||r::text);
+ perform pg_temp.ok(r->>'error'='Введите ПИН из 4 цифр' and pg_temp.fails_n()=f+3,'malformed PIN: '||r::text);
  r:=public.workstation_check_in(pg_temp.id('w'),pg_temp.h('nope'),'5101','10.3.3.3');
  perform pg_temp.ok(r->>'error'='Станция не узнана','foreign key: '||r::text);
  update private.workstations set pin_locked_until=now()+interval '3 minutes' where id=pg_temp.id('w');
@@ -248,7 +271,7 @@ do $$declare r jsonb;s3 uuid;tz text;begin
  perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('eh'))=1,'self mark twice: '||r::text);
  -- Без смены сегодня вход отметку не создаёт.
  r:=public.workstation_check_in_self(pg_temp.id('un'),pg_temp.id('w'));
- perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('en'))=1,'self mark without shift: '||r::text);
+ perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('en'))=2,'self mark without unmarked shift: '||r::text);
  -- Без карточки зарплаты и на неизвестной станции — ничего.
  r:=public.workstation_check_in_self(pg_temp.id('ux'),pg_temp.id('w'));
  perform pg_temp.ok(r->>'status'='skipped','self mark without payroll card: '||r::text);
@@ -279,15 +302,35 @@ do $$declare ro uuid;begin
  update public.user_venue_roles set terminal_pin='' where user_id=pg_temp.id('un') and venue_id=pg_temp.id('vh');
  insert into public.roles(venue_id,name,code)values(pg_temp.id('vo'),'QA other','qa_ci_other')returning id into ro;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(pg_temp.id('us'),pg_temp.id('vo'),ro,'active','5101');
+ -- Импорт при подключении: ПИН отклонён — строка добавляется без ПИНа (повтор без terminal_pin).
+ perform pg_temp.fails(format('insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(%L,%L,%L,%L,%L)'
+  ||' on conflict(user_id,venue_id) do update set terminal_pin=excluded.terminal_pin',pg_temp.id('uh'),pg_temp.id('vo'),ro,'active','5101'),
+  'Этот ПИН уже занят в заведении');
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(pg_temp.id('uh'),pg_temp.id('vo'),ro,'active')
+  on conflict(user_id,venue_id) do update set role_id=excluded.role_id,status=excluded.status;
+ perform pg_temp.ok((select terminal_pin is null from public.user_venue_roles where user_id=pg_temp.id('uh') and venue_id=pg_temp.id('vo')),'import without PIN');
  update public.user_venue_roles set fired_at=now() where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh');
  update public.user_venue_roles set terminal_pin='5104' where user_id=pg_temp.id('un') and venue_id=pg_temp.id('vh');
  update public.payroll_employees set quickresto_pin='5198' where id=pg_temp.id('ec');
+ -- Повторный импорт Quick Resto (upsert) с ПИНом, уже сохранённым у этой строки, — даже со
+ -- старым совпавшим (5106 у ud и подменного ecd) — без отказа; новый занятый — отказ.
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)
+  values(pg_temp.id('ud'),pg_temp.id('vh'),pg_temp.id('rs'),'active','5106')
+  on conflict(user_id,venue_id) do update set role_id=excluded.role_id,status=excluded.status,terminal_pin=excluded.terminal_pin;
+ perform pg_temp.fails(format('insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(%L,%L,%L,%L,%L)'
+  ||' on conflict(user_id,venue_id) do update set terminal_pin=excluded.terminal_pin',
+  pg_temp.id('ud'),pg_temp.id('vh'),pg_temp.id('rs'),'active','5101'),'Этот ПИН уже занят в заведении');
+ -- ПИН кассы у карточки не-подменного (осталась после перевода в штат) не проверяется.
+ update public.payroll_employees set quickresto_pin='5101' where id=pg_temp.id('eh');
  -- Свой же ПИН (без изменения) и правка другого поля со старым неверным ПИНом — без отказа.
  update public.user_venue_roles set terminal_pin='5101' where user_id=pg_temp.id('uh') and venue_id=pg_temp.id('vh');
  set local session_replication_role=replica;
  update public.user_venue_roles set terminal_pin='77' where user_id=pg_temp.id('ud') and venue_id=pg_temp.id('vh');
  set local session_replication_role=origin;
  update public.user_venue_roles set status='active' where user_id=pg_temp.id('ud') and venue_id=pg_temp.id('vh');
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)
+  values(pg_temp.id('ud'),pg_temp.id('vh'),pg_temp.id('rs'),'active','77')
+  on conflict(user_id,venue_id) do update set terminal_pin=excluded.terminal_pin;
  -- Подменный со старым совпавшим ПИНом: правка другого поля проходит.
  update public.payroll_employees set role_name='Раннер 2' where id=pg_temp.id('ecd');
  raise notice 'PASS: pin triggers';

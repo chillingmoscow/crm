@@ -84,6 +84,7 @@ export type NotionImportPlan = {
     reviewPairs: number;
     notes: number;
     photos: number;
+    /** Страницы с именем, но без телефона: не переносятся. */
     noPhone: number;
     /** Страницы без имени: не переносятся. */
     noName: number;
@@ -445,7 +446,7 @@ function clusterRow(members: Prepared[]): Omit<ImportRow, "guestId"> {
 
 /**
  * План переноса:
- * 1. Страница без телефона — отдельная строка, гостя базы не ищем.
+ * 1. Страницы без имени или без телефона не переносятся (решения владельца 30.11.2026).
  * 2. Страницы с одним телефоном — кластеры по порядку создания: страница входит в кластер,
  *    только если имя совпадает с каждой его страницей (кластер — не больше 20 страниц).
  * 3. Кластер → одна строка: анкеты склеиваются от ранней страницы, имя — самое длинное.
@@ -465,19 +466,17 @@ export function planNotionImport(cards: NotionGuestCard[], crm: CrmGuestRef[]): 
     ids.add(normId(c.id));
   }
   const all: Prepared[] = cards.map((card) => ({ card, row: cardToRow(card), t: Date.parse(iso(card.createdTime)) }));
-  // Страницы без имени не переносим (решение владельца 30.11.2026): это пустые заготовки резервов.
-  const prepared: Prepared[] = all
-    .filter((p) => p.row.name !== "")
+  // Страницы без имени или без телефона не переносим (решения владельца 30.11.2026): пустые
+  // заготовки резервов и гости, с которыми не связаться и которых не узнать по визитам.
+  const named = all.filter((p) => p.row.name !== "");
+  const prepared: Prepared[] = named
+    .filter((p) => p.row.phoneKey !== null)
     .sort((x, y) => x.t - y.t || (x.card.id < y.card.id ? -1 : x.card.id > y.card.id ? 1 : 0));
 
   const clusters: Prepared[][] = [];
   const byPhone = new Map<string, Prepared[][]>();
   for (const p of prepared) {
-    const key = p.row.phoneKey;
-    if (!key) {
-      clusters.push([p]);
-      continue;
-    }
+    const key = p.row.phoneKey!;
     const group = byPhone.get(key) ?? [];
     byPhone.set(key, group);
     const home = group.find((c) => c.length < IDS_MAX && c.every((m) => namesMatch(m.row.name, p.row.name)));
@@ -545,8 +544,8 @@ export function planNotionImport(cards: NotionGuestCard[], crm: CrmGuestRef[]): 
       reviewPairs: reviews.length,
       notes: rows.reduce((s, r) => s + r.notes.length, 0),
       photos: rows.reduce((s, r) => s + r.photos.length, 0),
-      noPhone: prepared.filter((p) => !p.row.phoneKey).length,
-      noName: all.length - prepared.length,
+      noPhone: named.length - prepared.length,
+      noName: all.length - named.length,
       crowdedPhones,
     },
   };

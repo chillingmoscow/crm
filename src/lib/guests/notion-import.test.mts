@@ -244,14 +244,16 @@ test("planNotionImport: гость CRM достаётся одному клас�
   ]);
 });
 
-test("planNotionImport no phone", () => {
+test("planNotionImport: без телефона — не переносится", () => {
   const plan = planNotionImport(
-    [card({ "Имя / Фамилия": "Олег" }), card({ "Имя / Фамилия": "Олег", "Телефон": "+7 926 000-11-22" })],
+    [card({ "Имя / Фамилия": "Олег" }), card({ "Имя / Фамилия": "Олег", "Телефон": "нет" }), card({ "Имя / Фамилия": "Олег", "Телефон": "+7 926 000-11-22" })],
     [],
   );
-  assert.equal(plan.rows.length, 2);
-  assert.equal(plan.stats.noPhone, 1);
-  assert.ok(plan.rows.every((r) => r.guestId === null));
+  assert.equal(plan.rows.length, 1);
+  assert.equal(plan.stats.cards, 3);
+  assert.equal(plan.stats.noPhone, 2);
+  assert.equal(plan.stats.mergedCards, 0);
+  assert.equal(plan.rows[0].patch.contacts, "+7 926 000-11-22");
 });
 
 test("planNotionImport: без имени — не переносится", () => {
@@ -271,10 +273,12 @@ test("planNotionImport: без имени — не переносится", () =
 test("planNotionImport: «Компания» — знакомые между кластерами, без пар внутри", () => {
   const a = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE }, { id: "p-a" });
   const b = card({ "Имя / Фамилия": "Иван Петров", "Телефон": PHONE, "Компания": ["p-a", "p-c", "p-missing"] }, { id: "p-b" });
-  const c = card({ "Имя / Фамилия": "Мария", "Компания": ["p-b", "p-a"] }, { id: "p-c" });
+  const c = card({ "Имя / Фамилия": "Мария", "Телефон": "+7 926 000-11-22", "Компания": ["p-b", "p-a"] }, { id: "p-c" });
   // id связи без дефисов (как бывает в выгрузке Notion) — та же страница.
-  const d = card({ "Имя / Фамилия": "Олег", "Компания": ["PC"] }, { id: "p-d" });
-  const plan = planNotionImport([a, b, c, d], []);
+  const d = card({ "Имя / Фамилия": "Олег", "Телефон": "+7 926 000-33-44", "Компания": ["PC"] }, { id: "p-d" });
+  // Страница без телефона не переносится — связь с ней пропадает.
+  const e = card({ "Имя / Фамилия": "Пётр", "Компания": ["p-a"] }, { id: "p-e" });
+  const plan = planNotionImport([a, b, c, d, e], []);
   assert.equal(plan.rows.length, 3);
   assert.deepEqual(plan.friends, [{ a: "p-a", b: "p-c" }, { a: "p-c", b: "p-d" }]);
 });
@@ -283,7 +287,7 @@ test("planNotionImport: строки проходят проверку RPC, фо
   const cards = [
     card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "Комментарий": "a".repeat(1200), "Авто": "a1" }, { photos: ["1.jpg"] }),
     card({ "Имя / Фамилия": "Иван Петров", "Телефон": PHONE, "День рождения": "1990-02-28T00:00:00.000+03:00", "Авто": "A1, b2", "Face ID": "Face ID" }),
-    card({ "Имя / Фамилия": "Ольга", "Исключение": true, "Лояльность": [], "Тип личности": Array.from({ length: 60 }, (_, i) => `t${i}`) }),
+    card({ "Имя / Фамилия": "Ольга", "Телефон": "+7 926 000-55-66", "Исключение": true, "Лояльность": [], "Тип личности": Array.from({ length: 60 }, (_, i) => `t${i}`) }),
   ];
   const plan = planNotionImport(cards, []);
   for (const r of plan.rows) {
@@ -305,15 +309,16 @@ test("stats", () => {
     card({ "Имя / Фамилия": "Иван Петров", "Телефон": PHONE }),
     card({ "Имя / Фамилия": "Мария", "Телефон": PHONE }),
     card({ "Имя / Фамилия": "Олег" }),
+    card({ "Имя / Фамилия": "Олег", "Телефон": "+7 926 000-11-22" }),
   ];
   const plan = planNotionImport(cards, [{ id: guestId, name: "Иван", phoneKey: KEY }]);
   const s = plan.stats;
-  assert.equal(s.cards, 4);
+  assert.equal(s.cards, 5);
   assert.equal(s.rows, plan.rows.length);
   assert.equal(s.rows, 3);
   assert.equal(s.created + s.enriched, s.rows);
   assert.equal(s.enriched, 1);
-  assert.equal(s.mergedCards, s.cards - s.rows);
+  assert.equal(s.mergedCards, s.cards - s.noName - s.noPhone - s.rows);
   assert.equal(s.reviewPairs, plan.reviews.length);
   assert.equal(s.notes, 1);
   assert.equal(s.photos, 2);
@@ -432,5 +437,5 @@ test("planNotionImport: пары на номере — звездой, загл�
 test("planNotionImport: пустой или длинный id страницы — ошибка", () => {
   assert.throws(() => planNotionImport([card({ "Имя / Фамилия": "Иван" }, { id: " " })], []), /id страницы/);
   assert.throws(() => planNotionImport([card({ "Имя / Фамилия": "Иван" }, { id: "x".repeat(201) })], []), /id страницы/);
-  assert.equal(planNotionImport([card({ "Имя / Фамилия": "Иван" }, { id: "x".repeat(200) })], []).rows.length, 1);
+  assert.equal(planNotionImport([card({ "Имя / Фамилия": "Иван", "Телефон": PHONE }, { id: "x".repeat(200) })], []).rows.length, 1);
 });

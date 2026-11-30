@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { AtSign, CalendarClock, Gem, Heart, Mail, MessageCircle, Phone, Quote, ScanFace, Send, StickyNote } from "lucide-react";
+import { AtSign, CalendarClock, Car, Gem, Heart, Mail, MessageCircle, Phone, Quote, ScanFace, Send, StickyNote } from "lucide-react";
 import { DrawerSection, DrawerSummary, DrawerSummaryItem } from "@/components/ui/drawer-blocks";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Просмотр карточки гостя («Детали») блоками: метки (постоянный, Face ID), «Контакты»
- * (иконки, сердечко — предпочтительный способ связи), «О госте» (заметка, день рождения,
+ * (иконки, сердечко — предпочтительный способ связи), «Машины» (номера для пропуска), «О госте» (заметка, день рождения,
  * анкета), «Визиты», «Исключения из правил». Пустые поля и пустые блоки не показываем.
  */
 
@@ -104,6 +104,19 @@ export function GuestDetails({ detail }: { detail: GuestDetail }) {
         </DrawerSection>
       )}
 
+      {detail.canDetails && (d.cars?.length ?? 0) > 0 && (
+        <DrawerSection title="Машины">
+          <span className="flex flex-wrap gap-2">
+            {d.cars!.map((c) => (
+              <span key={c} className="inline-flex h-7 items-center gap-1.5 rounded-md bg-muted px-2.5 font-mono text-[13px] tracking-wide">
+                <Car className="size-3.5 text-muted-foreground" aria-hidden />
+                {c}
+              </span>
+            ))}
+          </span>
+        </DrawerSection>
+      )}
+
       {((detail.canDetails && d.note) || about.length > 0) && (
         <DrawerSection title="О госте">
           {detail.canDetails && d.note && (
@@ -135,7 +148,7 @@ export function GuestDetails({ detail }: { detail: GuestDetail }) {
       {d.sourceMissing && (
         <p className="text-sm text-muted-foreground">Гостя нет в текущем полном списке Quick Resto. Карточка сохранена.</p>
       )}
-      {marks.length === 0 && contacts.length === 0 && !other && about.length === 0 && !lastVisit && !d.note && (
+      {marks.length === 0 && contacts.length === 0 && !other && !(d.cars?.length) && about.length === 0 && !lastVisit && !d.note && (
         <p className="text-sm text-muted-foreground">О госте пока ничего не записано.</p>
       )}
     </div>

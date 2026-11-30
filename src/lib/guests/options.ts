@@ -116,3 +116,13 @@ export const CONTACT_LABEL: Record<ContactKind, string> = {
   instagram: "Instagram",
   email: "Email",
 };
+
+/** Номер машины как его хранят резерв и гость: без пробелов, заглавными («а123вс 77» → «А123ВС77»), до 20 знаков. */
+export const PLATE_MAX = 20;
+export function normalizePlate(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, "").slice(0, PLATE_MAX);
+}
+/** Номера машин гостя: без пустых и повторов, не больше 20 (как проверяет база). */
+export function normalizePlates(list: readonly string[]): string[] {
+  return [...new Set(list.map(normalizePlate).filter(Boolean))].slice(0, 20);
+}

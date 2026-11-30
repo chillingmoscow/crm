@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { joinContacts, joinName, splitContacts, splitName, toE164, withCurrent } from "./options.ts";
+import { joinContacts, joinName, normalizePlate, normalizePlates, splitContacts, splitName, toE164, withCurrent } from "./options.ts";
 
 test("контакты: телефоны в E.164, остальное — в «Прочее»", () => {
   assert.deepEqual(splitContacts("+7 (916) 111-22-33, @marina_k\n89161112244 рабочий\nMarina@Mail.ru"), {
@@ -38,4 +38,9 @@ test("имя и фамилия: первое слово — имя, осталь
   assert.deepEqual(splitName("Олег"), { first: "Олег", last: "" });
   assert.equal(joinName(" Марина ", " Ковалёва "), "Марина Ковалёва");
   assert.equal(joinName("Олег", ""), "Олег");
+});
+
+test("номера машин: заглавными без пробелов, без пустых и повторов", () => {
+  assert.equal(normalizePlate(" а123вс 77 "), "А123ВС77");
+  assert.deepEqual(normalizePlates(["а123вс77", "А123ВС 77", " ", "o001oo199"]), ["А123ВС77", "O001OO199"]);
 });

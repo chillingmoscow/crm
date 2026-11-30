@@ -483,7 +483,7 @@ export function useGuestCard({
     const editable = Object.fromEntries(
       Object.entries(g.data).filter(
         ([k]) =>
-          (k in guestFields || k === "logins" || k === "faceId") &&
+          (k in guestFields || k === "logins" || k === "faceId" || k === "cars") &&
           !["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"].includes(k),
       ),
     );

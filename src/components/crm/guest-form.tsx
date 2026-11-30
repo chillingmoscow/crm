@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { AtSign, Heart, Mail, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
+import { AtSign, Car, Heart, Mail, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
 import { MultiOptionPicker } from "@/components/shared/multi-option-picker";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -14,7 +14,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   CONTACT_KINDS, CONTACT_LABEL, GUEST_BENEFITS, GUEST_GENDER, GUEST_HOBBIES, GUEST_MOBILITY, GUEST_PERSONALITY,
-  GUEST_SOCIABILITY, MONTHS_GENITIVE, joinContacts, joinName, splitContacts, splitName, withCurrent, type ContactKind,
+  GUEST_SOCIABILITY, MONTHS_GENITIVE, PLATE_MAX, joinContacts, joinName, normalizePlates, splitContacts, splitName, withCurrent,
+  type ContactKind,
 } from "@/lib/guests/options";
 import { cn } from "@/lib/utils";
 import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
@@ -23,7 +24,7 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
  * Форма карточки гостя по разделам: «Основное» (фото, имя, фамилия, пол, день
  * рождения днём и месяцем — год не спрашиваем и не трогаем), «Контакты» (одна кнопка
  * «Добавить» со списком видов: телефон с маской, Telegram, WhatsApp, Instagram, почта;
- * сердечко — предпочтительный способ связи), «О госте» (варианты из базы гостей в
+ * сердечко — предпочтительный способ связи), «Машины» (номера для пропуска), «О госте» (варианты из базы гостей в
  * Notion и заметки), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
  * владелец). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
  * входят: их дадут анализ чеков Quick Resto и Telegram-бот.
@@ -242,6 +243,64 @@ function Contacts({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   );
 }
 
+/**
+ * Машины гостя для пропуска: номер строкой, «Добавить номер», крестик. Номера пишутся
+ * как в резерве — заглавными без пробелов, без повторов, до 20 (`normalizePlates`).
+ */
+function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
+  const [rows, setRows] = useState<{ key: number; value: string }[]>(() => (draft.cars ?? []).map((value, key) => ({ key, value })));
+  const [next, setNext] = useState(() => (draft.cars ?? []).length);
+  const update = (r: { key: number; value: string }[]) => {
+    setRows(r);
+    setDraft((d) => ({ ...d, cars: normalizePlates(r.map((x) => x.value)) }));
+  };
+  return (
+    <DrawerSection
+      title="Машины"
+      description="Для пропуска на парковку"
+      actions={
+        rows.length < 20 ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setRows((r) => [...r, { key: next, value: "" }]);
+              setNext((n) => n + 1);
+            }}
+          >
+            <Plus />
+            Добавить номер
+          </Button>
+        ) : undefined
+      }
+    >
+      {rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Машин пока нет</p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {rows.map((r) => (
+            <div key={r.key} className="flex items-center gap-2">
+              <Car className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <Input
+                aria-label="Номер машины"
+                placeholder="А123ВС77"
+                maxLength={PLATE_MAX + 4}
+                value={r.value}
+                className="min-w-0 flex-1 font-mono uppercase tracking-wide"
+                onChange={(e) => update(rows.map((x) => (x.key === r.key ? { ...x, value: e.target.value } : x)))}
+              />
+              <Button type="button" variant="ghost" size="icon" aria-label="Убрать номер" data-tip="Убрать" onClick={() => update(rows.filter((x) => x.key !== r.key))}>
+                <X />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </DrawerSection>
+  );
+}
+
 export function GuestForm({ draft, setDraft, isNew, canBenefits, photo }: {
   draft: Draft;
   setDraft: SetDraft;
@@ -294,6 +353,7 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo }: {
         </div>
       </DrawerSection>
       <Contacts draft={draft} setDraft={setDraft} />
+      <Cars draft={draft} setDraft={setDraft} />
       <DrawerSection title="О госте">
         <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
         <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronRight, Crown, Gamepad2 } from "lucide-react";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { formatRub } from "@/components/shared/money";
 import { countRu } from "@/lib/format/plural";
 import type { FitRow, TablePair, TableRanking, UnfitRow } from "@/lib/hall/booking";
-import { friendLine, type FriendInHall } from "@/lib/hall/friends";
+import { seatsText, type FriendInHall } from "@/lib/hall/friends";
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { capacityText } from "@/lib/hall/capacity";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
@@ -57,7 +58,24 @@ export function BookingStepTables({
   /** Знакомые гостя за столами сейчас (резерв на сегодня, гость из базы): группой сверху. */
   friends?: FriendInHall[];
 }) {
-  const [showUnfit, setShowUnfit] = useState(false);
+  // Столы, где сидят знакомые гостя: метка «здесь Анна» и такие столы — наверх списка.
+  const friendAt = new Map<string, FriendInHall>();
+  for (const f of friends) for (const id of f.tableIds) if (!friendAt.has(id)) friendAt.set(id, f);
+  const first = <T extends { table: HallTable }>(rows: readonly T[]) =>
+    [...rows].sort((a, b) => Number(friendAt.has(b.table.id)) - Number(friendAt.has(a.table.id)));
+  const fitRows = ranking ? first(ranking.fit) : [];
+  const unfitRows = ranking ? first(ranking.unfit) : [];
+  // Стол знакомого обычно занят им же — тогда «Не подходят» раскрыты сразу, чтобы метку было видно.
+  const friendUnfit = unfitRows.some((r) => friendAt.has(r.table.id));
+  const [showUnfit, setShowUnfit] = useState(friendUnfit);
+  // Список столов мог прийти позже (день грузится): раскрыть один раз, когда метка появилась.
+  const opened = useRef(friendUnfit);
+  useEffect(() => {
+    if (friendUnfit && !opened.current) {
+      opened.current = true;
+      setShowUnfit(true);
+    }
+  }, [friendUnfit]);
 
   return (
     <>
@@ -71,29 +89,6 @@ export function BookingStepTables({
           Стол {prefillMiss.table.code} не подходит:{" "}
           {prefillMiss.row ? unfitText(prefillMiss.row, reservations) : "не используется в этот день"}
         </Warning>
-      )}
-      {ranking && friends.length > 0 && (
-        <DrawerSection title="Знакомые гостя за столами" description="Можно подсадить, если место есть и время не пересекается">
-          <div className="flex flex-col gap-2">
-            {friends.map((f) => {
-              // Стол знакомого отмечается, как любой стол, если подходит на всё время резерва.
-              const fit = f.tableIds.length > 0 && f.tableIds.every((id) => ranking.fit.some((row) => row.table.id === id));
-              const unfit = fit ? null : ranking.unfit.find((row) => f.tableIds.includes(row.table.id)) ?? null;
-              const on = fit && f.tableIds.every((id) => selected.includes(id));
-              return (
-                <RowShell
-                  key={f.reservationId}
-                  on={on}
-                  disabled={!fit}
-                  onClick={() => f.tableIds.filter((id) => selected.includes(id) === on).forEach(onToggle)}
-                  code={f.tables.join("+")}
-                  title={<span className="truncate">{friendLine(f)}</span>}
-                  sub={fit ? "стол свободен на время резерва" : unfit ? unfitText(unfit, reservations) : "занят"}
-                />
-              );
-            })}
-          </div>
-        </DrawerSection>
       )}
       <DrawerSection
         title="Свободные столы"
@@ -112,8 +107,8 @@ export function BookingStepTables({
           </div>
         ) : ranking.fit.length > 0 ? (
           <div className="flex flex-col gap-2">
-            {ranking.fit.map((row) => (
-              <FitTableRow key={row.table.id} row={row} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
+            {fitRows.map((row) => (
+              <FitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
             ))}
           </div>
         ) : ranking.pairs.length === 0 ? (
@@ -148,8 +143,8 @@ export function BookingStepTables({
           </Button>
           <ExpandPanel open={showUnfit}>
             <div className="flex flex-col gap-2 pt-1">
-              {ranking.unfit.map((row) => (
-                <UnfitTableRow key={row.table.id} row={row} reservations={reservations} />
+              {unfitRows.map((row) => (
+                <UnfitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} reservations={reservations} />
               ))}
             </div>
           </ExpandPanel>
@@ -249,7 +244,20 @@ function RowShell({
   );
 }
 
-function FitTableRow({ row, on, onClick }: { row: FitRow; on: boolean; onClick: () => void }) {
+/** Метка на строке стола: здесь сидит знакомый гостя — аватар и «здесь Анна · 2 места». */
+function FriendMark({ friend }: { friend: FriendInHall }) {
+  return (
+    <span
+      className="inline-flex h-6 max-w-[160px] shrink-0 items-center gap-1 rounded-full bg-brand/10 pl-0.5 pr-2 text-xs text-brand"
+      data-tip={`За столом знакомый гостя: ${friend.name}, свободно ${seatsText(friend.free)}`}
+    >
+      <PersonAvatar name={friend.name} src={friend.photoUrl} size="sm" interactive={false} />
+      <span className="truncate">здесь {friend.name.split(/\s+/)[0]}</span>
+    </span>
+  );
+}
+
+function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; onClick: () => void; friend?: FriendInHall }) {
   const t = row.table;
   return (
     <RowShell
@@ -272,6 +280,7 @@ function FitTableRow({ row, on, onClick }: { row: FitRow; on: boolean; onClick: 
       }
       aside={
         <span className="flex shrink-0 flex-wrap justify-end gap-1">
+          {friend && <FriendMark friend={friend} />}
           {row.favourite && <StatusBadge tone="info">любимый стол</StatusBadge>}
           {row.fit === "sized" && <StatusBadge tone="success">по размеру</StatusBadge>}
           {row.fit === "crowded" && <StatusBadge tone="warning">тесно</StatusBadge>}
@@ -314,7 +323,7 @@ export function unfitText(row: UnfitRow, reservations: HallDayReservation[]): st
   }
 }
 
-function UnfitTableRow({ row, reservations }: { row: UnfitRow; reservations: HallDayReservation[] }) {
+function UnfitTableRow({ row, reservations, friend }: { row: UnfitRow; reservations: HallDayReservation[]; friend?: FriendInHall }) {
   const t = row.table;
   return (
     <RowShell
@@ -323,6 +332,7 @@ function UnfitTableRow({ row, reservations }: { row: UnfitRow; reservations: Hal
       code={t.code}
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
       sub={`${guestsOf(t)} · ${unfitText(row, reservations)}`}
+      aside={friend ? <FriendMark friend={friend} /> : undefined}
     />
   );
 }

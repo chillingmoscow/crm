@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Clock, Crown, Gamepad2, Minus, Plus, Search, UserPlus, Users, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, Minus, Plus, Search, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
+import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -11,7 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { tableFit } from "@/lib/hall/capacity";
-import { friendLine, friendsInHall, type FriendInHall } from "@/lib/hall/friends";
+import { friendChipText, friendLine, friendsInHall, seatsText, type FriendInHall } from "@/lib/hall/friends";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { GuestHit } from "@/lib/hall/map";
@@ -191,7 +192,8 @@ export function SeatPopover({
             Гость <span className="font-normal text-muted-foreground">необязательно</span>
           </div>
           {guest ? <PickedGuest guest={guest} onClear={() => setGuest(null)} /> : <GuestSearch onPick={setGuest} />}
-          {guest && <FriendsToJoin key={guest.id} guest={guest} party={party} onJoined={onClose} />}
+          {/* Без key: один экземпляр на окно — место под чипами раскрывается и сворачивается плавно. */}
+          <FriendsToJoin guest={guest} party={party} onJoined={onClose} />
         </div>
 
         {occupied || closed ? (
@@ -278,18 +280,31 @@ export function SeatPopover({
   );
 }
 
+/** Сколько чипов знакомых видно сразу; остальные — под «+N». */
+const FRIEND_CHIPS = 2;
+
 /**
- * «Знакомые в зале» выбранного гостя: кто из знакомых сейчас за столом и сколько там
- * мест до максимума. «Подсадить» добавляет гостей к резерву знакомого (число гостей
- * резерва + N) — стол знакомого занят, отдельной посадки за ним быть не может. Мест
- * не хватает — кнопки нет. Только с правом на подробности (сервер иначе не отдаёт).
+ * «Знакомые в зале» выбранного гостя — компактными чипами под гостем: аватар, «Анна ·
+ * VIP-1 · 2 места», стрелка. Нажатие на чип подсаживает: добавляет гостей к резерву
+ * знакомого (число гостей + N) — стол знакомого занят, отдельной посадки за ним быть не
+ * может. Мест не хватает — чип серый, без стрелки, с подсказкой. Больше двух — «+N»
+ * раскрывает остальные. Место под чипами появляется плавно (ExpandPanel): окно не
+ * прыгает. Только с правом на подробности (сервер иначе знакомых не отдаёт).
  */
-function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit; party: number; onJoined: () => void }) {
+function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit | null; party: number; onJoined: () => void }) {
   const hall = useHall();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const friends = hall.day.canSeeDetails ? friendsInHall(guest.friendIds, "", hall.occupancy, hall.day.tables) : [];
-  if (friends.length === 0) return null;
+  const [all, setAll] = useState(false);
+  // Другой гость — свёрнутый список и без прежней ошибки.
+  const guestId = guest?.id ?? null;
+  useEffect(() => {
+    setAll(false);
+    setError(null);
+  }, [guestId]);
+  const friends = guest && hall.day.canSeeDetails ? friendsInHall(guest.friendIds, "", hall.occupancy, hall.day.tables) : [];
+  const shown = all ? friends : friends.slice(0, FRIEND_CHIPS);
+  const rest = friends.length - shown.length;
   const join = async (f: FriendInHall) => {
     const r = hall.occupancy.find((x) => x.id === f.reservationId);
     if (!r || pending) return;
@@ -308,32 +323,53 @@ function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit; party: num
     }
   };
   return (
-    <div className="mt-3 space-y-2">
-      <p className="text-[13px] font-medium">Знакомые в зале</p>
-      <ul className="space-y-1.5">
-        {friends.map((f) => (
-          <li key={f.reservationId} className="flex items-center gap-2 text-[13px]">
-            <span className={cn("min-w-0 flex-1", f.free < party && "text-muted-foreground")}>{friendLine(f)}</span>
-            {f.free >= party && (
-              <Button
+    <ExpandPanel open={friends.length > 0}>
+      <div className="pt-2.5">
+        <p className="mb-1.5 text-xs text-muted-foreground">Знакомые в зале</p>
+        <div className="flex flex-wrap gap-1.5">
+          {shown.map((f) => {
+            const room = f.free >= party;
+            const tip = room
+              ? `Подсадить ${guestCount(party)} к резерву: ${f.name}`
+              : f.free > 0
+                ? `За столом ${f.tables.join(", ")} свободно ${seatsText(f.free)} — гостей больше`
+                : `За столом ${f.tables.join(", ")} мест нет`;
+            return (
+              <button
+                key={f.reservationId}
                 type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0"
-                status={pending === f.reservationId ? "pending" : undefined}
-                disabled={pending !== null}
-                data-tip={`Добавить ${guestCount(party)} к резерву: ${f.name}`}
+                disabled={!room || pending !== null}
+                aria-disabled={!room}
+                aria-label={`${friendLine(f)}. ${tip}`}
+                data-tip={tip}
                 onClick={() => void join(f)}
+                className={cn(
+                  "inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border pl-0.5 pr-2 text-[13px] transition-colors duration-200",
+                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  room ? "hover:border-foreground/25 hover:bg-muted/60" : "cursor-default text-muted-foreground opacity-70",
+                  pending === f.reservationId && "opacity-60",
+                )}
               >
-                <UserPlus />
-                Подсадить
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-      {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
-    </div>
+                <PersonAvatar name={f.name} src={f.photoUrl} size="sm" interactive={false} />
+                <span className="truncate">{friendChipText(f)}</span>
+                {room && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+              </button>
+            );
+          })}
+          {rest > 0 && (
+            <button
+              type="button"
+              onClick={() => setAll(true)}
+              aria-label={`Показать ещё ${rest}`}
+              className="inline-flex h-7 items-center rounded-full border px-2.5 text-[13px] text-muted-foreground transition-colors duration-200 hover:border-foreground/25 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              +{rest}
+            </button>
+          )}
+        </div>
+        {error && <p role="alert" className="mt-1.5 text-[13px] text-destructive">{error}</p>}
+      </div>
+    </ExpandPanel>
   );
 }
 

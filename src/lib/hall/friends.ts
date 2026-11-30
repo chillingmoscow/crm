@@ -5,6 +5,8 @@ import type { HallTable } from "./types.ts";
 export type FriendInHall = {
   reservationId: string;
   name: string;
+  /** Фото знакомого (с правом на базу гостей) — аватар в чипе. */
+  photoUrl: string | null;
   /** Номера столов («VIP-1») и их id — для шага «Стол» нового резерва. */
   tables: string[];
   tableIds: string[];
@@ -33,6 +35,7 @@ export function friendsInHall(
       return {
         reservationId: r.id,
         name: r.guest!.name,
+        photoUrl: r.guest!.photoUrl ?? null,
         tables: own.map((t) => t.code),
         tableIds: own.map((t) => t.id),
         free: Math.max(0, max - r.partySize),
@@ -47,4 +50,16 @@ export function friendLine(f: FriendInHall): string {
   const n = f.free;
   const free = n === 0 ? "мест нет" : `свободно ${n} ${n % 10 === 1 && n % 100 !== 11 ? "место" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "места" : "мест"}`;
   return `${f.name} · ${tables} · ${free}`;
+}
+
+/** Свободных мест словами: «2 места», «нет мест». */
+export function seatsText(n: number): string {
+  if (n <= 0) return "нет мест";
+  const w = n % 10 === 1 && n % 100 !== 11 ? "место" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "места" : "мест";
+  return `${n} ${w}`;
+}
+
+/** Короткая строка чипа: «Анна · VIP-1 · 2 места». */
+export function friendChipText(f: FriendInHall): string {
+  return `${f.name.split(/\s+/)[0]} · ${f.tables.join(", ")} · ${seatsText(f.free)}`;
 }

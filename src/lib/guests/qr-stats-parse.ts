@@ -296,9 +296,11 @@ export function decideCreatedBatch(
 }
 
 /** Одна пачка дат регистрации: карточки, проверка, что Quick Resto отвечает (только если
- * есть 500 и чтение не прервано), решение. `error` — сбой чтения или проверки: после
- * записи `decision.rows` ход завершается им. `truncated` — время кончилось посреди пачки
- * (не сбой). */
+ * есть 500, чтение не прервано и время хода не вышло), решение. `error` — сбой чтения
+ * или проверки: после записи `decision.rows` ход завершается им. `truncated` — время
+ * кончилось посреди пачки (не сбой). Время вышло после карточек, а среди них есть 500, —
+ * Quick Resto не проверяем (ход не тянем за срок): 500 не пишутся, их перечитает
+ * следующий ход, пачка считается недочитанной. */
 export async function runCreatedBatch(input: {
   ids: number[];
   readCard: (id: number) => Promise<unknown | null>;
@@ -308,9 +310,11 @@ export async function runCreatedBatch(input: {
   retryMs?: number;
 }): Promise<{ decision: CreatedBatchDecision; error?: unknown; truncated: boolean }> {
   const { reads, error } = await readCards(input);
+  const hasMissing = error === undefined && reads.some((r) => r.kind === "missing");
+  const late = hasMissing && !input.keepGoing();
   let alive = false,
     outage: unknown;
-  if (error === undefined && reads.some((r) => r.kind === "missing"))
+  if (hasMissing && !late)
     try {
       await input.checkAlive();
       alive = true;
@@ -319,9 +323,12 @@ export async function runCreatedBatch(input: {
     }
   const failure = error !== undefined ? error : outage;
   return {
-    decision: decideCreatedBatch(reads, { alive }),
+    decision: decideCreatedBatch(
+      late ? reads.filter((r) => r.kind !== "missing") : reads,
+      { alive },
+    ),
     ...(failure !== undefined ? { error: failure } : {}),
-    truncated: reads.length < input.ids.length,
+    truncated: late || reads.length < input.ids.length,
   };
 }
 

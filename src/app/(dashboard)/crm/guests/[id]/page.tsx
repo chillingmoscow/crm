@@ -17,7 +17,7 @@ import { GuestPage, type GuestTab } from "./_components/guest-page";
 export const metadata: Metadata = { title: "Гость" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TABS: GuestTab[] = ["main", "preferences", "visits", "history", "danger"];
+const TABS: GuestTab[] = ["main", "about", "preferences", "visits", "history", "danger"];
 
 export default async function GuestServerPage({
   params,

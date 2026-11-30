@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -14,6 +15,11 @@ import {
   CommandItem,
   CommandEmpty,
 } from "@/components/ui/command";
+/**
+ * Выбор нескольких значений из списка с поиском. `display="chips"` — выбранное
+ * видно целиком чипами с переносом, поле растёт в высоту (анкета гостя: тип
+ * личности, хобби); по умолчанию — одной строкой через запятую с обрезкой.
+ */
 export function MultiOptionPicker({
   id,
   label,
@@ -23,6 +29,7 @@ export function MultiOptionPicker({
   disabled = false,
   placeholder = "Выберите значения",
   searchPlaceholder = "Найти",
+  display = "text",
 }: {
   id?: string;
   label: string;
@@ -32,13 +39,13 @@ export function MultiOptionPicker({
   disabled?: boolean;
   placeholder?: string;
   searchPlaceholder?: string;
+  display?: "text" | "chips";
 }) {
   const trigger = useRef<HTMLButtonElement>(null),
     [open, setOpen] = useState(false);
-  const selected = options
-    .filter((o) => selectedIds.includes(o.id))
-    .map((o) => o.label)
-    .join(", ");
+  const picked = options.filter((o) => selectedIds.includes(o.id)).map((o) => o.label);
+  const selected = picked.join(", ");
+  const chips = display === "chips";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -51,11 +58,24 @@ export function MultiOptionPicker({
           aria-label={label}
           aria-expanded={open}
           disabled={disabled}
-          className="h-10 w-full min-w-0 justify-between gap-2 px-3 text-left text-sm font-normal"
+          className={cn(
+            "w-full min-w-0 justify-between gap-2 px-3 text-left text-sm font-normal",
+            chips && picked.length ? "h-auto min-h-10 whitespace-normal py-1.5" : "h-10",
+          )}
         >
-          <span className="truncate" data-tip={selected} data-tip-overflow>
-            {selected || placeholder}
-          </span>
+          {chips && picked.length ? (
+            <span className="flex min-w-0 flex-wrap gap-1.5">
+              {picked.map((l) => (
+                <span key={l} className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[13px]">
+                  {l}
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span className="truncate" data-tip={selected} data-tip-overflow>
+              {selected || placeholder}
+            </span>
+          )}
           <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>

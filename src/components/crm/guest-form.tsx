@@ -128,6 +128,7 @@ function ManyOf({ label, value, options, onChange, disabled, hint }: {
         onChange={(ids) => onChange(all.filter((o) => ids.includes(o)))}
         disabled={disabled}
         placeholder="Не указано"
+        display="chips"
       />
     </Field>
   );
@@ -470,6 +471,7 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
   const invalid = (show("contacts") && contactsInvalid) || (show("main") && !!nameError);
   useEffect(() => onInvalidChange(invalid), [invalid, onInvalidChange]);
   const thisYear = new Date().getFullYear();
+  // На странице гостя анкета стоит во вкладке «О госте» — там раздел называется «Анкета».
   return (
     <SectionLayout.Provider value={layout}>
       {show("main") && (
@@ -500,7 +502,7 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
       {show("contacts") && <Contacts draft={draft} setDraft={setDraft} onError={setContactsInvalid} />}
       {show("cars") && <Cars draft={draft} setDraft={setDraft} />}
       {show("about") && (
-      <Section title="О госте">
+      <Section title={layout === "page" ? "Анкета" : "О госте"}>
         <Cols>
           <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
           <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />

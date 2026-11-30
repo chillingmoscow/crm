@@ -185,7 +185,8 @@ declare c record;begin
     'avatarUrl',p.avatar_url,'role',coalesce(r.name,e.role_name),'gender',p.gender,
     'startsAt',s.starts_at,'endsAt',s.ends_at,
     'arrivedAt',(select min(a.starts_at) from public.payroll_attendance a
-      where a.venue_id=s.venue_id and a.status in('confirmed','deviation','open','unplanned')
+      where a.venue_id=s.venue_id and a.business_date between c.business_date-1 and c.business_date
+        and a.status in('confirmed','deviation','open','unplanned')
         and (a.shift_id=s.id
          or (a.shift_id is null and a.business_date=c.business_date and a.employee_id is not null
           and (a.employee_id=s.payroll_employee_id

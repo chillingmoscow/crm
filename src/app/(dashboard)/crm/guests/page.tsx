@@ -4,7 +4,7 @@ import {
   getCachedUser,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
-import { loadGuests } from "./actions";
+import { guestPhoneMatchCount, loadGuests } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
 import { CrmNoAccess } from "../_components/crm-no-access";
@@ -34,5 +34,8 @@ export default async function GuestsPage({
     sort: "name",
     desc: false,
   }));
-  return <GuestsClient key={data.venueId} initial={data} />;
+  // Сколько пар в «Совпадениях телефона» — только владельцу (canConfigure = владелец аккаунта),
+  // лёгким подсчётом без самих пар. Не получилось узнать — кнопки просто нет.
+  const matches = data.canConfigure ? await guestPhoneMatchCount(data.venueId) : null;
+  return <GuestsClient key={data.venueId} initial={data} phoneMatches={matches?.ok ? matches.data : 0} />;
 }

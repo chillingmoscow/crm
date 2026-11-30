@@ -14,6 +14,9 @@ export const CRM_RESERVATION_VERBS = [
   "cancelled",
   "no_show",
   "reverted",
+  // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
+  "pass_ordered",
+  "pass_cleared",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
   "created",
@@ -201,6 +204,13 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       }
       return { text: `закрыл(а) ${what}`, lines };
     }
+    case "pass_ordered":
+    case "pass_cleared": {
+      // Номеров машин в журнале нет: его читают и без права на подробности гостя.
+      const line = [when(d), tablesText(tables)].filter(Boolean).join(" · ");
+      if (line) lines.push(line);
+      return { text: verb === "pass_ordered" ? "заказал(а) пропуск на парковку" : "снял(а) отметку о пропуске на парковку", lines };
+    }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);
       return { text: "отменил(а) резерв", lines };
@@ -225,6 +235,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
     }
     case "updated": {
       const action = str(d, "action");
+      // 446: машины, день, время или гость сменились — отметка «Пропуск заказан» снята.
+      if (codes(d.fields).includes("pass_ordered_at") && obj(d.after).pass_ordered_at == null) {
+        lines.push("Отметка «Пропуск заказан» снята — пропуск нужно заказать заново");
+      }
       if (action === "deposit") {
         if (!dep || "removed" in dep) return { text: "изменил(а) депозит резерва", lines };
         lines.push(`Расчёт ${dep.calculated}${dep.reason ? ` · ${dep.reason}` : ""}`);

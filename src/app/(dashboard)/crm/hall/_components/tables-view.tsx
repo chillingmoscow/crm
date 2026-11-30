@@ -7,6 +7,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { tableCard, type TableCardModel } from "@/lib/hall/card";
 import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
+import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { HALL_CARD_AUTO_PX, HALL_CARD_MIN_PX } from "@/lib/hall/view-prefs";
@@ -16,7 +17,8 @@ import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
-import { TableCard, firstName, guestCount } from "./table-card";
+import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
+import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useTableDrag } from "./use-table-drag";
 
@@ -81,6 +83,7 @@ export function TablesView() {
   const { arriving, arrive, finish, lateAsk, undo } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
+  const passMark = usePassMark();
   const drag = useTableDrag({ enabled: interactive, onDone: highlight });
   // Начали тащить — окно посадки закрывается.
   useEffect(() => {
@@ -168,6 +171,17 @@ export function TablesView() {
           >
             {g.tables.map((t, i) => {
               const model = models.get(t.id)!;
+              // Пропуск — гостям, которых ждём за этим столом (или следующим за сидящими).
+              const passFor = model.kind === "free" ? null
+                : [model.main, model.following].find((x) => x && showPassReminder(x, nowMin, isToday)) ?? null;
+              const pass: CardPass | null = passFor && {
+                r: passFor,
+                forTime: passFor === model.main ? null : formatClock(passFor.startMin),
+                plates: passPlates(passFor),
+                ordered: passMark.ordered(passFor),
+                busy: passMark.busy(passFor),
+                onToggle: (next) => void passMark.toggle(passFor, next),
+              };
               const card = (
                 <TableCard
                   table={t}
@@ -189,6 +203,7 @@ export function TablesView() {
                   drag={drag.cardDrag(t, model)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
+                  pass={pass}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

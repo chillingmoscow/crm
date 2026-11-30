@@ -1,3 +1,4 @@
+import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
 
@@ -44,6 +45,10 @@ export type HallDayReservation = HallReservation & {
   deposit: Deposit | null;
   hookah: Hookah | null;
   rulesAck: boolean;
+  /** В резерве записан автомобиль — нужен пропуск (и без права видеть сами номера). */
+  needsPass: boolean;
+  /** «Пропуск заказан»: когда и кто; null — не заказан. */
+  pass: PassMark | null;
   /** Пожелания к столу: приставка и VIP. */
   wants: { console: "ps4" | "ps5" | null; vip: boolean };
 };
@@ -178,6 +183,11 @@ export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | nu
   };
 }
 
+function mapPass(raw: unknown): PassMark | null {
+  const p = obj(raw);
+  return typeof p.orderedAt === "string" ? { orderedAt: p.orderedAt, by: typeof p.by === "string" ? p.by : "" } : null;
+}
+
 function mapDeposit(raw: unknown): Deposit | null {
   if (!raw || typeof raw !== "object") return null;
   const d = obj(raw);
@@ -276,6 +286,8 @@ export function mapHallDay(raw: unknown): HallDay {
       deposit: mapDeposit(v.deposit),
       hookah: mapHookah(v.hookah),
       rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
+      needsPass: v.needsPass === true,
+      pass: mapPass(v.pass),
       wants: {
         console: obj(v.wants).console === "ps4" || obj(v.wants).console === "ps5" ? (obj(v.wants).console as "ps4" | "ps5") : null,
         vip: obj(v.wants).vip === true,

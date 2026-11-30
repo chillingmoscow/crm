@@ -48,3 +48,4 @@ export const guestCardActions: GuestCardActions = {
 export function prefetchHallGuest(venueId: string, guestId: string) {
   prefetchGuest(guestCardActions, venueId, guestId);
 }
+export const reservationPass = track(server.reservationPass);

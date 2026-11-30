@@ -17,6 +17,11 @@ test("у каждого кода «Зала» из базы и действий 
   const fallback = /else '([a-z_]+)' end/.exec(verbCase)?.[1];
   assert.ok(sqlVerbs.length >= 8 && fallback, "case глаголов в 432 не найден");
   const fromSql = [...new Set([...sqlVerbs, fallback!])].map((v) => `crm.reservation.${v}`);
+  // Пропуск на парковку (445): 'crm.reservation.'||case when p_ordered then '…' else '…' end.
+  const pass = read("supabase/migrations/445_reservation_parking_pass.sql");
+  const passVerbs = [...(/'crm\.reservation\.'\|\|case when p_ordered then '([a-z_]+)' else '([a-z_]+)' end/.exec(pass) ?? [])].slice(1);
+  assert.equal(passVerbs.length, 2, "глаголы пропуска в 445 не найдены");
+  fromSql.push(...passVerbs.map((v) => `crm.reservation.${v}`));
   const actions = read("src/app/(dashboard)/org/venues/[venueId]/table-actions.ts");
   const fromActions = [...actions.matchAll(/"(crm\.venue_table\.[a-z_]+)"/g)].map((m) => m[1]);
   assert.ok(fromActions.length > 0);
@@ -128,6 +133,24 @@ test("создание, закрытие, отмена, неявка, возвр
   // Возврат отменённой брони и снятие неявки — не «удалил бронь».
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "cancel" }).text, "вернул(а) отменённый резерв");
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "no_show" }).text, "снял(а) отметку о неявке по резерву");
+});
+
+test("пропуск на парковку", () => {
+  assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.pass_ordered"));
+  assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.pass_cleared"));
+  // Сброс отметки командой резервов (446) — строкой под фразой правки.
+  assert.ok(
+    reservationPhrase("crm.reservation.updated", {
+      action: "details", fields: ["cars", "pass_ordered_at", "pass_ordered_by"],
+      before: { cars: 1, pass_ordered_at: "2026-11-30T20:00:00Z" }, after: { cars: 1, pass_ordered_at: null },
+    }).lines.includes("Отметка «Пропуск заказан» снята — пропуск нужно заказать заново"),
+  );
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.pass_ordered", { date: "2026-11-29", start: "20:00", end: "23:00", tables: ["4"] }),
+    { text: "заказал(а) пропуск на парковку", lines: ["29.11, 20:00–23:00 · стол 4"] },
+  );
+  assert.equal(reservationPhrase("crm.reservation.pass_cleared", {}).text, "снял(а) отметку о пропуске на парковку");
+  assert.deepEqual(reservationPhrase("crm.reservation.pass_cleared", {}).lines, []);
 });
 
 test("справочник столов", () => {

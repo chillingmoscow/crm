@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
-  ScanFace, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
+  ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import type { ReservationHistoryItem } from "@/lib/hall/history";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
@@ -28,14 +29,17 @@ import { BookingStepGuest } from "./booking-step-guest";
 import { loadReservationHistory } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
-import { GuestAvatar, guestCount } from "./table-card";
+import { GuestAvatar, guestCount, PassBox } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
+import { usePassMark } from "./use-pass-mark";
+import { useWideScreen } from "./use-reservation-actions";
 
 /**
  * Просмотр резерва в боковой панели — вокруг стола (выбор владельца 30.11.2026):
  * шапка — стол, статус и время (`useReservationHeader`); под ней вкладки
  * «Резерв» и «История». «Резерв» — сверху сводка резерва (приход, до скольки,
- * продолжительность, стол и гости, депозит, откуда, автомобили, пожелания, кальян),
+ * продолжительность, стол и гости, депозит, откуда, автомобили, пропуск на парковку,
+ * пожелания, кальян),
  * ниже блок «Гость» (аватар, имя → полная карточка гостя, телефон и группа,
  * метки, «Что важно знать», визиты); у посадки без гостя там же — поиск гостя.
  * «История» — журнал резерва: кто создал, перенёс, пересадил, продлил, закрыл.
@@ -220,7 +224,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
           <span className="tabular-nums tracking-wide">{cars.join(", ")}</span>
         </DrawerSummaryItem>
       )}
-      {/* Здесь пропуск (`PassItem`, PR пропуска). */}
+      <PassItem r={r} />
       {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
       {r.hookah?.prepare && (
         <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
@@ -246,6 +250,64 @@ const HISTORY_ICON: Record<string, LucideIcon> = {
  * чтобы смена сама разобралась, кто принял резерв. Перечитывается при каждой новой
  * ревизии резерва (своё действие или изменение с другого устройства).
  */
+/**
+ * «Пропуск» в сводке: за 10 минут до резерва, в котором записан автомобиль, — галочка
+ * «Пропуск заказан» (общая с карточкой стола: `usePassMark`). Номера — строкой
+ * «Автомобиль» выше, здесь не повторяются; после отметки — «кто · когда» (с датой,
+ * если не сегодня). Галочка — с правом менять резервы и на широком экране, иначе
+ * только текст. Переход — как на карточке: штрих галочки, цвет, кроссфейд подписи.
+ */
+function PassItem({ r }: { r: HallDayReservation }) {
+  const { day, nowMin, isToday, isPast } = useHall();
+  const wide = useWideScreen();
+  const passMark = usePassMark();
+  if (!showPassReminder(r, nowMin, isToday)) return null;
+  const on = passMark.ordered(r);
+  const canToggle = day.canManage && !isPast && wide;
+  const timing = on ? "duration-500 ease-[var(--ease-soft)]" : "duration-200 ease-in";
+  const label = "col-start-1 row-start-1 justify-self-start whitespace-nowrap transition-[opacity,transform]";
+  const body = (
+    <>
+      <PassBox on={on} size="md" />
+      <span className="relative grid">
+        <span aria-hidden={on} className={cn(label, timing, on ? "-translate-y-1.5 opacity-0" : "translate-y-0 opacity-100")}>
+          Заказать пропуск
+        </span>
+        <span aria-hidden={!on} className={cn(label, timing, on ? "translate-y-0 opacity-100" : "translate-y-1.5 opacity-0")}>
+          Пропуск заказан
+        </span>
+      </span>
+    </>
+  );
+  const look = cn(
+    "inline-flex items-center gap-2 font-medium transition-colors",
+    timing,
+    on ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400",
+  );
+  return (
+    <DrawerSummaryItem icon={<SquareParking />} label="Пропуск">
+      {canToggle ? (
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={on}
+          aria-label={on ? "Пропуск заказан — снять отметку" : "Отметить: пропуск заказан"}
+          disabled={passMark.busy(r)}
+          onClick={() => void passMark.toggle(r, !on)}
+          className={cn(look, "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
+        >
+          {body}
+        </button>
+      ) : (
+        <span className={look}>{body}</span>
+      )}
+      {r.pass && on && (
+        <span className="block text-[13px] text-muted-foreground">{passStamp(r.pass, new Date(), day.timezone)}</span>
+      )}
+    </DrawerSummaryItem>
+  );
+}
+
 function ReservationHistory({ r }: { r: HallDayReservation }) {
   const { day } = useHall();
   const [items, setItems] = useState<ReservationHistoryItem[] | null>(null);

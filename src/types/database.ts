@@ -3251,6 +3251,8 @@ export type Database = {
           id: string
           late_min: number | null
           party_size: number
+          pass_ordered_at: string | null
+          pass_ordered_by: string | null
           revision: number
           rules_ack: boolean
           starts_at: string
@@ -3278,6 +3280,8 @@ export type Database = {
           id?: string
           late_min?: number | null
           party_size: number
+          pass_ordered_at?: string | null
+          pass_ordered_by?: string | null
           revision?: number
           rules_ack?: boolean
           starts_at: string
@@ -3305,6 +3309,8 @@ export type Database = {
           id?: string
           late_min?: number | null
           party_size?: number
+          pass_ordered_at?: string | null
+          pass_ordered_by?: string | null
           revision?: number
           rules_ack?: boolean
           starts_at?: string
@@ -3326,6 +3332,13 @@ export type Database = {
           {
             foreignKeyName: "reservations_created_by_fkey"
             columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reservations_pass_ordered_by_fkey"
+            columns: ["pass_ordered_by"]
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
@@ -4402,6 +4415,10 @@ export type Database = {
           p_revision: number
           p_venue: string
         }
+        Returns: Json
+      }
+      crm_reservation_pass: {
+        Args: { p_id: string; p_ordered: boolean; p_venue: string }
         Returns: Json
       }
       finance_posting_rules_reorder: {

@@ -9,23 +9,27 @@ import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
 
 const originNames: Record<GuestOrigin["source"], string> = {
-  notion: "Из Notion",
-  glide: "Из Glide",
-  bot: "Из Telegram-бота",
+  notion: "Notion",
+  glide: "Glide",
+  bot: "Telegram-бот",
 };
 
 /**
- * Откуда гость: по строке на источник («Из Notion · карточка от 01.03.2022»).
- * Без права на подробности источников нет — тогда Glide узнаём по переносу.
- * Без источников — Quick Resto или карточка, заведённая в CRM.
+ * Строки «Источник» в «О госте» — по одной на источник («Notion · карточка от 01.03.2022»).
+ * Источники приходят только с правом на подробности: без него показываем лишь то, что
+ * известно и так (перенос из Glide, связь с Quick Resto), и не утверждаем «Заведён в CRM».
+ * Даты источника — календарные даты заведения (`YYYY-MM-DD`), пояс их не сдвигает.
  */
-function originLines(guest: GuestDetail): string[] {
-  const origins: Pick<GuestOrigin, "source" | "createdAt">[] =
-    guest.origins ?? (guest.legacyId ? [{ source: "glide", createdAt: null }] : []);
-  if (origins.length === 0) return [guest.qrId != null ? "Из Quick Resto" : "Заведён в CRM"];
-  return origins.map((o) => {
+function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
+  const row = (value: string) => ({ label: "Источник", value });
+  if (!guest.origins) {
+    if (guest.legacyId) return [row(originNames.glide)];
+    return guest.qrId != null ? [row("Quick Resto")] : [];
+  }
+  if (guest.origins.length === 0) return [row(guest.qrId != null ? "Quick Resto" : "Заведён в CRM")];
+  return guest.origins.map((o) => {
     const date = formatDateCell(o.createdAt);
-    return date ? `${originNames[o.source]} · карточка от ${date}` : originNames[o.source];
+    return row(date ? `${originNames[o.source]} · карточка от ${date}` : originNames[o.source]);
   });
 }
 
@@ -151,16 +155,10 @@ export function GuestAside({
         updatedAt={guest.updatedAt}
         updatedByName={null}
         extraRows={[
-          { label: "С нами с", value: formatDateCell(guest.since) },
+          ...sourceRows(guest),
           ...(guest.qrId != null ? [{ label: "ID в Quick Resto", value: String(guest.qrId) }] : []),
         ]}
-      >
-        <ul className="flex flex-col gap-1 text-[13px] font-medium">
-          {originLines(guest).map((line, i) => (
-            <li key={i}>{line}</li>
-          ))}
-        </ul>
-      </AsideInfo>
+      />
     </>
   );
 }

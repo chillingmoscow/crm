@@ -283,11 +283,15 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  x:=public.crm_guest_detail(va,n);
  if coalesce(x->>'since','') not like '2022-03-01%' then raise exception 'since from origin: %',x->>'since';end if;
  if x->'origins' is distinct from jsonb_build_array(
-   jsonb_build_object('source','notion','createdAt','2022-03-01'::timestamptz,'updatedAt','2023-05-06'::timestamptz),
+   jsonb_build_object('source','notion','createdAt','2022-03-01','updatedAt','2023-05-06'),
    jsonb_build_object('source','glide','createdAt',null,'updatedAt',null)) then raise exception 'detail origins: %',x->'origins';end if;
- -- Без источников — дата создания карточки.
+ -- Календарная дата заведения: страница Notion в 22:30 UTC — в Москве уже следующий день.
+ update private.crm_guest_origins set source_created_at='2022-02-28 22:30+00' where account_id=a and external_id='qa-since-page';
+ x:=public.crm_guest_detail(va,n);
+ if x->>'since' is distinct from '2022-03-01' or x->'origins'->0->>'createdAt' is distinct from '2022-03-01' then raise exception 'since in venue timezone: % %',x->>'since',x->'origins'->0;end if;
+ -- Без источников — дата создания карточки (в поясе заведения).
  x:=public.crm_guest_detail(va,plain);
- if (x->>'since')::timestamptz is distinct from (select created_at from private.crm_guests where id=plain) or x->'origins' is distinct from '[]'::jsonb then raise exception 'since without origins: % %',x->>'since',x->'origins';end if;
+ if x->>'since' is distinct from (select ((g.created_at at time zone c.tz)::date)::text from private.crm_guests g,private.crm_hall_clock(va) c where g.id=plain) or x->'origins' is distinct from '[]'::jsonb then raise exception 'since without origins: % %',x->>'since',x->'origins';end if;
  -- Список: сортировка «С нами с» ставит гостя из Notion первым, по убыванию — не первым.
  l:=public.crm_guest_list(va,p_sort=>'since');
  if l->'rows'->0->>'id' is distinct from n::text or coalesce(l->'rows'->0->>'since','') not like '2022-03-01%' then raise exception 'list since asc: %',l->'rows'->0;end if;

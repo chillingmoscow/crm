@@ -4,6 +4,9 @@ begin;
 -- «С нами с» — самая ранняя из дат: создание карточки или карточка в источнике
 -- (private.crm_guest_origins, 451). Одно правило для списка (столбец и сортировка)
 -- и страницы гостя; там же — источники с датами (с правом на подробности).
+-- Наружу «С нами с» и даты источников уходят календарной датой заведения (YYYY-MM-DD,
+-- пояс — private.crm_hall_clock): страница Notion, созданная около полуночи UTC, не
+-- съезжает на соседний день, и сервер с браузером рисуют одну и ту же дату.
 -- crm_guest_projection, crm_guest_list и crm_guest_detail пересоздаются из 431.
 
 create function private.crm_guest_since(g private.crm_guests) returns timestamptz language sql stable set search_path='' as $$
@@ -13,7 +16,7 @@ revoke all on function private.crm_guest_since(private.crm_guests) from public,a
 
 create or replace function private.crm_guest_projection(g private.crm_guests,v uuid,detailed boolean) returns jsonb language sql stable set search_path='' as $$
  select jsonb_build_object('id',g.id,'revision',g.revision,'qrId',(select l.qr_id from private.crm_guest_links l where l.account_id=g.account_id and l.guest_id=g.id and l.venue_id=v order by l.missing,l.updated_at desc,l.qr_id limit 1),'legacyId',g.legacy_id,'archived',g.archived_at is not null,'createdAt',g.created_at,'updatedAt',g.updated_at,
-  'since',private.crm_guest_since(g),
+  'since',(private.crm_guest_since(g) at time zone (select c.tz from private.crm_hall_clock(v) c))::date,
   'data',case when detailed then d else d-array['contacts','instagram','gender','sociability','personality','hobbies','work','alcohol','channels','benefits','mobility','note','logins','cars'] end)
  from(select private.crm_guest_data(g,v)d)x
 $$;
@@ -44,7 +47,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
 end $$;
 
 create or replace function public.crm_guest_detail(p_venue uuid,p_id uuid,p_before bigint default null) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb;origins jsonb;detailed boolean:=public.has_permission('crm.view_guest_details');begin
+declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb;origins jsonb;tz text;detailed boolean:=public.has_permission('crm.view_guest_details');begin
  select * into g from private.crm_guests where account_id=a and id=p_id;
  if not found then raise exception 'Гость недоступен';end if;
  if p_before is not null and p_before<=0 then raise exception 'Некорректная страница истории';end if;
@@ -52,7 +55,8 @@ declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb
  select coalesce(jsonb_agg(case when detailed then to_jsonb(h) else to_jsonb(h)-array['before_data','after_data','reason'] end order by h.id desc),'[]') into rows from(select id,action,revision,before_data,after_data,actor_name,reason,created_at from private.crm_guest_history where guest_id=g.id and account_id=a and(p_before is null or id<p_before) order by id desc limit 21)h;
  -- Источники гостя (Notion, Glide, бот) с датами в источнике — только с правом на подробности.
  if detailed then
-  select coalesce(jsonb_agg(jsonb_build_object('source',o.source,'createdAt',o.source_created_at,'updatedAt',o.source_updated_at) order by o.source_created_at nulls last,o.source,o.external_id),'[]') into origins
+  select c.tz into tz from private.crm_hall_clock(p_venue) c;
+  select coalesce(jsonb_agg(jsonb_build_object('source',o.source,'createdAt',(o.source_created_at at time zone tz)::date,'updatedAt',(o.source_updated_at at time zone tz)::date) order by o.source_created_at nulls last,o.source,o.external_id),'[]') into origins
    from private.crm_guest_origins o where o.account_id=a and o.guest_id=g.id;
  end if;
  return private.crm_guest_projection(g,p_venue,detailed)||jsonb_build_object('history',rows,'canManage',public.has_permission('crm.manage_guests') and detailed,'canDetails',detailed)

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AuditEvent } from "@/lib/audit/list";
@@ -11,8 +11,7 @@ import { EntityInfoList } from "./entity-info-popover";
  * Общие блоки боковой панели карточки (`ProfilePageFrame aside`).
  *
  * - `AsideEvents` — три последних события журнала и «Весь журнал»;
- * - `AsideInfo` — «О …»: ID и даты, раньше жили в кнопке «i» в шапке;
- *   `children` — строки над ними (например, откуда пришёл гость).
+ * - `AsideInfo` — «О …»: ID и даты, раньше жили в кнопке «i» в шапке.
  *
  * Порядок в панели: своё для сущности (цифры, связи) → события → «О …».
  */
@@ -61,12 +60,10 @@ export function AsideEvents({
 
 export function AsideInfo({
   title,
-  children,
   ...props
-}: { title: string; children?: ReactNode } & ComponentProps<typeof EntityInfoList>) {
+}: { title: string } & ComponentProps<typeof EntityInfoList>) {
   return (
     <SummaryCard title={title}>
-      {children}
       <EntityInfoList {...props} />
     </SummaryCard>
   );

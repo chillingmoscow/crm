@@ -53,12 +53,15 @@ export type Guest = {
   archived: boolean;
   createdAt: string;
   updatedAt: string;
-  /** «С нами с»: самая ранняя из дат — создание карточки или карточка в источнике (Notion, Glide). */
+  /**
+   * «С нами с»: самая ранняя из дат — создание карточки или карточка в источнике (Notion, Glide).
+   * Календарная дата в поясе заведения, `YYYY-MM-DD`.
+   */
   since: string;
   data: GuestData;
   photoUrl?: string | null;
 };
-/** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике. */
+/** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";
   createdAt: string | null;
@@ -92,7 +95,7 @@ export type GuestDetail = Guest & {
   lastVisit?: string | null;
   /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
   today?: string | null;
-  /** Источники гостя, ранние сверху (с правом на подробности). */
+  /** Источники гостя, ранние сверху. Только с правом на подробности: без него — `undefined`, а не «источников нет». */
   origins?: GuestOrigin[];
 };
 export type GuestFilters = {

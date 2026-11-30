@@ -10,7 +10,7 @@ import { ProfileSection } from "@/components/shared/profile-section";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useSaveSection } from "@/components/shared/save-bar";
-import { GuestAvatar } from "@/components/crm/guest-card";
+import { forgetPrefetchedGuests, GuestAvatar } from "@/components/crm/guest-card";
 import { GuestDetails } from "@/components/crm/guest-details";
 import { GuestForm } from "@/components/crm/guest-form";
 import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
@@ -125,6 +125,8 @@ export function GuestPage({
   /** Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»). */
   const reload = useCallback(
     async (resetForm: boolean) => {
+      // Гость изменился: карточки, предзагруженные «Резервами» при наведении, уже старые.
+      forgetPrefetchedGuests();
       const next = await unwrap(loadGuestAction(venueId, guest.id));
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });

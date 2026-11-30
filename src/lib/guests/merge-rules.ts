@@ -11,6 +11,7 @@ export function phoneKey(raw: string | null | undefined): string | null {
 export function normalizeNameTokens(name: string | null | undefined): string[] {
   if (!name) return [];
   return name
+    .normalize("NFC")
     .toLowerCase()
     .replaceAll("ё", "е")
     .replace(/[^\p{L}\p{N}]+/gu, " ")
@@ -31,11 +32,15 @@ export function namesMatch(a: string | null | undefined, b: string | null | unde
 const LISTS = ["personality", "hobbies", "channels", "benefits", "logins", "cars"];
 const BIRTH = ["day", "month", "year"];
 
+/** Как trim() в Postgres: убирает только пробелы (не NBSP и табы, в отличие от String.trim). */
+const sqlTrim = (s: string) => s.replace(/^ +| +$/g, "");
+
 /** Пусто: null, "", строка из пробелов, []. */
 function blank(v: unknown): boolean {
-  return v === null || v === undefined || (Array.isArray(v) && v.length === 0) || (typeof v === "string" && v.trim() === "");
+  return v === null || v === undefined || (Array.isArray(v) && v.length === 0) || (typeof v === "string" && sqlTrim(v) === "");
 }
 
+// Списки — строки (или объекты из строк), поэтому сравнение по JSON; 1 и 1.0 как в jsonb не различаем.
 function stable(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`;
   if (v && typeof v === "object") {
@@ -49,10 +54,10 @@ function mergeContacts(x: string, y: string): string {
   const own = x.split(/\r?\n/);
   const extra: string[] = [];
   for (const raw of y.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = sqlTrim(raw);
     if (!line) continue;
     const key = firstPhoneKey(line);
-    const known = own.some((m) => m.trim().toLowerCase() === line.toLowerCase() || (key !== null && firstPhoneKey(m) === key));
+    const known = own.some((m) => sqlTrim(m).toLowerCase() === line.toLowerCase() || (key !== null && firstPhoneKey(m) === key));
     if (!known) extra.push(line);
   }
   return extra.length ? `${x}\n${extra.join("\n")}` : x;

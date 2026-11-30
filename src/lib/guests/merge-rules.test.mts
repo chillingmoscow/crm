@@ -5,6 +5,8 @@ import { mergeGuestData, namesMatch, normalizeNameTokens, phoneKey } from "./mer
 test("normalizeNameTokens", () => {
   assert.deepEqual(normalizeNameTokens("  Алёна-Мария  Смирнова! "), ["алена", "мария", "смирнова"]);
   assert.deepEqual(normalizeNameTokens(null), []);
+  assert.deepEqual(normalizeNameTokens("Але\u0308на"), ["алена"]);
+  assert.equal(namesMatch("Але\u0308на", "Алена Смирнова"), true);
 });
 
 test("namesMatch", () => {
@@ -39,6 +41,12 @@ test("mergeGuestData: признаки и контакты", () => {
     { contacts: "+7 916 123-45-67\ntg @ivan\n+7 926 000-11-22" },
   );
   assert.deepEqual(mergeGuestData({ contacts: "  " }, { contacts: "+7 926 000-11-22" }), { contacts: "+7 926 000-11-22" });
+});
+
+test("mergeGuestData: пустота как в Postgres trim", () => {
+  // NBSP — не пробел для trim() в Postgres: значение считается заполненным.
+  assert.deepEqual(mergeGuestData({ work: "\u00a0" }, { work: "Яндекс" }), { work: "\u00a0" });
+  assert.deepEqual(mergeGuestData({ work: "   " }, { work: "Яндекс" }), { work: "Яндекс" });
 });
 
 test("phoneKey junk", () => {

@@ -8,6 +8,9 @@
 -- 2. Знакомые (private.crm_guest_friends): пара гостей «знакомы» — кого из постоянных
 --    можно подсадить к кому при полной посадке. Ставит и снимает тот, кто правит гостей.
 --    Связь — пара (меньший id, больший id), снятие удаляет строку (журнал хранит факт).
+--    Видно и меняется с правом на подробности гостя (круг общения — подробность).
+-- Гость один на сеть заведений аккаунта (431): заметки и знакомые тоже по аккаунту, без
+-- заведения — заметка из одного заведения видна в другом, как история карточки.
 -- 3. Частые часы: crm_guest_visit_extras (443) отдаёт ещё приходы гостя за полгода
 --    (день недели рабочей даты и минуты от начала рабочего дня) и id знакомых — экран
 --    считает «обычно пт–сб, 21:00–23:00» сам (src/lib/guests/usual-time.ts).
@@ -98,9 +101,10 @@ declare a uuid:=private.crm_guest_people_access(p_venue,true);n private.crm_gues
  if p_action='add' then
   if not(public.has_permission('crm.manage_reservations') or public.has_permission('crm.manage_guests')) then raise exception 'Нет права оставлять заметки о гостях';end if;
   if p_body is null or length(trim(p_body)) not between 1 and 1000 then raise exception 'Напишите заметку — до 1000 знаков';end if;
-  select * into n from private.crm_guest_notes where id=p_id;
+  -- Повтор запроса — только в своём аккаунте: чужой id не подтверждается и не раскрывается.
+  select * into n from private.crm_guest_notes where id=p_id and account_id=a;
   if found then
-   if n.account_id<>a or n.author_id is distinct from auth.uid() then raise exception 'Запрос уже использован';end if;
+   if n.author_id is distinct from auth.uid() then raise exception 'Запрос уже использован';end if;
    return jsonb_build_object('id',n.id);
   end if;
   select private.crm_guest_name(g,p_venue) into gname from private.crm_guests g where g.account_id=a and g.id=p_guest and g.archived_at is null;
@@ -124,10 +128,10 @@ declare a uuid:=private.crm_guest_people_access(p_venue,true);n private.crm_gues
  return jsonb_build_object('id',n.id);
 end $$;
 
--- Знакомые гостя: id и имя (по алфавиту).
+-- Знакомые гостя: id и имя (по алфавиту). Круг общения — подробности гостя: с правом на них.
 create function public.crm_guest_friends(p_venue uuid,p_guest uuid) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_people_access(p_venue,false);rows jsonb;begin
+declare a uuid:=private.crm_guest_people_access(p_venue,true);rows jsonb;begin
  select coalesce(jsonb_agg(jsonb_build_object('id',g.id,'name',private.crm_guest_name(g,p_venue)) order by private.crm_guest_name(g,p_venue)),'[]') into rows
  from private.crm_guest_friends f
  join private.crm_guests g on g.account_id=f.account_id and g.id=case when f.guest_a=p_guest then f.guest_b else f.guest_a end
@@ -138,7 +142,7 @@ end $$;
 -- Отметить знакомство ('add') или снять ('remove'). Повтор безопасен.
 create function public.crm_guest_friend_command(p_venue uuid,p_action text,p_guest uuid,p_friend uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue,true);lo uuid:=least(p_guest,p_friend);hi uuid:=greatest(p_guest,p_friend);n integer;gname text;fname text;begin
+declare a uuid:=private.crm_guest_scope(p_venue,true,true);lo uuid:=least(p_guest,p_friend);hi uuid:=greatest(p_guest,p_friend);n integer;gname text;fname text;begin
  if p_action not in('add','remove') or p_guest is null or p_friend is null then raise exception 'Проверьте знакомство';end if;
  if p_guest=p_friend then raise exception 'Гость не может быть знаком сам с собой';end if;
  select private.crm_guest_name(g,p_venue) into gname from private.crm_guests g where g.account_id=a and g.id=p_guest;
@@ -162,7 +166,7 @@ end $$;
 create or replace function public.crm_guest_visit_extras(p_venue uuid,p_guests uuid[],p_before date default null) returns jsonb
 language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare a uuid:=public.get_active_account_id();photos boolean:=public.has_permission('crm.view_guests');
- tz text;dsh integer;today date;rows jsonb;begin
+ details boolean:=public.has_permission('crm.view_guest_details');tz text;dsh integer;today date;rows jsonb;begin
  if auth.uid() is null or a is null then raise exception 'Нет доступа к гостям';end if;
  if p_venue is distinct from public.get_active_venue_id() or not exists(select 1 from public.venues where id=p_venue and account_id=a and archived_at is null) then
   raise exception 'Заведение изменилось. Обновите страницу';
@@ -178,15 +182,16 @@ declare a uuid:=public.get_active_account_id();photos boolean:=public.has_permis
      where r.account_id=a and r.guest_id=g.id and not r.voided and r.state in('seated','finished')
       and r.business_date<coalesce(p_before,today)),
    -- Приходы за полгода в этом заведении: [день недели рабочей даты 1–7, минуты от начала рабочего дня].
-   'arrivals',(select coalesce(jsonb_agg(jsonb_build_array(x.dow,x.m)),'[]') from(
+   -- Привычки и знакомые — подробности гостя: без права на них не отдаём.
+   'arrivals',case when details then(select coalesce(jsonb_agg(jsonb_build_array(x.dow,x.m)),'[]') from(
      select extract(isodow from r.business_date)::integer dow,
       greatest(0,floor(extract(epoch from coalesce(r.arrived_at,r.starts_at)-((r.business_date::timestamp+make_interval(hours=>dsh)) at time zone tz))/60))::integer m
      from public.reservations r
      where r.account_id=a and r.venue_id=p_venue and r.guest_id=g.id and not r.voided and r.state in('seated','finished')
       and r.business_date>=today-183
-     order by r.business_date desc limit 60)x),
-   'friends',(select coalesce(jsonb_agg(case when f.guest_a=g.id then f.guest_b else f.guest_a end),'[]')
-     from private.crm_guest_friends f where f.account_id=a and(f.guest_a=g.id or f.guest_b=g.id)))),'[]') into rows
+     order by r.business_date desc limit 60)x) else '[]' end,
+   'friends',case when details then(select coalesce(jsonb_agg(case when f.guest_a=g.id then f.guest_b else f.guest_a end),'[]')
+     from private.crm_guest_friends f where f.account_id=a and(f.guest_a=g.id or f.guest_b=g.id)) else '[]' end)),'[]') into rows
  from private.crm_guests g where g.account_id=a and g.id=any(coalesce(p_guests,'{}'));
  return jsonb_build_object('today',today,'dayStart',dsh,'guests',rows);
 end $$;

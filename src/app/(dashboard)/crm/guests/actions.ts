@@ -107,13 +107,13 @@ async function loadGuestImpl(
     // «Последний визит» (раньше сегодняшнего рабочего дня) и приходы для частых часов.
     s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [base.id], p_before: null }),
     base.canDetails ? s.db.rpc("crm_guest_notes", { p_venue: s.venueId, p_guest: base.id }) : null,
-    s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: base.id }),
+    base.canDetails ? s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: base.id }) : null,
   ]);
   g.canBenefits = owner.data === true;
   g.canNote = base.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
   // Не получилось прочитать дополнительное — карточка без этих строк, а не ошибка.
   g.notes = notes && !notes.error ? noteListSchema.catch([]).parse(notes.data) : [];
-  g.friends = friends.error ? [] : friendListSchema.catch([]).parse(friends.data);
+  g.friends = friends && !friends.error ? friendListSchema.catch([]).parse(friends.data) : [];
   const v = visitSchema.safeParse(visits.error ? null : visits.data);
   if (!v.success) return { ...g, lastVisit: null, today: null, usualTime: null };
   const own = v.data.guests[0];

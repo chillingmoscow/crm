@@ -141,7 +141,7 @@ export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onR
         <DrawerSection title="Визиты">
           <DrawerSummary label="Визиты гостя">
             {lastVisit && <DrawerSummaryItem icon={<CalendarClock />} label="Последний визит">{lastVisit}</DrawerSummaryItem>}
-            {detail.usualTime && (
+            {detail.canDetails && detail.usualTime && (
               <DrawerSummaryItem icon={<Clock />} label="Обычно бывает">
                 {detail.usualTime.replace(/^обычно /, "")}
               </DrawerSummaryItem>
@@ -150,7 +150,7 @@ export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onR
         </DrawerSection>
       )}
 
-      {((detail.friends?.length ?? 0) > 0 || detail.canManage) && (
+      {detail.canDetails && ((detail.friends?.length ?? 0) > 0 || detail.canManage) && (
         <DrawerSection title="Знакомые" description="Кого из гостей можно подсадить друг к другу при полной посадке">
           <GuestFriendsEditor
             guestId={detail.id}

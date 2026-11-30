@@ -415,11 +415,13 @@ function WhatToKnow({ guest, r }: { guest: HallGuest; r: HallDayReservation }) {
   const tables = day.tables;
   const fav = guest.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   // Знакомые, которые сейчас за столами: к кому подсадить при полной посадке (только сегодня).
-  const friends = isToday ? friendsInHall(guest.friendIds, r.id, occupancy, tables) : [];
+  // Привычки и знакомые — подробности гостя: без права на них сервер их и не отдаёт.
+  const details = day.canSeeDetails;
+  const friends = isToday && details ? friendsInHall(guest.friendIds, r.id, occupancy, tables) : [];
   const rows = [
     ...guest.prefs.map((p) => ({ key: p.kind, label: PREF_LABEL[p.kind], values: p.values })),
     ...(fav.length ? [{ key: "fav", label: "Любит сидеть", values: fav.map((t) => `${t.code} · ${t.name}`) }] : []),
-    ...(guest.usualTime ? [{ key: "usual", label: "Обычно бывает", values: [guest.usualTime.replace(/^обычно /, "")] }] : []),
+    ...(details && guest.usualTime ? [{ key: "usual", label: "Обычно бывает", values: [guest.usualTime.replace(/^обычно /, "")] }] : []),
     ...(friends.length
       ? [{
           key: "friends",

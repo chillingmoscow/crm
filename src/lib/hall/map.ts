@@ -41,7 +41,7 @@ export type HallDayReservation = HallReservation & {
   deposit: Deposit | null;
   hookah: Hookah | null;
   rulesAck: boolean;
-  /** Есть машины у резерва или гостя — нужен пропуск (и без права видеть сами номера). */
+  /** В резерве записан автомобиль — нужен пропуск (и без права видеть сами номера). */
   needsPass: boolean;
   /** «Пропуск заказан»: когда и кто; null — не заказан. */
   pass: PassMark | null;

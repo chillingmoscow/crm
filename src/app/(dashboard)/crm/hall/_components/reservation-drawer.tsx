@@ -27,9 +27,9 @@ import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, PREF_LABEL, seatedSummary, type DepartureWindow,
 } from "@/lib/hall/mini-card";
-import { passPlates, passText, showPassReminder } from "@/lib/hall/pass";
+import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { reservationBadge } from "@/lib/hall/reservations";
-import { dayMinutesToIso, formatClock, formatDuration, parseDuration, toDayMinutes } from "@/lib/hall/time";
+import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
@@ -640,19 +640,18 @@ function ViewBody({
                   disabled={passMark.busy(r)}
                   onCheckedChange={(v) => void passMark.toggle(r, v === true)}
                 />
+                {/* Номера — строкой «Автомобиль» выше, здесь не повторяем. */}
                 <span className={cn(!passOrdered && "font-medium text-amber-700 dark:text-amber-400")}>
-                  {passOrdered ? "Пропуск заказан" : passText(passPlates(r), false)}
+                  {passOrdered ? "Пропуск заказан" : "Заказать пропуск"}
                 </span>
               </label>
             ) : (
               <span className={cn(!passOrdered && "font-medium text-amber-700 dark:text-amber-400")}>
-                {passText(passPlates(r), passOrdered)}
+                {passOrdered ? "Пропуск заказан" : "Заказать пропуск"}
               </span>
             )}
             {r.pass && passOrdered && (
-              <span className="block text-[13px] text-muted-foreground">
-                {[r.pass.by, formatClock(toDayMinutes(r.pass.orderedAt, day.businessDate, day.timezone))].filter(Boolean).join(" · ")}
-              </span>
+              <span className="block text-[13px] text-muted-foreground">{passStamp(r.pass, new Date(), day.timezone)}</span>
             )}
           </DrawerSummaryItem>
         )}

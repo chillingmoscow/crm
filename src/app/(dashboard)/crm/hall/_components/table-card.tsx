@@ -20,6 +20,8 @@ export const NO_GUEST = "Гость без резерва";
 /** Напоминание о пропуске на парковку в нижней строке карточки (`showPassReminder`). */
 export type CardPass = {
   r: HallDayReservation;
+  /** Пропуск — следующим гостям, а не тем, кто в теле карточки: «Пропуск к 22:00». */
+  forTime: string | null;
   plates: string[];
   ordered: boolean;
   busy: boolean;
@@ -184,7 +186,8 @@ export function TableCard({
         variant === "accent" && !free && kind !== "closed" && ACCENT[model.tone],
         // Пропуск не заказан: ореол всегда, рамка и фон — только в «Классике» (в «Акценте» фон — цвет статуса).
         passAlert && "hall-pass-attention",
-        passAlert && variant !== "accent" && "border-amber-500/60 bg-amber-500/[0.04]",
+        // Фон — наложением поверх `bg-card` (класс bg-* tailwind-merge снял бы фон карточки).
+        passAlert && variant !== "accent" && "border-amber-500/60 [background-image:linear-gradient(rgb(245_158_11/0.04),rgb(245_158_11/0.04))]",
         exhale && "hall-pass-exhale",
         (fitOk || selected) && "border-brand ring-2 ring-brand/15",
         dim && "opacity-40 shadow-none",
@@ -361,9 +364,10 @@ function usePassExhale(alert: boolean, ordered: boolean): boolean {
 function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
   const plates = pass.plates.join(", ");
   const on = pass.ordered;
+  const head = pass.forTime ? `К ${pass.forTime} · ` : "";
   const tip = on
-    ? `${passText(pass.plates, true)}${canToggle ? " · нажмите, чтобы снять отметку" : ""}`
-    : `${passText(pass.plates, false)}${canToggle ? " · нажмите, когда заказали" : ""}`;
+    ? `${head}${passText(pass.plates, true)}${canToggle ? " · нажмите, чтобы снять отметку" : ""}`
+    : `${head}${passText(pass.plates, false)}${canToggle ? " · нажмите, когда заказали" : ""}`;
   // Подложка — по ширине видимой подписи: подписи лежат в одной ячейке, и кнопка шириной
   // с большую из них, а цветная подложка сжимается и растёт вместе с текстом.
   const orderRef = useRef<HTMLSpanElement>(null);
@@ -429,7 +433,7 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
           aria-hidden={on}
           className={cn(label, timing, on ? "-translate-y-1.5 opacity-0" : "translate-y-0 opacity-100")}
         >
-          <span className="shrink-0">Заказать пропуск</span>
+          <span className="shrink-0">{pass.forTime ? `Пропуск к ${pass.forTime}` : "Заказать пропуск"}</span>
           {plates && <span className="min-w-0 truncate tabular-nums opacity-80">&nbsp;· {plates}</span>}
         </span>
         <span
@@ -437,7 +441,7 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
           aria-hidden={!on}
           className={cn(label, timing, on ? "translate-y-0 opacity-100" : "translate-y-1.5 opacity-0")}
         >
-          Пропуск заказан
+          {pass.forTime ? `Пропуск к ${pass.forTime} заказан` : "Пропуск заказан"}
         </span>
       </span>
     </>

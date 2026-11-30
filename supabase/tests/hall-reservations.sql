@@ -1164,7 +1164,8 @@ declare acc uuid;ven uuid;begin
  raise notice 'PASS: account cascade removes the venue with its booking history';
 end $$;
 
--- parking pass (439): the mark lives on the reservation, does not bump its revision, logs once per change
+-- parking pass (439, 445): only the reservation's own cars count; the mark lives on the reservation,
+-- does not bump its revision, logs once per change and resets when cars, day, time or guest change
 do $$
 declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;j jsonb;v uuid;rv uuid;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(false);
@@ -1175,6 +1176,11 @@ declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;
  if j->'needsPass'<>'true' or j->'pass'<>'null' then raise exception 'Pass before mark: %',j;end if;
  select e into j from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,d)->'reservations')e where e->>'id'=plain::text;
  if j->'needsPass'<>'false' then raise exception 'Reservation without cars needs a pass';end if;
+ -- The guest card has the car now, but another reservation of the same guest without a car needs no pass.
+ if not exists(select 1 from private.crm_guests where id=pg_temp.guest_of(rid) and cardinality(cars)>0) then raise exception 'Fixture: guest card has no car';end if;
+ v:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',pg_temp.guest_of(rid)),'startsAt',pg_temp.at(d,'19:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
+ select e into j from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,d)->'reservations')e where e->>'id'=v::text;
+ if j->'needsPass'<>'false' then raise exception 'Guest card car must not require a pass';end if;
  select revision into rev from public.reservations where id=rid;
  perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,true);
  perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,true);
@@ -1186,6 +1192,15 @@ declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;
  if j->'pass'->>'orderedAt' is null or j->'pass'->>'by' is null then raise exception 'Hall day lost the pass mark: %',j;end if;
  perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,false);
  if (select pass_ordered_at is not null or pass_ordered_by is not null from public.reservations where id=rid) then raise exception 'Pass mark not cleared';end if;
+ -- 445: unrelated edits keep the mark; other cars or another time drop it.
+ perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,true);
+ perform pg_temp.cmd('details',rid,'{"wishes":"У окна"}');
+ if (select pass_ordered_at is null from public.reservations where id=rid) then raise exception 'Wishes edit dropped the pass mark';end if;
+ perform pg_temp.cmd('details',rid,'{"cars":["в456ор799"]}');
+ if (select pass_ordered_at is not null or pass_ordered_by is not null from public.reservations where id=rid) then raise exception 'New cars kept the pass mark';end if;
+ perform public.crm_reservation_pass(current_setting('test.va')::uuid,rid,true);
+ perform pg_temp.cmd('update',rid,jsonb_build_object('startsAt',pg_temp.at(d,'15:30'),'businessDate',d));
+ if (select pass_ordered_at is not null from public.reservations where id=rid) then raise exception 'New time kept the pass mark';end if;
  if (select count(*) from public.audit_logs where entity_id=rid and action_code='crm.reservation.pass_cleared')<>1 then raise exception 'Pass clear not logged';end if;
  -- View-only user: no right to change reservations.
  select va into v from (select current_setting('test.va')::uuid va) x;
@@ -1203,6 +1218,7 @@ declare d date:=current_setting('test.d')::date;rid uuid;plain uuid;rev integer;
  perform pg_temp.cmd('cancel',rid,'{}');
  perform pg_temp.fails(format('select public.crm_reservation_pass(%L,%L,true)',v,rid),'пропуск не нужен');
  if has_function_privilege('anon','public.crm_reservation_pass(uuid,uuid,boolean)','execute') then raise exception 'anon can execute crm_reservation_pass';end if;
+ if has_function_privilege('authenticated','public.reservations_pass_reset()','execute') then raise exception 'Pass reset trigger function exposed';end if;
  raise notice 'PASS: parking pass mark';
 end $$;
 

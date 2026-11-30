@@ -161,6 +161,7 @@ export function TablesView() {
                 : [model.main, model.following].find((x) => x && showPassReminder(x, nowMin, isToday)) ?? null;
               const pass: CardPass | null = passFor && {
                 r: passFor,
+                forTime: passFor === model.main ? null : formatClock(passFor.startMin),
                 plates: passPlates(passFor),
                 ordered: passMark.ordered(passFor),
                 busy: passMark.busy(passFor),

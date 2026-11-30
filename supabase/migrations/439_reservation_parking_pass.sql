@@ -1,7 +1,9 @@
--- «Резервы»: пропуск на парковку для машин гостя.
+-- «Резервы»: пропуск на парковку для машины гостя.
 --
--- За 10 минут до резерва с машинами (номера у резерва или в карточке гостя) карточка
--- стола напоминает «Заказать пропуск: А123ВС77», хостес отмечает «Пропуск заказан».
+-- За 10 минут до резерва, в котором записан автомобиль, карточка стола напоминает
+-- «Заказать пропуск · А123ВС77», хостес отмечает «Пропуск заказан». В счёт — только
+-- машины самого резерва, не карточки гостя: гость может приехать на чужой машине, на
+-- такси или пешком (решение Павла 30.11.2026, как и в 442).
 -- Отметка живёт в резерве — её видят все устройства зала — и пишется в журнал. Снять
 -- можно (ошиблись); после «Пришли» напоминание пропадает, отметка остаётся в резерве.
 --
@@ -121,9 +123,9 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
    'partySize',rs.party_size,'state',rs.state,'confirmed',rs.confirmed,'arrivedAt',rs.arrived_at,'finishedAt',rs.finished_at,'channel',rs.channel,
    'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,'hookah',rs.hookah,'rulesAck',rs.rules_ack,
    'deposit',rs.deposit-'changedById','createdAt',rs.created_at,
-   -- Пропуск на парковку: машины есть у брони или у гостя (сами номера — с правом на
+   -- Пропуск на парковку: в резерве записан автомобиль (сами номера — с правом на
    -- подробности); отметка «Пропуск заказан» — кто и когда.
-   'needsPass',cardinality(rs.cars)>0 or coalesce(cardinality(gs.cars),0)>0,
+   'needsPass',cardinality(rs.cars)>0,
    'pass',case when rs.pass_ordered_at is not null then jsonb_build_object('orderedAt',rs.pass_ordered_at,
     'by',(select coalesce(nullif(trim(concat_ws(' ',p.first_name,p.last_name)),''),'Пользователь') from public.profiles p where p.id=rs.pass_ordered_by)) end,
    'guest',case when gs.id is not null then jsonb_build_object(

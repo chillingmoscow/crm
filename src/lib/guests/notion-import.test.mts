@@ -8,11 +8,12 @@ const KEY = "9161234567";
 let seq = 0;
 function card(props: Record<string, unknown>, opts: Partial<Omit<NotionGuestCard, "props">> = {}): NotionGuestCard {
   seq += 1;
-  const day = String(seq).padStart(2, "0");
+  // Каждая следующая карточка — на час позже: порядок создания = порядок вызова.
+  const at = (base: string) => new Date(Date.parse(base) + seq * 3_600_000).toISOString();
   return {
     id: opts.id ?? `page-${seq}`,
-    createdTime: opts.createdTime ?? `2023-01-${day}T10:00:00.000Z`,
-    lastEditedTime: opts.lastEditedTime ?? `2024-01-${day}T10:00:00.000Z`,
+    createdTime: opts.createdTime ?? at("2023-01-01T00:00:00.000Z"),
+    lastEditedTime: opts.lastEditedTime ?? at("2024-01-01T00:00:00.000Z"),
     props,
     photos: opts.photos ?? [],
   };
@@ -28,6 +29,16 @@ const ISO = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?
 const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const len = (s: string) => Array.from(s).length;
 const pgTrim = (s: string) => s.replace(/^ +| +$/g, "");
+// Размер `p::text` в jsonb: разделители «, » и «: »; база отклоняет анкету больше 50 000 байт.
+function jsonbTextBytes(v: unknown): number {
+  const b = (x: string) => Buffer.byteLength(x, "utf8");
+  if (Array.isArray(v)) return 2 + v.reduce((s: number, x) => s + jsonbTextBytes(x), 0) + Math.max(0, v.length - 1) * 2;
+  if (v && typeof v === "object") {
+    const e = Object.entries(v);
+    return 2 + e.reduce((s, [k, x]) => s + b(JSON.stringify(k)) + 2 + jsonbTextBytes(x), 0) + Math.max(0, e.length - 1) * 2;
+  }
+  return b(JSON.stringify(v));
+}
 function assertIso(v: unknown, what: string) {
   assert.equal(typeof v, "string", what);
   assert.match(v as string, ISO, what);
@@ -52,6 +63,8 @@ function assertRpcRow(row: RpcRow) {
   assert.ok(Array.isArray(row.cars) && row.cars.length <= 20, "cars");
   for (const c of row.cars) assert.match(c, /^[^\sa-zа-яё]{1,20}$/u, "номер машины");
   const p = row.patch as Record<string, unknown>;
+  assert.ok(jsonbTextBytes(p) <= 50_000, `размер анкеты ${jsonbTextBytes(p)}`);
+  assert.ok(!JSON.stringify(row).includes("\\u0000"), "\\u0000 в строке");
   for (const [k, x] of Object.entries(p)) {
     assert.ok(PATCH_KEYS.includes(k), `ключ анкеты ${k}`);
     if (x === null) continue;
@@ -308,4 +321,92 @@ test("planNotionImport: повторный id карточки — ошибка"
   const a = card({ "Имя / Фамилия": "Иван" }, { id: "same" });
   const b = card({ "Имя / Фамилия": "Олег" }, { id: "same" });
   assert.throws(() => planNotionImport([a, b], []));
+});
+
+test("planNotionImport: большая анкета — до 50 000 байт, отрезанное — в legacyData.clipped", () => {
+  const big = (ch: string) => ch.repeat(4000);
+  const props: Record<string, unknown> = {
+    "Имя / Фамилия": "Иван",
+    "Телефон": PHONE + "\n" + "Т".repeat(3900),
+    "Instagram": big("И"),
+    "Место работы": big("М"),
+    "Общительность": big("О"),
+    "Алкоголь": big("А"),
+    "Перемещения": big("П"),
+    "Тип личности": Array.from({ length: 50 }, (_, i) => `${i}${"Ж".repeat(490)}`),
+  };
+  const plan = planNotionImport([card(props)], []);
+  const row = plan.rows[0];
+  assertRpcRow(toRpcRow(row));
+  const clipped = row.legacyData.clipped as Record<string, string | string[]>;
+  assert.ok(clipped && Object.keys(clipped).length > 0);
+  for (const [prop, key] of [["Instagram", "instagram"], ["Место работы", "work"], ["Общительность", "sociability"], ["Алкоголь", "alcohol"], ["Перемещения", "mobility"]]) {
+    assert.equal(((row.patch[key] as string | undefined) ?? "") + ((clipped[key] as string | undefined) ?? ""), props[prop]);
+  }
+  assert.deepEqual([...((row.patch.personality as string[] | undefined) ?? []), ...((clipped.personality as string[] | undefined) ?? [])], props["Тип личности"]);
+});
+
+test("planNotionImport: склейка сверх пределов — хвосты в legacyData.clipped", () => {
+  const a = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE + "\n" + "a".repeat(2900), "Хобби": Array.from({ length: 30 }, (_, i) => `a${i}`) });
+  const b = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE + "\n" + "b".repeat(2900), "Хобби": Array.from({ length: 30 }, (_, i) => `b${i}`) });
+  const row = planNotionImport([a, b], []).rows[0];
+  assertRpcRow(toRpcRow(row));
+  const merged = PHONE + "\n" + "a".repeat(2900) + "\n" + "b".repeat(2900);
+  const clipped = row.legacyData.clipped as Record<string, string | string[]>;
+  assert.equal(len(row.patch.contacts as string), 4000);
+  assert.equal((row.patch.contacts as string) + clipped.contacts, merged);
+  assert.deepEqual(clipped.hobbies, Array.from({ length: 10 }, (_, i) => `b${i + 20}`));
+});
+
+test("cardToRow: \\u0000 убирается из текста и legacyData", () => {
+  const r = cardToRow(card({ "Имя / Фамилия": "Ив\u0000ан", "Кальян": ["Мя\u0000та"], "Ключ\u0000": "x" }));
+  assert.equal(r.name, "Иван");
+  assert.deepEqual(r.legacyData, { fields: { "Кальян": ["Мята"], "Ключ": "x" } });
+});
+
+test("cardToRow: свойство не того вида — в legacyData.fields", () => {
+  const r = cardToRow(card({ "Имя / Фамилия": "Иван", "Постоянный гость": "да", "Телефон": { number: "+7 916" }, "Хобби": ["Кино", { x: 1 }] }));
+  assert.equal(r.patch.regular, undefined);
+  assert.equal(r.patch.contacts, undefined);
+  assert.deepEqual(r.patch.hobbies, ["Кино"]);
+  assert.deepEqual(r.legacyData.fields, { "Постоянный гость": "да", "Телефон": { number: "+7 916" }, "Хобби": ["Кино", { x: 1 }] });
+});
+
+test("planNotionImport: «Исключение» в кластере — по склеенной «Лояльности»", () => {
+  const withLoyalty = planNotionImport(
+    [card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "Исключение": true }), card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "Лояльность": ["Нет ограничений на времяпровождение"] })],
+    [],
+  );
+  assert.deepEqual(withLoyalty.rows[0].notes, []);
+  const a = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE });
+  const b = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "Исключение": true });
+  const c = card({ "Имя / Фамилия": "Иван", "Телефон": PHONE, "Исключение": true });
+  const without = planNotionImport([a, b, c], []);
+  assert.deepEqual(without.rows[0].notes, [{ body: "В Notion отмечен как гость с исключениями из правил", createdAt: b.createdTime }]);
+});
+
+test("planNotionImport: пары на номере — звездой, заглушка без пар, гостей базы — до 10", () => {
+  const four = ["Анна", "Борис", "Вера", "Глеб"].map((n) => card({ "Имя / Фамилия": n, "Телефон": PHONE }));
+  assert.deepEqual(
+    planNotionImport(four, []).reviews,
+    four.slice(1).map((c) => ({ notionId: four[0].id, otherNotionId: c.id })),
+  );
+
+  const guestId = "11111111-2222-3333-4444-555555555555";
+  const crowded = Array.from({ length: 11 }, (_, i) => card({ "Имя / Фамилия": `Гость${i}`, "Телефон": PHONE }));
+  const plan = planNotionImport(crowded, [{ id: guestId, name: "Мария", phoneKey: KEY }]);
+  assert.equal(plan.rows.length, 11);
+  assert.deepEqual(plan.reviews, []);
+  assert.equal(plan.stats.crowdedPhones, 1);
+
+  const guests = Array.from({ length: 12 }, (_, i) => ({ id: `${String(i).padStart(8, "0")}-2222-3333-4444-555555555555`, name: "Мария", phoneKey: KEY }));
+  const capped = planNotionImport([card({ "Имя / Фамилия": "Иван", "Телефон": PHONE })], guests);
+  assert.equal(capped.reviews.length, 10);
+  assert.equal(capped.stats.crowdedPhones, 0);
+});
+
+test("planNotionImport: пустой или длинный id страницы — ошибка", () => {
+  assert.throws(() => planNotionImport([card({ "Имя / Фамилия": "Иван" }, { id: " " })], []), /id страницы/);
+  assert.throws(() => planNotionImport([card({ "Имя / Фамилия": "Иван" }, { id: "x".repeat(201) })], []), /id страницы/);
+  assert.equal(planNotionImport([card({ "Имя / Фамилия": "Иван" }, { id: "x".repeat(200) })], []).rows.length, 1);
 });

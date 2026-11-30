@@ -51,7 +51,7 @@
 
 `POST /api/cron/sales-shifts` с заголовком `X-Cron-Secret` (`CRON_SECRET` — только серверный, не в `NEXT_PUBLIC_*`, не в URL и не в журнале). На проде его раз в минуту вызывает cron хоста (`/etc/cron.d/crm-payroll-sales` → `crm-module-workers`, под `flock`); локально — `pnpm sales:worker` (адрес по умолчанию `http://localhost:3400`, другой — `SALES_WORKER_ORIGIN`).
 
-Каждый тик сначала ставит в очередь новые дни и по дню догружает историю продаж для прогноза плана. Раз в три часа тик целиком уходит на синк Quick Resto одного подключения — тот же, что кнопка «Синхронизировать»: номенклатура, склады, непроведённые акты за неделю (`processDueQuickRestoSync`, `src/lib/inventory/quickresto-sync.ts`). Захват — условный `update` по `integration_connections.nomenclature_sync_started_at`; полосы в этот тик ждут, ротация не сдвигается. Итоги — `nomenclature_sync_result` (миграция 381).
+Каждый тик сначала закрывает забытые столы «Резервов» — сидящих, у кого до конца рабочего дня резерва остался час или меньше (`crm_hall_autoclose`, миграция 453; в ответе тика — `hallAutoclosed`), затем ставит в очередь новые дни и по дню догружает историю продаж для прогноза плана. Раз в три часа тик целиком уходит на синк Quick Resto одного подключения — тот же, что кнопка «Синхронизировать»: номенклатура, склады, непроведённые акты за неделю (`processDueQuickRestoSync`, `src/lib/inventory/quickresto-sync.ts`). Захват — условный `update` по `integration_connections.nomenclature_sync_started_at`; полосы в этот тик ждут, ротация не сдвигается. Итоги — `nomenclature_sync_result` (миграция 381).
 
 В остальные тики `sales_next_worker_lane()` выдаёт одну полосу по кругу:
 

@@ -4,7 +4,11 @@ import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { listAuditEvents } from "@/lib/audit/list";
 import { writeAuditEvent } from "@/lib/audit/write";
-import { reservationHistory, type ReservationHistoryItem } from "@/lib/hall/history";
+import {
+  reservationHistory,
+  type ReservationHistoryCursor,
+  type ReservationHistoryPage,
+} from "@/lib/hall/history";
 import {
   dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
 } from "@/lib/hall/map";
@@ -82,20 +86,40 @@ const extrasSchema = z.object({
   ),
 });
 
+/** Сколько событий истории резерва отдаёт одна порция (и добавляет «Показать ещё»). */
+const HISTORY_PAGE = 20;
+
 /**
  * История резерва для боковой панели: кто создал, перенёс, пересадил, продлил, закрыл,
- * отменил — из журнала (`crm.reservation.*`, пишет команда резервов). Читать можно с
+ * отменил — из журнала (`crm.reservation.*`, пишет команда резервов). Порциями по
+ * `HISTORY_PAGE`, от новых к старым; `before` — курсор предыдущей порции. Читать можно с
  * правом на резервы, без общего журнала (политика `audit_logs_select`, миграция 440).
  */
-export async function loadReservationHistory(id: string): Promise<ActionResult<ReservationHistoryItem[]>> {
+export async function loadReservationHistory(
+  id: string,
+  before?: ReservationHistoryCursor | null,
+): Promise<ActionResult<ReservationHistoryPage>> {
   return actionResult(async () => {
     const rid = z.string().uuid("Резерв не найден").parse(id);
-    const { events, error } = await listAuditEvents({ entityType: "reservation", entityId: rid, pageSize: 200 });
+    const cursor = before
+      ? z.object({ at: z.string().datetime({ offset: true }), id: z.string().uuid() }).parse(before)
+      : null;
+    const { events, hasMore, error } = await listAuditEvents({
+      entityType: "reservation",
+      entityId: rid,
+      pageSize: HISTORY_PAGE,
+      beforeCreatedAt: cursor?.at,
+      beforeId: cursor?.id,
+    });
     if (error) throw new Error(error);
-    return reservationHistory(events.map((e) => ({
-      id: e.id, action_code: e.action_code, details: e.details, created_at: e.created_at,
-      actor: e.actor ? { name: e.actor.name, gender: e.actor.gender } : null,
-    })));
+    const last = events.at(-1);
+    return {
+      items: reservationHistory(events.map((e) => ({
+        id: e.id, action_code: e.action_code, details: e.details, created_at: e.created_at,
+        actor: e.actor ? { name: e.actor.name, gender: e.actor.gender } : null,
+      }))),
+      more: hasMore && last ? { at: last.created_at, id: last.id } : null,
+    };
   }, "Не удалось загрузить историю резерва");
 }
 

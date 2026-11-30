@@ -1,0 +1,257 @@
+"use client";
+
+import { useLayoutEffect, useRef } from "react";
+import { LogOut, MonitorSmartphone } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { IconTooltip } from "@/components/ui/icon-tooltip";
+import { PersonAvatar } from "@/components/people/person-avatar";
+import { takeArrival, type WorkstationArrival } from "@/lib/workstation/arrival";
+import { useEndWork } from "./use-end-work";
+import { useWorkstationHeartbeat } from "./use-workstation-heartbeat";
+import { useWorkstationInfo } from "./workstation-mode";
+
+/** Полёт аватара с экрана приветствия в аватар меню (макет `toHall()`). */
+const FLIGHT_MS = 700;
+/** Проявление имени после посадки. */
+const NAME_IN_MS = 400;
+const EASE_SOFT = "cubic-bezier(0.32, 0.72, 0, 1)";
+
+/**
+ * Сигнал присутствия станции. Смонтирован в dashboard-layout на всё время
+ * входа станции: подвал меню на телефоне живёт в выезжающей панели и
+ * размонтируется, когда она закрыта.
+ */
+export function StationPresence() {
+  useWorkstationHeartbeat();
+  return null;
+}
+
+/**
+ * Шапка меню на станции: где мы. Вместо переключателя заведений —
+ * заведение у станции одно (дизайн станции §2); не нажимается.
+ */
+export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
+  const station = useWorkstationInfo();
+  if (!station) return null;
+  const place = [station.stationName, station.venueName].filter(Boolean).join(" · ");
+  if (collapsed) {
+    return (
+      <IconTooltip label="Рабочая станция" description={place} side="right">
+        <div
+          tabIndex={0}
+          aria-label={`Рабочая станция: ${place}`}
+          className="flex aspect-square size-10 items-center justify-center rounded-[10px] bg-primary text-primary-foreground"
+        >
+          <MonitorSmartphone className="h-[18px] w-[18px]" />
+        </div>
+      </IconTooltip>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 p-2">
+      <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+        <MonitorSmartphone className="h-4 w-4" />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-0">
+        <span className="truncate text-[13px] font-bold leading-tight">Рабочая станция</span>
+        {place && (
+          <span className="truncate text-xs leading-tight text-muted-foreground">{place}</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Подвал меню на станции: кто вошёл и «Завершить работу» на виду.
+ *
+ * Экран на станции не блокируется, поэтому аватар с именем вошедшего — то,
+ * что не даёт следующему за стойкой работать под чужим именем (дизайн
+ * станции, §2–3). Меню профиля здесь нет: единственный выход — эта кнопка.
+ * Сразу после входа по ПИНу сюда прилетает аватар с экрана приветствия.
+ */
+export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
+  const station = useWorkstationInfo();
+  const { pending, end } = useEndWork();
+  const avatarRef = useRef<HTMLSpanElement>(null);
+  const nameRef = useRef<HTMLSpanElement>(null);
+  useArrivalFlight(avatarRef, nameRef);
+  if (!station) return null;
+  const name = station.userName || "Сотрудник";
+
+  if (collapsed) {
+    return (
+      <div className="flex flex-col items-center gap-2">
+        <span ref={avatarRef} className="inline-flex" aria-label={`Работает: ${name}`} role="img">
+          <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
+        </span>
+        <IconTooltip label="Завершить работу" side="right">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Завершить работу"
+            disabled={pending}
+            onClick={end}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <LogOut />
+          </Button>
+        </IconTooltip>
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2 p-2">
+      <span ref={avatarRef} className="inline-flex">
+        <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
+      </span>
+      <span ref={nameRef} className="truncate text-[13px] font-semibold leading-tight">
+        {name}
+      </span>
+      <Button variant="outline" size="sm" disabled={pending} onClick={end} className="col-start-2 justify-self-start">
+        <LogOut />
+        Завершить работу
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Телефон: меню спрятано в выезжающей панели, поэтому кто вошёл и выход
+ * дублируются в верхней панели. На компьютере не показывается — там это
+ * подвал меню.
+ */
+export function StationTopbarPerson() {
+  const station = useWorkstationInfo();
+  const { pending, end } = useEndWork();
+  const avatarRef = useRef<HTMLSpanElement>(null);
+  useArrivalFlight(avatarRef, null);
+  if (!station) return null;
+  const name = station.userName || "Сотрудник";
+  return (
+    <div className="flex shrink-0 items-center gap-1 md:hidden">
+      <span ref={avatarRef} className="inline-flex" role="img" aria-label={`Работает: ${name}`}>
+        <PersonAvatar name={name} src={station.avatarUrl} size="md" interactive={false} />
+      </span>
+      <button
+        type="button"
+        aria-label="Завершить работу"
+        disabled={pending}
+        onClick={end}
+        className="inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+      >
+        <LogOut className="h-[18px] w-[18px]" />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * «Прилёт» аватара: флаг с экрана приветствия читается один раз при
+ * монтировании. Копия круга встаёт туда, где он был на экране приветствия,
+ * и уезжает в место аватара (transform — без перекладки вёрстки); после
+ * посадки аватар появляется, имя (если есть) проявляется сдвигом.
+ *
+ * Флаг забирает только видимый аватар: на компьютере верхний дубль скрыт,
+ * на телефоне скрыто меню, — иначе полёт ушёл бы в невидимое место.
+ * Без флага или при `prefers-reduced-motion` всё просто стоит на месте.
+ */
+function useArrivalFlight(
+  avatarRef: React.RefObject<HTMLSpanElement | null>,
+  nameRef: React.RefObject<HTMLSpanElement | null> | null,
+) {
+  // Флаг читается (и стирается) один раз на экземпляр: в StrictMode эффект
+  // запускается дважды, и второй запуск иначе нашёл бы флаг уже стёртым.
+  const arrivalRef = useRef<WorkstationArrival | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    const avatar = avatarRef.current;
+    if (!avatar) return;
+    const target = avatar.getBoundingClientRect();
+    if (!target.width) return;
+    if (arrivalRef.current === undefined) arrivalRef.current = takeArrival();
+    const arrival = arrivalRef.current;
+    if (!arrival) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const name = nameRef?.current ?? null;
+
+    avatar.style.opacity = "0";
+    if (name) name.style.opacity = "0";
+    const flyer = createFlyer(arrival);
+    document.body.appendChild(flyer);
+    const scale = target.width / arrival.size;
+    const flight = flyer.animate(
+      [
+        { transform: "translate(0, 0) scale(1)" },
+        {
+          transform: `translate(${target.left - arrival.x}px, ${target.top - arrival.y}px) scale(${scale})`,
+        },
+      ],
+      { duration: FLIGHT_MS, easing: EASE_SOFT, fill: "forwards" },
+    );
+    let nameIn: Animation | null = null;
+    flight.onfinish = () => {
+      arrivalRef.current = null;
+      flyer.remove();
+      avatar.style.opacity = "";
+      if (!name) return;
+      name.style.opacity = "";
+      nameIn = name.animate(
+        [
+          { opacity: 0, transform: "translateX(-6px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        { duration: NAME_IN_MS, easing: EASE_SOFT },
+      );
+    };
+    return () => {
+      // Размонтирование посреди полёта (свернули меню, ушли со страницы): всё на место.
+      flight.onfinish = null;
+      flight.cancel();
+      nameIn?.cancel();
+      flyer.remove();
+      avatar.style.opacity = "";
+      if (name) name.style.opacity = "";
+    };
+  }, [avatarRef, nameRef]);
+}
+
+/** Круг аватара экрана приветствия: фото или инициалы (как `.flyer` макета). */
+function createFlyer(arrival: WorkstationArrival): HTMLDivElement {
+  const flyer = document.createElement("div");
+  flyer.setAttribute("aria-hidden", "true");
+  Object.assign(flyer.style, {
+    position: "fixed",
+    left: `${arrival.x}px`,
+    top: `${arrival.y}px`,
+    width: `${arrival.size}px`,
+    height: `${arrival.size}px`,
+    borderRadius: "9999px",
+    overflow: "hidden",
+    zIndex: "45",
+    pointerEvents: "none",
+    transformOrigin: "0 0",
+    willChange: "transform",
+    display: "grid",
+    placeItems: "center",
+    background: "hsl(var(--brand) / 0.1)",
+    color: "hsl(var(--brand-text))",
+    fontSize: `${Math.round(arrival.size * 0.34)}px`,
+    fontWeight: "650",
+  } satisfies Partial<CSSStyleDeclaration>);
+  if (arrival.avatarUrl) {
+    const img = document.createElement("img");
+    img.src = arrival.avatarUrl;
+    img.alt = "";
+    Object.assign(img.style, { width: "100%", height: "100%", objectFit: "cover" });
+    // Фото не загрузилось — остаются инициалы под ним.
+    img.onerror = () => {
+      img.remove();
+      flyer.textContent = arrival.initials;
+    };
+    flyer.appendChild(img);
+  } else {
+    flyer.textContent = arrival.initials;
+  }
+  return flyer;
+}

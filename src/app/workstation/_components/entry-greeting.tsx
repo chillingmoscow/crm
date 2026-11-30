@@ -19,7 +19,7 @@ const LETTER_STEP_S = 0.028;
  * слившаяся точка вырастает в аватар (фото или инициалы), вокруг
  * прорисовывается кольцо; аватар поднимается, «Доброй смены, <имя>!»
  * появляется по буквам, под ним фраза и полоска до перехода в «Резервы».
- * Место аватара для «прилёта в полосу» считает `PinScreen` по `AVATAR_SIZE` / `AVATAR_LIFT`.
+ * Место аватара для «прилёта в меню» считает `PinScreen` по `AVATAR_SIZE` / `AVATAR_LIFT`.
  */
 export function EntryGreeting({
   phase,
@@ -33,7 +33,7 @@ export function EntryGreeting({
   phrase: string;
 }) {
   const [photoFailed, setPhotoFailed] = useState(false);
-  // Ушли из «слияния» раньше времени — сразу аватар: его место нужно полосе.
+  // Ушли из «слияния» раньше времени — сразу аватар: его место нужно полёту в меню.
   const showAvatar = phase !== "merge" || leaving;
   const greeting = phase === "greet";
   const hello = person.firstName ? `Доброй смены, ${person.firstName}!` : "Доброй смены!";

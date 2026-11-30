@@ -31,6 +31,10 @@
   height: 80px;
   padding: 12px;
 }
+/* Станция: под именем — кнопка «Завершить работу», подвал выше. */
+.workspace [data-sidebar="footer"][data-station] {
+  height: auto;
+}
 .workspace [data-dashboard-topbar] {
   height: 68px;
   min-height: 68px;

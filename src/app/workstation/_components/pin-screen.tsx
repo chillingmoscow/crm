@@ -142,13 +142,13 @@ export function PinScreen({
   /** Уход в «Резервы» (по таймеру, клику, Enter). */
   const leave = useCallback(() => setLeaving(true), []);
 
-  // Где сейчас аватар — для «прилёта в полосу», затем переход.
+  // Где сейчас аватар — для «прилёта в меню», затем переход.
   useEffect(() => {
     if (!leaving || !person) return;
     clearTimers();
     // Место аватара — номинальное (круг 112px, поднятый над центром экрана), а не
     // текущий кадр: при пропуске на «слиянии» или посреди подъёма аватар ещё
-    // мал или в пути, а полёт в полосу строится от этого прямоугольника.
+    // мал или в пути, а полёт в меню строится от этого прямоугольника.
     const screen = dotsRef.current?.closest("[data-station-screen]")?.getBoundingClientRect();
     if (screen) {
       writeArrival({

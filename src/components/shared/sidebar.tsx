@@ -45,7 +45,10 @@ import { unsubscribePushForSignOut } from "@/lib/push/client";
 import { stopImpersonation } from "@/lib/impersonation/actions";
 import { toast } from "sonner";
 import { VenueSwitcher } from "@/components/shared/venue-switcher";
-import { useEndWork } from "@/components/shared/workstation/use-end-work";
+import {
+  StationSidebarFooter,
+  StationSidebarHeader,
+} from "@/components/shared/workstation/station-person";
 import { isStationPath } from "@/lib/workstation/station-paths";
 import { SupportReportDialog } from "@/components/shared/support-report-dialog";
 import { KbNavLink } from "@/app/(dashboard)/knowledge/_components/kb-nav-link";
@@ -109,16 +112,17 @@ interface AppSidebarProps {
    *  из аккаунта недоступен: из чужой сессии выходить нечем — сначала
    *  нужно вернуться в свою. См. src/lib/impersonation. */
   isImpersonating?: boolean;
-  /** Вход рабочей станции: только её разделы, без переключателя заведений; «выход» —
-   *  «Завершить работу» станции (обычный signOut оставил бы вход станции
+  /** Вход рабочей станции: только её разделы; в шапке — станция вместо
+   *  переключателя заведений, в подвале — кто вошёл и «Завершить работу»
+   *  вместо меню профиля (обычный signOut оставил бы вход станции
    *  незакрытым в базе и без записи в журнале). */
   workstation?: boolean;
 }
 
 export function AppSidebar(props: AppSidebarProps) {
   return (
-    // Полоса станции и полоса режима просмотра — fixed сверху; меню тоже
-    // fixed и без сдвига уезжало бы под них верхней частью.
+    // Полоса режима просмотра — fixed сверху; меню тоже fixed и без сдвига
+    // уезжало бы под неё верхней частью.
     <Sidebar
       collapsible="icon"
       className="border-r border-sidebar-border top-[var(--impersonation-offset,0px)] h-[calc(100svh_-_var(--impersonation-offset,0px))]"
@@ -223,15 +227,7 @@ function SidebarBody({
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
 
-  const stationEnd = useEndWork();
-
   const handleSignOut = async () => {
-    // Режим просмотра важнее станции: из чужой шкуры сначала возвращаемся к
-    // себе (ниже), «Завершить работу» — только для своего входа.
-    if (workstation && !isImpersonating) {
-      stationEnd.end();
-      return;
-    }
     // Из чужой шкуры выйти нельзя — только вернуться в свою. Иначе пришлось
     // бы решать, чью сессию мы гасим и что делать с билетом, а это ровно
     // тот узел, из которого росли баги. Здесь просто нет второй ветки:
@@ -363,9 +359,13 @@ function SidebarBody({
 
   return (
     <>
-      {/* На станции заведение одно и названо в полосе станции — переключателя нет
+      {/* На станции заведение одно — вместо переключателя станция и заведение
           (дизайн станции §2). */}
-      {!workstation && (
+      {workstation ? (
+        <SidebarHeader className="p-2 group-data-[collapsible=icon]:p-3">
+          <StationSidebarHeader collapsed={collapsed} />
+        </SidebarHeader>
+      ) : (
       <SidebarHeader
         className={cn(
           "p-2 group-data-[collapsible=icon]:p-3",
@@ -453,6 +453,13 @@ function SidebarBody({
           из-за того что collapsed = только аватар без текста). Любое
           расхождение видно на стыке с KbTreeNav «Корзина» (тоже h-16),
           линии border-top перестают совпадать по горизонтали. */}
+      {workstation ? (
+        // Меню профиля на станции нет: кто вошёл и выход — на виду. Высота
+        // не 64px: станции не открывают базу знаний, стыковать не с чем.
+        <SidebarFooter data-station="" className="border-t border-sidebar-border p-2 group-data-[collapsible=icon]:p-3">
+          <StationSidebarFooter collapsed={collapsed} />
+        </SidebarFooter>
+      ) : (
       <SidebarFooter className={cn("h-16 p-2 border-t border-sidebar-border flex items-center justify-stretch group-data-[collapsible=icon]:p-3 group-data-[collapsible=icon]:justify-center", modern && appearance.modernFooter)}>
         {collapsed ? (
           <Popover open={userMenuOpen} onOpenChange={setUserMenuOpen}>
@@ -472,7 +479,6 @@ function SidebarBody({
             <ProfileMenu
               onSignOut={handleSignOut}
               isImpersonating={isImpersonating}
-              workstation={workstation}
               onClose={() => setUserMenuOpen(false)}
               onOpenSupport={() => setSupportOpen(true)}
             />
@@ -510,13 +516,13 @@ function SidebarBody({
             <ProfileMenu
               onSignOut={handleSignOut}
               isImpersonating={isImpersonating}
-              workstation={workstation}
               onClose={() => setUserMenuOpen(false)}
               onOpenSupport={() => setSupportOpen(true)}
             />
           </Popover>
         )}
       </SidebarFooter>
+      )}
       <SupportReportDialog open={supportOpen} onOpenChange={setSupportOpen} />
     </>
   );
@@ -842,44 +848,14 @@ function ProfileMenu({
   onClose,
   onOpenSupport,
   isImpersonating = false,
-  workstation = false,
 }: {
   onSignOut: () => void;
   onClose: () => void;
   onOpenSupport: () => void;
   isImpersonating?: boolean;
-  workstation?: boolean;
 }) {
   const modern = useWorkspaceAppearance();
-  const signOutLabel = isImpersonating
-    ? "Вернуться к себе"
-    : workstation
-      ? "Завершить работу"
-      : "Выйти из аккаунта";
-  if (workstation) {
-    // Общий компьютер у стойки: ни профиля, ни темы, ни справки — только
-    // завершить работу (дизайн станции §2).
-    return (
-      <PopoverContent
-        align="start"
-        side="top"
-        sideOffset={modern ? 12 : 8}
-        className={cn("w-[240px] p-1.5", modern && appearance.profileMenu)}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            onSignOut();
-          }}
-          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-semibold text-destructive transition-colors hover:bg-destructive/5"
-        >
-          {isImpersonating ? <Eye className="size-4" /> : <LogOut className="size-4" />}
-          {signOutLabel}
-        </button>
-      </PopoverContent>
-    );
-  }
+  const signOutLabel = isImpersonating ? "Вернуться к себе" : "Выйти из аккаунта";
   if (modern) {
     return (
       <PopoverContent align="start" side="top" sideOffset={12} className={appearance.profileMenu}>

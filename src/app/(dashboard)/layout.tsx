@@ -11,8 +11,7 @@ import {
 } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { currentStationSessionId, readStation } from "@/lib/workstation/session";
-import { WorkstationBar } from "@/components/shared/workstation/workstation-bar";
-import { WORKSTATION_BAR_HEIGHT } from "@/components/shared/workstation/bar-height";
+import { StationPresence } from "@/components/shared/workstation/station-person";
 import { WorkstationModeProvider } from "@/components/shared/workstation/workstation-mode";
 import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
 import { SidebarInset } from "@/components/ui/sidebar";
@@ -217,7 +216,17 @@ export default async function DashboardLayout({
   // readActiveImpersonation сверяет билет и с пользователем, и с
   // session_id: билет, переживший выход из аккаунта, до баннера не дойдёт.
   const activeImpersonation = await readActiveImpersonation();
-  const topBarOffset = workstation ? WORKSTATION_BAR_HEIGHT : activeImpersonation ? 49 : 0;
+  const topBarOffset = !workstation && activeImpersonation ? 49 : 0;
+  // Станция: где мы и кто вошёл — в шапке и подвале меню (на телефоне ещё и
+  // в верхней панели), полосы сверху нет.
+  const workstationInfo = workstation
+    ? {
+        stationName: workstation.stationName,
+        venueName: workstation.venueName,
+        userName,
+        avatarUrl: profile?.avatar_url ?? null,
+      }
+    : null;
 
   return (
     // delayDuration=500 — задержка перед показом, чтобы tooltip не
@@ -225,7 +234,7 @@ export default async function DashboardLayout({
     // Должно совпадать с вложенным TooltipProvider в SidebarProvider
     // (components/ui/sidebar.tsx), иначе значение оттуда перекрывает это.
     <WorkspaceAppearance>
-    <WorkstationModeProvider value={Boolean(workstation)}>
+    <WorkstationModeProvider value={workstationInfo}>
     <CardAsideProvider initialHidden={cookieStore.get(CARD_ASIDE_COOKIE)?.value === "1"}>
     <TooltipProvider delayDuration={500} skipDelayDuration={500}>
     <WorkspaceSidebarProvider
@@ -236,7 +245,6 @@ export default async function DashboardLayout({
       // Баннер режима просмотра — fixed, поэтому из потока он выпадает и
       // накрыл бы верх сайдбара и контента. Освобождаем ему место отступом
       // на всём враппере; box-border оставляет общую высоту равной экрану.
-      // Полоса станции устроена так же и занимает то же место.
       className={topBarOffset ? "pt-[var(--impersonation-offset)]" : undefined}
       style={
         topBarOffset
@@ -244,14 +252,7 @@ export default async function DashboardLayout({
           : undefined
       }
     >
-      {workstation && (
-        <WorkstationBar
-          stationName={workstation.stationName}
-          venueName={workstation.venueName}
-          userName={workstation.userName || userName}
-          avatarUrl={profile?.avatar_url ?? null}
-        />
-      )}
+      {workstation && <StationPresence />}
       {!workstation && activeImpersonation && (
         <ImpersonationBanner
           targetName={userName}

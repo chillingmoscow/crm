@@ -225,6 +225,8 @@ export const guestFields: Record<string, string> = {
   logins: "Мессенджеры",
   faceId: "Face ID",
   cars: "Автомобили",
+  boardGames: "Настольные игры",
+  consoleGames: "Игры PlayStation",
   groupId: "Группа Quick Resto",
   groupTitle: "Группа",
   discountPercent: "Скидка",
@@ -245,6 +247,7 @@ export const guestHistoryActions: Record<string, string> = {
   phone_conflict: "Телефон совпал с другим гостем",
   merged_from: "Объединена с другой карточкой",
   merged_into: "Объединена в другую карточку",
+  notion_pref_removed: "Удалена отметка Notion",
 };
 
 /** Заметка сотрудника о госте (о визите, если оставлена из резерва). */

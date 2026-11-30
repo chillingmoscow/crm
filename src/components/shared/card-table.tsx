@@ -2,13 +2,14 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Небольшая таблица внутри раздела карточки смены (терминалы, счета,
- * операции, команда): шапка 12px / 500 на `bg-muted`, строки 14px, числа
- * вправо. Это не страница-список — без сортировки, столбцов и пагинации. На
- * телефоне (до 640px) строки становятся карточками «подпись — значение»,
- * без горизонтальной прокрутки (DS → «Страница-список и таблица»).
+ * Небольшая таблица внутри раздела карточки сущности (экран смены: терминалы,
+ * счета, кассовые операции, команда): шапка 12px / 500 на `bg-muted`, строки
+ * 14px, числа вправо. Это не страница-список — без сортировки, столбцов и
+ * пагинации; для списков — `DataTable`. На телефоне (до 640px) строки
+ * становятся карточками «подпись — значение», без горизонтальной прокрутки.
+ * Правило — docs/design-system.md, «Таблица внутри карточки».
  */
-export type DayColumn<T> = {
+export type CardTableColumn<T> = {
   key: string;
   label: ReactNode;
   numeric?: boolean;
@@ -21,7 +22,7 @@ export type DayColumn<T> = {
   className?: string;
 };
 
-export function DayTable<T>({
+export function CardTable<T>({
   label,
   columns,
   rows,
@@ -29,7 +30,7 @@ export function DayTable<T>({
   footer,
 }: {
   label: string;
-  columns: DayColumn<T>[];
+  columns: CardTableColumn<T>[];
   rows: T[];
   rowKey: (row: T, index: number) => string;
   /** Итоговая строка: ячейки по ключам столбцов. */
@@ -134,7 +135,7 @@ export function DayTable<T>({
 }
 
 /** Раздел вкладки: карточка с заголовком 16px, справа — пояснение или действие. */
-export function DaySection({
+export function CardSection({
   title,
   meta,
   children,

@@ -49,6 +49,7 @@ export function DayScreen({
   tab,
   timezone,
   canAdjust,
+  canViewPayroll,
   onBack,
   onSaved,
   onNavigate,
@@ -57,6 +58,8 @@ export function DayScreen({
   tab: string;
   timezone: string;
   canAdjust: boolean;
+  /** «Выходы в графике» открываются только с правом просмотра зарплаты. */
+  canViewPayroll: boolean;
   onBack: () => void;
   /** Новая версия смены: после исправления или фонового обновления. */
   onSaved: (d: SalesDay) => void;
@@ -66,6 +69,7 @@ export function DayScreen({
   const [events, setEvents] = useState<SalesEvent[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [neighbors, setNeighbors] = useState<Neighbors | null>(null);
+  const [neighborsFailed, setNeighborsFailed] = useState(false);
   const [editing, setEditing] = useState<"metrics" | "note" | null>(null);
   const screen = useRef<HTMLElement>(null);
   const checks = useDayChecks(day.venue_id, day.business_date);
@@ -103,6 +107,7 @@ export function DayScreen({
   const refresh = async () => {
     const v = unwrapAction(await salesDayNeighbors(day.business_date));
     setNeighbors(v);
+    setNeighborsFailed(false);
     const fresh = v.current;
     if (fresh && fresh.id === dayRef.current.id && fresh.version !== dayRef.current.version)
       onSaved(fresh);
@@ -110,9 +115,10 @@ export function DayScreen({
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
   useEffect(() => {
-    refreshRef.current().catch(() =>
-      setNeighbors({ current: null, previous: null, next: null, lastWeek: null }),
-    );
+    refreshRef.current().catch(() => {
+      setNeighbors({ current: null, previous: null, next: null, lastWeek: null });
+      setNeighborsFailed(true);
+    });
   }, [day.business_date]);
   const startEditing = (focus: "metrics" | "note") => {
     setEditing(focus);
@@ -138,7 +144,15 @@ export function DayScreen({
         size="icon"
         className="size-8"
         aria-label="Предыдущая смена"
-        data-tip={neighbors?.previous ? `Смена ${formatDayMonth(neighbors.previous.business_date)}` : "Раньше смен нет"}
+        data-tip={
+          neighborsFailed
+            ? "Не удалось загрузить соседние смены"
+            : !neighbors
+              ? undefined
+              : neighbors.previous
+                ? `Смена ${formatDayMonth(neighbors.previous.business_date)}`
+                : "Раньше смен нет"
+        }
         disabled={!neighbors?.previous}
         onClick={() => go(neighbors?.previous)}
       >
@@ -149,7 +163,15 @@ export function DayScreen({
         size="icon"
         className="size-8"
         aria-label="Следующая смена"
-        data-tip={neighbors?.next ? `Смена ${formatDayMonth(neighbors.next.business_date)}` : "Позже смен нет"}
+        data-tip={
+          neighborsFailed
+            ? "Не удалось загрузить соседние смены"
+            : !neighbors
+              ? undefined
+              : neighbors.next
+                ? `Смена ${formatDayMonth(neighbors.next.business_date)}`
+                : "Позже смен нет"
+        }
         disabled={!neighbors?.next}
         onClick={() => go(neighbors?.next)}
       >
@@ -167,7 +189,7 @@ export function DayScreen({
       </Button>
     ) : activeTab === "cash" ? (
       <CheckAllButton checks={checks} />
-    ) : activeTab === "employees" ? (
+    ) : activeTab === "employees" && canViewPayroll ? (
       <Button variant="outline" asChild>
         <Link href={`/schedule/attendance?date=${day.business_date}`}>Выходы в графике</Link>
       </Button>

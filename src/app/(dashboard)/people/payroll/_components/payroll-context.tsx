@@ -26,9 +26,9 @@ import { tipMatch } from "@/lib/payroll/calculate";
 import type { Adjustment, Attendance, Cashbox } from "@/lib/payroll/types";
 import type { Shift } from "@/lib/schedule/types";
 import {
-  DaySection,
-  DayTable,
-} from "@/app/(dashboard)/sales/shifts/_components/day-table";
+  CardSection,
+  CardTable,
+} from "@/components/shared/card-table";
 /** Вкладка «Оплата» в карточке сотрудника: расчётный лист за выбранный месяц. */
 export function StaffPayPanel({
   userId,
@@ -385,8 +385,12 @@ export function PayrollDayPanel({
         <Metric label="Чаевые" value={<AnimatedMoney value={tips} />} hint={tipsHint} />
         <Metric
           label="На смене"
-          value={attendance.length ? onShift : rows.length}
-          hint={`по графику ${shifts.length}`}
+          value={attendance.length ? onShift : "—"}
+          hint={
+            attendance.length
+              ? `по графику ${shifts.length}`
+              : `отметок нет · по графику ${shifts.length}`
+          }
         />
         <Metric
           label="Штрафы и предупреждения"
@@ -395,9 +399,9 @@ export function PayrollDayPanel({
         />
       </MetricStrip>
 
-      <DaySection title="Сотрудники" flush>
+      <CardSection title="Сотрудники" flush>
         {rows.length ? (
-          <DayTable
+          <CardTable
             label="Сотрудники смены"
             rows={rows}
             rowKey={(r) => r.key}
@@ -484,7 +488,7 @@ export function PayrollDayPanel({
             Начисления за этот день ещё не загружены
           </p>
         )}
-      </DaySection>
+      </CardSection>
 
       {cash.length > 0 && (
         <section className="space-y-4 rounded-[14px] border bg-card p-5">

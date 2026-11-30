@@ -56,22 +56,35 @@ function usePolled<T>(
   } | null>(null);
   const loader = useRef(load);
   loader.current = load;
-  const fetching = useRef(false);
-  const reload = useCallback(async () => {
-    if (fetching.current) return;
-    fetching.current = true;
-    try {
-      const data = await loader.current();
-      setState({ key, data, error: null });
-    } catch (e) {
-      setState((old) => ({
-        key,
-        data: old?.key === key ? old.data : null,
-        error: salesErrorText(e instanceof Error ? e.message : null, fallback),
-      }));
-    } finally {
-      fetching.current = false;
+  // Одно чтение за раз. Просьба перечитать во время чтения (например, сразу
+  // после запуска сверки) не теряется: ответ, начатый до неё, может быть
+  // старым, поэтому чтение повторяется, и ждущий получает уже свежие данные.
+  const inFlight = useRef<Promise<void> | null>(null);
+  const again = useRef(false);
+  const reload = useCallback((): Promise<void> => {
+    if (inFlight.current) {
+      again.current = true;
+      return inFlight.current;
     }
+    const run = (async () => {
+      do {
+        again.current = false;
+        try {
+          const data = await loader.current();
+          setState({ key, data, error: null });
+        } catch (e) {
+          setState((old) => ({
+            key,
+            data: old?.key === key ? old.data : null,
+            error: salesErrorText(e instanceof Error ? e.message : null, fallback),
+          }));
+        }
+      } while (again.current);
+    })();
+    inFlight.current = run.finally(() => {
+      inFlight.current = null;
+    });
+    return inFlight.current;
   }, [key, fallback]);
   const current = state?.key === key ? state : null;
   const pending = !!current?.data && pendingOf(current.data);

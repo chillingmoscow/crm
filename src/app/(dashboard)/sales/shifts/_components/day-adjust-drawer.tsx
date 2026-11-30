@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
@@ -19,17 +19,22 @@ import {
   type SalesDay,
 } from "@/lib/sales/types";
 import { adjustSales } from "../actions";
-import { showMetric } from "./day-metrics";
+import { quickRestoValue, showMetric } from "./day-metrics";
 
 const groups: { title: string; keys: MetricKey[] }[] = [
   { title: "Выручка", keys: ["turnover", "hookah", "bar"] },
   { title: "Чаевые и сбор", keys: ["tips", "service", "tips_total"] },
   { title: "Чеки и прочее", keys: ["checks", "staff_checks", "deposits", "parking", "taxi"] },
 ];
-/** Бар и чаевые со сбором считаются из составляющих, пока их не исправили отдельно. */
+/** Бар и чаевые со сбором считаются из составляющих, пока их не исправили отдельно (их тоже можно исправить). */
 const derived = new Set<MetricKey>(["bar", "tips_total"]);
 const isCount = (k: MetricKey) => k === "checks";
 const round = (v: number) => Math.round(v * 100) / 100;
+const without = (m: Partial<Metrics>, k: MetricKey) => {
+  const next = { ...m };
+  delete next[k];
+  return next;
+};
 
 /**
  * Панель «Исправить показатели»: поля смены, под исправленным — значение
@@ -51,64 +56,70 @@ export function AdjustDrawer({
   onSaved: (day: SalesDay) => void;
 }) {
   const original = effectiveMetrics(day);
-  const [values, setValues] = useState<Metrics>(() => ({ ...original }));
+  /**
+   * Только поля, которые правили в панели. Остальные берутся из смены как
+   * есть и сами обновляются, если смена перечиталась, пока панель открыта:
+   * в сохранение уходят только тронутые поля.
+   */
+  const [edits, setEdits] = useState<Partial<Metrics>>({});
+  /** Значение смены в момент правки поля — чтобы заметить, что источник его изменил. */
+  const [bases, setBases] = useState<Partial<Metrics>>({});
   /** Показатели, у которых снимается ручное исправление. */
   const [resets, setResets] = useState<MetricKey[]>([]);
   const [reason, setReason] = useState("");
-  const [note, setNote] = useState(day.note);
+  /** `null` — заметку не трогали; `base` — какой она была в момент правки. */
+  const [noteEdit, setNoteEdit] = useState<{ value: string; base: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showErrors, setShowErrors] = useState(false);
 
-  // Каждое открытие — с актуальных значений смены.
+  // Каждое открытие — с чистого листа.
   useEffect(() => {
     if (!open) return;
-    setValues({ ...effectiveMetrics(day) });
+    setEdits({});
+    setBases({});
     setResets([]);
     setReason("");
-    setNote(day.note);
+    setNoteEdit(null);
     setError(null);
     setShowErrors(false);
     if (focus === "note")
       requestAnimationFrame(() => document.getElementById("sales-note")?.focus());
-    // Только при открытии: правки поверх фоновых обновлений не сбрасываем.
+    // Только при открытии.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const editable = (k: MetricKey) => !derived.has(k) || k in day.overrides;
-  // Производные, которые не правят вручную, пересчитываются из формы.
-  const shown: Metrics = { ...values };
-  if (!editable("bar") || resets.includes("bar"))
-    shown.bar =
+  const note = noteEdit?.value ?? day.note;
+  const values: Metrics = { ...original };
+  for (const k of metricKeys) {
+    if (k in edits) values[k] = edits[k] ?? null;
+    else if (resets.includes(k)) values[k] = quickRestoValue(day, k);
+  }
+  // Бар и чаевые со сбором, пока их не правят отдельно, считаются из полей формы.
+  const follows = (k: MetricKey) =>
+    derived.has(k) && !(k in edits) && (!(k in day.overrides) || resets.includes(k));
+  if (follows("bar"))
+    values.bar =
       values.turnover === null || values.hookah === null ? null : round(values.turnover - values.hookah);
-  if (!editable("tips_total") || resets.includes("tips_total"))
-    shown.tips_total =
+  if (follows("tips_total"))
+    values.tips_total =
       values.tips === null || values.service === null ? null : round(values.tips + values.service);
 
   const changes: Partial<Metrics> = {};
   const empty: MetricKey[] = [];
   for (const k of metricKeys) {
-    if (!editable(k)) continue;
     if (resets.includes(k)) changes[k] = null;
-    else if (values[k] !== original[k]) {
-      if (values[k] === null) empty.push(k);
-      else changes[k] = values[k];
+    else if (k in edits) {
+      if (edits[k] === null) empty.push(k);
+      else if (edits[k] !== original[k]) changes[k] = edits[k];
     }
   }
+  // Тронутые поля, которые Quick Resto изменил, пока панель была открыта.
+  const stale = metricKeys.filter((k) => k in edits && bases[k] !== original[k]);
+  const noteStale = noteEdit !== null && noteEdit.base !== day.note;
   const metricsChanged = Object.keys(changes).length > 0 || empty.length > 0;
   const dirty = metricsChanged || note !== day.note;
   const { guard, dialog } = useDiscardGuard(dirty, "Исправления показателей не сохранятся");
-  // Смена перечитывается при открытии панели: пока правок нет, поля берут
-  // свежие значения; начатые правки не трогаем.
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
-  useEffect(() => {
-    if (!open || dirtyRef.current) return;
-    setValues({ ...effectiveMetrics(day) });
-    setResets([]);
-    setNote(day.note);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day.version]);
   const close = () => {
     if (!saving) guard(() => onOpenChange(false));
   };
@@ -118,10 +129,17 @@ export function AdjustDrawer({
       ? "Напишите, почему меняете показатели, не короче 3 символов"
       : null;
   const checksError =
+    "checks" in edits &&
     values.checks !== null &&
-    values.checks !== original.checks &&
     (!Number.isInteger(values.checks) || values.checks < 0)
       ? "Целое неотрицательное число"
+      : null;
+  const staleError =
+    stale.length || noteStale
+      ? `Смена обновилась из Quick Resto, пока панель была открыта: ${[
+          ...stale.map((k) => metricLabels[k].toLowerCase()),
+          ...(noteStale ? ["заметка"] : []),
+        ].join(", ")}. Проверьте значения и введите их ещё раз или верните`
       : null;
 
   const save = async () => {
@@ -131,9 +149,13 @@ export function AdjustDrawer({
       ? `metric-${empty[0]}`
       : checksError
         ? "metric-checks"
-        : reasonError
-          ? "sales-reason"
-          : null;
+        : stale[0]
+          ? `metric-${stale[0]}`
+          : noteStale
+            ? "sales-note"
+            : reasonError
+              ? "sales-reason"
+              : null;
     if (invalid) {
       requestAnimationFrame(() => document.getElementById(invalid)?.focus());
       return;
@@ -159,29 +181,36 @@ export function AdjustDrawer({
   };
 
   const restore = (k: MetricKey) => {
+    setEdits((old) => without(old, k));
+    setBases((old) => without(old, k));
     if (k in day.overrides) setResets((r) => [...r.filter((x) => x !== k), k]);
-    setValues((v) => ({ ...v, [k]: day.calculated[k] ?? null }));
   };
   const change = (k: MetricKey, v: number | null) => {
     setResets((r) => r.filter((x) => x !== k));
-    setValues((old) => ({ ...old, [k]: v }));
+    setEdits((old) => ({ ...old, [k]: v }));
+    // Новая правка подтверждает текущее значение смены как базу.
+    setBases((old) => ({ ...old, [k]: original[k] }));
   };
 
   const field = (k: MetricKey) => {
-    if (!editable(k))
-      return (
-        <div key={k} className="grid min-w-0 content-start gap-2">
-          <span className="text-sm font-medium" data-tip={metricHints[k]}>
-            {metricLabels[k]}
-          </span>
-          <p className="flex h-10 items-center text-sm tabular-nums text-muted-foreground">
-            {showMetric(k, shown[k])} · считается само
-          </p>
-        </div>
-      );
-    const calculated = day.calculated[k] ?? null;
-    const differs = resets.includes(k) ? false : values[k] !== calculated || k in day.overrides;
-    const hint = differs ? (
+    const calculated = quickRestoValue(day, k);
+    const isStale = stale.includes(k);
+    const hint = isStale ? (
+      <span className="text-amber-700 dark:text-amber-400">
+        Смена обновилась: сейчас {showMetric(k, original[k])} ·{" "}
+        <button
+          type="button"
+          className="font-medium text-brand transition-colors hover:text-brand/80"
+          onClick={() => restore(k)}
+        >
+          Вернуть
+        </button>
+      </span>
+    ) : follows(k) ? (
+      <>{k === "bar" ? "Оборот минус кальяны" : "Чаевые плюс сервисный сбор"}, считается само</>
+    ) : resets.includes(k) ? (
+      <>Вернётся значение Quick Resto</>
+    ) : (k in edits && values[k] !== calculated) || k in day.overrides ? (
       <>
         Quick Resto: {showMetric(k, calculated)} ·{" "}
         <button
@@ -192,8 +221,6 @@ export function AdjustDrawer({
           Вернуть
         </button>
       </>
-    ) : resets.includes(k) ? (
-      <>Вернётся значение Quick Resto</>
     ) : undefined;
     const fieldError =
       showErrors && empty.includes(k)
@@ -268,13 +295,22 @@ export function AdjustDrawer({
               <Textarea
                 {...control}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  // Новая правка подтверждает текущую заметку смены как базу.
+                  setNoteEdit({ value, base: day.note });
+                }}
                 maxLength={5000}
                 placeholder="Например, банкет во втором зале"
               />
             )}
           </Field>
         </DrawerSection>
+        {staleError && (
+          <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">
+            {staleError}
+          </p>
+        )}
         {metricsChanged && (
           <Field
             id="sales-reason"

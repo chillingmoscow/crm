@@ -30,6 +30,14 @@ const isCount = (k: MetricKey) => k === "checks";
 export const showMetric = (k: MetricKey, v: number | null | undefined) =>
   isCount(k) ? formatCount(v ?? null) : money(v ?? null);
 
+/**
+ * Значение показателя по Quick Resto, без ручных исправлений. Бар и чаевые
+ * со сбором считаются из составляющих, как в `effectiveMetrics`.
+ */
+export function quickRestoValue(day: SalesDay, k: MetricKey): number | null {
+  return effectiveMetrics({ calculated: day.calculated, overrides: {} })[k];
+}
+
 /** Строки «Кальяны: 236 000 ₽ → 239 100 ₽» из события исправления. */
 export function eventChangeLines(event: SalesEvent): string[] {
   return Object.entries(event.changes).map(([k, raw]) => {
@@ -127,7 +135,7 @@ function Row({
       </dt>
       {overridden && (
         <span
-          data-tip={`Исправлено вручную. Quick Resto: ${showMetric(k, day.calculated[k])}`}
+          data-tip={`Исправлено вручную. Quick Resto: ${showMetric(k, quickRestoValue(day, k))}`}
           className="inline-flex"
         >
           <ColorDot color="purple" size="sm" />
@@ -167,7 +175,7 @@ function Adjusted({
             key={k}
             className="rounded-lg bg-violet-500/10 px-3 py-2 text-[13px] leading-snug text-foreground/80"
           >
-            {metricLabels[k]} исправлено: было {showMetric(k, day.calculated[k])}
+            {metricLabels[k]} исправлено: было {showMetric(k, quickRestoValue(day, k))}
             {e && (
               <>
                 {" "}

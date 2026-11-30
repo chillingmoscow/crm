@@ -21,7 +21,7 @@ import {
   type CheckSummary,
   type DayChecks,
 } from "./day-checks";
-import { DaySection, DayTable } from "./day-table";
+import { CardSection, CardTable } from "@/components/shared/card-table";
 
 const settlementStates: Record<string, { label: string; tone: StatusTone }> = {
   matched: { label: "Совпадает", tone: "success" },
@@ -159,7 +159,7 @@ function CashTerminals({ checks }: { checks: DayChecks }) {
     return results.map((row, i) => ({ report, row, first: i === 0, span: results.length }));
   });
   return (
-    <DaySection
+    <CardSection
       title="Касса по терминалам"
       flush
       meta={
@@ -190,7 +190,7 @@ function CashTerminals({ checks }: { checks: DayChecks }) {
             <Notice>Кассовых смен за этот рабочий день нет</Notice>
           )}
           {!!rows.length && (
-            <DayTable
+            <CardTable
               label="Касса по терминалам"
               rows={rows}
               rowKey={(r) => r.row.key}
@@ -265,7 +265,7 @@ function CashTerminals({ checks }: { checks: DayChecks }) {
           )}
         </>
       )}
-    </DaySection>
+    </CardSection>
   );
 }
 
@@ -276,7 +276,7 @@ function Settlement({ checks, venueId }: { checks: DayChecks; venueId: string })
   const pending = job?.state === "pending" || job?.state === "running";
   const problem = error ?? salesErrorText(job?.error) ?? data?.problem ?? null;
   return (
-    <DaySection
+    <CardSection
       title="Поступления по счетам"
       flush
       meta={data?.checkedAt ? `проверено ${formatDayMonthTime(data.checkedAt)}` : undefined}
@@ -304,7 +304,7 @@ function Settlement({ checks, venueId }: { checks: DayChecks; venueId: string })
             <Notice>Поступления за этот день ещё не сверены</Notice>
           )}
           {!!data?.rows.length && (
-            <DayTable
+            <CardTable
               label="Поступления по счетам"
               rows={data.rows}
               rowKey={(r) => r.key}
@@ -354,7 +354,7 @@ function Settlement({ checks, venueId }: { checks: DayChecks; venueId: string })
           )}
         </>
       )}
-    </DaySection>
+    </CardSection>
   );
 }
 
@@ -375,7 +375,7 @@ function Movements({
     new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: timezone }).format(new Date(iso));
   const outside = data?.job?.outside ?? [];
   return (
-    <DaySection
+    <CardSection
       title="Инкассации и внесения"
       flush
       meta={data?.checkedAt ? `проверено ${formatDayMonthTime(data.checkedAt)}` : undefined}
@@ -400,7 +400,7 @@ function Movements({
           {data && !data.checkedAt && !pending && <Notice>Кассовые операции ещё не загружены</Notice>}
           {data?.checkedAt && !data.items.length && <Notice>Кассовых операций за этот день нет</Notice>}
           {!!data?.items.length && (
-            <DayTable
+            <CardTable
               label="Инкассации и внесения"
               rows={data.items}
               rowKey={(r) => String(r.id)}
@@ -498,7 +498,7 @@ function Movements({
           )}
         </>
       )}
-    </DaySection>
+    </CardSection>
   );
 }
 
@@ -510,7 +510,7 @@ function FinanceIssues({ checks }: { checks: DayChecks }) {
   );
   if (!jobs.length && !checks.finance.error) return null;
   return (
-    <DaySection title="Проведение в финансах">
+    <CardSection title="Проведение в финансах">
       {checks.finance.error && (
         <p role="alert" className="text-sm text-destructive">
           {checks.finance.error}
@@ -559,6 +559,6 @@ function FinanceIssues({ checks }: { checks: DayChecks }) {
           );
         })}
       </ul>
-    </DaySection>
+    </CardSection>
   );
 }

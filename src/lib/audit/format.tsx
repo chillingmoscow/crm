@@ -383,7 +383,7 @@ const SPECS: Record<string, AuditEventSpec> = {
             {verb} ·{" "}
             <Link
               className="text-brand hover:underline"
-              href={`/sales/shifts?from=${String(e.details.business_date)}&to=${String(e.details.business_date)}&day=${String(e.details.business_date)}&tab=comments`}
+              href={`/sales/additional?day=${String(e.details.business_date)}&tab=comments`}
             >
               {formatDate(e.details.business_date)}
             </Link>

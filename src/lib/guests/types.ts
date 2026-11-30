@@ -208,4 +208,9 @@ export type GuestNote = {
   /** Удалить может автор или владелец. */
   canDelete: boolean;
 };
-export type GuestFriend = { id: string; name: string };
+export type GuestFriend = {
+  id: string;
+  name: string;
+  /** В поиске: телефон или группа — различить однофамильцев. */
+  hint?: string | null;
+};

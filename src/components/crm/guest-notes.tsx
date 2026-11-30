@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
@@ -133,15 +133,26 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<GuestFriend[]>([]);
   const [busy, setBusy] = useState(false);
-  const search = async (q: string) => {
+  // Как поиск гостя в «Разместить»: пауза 250 мс и счётчик запросов — поздний ответ
+  // не перетирает свежий, и не каждая буква идёт в базу.
+  const seq = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  const search = (q: string) => {
     setQuery(q);
+    if (timer.current) clearTimeout(timer.current);
+    const n = ++seq.current;
     if (q.trim().length < 2) return setHits([]);
-    try {
-      const found = await find(q);
-      setHits(found.filter((g) => g.id !== guestId && !friends.some((f) => f.id === g.id)));
-    } catch {
-      setHits([]);
-    }
+    timer.current = setTimeout(async () => {
+      try {
+        const found = await find(q);
+        if (n === seq.current) setHits(found.filter((g) => g.id !== guestId && !friends.some((f) => f.id === g.id)));
+      } catch {
+        if (n === seq.current) setHits([]);
+      }
+    }, 250);
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -188,7 +199,7 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
           </PopoverTrigger>
           <PopoverContent align="start" className="w-72 p-0">
             <Command shouldFilter={false}>
-              <CommandInput placeholder="Имя гостя" value={query} onValueChange={(q) => void search(q)} />
+              <CommandInput placeholder="Имя гостя" value={query} onValueChange={search} />
               <CommandList>
                 <CommandEmpty>{query.trim().length < 2 ? "Начните вводить имя" : "Никого не нашли"}</CommandEmpty>
                 {hits.map((g) => (
@@ -205,7 +216,8 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
                       }
                     }}
                   >
-                    {g.name}
+                    <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                    {g.hint && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.hint}</span>}
                   </CommandItem>
                 ))}
               </CommandList>

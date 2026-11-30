@@ -14,6 +14,8 @@ import {
   type GuestNote,
 } from "@/lib/guests/types";
 import { usualTimeText } from "@/lib/guests/usual-time";
+import { splitContacts } from "@/lib/guests/options";
+import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 function readValue<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -112,7 +114,7 @@ async function loadGuestImpl(
   g.canBenefits = owner.data === true;
   g.canNote = base.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
   // Не получилось прочитать дополнительное — карточка без этих строк, а не ошибка.
-  g.notes = notes && !notes.error ? noteListSchema.catch([]).parse(notes.data) : [];
+  g.notes = notes && !notes.error ? parseNotes(notes.data) : [];
   g.friends = friends && !friends.error ? friendListSchema.catch([]).parse(friends.data) : [];
   const v = visitSchema.safeParse(visits.error ? null : visits.data);
   if (!v.success) return { ...g, lastVisit: null, today: null, usualTime: null };
@@ -134,17 +136,22 @@ const visitSchema = z.object({
     }),
   ),
 });
-const noteListSchema = z.array(
-  z.object({
-    id: z.string(),
-    body: z.string(),
-    createdAt: z.string(),
-    reservationId: z.string().nullable(),
-    reservationDate: z.string().nullable(),
-    author: z.string(),
-    canDelete: z.boolean(),
-  }),
-);
+const noteSchema = z.object({
+  id: z.string(),
+  body: z.string(),
+  createdAt: z.string(),
+  reservationId: z.string().nullable(),
+  reservationDate: z.string().nullable(),
+  author: z.string().nullable().transform((v) => v ?? "Сотрудник"),
+  canDelete: z.boolean().nullable().transform((v) => v === true),
+});
+/** Лента заметок: одна кривая строка пропускается, а не роняет всю ленту. */
+function parseNotes(data: unknown): GuestNote[] {
+  return (Array.isArray(data) ? data : []).flatMap((row) => {
+    const n = noteSchema.safeParse(row);
+    return n.success ? [n.data] : [];
+  });
+}
 const friendListSchema = z.array(z.object({ id: z.string(), name: z.string() }));
 async function saveGuestImpl(input: {
   venue: string;
@@ -288,7 +295,7 @@ export async function loadGuestNotes(venue: string, guest: string, reservation?:
       p_reservation: reservation ? readValue(z.string().uuid(), reservation) : null,
     });
     if (r.error) throw Error(r.error.message);
-    return noteListSchema.parse(r.data);
+    return parseNotes(r.data);
   }, "Не удалось загрузить заметки о госте");
 }
 /** Отметить знакомство гостей или снять его. */
@@ -323,7 +330,15 @@ export async function findGuests(venue: string, query: string): Promise<ActionRe
       { search: q, group: "", birthday: "", archived: false, page: 0, size: 25, sort: "name", desc: false },
       venue,
     );
-    return list.rows.slice(0, 10).map((g) => ({ id: g.id, name: g.data.name ?? "без имени" }));
+    // Подсказка, чтобы различать двух «Анн»: телефон (с правом на подробности) или группа.
+    return list.rows.slice(0, 10).map((g) => {
+      const phone = list.canDetails ? splitContacts(g.data.contacts).phones[0] : undefined;
+      return {
+        id: g.id,
+        name: g.data.name ?? "без имени",
+        hint: phone ? formatPhoneDisplay(phone) : (g.data.groupTitle ?? null),
+      };
+    });
   }, "Не удалось найти гостей");
 }
 

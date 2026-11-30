@@ -84,7 +84,7 @@ type ViewProps = {
 };
 
 export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps) {
-  const { day, canViewGuests } = useHall();
+  const { day } = useHall();
   const guest = r.guest;
   const [tab, setTab] = useState("reservation");
   return (
@@ -107,7 +107,7 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
             </DrawerSection>
             <WhatToKnow guest={guest} r={r} />
             {(hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
-            {canViewGuests && day.canSeeDetails && <ReservationNotes r={r} guestId={guest.id} />}
+            {day.canSeeDetails && <ReservationNotes r={r} guestId={guest.id} />}
           </>
         ) : attach ? (
           // Посадка без гостя: в «Госте» сразу поиск — найти гостя или завести нового.

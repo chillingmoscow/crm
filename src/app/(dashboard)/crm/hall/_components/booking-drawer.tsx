@@ -112,11 +112,12 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const dayData = sameDay ? day : other?.date === when.date ? other.day : null;
 
   const favIds = useMemo(() => (guest?.kind === "existing" ? guest.guest.favTableIds : []), [guest]);
-  // Знакомые гостя за столами сейчас — в шаге «Стол» группой сверху (резерв на сегодня,
-  // гость из базы, с правом на подробности: иначе знакомых сервер не отдаёт).
+  // Знакомые гостя за столами сейчас — метки в шаге «Стол» (резерв на сегодня, гость из
+  // базы, с правом на подробности). Занятость — дня резерва (`dayData`: экран или
+  // догруженный другой день), а не дня на экране.
   const friendTables =
-    guest?.kind === "existing" && when.date === today && hall.day.canSeeDetails
-      ? friendsInHall(guest.guest.friendIds, "", hall.occupancy, hall.day.tables)
+    guest?.kind === "existing" && when.date === today && dayData && hall.day.canSeeDetails
+      ? friendsInHall(guest.guest.friendIds, "", dayOccupancy(dayData), dayData.tables)
       : [];
   const ranking = useMemo(() => {
     if (!dayData || when.startMin === null) return null;

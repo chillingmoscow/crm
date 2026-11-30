@@ -64,6 +64,8 @@ export function SeatPopover({
   const [guest, setGuest] = useState<GuestHit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // «Подсадить к знакомому» — своя команда; блокировка с «Разместить» общая.
+  const [joining, setJoining] = useState<string | null>(null);
   // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды.
   const [request] = useState(() => randomUuid());
 
@@ -114,7 +116,7 @@ export function SeatPopover({
   };
 
   const submit = async () => {
-    if (pending || blocked) return;
+    if (pending || joining || blocked) return;
     setPending(true);
     setError(null);
     try {
@@ -193,7 +195,7 @@ export function SeatPopover({
           </div>
           {guest ? <PickedGuest guest={guest} onClear={() => setGuest(null)} /> : <GuestSearch onPick={setGuest} />}
           {/* Без key: один экземпляр на окно — место под чипами раскрывается и сворачивается плавно. */}
-          <FriendsToJoin guest={guest} party={party} onJoined={onClose} />
+          <FriendsToJoin guest={guest} party={party} onJoined={onClose} busy={pending || closing} joining={joining} setJoining={setJoining} />
         </div>
 
         {occupied || closed ? (
@@ -272,7 +274,7 @@ export function SeatPopover({
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
           Резерв
         </Button>
-        <Button size="sm" className="flex-1" disabled={blocked} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+        <Button size="sm" className="flex-1" disabled={blocked || joining !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           Разместить
         </Button>
       </div>
@@ -291,9 +293,16 @@ const FRIEND_CHIPS = 2;
  * раскрывает остальные. Место под чипами появляется плавно (ExpandPanel): окно не
  * прыгает. Только с правом на подробности (сервер иначе знакомых не отдаёт).
  */
-function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit | null; party: number; onJoined: () => void }) {
+function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoining: setPending }: {
+  guest: GuestHit | null;
+  party: number;
+  onJoined: () => void;
+  /** «Разместить» или закрытие стола в полёте — подсаживать нельзя. */
+  busy: boolean;
+  joining: string | null;
+  setJoining: (id: string | null) => void;
+}) {
   const hall = useHall();
-  const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // Другой гость — свёрнутый список и без прежней ошибки.
@@ -307,7 +316,7 @@ function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit | null; par
   const rest = friends.length - shown.length;
   const join = async (f: FriendInHall) => {
     const r = hall.occupancy.find((x) => x.id === f.reservationId);
-    if (!r || pending) return;
+    if (!r || pending || busy || f.free < party) return;
     setPending(f.reservationId);
     setError(null);
     try {
@@ -338,8 +347,8 @@ function FriendsToJoin({ guest, party, onJoined }: { guest: GuestHit | null; par
               <button
                 key={f.reservationId}
                 type="button"
-                disabled={!room || pending !== null}
-                aria-disabled={!room}
+                // Без нативного disabled: серый чип остаётся в Tab и показывает подсказку (DS «Чип с аватаром»).
+                aria-disabled={!room || pending !== null || busy}
                 aria-label={`${friendLine(f)}. ${tip}`}
                 data-tip={tip}
                 onClick={() => void join(f)}

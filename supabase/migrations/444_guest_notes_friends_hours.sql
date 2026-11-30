@@ -23,7 +23,8 @@ create table private.crm_guest_notes(
  id uuid primary key default gen_random_uuid(),
  account_id uuid not null,
  guest_id uuid not null,
- venue_id uuid not null references public.venues(id) on delete cascade,
+ -- Заведение, где оставили; удалили заведение — заметка о госте сети остаётся (как crm_guest_history, 431).
+ venue_id uuid,
  reservation_id uuid,
  body text not null check(length(trim(body)) between 1 and 1000),
  author_id uuid references auth.users(id) on delete set null,
@@ -31,11 +32,14 @@ create table private.crm_guest_notes(
  deleted_at timestamptz,
  deleted_by uuid references auth.users(id) on delete set null,
  foreign key(account_id,guest_id) references private.crm_guests(account_id,id) on delete cascade,
+ foreign key(account_id,venue_id) references public.venues(account_id,id) on delete set null(venue_id),
  foreign key(account_id,reservation_id) references public.reservations(account_id,id) on delete set null(reservation_id)
 );
+-- Полный индекс под FK на гостя (каскад), частичный — для ленты (без удалённых).
+create index crm_guest_notes_guest_fk on private.crm_guest_notes(account_id,guest_id);
 create index crm_guest_notes_guest on private.crm_guest_notes(account_id,guest_id,created_at desc) where deleted_at is null;
 create index crm_guest_notes_reservation on private.crm_guest_notes(account_id,reservation_id) where reservation_id is not null;
-create index crm_guest_notes_venue on private.crm_guest_notes(venue_id);
+create index crm_guest_notes_venue on private.crm_guest_notes(account_id,venue_id);
 create index crm_guest_notes_author on private.crm_guest_notes(author_id);
 create index crm_guest_notes_deleted_by on private.crm_guest_notes(deleted_by);
 alter table private.crm_guest_notes enable row level security;
@@ -84,8 +88,8 @@ declare a uuid:=private.crm_guest_people_access(p_venue,true);owner boolean;rows
  owner:=public.is_account_owner(a);
  select coalesce(jsonb_agg(jsonb_build_object(
    'id',x.id,'body',x.body,'createdAt',x.created_at,'reservationId',x.reservation_id,
-   'reservationDate',x.business_date,'author',private.crm_person_name(x.author_id),
-   'canDelete',(x.author_id=auth.uid() or owner)) order by x.created_at desc),'[]') into rows
+   'reservationDate',x.business_date,'author',coalesce(private.crm_person_name(x.author_id),'Сотрудник'),
+   'canDelete',coalesce(x.author_id=(select auth.uid()),false) or owner) order by x.created_at desc),'[]') into rows
  from(select n.*,r.business_date from private.crm_guest_notes n left join public.reservations r on r.account_id=n.account_id and r.id=n.reservation_id
   where n.account_id=a and n.guest_id=p_guest and n.deleted_at is null and(p_reservation is null or n.reservation_id=p_reservation)
   order by n.created_at desc limit 200)x;
@@ -112,14 +116,25 @@ declare a uuid:=private.crm_guest_people_access(p_venue,true);n private.crm_gues
   if p_reservation is not null and not exists(select 1 from public.reservations r where r.account_id=a and r.id=p_reservation and r.guest_id=p_guest and r.venue_id=p_venue) then
    raise exception 'Резерв этого гостя не найден';
   end if;
+  -- Два одновременных повтора с одним ключом: вставит один, второй вернёт ту же заметку.
   insert into private.crm_guest_notes(id,account_id,guest_id,venue_id,reservation_id,body,author_id)
-   values(p_id,a,p_guest,p_venue,p_reservation,trim(p_body),auth.uid()) returning * into n;
+   values(p_id,a,p_guest,p_venue,p_reservation,trim(p_body),auth.uid()) on conflict(id) do nothing returning * into n;
+  if n.id is null then
+   select * into n from private.crm_guest_notes where id=p_id and account_id=a;
+   if not found or n.author_id is distinct from auth.uid() then raise exception 'Запрос уже использован';end if;
+   return jsonb_build_object('id',n.id);
+  end if;
   insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details)
    values(a,p_venue,auth.uid(),'crm.guest.note_added','guest',p_guest,jsonb_build_object('name',gname,'note',n.id,'reservation',p_reservation));
   return jsonb_build_object('id',n.id);
  end if;
  select * into n from private.crm_guest_notes where id=p_id and account_id=a for update;
- if not found or n.deleted_at is not null then raise exception 'Заметка уже удалена';end if;
+ if not found then raise exception 'Заметка не найдена';end if;
+ -- Повтор после обрыва связи: уже удалена этим же сотрудником — ответ тот же.
+ if n.deleted_at is not null then
+  if n.deleted_by is not distinct from auth.uid() then return jsonb_build_object('id',n.id);end if;
+  raise exception 'Заметка уже удалена';
+ end if;
  if n.author_id is distinct from auth.uid() and not public.is_account_owner(a) then raise exception 'Удалить заметку может автор или владелец';end if;
  update private.crm_guest_notes set deleted_at=now(),deleted_by=auth.uid() where id=n.id;
  select private.crm_guest_name(g,p_venue) into gname from private.crm_guests g where g.account_id=a and g.id=n.guest_id;
@@ -146,7 +161,8 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);lo uuid:=least(p_gues
  if p_action not in('add','remove') or p_guest is null or p_friend is null then raise exception 'Проверьте знакомство';end if;
  if p_guest=p_friend then raise exception 'Гость не может быть знаком сам с собой';end if;
  select private.crm_guest_name(g,p_venue) into gname from private.crm_guests g where g.account_id=a and g.id=p_guest;
- select private.crm_guest_name(g,p_venue) into fname from private.crm_guests g where g.account_id=a and g.id=p_friend and g.archived_at is null;
+ -- Знакомство с гостем из архива можно снять, но не отметить заново.
+ select private.crm_guest_name(g,p_venue) into fname from private.crm_guests g where g.account_id=a and g.id=p_friend and(p_action='remove' or g.archived_at is null);
  if gname is null or fname is null then raise exception 'Гость недоступен';end if;
  if p_action='add' then
   insert into private.crm_guest_friends(account_id,guest_a,guest_b,created_by) values(a,lo,hi,auth.uid()) on conflict do nothing;
@@ -190,8 +206,9 @@ declare a uuid:=public.get_active_account_id();photos boolean:=public.has_permis
      where r.account_id=a and r.venue_id=p_venue and r.guest_id=g.id and not r.voided and r.state in('seated','finished')
       and r.business_date>=today-183
      order by r.business_date desc limit 60)x) else '[]' end,
-   'friends',case when details then(select coalesce(jsonb_agg(case when f.guest_a=g.id then f.guest_b else f.guest_a end),'[]')
-     from private.crm_guest_friends f where f.account_id=a and(f.guest_a=g.id or f.guest_b=g.id)) else '[]' end)),'[]') into rows
+   'friends',case when details then(select coalesce(jsonb_agg(o.id),'[]')
+     from private.crm_guest_friends f join private.crm_guests o on o.account_id=f.account_id and o.id=case when f.guest_a=g.id then f.guest_b else f.guest_a end
+     where f.account_id=a and(f.guest_a=g.id or f.guest_b=g.id) and o.archived_at is null) else '[]' end)),'[]') into rows
  from private.crm_guests g where g.account_id=a and g.id=any(coalesce(p_guests,'{}'));
  return jsonb_build_object('today',today,'dayStart',dsh,'guests',rows);
 end $$;

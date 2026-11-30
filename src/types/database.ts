@@ -3081,18 +3081,21 @@ export type Database = {
           description: string
           id: string
           module: string
+          station_only: boolean
         }
         Insert: {
           code: string
           description: string
           id?: string
           module: string
+          station_only?: boolean
         }
         Update: {
           code?: string
           description?: string
           id?: string
           module?: string
+          station_only?: boolean
         }
         Relationships: []
       }
@@ -3448,6 +3451,7 @@ export type Database = {
           icon_color: string | null
           id: string
           name: string
+          station_only: boolean
           updated_at: string
           updated_by: string | null
           venue_id: string | null
@@ -3464,6 +3468,7 @@ export type Database = {
           icon_color?: string | null
           id?: string
           name: string
+          station_only?: boolean
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -3480,6 +3485,7 @@ export type Database = {
           icon_color?: string | null
           id?: string
           name?: string
+          station_only?: boolean
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -4884,6 +4890,10 @@ export type Database = {
           p_entity_id: string
           p_entity_type: string
         }
+        Returns: undefined
+      }
+      role_set_station_only: {
+        Args: { p_role: string; p_value: boolean }
         Returns: undefined
       }
       set_effective_role_permission: {

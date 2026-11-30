@@ -1,7 +1,7 @@
 "use client";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
-import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Gem, Lock, ScanFace } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Camera, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
@@ -15,7 +15,14 @@ import { GuestDetails } from "@/components/crm/guest-details";
 import { GuestForm } from "@/components/crm/guest-form";
 import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Field } from "@/components/ui/field";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,7 +47,7 @@ import { GuestVisitsTab } from "./guest-visits-tab";
 
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 
-export type GuestTab = "profile" | "notes" | "visits" | "history" | "danger";
+export type GuestTab = "main" | "visits" | "history" | "danger";
 
 /** Основание правки — системное, как в общей карточке гостя: форма его не спрашивает. */
 const EDIT_REASON = "Изменено в карточке гостя";
@@ -277,31 +284,66 @@ export function GuestPage({
     }
   }
 
-  const photoRow = canEdit ? (
-    <div className="flex flex-wrap items-center gap-3">
-      <span className="text-sm text-muted-foreground">
-        {draft.photoPath ? "Фото меняется нажатием на него в шапке" : "Фото гостя поможет узнать его на входе"}
-      </span>
-      <div className="ml-auto flex gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={uploading} onClick={() => file.current?.click()}>
-          {draft.photoPath ? "Заменить фото" : "Добавить фото"}
-        </Button>
-        {draft.photoPath && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setDraft((d) => ({ ...d, photoPath: null }));
-              setPhotoUrl(null);
-            }}
-          >
-            Убрать
-          </Button>
-        )}
-      </div>
-    </div>
-  ) : null;
+  const pickPhoto = () => file.current?.click();
+  const removePhoto = () => {
+    setDraft((d) => ({ ...d, photoPath: null }));
+    setPhotoUrl(null);
+  };
+  // Фото в шапке: наведение — крупное фото; нажатие (с правом менять гостя) — меню
+  // «Заменить / Убрать». Без фото нажатие сразу открывает выбор файла.
+  const avatarCircle = <GuestAvatar large guest={{ ...guest, photoUrl }} />;
+  const zoomed = (trigger: ReactElement) =>
+    photoUrl ? (
+      <HoverCard openDelay={200} closeDelay={80}>
+        <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
+        <HoverCardContent side="bottom" align="start" collisionPadding={16} className="pointer-events-none w-80 max-w-[calc(100vw-32px)] p-2">
+          {/* eslint-disable-next-line @next/next/no-img-element -- приватное фото через /api/media */}
+          <img src={photoUrl} alt={`Фотография: ${guest.data.name ?? "гость"}`} className="max-h-[60dvh] w-full rounded-md object-contain" />
+        </HoverCardContent>
+      </HoverCard>
+    ) : (
+      trigger
+    );
+  const cameraBadge = (
+    <span
+      aria-hidden
+      className="absolute -bottom-0.5 -right-0.5 flex size-6 items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm transition-colors group-hover:text-foreground"
+    >
+      <Camera className="size-3.5" />
+    </span>
+  );
+  const avatarButtonClass =
+    "group relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60";
+  const headerAvatar = !canEdit ? (
+    zoomed(<span className="block rounded-full">{avatarCircle}</span>)
+  ) : photoUrl ? (
+    <DropdownMenu>
+      {zoomed(
+        <DropdownMenuTrigger asChild>
+          <button type="button" aria-label="Фото гостя" disabled={uploading} className={avatarButtonClass}>
+            {avatarCircle}
+            {cameraBadge}
+          </button>
+        </DropdownMenuTrigger>,
+      )}
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem onSelect={pickPhoto}>
+          <Upload />
+          Заменить фото
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={removePhoto} className="text-destructive focus:text-destructive">
+          <Trash2 />
+          Убрать фото
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : (
+    <button type="button" aria-label="Добавить фото" data-tip="Добавить фото" disabled={uploading} onClick={pickPhoto} className={avatarButtonClass}>
+      {avatarCircle}
+      {cameraBadge}
+    </button>
+  );
 
   const notesCount = guest.notes?.length ?? 0;
 
@@ -324,12 +366,7 @@ export function GuestPage({
         <ProfileHeader
           name={draft.name?.trim() || guest.data.name || "Гость"}
           wrapName
-          avatar={<GuestAvatar large guest={{ ...guest, photoUrl }} />}
-          avatarEdit={
-            canEdit && !uploading
-              ? { label: photoUrl ? "Изменить фото" : "Добавить фото", onClick: () => file.current?.click() }
-              : undefined
-          }
+          avatar={headerAvatar}
           actions={
             bookHref ? (
               <Button asChild>
@@ -365,14 +402,13 @@ export function GuestPage({
 
         <Tabs value={tab} onValueChange={(v) => setTab(v as GuestTab)}>
           <ProfileTabsList>
-            <TabsTrigger value="profile">Профиль</TabsTrigger>
-            <TabsTrigger value="notes">Заметки и знакомые</TabsTrigger>
+            <TabsTrigger value="main">Основное</TabsTrigger>
             <TabsTrigger value="visits">Визиты</TabsTrigger>
             <TabsTrigger value="history">История</TabsTrigger>
             {guest.canManage && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
           </ProfileTabsList>
 
-          <TabsContent value="profile" className="flex flex-col gap-5 data-[state=inactive]:hidden">
+          <TabsContent value="main" className="flex flex-col gap-5 data-[state=inactive]:hidden">
             {guest.data.issues && guest.data.issues.length > 0 && (
               <div className="flex gap-3 rounded-[14px] border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -385,7 +421,7 @@ export function GuestPage({
             )}
             {canEdit ? (
               <form
-                className="rounded-[14px] border bg-card p-5 sm:p-6"
+                className="flex flex-col gap-5"
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (dirty && !saving && !formInvalid && draft.name?.trim()) void save();
@@ -400,7 +436,7 @@ export function GuestPage({
                     setDraft={setDraft}
                     isNew={false}
                     canBenefits={guest.canBenefits === true}
-                    photo={photoRow}
+                    layout="page"
                     onInvalidChange={setFormInvalid}
                   />
                 </fieldset>
@@ -423,16 +459,7 @@ export function GuestPage({
                 />
               </section>
             )}
-          </TabsContent>
-
-          <TabsContent value="notes" className="flex flex-col gap-5 data-[state=inactive]:hidden">
-            {!guest.canDetails ? (
-              <EmptyState
-                icon={Lock}
-                title="Заметки скрыты"
-                description="Заметки и знакомые гостя видны с правом просмотра подробностей гостей"
-              />
-            ) : (
+            {guest.canDetails && (
               <>
                 <ProfileSection
                   title="Заметки сотрудников"

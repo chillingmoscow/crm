@@ -17,7 +17,7 @@ import { GuestPage, type GuestTab } from "./_components/guest-page";
 export const metadata: Metadata = { title: "Гость" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TABS: GuestTab[] = ["profile", "notes", "visits", "history", "danger"];
+const TABS: GuestTab[] = ["main", "visits", "history", "danger"];
 
 export default async function GuestServerPage({
   params,
@@ -66,7 +66,7 @@ export default async function GuestServerPage({
         </ProfilePageFrame>
       </>
     );
-  const initialTab = TABS.includes(tab as GuestTab) ? (tab as GuestTab) : "profile";
+  const initialTab = TABS.includes(tab as GuestTab) ? (tab as GuestTab) : "main";
   return (
     <GuestPage
       key={found.data.id}

@@ -213,4 +213,6 @@ export type GuestFriend = {
   name: string;
   /** В поиске: телефон или группа — различить однофамильцев. */
   hint?: string | null;
+  /** Мини-фото (постоянный адрес `/api/media`); null — фото нет. */
+  photoUrl?: string | null;
 };

@@ -7,7 +7,30 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
+import { personInitials } from "@/lib/format/initials";
+import { cn } from "@/lib/utils";
 import type { GuestFriend, GuestNote } from "@/lib/guests/types";
+
+/** Мини-фото знакомого (или инициалы на сером): в чипе и в поиске. */
+function FriendAvatar({ friend, className }: { friend: GuestFriend; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted-foreground/15 text-[10px] font-medium text-muted-foreground",
+        className,
+      )}
+    >
+      {friend.photoUrl && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element -- приватное фото через /api/media, с кэшем браузера
+        <img src={friend.photoUrl} alt="" className="size-full object-cover" onError={() => setFailed(true)} />
+      ) : (
+        personInitials(friend.name)
+      )}
+    </span>
+  );
+}
 
 /**
  * Заметки сотрудников о госте и знакомые гостя — общие блоки карточки гостя («Гости»,
@@ -157,13 +180,14 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
   return (
     <div className="flex flex-wrap items-center gap-2">
       {friends.map((f) => (
-        <span key={f.id} className="inline-flex h-7 items-center gap-1 rounded-md bg-muted pl-2.5 pr-1 text-[13px]">
-          {f.name}
+        <span key={f.id} className="inline-flex h-8 items-center gap-1.5 rounded-md bg-muted pl-1 pr-1 text-[13px]">
+          <FriendAvatar friend={f} className="size-6" />
+          <span className={canManage ? undefined : "pr-2"}>{f.name}</span>
           {canManage && (
             <button
               type="button"
               aria-label={`Убрать из знакомых: ${f.name}`}
-              className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+              className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
               disabled={busy}
               onClick={async () => {
                 setBusy(true);
@@ -216,6 +240,7 @@ export function GuestFriendsEditor({ guestId, friends, canManage, onAdd, onRemov
                       }
                     }}
                   >
+                    <FriendAvatar friend={g} className="size-7 text-[11px]" />
                     <span className="min-w-0 flex-1 truncate">{g.name}</span>
                     {g.hint && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{g.hint}</span>}
                   </CommandItem>

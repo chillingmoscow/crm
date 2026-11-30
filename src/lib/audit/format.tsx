@@ -971,6 +971,16 @@ const SPECS: Record<string, AuditEventSpec> = {
       </p>
     ),
   },
+  "role.medical_book_changed": {
+    icon: FileEdit,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {e.details.required ? "включил(а)" : "выключил(а)"} требование
+        медкнижки у должности <RoleName event={e} />
+      </>
+    ),
+  },
   "role.renamed": {
     icon: FileEdit,
     iconClass: "text-brand bg-brand/10",

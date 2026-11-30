@@ -144,7 +144,8 @@ export function EmployeeDocuments({
     ) : null;
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      {medical && (
+      {/* Должности медкнижка не нужна — раздела нет. */}
+      {medical && data.medicalRequired !== false && (
         <MedicalCard
           key={`${data.employee.id}.${data.person?.version ?? 0}.${data.medicalNumber}.${data.medicalUntil}`}
           data={data}
@@ -242,7 +243,8 @@ export function BasicMedicalCard({
 function initialMedical(data: EmployeeDocumentsData): EmployeeMedicalInput {
   const p = data.person;
   return {
-    medical_required: p?.medical_required ?? null,
+    // Требование — от должности; без должности — как записано у сотрудника.
+    medical_required: data.medicalRequired ?? p?.medical_required ?? null,
     medical_state: p?.medical_state ?? "unknown",
     examined_on: p?.examined_on ?? null,
     valid_until: data.medicalUntil ?? p?.valid_until ?? null,
@@ -326,7 +328,11 @@ function MedicalCard({
               unknown: "Нужно уточнить",
               missing: "Не предоставлена",
               present: "Предоставлена",
-              not_required: "Не требуется",
+              // Нужна ли медкнижка, решает должность; выбор у сотрудника —
+              // только если у его карточки должности нет.
+              ...(data.medicalRequired === null
+                ? { not_required: "Не требуется" }
+                : {}),
             }}
             onChange={(v) =>
               patch(

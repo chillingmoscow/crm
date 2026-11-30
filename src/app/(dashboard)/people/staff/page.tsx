@@ -74,7 +74,7 @@ const db = supabase as unknown as { from: (table: string) => LooseQueryBuilder }
     // Архивные должности не предлагаются ни в «Добавить», ни в фильтре.
     supabase
       .from("roles")
-      .select("id, name, code")
+      .select("id, name, code, requires_medical_book")
       .eq("venue_id", venueId)
       .is("archived_at", null)
       .order("name"),

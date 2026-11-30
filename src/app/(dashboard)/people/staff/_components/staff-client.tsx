@@ -70,7 +70,13 @@ function CellChip({
   );
 }
 
-type Role = { id: string; name: string; code: string };
+type Role = {
+  id: string;
+  name: string;
+  code: string;
+  /** Нужна ли медкнижка сотрудникам должности. */
+  requires_medical_book?: boolean;
+};
 
 type DepartmentLite = { id: string; name: string };
 
@@ -483,6 +489,9 @@ export function StaffClient({
 
   // ── Cell renderers ─────────────────────────────────────────
   const officialSet = new Set(officialUserIds);
+  const medicalRoleIds = new Set(
+    roles.filter((r) => r.requires_medical_book !== false).map((r) => r.id),
+  );
   const renderCell = (key: ColKey, member: StaffMember) => {
     const isMe = member.user_id === currentUserId;
 
@@ -511,11 +520,15 @@ export function StaffClient({
           (Boolean(member.has_pending_invite) ||
             Boolean(member.needs_password_setup) ||
             !member.email_confirmed);
-        const medbook = medbookStatus(
-          member.medical_book_date,
-          today,
-          medicalStatuses[member.user_id],
-        );
+        // Медкнижка — требование должности: у должности без неё (и у
+        // владельца, его должность не в списке) отметки нет.
+        const medbook = medicalRoleIds.has(member.role_id)
+          ? medbookStatus(
+              member.medical_book_date,
+              today,
+              medicalStatuses[member.user_id],
+            )
+          : null;
         const bday = birthdayStatus(member.birth_date, today);
         const nameLabel = (
           <>

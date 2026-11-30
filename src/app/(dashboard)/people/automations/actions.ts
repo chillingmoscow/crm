@@ -136,7 +136,7 @@ async function loadEmployeeDocumentsImpl(
     );
   const employee = employees.data[0];
   const can = await getCachedPermissionChecker();
-  const [person, uniform, settings, hr, bank, entries, archive, venue] =
+  const [person, uniform, settings, hr, bank, entries, archive, venue, role] =
     await Promise.all([
       s.db
         .from<AutomationPerson>("payroll_automation_people")
@@ -222,6 +222,14 @@ async function loadEmployeeDocumentsImpl(
         .select("timezone")
         .eq("id", s.venueId)
         .single(),
+      // Медкнижка — требование должности, сотрудник его наследует.
+      employee.role_id
+        ? s.db
+            .from<{ requires_medical_book: boolean }>("roles")
+            .select("requires_medical_book")
+            .eq("id", employee.role_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
     ]);
   for (const result of [
     person,
@@ -232,6 +240,7 @@ async function loadEmployeeDocumentsImpl(
     entries,
     archive,
     venue,
+    role,
   ])
     if (result.error) throw new Error(result.error.message);
   if (
@@ -250,6 +259,7 @@ async function loadEmployeeDocumentsImpl(
       can("finance.create_transaction") && can("finance.view_bank_accounts"),
     employee,
     person: person.data,
+    medicalRequired: role.data?.requires_medical_book ?? null,
     medicalNumber: hr.data?.medical_book_number ?? null,
     medicalUntil: hr.data?.medical_book_date ?? null,
     settingsVersion: settings.data?.version ?? 0,

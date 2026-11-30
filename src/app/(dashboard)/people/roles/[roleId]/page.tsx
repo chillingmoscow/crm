@@ -47,7 +47,7 @@ export default async function RoleDetailServerPage({
   // info card on the «Основное» tab. See migration 052.
   const { data: role } = await supabase
     .from("roles")
-    .select("id, venue_id, name, code, comment, icon, icon_color, department_id, permission_template, created_at, updated_at, created_by, updated_by")
+    .select("id, venue_id, name, code, comment, icon, icon_color, department_id, permission_template, requires_medical_book, created_at, updated_at, created_by, updated_by")
     .eq("id", roleId)
     .returns<{
       id: string;
@@ -58,6 +58,7 @@ export default async function RoleDetailServerPage({
       icon: string | null;
       icon_color: string | null;
       department_id: string | null;
+      requires_medical_book: boolean;
       permission_template: string | null;
       created_at: string | null;
       updated_at: string | null;

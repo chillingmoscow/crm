@@ -168,6 +168,8 @@ interface Props {
   /** code текущей роли. owner (системная) через staff-UI не меняется —
    *  при roleCode==='owner' селектор должности read-only. */
   roleCode: string;
+  /** Нужна ли медкнижка по должности: без неё раздела «Медкнижка» нет. */
+  roleRequiresMedicalBook?: boolean;
   departmentId: string | null;
   departmentName: string | null;
   /** null и без права people.edit_staff: PIN виден только с этим правом. */
@@ -326,6 +328,7 @@ export function StaffDetailPage({
   email,
   uvrId,
   roleId,
+  roleRequiresMedicalBook = true,
   venueToday,
   roleName,
   roleCode,
@@ -1744,16 +1747,18 @@ export function StaffDetailPage({
                   target={{ userId: profile.id }}
                   // Покупки формы — во вкладке «Оплата», если она есть.
                   sections={canViewPay ? ["medical"] : ["medical", "uniform"]}
-                  basic={{
+                  // Без зарплатной карточки — простой блок, если медкнижка
+                  // нужна должности.
+                  basic={roleRequiresMedicalBook ? {
                     userId: profile.id,
                     accountId,
                     number: accountDetails.medical_book_number,
                     until: accountDetails.medical_book_date,
                     canEdit,
-                  }}
+                  } : undefined}
                   onChanged={refreshDocumentHistory}
                 />
-              ) : (
+              ) : roleRequiresMedicalBook && (
                 <BasicMedicalCard
                   basic={{
                     userId: profile.id,

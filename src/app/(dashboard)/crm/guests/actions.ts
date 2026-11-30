@@ -271,15 +271,31 @@ async function isOwner(s: Awaited<ReturnType<typeof scope>>) {
   const r = await s.db.rpc("is_account_owner", { p_account_id: s.account });
   return !r.error && r.data === true;
 }
+const NOT_OWNER = "Разбор дублей доступен владельцу";
+// Пара из базы: проверяем то, на что опирается экран; кривая строка пропускается,
+// а не роняет весь список. Остальные поля гостя — как у списка гостей.
+const dupSideSchema = z
+  .object({ id: z.string().uuid(), data: z.object({}).passthrough(), visits: z.number().int().min(0) })
+  .passthrough();
+const dupRowSchema = z.object({
+  id: z.string().uuid(),
+  source: z.enum(["notion", "phone_conflict"]),
+  a: dupSideSchema,
+  b: dupSideSchema,
+});
 async function loadGuestDuplicatesImpl(expectedVenue?: string): Promise<GuestDuplicateList> {
   const s = await scope(expectedVenue);
-  if (!(await isOwner(s))) throw Error("Разбор дублей доступен владельцу");
+  if (!(await isOwner(s))) return { venueId: s.venueId, canReview: false, open: 0, rows: [] };
   const r = await s.db.rpc("crm_guest_dup_list", { p_venue: s.venueId });
   if (r.error) throw Error(r.error.message);
   const data = r.data as { open?: unknown; rows?: unknown };
-  const rows = Array.isArray(data?.rows) ? (data.rows as GuestDuplicate[]) : [];
+  const rows = (Array.isArray(data?.rows) ? data.rows : []).flatMap((row) => {
+    const p = dupRowSchema.safeParse(row);
+    return p.success ? [p.data as unknown as GuestDuplicate] : [];
+  });
   return {
     venueId: s.venueId,
+    canReview: true,
     open: typeof data?.open === "number" ? data.open : rows.length,
     rows: await Promise.all(
       rows.map(async (p) => ({
@@ -293,29 +309,35 @@ async function loadGuestDuplicatesImpl(expectedVenue?: string): Promise<GuestDup
 async function decideGuestDuplicateImpl(input: {
   id: string;
   action: "merge" | "keep";
+  /** Оставляемая карточка; для «Разные люди» — необязательна. */
   keepId?: string;
+  /** Вторая карточка пары, как её видел владелец: пару могло перевести слияние. */
+  otherId?: string;
   request: string;
   venue?: string;
 }): Promise<{ status: "merged" | "kept" }> {
   const s = await scope(input.venue);
+  if (!(await isOwner(s))) throw Error(NOT_OWNER);
   const f = readValue(
     z
       .object({
         id: z.string().uuid(),
         action: z.enum(["merge", "keep"]),
         keepId: z.string().uuid().optional(),
+        otherId: z.string().uuid().optional(),
         request: z.string().uuid(),
         venue: z.string().uuid().optional(),
       })
-      .strict()
-      .refine((v) => v.action !== "merge" || !!v.keepId),
+      .strict(),
     input,
   );
+  if (f.action === "merge" && (!f.keepId || !f.otherId)) throw Error("Выберите карточку, которую оставить");
   const r = await s.db.rpc("crm_guest_dup_decide", {
     p_venue: s.venueId,
     p_id: f.id,
     p_action: f.action,
     p_keep: f.keepId ?? null,
+    p_other: f.otherId ?? null,
     p_request: f.request,
   });
   if (r.error) throw Error(r.error.message);
@@ -469,17 +491,15 @@ export async function loadGuestDuplicates(
   return actionResult(() => loadGuestDuplicatesImpl(expectedVenue), "Не удалось загрузить пары гостей");
 }
 /**
- * Сколько пар ждёт разбора — для кнопки в списке гостей. Не владельцу — 0 без
- * запроса пар: сама база отказала бы ему с ошибкой.
+ * Сколько пар ждёт разбора — для кнопки в списке гостей. Вызывается только для
+ * владельца (`canConfigure`): остальным база ответит отказом.
  */
-export async function guestDuplicateCount(): Promise<ActionResult<number>> {
+export async function guestDuplicateCount(expectedVenue?: string): Promise<ActionResult<number>> {
   return actionResult(async () => {
-    const s = await scope();
-    if (!(await isOwner(s))) return 0;
-    const r = await s.db.rpc("crm_guest_dup_list", { p_venue: s.venueId });
+    const s = await scope(expectedVenue);
+    const r = await s.db.rpc("crm_guest_dup_count", { p_venue: s.venueId });
     if (r.error) throw Error(r.error.message);
-    const open = (r.data as { open?: unknown })?.open;
-    return typeof open === "number" ? open : 0;
+    return typeof r.data === "number" ? r.data : 0;
   }, "Не удалось узнать число пар гостей");
 }
 /** Решение по паре: `merge` — оставить `keepId`, второго объединить в него; `keep` — разные люди. */

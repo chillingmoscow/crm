@@ -25,6 +25,9 @@ const sourceLabel: Record<GuestDuplicate["source"], string> = {
 };
 
 const nameOf = (g: GuestDuplicateSide) => g.data.name?.trim() || "Без имени";
+/** Та же пара тех же двух гостей: слияние могло перевести пару на другого. */
+const samePair = (x: GuestDuplicate, y: GuestDuplicate) => x.id === y.id && x.a.id === y.a.id && x.b.id === y.b.id;
+const NO_CONNECTION = "Нет связи с сервером. Повторите";
 
 type Busy = { id: string; action: "merge" | "keep" } | null;
 type MergeTarget = { pair: GuestDuplicate; keep: GuestDuplicateSide; other: GuestDuplicateSide };
@@ -61,42 +64,80 @@ export function DuplicatesClient({
     return id;
   };
 
-  async function reload() {
+  // Перечитывания могут перекрыться (после решения и по «Повторить»): в состояние
+  // попадает только последнее.
+  const reloadSeq = useRef(0);
+  /** Свежий список в состояние; возвращает его (null — не удалось прочитать). */
+  async function reload(): Promise<GuestDuplicateList | null> {
+    const seq = ++reloadSeq.current;
     setReloading(true);
-    const r = await loadGuestDuplicates(list?.venueId);
-    setReloading(false);
-    if (r.ok) {
+    try {
+      const r = await loadGuestDuplicates(list?.venueId);
+      if (seq !== reloadSeq.current) return null;
+      if (!r.ok) {
+        setLoadError(r.error);
+        return null;
+      }
+      if (!r.data.canReview) {
+        setLoadError("Разбор дублей доступен владельцу");
+        return null;
+      }
       setList(r.data);
       setLoadError(null);
-    } else setLoadError(r.error);
+      return r.data;
+    } catch {
+      // Сбой сети или новая версия приложения: действие не вернуло ответ.
+      if (seq === reloadSeq.current) setLoadError(NO_CONNECTION);
+      return null;
+    } finally {
+      if (seq === reloadSeq.current) setReloading(false);
+    }
   }
 
-  async function decide(pair: GuestDuplicate, action: "merge" | "keep", keepId?: string) {
-    const key = `${pair.id}:${action}:${keepId ?? ""}`;
+  async function decide(pair: GuestDuplicate, action: "merge" | "keep", keep: GuestDuplicateSide, other: GuestDuplicateSide) {
+    const key = `${pair.id}:${action}:${keep.id}:${other.id}`;
     setBusy({ id: pair.id, action });
     setPairError(null);
     setMergeError(null);
-    const r = await decideGuestDuplicate({
-      id: pair.id,
-      action,
-      keepId,
-      request: requestFor(key),
-      venue: list?.venueId,
-    });
-    setBusy(null);
-    if (!r.ok) {
-      if (action === "merge") setMergeError(r.error);
-      else setPairError({ id: pair.id, text: r.error });
-      // «Пара изменилась» и «уже разобрана» лечатся свежим списком.
-      void reload();
-      return;
+    let error: string;
+    try {
+      const r = await decideGuestDuplicate({
+        id: pair.id,
+        action,
+        keepId: keep.id,
+        otherId: other.id,
+        request: requestFor(key),
+        venue: list?.venueId,
+      });
+      if (r.ok) {
+        requests.current.delete(key);
+        setMerge(null);
+        // Решённая пара уходит сразу, свежий список — следом.
+        setList((l) => (l ? { ...l, open: Math.max(0, l.open - 1), rows: l.rows.filter((p) => p.id !== pair.id) } : l));
+        toast.success(r.data.status === "merged" ? "Карточки объединены" : "Отмечено: разные люди");
+        void reload();
+        return;
+      }
+      error = r.error;
+    } catch {
+      // Ответа нет — решение могло и пройти. Ключ запроса остаётся прежним: повтор
+      // вернёт тот же ответ, а не выполнит решение второй раз.
+      error = NO_CONNECTION;
+    } finally {
+      setBusy(null);
     }
-    requests.current.delete(key);
-    setMerge(null);
-    // Решённая пара уходит сразу, свежий список — следом.
-    setList((l) => (l ? { ...l, open: Math.max(0, l.open - 1), rows: l.rows.filter((p) => p.id !== pair.id) } : l));
-    toast.success(r.data.status === "merged" ? "Карточки объединены" : "Отмечено: разные люди");
-    void reload();
+    if (action === "merge") setMergeError(error);
+    else setPairError({ id: pair.id, text: error });
+    // «Пара изменилась» и «уже разобрана» лечатся свежим списком. Если той пары
+    // (тех же двух гостей) в нём больше нет, окно со старой парой закрываем, а
+    // причину показываем уведомлением.
+    const fresh = await reload();
+    if (fresh && !fresh.rows.some((p) => samePair(p, pair))) {
+      if (action === "merge") setMerge(null);
+      setPairError(null);
+      // После обрыва связи пара могла уйти и по этому решению — не пугаем «нет связи».
+      toast.error(error === NO_CONNECTION ? "Пара уже разобрана" : error);
+    }
   }
 
   const rows = list?.rows ?? [];
@@ -146,7 +187,7 @@ export function DuplicatesClient({
                 setMergeError(null);
                 setMerge({ pair, keep, other });
               }}
-              onDifferent={() => void decide(pair, "keep")}
+              onDifferent={() => void decide(pair, "keep", pair.a, pair.b)}
             />
           ))}
         </div>
@@ -170,7 +211,7 @@ export function DuplicatesClient({
         busy={busy?.action === "merge"}
         error={mergeError}
         onConfirm={() => {
-          if (merge) void decide(merge.pair, "merge", merge.keep.id);
+          if (merge) void decide(merge.pair, "merge", merge.keep, merge.other);
         }}
       />
     </PageFrame>
@@ -196,7 +237,7 @@ function PairCard({
       aria-label={`Пара гостей: ${nameOf(pair.a)} и ${nameOf(pair.b)}`}
       className="min-w-0 max-w-[1088px] overflow-hidden rounded-[14px] border bg-card"
     >
-      <header className="px-4 pt-4 text-[13px] text-muted-foreground sm:px-5">{sourceLabel[pair.source]}</header>
+      <header className="px-4 pt-4 text-[13px] text-muted-foreground sm:px-5">{sourceLabel[pair.source] ?? ""}</header>
       <div className="grid grid-cols-2 divide-x">
         <Side guest={pair.a} />
         <Side guest={pair.b} />

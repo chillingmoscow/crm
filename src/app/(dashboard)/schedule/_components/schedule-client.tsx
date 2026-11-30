@@ -105,7 +105,7 @@ import {
 import { EmployeePicker } from "./employee-picker";
 import { EmployeeStrip } from "./employee-strip";
 import { ApplyTemplateDialog } from "./apply-template-dialog";
-import { ToolbarCountButton } from "./toolbar-count-button";
+import { ToolbarCountButton } from "@/components/shared/toolbar-count-button";
 import { ShiftDetails } from "./shift-details";
 import {
   shiftSwap,

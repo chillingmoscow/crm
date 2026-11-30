@@ -73,8 +73,11 @@ export type GuestDuplicate = {
   a: GuestDuplicateSide;
   b: GuestDuplicateSide;
 };
-/** Открытые пары: `open` — сколько всего, `rows` — не больше 200 первых. */
-export type GuestDuplicateList = { venueId: string; open: number; rows: GuestDuplicate[] };
+/**
+ * Открытые пары: `open` — сколько всего, `rows` — не больше 200 первых.
+ * `canReview: false` — не владелец: пар не читали, экран объясняет, что разбор — у владельца.
+ */
+export type GuestDuplicateList = { venueId: string; canReview: boolean; open: number; rows: GuestDuplicate[] };
 /** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";

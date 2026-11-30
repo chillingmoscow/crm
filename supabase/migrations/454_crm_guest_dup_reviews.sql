@@ -188,19 +188,34 @@ end $$;
 revoke all on function public.crm_guest_dup_list(uuid) from public,anon,service_role;
 grant execute on function public.crm_guest_dup_list(uuid) to authenticated;
 
+-- Сколько пар ждёт разбора — для кнопки в списке гостей: те же условия, что у списка
+-- (открыта, оба гостя живы), без проекций и подсчёта визитов.
+create function public.crm_guest_dup_count(p_venue uuid) returns integer language plpgsql stable security definer set search_path='' as $$
+declare a uuid:=private.crm_guest_scope(p_venue,false,true);begin
+ if not public.is_account_owner(a) then raise exception 'Разбирать дубли гостей может только владелец аккаунта';end if;
+ return(select count(*) from private.crm_guest_dup_reviews r
+  join private.crm_guests ga on ga.account_id=r.account_id and ga.id=r.guest_a
+  join private.crm_guests gb on gb.account_id=r.account_id and gb.id=r.guest_b
+  where r.account_id=a and r.status='open' and ga.archived_at is null and gb.archived_at is null);
+end $$;
+revoke all on function public.crm_guest_dup_count(uuid) from public,anon,service_role;
+grant execute on function public.crm_guest_dup_count(uuid) to authenticated;
+
 -- 5. Решение по паре: 'merge' — p_keep остаётся, второй гость объединяется в него;
--- 'keep' — разные гости (p_keep необязателен: чья карточка в журнале). Повтор с тем же
+-- 'keep' — разные гости (p_keep необязателен: чья карточка в журнале). p_other — второй гость,
+-- которого видел владелец: если пару успело перевести слияние, решение не применится к другим
+-- карточкам («Пара изменилась»). p_keep и p_other передаются вместе. Повтор с тем же
 -- ключом запроса — тот же ответ. Журнал — одна строка на команду: crm.guest.merged
 -- (core журнал не пишет) или crm.guest.dup_kept.
 -- Блокировки — как у слияния: аккаунт, строки гостей по id, затем пара (перевод пар в
 -- crm_guest_merge_core берёт пары после гостей тем же порядком).
-create function public.crm_guest_dup_decide(p_venue uuid,p_id uuid,p_action text,p_keep uuid,p_request uuid) returns jsonb language plpgsql security definer set search_path='' as $$
+create function public.crm_guest_dup_decide(p_venue uuid,p_id uuid,p_action text,p_keep uuid,p_other uuid,p_request uuid) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue,true,true);prior private.crm_guest_requests;hash text;result jsonb;p private.crm_guest_dup_reviews;
  ga uuid;gb uuid;keep_id uuid;other_id uuid;keep_name text;other_name text;k private.crm_guests;begin
  if not public.is_account_owner(a) then raise exception 'Разбирать дубли гостей может только владелец аккаунта';end if;
  if p_action is null or p_action not in('merge','keep') then raise exception 'Неизвестное решение по паре';end if;
  if p_id is null or p_request is null then raise exception 'Выберите пару гостей';end if;
- hash:=md5(jsonb_build_object('action','dup_'||p_action,'id',p_id,'keep',p_keep)::text);
+ hash:=md5(jsonb_build_object('action','dup_'||p_action,'id',p_id,'keep',p_keep,'other',p_other)::text);
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-request:'||p_request,0));
  select * into prior from private.crm_guest_requests where id=p_request;
  if found then
@@ -216,7 +231,10 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);prior private.crm_gue
  if p.status<>'open' then raise exception 'Пара уже разобрана';end if;
  -- Пока ждали блокировку, пару могло перевести слияние — гости другие.
  if p.guest_a<>ga or p.guest_b<>gb then raise exception 'Пара изменилась — обновите список';end if;
- if (p_keep is not null and p_keep not in(p.guest_a,p.guest_b)) or (p_action='merge' and p_keep is null) then raise exception 'Оставить можно только одну из карточек пары';end if;
+ if p_action='merge' and p_keep is null then raise exception 'Оставить можно только одну из карточек пары';end if;
+ if (p_keep is null)<>(p_other is null) or p_keep=p_other then raise exception 'Выберите пару гостей';end if;
+ -- Владелец решал по паре {p_keep, p_other}; теперь в ней другие гости — решение не применяем.
+ if p_keep is not null and(least(p_keep,p_other)<>p.guest_a or greatest(p_keep,p_other)<>p.guest_b) then raise exception 'Пара изменилась — обновите список';end if;
  keep_id:=coalesce(p_keep,p.guest_a);other_id:=case when keep_id=p.guest_a then p.guest_b else p.guest_a end;
  -- Имя второго — до слияния: после него связи Quick Resto (и имя из них) уже у оставляемого.
  select private.crm_guest_name(g,p_venue) into other_name from private.crm_guests g where g.id=other_id;
@@ -238,13 +256,13 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);prior private.crm_gue
  insert into private.crm_guest_requests(id,account_id,venue_id,actor_id,input_hash,result) values(p_request,a,p_venue,auth.uid(),hash,result);
  return result;
 end $$;
-revoke all on function public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid) from public,anon,service_role;
-grant execute on function public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid) to authenticated;
+revoke all on function public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid,uuid) from public,anon,service_role;
+grant execute on function public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid,uuid) to authenticated;
 
 -- 6. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего;
 -- create or replace сохраняет прежние права core — проверяем, что они закрыты.
 do $$declare f text;begin
- foreach f in array array['public.crm_guest_dup_list(uuid)','public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid)'] loop
+ foreach f in array array['public.crm_guest_dup_list(uuid)','public.crm_guest_dup_count(uuid)','public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_guest_dup_seed_phones()','private.crm_guest_merge_core(uuid,uuid,uuid,uuid,uuid,text)'] loop

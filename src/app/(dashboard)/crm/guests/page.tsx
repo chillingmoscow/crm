@@ -34,21 +34,18 @@ export default async function GuestsPage({
         />
       </PageFrame>
     );
-  // Сколько пар ждёт «Разбора дублей» (только владельцу) — параллельно со списком;
-  // не получилось узнать — кнопки просто нет.
-  const [list, duplicates] = await Promise.all([
-    loadGuests({
-      search: "",
-      group: "",
-      birthday: "",
-      archived: false,
-      page: 0,
-      size: 25,
-      sort: "name",
-      desc: false,
-    }),
-    guestDuplicateCount(),
-  ]);
-  const data = unwrapAction(list);
-  return <GuestsClient key={data.venueId} initial={data} duplicates={duplicates.ok ? duplicates.data : 0} />;
+  const data = unwrapAction(await loadGuests({
+    search: "",
+    group: "",
+    birthday: "",
+    archived: false,
+    page: 0,
+    size: 25,
+    sort: "name",
+    desc: false,
+  }));
+  // Сколько пар ждёт «Разбора дублей» — только владельцу (canConfigure = владелец аккаунта),
+  // лёгким подсчётом без самих пар. Не получилось узнать — кнопки просто нет.
+  const duplicates = data.canConfigure ? await guestDuplicateCount(data.venueId) : null;
+  return <GuestsClient key={data.venueId} initial={data} duplicates={duplicates?.ok ? duplicates.data : 0} />;
 }

@@ -335,6 +335,8 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if (case when x<y then r->'a' else r->'b' end)->>'visits' is distinct from '1' or (case when x<y then r->'b' else r->'a' end)->>'visits' is distinct from '0' then raise exception 'dup list visits: %',r;end if;
  if (case when x<y then r->'a' else r->'b' end)->'data'->>'contacts' is null or not (r->'a' ? 'since') then raise exception 'dup list details: %',r;end if;
  if (public.crm_guest_dup_list(va)->>'open')::integer<1 then raise exception 'dup list open count';end if;
+ -- Счётчик для кнопки — то же число, что open у списка.
+ if public.crm_guest_dup_count(va) is distinct from (public.crm_guest_dup_list(va)->>'open')::integer then raise exception 'dup count differs from list: % %',public.crm_guest_dup_count(va),public.crm_guest_dup_list(va)->>'open';end if;
  raise notice 'PASS: dup seed';
 end $$;
 
@@ -344,21 +346,28 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  x:=pg_temp.mk('{"name":"QA Dup keep X"}');y:=pg_temp.mk('{"name":"QA Dup keep Y"}');p:=pg_temp.pair(x,y);
  perform pg_temp.as_owner();
  cnt:=(public.crm_guest_dup_list(va)->>'open')::integer;
- begin perform public.crm_guest_dup_decide(va,p,'keep',gen_random_uuid(),gen_random_uuid());raise exception 'keep with foreign guest accepted';
- exception when raise_exception then if sqlerrm<>'Оставить можно только одну из карточек пары' then raise;end if;end;
- res:=public.crm_guest_dup_decide(va,p,'keep',null,req);
+ begin perform public.crm_guest_dup_decide(va,p,'keep',gen_random_uuid(),x,gen_random_uuid());raise exception 'keep with foreign guest accepted';
+ exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ -- Оставляемый без второго, второй без оставляемого, один гость дважды — не пара.
+ begin perform public.crm_guest_dup_decide(va,p,'keep',x,null,gen_random_uuid());raise exception 'keep without other accepted';
+ exception when raise_exception then if sqlerrm<>'Выберите пару гостей' then raise;end if;end;
+ begin perform public.crm_guest_dup_decide(va,p,'keep',null,y,gen_random_uuid());raise exception 'other without keep accepted';
+ exception when raise_exception then if sqlerrm<>'Выберите пару гостей' then raise;end if;end;
+ begin perform public.crm_guest_dup_decide(va,p,'keep',x,x,gen_random_uuid());raise exception 'keep equal to other accepted';
+ exception when raise_exception then if sqlerrm<>'Выберите пару гостей' then raise;end if;end;
+ res:=public.crm_guest_dup_decide(va,p,'keep',null,null,req);
  if res is distinct from '{"status":"kept"}'::jsonb then raise exception 'dup keep result: %',res;end if;
  if (select status from private.crm_guest_dup_reviews where id=p)<>'kept' or (select decided_by from private.crm_guest_dup_reviews where id=p) is distinct from current_setting('test.u')::uuid
   or (select decided_at from private.crm_guest_dup_reviews where id=p) is null then raise exception 'dup keep row: %',(select to_jsonb(r) from private.crm_guest_dup_reviews r where id=p);end if;
  if pg_temp.listed(p) is not null or (public.crm_guest_dup_list(va)->>'open')::integer<>cnt-1 then raise exception 'dup keep still listed';end if;
- if public.crm_guest_dup_decide(va,p,'keep',null,req) is distinct from res then raise exception 'dup keep retry';end if;
- begin perform public.crm_guest_dup_decide(va,p,'merge',x,gen_random_uuid());raise exception 'decided pair merged';
+ if public.crm_guest_dup_decide(va,p,'keep',null,null,req) is distinct from res then raise exception 'dup keep retry';end if;
+ begin perform public.crm_guest_dup_decide(va,p,'merge',x,y,gen_random_uuid());raise exception 'decided pair merged';
  exception when raise_exception then if sqlerrm<>'Пара уже разобрана' then raise;end if;end;
  if (select archived_at from private.crm_guests where id=y) is not null then raise exception 'dup keep archived a guest';end if;
  select count(*) into cnt from public.audit_logs where action_code='crm.guest.dup_kept' and details->>'otherId' in(x::text,y::text);
  select * into l from public.audit_logs where action_code='crm.guest.dup_kept' and details->>'otherId' in(x::text,y::text);
  if cnt<>1 or l.entity_type<>'guest' or l.details->>'name' not like 'QA Dup keep%' or l.details->>'otherName' not like 'QA Dup keep%' or l.entity_id::text=l.details->>'otherId' then raise exception 'dup keep audit: % %',cnt,to_jsonb(l);end if;
- begin perform public.crm_guest_dup_decide(va,p,'skip',null,gen_random_uuid());raise exception 'unknown action accepted';
+ begin perform public.crm_guest_dup_decide(va,p,'skip',null,null,gen_random_uuid());raise exception 'unknown action accepted';
  exception when raise_exception then if sqlerrm<>'Неизвестное решение по паре' then raise;end if;end;
  raise notice 'PASS: dup keep';
 end $$;
@@ -368,16 +377,18 @@ do $$
 declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;p uuid;req uuid:=gen_random_uuid();res jsonb;l public.audit_logs;begin
  x:=pg_temp.mk('{"name":"QA Dup merge X","work":""}');y:=pg_temp.mk('{"name":"QA Dup merge Y","work":"Почта"}');z:=pg_temp.mk('{"name":"QA Dup merge Z"}');p:=pg_temp.pair(x,y);
  perform pg_temp.as_owner();
- begin perform public.crm_guest_dup_decide(va,p,'merge',z,gen_random_uuid());raise exception 'foreign keep accepted';
+ begin perform public.crm_guest_dup_decide(va,p,'merge',z,x,gen_random_uuid());raise exception 'foreign keep accepted';
+ exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ begin perform public.crm_guest_dup_decide(va,p,'merge',y,z,gen_random_uuid());raise exception 'foreign other accepted';
+ exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ begin perform public.crm_guest_dup_decide(va,p,'merge',null,null,gen_random_uuid());raise exception 'merge without keep accepted';
  exception when raise_exception then if sqlerrm<>'Оставить можно только одну из карточек пары' then raise;end if;end;
- begin perform public.crm_guest_dup_decide(va,p,'merge',null,gen_random_uuid());raise exception 'merge without keep accepted';
- exception when raise_exception then if sqlerrm<>'Оставить можно только одну из карточек пары' then raise;end if;end;
- res:=public.crm_guest_dup_decide(va,p,'merge',y,req);
+ res:=public.crm_guest_dup_decide(va,p,'merge',y,x,req);
  if res is distinct from '{"status":"merged"}'::jsonb then raise exception 'dup merge result: %',res;end if;
  if (select status from private.crm_guest_dup_reviews where id=p)<>'merged' then raise exception 'dup merge status';end if;
  if (select merged_into from private.crm_guests where id=x) is distinct from y or (select archived_at from private.crm_guests where id=x) is null or (select archived_at from private.crm_guests where id=y) is not null then raise exception 'dup merge guests';end if;
  if (select local_data->>'work' from private.crm_guests where id=y) is distinct from 'Почта' then raise exception 'dup merge data';end if;
- if public.crm_guest_dup_decide(va,p,'merge',y,req) is distinct from res then raise exception 'dup merge retry';end if;
+ if public.crm_guest_dup_decide(va,p,'merge',y,x,req) is distinct from res then raise exception 'dup merge retry';end if;
  if (select count(*) from public.audit_logs where action_code='crm.guest.merged' and entity_id=y)<>1 then raise exception 'dup merge audit not once';end if;
  select * into l from public.audit_logs where action_code='crm.guest.merged' and entity_id=y;
  if l.details is distinct from jsonb_build_object('name','QA Dup merge Y','mergedId',x,'mergedName','QA Dup merge X','source','dup_review') then raise exception 'dup merge audit: %',l.details;end if;
@@ -399,6 +410,10 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if (select status from private.crm_guest_dup_reviews where id=bd)<>'merged' or (select status from private.crm_guest_dup_reviews where id=ad)<>'open' then raise exception 'repoint: duplicate pair';end if;
  if pg_temp.listed(bc) is null or pg_temp.listed(ad) is null or pg_temp.listed(bd) is not null then raise exception 'repoint: list';end if;
  if exists(select 1 from private.crm_guest_dup_reviews where account_id=a and status='open' and gb in(guest_a,guest_b)) then raise exception 'repoint: open pair with merged guest';end if;
+ -- Владелец видел B–C, а пара уже A–C: решение по устаревшей паре не применяется.
+ begin perform public.crm_guest_dup_decide(va,bc,'merge',gc,gb,gen_random_uuid());raise exception 'repoint: stale pair merged';
+ exception when raise_exception then if sqlerrm<>'Пара изменилась — обновите список' then raise;end if;end;
+ if (select status from private.crm_guest_dup_reviews where id=bc)<>'open' or (select archived_at from private.crm_guests where id=ga) is not null then raise exception 'repoint: stale decision applied';end if;
  raise notice 'PASS: dup repoint';
 end $$;
 
@@ -409,7 +424,7 @@ declare va uuid:=current_setting('test.va')::uuid;ga uuid;gb uuid;gx uuid;ax uui
  ga:=pg_temp.mk('{"name":"QA Dup kept A"}');gb:=pg_temp.mk('{"name":"QA Dup kept B"}');gx:=pg_temp.mk('{"name":"QA Dup kept X"}');
  ax:=pg_temp.pair(ga,gx);bx:=pg_temp.pair(gb,gx);
  perform pg_temp.as_owner();
- perform public.crm_guest_dup_decide(va,ax,'keep',ga,gen_random_uuid());
+ perform public.crm_guest_dup_decide(va,ax,'keep',ga,gx,gen_random_uuid());
  perform public.crm_guest_merge(va,ga,gb,gen_random_uuid());
  if (select status<>'merged' or guest_a<>least(gb,gx) or guest_b<>greatest(gb,gx) from private.crm_guest_dup_reviews where id=bx) then raise exception 'repoint kept: B–X %',(select to_jsonb(r) from private.crm_guest_dup_reviews r where id=bx);end if;
  if (select status from private.crm_guest_dup_reviews where id=ax)<>'kept' then raise exception 'repoint kept: A–X reopened';end if;
@@ -449,10 +464,12 @@ declare va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;p uuid;f text;be
  if not public.has_permission('crm.manage_guests') or not public.has_permission('crm.view_guest_details') then raise exception 'fixture: manager lacks guest rights';end if;
  begin perform public.crm_guest_dup_list(va);raise exception 'non-owner listed pairs';
  exception when raise_exception then if sqlerrm<>'Разбирать дубли гостей может только владелец аккаунта' then raise;end if;end;
- begin perform public.crm_guest_dup_decide(va,p,'keep',null,gen_random_uuid());raise exception 'non-owner decided';
+ begin perform public.crm_guest_dup_decide(va,p,'keep',null,null,gen_random_uuid());raise exception 'non-owner decided';
+ exception when raise_exception then if sqlerrm<>'Разбирать дубли гостей может только владелец аккаунта' then raise;end if;end;
+ begin perform public.crm_guest_dup_count(va);raise exception 'non-owner counted pairs';
  exception when raise_exception then if sqlerrm<>'Разбирать дубли гостей может только владелец аккаунта' then raise;end if;end;
  if (select status from private.crm_guest_dup_reviews where id=p)<>'open' then raise exception 'non-owner changed pair';end if;
- foreach f in array array['public.crm_guest_dup_list(uuid)','public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid)'] loop
+ foreach f in array array['public.crm_guest_dup_list(uuid)','public.crm_guest_dup_count(uuid)','public.crm_guest_dup_decide(uuid,uuid,text,uuid,uuid,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception '% privileges',f;end if;
  end loop;
  if has_function_privilege('authenticated','private.crm_guest_dup_seed_phones()','execute') or has_function_privilege('service_role','private.crm_guest_dup_seed_phones()','execute')

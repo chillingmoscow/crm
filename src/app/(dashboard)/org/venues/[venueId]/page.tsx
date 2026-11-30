@@ -124,12 +124,17 @@ export default async function VenueDetailServerPage({
   if (canManageTables && !venue.archived_at) {
     const [rowsRes, homeRes] = await Promise.allSettled([readWorkstations(venueId), readStationHome(venueId)]);
     const homeBlocks = homeRes.status === "fulfilled" ? homeRes.value : null;
-    if (homeRes.status === "rejected") console.error("station_home_blocks", homeRes.reason);
+    const refused = (error: unknown) =>
+      error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL);
+    // Отказ по праву ожидаем (нет права в заведении, сессия станции) — не логируем.
+    if (homeRes.status === "rejected" && !refused(homeRes.reason)) {
+      console.error("station_home_blocks", homeRes.reason);
+    }
     if (rowsRes.status === "fulfilled") {
       workstations = { rows: rowsRes.value, homeBlocks };
     } else {
       const error = rowsRes.reason;
-      if (!(error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL))) {
+      if (!refused(error)) {
         console.error("workstation_list", error);
         workstations = { rows: null, homeBlocks };
       }

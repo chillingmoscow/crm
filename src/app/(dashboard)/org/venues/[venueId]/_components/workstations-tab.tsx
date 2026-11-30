@@ -218,7 +218,7 @@ export function WorkstationsTab({
         }
       >
         {stations === null ? (
-          <div className="flex flex-wrap items-center gap-3">
+          <div role="alert" className="flex flex-wrap items-center gap-3">
             <p className="text-[13px] text-destructive">{reloadError ?? "Не удалось загрузить станции"}</p>
             <Button variant="outline" size="sm" disabled={reloading} onClick={reload}>
               {reloading ? "Загружаем…" : "Повторить"}

@@ -69,6 +69,14 @@ test("главный экран станции: фраза и категория
       "Скрыты: Выплаты сегодня",
     ],
   );
+  const allHidden = workstationPhrase("org.workstation.home_changed", {
+    blocks: ["metrics", "shift", "reservations", "tasks", "payouts"].map((block) => ({ block, enabled: false })),
+  });
+  assert.equal(allHidden.text, "изменил(а) главный экран станции");
+  assert.deepEqual(allHidden.lines, [
+    "Все блоки скрыты",
+    "Скрыты: Показатели дня, Смена сейчас, Резервы сегодня, Задачи на сегодня, Выплаты сегодня",
+  ]);
   assert.ok(categoriesToLikePatterns(["changed"]).some((p) => like(p, "org.workstation.home_changed")));
 });
 

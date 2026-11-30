@@ -22,6 +22,7 @@ import {
 import { GripVertical } from "lucide-react";
 import { toast } from "sonner";
 
+import { unwrapAction } from "@/lib/actions/result";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ProfileSection } from "@/components/shared/profile-section";
@@ -72,19 +73,21 @@ export function StationHomeSettings({
     }
     inFlightRef.current = true;
     queuedRef.current = false;
-    void saveStationHome(venueId, sending)
-      .then((res) => {
+    void (async () => {
+      let saved: HomeBlockSetting[];
+      try {
+        saved = unwrapAction(await saveStationHome(venueId, sending));
+      } catch (e) {
         inFlightRef.current = false;
-        if (!res.ok) return rollback(res.error);
-        confirmedRef.current = res.data;
-        if (queuedRef.current) return flush();
-        latestRef.current = res.data;
-        setBlocks(res.data);
-      })
-      .catch(() => {
-        inFlightRef.current = false;
-        rollback(SAVE_FAILED);
-      });
+        // Текст отказа уже русский (actionResult); сбой сети — общий текст.
+        return rollback(e instanceof Error && /[а-яё]/i.test(e.message) ? e.message : SAVE_FAILED);
+      }
+      inFlightRef.current = false;
+      confirmedRef.current = saved;
+      if (queuedRef.current) return flush();
+      latestRef.current = saved;
+      setBlocks(saved);
+    })();
   };
 
   const apply = (next: HomeBlockSetting[]) => {
@@ -96,11 +99,14 @@ export function StationHomeSettings({
   const reload = () => {
     setLoadError(null);
     startLoad(async () => {
-      const res = await loadStationHome(venueId);
-      if (!res.ok) return setLoadError(res.error);
-      latestRef.current = res.data;
-      confirmedRef.current = res.data;
-      setBlocks(res.data);
+      try {
+        const loaded = unwrapAction(await loadStationHome(venueId));
+        latestRef.current = loaded;
+        confirmedRef.current = loaded;
+        setBlocks(loaded);
+      } catch (e) {
+        setLoadError(e instanceof Error ? e.message : "Не удалось загрузить главный экран");
+      }
     });
   };
 
@@ -141,7 +147,7 @@ export function StationHomeSettings({
       description="Что видит администратор смены сразу после входа. Одинаково на всех станциях заведения. Перетащите, чтобы поменять порядок."
     >
       {blocks === null ? (
-        <div className="flex flex-wrap items-center gap-3">
+        <div role="alert" className="flex flex-wrap items-center gap-3">
           <p className="text-[13px] text-destructive">{loadError ?? "Не удалось загрузить главный экран"}</p>
           <Button variant="outline" size="sm" disabled={loading} onClick={reload}>
             {loading ? "Загружаем…" : "Повторить"}
@@ -198,7 +204,7 @@ function BlockRow({ setting, onToggle }: { setting: HomeBlockSetting; onToggle: 
       </button>
       <label htmlFor={switchId} className={cn("min-w-0 flex-1 cursor-pointer", !setting.enabled && "opacity-60")}>
         <span className="block text-sm font-medium">{meta.title}</span>
-        <span className="block truncate text-[13px] text-muted-foreground">{meta.description}</span>
+        <span className="block text-[13px] text-muted-foreground">{meta.description}</span>
       </label>
       <Switch id={switchId} checked={setting.enabled} onCheckedChange={onToggle} />
     </li>

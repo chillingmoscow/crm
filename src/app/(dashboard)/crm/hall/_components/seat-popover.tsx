@@ -197,7 +197,7 @@ export function SeatPopover({
             </Note>
           )
         ) : (
-          <Note icon={<Check />}>Резервов на стол больше нет: разместим на 3 ч.</Note>
+          <Note icon={<Check />}>Резервов на стол нет</Note>
         )}
 
         {!closed && (

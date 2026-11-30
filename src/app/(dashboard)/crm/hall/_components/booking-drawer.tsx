@@ -257,9 +257,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         revision = res.revision;
         sentDetails.current = detailsJson;
         if (res.carsDropped) {
-          toast.info(`В карточке гостя уже 20 машин: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в бронь`);
+          toast.info(`В карточке гостя уже 20 автомобилей: ${countRu(res.carsDropped, "номер записан", "номера записаны", "номеров записаны")} только в резерв`);
         } else if (res.carsCapped) {
-          toast.info("Не все номера машин поместились в карточку гостя — они записаны в резерв");
+          toast.info("Не все номера автомобилей поместились в карточку гостя — они записаны в резерв");
         }
         // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
         setCreated((c) => (c ? { ...c, revision } : c));
@@ -276,7 +276,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       doneToast(created);
       // «Готово» на мгновение становится галочкой — и панель уезжает (docs/motion.md).
       setDone(true);
-      window.setTimeout(onClose, DONE_HOLD_MS);
+      doneTimer.current = window.setTimeout(onClose, DONE_HOLD_MS);
     } catch (e) {
       setError(errorText(e, "Не удалось сохранить детали резерва. Проверьте соединение и повторите"));
       setPending(false);
@@ -284,6 +284,11 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   };
 
   const [done, setDone] = useState(false);
+  // Задержка закрытия после «Готово»: панель закрыли раньше — не звать onClose второй раз.
+  const doneTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (doneTimer.current !== null) window.clearTimeout(doneTimer.current);
+  }, []);
 
   const skip = () => {
     if (created) doneToast(created);

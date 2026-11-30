@@ -24,7 +24,7 @@ create or replace function public.crm_reservation_pass(p_venue uuid,p_id uuid,p_
 declare a uuid;uid uuid:=auth.uid();r public.reservations;tz text;dsh integer;today date;begin
  if p_id is null or p_ordered is null then raise exception 'Проверьте отметку пропуска';end if;
  a:=private.crm_hall_access(p_venue,'crm.manage_reservations');
- if not private.crm_hall_device_allowed(p_venue) then raise exception 'Брони меняются только с рабочей станции заведения';end if;
+ if not private.crm_hall_device_allowed(p_venue) then raise exception 'Резервы меняются только с рабочей станции заведения';end if;
  select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue for update;
  if not found or r.voided then raise exception 'Резерв недоступен. Обновите экран';end if;
  select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue)c;

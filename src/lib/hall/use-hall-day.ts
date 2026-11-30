@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
-// Подгрузка соседних дней — без учёта в шлюзе действий (`actionGate`): её результат
-// только кладётся в кэш, а запись адреса ждать фоновых чтений не должна.
-import { loadHallDay as prefetchHallDay } from "@/app/(dashboard)/crm/hall/actions";
 import { addDays } from "@/lib/sales/time";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/client";
-import { sameHallDay, type HallDay } from "./map";
+import { mapHallDay, sameHallDay, type HallDay } from "./map";
 import { businessDate } from "./time";
 import { randomUuid } from "./uuid";
 
@@ -27,6 +24,8 @@ const DEBOUNCE_MS = 250;
  * поменялось). Поэтому события канала и свои команды кэш не сбрасывают.
  */
 const CACHE_MS = 120_000;
+/** Больше дней в кэше не держим: листать месяц стрелками — не повод копить память. */
+const CACHE_MAX = 14;
 
 export type HallDayState = {
   /** День на экране. Пока грузится другой день, здесь прежний, а `loading` = true. */
@@ -115,6 +114,14 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const inFlight = useRef<Promise<void> | null>(null);
   const again = useRef(false);
 
+  const supabase = useMemo(() => createClient(), []);
+  const remember = useCallback((d: HallDay) => {
+    const map = cache.current;
+    map.delete(d.businessDate);
+    map.set(d.businessDate, { day: d, at: Date.now() });
+    while (map.size > CACHE_MAX) map.delete(map.keys().next().value as string);
+  }, []);
+
   const tick = useCallback(() => {
     const ms = Date.now();
     const c = clock.current;
@@ -134,7 +141,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         setVenueChanged(true);
         return;
       }
-      cache.current.set(next.businessDate, { day: next, at: Date.now() });
+      remember(next);
       clock.current = clockOf(next, Date.now());
       setDay((prev) => (sameHallDay(prev, next) ? prev : next));
       setStale(false);
@@ -147,7 +154,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       setStale(true);
       setFailedDate(wanted);
     }
-  }, [venueId]);
+  }, [venueId, remember]);
 
   // Запросы не наслаиваются: событие во время чтения — ещё одно чтение после.
   const refresh = useCallback(async () => {
@@ -202,6 +209,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     if (wanted === day.businessDate && (failedDate === null || failedDate === wanted)) return;
     const hit = cache.current.get(wanted);
     if (hit && Date.now() - hit.at < CACHE_MS && (!hit.day.venueId || hit.day.venueId === venueId)) {
+      // Часы — от того же ответа: «сейчас» в копии отсчитано от её времени, не от прежнего дня.
+      clock.current = clockOf(hit.day, hit.at);
+      setNowMin(minuteAt(clock.current, Date.now()));
       setDay(hit.day);
       setFailedDate(null);
     }
@@ -209,21 +219,23 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   }, [wanted, day.businessDate, failedDate, refresh, venueId]);
 
   // Открыли день — в фоне подгрузить вчера и завтра: стрелки переключат без ожидания.
+  // Читаем браузерным клиентом, а не серверным действием: действия из браузера идут
+  // по одному, и фоновая подгрузка задержала бы «Пришли» или «Сохранить» хостес.
   useEffect(() => {
     const shown = day.businessDate;
     const timer = window.setTimeout(() => {
       for (const d of [addDays(shown, -1), addDays(shown, 1)]) {
         const hit = cache.current.get(d);
         if (hit && Date.now() - hit.at < CACHE_MS) continue;
-        void prefetchHallDay(d).then((res) => {
-          if (res.ok && (!res.data.venueId || res.data.venueId === venueId)) {
-            cache.current.set(res.data.businessDate, { day: res.data, at: Date.now() });
-          }
+        void Promise.resolve(supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: d })).then(({ data, error }) => {
+          if (error || !data) return;
+          const next = mapHallDay(data);
+          if (!next.venueId || next.venueId === venueId) remember(next);
         }).catch(() => {});
       }
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [day.businessDate, venueId]);
+  }, [day.businessDate, venueId, supabase, remember]);
 
   // Сервер прислал свежую разметку (router.refresh, переход с тем же днём) — принять её.
   useEffect(() => {
@@ -232,7 +244,6 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     setDay((prev) => (sameHallDay(prev, initial) ? prev : initial));
   }, [initial]);
 
-  const supabase = useMemo(() => createClient(), []);
   useEffect(() => {
     let live = false;
     let disposed = false;

@@ -118,7 +118,7 @@ export function TableCard({
   // Пропуск отметили, пока карточка звала внимание: подсветка не обрывается, а гаснет
   // зелёным «выдохом».
   const exhale = usePassExhale(passAlert, pass?.ordered === true);
-  const soon = soonFree(model);
+  const soon = isToday && soonFree(model);
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       {/* Подбор «Скоро освободятся» подсвечивает сидящих — у них своё время. */}

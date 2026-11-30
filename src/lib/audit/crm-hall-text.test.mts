@@ -54,7 +54,7 @@ function reservationPhrase(code: string, d: Record<string, unknown>) {
 
 const seatedDetails = { action: "seat", state: "seated", tables: ["4"], after: { late_min: 12 }, guest: "Аня", date: "2026-11-29" };
 
-test("посадка: стол и опоздание; без брони — без опоздания", () => {
+test("посадка: стол и опоздание; без резерва — без опоздания", () => {
   assert.equal(reservationPhrase("crm.reservation.seated", seatedDetails).text, "посадил(а) гостей за стол 4, опоздание 12 мин");
   assert.equal(reservationPhrase("crm.reservation.seated", { ...seatedDetails, after: { late_min: 0 } }).text, "посадил(а) гостей за стол 4");
   // Опоздание больше 15 минут, хостес выбрала «Пришли вовремя, отмечаю позже».
@@ -64,7 +64,7 @@ test("посадка: стол и опоздание; без брони — бе
   );
   assert.equal(
     reservationPhrase("crm.reservation.seated", { action: "walk_in", walkIn: true, tables: ["4", "5"] }).text,
-    "посадил(а) гостей без брони за столы 4 и 5",
+    "посадил(а) гостей без резерва за столы 4 и 5",
   );
 });
 
@@ -75,20 +75,20 @@ test("пересадка сидящих и перенос брони", () => {
   );
   assert.equal(
     reservationPhrase("crm.reservation.moved", { state: "booked", tables: ["5", "6"], tablesBefore: ["2"] }).text,
-    "перенёс(ла) бронь со стола 2 на столы 5 и 6",
+    "перенёс(ла) резерв со стола 2 на столы 5 и 6",
   );
   assert.deepEqual(
     reservationPhrase("crm.reservation.moved", { state: "booked", tables: ["8"], tablesBefore: ["V1"], before: { deposit: { final: 3000 } }, after: { deposit: null } }).lines,
-    ["Депозит больше не считается: VIP-столов в брони нет"],
+    ["Депозит больше не считается: VIP-столов в резерве нет"],
   );
 });
 
 test("продление: новое время конца и депозит", () => {
   const after = { duration_min: 240, deposit: { calculated: 6000, final: 6000, reason: null } };
-  assert.equal(reservationPhrase("crm.reservation.extended", { end: "23:30", after }).text, "продлил(а) бронь до 23:30, депозит 6 000 ₽");
-  assert.equal(reservationPhrase("crm.reservation.extended", { end: "23:30", after: { duration_min: 240 } }).text, "продлил(а) бронь до 23:30");
+  assert.equal(reservationPhrase("crm.reservation.extended", { end: "23:30", after }).text, "продлил(а) резерв до 23:30, депозит 6 000 ₽");
+  assert.equal(reservationPhrase("crm.reservation.extended", { end: "23:30", after: { duration_min: 240 } }).text, "продлил(а) резерв до 23:30");
   const free = reservationPhrase("crm.reservation.extended", { end: "01:00", after: { deposit: { calculated: 12000, final: 0, reason: "Все места заняты" } } });
-  assert.equal(free.text, "продлил(а) бронь до 01:00, без депозита");
+  assert.equal(free.text, "продлил(а) резерв до 01:00, без депозита");
   assert.deepEqual(free.lines, ["Расчёт 12 000 ₽ · Все места заняты"]);
 });
 
@@ -98,13 +98,13 @@ test("правка брони: время было → стало, стол, г�
     was: { date: "2026-11-29", start: "15:00", end: "16:00" },
     tables: ["5"], tablesBefore: ["4"], before: { party_size: 2 }, after: { party_size: 3 },
   });
-  assert.equal(p.text, "изменил(а) бронь");
+  assert.equal(p.text, "изменил(а) резерв");
   assert.deepEqual(p.lines, ["Время: 29.11, 15:00–16:00 → 29.11, 15:30–16:30", "Стол: 4 → 5", "Гостей: 2 → 3"]);
   const dep = reservationPhrase("crm.reservation.updated", { action: "deposit", after: { deposit: { calculated: 9000, final: 4000, reason: "Постоянный гость" } } });
-  assert.equal(dep.text, "изменил(а) депозит брони: 4 000 ₽");
+  assert.equal(dep.text, "изменил(а) депозит резерва: 4 000 ₽");
   assert.deepEqual(dep.lines, ["Расчёт 9 000 ₽ · Постоянный гость"]);
   const details = reservationPhrase("crm.reservation.updated", { action: "details", fields: ["cars", "rules_ack"], guestPhone: true });
-  assert.equal(details.text, "дополнил(а) бронь");
+  assert.equal(details.text, "дополнил(а) резерв");
   assert.deepEqual(details.lines, ["Записано: машины, правила заведения, телефон гостя"]);
 });
 
@@ -113,7 +113,7 @@ test("создание, закрытие, отмена, неявка, возвр
     date: "2026-11-29", start: "20:00", end: "23:00", tables: ["V1"],
     after: { party_size: 4, deposit: { calculated: 6000, final: 6000, reason: null } },
   });
-  assert.equal(created.text, "создал(а) бронь");
+  assert.equal(created.text, "создал(а) резерв");
   assert.deepEqual(created.lines, ["29.11, 20:00–23:00 · стол V1 · 4 гостя", "Депозит 6 000 ₽"]);
   // Новая бронь без VIP-стола: пустой депозит в «after» — не «депозит снят».
   assert.deepEqual(
@@ -126,13 +126,13 @@ test("создание, закрытие, отмена, неявка, возвр
     { text: "закрыл(а) стол 4 задним числом: ушли в 01:30", lines: ["Рабочий день 28.11"] },
   );
   assert.deepEqual(reservationPhrase("crm.reservation.cancelled", { reason: "Передумали" }).lines, ["Причина: Передумали"]);
-  assert.equal(reservationPhrase("crm.reservation.no_show", {}).text, "отметил(а) неявку по брони");
-  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "seat" }).text, "отменил(а) посадку по брони");
+  assert.equal(reservationPhrase("crm.reservation.no_show", {}).text, "отметил(а) неявку по резерву");
+  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "seat" }).text, "отменил(а) посадку по резерву");
   assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "finish", tables: ["4"] }).text, "вернул(а) гостей за стол 4");
-  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "create" }).text, "отменил(а) только что созданную бронь");
+  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "create" }).text, "отменил(а) только что созданный резерв");
   // Возврат отменённой брони и снятие неявки — не «удалил бронь».
-  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "cancel" }).text, "вернул(а) отменённую бронь");
-  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "no_show" }).text, "снял(а) отметку о неявке по брони");
+  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "cancel" }).text, "вернул(а) отменённый резерв");
+  assert.equal(reservationPhrase("crm.reservation.reverted", { reverted: "no_show" }).text, "снял(а) отметку о неявке по резерву");
 });
 
 test("пропуск на парковку", () => {
@@ -165,8 +165,8 @@ test("справочник столов", () => {
 
 test("правка брони: только пожелания, кальян или откуда — строка «Изменено»", () => {
   const p = reservationPhrase("crm.reservation.updated", { action: "update", fields: ["channel", "wants", "wishes"], before: {}, after: {} });
-  assert.equal(p.text, "изменил(а) бронь");
-  assert.deepEqual(p.lines, ["Изменено: пожелания, пожелания к столу, откуда бронь"]);
+  assert.equal(p.text, "изменил(а) резерв");
+  assert.deepEqual(p.lines, ["Изменено: пожелания, пожелания к столу, откуда резерв"]);
   // В журнале у машин — только число, сама строка про машины берётся из fields.
   const cars = reservationPhrase("crm.reservation.updated", { action: "details", fields: ["cars"], before: { cars: 0 }, after: { cars: 1 } });
   assert.deepEqual(cars.lines, ["Записано: машины"]);

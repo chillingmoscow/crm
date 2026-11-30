@@ -403,7 +403,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
               onCustom={setCustom}
               pending={extendPending}
               error={extendError}
-              nextText={nextBooking ? `дальше на ${nextBooking.tableIds.length > 1 ? "этих столах" : "этом столе"} резерв в ${formatClock(nextBooking.startMin)} · ${firstName(nextBooking.guest)}` : "дальше на этом столе броней нет"}
+              nextText={nextBooking ? `дальше на ${nextBooking.tableIds.length > 1 ? "этих столах" : "этом столе"} резерв в ${formatClock(nextBooking.startMin)} · ${firstName(nextBooking.guest)}` : "дальше на этом столе резервов нет"}
               deposit={r.deposit !== null && tables.some((t) => t.isVip)}
               onExtend={(m) => void extendTo(m)}
             />

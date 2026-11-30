@@ -38,7 +38,7 @@ export const CRM_HALL_AUDIT_CODES: string[] = [
 const RESERVATION_FIELDS: Record<string, string> = {
   wishes: "пожелания",
   wants: "пожелания к столу",
-  channel: "откуда бронь",
+  channel: "откуда резерв",
   cars: "машины",
   hookah: "кальян к приходу",
   rules_ack: "правила заведения",
@@ -156,7 +156,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
   /** «Депозит 6 000 ₽», «Без депозита · расчёт 9 000 ₽ · Все места заняты». */
   const depLine = () => {
     if (!dep) return;
-    if ("removed" in dep) return void lines.push("Депозит больше не считается: VIP-столов в брони нет");
+    if ("removed" in dep) return void lines.push("Депозит больше не считается: VIP-столов в резерве нет");
     const head = dep.final.charAt(0).toUpperCase() + dep.final.slice(1);
     lines.push(dep.reason ? `${head} · расчёт ${dep.calculated} · ${dep.reason}` : head);
   };
@@ -167,11 +167,11 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const party = typeof after.party_size === "number" ? guestsWord(after.party_size) : "";
       lines.push([when(d), tablesText(tables), party].filter(Boolean).join(" · "));
       depLine();
-      return { text: "создал(а) бронь", lines };
+      return { text: "создал(а) резерв", lines };
     }
     case "seated": {
       if (d.walkIn === true) {
-        return { text: `посадил(а) гостей без брони ${za(tables)}`.trim(), lines };
+        return { text: `посадил(а) гостей без резерва ${za(tables)}`.trim(), lines };
       }
       // Опоздание — только записанное (больше 15 минут и подтверждено хостес); хостес
       // выбрала «Пришли вовремя» там, где опоздание считалось бы, — так и пишем.
@@ -183,7 +183,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const target = seated ? za(tables) : tables.length ? `на ${tablesText(tables)}` : "";
       const text = seated
         ? `пересадил(а) гостей ${[from(before), target].filter(Boolean).join(" ")}`
-        : `перенёс(ла) бронь ${[from(before), target].filter(Boolean).join(" ")}`;
+        : `перенёс(ла) резерв ${[from(before), target].filter(Boolean).join(" ")}`;
       depLine();
       return { text: text.trim(), lines };
     }
@@ -191,7 +191,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const end = str(d, "end");
       const money = dep && !("removed" in dep) ? `, ${dep.final}` : "";
       if (dep && !("removed" in dep) && dep.reason) lines.push(`Расчёт ${dep.calculated} · ${dep.reason}`);
-      return { text: `продлил(а) бронь${end ? ` до ${end}` : ""}${money}`, lines };
+      return { text: `продлил(а) резерв${end ? ` до ${end}` : ""}${money}`, lines };
     }
     case "finished": {
       const what = tablesText(tables) || "стол";
@@ -213,24 +213,24 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
     }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);
-      return { text: "отменил(а) бронь", lines };
+      return { text: "отменил(а) резерв", lines };
     case "no_show":
       if (reason) lines.push(`Причина: ${reason}`);
-      return { text: "отметил(а) неявку по брони", lines };
+      return { text: "отметил(а) неявку по резерву", lines };
     case "reverted": {
       const what = str(d, "reverted");
       const text =
         what === "seat"
-          ? "отменил(а) посадку по брони"
+          ? "отменил(а) посадку по резерву"
           : what === "finish"
             ? `вернул(а) гостей ${za(tables)}`.trim()
             : what === "walk_in"
-              ? "отменил(а) посадку без брони"
+              ? "отменил(а) посадку без резерва"
               : what === "cancel"
-                ? "вернул(а) отменённую бронь"
+                ? "вернул(а) отменённый резерв"
                 : what === "no_show"
-                  ? "снял(а) отметку о неявке по брони"
-                  : "отменил(а) только что созданную бронь";
+                  ? "снял(а) отметку о неявке по резерву"
+                  : "отменил(а) только что созданный резерв";
       return { text, lines };
     }
     case "updated": {
@@ -240,9 +240,9 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         lines.push("Отметка «Пропуск заказан» снята — пропуск нужно заказать заново");
       }
       if (action === "deposit") {
-        if (!dep || "removed" in dep) return { text: "изменил(а) депозит брони", lines };
+        if (!dep || "removed" in dep) return { text: "изменил(а) депозит резерва", lines };
         lines.push(`Расчёт ${dep.calculated}${dep.reason ? ` · ${dep.reason}` : ""}`);
-        return { text: `изменил(а) депозит брони: ${dep.amount}`, lines };
+        return { text: `изменил(а) депозит резерва: ${dep.amount}`, lines };
       }
       if (action === "details") {
         const parts = [
@@ -250,7 +250,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
           ...(d.guestPhone === true ? ["телефон гостя"] : []),
         ];
         if (parts.length) lines.push(`Записано: ${parts.join(", ")}`);
-        return { text: "дополнил(а) бронь", lines };
+        return { text: "дополнил(а) резерв", lines };
       }
       const was = obj(d.was);
       if (str(was, "start")) {
@@ -266,10 +266,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const other = fieldList(codes(d.fields), RESERVATION_FIELDS);
       if (other.length) lines.push(`Изменено: ${other.join(", ")}`);
       depLine();
-      return { text: "изменил(а) бронь", lines };
+      return { text: "изменил(а) резерв", lines };
     }
     default:
-      return { text: "изменил(а) бронь", lines };
+      return { text: "изменил(а) резерв", lines };
   }
 }
 

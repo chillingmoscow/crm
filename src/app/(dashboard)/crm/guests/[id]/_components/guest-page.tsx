@@ -117,6 +117,10 @@ export function GuestPage({
   const shownConfirm = useExitValue(confirm);
   const request = useRef(randomUuid());
   const file = useRef<HTMLInputElement>(null);
+  // Номер последнего перечитывания: ответ более раннего, пришедший позже, не затирает свежий.
+  // Сброс формы, который просило перечитывание-предшественник, выполняет последнее.
+  const reloadSeq = useRef(0);
+  const resetPending = useRef(false);
   const [gameSuggestions, setGameSuggestions] = useState<GuestGameSuggestions | undefined>();
 
   const canEdit = guest.canManage && !guest.archived;
@@ -169,10 +173,21 @@ export function GuestPage({
     async (resetForm: boolean) => {
       // Гость изменился: карточки, предзагруженные «Резервами» при наведении, уже старые.
       forgetPrefetchedGuests();
-      const next = await unwrap(loadGuestAction(venueId, guest.id));
+      const seq = ++reloadSeq.current;
+      if (resetForm) resetPending.current = true;
+      let next: GuestDetail;
+      try {
+        next = await unwrap(loadGuestAction(venueId, guest.id));
+      } catch (e) {
+        // Не перечитали — сброс формы не переносится на следующее перечитывание (там уже новые правки).
+        if (seq === reloadSeq.current) resetPending.current = false;
+        throw e;
+      }
+      if (seq !== reloadSeq.current) return next;
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
-      if (resetForm) {
+      if (resetPending.current) {
+        resetPending.current = false;
         setDraft(draftOf(next));
         setPhotoUrl(next.photoUrl ?? null);
         setFormKey((k) => k + 1);
@@ -272,13 +287,16 @@ export function GuestPage({
   const findGuests = async (q: string) => unwrap(findGuestsAction(venueId, q));
   // Отметки «Из Notion» убираются сразу; ревизия гостя не меняется, правки формы не теряются.
   async function removeNotion(key: string, value: string | null) {
+    let removed: number;
     try {
-      await unwrap(removeGuestNotionPrefAction({ venue: venueId, guest: guest.id, key, value }));
+      ({ removed } = await unwrap(removeGuestNotionPrefAction({ venue: venueId, guest: guest.id, key, value })));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Не удалось убрать отметку");
       return;
     }
-    toast.success(value === null ? "Отметки убраны" : "Отметка убрана");
+    // 0 — отметку уже убрал кто-то другой (на экране она была старой): карточка всё равно перечитывается.
+    if (removed === 0) toast.info(value === null ? "Отметки уже убраны" : "Отметка уже убрана");
+    else toast.success(value === null ? "Отметки убраны" : "Отметка убрана");
     try {
       await reload(false);
     } catch {

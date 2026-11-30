@@ -27,6 +27,7 @@ const same = (a: string, b: string) => a.trim().toLocaleLowerCase("ru") === b.tr
  * `onCreate` — можно добавить свой вариант: набранный текст, которого нет в
  * списке, предлагается строкой «Добавить «…»» (игры гостя). `max` — сколько
  * можно выбрать: дальше невыбранные варианты и добавление недоступны.
+ * `keepOrder` — выбранное показывается в порядке `selectedIds` (как записано), а не списка.
  */
 export function MultiOptionPicker({
   id,
@@ -41,6 +42,7 @@ export function MultiOptionPicker({
   onCreate,
   createMaxLength = 100,
   max,
+  keepOrder = false,
 }: {
   id?: string;
   label: string;
@@ -55,6 +57,7 @@ export function MultiOptionPicker({
   /** Длина нового варианта — не больше (поле поиска не даст набрать длиннее). */
   createMaxLength?: number;
   max?: number;
+  keepOrder?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null),
     [open, setOpen] = useState(false),
@@ -62,7 +65,9 @@ export function MultiOptionPicker({
   const full = max !== undefined && selectedIds.length >= max;
   const typed = query.trim();
   const canCreate = !!onCreate && !!typed && !full && !options.some((o) => same(o.label, typed));
-  const picked = options.filter((o) => selectedIds.includes(o.id)).map((o) => o.label);
+  const picked = keepOrder
+    ? selectedIds.flatMap((id) => options.find((o) => o.id === id)?.label ?? [])
+    : options.filter((o) => selectedIds.includes(o.id)).map((o) => o.label);
   const selected = picked.join(", ");
   const chips = display === "chips";
   return (

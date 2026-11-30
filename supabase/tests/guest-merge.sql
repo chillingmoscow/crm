@@ -245,7 +245,7 @@ declare k uuid:=current_setting('test.basic_keep')::uuid;d uuid:=current_setting
  raise notice 'PASS: merge history';
 end $$;
 
--- merge_data mirror: те же входы, что у mergeGuestData в src/lib/guests/merge-rules.test.mts.
+-- merge_data: склейка анкет при объединении (имя и заполненное не меняются, пустое заполняется, списки без повторов).
 do $$
 declare x jsonb;begin
  x:=private.crm_guest_merge_data('{"name":"Иван","work":"","hobbies":["Футбол"],"day":null}','{"name":"Ваня","work":"Яндекс","hobbies":["Кино","Футбол"],"day":3,"month":12,"year":1990}');

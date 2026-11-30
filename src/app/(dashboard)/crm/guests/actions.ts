@@ -375,7 +375,8 @@ export async function removeGuestNotionPref(input: {
           venue: z.string(),
           guest: z.string().uuid(),
           key: z.enum(NOTION_PREF_KEYS),
-          value: z.string().trim().min(1).max(4000).nullable(),
+          // Длину отметки база не ограничивает: здесь только защита от огромного запроса.
+          value: z.string().trim().min(1).max(100000).nullable(),
         })
         .strict(),
       input,

@@ -141,7 +141,8 @@ export type GuestGameSuggestions = { boardGames: string[]; consoleGames: string[
 /**
  * Список игр: варианты из базы гостей и свои — набранный текст, которого нет в
  * списке, добавляется строкой «Добавить «…»». Не больше 50 игр по 100 знаков (как
- * проверяет база); если записано больше, лишние можно только снять.
+ * проверяет база); если записано больше, лишние можно только снять. Выбранное — в
+ * порядке записи (как при чтении), варианты в списке — по алфавиту.
  */
 function Games({ label, value, suggestions, onChange }: {
   label: string;
@@ -161,6 +162,7 @@ function Games({ label, value, suggestions, onChange }: {
         onCreate={(v) => onChange([...selected, v])}
         createMaxLength={GAME_MAX_LENGTH}
         max={GAMES_MAX}
+        keepOrder
         placeholder="Не указано"
         searchPlaceholder="Найти или добавить"
         display="chips"

@@ -6,6 +6,7 @@ import {
   notionPageToCard,
   pagePhotoSources,
   pageTitle,
+  photoCacheKey,
   photoContentTypeAllowed,
   photoRedirectAllowed,
   photoUrlAllowed,
@@ -62,7 +63,7 @@ const page: NotionPage = {
     "Изменил": { id: "p25", type: "last_edited_by", last_edited_by: { object: "user", id: "u3" } },
     "Создано": { id: "p26", type: "created_time", created_time: "2021-03-04T05:06:00.000Z" },
     "Изменено": { id: "p27", type: "last_edited_time", last_edited_time: "2024-07-08T09:10:00.000Z" },
-    Фото: {
+    Фотография: {
       id: "p28",
       type: "files",
       files: [
@@ -70,6 +71,8 @@ const page: NotionPage = {
         { name: "avatar", type: "external", external: { url: "https://cdn.example.com/a.png" } },
       ],
     },
+    // Другое свойство-файлы: имена — в карточку, но фото оттуда не берутся.
+    Документы: { id: "p39", type: "files", files: [{ name: "скан.jpg", type: "file", file: { url: "https://prod-files-secure.s3.us-west-2.amazonaws.com/x/scan.jpg?sig=d" } }] },
     Номер: { id: "p29", type: "unique_id", unique_id: { prefix: "G", number: 42 } },
     "Номер без префикса": { id: "p30", type: "unique_id", unique_id: { prefix: null, number: 7 } },
     "Ф-строка": { id: "p31", type: "formula", formula: { type: "string", string: "VIP" } },
@@ -132,7 +135,8 @@ test("notionPageToCard: каждое свойство — по контракт�
     "Создано": "2021-03-04T05:06:00.000Z",
     "Изменено": "2024-07-08T09:10:00.000Z",
     // Файлы — именами: подписанные ссылки в выгрузку не попадают.
-    Фото: ["IMG_1.jpg", "avatar"],
+    Фотография: ["IMG_1.jpg", "avatar"],
+    Документы: ["скан.jpg"],
     Номер: "G-42",
     "Номер без префикса": 7,
     "Ф-строка": "VIP",
@@ -174,11 +178,22 @@ test("propertyValue: неизвестный вид и мусор — null", () =
   assert.equal(propertyValue("x", { type: "rich_text", rich_text: rt("  ") }, { titleOf }), null);
 });
 
-test("фото страницы: файлы Notion и внешние ссылки по порядку", () => {
+test("фото страницы: только «Фотография», файлы Notion и внешние ссылки по порядку", () => {
   assert.deepEqual(pagePhotoSources(page), [
     { kind: "file", url: "https://prod-files-secure.s3.us-west-2.amazonaws.com/x/IMG_1.jpg?X-Amz-Signature=s" },
     { kind: "external", url: "https://cdn.example.com/a.png" },
   ]);
+  const rest = Object.fromEntries(Object.entries(page.properties).filter(([k]) => k !== "Фотография"));
+  assert.deepEqual(pagePhotoSources({ ...page, properties: rest }), [], "«Документы» — не фото");
+});
+
+test("photoCacheKey: подпись ссылки Notion не меняет ключ, путь и внешний адрес — меняют", () => {
+  const f = (url: string) => photoCacheKey({ kind: "file", url });
+  const base = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/file-1/IMG.jpg";
+  assert.equal(f(`${base}?X-Amz-Signature=a&X-Amz-Date=1`), f(`${base}?X-Amz-Signature=b&X-Amz-Date=2`));
+  assert.notEqual(f(`${base}?s=a`), f("https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/file-2/IMG.jpg?s=a"));
+  assert.notEqual(photoCacheKey({ kind: "external", url: "https://cdn.example.com/a.png?v=1" }), photoCacheKey({ kind: "external", url: "https://cdn.example.com/a.png?v=2" }));
+  assert.match(f(base), /^[0-9a-f]{16}$/);
 });
 
 test("ссылки на фото: хранилище Notion, https, без внутренних адресов", () => {
@@ -188,6 +203,11 @@ test("ссылки на фото: хранилище Notion, https, без вн�
   assert.ok(!photoUrlAllowed("https://cdn.example.com/a.jpg", "file"));
   assert.ok(!photoUrlAllowed("http://file.notion.so/a.jpg", "file"));
   assert.ok(!photoUrlAllowed("https://evil-amazonaws.com/a.jpg", "file"));
+  // S3 — только бакет Notion: свой хост бакета или путь Notion на общем хосте S3.
+  assert.ok(photoUrlAllowed("https://s3.us-west-2.amazonaws.com/secure.notion-static.com/a/b.jpg", "file"));
+  assert.ok(!photoUrlAllowed("https://s3.us-west-2.amazonaws.com/someone-else/b.jpg", "file"));
+  assert.ok(!photoUrlAllowed("https://evil.s3.us-west-2.amazonaws.com/a.jpg", "file"));
+  assert.ok(!photoUrlAllowed("https://ec2.us-west-2.amazonaws.com/a.jpg", "file"));
   assert.ok(photoUrlAllowed("https://cdn.example.com/a.jpg", "external"));
   for (const bad of ["http://cdn.example.com/a.jpg", "https://127.0.0.1/a.jpg", "https://[::1]/a.jpg", "https://localhost/a.jpg",
     "https://nas.local/a.jpg", "https://u:p@cdn.example.com/a.jpg", "https://cdn.example.com:8443/a.jpg", "https://intranet/a.jpg", "не ссылка"])

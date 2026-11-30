@@ -6,13 +6,26 @@
 //   Печатает stats и sha256 манифеста.
 // 2. Применение — тот же вызов с --apply --confirm <sha256 манифеста>: загружает фото в
 //   crm-guest-photos/<account>/guests/<uuid>.<ext> (имя файла задано в манифесте; уже
-//   загруженное не грузится), шлёт строки пакетами (до 500 строк и 15 МБ), затем знакомых и
-//   пары на разбор (до 20 000 в вызове). Повтор безопасен: перенесённые страницы пропускаются.
+//   загруженное не грузится), шлёт строки пакетами (ROWS_PER_CALL = 250 строк, не больше 15 МБ;
+//   --rows-per-call N — меньше, если база медленнее), затем знакомых и пары на разбор (до
+//   20 000 в вызове). Повтор безопасен: перенесённые страницы пропускаются. По каждому пакету
+//   печатается время (ms): пакет обязан уложиться в statement_timeout базы (локально у
+//   authenticator — 8 с; на проде проверить `select rolconfig from pg_roles where rolname in
+//   ('authenticator','service_role')` до запуска).
 //
 // Нелокальная база (NEXT_PUBLIC_SUPABASE_URL) — только с --allow-remote, на подготовке и на
-// применении. Фото из Notion грузится только новому гостю или гостю базы без фото (склейка
-// не заменяет фото, иначе файл остался бы ничьим). Манифест и выгрузка — персональные
-// данные: 0600, вне git; в консоль — только числа.
+// применении; перед применением — предупреждение и 10 секунд на отмену (Ctrl+C).
+//
+// Фото из Notion грузится только новому гостю или гостю базы без фото по снимку (склейка не
+// заменяет фото, иначе файл остался бы ничьим). Ничьим файл всё же может остаться, если гость
+// получил фото уже после снимка, или манифест подготовлен заново в другом месте / удалён между
+// применениями (тогда то же фото загрузится под новым именем); такие файлы безвредны.
+//
+// Ответ применения: `reviews` может быть меньше stats.reviewPairs — пару с тем же гостем уже
+// завёл разбор совпавших телефонов в пакете строк (phoneConflicts). Пара не теряется: она в
+// «Разборе дублей» под другим источником.
+//
+// Манифест и выгрузка — персональные данные: 0600, вне git; в консоль — только числа.
 import { readFile, writeFile, chmod } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -22,12 +35,20 @@ import { packBatches, planNotionImport, toRpcRow } from "../src/lib/guests/notio
 import { PHOTO_MAX_BYTES, imageType } from "../src/lib/guests/notion-page.ts";
 
 const BUCKET = "crm-guest-photos";
-const ROWS_PER_CALL = 500;
+// 250 строк: на 10 000 гостей в аккаунте и 5 000 страниц локально пакет из 500 строк — 0,23–0,25 с
+// без очереди, 250 — вдвое меньше; запас под медленный прод и под ожидание блокировок
+// (ожидание тоже идёт в statement_timeout), а блокировка гостей заведения держится короче.
+const ROWS_PER_CALL = 250;
 const BYTES_PER_CALL = 15 * 1024 * 1024;
 const PAIRS_PER_CALL = 20_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STALE = "Гость для переноса недоступен";
 
+// Ошибка — одной строкой, без стека и без фрагментов файлов.
+process.on("uncaughtException", (e) => {
+  console.error(e instanceof Error ? e.message : "Перенос остановлен");
+  process.exit(1);
+});
 try {
   loadEnvFile(".env.local");
 } catch (e) {
@@ -46,6 +67,8 @@ const venueId = option("--venue");
 const actorId = option("--actor");
 if (!UUID.test(venueId) || !UUID.test(actorId)) throw new Error("--venue и --actor — uuid");
 const apply = flag("--apply");
+const rowsPerCall = flag("--rows-per-call") ? Number(option("--rows-per-call")) : ROWS_PER_CALL;
+if (!Number.isInteger(rowsPerCall) || rowsPerCall < 1 || rowsPerCall > 1000) throw new Error("--rows-per-call — от 1 до 1000");
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -58,6 +81,16 @@ const db = createClient(url, key, { auth: { persistSession: false, autoRefreshTo
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 const bytes = (v) => Buffer.byteLength(JSON.stringify(v));
 const photosDir = path.dirname(cardsPath);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** JSON из файла; повреждённый — наш текст, без фрагмента содержимого. */
+function parseJson(buf, broken) {
+  try {
+    return JSON.parse(buf.toString("utf8"));
+  } catch {
+    throw new Error(broken);
+  }
+}
 
 /** Файл фото из выгрузки: путь внутри папки выгрузки. */
 function photoFile(rel) {
@@ -81,7 +114,7 @@ async function writePrivate(file, text) {
 if (!apply) {
   // ---------- Подготовка ----------
   const cardsRaw = await readFile(cardsPath);
-  const cards = JSON.parse(cardsRaw.toString("utf8"));
+  const cards = parseJson(cardsRaw, "Выгрузка повреждена");
   if (!Array.isArray(cards)) throw new Error("Неизвестный формат выгрузки Notion");
 
   const venue = await db.from("venues").select("account_id").eq("id", venueId).is("archived_at", null).maybeSingle();
@@ -101,10 +134,10 @@ if (!apply) {
   // после «обновите снимок») не грузит то же фото под новым именем.
   const previous = new Map();
   try {
-    const old = JSON.parse(await readFile(manifestPath, "utf8"));
+    const old = parseJson(await readFile(manifestPath), "Манифест повреждён");
     if (old?.accountId === accountId) for (const r of old.rows ?? []) if (r.photo) previous.set(r.photo.file, r.photo.path);
   } catch (e) {
-    if (e.code !== "ENOENT" && !(e instanceof SyntaxError)) throw e;
+    if (e.code !== "ENOENT" && e.message !== "Манифест повреждён") throw e;
   }
 
   let photoUploads = 0;
@@ -159,11 +192,18 @@ if (!apply) {
   // ---------- Применение ----------
   const raw = await readFile(manifestPath);
   if (option("--confirm") !== sha256(raw)) throw new Error("--confirm не совпадает с sha256 манифеста — проверьте подготовку и передайте её sha256");
-  const manifest = JSON.parse(raw.toString("utf8"));
+  const manifest = parseJson(raw, "Манифест повреждён");
   if (manifest.version !== 1 || manifest.venueId !== venueId || manifest.actorId !== actorId) throw new Error("Манифест подготовлен для другого заведения или владельца");
   if (manifest.supabase !== origin) throw new Error("Манифест подготовлен на другой базе — подготовьте его на этой");
   if (sha256(await readFile(cardsPath)) !== manifest.cardsSha256) throw new Error("Выгрузка Notion изменилась после подготовки — подготовьте манифест заново");
-  if (!local) console.log("Перенос блокирует создание гостей и правки резервов на время пакета — запускайте вне часов работы");
+  if (!local) {
+    console.log("Перенос блокирует создание гостей и правки резервов на время пакета — запускайте вне часов работы");
+    for (let i = 10; i > 0; i--) {
+      process.stdout.write(`\rЗапуск через ${i} с — Ctrl+C для отмены `);
+      await sleep(1000);
+    }
+    process.stdout.write("\n");
+  }
 
   const bucket = db.storage.from(BUCKET);
   async function upload(photo) {
@@ -191,24 +231,31 @@ if (!apply) {
         );
         process.exit(2);
       }
+      // 57014 — statement_timeout, 55P03 — lock_timeout: пакет ждал блокировку или считался дольше предела.
+      if (r.error.code === "57014" || r.error.code === "55P03")
+        throw new Error(
+          `Пакет не уложился во время базы (код ${r.error.code}) — повторите с меньшим --rows-per-call; применённые пакеты пропустятся`,
+        );
       throw dbError(r.error, "База не приняла пакет");
     }
     add(r.data);
     return r.data;
   }
 
-  const batches = packBatches(manifest.rows, ROWS_PER_CALL, BYTES_PER_CALL, (r) => bytes(r.rpc));
+  const batches = packBatches(manifest.rows, rowsPerCall, BYTES_PER_CALL, (r) => bytes(r.rpc));
   let uploaded = 0;
   for (const [i, batch] of batches.entries()) {
     for (const r of batch) if (r.photo && (await upload(r.photo))) uploaded += 1;
+    const started = Date.now();
     const res = await call(batch.map((r) => r.rpc), [], []);
-    console.log(JSON.stringify({ batch: i + 1, of: batches.length, ...res }));
+    console.log(JSON.stringify({ batch: i + 1, of: batches.length, rows: batch.length, ms: Date.now() - started, ...res }));
   }
   const { friends, reviews } = manifest;
   const pairCalls = Math.max(Math.ceil(friends.length / PAIRS_PER_CALL), Math.ceil(reviews.length / PAIRS_PER_CALL));
   for (let i = 0; i < pairCalls; i++) {
+    const started = Date.now();
     const res = await call([], friends.slice(i * PAIRS_PER_CALL, (i + 1) * PAIRS_PER_CALL), reviews.slice(i * PAIRS_PER_CALL, (i + 1) * PAIRS_PER_CALL));
-    console.log(JSON.stringify({ pairs: i + 1, of: pairCalls, ...res }));
+    console.log(JSON.stringify({ pairs: i + 1, of: pairCalls, ms: Date.now() - started, ...res }));
   }
   console.log(JSON.stringify({ applied: totals, photosUploaded: uploaded }));
 }

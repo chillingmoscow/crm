@@ -7,8 +7,15 @@
 // «Любит», «Зона»…): без доступа к связанной базе её названия не прочитаются (unresolvedRelations).
 //
 // Пишет <out>/cards.json — NotionGuestCard[] (контракт — в src/lib/guests/notion-import.ts),
-// и <out>/photos/<pageId>-<n>.<jpg|png|webp> — фото страницы, скачанные сразу после её чтения
-// (ссылки Notion на файлы живут час). Пути фото в cards.json — относительно <out>.
+// и <out>/photos/<pageId>-<ключ>.<jpg|png|webp> — фото из свойства «Фотография», скачанные сразу
+// после чтения страницы (ссылки Notion на файлы живут час). Ключ — хэш адреса файла без подписи
+// (у внешней ссылки — адреса целиком): повторная выгрузка находит уже скачанное фото, даже если
+// порядок файлов на странице поменялся. Пути фото в cards.json — относительно <out>.
+//
+// Внешние ссылки на фото (не файлы Notion) проверяются только по имени хоста — https, не
+// IP-адрес и не локальное имя; DNS не разрешается, поэтому имя, указывающее во внутреннюю сеть,
+// не распознать. Запускать только на машине владельца, не на сервере.
+//
 // Персональные данные: папка и файлы — только владельцу (0700/0600), вне git
 // (tmp/notion-guests/ в .gitignore). В консоль — только числа; ссылки на файлы подписаны и не
 // печатаются. Повторный запуск выгружает всё заново, уже скачанные фото не качает.
@@ -21,6 +28,7 @@ import {
   notionPageToCard,
   pagePhotoSources,
   pageTitle,
+  photoCacheKey,
   photoContentTypeAllowed,
   photoRedirectAllowed,
   photoUrlAllowed,
@@ -28,6 +36,11 @@ import {
   truncatedRelations,
 } from "../src/lib/guests/notion-page.ts";
 
+// Ошибка — одной строкой, без стека: в нём мог бы оказаться фрагмент данных.
+process.on("uncaughtException", (e) => {
+  console.error(e instanceof Error ? e.message : "Выгрузка остановлена");
+  process.exit(1);
+});
 try {
   loadEnvFile(".env.local");
 } catch (e) {
@@ -179,8 +192,11 @@ do {
 
     const local = [];
     const sources = pagePhotoSources(page);
-    for (let n = 0; n < sources.length; n++) {
-      const base = `${page.id}-${n + 1}`;
+    const seen = new Set();
+    for (const src of sources) {
+      const base = `${page.id}-${photoCacheKey(src)}`;
+      if (seen.has(base)) continue;
+      seen.add(base);
       const done = ["jpg", "png", "webp"].map((e) => `${base}.${e}`).find((f) => have.has(f));
       if (done) {
         local.push(`photos/${done}`);
@@ -189,7 +205,7 @@ do {
       }
       let file = null;
       try {
-        file = await downloadPhoto(sources[n], path.join(outDir, "photos", base));
+        file = await downloadPhoto(src, path.join(outDir, "photos", base));
       } catch {
         file = null;
       }

@@ -2,10 +2,13 @@
 // NotionGuestCard (контракт — в шапке notion-import.ts) и проверки фото. Чистые функции без
 // сети: запросы, кэш заголовков связанных страниц и скачивание фото — в
 // scripts/export-guests-notion.mjs. Импорты — относительные с «.ts» (скрипт без сборки).
+import { createHash } from "node:crypto";
 import type { NotionGuestCard } from "./notion-import.ts";
 
 /** Связь «Компания» остаётся списком id страниц (знакомые), остальные связи — заголовками. */
 export const NOTION_COMPANY = "Компания";
+/** Единственное свойство-файлы базы «CRM» с фото гостя; файлы других свойств фото не считаются. */
+export const NOTION_PHOTO = "Фотография";
 /** Фото больше 5 МБ не переносим (предел бакета фото гостей). */
 export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -153,22 +156,43 @@ export function relationTitleIds(page: NotionPage, relations: Record<string, str
 
 export type PhotoSource = { kind: "file" | "external"; url: string };
 
-/** Файлы страницы из всех свойств вида files, по порядку: загруженные в Notion и внешние ссылки. */
+/** Фото страницы из свойства «Фотография», по порядку: загруженные в Notion и внешние ссылки. */
 export function pagePhotoSources(page: NotionPage): PhotoSource[] {
+  const p = page.properties?.[NOTION_PHOTO];
+  if (p?.type !== "files" || !Array.isArray(p.files)) return [];
   const out: PhotoSource[] = [];
-  for (const p of Object.values(page.properties ?? {})) {
-    if (p?.type !== "files" || !Array.isArray(p.files)) continue;
-    for (const f of p.files) {
-      if (!isObj(f)) continue;
-      if (f.type === "file" && isObj(f.file) && typeof f.file.url === "string") out.push({ kind: "file", url: f.file.url });
-      else if (f.type === "external" && isObj(f.external) && typeof f.external.url === "string") out.push({ kind: "external", url: f.external.url });
-    }
+  for (const f of p.files) {
+    if (!isObj(f)) continue;
+    if (f.type === "file" && isObj(f.file) && typeof f.file.url === "string") out.push({ kind: "file", url: f.file.url });
+    else if (f.type === "external" && isObj(f.external) && typeof f.external.url === "string") out.push({ kind: "external", url: f.external.url });
   }
   return out;
 }
 
-// Хранилище файлов Notion: подписанные ссылки S3 (prod-files-secure…amazonaws.com) и домены Notion.
+/**
+ * Ключ фото для кэша скачанного: у файла Notion — адрес без подписи (путь в хранилище не
+ * меняется от выгрузки к выгрузке, подпись — каждый раз), у внешней ссылки — адрес целиком.
+ * Порядок файлов в свойстве на ключ не влияет.
+ */
+export function photoCacheKey(src: PhotoSource): string {
+  let stable = src.url;
+  if (src.kind === "file") {
+    try {
+      const u = new URL(src.url);
+      stable = u.origin + u.pathname;
+    } catch {
+      // Неразборчивый адрес скачивание всё равно отклонит.
+    }
+  }
+  return createHash("sha256").update(`${src.kind}\n${stable}`).digest("hex").slice(0, 16);
+}
+
+// Хранилище файлов Notion: домены Notion и подписанные ссылки S3 — бакет prod-files-secure
+// (prod-files-secure.s3.<регион>.amazonaws.com) или прежний путь s3.<регион>.amazonaws.com/secure.notion-static.com/….
 const NOTION_FILE_HOSTS = new Set(["file.notion.so", "www.notion.so"]);
+const NOTION_S3_BUCKET_HOST = /^prod-files-secure\.s3\.([a-z0-9-]+\.)?amazonaws\.com$/;
+const S3_PATH_HOST = /^s3\.([a-z0-9-]+\.)?amazonaws\.com$/;
+const NOTION_S3_PATHS = ["/secure.notion-static.com/", "/prod-files-secure/"];
 
 function parseHttps(url: string): URL | null {
   let u: URL;
@@ -191,7 +215,8 @@ export function photoUrlAllowed(url: string, kind: PhotoSource["kind"]): boolean
   if (!u) return false;
   if (kind === "external") return true;
   const h = u.hostname.toLowerCase();
-  return NOTION_FILE_HOSTS.has(h) || h.endsWith(".amazonaws.com");
+  if (NOTION_FILE_HOSTS.has(h) || NOTION_S3_BUCKET_HOST.test(h)) return true;
+  return S3_PATH_HOST.test(h) && NOTION_S3_PATHS.some((p) => u.pathname.startsWith(p));
 }
 
 /** Переадресация: файл Notion — снова в хранилище Notion; внешняя ссылка — только на тот же хост. */

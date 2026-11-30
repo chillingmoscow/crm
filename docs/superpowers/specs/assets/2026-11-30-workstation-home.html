@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Главная рабочей станции</title>
+<style>
+:root{--brand:#1570EF;--fg:#09090b;--muted:#71717a;--border:#e4e4e7;--bg:#fafafa;--green:#16a34a;--amber:#d97706;--red:#d92d20}
+*{box-sizing:border-box;margin:0}
+body{font-family:Inter,-apple-system,system-ui,sans-serif;background:#f4f4f5;color:var(--fg);padding:24px 28px 60px}
+h1.t{font-size:22px;font-weight:600}.sub{color:var(--muted);font-size:14px;margin:6px 0 18px;line-height:1.5;max-width:1000px}
+.tabs{display:flex;gap:8px;margin-bottom:14px}.tabs button{font:inherit;font-size:13px;border:1px solid var(--border);background:#fff;border-radius:6px;padding:6px 12px;cursor:pointer}.tabs button.on{border-color:var(--brand);color:var(--brand);background:#1570ef0d}
+.app{display:grid;grid-template-columns:240px 1fr;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--bg);max-width:1360px;min-height:820px}
+.side{background:#fff;border-right:1px solid var(--border);display:flex;flex-direction:column}
+.sh{padding:16px 14px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:center}
+.ic{width:32px;height:32px;border-radius:8px;background:#1d4ed8;color:#fff;display:grid;place-items:center;font-size:14px}
+.sh b{font-size:13px;display:block}.sh span{font-size:12px;color:var(--muted)}
+.nav{padding:10px;flex:1;font-size:13px}.nav div{padding:8px 10px;border-radius:8px;margin-bottom:2px;display:flex;gap:8px;align-items:center}.nav .on{background:#1570ef1a;color:var(--brand);font-weight:600}
+.nav .grp{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;padding:12px 10px 4px}
+.sf{border-top:1px solid var(--border);padding:12px;display:flex;align-items:center;gap:10px}
+.av{width:36px;height:36px;border-radius:50%;background:#f4f4f5;display:grid;place-items:center;font-size:12px;font-weight:600;color:#52525b;flex-shrink:0}
+.av.sm{width:28px;height:28px;font-size:10px}
+.ib{width:36px;height:36px;border:1px solid var(--border);border-radius:6px;display:grid;place-items:center;margin-left:auto;background:#fff;font-size:14px}
+.main{padding:28px 32px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:22px}
+.top h1{font-size:30px;font-weight:650;letter-spacing:-.4px}.top p{color:var(--muted);font-size:14px;margin-top:4px}
+.btn{height:36px;padding:0 14px;border-radius:6px;background:var(--brand);color:#fff;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;border:0}
+.btn.o{background:#fff;color:var(--fg);border:1px solid var(--border)}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+.card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:18px 20px}
+.card h3{font-size:15px;font-weight:600;display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.card h3 a{font-size:12px;font-weight:500;color:var(--brand);text-decoration:none}
+.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c6{grid-column:span 6}.c12{grid-column:span 12}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.kpi .l{font-size:12px;color:var(--muted)}.kpi .v{font-size:26px;font-weight:650;letter-spacing:-.5px;margin-top:6px;font-variant-numeric:tabular-nums}.kpi .h{font-size:12px;color:var(--muted);margin-top:4px}
+.up{color:var(--green)}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #f4f4f5;font-size:13px}.row:first-of-type{border-top:0}
+.row .n{font-weight:600}.row .s{color:var(--muted);font-size:12px}
+.badge{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.b-g{background:#16a34a1a;color:#15803d}.b-a{background:#f59e0b1f;color:#b45309}.b-r{background:#ef44441a;color:#b91c1c}.b-n{background:#71717a1a;color:#52525b}.b-b{background:#1570ef1a;color:#1d4ed8}
+.ml{margin-left:auto}
+.time{font-variant-numeric:tabular-nums;font-weight:600;width:46px}
+.prog{height:6px;border-radius:3px;background:#f4f4f5;overflow:hidden;margin:4px 0 12px}.prog b{display:block;height:100%;background:var(--brand)}
+.chk{width:18px;height:18px;border-radius:5px;border:1.5px solid #d4d4d8;flex-shrink:0;display:grid;place-items:center;font-size:11px;color:#fff}.chk.on{background:var(--green);border-color:var(--green)}
+.pay{font-variant-numeric:tabular-nums;font-weight:600}
+.small{height:28px;padding:0 10px;font-size:12px}
+.note{font-size:12px;color:var(--muted);margin-top:10px}
+/* settings */
+.set{display:none;max-width:1100px}
+.vc{background:#fff;border:1px solid var(--border);border-radius:12px;padding:24px 28px}
+.vc h2{font-size:22px;font-weight:650}.vtabs{display:flex;gap:18px;font-size:13px;border-bottom:1px solid var(--border);margin:16px 0 20px}.vtabs span{padding:8px 0}.vtabs .on{color:var(--brand);border-bottom:2px solid var(--brand);font-weight:600}
+.sec{border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:16px}
+.sec h3{font-size:15px;font-weight:600}.sec p.d{font-size:13px;color:var(--muted);margin:4px 0 14px}
+.blk{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:8px;background:#fff}
+.grip{color:#a1a1aa;cursor:grab;font-size:16px}
+.blk b{font-size:14px}.blk span{font-size:12px;color:var(--muted);display:block;margin-top:2px}
+.sw{width:36px;height:20px;border-radius:999px;background:#d4d4d8;position:relative;margin-left:auto;flex-shrink:0}.sw::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:2px;left:2px;transition:left .2s}.sw.on{background:var(--brand)}.sw.on::after{left:18px}
+.blk.off{opacity:.6}
+</style></head><body>
+<h1 class="t">Главная рабочей станции — как я это вижу</h1>
+<p class="sub">Слева — что видит хостес-менеджер сразу после входа по ПИНу. Справа во вкладке — где управляющий выбирает, какие блоки показывать. Данные выдуманные. Переключи вкладку сверху.</p>
+<div class="tabs"><button class="on" onclick="sw(0,this)">Главная станции</button><button onclick="sw(1,this)">Настройка блоков (карточка заведения)</button></div>
+
+<div id="v0" class="app">
+ <div class="side">
+  <div class="sh"><div class="ic">▣</div><div><b>Рабочая станция</b><span>Стойка · Покровка</span></div></div>
+  <div class="nav">
+   <div class="on">⌂ Главная</div>
+   <div class="grp">Зал</div><div>▦ Резервы</div><div>☺ Гости</div>
+   <div class="grp">Смена</div><div>▤ График</div><div>☑ Задачи</div>
+   <div>❐ База знаний</div>
+  </div>
+  <div class="sf"><div class="av">АК</div><div><div style="font-size:14px;font-weight:600">Аня Ковалёва</div><div style="font-size:12px;color:var(--muted)">Работает сейчас</div></div><div class="ib">⇥</div></div>
+ </div>
+ <div class="main">
+  <div class="top"><div><h1>Смена · понедельник, 30 ноября</h1><p>Покровка · рабочий день с 09:00 до 09:00</p></div><span class="btn">+ Новый резерв</span></div>
+  <div class="grid">
+
+   <div class="card c7"><h3>Показатели дня <a href="#">Смена в продажах →</a></h3>
+    <div class="kpis">
+     <div class="kpi"><div class="l">Оборот</div><div class="v">186 190 ₽</div><div class="h">214 чеков · <span class="up">+12% к прошлому пн</span></div></div>
+     <div class="kpi"><div class="l">Чаевые</div><div class="v">14 300 ₽</div><div class="h">на карту и наличными</div></div>
+     <div class="kpi"><div class="l">Депозиты</div><div class="v">35 000 ₽</div><div class="h">4 резерва с депозитом</div></div>
+    </div>
+   </div>
+
+   <div class="card c5"><h3>Смена сейчас <a href="#">График →</a></h3>
+    <div class="row"><div class="av sm">ИС</div><div><div class="n">Игорь Савин</div><div class="s">Кальянный мастер · 16:00–02:00</div></div><span class="badge b-g ml">Пришёл 15:52</span></div>
+    <div class="row"><div class="av sm">МК</div><div><div class="n">Марина Ковалёва</div><div class="s">Бармен · 16:00–02:00</div></div><span class="badge b-a ml">Опоздала на 14 мин</span></div>
+    <div class="row"><div class="av sm">ТА</div><div><div class="n">Тимур Алиев</div><div class="s">Кальянный мастер · 18:00–04:00</div></div><span class="badge b-r ml">Не отметился</span></div>
+    <div class="row"><div class="av sm">ЕС</div><div><div class="n">Екатерина Смирнова</div><div class="s">Официант · 20:00–04:00</div></div><span class="badge b-n ml">Смена в 20:00</span></div>
+   </div>
+
+   <div class="card c7"><h3>Резервы сегодня <a href="#">Все резервы →</a></h3>
+    <div class="row"><span class="time">19:00</span><div><div class="n">Марина Ковалёва · 3 гостя</div><div class="s">Стол 1 · день рождения</div></div><span class="badge b-b ml">Ждём</span></div>
+    <div class="row"><span class="time">19:30</span><div><div class="n">Игорь · 6 гостей</div><div class="s">Стол 8 · депозит 10 000 ₽</div></div><span class="badge b-b ml">Ждём</span></div>
+    <div class="row"><span class="time">20:00</span><div><div class="n">Артём · 4 гостя</div><div class="s">Стол 5</div></div><span class="badge b-b ml">Ждём</span></div>
+    <div class="row"><span class="time">21:30</span><div><div class="n">Анна Белова · 10 гостей</div><div class="s">VIP-1 · аллергия на орехи</div></div><span class="badge b-b ml">Ждём</span></div>
+    <p class="note">Ещё 3 резерва после 22:00 · сейчас сидят за 6 столами</p>
+   </div>
+
+   <div class="card c5"><h3>Задачи на сегодня <a href="#">Все задачи →</a></h3>
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Готово 3 из 7</span><span>43%</span></div>
+    <div class="prog"><b style="width:43%"></b></div>
+    <div class="row"><div class="chk on">✓</div><div><div class="n">Открытие зала</div><div class="s">Аня · 15:40</div></div><span class="badge b-g ml">Принято</span></div>
+    <div class="row"><div class="chk on">✓</div><div><div class="n">Забивка табака</div><div class="s">Игорь · 16:20</div></div><span class="badge b-a ml">Ждёт проверки</span></div>
+    <div class="row"><div class="chk"></div><div><div class="n">Взвешивание табака</div><div class="s">Тимур · до 19:00</div></div><span class="badge b-n ml">Не начата</span></div>
+    <div class="row"><div class="chk"></div><div><div class="n">Закрытие бара</div><div class="s">Марина · до 02:00</div></div><span class="badge b-n ml">Позже</span></div>
+   </div>
+
+   <div class="card c12"><h3>Выплаты сегодня <a href="#">План выплат →</a></h3>
+    <div class="row"><div class="av sm">ИС</div><div class="n">Игорь Савин</div><span class="pay ml">18 400 ₽</span><span class="btn o small" style="margin-left:12px">Выдал(а)</span></div>
+    <div class="row"><div class="av sm">МК</div><div class="n">Марина Ковалёва</div><span class="pay ml">12 750 ₽</span><span class="badge b-g" style="margin-left:12px">Выдано 16:05 · Аня</span></div>
+    <div class="row"><div class="av sm">ЕС</div><div class="n">Екатерина Смирнова</div><span class="pay ml">9 300 ₽</span><span class="btn o small" style="margin-left:12px">Выдал(а)</span></div>
+    <p class="note">Только суммы к выдаче из плана выплат — без расшифровки по сменам. «Выдал(а)» записывается в журнал от имени того, кто вошёл.</p>
+   </div>
+
+  </div>
+ </div>
+</div>
+
+<div id="v1" class="set">
+ <div class="vc">
+  <h2>Покровка</h2>
+  <div class="vtabs"><span>Основное</span><span>Столы</span><span>Оплата труда</span><span>Инвентаризация</span><span class="on">Рабочие станции</span><span>Журнал</span></div>
+  <div class="sec"><h3>Станции</h3><p class="d">Активных станций: 1 · «Стойка» — работает, подключила Аня, последний раз 1 мин назад</p></div>
+  <div class="sec"><h3>Главный экран станции</h3><p class="d">Что видит администратор смены сразу после входа. Одинаково на всех станциях заведения. Перетащите, чтобы поменять порядок.</p>
+   <div class="blk"><span class="grip">⋮⋮</span><div><b>Показатели дня</b><span>Оборот, чаевые, депозиты за рабочий день</span></div><div class="sw on"></div></div>
+   <div class="blk"><span class="grip">⋮⋮</span><div><b>Смена сейчас</b><span>Кто сегодня работает, кто пришёл, опаздывает или не отметился</span></div><div class="sw on"></div></div>
+   <div class="blk"><span class="grip">⋮⋮</span><div><b>Резервы сегодня</b><span>Ближайшие гости: время, стол, сколько человек, пометки</span></div><div class="sw on"></div></div>
+   <div class="blk"><span class="grip">⋮⋮</span><div><b>Задачи на сегодня</b><span>Что сделать, кто отвечает, что готово и ждёт проверки</span></div><div class="sw on"></div></div>
+   <div class="blk"><span class="grip">⋮⋮</span><div><b>Выплаты сегодня</b><span>Кому и сколько выдать по плану выплат, отметка «Выдал(а)»</span></div><div class="sw on"></div></div>
+   <div class="blk off"><span class="grip">⋮⋮</span><div><b>Обязательное чтение</b><span>Кто ещё не прочитал статьи из базы знаний (позже)</span></div><div class="sw"></div></div>
+  </div>
+ </div>
+</div>
+
+<script>
+function sw(i,b){document.getElementById('v0').style.display=i?'none':'grid';document.getElementById('v1').style.display=i?'block':'none';document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('on'));b.classList.add('on')}
+document.querySelectorAll('.sw').forEach(s=>s.onclick=()=>{s.classList.toggle('on');s.closest('.blk').classList.toggle('off',!s.classList.contains('on'))});
+</script>
+</body></html>

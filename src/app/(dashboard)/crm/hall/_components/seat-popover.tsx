@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, Clock, Minus, Plus, Search, X } from "lucide-react";
+import { AlertTriangle, Clock, Minus, Plus, Search, X } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -196,9 +196,7 @@ export function SeatPopover({
               {formatDuration(walkInMinutes(gap))}.
             </Note>
           )
-        ) : (
-          <Note icon={<Check />}>Резервов на стол нет</Note>
-        )}
+        ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
 
         {!closed && (
           <div className="flex flex-col gap-2">

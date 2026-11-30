@@ -185,9 +185,14 @@ export function TablesView() {
                     : model.kind === "closed"
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
-                        // Подбор: занятый сейчас стол подходит на время подбора — резерв на это время.
-                        ...(fits?.get(t.id)?.ok ? [{ label: `Резерв на ${formatClock(finder.startMin)}`, icon: <CalendarPlus />, onSelect: () => book(t) }] : []),
                         ...(model.main ? menuOf(model.main, [t]) : []),
+                        // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
+                        {
+                          label: fits?.get(t.id)?.ok ? `Резерв на ${formatClock(finder.startMin)}` : "Новый резерв",
+                          icon: <CalendarPlus />,
+                          onSelect: () => book(t),
+                          separatorBefore: true,
+                        },
                       ]) : undefined}
                   onCloseToday={async (reason) => {
                     await setClosed(t, true, reason);

@@ -27,7 +27,7 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
  * рождения — полной датой в календаре), «Контакты» (одна кнопка
  * «Добавить» со списком видов: телефон с маской, Telegram, WhatsApp, Instagram, почта;
  * сердечко — предпочтительный способ связи), «Автомобили» (номера для пропуска), «О госте» (варианты из базы гостей в
- * Notion и заметки), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
+ * Notion; свободных заметок в форме нет — их ведут «Заметки сотрудников»), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
  * владелец). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
  * входят: их дадут анализ чеков Quick Resto и Telegram-бот.
  */
@@ -428,7 +428,11 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   );
 }
 
-export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer" }: {
+/** Разделы формы. Страница гостя раскладывает их по вкладкам: «Основное» и «Предпочтения». */
+export type GuestFormSection = "main" | "contacts" | "cars" | "about" | "marks" | "benefits";
+const ALL_SECTIONS: GuestFormSection[] = ["main", "contacts", "cars", "about", "marks", "benefits"];
+
+export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer", sections = ALL_SECTIONS }: {
   draft: Draft;
   setDraft: SetDraft;
   isNew: boolean;
@@ -440,7 +444,10 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
   onInvalidChange: (invalid: boolean) => void;
   /** `page` — разделы карточками на странице гостя; `drawer` — в боковой панели. */
   layout?: "drawer" | "page";
+  /** Какие разделы показать (по умолчанию все, по порядку). */
+  sections?: GuestFormSection[];
 }) {
+  const show = (x: GuestFormSection) => sections.includes(x);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   // Имя и фамилия — два поля, в базе одно `name` (поиск и показ имени — по нему).
   const [name, setName] = useState(() => splitName(draft.name));
@@ -459,11 +466,13 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
   const withoutYear =
     draft.day && draft.month && !draft.year ? `Записано без года: ${draft.day} ${MONTHS_GENITIVE[draft.month - 1] ?? ""}. Выберите дату целиком` : null;
   const [contactsInvalid, setContactsInvalid] = useState(false);
-  const invalid = contactsInvalid || !!nameError;
+  // Ошибки — только у показанных разделов: имя проверяет «Основное», телефоны — «Контакты».
+  const invalid = (show("contacts") && contactsInvalid) || (show("main") && !!nameError);
   useEffect(() => onInvalidChange(invalid), [invalid, onInvalidChange]);
   const thisYear = new Date().getFullYear();
   return (
     <SectionLayout.Provider value={layout}>
+      {show("main") && (
       <Section title="Основное">
         {photo}
         <div className="grid gap-3 sm:grid-cols-2">
@@ -487,8 +496,10 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
           </Field>
         </div>
       </Section>
-      <Contacts draft={draft} setDraft={setDraft} onError={setContactsInvalid} />
-      <Cars draft={draft} setDraft={setDraft} />
+      )}
+      {show("contacts") && <Contacts draft={draft} setDraft={setDraft} onError={setContactsInvalid} />}
+      {show("cars") && <Cars draft={draft} setDraft={setDraft} />}
+      {show("about") && (
       <Section title="О госте">
         <Cols>
           <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
@@ -499,10 +510,9 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
           </Field>
           <OneOf label="Перемещения" value={draft.mobility} options={GUEST_MOBILITY} onChange={(v) => set("mobility", v)} />
         </Cols>
-        <Field label="Заметки" id="guest-note">
-          <Textarea id="guest-note" rows={3} maxLength={4000} value={draft.note ?? ""} onChange={(e) => set("note", e.target.value || null)} />
-        </Field>
       </Section>
+      )}
+      {show("marks") && (
       <Section title="Отметки">
         <div className="flex items-center justify-between gap-4">
           <Label htmlFor="guest-regular">Постоянный гость</Label>
@@ -516,7 +526,8 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
           <Switch id="guest-face-id" checked={draft.faceId === true} onCheckedChange={(v) => set("faceId", v)} />
         </div>
       </Section>
-      {(canBenefits || (draft.benefits?.length ?? 0) > 0) && (
+      )}
+      {show("benefits") && (canBenefits || (draft.benefits?.length ?? 0) > 0) && (
         <Section title="Исключения из правил">
           <ManyOf
             label="Исключения из правил"

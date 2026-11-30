@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useSaveSection } from "@/components/shared/save-bar";
 import { forgetPrefetchedGuests, GuestAvatar } from "@/components/crm/guest-card";
 import { GuestDetails } from "@/components/crm/guest-details";
-import { GuestForm } from "@/components/crm/guest-form";
+import { GuestForm, type GuestFormSection } from "@/components/crm/guest-form";
 import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -47,7 +48,12 @@ import { GuestVisitsTab } from "./guest-visits-tab";
 
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 
-export type GuestTab = "main" | "visits" | "history" | "danger";
+export type GuestTab = "main" | "preferences" | "visits" | "history" | "danger";
+
+/** Разделы формы по вкладкам: «Основное» — кто это и как связаться, «Предпочтения» — анкета. */
+const MAIN_SECTIONS: GuestFormSection[] = ["main", "contacts", "cars", "marks", "benefits"];
+const PREFERENCE_SECTIONS: GuestFormSection[] = ["about"];
+const noop = () => {};
 
 /** Основание правки — системное, как в общей карточке гостя: форма его не спрашивает. */
 const EDIT_REASON = "Изменено в карточке гостя";
@@ -347,6 +353,32 @@ export function GuestPage({
 
   const notesCount = guest.notes?.length ?? 0;
 
+  /** Часть общей формы на вкладке. Черновик один на обе вкладки, полоса сохранения — одна. */
+  const editForm = (sections: GuestFormSection[], onInvalid: (invalid: boolean) => void) => (
+    <form
+      className="flex flex-col gap-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty && !saving && !formInvalid && draft.name?.trim()) void save();
+      }}
+    >
+      {/* Enter в поле сохраняет; видимая кнопка — в полосе. */}
+      <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
+      <fieldset disabled={saving} className="flex flex-col gap-5">
+        <GuestForm
+          key={formKey}
+          draft={draft}
+          setDraft={setDraft}
+          isNew={false}
+          canBenefits={guest.canBenefits === true}
+          layout="page"
+          sections={sections}
+          onInvalidChange={onInvalid}
+        />
+      </fieldset>
+    </form>
+  );
+
   return (
     <div className="flex flex-1 flex-col">
       <Breadcrumbs
@@ -403,12 +435,15 @@ export function GuestPage({
         <Tabs value={tab} onValueChange={(v) => setTab(v as GuestTab)}>
           <ProfileTabsList>
             <TabsTrigger value="main">Основное</TabsTrigger>
+            <TabsTrigger value="preferences">Предпочтения</TabsTrigger>
             <TabsTrigger value="visits">Визиты</TabsTrigger>
             <TabsTrigger value="history">История</TabsTrigger>
             {guest.canManage && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
           </ProfileTabsList>
 
-          <TabsContent value="main" className="flex flex-col gap-5 data-[state=inactive]:hidden">
+          {/* «Основное» и «Предпочтения» смонтированы всегда: у формы свои строки
+              (недописанный телефон), правка не теряется при переходе по вкладкам. */}
+          <TabsContent value="main" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
             {guest.data.issues && guest.data.issues.length > 0 && (
               <div className="flex gap-3 rounded-[14px] border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -420,27 +455,7 @@ export function GuestPage({
               </div>
             )}
             {canEdit ? (
-              <form
-                className="flex flex-col gap-5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (dirty && !saving && !formInvalid && draft.name?.trim()) void save();
-                }}
-              >
-                {/* Enter в поле сохраняет; видимая кнопка — в полосе. */}
-                <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
-                <fieldset disabled={saving} className="flex flex-col gap-5">
-                  <GuestForm
-                    key={formKey}
-                    draft={draft}
-                    setDraft={setDraft}
-                    isNew={false}
-                    canBenefits={guest.canBenefits === true}
-                    layout="page"
-                    onInvalidChange={setFormInvalid}
-                  />
-                </fieldset>
-              </form>
+              editForm(MAIN_SECTIONS, setFormInvalid)
             ) : (
               <section className="rounded-[14px] border bg-card p-5 sm:p-6">
                 {guest.archived && (
@@ -459,21 +474,19 @@ export function GuestPage({
                 />
               </section>
             )}
-            {guest.canDetails && (
+          </TabsContent>
+
+          <TabsContent value="preferences" forceMount className="flex flex-col gap-5 data-[state=inactive]:hidden">
+            {!guest.canDetails ? (
+              <EmptyState
+                icon={Lock}
+                title="Предпочтения скрыты"
+                description="Анкета, знакомые и заметки гостя видны с правом просмотра подробностей гостей"
+              />
+            ) : (
               <>
-                <ProfileSection
-                  title="Заметки сотрудников"
-                  description="Что команде стоит знать о госте. Заметки о визитах добавляются и из «Резервов»"
-                >
-                  <div className="flex flex-col gap-4">
-                    {guest.canNote && !guest.archived && <GuestNoteComposer onSubmit={addNote} />}
-                    <GuestNotesFeed
-                      notes={guest.notes ?? []}
-                      onDelete={(n) => deleteNote(n.id)}
-                      empty={notesCount === 0 ? "Заметок пока нет" : undefined}
-                    />
-                  </div>
-                </ProfileSection>
+                {/* Без права менять гостя анкета видна во «Основном», в сведениях блоками. */}
+                {canEdit && editForm(PREFERENCE_SECTIONS, noop)}
                 <ProfileSection
                   title="Знакомые"
                   description="Кого из гостей можно подсадить друг к другу при полной посадке"
@@ -486,6 +499,19 @@ export function GuestPage({
                     onRemove={(f) => friend("remove", f.id)}
                     find={findGuests}
                   />
+                </ProfileSection>
+                <ProfileSection
+                  title="Заметки сотрудников"
+                  description="Что команде стоит знать о госте. Заметки о визитах добавляются и из «Резервов»"
+                >
+                  <div className="flex flex-col gap-4">
+                    {guest.canNote && !guest.archived && <GuestNoteComposer onSubmit={addNote} />}
+                    <GuestNotesFeed
+                      notes={guest.notes ?? []}
+                      onDelete={(n) => deleteNote(n.id)}
+                      empty={notesCount === 0 ? "Заметок пока нет" : undefined}
+                    />
+                  </div>
                 </ProfileSection>
               </>
             )}

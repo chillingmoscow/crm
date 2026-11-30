@@ -11,6 +11,7 @@ import { dateInZone } from "@/lib/schedule/utils";
 import { unwrapAction } from "@/lib/actions/result";
 import { loadAdditional, loadMyUpsells, loadUpsellRanking } from "./actions";
 import { MyUpsells } from "./my-upsells";
+import { getHomeContext } from "@/lib/home/context";
 import { additionalLatestMonth } from "@/lib/sales/additional-month";
 import { validDate } from "@/lib/sales/time";
 import { AdditionalClient } from "./additional-client";
@@ -30,7 +31,8 @@ export default async function AdditionalPage({
   if (!can("sales.view_shifts")) {
     if (!can("sales.view_own_upsells")) return <SalesNoAccess page="Допродажи" />;
     // Только своя прибавка: без выручки смен, рейтинга и чужих сумм.
-    const month = dateInZone(new Date(), "Europe/Moscow").slice(0, 7);
+    // Месяц — по рабочему дню заведения (пояс и час начала дня), как на главной.
+    const month = ((await getHomeContext())?.businessDay ?? dateInZone(new Date(), "Europe/Moscow")).slice(0, 7);
     return <MyUpsells initial={await loadMyUpsells(month).then(unwrapAction)} currentMonth={month} />;
   }
   const query = await searchParams;

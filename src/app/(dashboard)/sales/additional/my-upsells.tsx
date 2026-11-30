@@ -16,7 +16,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
-import { countRu } from "@/lib/format/plural";
+import { countRu, pluralRu } from "@/lib/format/plural";
 import type { MyUpsellsSummary } from "@/lib/sales/my-upsells";
 import { loadMyUpsells } from "./actions";
 
@@ -117,9 +117,11 @@ export function MyUpsells({ initial, currentMonth }: { initial: { month: string 
             <Metric
               primary
               label="Прибавка за допродажи"
-              value={<AnimatedMoney value={data.total} />}
+              value={known === 0 ? "не посчитано" : <AnimatedMoney value={data.total} />}
               hint={
-                data.unknownDays > 0
+                known === 0
+                  ? `${countRu(data.unknownDays, "день", "дня", "дней")} ${pluralRu(data.unknownDays, "ждёт", "ждут", "ждут")} расчёта`
+                  : data.unknownDays > 0
                   ? `${countRu(known, "день", "дня", "дней")} посчитано, ${countRu(data.unknownDays, "день", "дня", "дней")} ещё нет`
                   : `За ${countRu(known, "день", "дня", "дней")}`
               }

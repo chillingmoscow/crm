@@ -439,7 +439,7 @@ export default async function StaffMemberPage({
         canConfigurePayroll={can("payroll.configure")}
         officialEmployment={officialEmployment}
         officialTermination={officialTermination}
-        canViewPay={canViewPayroll || user.id === userId}
+        canViewPay={canViewPayroll || (user.id === userId && can("payroll.view_own"))}
         onShift={Boolean(onShift?.userIds.includes(userId))}
         monthStats={monthStats}
         canViewShiftHeatmap={canViewSchedule || canViewPayroll}

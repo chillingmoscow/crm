@@ -21,7 +21,7 @@ import {
   subsectionCodes,
   type PermissionSubsectionDef,
 } from "./permission-modules";
-import { PERMISSION_TEMPLATES, findTemplate, templateDiff, type TemplateId } from "./permission-templates";
+import { PERMISSION_TEMPLATES, findTemplate, templateCodes, templateDiff, type TemplateId } from "./permission-templates";
 import { PermissionRow } from "./permission-section";
 import { PermissionDetailsDrawer } from "./permission-sheet";
 
@@ -204,11 +204,16 @@ export function RolePermissionsTab({
     if (readOnly) return;
     if (id) {
       const t = findTemplate(id)!;
+      // Шаблон снимает право менять должности — у своей должности его потом вернёт только владелец.
+      const dropsRoleAdmin =
+        grantedCodes.has("people.manage_roles") && !templateCodes(t.id, allCodes).has("people.manage_roles");
       const ok = await confirm({
         title: `Применить шаблон «${t.label}»?`,
-        description: "Права должности заменятся правами шаблона. Отдельные настройки, сделанные вручную, пропадут.",
+        description: dropsRoleAdmin
+          ? "Права должности заменятся правами шаблона, и должность потеряет право менять права должностей. Если это ваша должность, вернуть его сможет только владелец."
+          : "Права должности заменятся правами шаблона. Отдельные настройки, сделанные вручную, пропадут.",
         confirmLabel: "Применить шаблон",
-        tone: "warning",
+        tone: dropsRoleAdmin ? "destructive" : "warning",
       });
       if (!ok) return;
     }

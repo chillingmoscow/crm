@@ -279,6 +279,16 @@ const disciplineSchema = z.object({
   late_step: z.number().int().min(1).max(120),
   late_amount: z.number().min(0).max(1e6),
   late_max: z.number().min(0).max(1e6),
+  // Ступени «до N минут — сумма» (миграция 438); длиннее — формулой выше.
+  late_tiers: z
+    .array(
+      z.object({
+        minutes: z.number().int().min(1).max(1440),
+        amount: z.number().positive().max(1e6),
+      }),
+    )
+    .max(10)
+    .default([]),
   late_bonus: z.boolean(),
   missing_enabled: z.boolean(),
   missing_amount: z.number().min(0).max(1e6),

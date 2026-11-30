@@ -129,7 +129,7 @@ export function CandidateDetailClient({
   // ход подбора виден на любой вкладке, ниже — последние события.
   const aside = (
     <>
-      <CandidateTimeline candidate={c} events={data.stageEvents} />
+      <CandidateTimeline candidate={c} events={data.stageEvents} comments={data.comments} />
       <AsideEvents
         entityType="candidate"
         entityId={c.id}

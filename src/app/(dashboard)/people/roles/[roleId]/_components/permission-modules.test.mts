@@ -38,7 +38,6 @@ const DB_PERMISSIONS: Record<string, string[]> = {
   "schedule_shifts": ["schedule.qualifications", "schedule.shift_assign", "schedule.shift_copy", "schedule.shift_create", "schedule.shift_delete", "schedule.shift_edit", "schedule.shift_publish", "schedule.view_all"],
   "schedule_templates": ["schedule.template_archive", "schedule.template_copy", "schedule.template_create", "schedule.template_edit"],
   "settings": ["settings.manage_billing", "settings.manage_integrations", "settings.manage_notifications", "settings.use_dadata"],
-  // Из ветки claude/workstation-plan (451): до её вливания подраздел скрыт — кода нет в БД.
   "workstation": ["workstation.access"],
 };
 const ALL_CODES = Object.values(DB_PERMISSIONS).flat();
@@ -123,6 +122,19 @@ test("переключатель — ровно один уровень", () => 
   const ws = sub("workstation_access");
   assert.ok(ws.toggle);
   assert.deepEqual([...ws.levels[0].codes], ["workstation.access"]);
+});
+
+test("рабочая станция: один подраздел-переключатель «Доступ», выдаётся и снимается", () => {
+  const group = PERMISSION_GROUPS.find((g) => g.id === "workstation");
+  assert.ok(group);
+  assert.deepEqual(group.subsections.map((s) => s.id), ["workstation_access"]);
+  const ws = sub("workstation_access");
+  assert.equal(detectLevel(ws, new Set(["workstation.access"])), "full");
+  assert.equal(detectLevel(ws, new Set()), "none");
+  for (const s of PERMISSION_SUBSECTIONS) {
+    if (s.id === "workstation_access") continue;
+    assert.ok(!subsectionCodes(s).has("workstation.access"), s.label);
+  }
 });
 
 test("раскладка по спецификации: своё у зарплаты, допродаж, актов", () => {

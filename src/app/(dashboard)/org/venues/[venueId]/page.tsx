@@ -12,12 +12,14 @@ import { listLegalEntities } from "@/lib/org/legal-entities";
 import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
 import { getVenueArchiveImpact } from "../actions";
+import type { WorkstationRow } from "./workstation-read";
+import { readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
 import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
 
 export const metadata: Metadata = { title: "Заведение" };
 
-const TABS: VenueTab[] = ["main", "tables", "payroll", "inventory", "audit"];
+const TABS: VenueTab[] = ["main", "tables", "payroll", "inventory", "workstations", "audit"];
 
 export default async function VenueDetailServerPage({
   params,
@@ -112,6 +114,21 @@ export default async function VenueDetailServerPage({
     }));
   }
 
+  // Рабочие станции: право управлять этим заведением. Окончательно его проверяет сама
+  // workstation_list (has_venue_permission; в сессии станции права нет): её отказ =
+  // «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
+  let workstations: { rows: WorkstationRow[] | null } | null = null;
+  if (canManageTables && !venue.archived_at) {
+    try {
+      workstations = { rows: await readWorkstations(venueId) };
+    } catch (error) {
+      if (!(error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL))) {
+        console.error("workstation_list", error);
+        workstations = { rows: null };
+      }
+    }
+  }
+
   const requested = TABS.find((t) => t === tab);
 
   return (
@@ -127,6 +144,7 @@ export default async function VenueDetailServerPage({
       canViewAudit={canViewAudit}
       canViewStockRules={canViewStockRules}
       canConfigurePayroll={canConfigurePayroll}
+      workstations={workstations}
       halls={halls}
       tables={tables}
       archiveImpact={archiveImpact}

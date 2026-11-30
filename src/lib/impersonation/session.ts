@@ -2,6 +2,7 @@ import "server-only";
 
 import { cookies } from "next/headers";
 
+import { sessionIdFromAccessToken } from "@/lib/auth/jwt";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -134,28 +135,9 @@ export async function clearImpersonation(): Promise<void> {
   store.delete(IMPERSONATION_COOKIE);
 }
 
-/**
- * session_id из payload access-токена.
- *
- * Подпись не проверяем намеренно: токен пришёл из нашей же sb-куки, а его
- * подлинность уже подтверждена getUser() на стороне GoTrue. Здесь нужен
- * только идентификатор для сравнения, а не решение о доступе.
- */
-export function sessionIdFromAccessToken(
-  token: string | null | undefined
-): string | null {
-  if (!token) return null;
-  const payload = token.split(".")[1];
-  if (!payload) return null;
-  try {
-    const claims = JSON.parse(
-      Buffer.from(payload, "base64url").toString("utf8")
-    ) as { session_id?: unknown };
-    return typeof claims.session_id === "string" ? claims.session_id : null;
-  } catch {
-    return null;
-  }
-}
+// session_id из access-токена: подпись не проверяем — токен из нашей же
+// sb-куки, подлинность подтверждена getUser(); нужен только для сравнения.
+export { sessionIdFromAccessToken };
 
 /**
  * Билет, действительный ЗДЕСЬ И СЕЙЧАС: он существует, выписан на текущего

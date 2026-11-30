@@ -15,7 +15,11 @@ import {
   type PermissionSubsectionDef,
 } from "./permission-modules";
 
-export type SectionPermission = { id: string; code: string; description: string };
+export type SectionPermission = {
+  id: string;
+  code: string;
+  description: string;
+};
 
 type LevelOption = { id: DetectedLevel; label: string; description: string; codes: readonly string[] };
 

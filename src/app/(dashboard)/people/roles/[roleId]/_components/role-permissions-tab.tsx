@@ -25,7 +25,12 @@ import { PERMISSION_TEMPLATES, findTemplate, templateCodes, templateDiff, type T
 import { PermissionRow } from "./permission-section";
 import { PermissionDetailsDrawer } from "./permission-sheet";
 
-type Permission = { id: string; code: string; description: string; module: string };
+type Permission = {
+  id: string;
+  code: string;
+  description: string;
+  module: string;
+};
 type RolePermission = { role_id: string; permission_id: string; granted: boolean };
 
 type ResolvedSub = { def: PermissionSubsectionDef; perms: Permission[] };

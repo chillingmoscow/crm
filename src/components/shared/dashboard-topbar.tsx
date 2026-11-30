@@ -6,6 +6,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { NotificationBell } from "@/components/shared/notification-bell";
 import { CommandPaletteTrigger } from "@/components/shared/command-palette-trigger";
 import { PageHelpButton } from "@/app/(dashboard)/_components/page-help-button";
+import { StationTopbarPerson } from "@/components/shared/workstation/station-person";
 import {
   PageHeaderActionsSlot,
   PageHeaderBreadcrumbSlot,
@@ -70,6 +71,8 @@ export function DashboardTopbar({
         <PageHeaderActionsSlot />
         <PageHelpButton />
         <NotificationBell />
+        {/* Станция на телефоне: кто вошёл и выход (меню спрятано в панели). */}
+        <StationTopbarPerson />
       </div>
     </header>
   );

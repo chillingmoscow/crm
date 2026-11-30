@@ -122,7 +122,8 @@ export const NAV_SECTIONS: NavSection[] = [
         permission: "people.view_staff",
       },
       { title: "Кандидаты", href: "/people/candidates", icon: UserPlus, permission: "people.manage_candidates" },
-      { title: "Зарплата", href: "/people/payroll", icon: Banknote },
+      // Своя зарплата — правом payroll.view_own, зарплата команды — payroll.view.
+      { title: "Зарплата", href: "/people/payroll", icon: Banknote, permissions: ["payroll.view_own", "payroll.view"] },
       {
         title: "Должности",
         href: "/people/roles",

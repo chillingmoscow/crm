@@ -8,6 +8,10 @@ import { getCachedPermissions } from "@/lib/supabase/server";
 import { unwrapAction } from "@/lib/actions/result";
 import { validDate } from "@/lib/sales/time";
 import { PayrollWorkspace } from "@/app/(dashboard)/people/payroll/_components/payroll-workspace";
+import { Lock } from "lucide-react";
+import { Breadcrumbs } from "@/components/shared/breadcrumbs";
+import { PageFrame } from "@/components/shared/page-frame";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export const metadata: Metadata = { title: "Зарплата" };
 
@@ -26,6 +30,19 @@ export default async function PayrollPage({
           .toLocaleDateString("sv-SE", { timeZone: "Europe/Moscow" })
           .slice(0, 7);
   if (query.tab === "attendance") redirect(`/schedule?date=${month}-01`);
+  // Без своей зарплаты и зарплаты команды страница пустая — данных не грузим.
+  const permissions = await getCachedPermissions();
+  if (!permissions.includes("payroll.view") && !permissions.includes("payroll.view_own"))
+    return (
+      <PageFrame>
+        <Breadcrumbs items={[{ label: "Люди" }, { label: "Зарплата" }]} />
+        <EmptyState
+          icon={Lock}
+          title="Нет доступа к зарплате"
+          description="Попросите владельца аккаунта открыть доступ к разделу"
+        />
+      </PageFrame>
+    );
   // Название заведения (для шапки выгрузки ведомости) приходит в том же
   // запросе к venues, что и часовой пояс, — без отдельного шага после обзора.
   // «Ждут проверки» — в той же волне: уведомление над вкладками есть в первой
@@ -34,14 +51,12 @@ export default async function PayrollPage({
     loadPayrollOverview(month).then(unwrapAction),
     readOverviewOpen(OVERVIEW_KEYS.payroll),
     // Уведомление видно только с правом просмотра зарплаты — без него не считаем.
-    getCachedPermissions().then((permissions) =>
-      permissions.includes("payroll.view")
-        ? loadAttendanceAttention([month])
-            .then(unwrapAction)
-            .then((items): AttentionSnapshot => ({ key: attentionKey([month]), items, at: Date.now() }))
-            .catch(() => undefined)
-        : undefined,
-    ),
+    permissions.includes("payroll.view")
+      ? loadAttendanceAttention([month])
+          .then(unwrapAction)
+          .then((items): AttentionSnapshot => ({ key: attentionKey([month]), items, at: Date.now() }))
+          .catch(() => undefined)
+      : undefined,
   ]);
   return (
     <PayrollWorkspace

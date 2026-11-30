@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { NAV_SECTIONS } from "./nav-sections.ts";
+import { NAV_SECTIONS, navItemVisible } from "./nav-sections.ts";
 
 test("иконки разделов и пунктов меню не повторяются", () => {
   const seen = new Map<unknown, string>();
@@ -26,4 +26,17 @@ test("сразу открывают главную страницу только
       `главная страница «${section.label}» должна быть его пунктом`,
     );
   }
+});
+
+const navItem = (title: string) => {
+  const item = NAV_SECTIONS.flatMap((s) => s.items).find((i) => i.title === title);
+  assert.ok(item, `нет пункта «${title}»`);
+  return item;
+};
+
+test("«Зарплата» видна со своей зарплатой или с зарплатой команды, без права — нет", () => {
+  const item = navItem("Зарплата");
+  assert.equal(navItemVisible(item, new Set(), "custom_waiter"), false);
+  assert.equal(navItemVisible(item, new Set(["payroll.view_own"]), "custom_waiter"), true);
+  assert.equal(navItemVisible(item, new Set(["payroll.view"]), "custom_manager"), true);
 });

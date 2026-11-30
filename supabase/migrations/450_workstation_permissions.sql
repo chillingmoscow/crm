@@ -32,6 +32,11 @@
 -- заведений и ролей 434/435) или has_venue_permission (432) — оба закрыты на станции здесь.
 -- Прямое owner_id = auth.uid() осталось только в crm_guest_import_legacy (431), её
 -- вызывает сервис с явным p_actor, со станции она недоступна.
+--
+-- Применять на проде одной транзакцией под supabase_admin:
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 450_workstation_permissions.sql
+-- Итоговая проверка (раздел 8) при оставшейся политике с прямым owner_id бросает исключение,
+-- и вся миграция откатывается целиком — станция не выходит с открытым обходом владельца.
 
 -- 1. Набор станции и право доступа.
 alter table public.permissions add column station_only boolean not null default false;
@@ -448,6 +453,16 @@ grant execute on function public.is_station_session() to authenticated;
 create policy accounts_insert_not_station on public.accounts as restrictive for insert to authenticated
  with check (not (select public.is_station_session()));
 
+-- Снимаем по факту, а не по известным именам: на проде политика могла называться иначе,
+-- и пропущенная по имени оставила бы обход владельца. Ниже пересоздаём нужные.
+do $$declare p record;begin
+ for p in select tablename,policyname from pg_policies where schemaname='public'
+   and tablename in('integration_connections','integration_external_snapshots','integration_import_runs','external_entity_links','departments','roles')
+   and (qual like '%owner_id%' or with_check like '%owner_id%') loop
+  execute format('drop policy %I on public.%I',p.policyname,p.tablename);
+ end loop;
+end $$;
+
 do $$declare t text;begin
  foreach t in array array['integration_connections','integration_external_snapshots','integration_import_runs','external_entity_links'] loop
   execute format('drop policy if exists %I on public.%I',t||'_owner_select',t);
@@ -499,12 +514,12 @@ do $$declare f text;begin
   or has_table_privilege('anon','private.workstations','select') or has_table_privilege('anon','private.workstation_sessions','select') then
   raise exception 'Таблицы станций доступны снаружи';end if;
  if has_function_privilege('anon','public.is_station_session()','execute') then raise exception 'is_station_session доступна anon';end if;
- -- Ни одна политика public не проверяет владельца в обход is_account_owner, кроме оставленных выше.
- -- Предупреждение, а не отказ: политика, добавленная на проде вне миграций, не должна ронять
- -- выкатку. Жёсткая проверка — в supabase/tests/workstation-permissions.sql.
+ -- Ни одна политика public не проверяет владельца в обход is_account_owner, кроме оставленных
+ -- выше. Отказ, а не предупреждение: такая политика открыла бы владельцу со станции всё, что
+ -- она охраняет. Миграция применяется одной транзакцией (см. шапку) и откатится целиком.
  if exists(select 1 from pg_policies where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%')
    and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner')) then
-  raise warning 'Осталась политика с прямой проверкой владельца: %',(select string_agg(policyname,', ') from pg_policies
+  raise exception 'Осталась политика с прямой проверкой владельца: %',(select string_agg(policyname,', ') from pg_policies
    where schemaname='public' and (qual like '%owner_id%' or with_check like '%owner_id%') and policyname not in('accounts_select','accounts_update_owner','accounts_insert_owner'));
  end if;
 end $$;

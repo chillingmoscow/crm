@@ -114,6 +114,15 @@ create function private.ws_notify(p_station uuid,p_type text,p_title text,p_acto
  where w.id=p_station and r is distinct from p_actor
 $$;
 
+-- Уведомление о станциях заведения в целом (сброс кодов): одно каждому получателю.
+create function private.ws_notify_venue(p_venue uuid,p_type text,p_title text,p_payload jsonb) returns void
+ language sql security definer set search_path=public,pg_catalog as $$
+ insert into public.notifications(user_id,venue_id,type,category,title,link,actor_user_id,entity_type,entity_id,payload)
+ select r,p_venue,p_type,'system',p_title,'/org/venues/'||p_venue||'?tab=workstations',null,'workstation',null,
+  coalesce(p_payload,'{}'::jsonb)||jsonb_build_object('preview_kind','generic')
+ from private.ws_alert_recipients(p_venue) r
+$$;
+
 -- Закрыть открытые входы станции: запись сессии и сам вход GoTrue.
 create function private.ws_close_sessions(p_station uuid,p_reason text,p_except uuid default null) returns integer
  language plpgsql security definer set search_path=public,pg_catalog as $$
@@ -217,6 +226,8 @@ end $$;
 create function public.workstation_create(p_venue uuid,p_name text) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare uid uuid;nm text:=trim(coalesce(p_name,''));a uuid;w uuid;c jsonb;begin
+ -- Порядок блокировок как в workstation_activate: сначала общая, потом строки.
+ perform pg_advisory_xact_lock(hashtext('workstation_activation'));
  uid:=private.ws_require_manager(p_venue);
  if length(nm) not between 1 and 60 then raise exception 'Название станции — от 1 до 60 символов';end if;
  select account_id into a from public.venues where id=p_venue and archived_at is null;
@@ -231,10 +242,14 @@ end $$;
 -- Прежний ключ действует, пока новым кодом не подключились.
 create function public.workstation_new_code(p_station uuid) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare w private.workstations;uid uuid;c jsonb;begin
+declare w private.workstations;v uuid;uid uuid;c jsonb;begin
+ -- Порядок блокировок как в workstation_activate: сначала общая, потом строка станции.
+ perform pg_advisory_xact_lock(hashtext('workstation_activation'));
+ -- Право — до блокировки строки: без права чужую станцию не держим.
+ select venue_id into v from private.workstations where id=p_station;
+ if v is null then raise exception 'Станция не найдена';end if;
+ uid:=private.ws_require_manager(v);
  select * into w from private.workstations where id=p_station for update;
- if not found then raise exception 'Станция не найдена';end if;
- uid:=private.ws_require_manager(w.venue_id);
  if w.status='revoked' then raise exception 'Станция отозвана — новый код не выдать';end if;
  c:=private.ws_issue_code(w.id,uid);
  perform private.ws_audit(w.venue_id,uid,'org.workstation.code_issued',w.id,
@@ -248,7 +263,7 @@ end $$;
 -- Адрес без значения считается одним адресом «unknown» — сервер Next передаёт адрес всегда.
 create function public.workstation_activate(p_code_hash text,p_key_hash text,p_ip text) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare v_ip text:=coalesce(nullif(trim(p_ip),''),'unknown');w private.workstations;n integer;r record;vn text;begin
+declare v_ip text:=coalesce(nullif(trim(p_ip),''),'unknown');w private.workstations;n integer;reset jsonb;x jsonb;vn text;begin
  if p_key_hash is null or p_key_hash!~'^[0-9a-f]{64}$' then raise exception 'Не удалось подключить станцию';end if;
  -- Одна активация за раз: счёт промахов и сброс кодов без гонок.
  perform pg_advisory_xact_lock(hashtext('workstation_activation'));
@@ -262,11 +277,16 @@ declare v_ip text:=coalesce(nullif(trim(p_ip),''),'unknown');w private.workstati
   insert into private.workstation_activation_misses(ip)values(v_ip);
   -- Перебор с многих адресов: гасим все действующие коды, управляющие выдадут новые.
   if (select count(*) from private.workstation_activation_misses)>=300 then
-   for r in update private.workstations set activation_code_hash=null,activation_expires_at=null,activation_issued_by=null
-     where activation_code_hash is not null and activation_expires_at>now() returning id,venue_id,name,status loop
-    perform private.ws_audit(r.venue_id,null,'org.workstation.codes_reset',r.id,
-     jsonb_build_object('name',r.name,'status',r.status,'misses',300,'windowMinutes',10));
-    perform private.ws_notify(r.id,'org.workstation.codes_reset','Коды подключения станций сброшены — выдайте новый',null);
+   -- Массовая операция: одна строка журнала и одно уведомление каждому получателю на заведение.
+   with c as(update private.workstations set activation_code_hash=null,activation_expires_at=null,activation_issued_by=null
+     where activation_code_hash is not null and activation_expires_at>now() returning id,venue_id,name,status)
+   select coalesce(jsonb_agg(jsonb_build_object('venueId',g.venue_id,'stations',g.stations)),'[]') into reset
+    from(select venue_id,jsonb_agg(jsonb_build_object('id',id,'name',name,'status',status) order by name) stations from c group by venue_id) g;
+   for x in select * from jsonb_array_elements(reset) loop
+    perform private.ws_audit((x->>'venueId')::uuid,null,'org.workstation.codes_reset',null,
+     jsonb_build_object('stations',x->'stations','misses',300,'windowMinutes',10));
+    perform private.ws_notify_venue((x->>'venueId')::uuid,'org.workstation.codes_reset','Коды подключения станций сброшены — выдайте новый',
+     jsonb_build_object('stations',x->'stations'));
    end loop;
    update private.workstations set activation_code_hash=null,activation_expires_at=null,activation_issued_by=null
     where activation_code_hash is not null;
@@ -449,10 +469,12 @@ end $$;
 -- 7. Управление станциями (authenticated).
 create function public.workstation_revoke(p_station uuid) returns void
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare w private.workstations;uid uuid;n integer;begin
+declare w private.workstations;v uuid;uid uuid;n integer;begin
+ -- Право — до блокировки строки: без права чужую станцию не держим.
+ select venue_id into v from private.workstations where id=p_station;
+ if v is null then raise exception 'Станция не найдена';end if;
+ uid:=private.ws_require_manager(v);
  select * into w from private.workstations where id=p_station for update;
- if not found then raise exception 'Станция не найдена';end if;
- uid:=private.ws_require_manager(w.venue_id);
  if w.status='revoked' then return;end if;
  update private.workstations set status='revoked',closed_by=uid,closed_at=now(),close_reason='revoked',
   activation_code_hash=null,activation_expires_at=null,activation_issued_by=null where id=w.id;
@@ -493,6 +515,7 @@ revoke all on function private.ws_person_name(uuid) from public,anon,authenticat
 revoke all on function private.ws_audit(uuid,uuid,text,uuid,jsonb) from public,anon,authenticated,service_role;
 revoke all on function private.ws_alert_recipients(uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_notify(uuid,text,text,uuid) from public,anon,authenticated,service_role;
+revoke all on function private.ws_notify_venue(uuid,text,text,jsonb) from public,anon,authenticated,service_role;
 revoke all on function private.ws_close_sessions(uuid,text,uuid) from public,anon,authenticated,service_role;
 revoke all on function private.ws_block(uuid,text) from public,anon,authenticated,service_role;
 revoke all on function private.ws_match_pin(uuid,text) from public,anon,authenticated,service_role;
@@ -527,7 +550,7 @@ do $$declare f text;begin
  foreach f in array array['private.ws_person_name(uuid)','private.ws_audit(uuid,uuid,text,uuid,jsonb)','private.ws_alert_recipients(uuid)',
   'private.ws_notify(uuid,text,text,uuid)','private.ws_close_sessions(uuid,text,uuid)','private.ws_block(uuid,text)',
   'private.ws_match_pin(uuid,text)','private.ws_require_manager(uuid)','private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)',
-  'private.ws_issue_code(uuid,uuid)'] loop
+  'private.ws_issue_code(uuid,uuid)','private.ws_notify_venue(uuid,text,text,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'Внутренняя функция станции доступна снаружи: %',f;end if;
  end loop;

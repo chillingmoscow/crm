@@ -167,12 +167,17 @@ declare r1 jsonb;r2 jsonb;r3 jsonb;a jsonb;w1 uuid;w2 uuid;i integer;n integer;b
  perform pg_temp.ok(a->>'error'='Код не подошёл','old code after reset: '||a::text);
  a:=public.workstation_activate(pg_temp.h(r3->>'code'),pg_temp.h('kr'),'10.9.0.1');
  perform pg_temp.ok(a->>'error'='Код не подошёл','old code of active station after reset: '||a::text);
- perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.codes_reset' and entity_id=w2 and user_id=pg_temp.id('o')
-  and title='Коды подключения станций сброшены — выдайте новый'),'codes_reset notification to owner');
- perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.codes_reset' and entity_id=w1 and user_id=pg_temp.id('ud')),
-  'codes_reset notification to director');
- select count(*) into n from public.audit_logs where action_code='org.workstation.codes_reset' and entity_id in(w1,w2) and user_id is null;
- perform pg_temp.ok(n=2,'audit codes_reset: '||n);
+ -- Одно уведомление каждому получателю и одна строка журнала на заведение, хоть станций две.
+ perform pg_temp.ok((select count(*) from public.notifications where type='org.workstation.codes_reset' and user_id=pg_temp.id('o')
+  and venue_id=pg_temp.id('va') and title='Коды подключения станций сброшены — выдайте новый'
+  and link='/org/venues/'||pg_temp.id('va')||'?tab=workstations')=1,'codes_reset notification to owner once');
+ perform pg_temp.ok((select count(*) from public.notifications where type='org.workstation.codes_reset' and user_id=pg_temp.id('ud'))=1,
+  'codes_reset notification to director once');
+ perform pg_temp.ok(not exists(select 1 from public.notifications where type='org.workstation.codes_reset' and user_id=pg_temp.id('uh')),
+  'codes_reset notification to hostess');
+ select count(*) into n from public.audit_logs where action_code='org.workstation.codes_reset' and venue_id=pg_temp.id('va') and user_id is null
+  and jsonb_array_length(details->'stations')=2 and details->'stations' @> jsonb_build_array(jsonb_build_object('id',w1),jsonb_build_object('id',w2));
+ perform pg_temp.ok(n=1,'audit codes_reset per venue: '||n);
  update private.workstations set status='revoked' where id in(w1,w2);
  raise notice 'PASS: activation_limits';
 end $$;
@@ -580,7 +585,8 @@ declare f text;begin
   perform pg_temp.ok(not has_function_privilege('service_role',f,'EXECUTE'),'service_role can execute '||f);
  end loop;
  foreach f in array array['private.ws_block(uuid,text)','private.ws_match_pin(uuid,text)','private.ws_alert_recipients(uuid)',
-  'private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)','private.ws_issue_code(uuid,uuid)','private.ws_require_manager(uuid)'] loop
+  'private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)','private.ws_issue_code(uuid,uuid)','private.ws_require_manager(uuid)',
+  'private.ws_notify_venue(uuid,text,text,jsonb)'] loop
   perform pg_temp.ok(not has_function_privilege('authenticated',f,'EXECUTE') and not has_function_privilege('anon',f,'EXECUTE')
    and not has_function_privilege('service_role',f,'EXECUTE'),'private helper exposed: '||f);
  end loop;

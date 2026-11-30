@@ -253,15 +253,11 @@ do $$declare r jsonb;f int;begin
 end $$;
 
 -- Отметка при входе по ПИНу: только смена сегодня и источник «рабочая станция».
--- Источник workstation появляется в следующей миграции — здесь ограничение расширено
--- внутри теста (откатывается).
 do $$declare r jsonb;s3 uuid;tz text;begin
  select timezone into tz from public.venues where id=pg_temp.id('vh');
  delete from public.payroll_station_marks where employee_id=pg_temp.id('eh');
  r:=public.workstation_check_in_self(pg_temp.id('uh'),pg_temp.id('w'));
  perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('eh'))=0,'self mark with quickresto source: '||r::text);
- alter table public.payroll_attendance_rules drop constraint payroll_attendance_rules_source_check,
-  add constraint payroll_attendance_rules_source_check check(source in('quickresto','schedule','excluded','workstation'));
  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,valid_from,source,reason)
   values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.id('eh'),pg_temp.d(),'workstation','QA переход')
        ,(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.id('en'),pg_temp.d(),'workstation','QA переход');

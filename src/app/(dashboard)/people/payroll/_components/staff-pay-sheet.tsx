@@ -21,7 +21,7 @@ import { toKopecks } from "@/lib/format/amount";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { countRu } from "@/lib/format/plural";
 import { accrualRole, isShiftAccrual, shiftSalary } from "@/lib/payroll/accrual-view";
-import { attendanceRuleAtDate } from "@/lib/payroll/attendance";
+import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import { effectivePayModel, probationCut, selectRule, statementRows } from "@/lib/payroll/calculate";
 import { officialExpectedNote, officialPartLabel, officialPaymentLabel } from "@/lib/payroll/official";
 import {
@@ -542,7 +542,7 @@ export function StaffPaySheet({
           <div className="flex flex-col">
             {isShiftAccrual(day) && (
               <p className="mb-2 text-xs text-muted-foreground">
-                {day.calculation_snapshot.source === "schedule" ? "Выход по опубликованному графику" : "Выход по отметке Quick Resto"}
+                {day.calculation_snapshot.source === "schedule" ? "Выход по опубликованному графику" : day.calculation_snapshot.source === "workstation" ? "Выход по отметке рабочей станции" : "Выход по отметке Quick Resto"}
               </p>
             )}
             {day.components
@@ -829,24 +829,30 @@ function Conditions({
   const lastDay = new Date(new Date(`${shiftMonth(month, 1)}T12:00:00Z`).getTime() - 86400000)
     .toISOString()
     .slice(0, 10);
-  const rule = attendanceRuleAtDate(data.attendanceRules ?? [], employee.id, lastDay);
+  const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from);
   const withCode = Boolean(employee.casual && employee.quickresto_id !== null && employee.quickresto_pin);
   const fact =
-    rule?.source === "excluded"
+    source === "excluded"
       ? "Не участвует в зарплатном учёте"
+      : source === "workstation"
+        ? "По отметкам рабочей станции"
       : withCode
         ? `По отметкам Quick Resto · PIN ${employee.quickresto_pin}`
-        : !employee.casual && rule?.source !== "schedule"
+        : !employee.casual && source !== "schedule"
           ? "По отметкам Quick Resto"
           : "По опубликованному графику";
   const factNote =
-    rule?.source === "excluded"
+    source === "excluded"
       ? "Начисления за работу отключены, прежняя история сохраняется."
+      : source === "workstation"
+        ? employee.casual
+          ? "Нет отметки — смена засчитывается по графику."
+          : "График задаёт план, отметка на рабочей станции подтверждает приход."
       : withCode
         ? "Нет отметки — смена засчитывается по графику."
         : employee.casual
           ? "Завершённая смена в графике считается отработанной."
-          : rule?.source === "schedule"
+          : source === "schedule"
             ? "Завершённая смена в графике считается отработанной."
             : "График задаёт план, отметка на кассе подтверждает выход.";
   const tenureStart = data.settings?.experience_starts_on ?? data.experienceStartsOn;

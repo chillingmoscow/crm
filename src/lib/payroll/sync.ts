@@ -22,7 +22,7 @@ import type {
 } from "./types";
 import { readPayrollDay, legacyExtras } from "./source";
 import { departmentShares, extrasEligible, readyUpsellBonus, staleUpsellPayrollDays } from "./upsell-share";
-import { applyScheduleReviews, reconcileAttendance, reconcileBoundaryClocks, blocksPayrollAttendance, attendanceRuleAtDate, payrollFactRows } from "./attendance";
+import { applyScheduleReviews, reconcileAttendance, reconcileBoundaryClocks, blocksPayrollAttendance, attendanceSourceAtDate, payrollFactRows, stationAttendance, isStationFact } from "./attendance";
 import {
   computeAccrual,
   hasShiftPay,
@@ -223,7 +223,13 @@ export async function processPayrollDay() {
     };
     const attendanceRules=await admin.from<import("./types").AttendanceRule[]>("payroll_attendance_rules").select("*").eq("account_id",accountId).eq("venue_id",venueId);
     if(attendanceRules.error) throw new Error(attendanceRules.error.message);
-    for(const employee of employees) employee.attendance_source=attendanceRuleAtDate(attendanceRules.data??[],employee.id,date)?.source??"quickresto";
+    for(const employee of employees) employee.attendance_source=attendanceSourceAtDate(attendanceRules.data??[],employee.id,date,settings.station_marks_from);
+    // Отметки прихода на рабочей станции за день (миграция 467). Пишутся мимо
+    // загрузки дня, поэтому читаются здесь и уходят в табель вместе с ней.
+    const stationMarks=await admin.from<import("./types").StationMark[]>("payroll_station_marks")
+      .select("fact_id,employee_id,business_date,shift_id,marked_at")
+      .eq("account_id",accountId).eq("venue_id",venueId).eq("business_date",date);
+    if(stationMarks.error) throw new Error(stationMarks.error.message);
     const source = await readPayrollDay(
       settings,
       date,
@@ -288,7 +294,9 @@ export async function processPayrollDay() {
         employee.local_user_id = linked;
       }
     }
-    const rows = payrollFactRows(source.attendance.filter(r=>!employees.some(e=>e.attendance_source==="schedule"&&e.quickresto_id!==null&&e.quickresto_id===Number((r.owner as {id:number})?.id))).map((r) => ({
+    // Отметки Quick Resto не берём у тех, чей приход считается по графику или
+    // по рабочей станции.
+    const rows = payrollFactRows(source.attendance.filter(r=>!employees.some(e=>(e.attendance_source==="schedule"||e.attendance_source==="workstation")&&e.quickresto_id!==null&&e.quickresto_id===Number((r.owner as {id:number})?.id))).map((r) => ({
       id: Number(r.id),
       owner: { id: Number((r.owner as { id: number })?.id) },
       startTime: Number(r.startTime),
@@ -355,6 +363,14 @@ export async function processPayrollDay() {
       crossBoundary, checkedBoundary.data ?? [], employees,
     );
     const unresolvedBoundary = boundary.unresolved;
+    const stationRows = stationAttendance(
+      stationMarks.data ?? [],
+      shifts,
+      employees,
+      date,
+      sales.timezone,
+      sales.day_start_hour,
+    );
     const reconciled = reconcileAttendance(
       own,
       employees,
@@ -362,6 +378,7 @@ export async function processPayrollDay() {
       date,
       sales.timezone,
       sales.day_start_hour,
+      stationRows,
     );
     const { items: attendance, missing: unresolvedMissing, marks } = applyScheduleReviews(
       reconciled,
@@ -544,7 +561,9 @@ export async function processPayrollDay() {
               : {}),
             source: employeeAttendance.some((a) => a.external_id < 0)
               ? "schedule"
-              : "quickresto",
+              : employeeAttendance.some((a) => isStationFact(a.external_id))
+                ? "workstation"
+                : "quickresto",
             schedule_shifts: shifts
               .filter((s) =>
                 employeeAttendance.some((a) => a.shift_id === s.id),
@@ -684,6 +703,7 @@ export async function processPayrollDay() {
         source: {
           attendance_count: own.length,
           schedule_attendance_count:attendance.filter(a=>a.external_id<0).length,
+          station_attendance_count:stationRows.length,
           missing_shifts: unresolvedMissing.map((m) => m.shift.id),
           shift_attendance: marks,
           cross_boundary_ids: unresolvedBoundary.map((r) => r.id),

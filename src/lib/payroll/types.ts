@@ -40,7 +40,7 @@ export type PayEmployee = {
   casual?: boolean;
   /** PIN кассы разового, выданный при заведении в Quick Resto. */
   quickresto_pin?: string | null;
-  attendance_source?: "quickresto" | "schedule" | "excluded";
+  attendance_source?: AttendanceSource;
   /** График выплат (план выплат); по умолчанию «Основной». */
   payout_schedule?: "main" | "cleaner" | "transfer";
   active: boolean;
@@ -76,11 +76,21 @@ export type PayRule = {
     >
   >;
 };
+/** Откуда берётся приход: касса Quick Resto, рабочая станция, график или «не участвует». */
+export type AttendanceSource = "quickresto" | "workstation" | "schedule" | "excluded";
+/** Отметка прихода на рабочей станции (payroll_station_marks). */
+export type StationMark = {
+  fact_id: number;
+  employee_id: string;
+  business_date: string;
+  shift_id: string | null;
+  marked_at: string;
+};
 export type AttendanceRule = {
- id:string;employee_id:string;source:"quickresto"|"schedule"|"excluded";valid_from:string;reason:string;created_by:string|null;created_at:string;
+ id:string;employee_id:string;source:AttendanceSource;valid_from:string;reason:string;created_by:string|null;created_at:string;
 };
 export type Attendance = {
-  source?: "schedule" | "quickresto";
+  source?: "schedule" | "quickresto" | "workstation";
   id: string;
   business_date: string;
   external_id: number;
@@ -222,6 +232,8 @@ export type Allocation = {
 };
 export type PaySettings = {
   schedule_fallback_from?: string | null;
+  /** С этого рабочего дня приход по умолчанию — отметки рабочей станции. */
+  station_marks_from?: string | null;
   same_department_rate_from?: string | null;
   experience_starts_on?: string | null;
   experience_policy_version?: number;

@@ -1,6 +1,6 @@
 import { businessDate, dayWindow } from "../sales/time.ts";
 import type { Shift } from "@/lib/schedule/types";
-import type { PayEmployee, Attendance, AttendanceRule, ScheduleReview, ShiftAttendanceSnapshot } from "./types";
+import type { PayEmployee, Attendance, AttendanceRule, AttendanceSource, ScheduleReview, ShiftAttendanceSnapshot, StationMark } from "./types";
 type AttendanceDraft = Pick<Attendance, "external_id" | "employee_id" | "business_date" |
   "starts_at" | "ends_at" | "shift_id" | "role_name" | "status" | "issue"> & {
   schedule_review_override?: boolean;
@@ -47,6 +47,18 @@ const SAME_DAY_GAP = 4 * 3_600_000;
 export function attendanceRuleAtDate(rules:AttendanceRule[],employeeId:string,date:string) {
  return rules.filter(r=>r.employee_id===employeeId&&r.valid_from<=date).sort((a,b)=>b.valid_from.localeCompare(a.valid_from)||b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id))[0]??null;
 }
+/**
+ * Источник прихода сотрудника на рабочий день. Без своего правила — по
+ * заведению: с даты перехода на отметки рабочей станции
+ * (`payroll_settings.station_marks_from`) — станция, до неё — Quick Resto.
+ * То же считает `private.payroll_attendance_source` в базе.
+ */
+export function attendanceSourceAtDate(rules:AttendanceRule[],employeeId:string,date:string,stationMarksFrom:string|null|undefined):AttendanceSource {
+ return attendanceRuleAtDate(rules,employeeId,date)?.source??(stationMarksFrom&&date>=stationMarksFrom?"workstation":"quickresto");
+}
+/** Номера строк табеля из отметок рабочей станции начинаются отсюда (миграция 467). */
+export const STATION_FACT_MIN = 9_000_000_000_000_001;
+export const isStationFact = (externalId: number) => externalId >= STATION_FACT_MIN;
 // A casual worker with a personal Quick Resto code clocks in like staff: the
 // mark is the fact, the schedule is only a fallback when there is no mark.
 // Смены на записи зарплаты (`payroll_employee_id`) бывают у разового и у
@@ -55,9 +67,16 @@ export function attendanceRuleAtDate(rules:AttendanceRule[],employeeId:string,da
 // отметка кассы — иначе пересчёт дня после перевода засчитывал бы их по
 // графику и терял реальные часы и опоздания. Штатный с источником «график»
 // — по графику.
+// На рабочей станции отмечается и подменный без кода Quick Resto: ПИН у него есть.
 export function clocksOnPayrollShifts(e:PayEmployee|undefined) {
- if(!e||e.quickresto_id===null||e.attendance_source==="excluded")return false;
+ if(!e||e.attendance_source==="excluded")return false;
+ if(e.attendance_source!=="workstation"&&e.quickresto_id===null)return false;
  return e.casual||e.attendance_source!=="schedule";
+}
+// Смены человека, на которые ложится его отметка: на учётной записи и — у
+// разового или бывшего разового — на записи зарплаты.
+function ownShifts(e:PayEmployee,shifts:Shift[]) {
+ return shifts.filter((s)=>s.published&&((clocksOnPayrollShifts(e)&&s.payroll_employee_id===e.id)||(!!e.local_user_id&&s.user_id===e.local_user_id)));
 }
 // The employee a shift belongs to in payroll, regardless of the fact source.
 function shiftEmployee(shift:Shift,employees:PayEmployee[]) {
@@ -89,6 +108,8 @@ export function reconcileAttendance(
   date: string,
   timezone: string,
   hour: number,
+  /** Строки табеля из отметок рабочей станции (`stationAttendance`). */
+  stationRows: AttendanceDraft[] = [],
 ) {
   const starts = businessDate(new Date(), timezone, hour),
     future = date >= starts;
@@ -103,7 +124,7 @@ export function reconcileAttendance(
   const items = rows
     .filter(
       (r) =>
-        !employees.some(e=>(e.attendance_source==="schedule"||e.attendance_source==="excluded")&&e.quickresto_id!==null&&e.quickresto_id===Number(r.owner?.id)) && !scheduled.some((s) =>
+        !employees.some(e=>(e.attendance_source==="schedule"||e.attendance_source==="excluded"||e.attendance_source==="workstation")&&e.quickresto_id!==null&&e.quickresto_id===Number(r.owner?.id)) && !scheduled.some((s) =>
           employees.some(
             (e) =>
               e.id === plannedEmployee(s,employees)?.id &&
@@ -115,16 +136,7 @@ export function reconcileAttendance(
       const e = employees.find(
         (e) => Number(e.quickresto_id) === Number(r.owner?.id),
       );
-      // Свои смены: на учётной записи и — у разового или бывшего разового —
-      // на записи зарплаты.
-      const own = e
-        ? shifts.filter(
-            (s) =>
-              s.published &&
-              ((clocksOnPayrollShifts(e) && s.payroll_employee_id === e.id) ||
-                (!!e.local_user_id && s.user_id === e.local_user_id)),
-          )
-        : [];
+      const own = e ? ownShifts(e, shifts) : [];
       const overlapping = own.filter(
         (s) =>
           Date.parse(s.starts_at) < (r.endTime ?? r.startTime + 86400000) &&
@@ -179,6 +191,7 @@ export function reconcileAttendance(
         issue,
       };
     });
+  for (const row of stationRows) if (row.shift_id) matched.add(row.shift_id);
   const scheduleItems = scheduled.map((s) => {
     const e = plannedEmployee(s,employees);
     matched.add(s.id);
@@ -202,7 +215,64 @@ export function reconcileAttendance(
           shift: s,
           employee: shiftEmployee(s, employees),
         }));
-  return { items: [...items, ...scheduleItems], missing };
+  return { items: [...items, ...stationRows, ...scheduleItems], missing };
+}
+
+/**
+ * Строки табеля из отметок рабочей станции за рабочий день — только у тех, чей
+ * приход на этот день считается по станции. Приход — время отметки, уход —
+ * конец смены по графику. Смена — та, что записана в отметке, а если её нет
+ * (отметились без смены, смену поставили позже, смену перенесли) — по правилу
+ * отметок Quick Resto: смена, в которую попала отметка, или единственная смена
+ * человека в этот рабочий день не дальше SAME_DAY_GAP. Без смены — «Отметка
+ * без смены» без ухода: день не оплачивается, пока управляющий не решит.
+ */
+export function stationAttendance(
+  marks: StationMark[],
+  shifts: Shift[],
+  employees: PayEmployee[],
+  date: string,
+  timezone: string,
+  hour: number,
+): AttendanceDraft[] {
+  const counted = marks
+    .filter((m) => m.business_date === date &&
+      employees.some((e) => e.id === m.employee_id && e.attendance_source === "workstation"))
+    .sort((a, b) => Number(a.shift_id === null) - Number(b.shift_id === null) ||
+      Date.parse(a.marked_at) - Date.parse(b.marked_at) || a.fact_id - b.fact_id);
+  const taken = new Set<string>();
+  const rows = counted.map((m) => {
+    const e = employees.find((person) => person.id === m.employee_id)!;
+    const own = ownShifts(e, shifts).filter((s) => !taken.has(`${e.id}:${s.id}`));
+    const at = Date.parse(m.marked_at);
+    let shift = own.find((s) => s.id === m.shift_id) ?? null;
+    let ambiguous = false;
+    if (!shift) {
+      const inside = own.filter((s) => Date.parse(s.starts_at) <= at && Date.parse(s.ends_at) > at);
+      const sameDay = own.filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date);
+      const near = (s: Shift) =>
+        at >= Date.parse(s.starts_at) - SAME_DAY_GAP && at <= Date.parse(s.ends_at) + SAME_DAY_GAP;
+      const candidates = inside.length ? inside : sameDay.length === 1 && near(sameDay[0]) ? sameDay : [];
+      shift = candidates.length === 1 ? candidates[0] : null;
+      ambiguous = candidates.length > 1;
+    }
+    if (shift) taken.add(`${e.id}:${shift.id}`);
+    return {
+      fact: m.fact_id,
+      row: {
+        external_id: m.fact_id,
+        employee_id: e.id,
+        business_date: date,
+        starts_at: new Date(at).toISOString(),
+        ends_at: shift ? new Date(Date.parse(shift.ends_at)).toISOString() : null,
+        shift_id: shift?.id ?? null,
+        role_name: e.role_name,
+        status: shift ? "confirmed" : ambiguous ? "deviation" : "unplanned",
+        issue: shift ? null : ambiguous ? "Несколько подходящих смен в графике" : "Отметка без смены",
+      } satisfies AttendanceDraft,
+    };
+  });
+  return rows.sort((a, b) => Date.parse(a.row.starts_at) - Date.parse(b.row.starts_at) || a.fact - b.fact).map((r) => r.row);
 }
 
 export function applyScheduleReviews(

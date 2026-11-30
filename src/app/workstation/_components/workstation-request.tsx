@@ -138,8 +138,8 @@ export function WorkstationRequest({
           setError(body.error ?? "Не удалось отправить запрос");
           return;
         }
-        const until = body.expiresAt ? Date.parse(body.expiresAt) : Date.now() + 15 * 60 * 1000;
-        const expires = Number.isFinite(until) ? until : Date.now() + 15 * 60 * 1000;
+        const until = body.expiresAt ? Date.parse(body.expiresAt) : Date.now() + 10 * 60 * 1000;
+        const expires = Number.isFinite(until) ? until : Date.now() + 10 * 60 * 1000;
         saveWaiting(body.code, expires);
         setPhase({ kind: "waiting", code: body.code, expiresAt: expires });
       } catch {
@@ -161,13 +161,13 @@ export function WorkstationRequest({
         <p
           role="status"
           aria-label={`Код ${phase.code}`}
-          className="mb-6 rounded-xl bg-muted py-6 text-center text-[40px] font-bold leading-none tracking-[0.2em] tabular-nums"
+          className="mb-6 rounded-xl bg-muted py-6 text-center text-4xl font-bold leading-none tracking-widest tabular-nums"
         >
           {phase.code}
         </p>
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" aria-hidden />
-          Запрос действует 15 минут
+          Запрос действует 10 минут
         </p>
       </div>
     );

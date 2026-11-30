@@ -8,7 +8,7 @@ import { unwrapAction } from "@/lib/actions/result";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { AuthAlert } from "@/app/(auth)/_components/auth-ui";
+import { AuthAlert, AuthHeader } from "@/app/(auth)/_components/auth-ui";
 import { endStaleSession, loginWithPin } from "../actions";
 
 /** Вход в работу по ПИНу на зарегистрированной станции. */
@@ -34,13 +34,15 @@ export function WorkstationPin({
     void endStaleSession()
       .then((result) => {
         if (cancelled) return;
-        if (!result.ok) setError(result.error);
+        if (!result.ok) {
+          setError(`${result.error}. Обновите страницу`);
+          return;
+        }
         setReady(true);
       })
       .catch(() => {
         if (cancelled) return;
         setError("Не удалось завершить прежний вход. Обновите страницу");
-        setReady(true);
       });
     return () => {
       cancelled = true;
@@ -66,7 +68,9 @@ export function WorkstationPin({
     <div>
       <p className="text-sm text-muted-foreground">{title}</p>
       {stationName && <p className="mt-1 text-sm text-muted-foreground">{stationName}</p>}
-      <h1 className="mb-6 mt-6 text-[28px] font-bold leading-tight tracking-tight">Войти в работу</h1>
+      <div className="mt-6">
+        <AuthHeader title="Войти в работу" />
+      </div>
       {error && <AuthAlert>{error}</AuthAlert>}
       <form onSubmit={submit} className="space-y-4">
         <Field label="ПИН" id="workstation-pin">

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AuthAlert, AuthHeader } from "@/app/(auth)/_components/auth-ui";
+import { errorText } from "@/lib/actions/error-text";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { readStation, touchStation, type WorkstationTouch } from "@/lib/workstation/session";
@@ -7,6 +8,17 @@ import { WorkstationPin } from "./_components/workstation-pin";
 import { WorkstationRequest } from "./_components/workstation-request";
 
 export const dynamic = "force-dynamic";
+
+const CHECK_FAILED = "Не удалось проверить станцию. Обновите страницу";
+
+function CheckFailed({ message }: { message: string }) {
+  return (
+    <>
+      <AuthHeader title="Рабочая станция" />
+      <AuthAlert>{message}</AuthAlert>
+    </>
+  );
+}
 
 /**
  * Экран станции. Server Component не пишет cookie, поэтому здесь только
@@ -31,13 +43,7 @@ export default async function WorkstationPage() {
     try {
       touch = await touchStation({ sessionId, rotate: false });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      return (
-        <>
-          <AuthHeader title="Рабочая станция" />
-          <AuthAlert>{/[а-яё]/i.test(message) ? message : "Не удалось проверить станцию. Обновите страницу"}</AuthAlert>
-        </>
-      );
+      return <CheckFailed message={errorText(error, CHECK_FAILED)} />;
     }
   }
 
@@ -55,7 +61,9 @@ export default async function WorkstationPage() {
   // браузере станции — остаток прошлого дня, его закроет клиент.
   let stale = false;
   if (sessionId) {
-    const { data: context } = await supabase.rpc("workstation_context");
+    const { data: context, error: contextError } = await supabase.rpc("workstation_context");
+    // Ошибку не принимаем за «входа станции нет»: иначе исправный вход закрылся бы как остаток дня.
+    if (contextError) return <CheckFailed message={CHECK_FAILED} />;
     if (context) redirect("/crm/hall");
     stale = true;
   }

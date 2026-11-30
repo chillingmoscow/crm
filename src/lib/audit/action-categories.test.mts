@@ -40,3 +40,8 @@ test("гости: слияние карточек и «разные гости»
   assert.ok(matches("changed", "crm.guest.merged"));
   assert.ok(matches("changed", "crm.guest.dup_kept"));
 });
+
+test("гости: перенос из Glide и Notion — «Создание»", () => {
+  assert.ok(matches("created", "crm.guest.legacy_imported"));
+  assert.ok(matches("created", "crm.guest.notion_imported"));
+});

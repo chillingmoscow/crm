@@ -222,6 +222,7 @@ export const guestHistoryActions: Record<string, string> = {
   source_updated: "Обновлена из Quick Resto",
   source_missing: "Нет в текущей базе Quick Resto",
   legacy_imported: "Перенесена из Glide",
+  notion_imported: "Перенесена из Notion",
   source_linked: "Связана с Quick Resto по телефону",
   phone_conflict: "Телефон совпал с другим гостем",
   merged_from: "Объединена с другой карточкой",

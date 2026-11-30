@@ -12,6 +12,7 @@ const labels: Record<string, string> = {
   read_requested: "запросил(а) обновление гостей",
   notification_sent: "отправил(а) уведомление о госте",
   legacy_imported: "перенёс(ла) сведения гостей из Glide",
+  notion_imported: "перенёс(ла) гостей из Notion",
   note_added: "оставил(а) заметку о госте",
   note_deleted: "удалил(а) заметку о госте",
   friend_added: "отметил(а) знакомство гостя",
@@ -19,6 +20,16 @@ const labels: Record<string, string> = {
   merged: "объединил(а) карточки гостей",
   dup_kept: "решил(а), что это разные гости",
 };
+/** Числа пакета переноса из Notion — в порядке показа. */
+const notionCounts: [string, string][] = [
+  ["created", "Новых карточек"],
+  ["enriched", "Дополнено карточек"],
+  ["skipped", "Уже перенесено раньше"],
+  ["notes", "Заметок"],
+  ["friends", "Знакомств"],
+  ["reviews", "Пар на разбор дублей"],
+  ["phoneConflicts", "Совпадений телефона на разбор"],
+];
 export const guestAuditSpecs: Record<string, AuditEventSpec> =
   Object.fromEntries(
     Object.entries(labels).map(([code, label]) => [
@@ -70,6 +81,14 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
               <p>Вторая карточка: «{e.details.otherName}»</p>
             )}
             {e.details.source === "dup_review" && <p>Из разбора дублей</p>}
+            {e.action_code === "crm.guest.notion_imported" &&
+              notionCounts
+                .filter(([key]) => typeof e.details[key] === "number" && e.details[key] > 0)
+                .map(([key, text]) => (
+                  <p key={key}>
+                    {text}: {(e.details[key] as number).toLocaleString("ru-RU")}
+                  </p>
+                ))}
             {typeof e.details.recipients === "number" && (
               <p>Получателей: {e.details.recipients}</p>
             )}

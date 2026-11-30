@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 451), «С нами с» (452), пары на разбор дублей (454). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 451), «С нами с» (452), пары на разбор дублей (454), перенос из Notion (455). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -475,5 +475,178 @@ declare va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;p uuid;f text;be
  if has_function_privilege('authenticated','private.crm_guest_dup_seed_phones()','execute') or has_function_privilege('service_role','private.crm_guest_dup_seed_phones()','execute')
   or has_table_privilege('authenticated','private.crm_guest_dup_reviews','select') or has_table_privilege('anon','private.crm_guest_dup_reviews','select') then raise exception 'dup internals open';end if;
  raise notice 'PASS: dup owner only';
+end $$;
+-- Перенос из Notion (455): сервисные функции, вызов — от сервиса (здесь postgres), права — через has_function_privilege.
+-- Строка переноса: всё, кроме notionIds, patch и guestId, — по умолчанию.
+create function pg_temp.nrow(ids jsonb,patch jsonb,guest uuid default null,extra jsonb default '{}') returns jsonb language sql as $f$
+ select jsonb_build_object('notionIds',ids,'createdAt','2021-05-06T10:00:00.000Z','updatedAt','2024-01-02T03:04:05Z','guestId',guest,'patch',patch,
+  'cars','[]'::jsonb,'faceId',null,'notes','[]'::jsonb,'legacyData','{}'::jsonb)||extra
+$f$;
+create function pg_temp.imp(rows_ jsonb,friends jsonb default '[]',reviews jsonb default '[]',actor uuid default null) returns jsonb language sql as $f$
+ select public.crm_guest_import_notion(current_setting('test.va')::uuid,coalesce(actor,current_setting('test.u')::uuid),rows_,friends,reviews)
+$f$;
+create function pg_temp.by_notion(id text) returns uuid language sql as $f$
+ select guest_id from private.crm_guest_origins where account_id=current_setting('test.a')::uuid and source='notion' and external_id=id
+$f$;
+
+-- import new: строка без guestId — новый гость заведения; источники с датами Notion; заметка без автора; история и журнал.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;u uuid:=current_setting('test.u')::uuid;
+ n1 text:='qa-notion-'||gen_random_uuid();n2 text:='qa-notion-'||gen_random_uuid();res jsonb;g private.crm_guests;o private.crm_guest_origins;nt private.crm_guest_notes;l public.audit_logs;begin
+ perform set_config('test.n1',n1,true);perform set_config('test.n2',n2,true);
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n1,n2),'{"name":"QA Notion New","work":"Банк","day":5,"month":6,"hobbies":["Кино"]}',null,
+  jsonb_build_object('cars','["а123вс77"," А123ВС77 ","В456ОР99"]'::jsonb,'faceId',true,'legacyData','{"Имя":"QA Notion New"}'::jsonb,
+   'notes',jsonb_build_array(jsonb_build_object('body','Из Notion: любит веранду','createdAt','2022-01-01T12:00:00Z'))))));
+ if res is distinct from '{"created":1,"enriched":0,"skipped":0,"notes":1,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import new result: %',res;end if;
+ select * into g from private.crm_guests where id=pg_temp.by_notion(n1);
+ if g.id is null or pg_temp.by_notion(n2) is distinct from g.id then raise exception 'import new origins guest';end if;
+ if g.venue_id<>va or g.created_by<>u or g.archived_at is not null or g.local_data->>'name'<>'QA Notion New' or g.local_data->>'work'<>'Банк' or (g.local_data->>'day')::int<>5
+  or not g.face_id or g.cars is distinct from '{а123вс77,В456ОР99}'::text[] or g.revision<>1 or g.created_at<>now() then raise exception 'import new guest: %',to_jsonb(g);end if;
+ select * into o from private.crm_guest_origins where account_id=a and source='notion' and external_id=n1;
+ if o.source_created_at<>'2021-05-06T10:00:00Z'::timestamptz or o.source_updated_at<>'2024-01-02T03:04:05Z'::timestamptz or o.data<>'{"Имя":"QA Notion New"}'::jsonb then raise exception 'import new origin 1: %',to_jsonb(o);end if;
+ if (select data from private.crm_guest_origins where account_id=a and source='notion' and external_id=n2)<>'{}'::jsonb then raise exception 'import new origin 2 data';end if;
+ select * into nt from private.crm_guest_notes where account_id=a and guest_id=g.id;
+ if nt.author_id is not null or nt.venue_id<>va or nt.created_at<>'2022-01-01T12:00:00Z'::timestamptz or nt.body<>'Из Notion: любит веранду' or nt.reservation_id is not null then raise exception 'import new note: %',to_jsonb(nt);end if;
+ if (select count(*) from private.crm_guest_history where guest_id=g.id and action='notion_imported' and actor_id=u and before_data is null and after_data->>'name'='QA Notion New')<>1 then raise exception 'import new history';end if;
+ select * into l from public.audit_logs where account_id=a and action_code='crm.guest.notion_imported' and created_at=now();
+ if l.entity_type<>'venue' or l.entity_id<>va or l.user_id<>u or l.details<>res then raise exception 'import new audit: %',to_jsonb(l);end if;
+ -- «С нами с» — дата Notion, хоть карточка создана сегодня.
+ perform pg_temp.as_owner();
+ if public.crm_guest_detail(va,g.id)->>'since' is distinct from '2021-05-06' then raise exception 'import new since: %',public.crm_guest_detail(va,g.id)->>'since';end if;
+ raise notice 'PASS: import new';
+end $$;
+
+-- import enrich: guestId — пустое заполняется, заполненное не трогается, машины и Face ID объединяются.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;k uuid;n text:='qa-notion-'||gen_random_uuid();res jsonb;g private.crm_guests;begin
+ k:=pg_temp.mk('{"name":"QA Enrich Name","work":"","hobbies":["Футбол"]}');
+ update private.crm_guests set cars='{А111АА77}' where id=k;
+ perform set_config('test.enrich',k::text,true);perform set_config('test.n_enrich',n,true);
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"Другое имя","work":"Завод","hobbies":["Кино","Футбол"]}',k,'{"cars":["а111аа77","В222ВВ77"],"faceId":true}')));
+ if res->>'created'<>'0' or res->>'enriched'<>'1' then raise exception 'import enrich result: %',res;end if;
+ select * into g from private.crm_guests where id=k;
+ if g.local_data->>'name'<>'QA Enrich Name' or g.local_data->>'work'<>'Завод' or g.local_data->'hobbies'<>'["Футбол","Кино"]'::jsonb or g.cars is distinct from '{А111АА77,В222ВВ77}'::text[] or not g.face_id or g.revision<>2 then raise exception 'import enrich guest: %',to_jsonb(g);end if;
+ if pg_temp.by_notion(n) is distinct from k then raise exception 'import enrich origin';end if;
+ if (select count(*) from private.crm_guest_history where guest_id=k and action='notion_imported' and before_data->>'work'='' and after_data->>'work'='Завод')<>1 then raise exception 'import enrich history';end if;
+ raise notice 'PASS: import enrich';
+end $$;
+
+-- import enrich QR: имя и дата рождения из Quick Resto не перекрываются Notion; пустое у QR заполняется.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;k uuid;k2 uuid;res jsonb;g private.crm_guests;begin
+ k:=pg_temp.mk('{}');k2:=pg_temp.mk('{}');
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,source_data)values
+  (a,va,k,900000551,'{"name":"QR Имя","day":1,"month":2,"year":null}'),(a,va,k2,900000552,'{"name":"QR Без даты"}');
+ res:=pg_temp.imp(jsonb_build_array(
+  pg_temp.nrow(jsonb_build_array('qa-notion-'||gen_random_uuid()),'{"name":"Notion Имя","day":9,"month":9,"year":1990,"alcohol":"Ром"}',k),
+  pg_temp.nrow(jsonb_build_array('qa-notion-'||gen_random_uuid()),'{"name":"Notion Имя 2","day":9,"month":9,"year":1990}',k2)));
+ if res->>'enriched'<>'2' then raise exception 'import enrich QR result: %',res;end if;
+ select * into g from private.crm_guests where id=k;
+ if g.local_data?|array['name','day','month','year'] or g.local_data->>'alcohol'<>'Ром' then raise exception 'import enrich QR overrode QR data: %',g.local_data;end if;
+ if private.crm_guest_data(g,va)->>'name'<>'QR Имя' or (private.crm_guest_data(g,va)->>'day')::int<>1 then raise exception 'import enrich QR shown: %',private.crm_guest_data(g,va);end if;
+ select * into g from private.crm_guests where id=k2;
+ if g.local_data?'name' or g.local_data->'day'<>'9' or g.local_data->'month'<>'9' or g.local_data->'year'<>'1990' then raise exception 'import enrich QR birthday: %',g.local_data;end if;
+ raise notice 'PASS: import enrich QR';
+end $$;
+
+-- import twice: тот же пакет второй раз — пропуск, гостей и заметок не прибавилось.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n1');n2 text:=current_setting('test.n2');res jsonb;guests bigint;notes bigint;begin
+ select count(*) into guests from private.crm_guests where account_id=a;select count(*) into notes from private.crm_guest_notes where account_id=a;
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n2,'qa-notion-other-'||gen_random_uuid()),'{"name":"QA Notion New"}',null,
+  jsonb_build_object('notes',jsonb_build_array(jsonb_build_object('body','Из Notion: любит веранду','createdAt','2022-01-01T12:00:00Z')))),
+  pg_temp.nrow(jsonb_build_array(current_setting('test.n_enrich')),'{"work":"Другое"}',current_setting('test.enrich')::uuid)));
+ if res is distinct from '{"created":0,"enriched":0,"skipped":2,"notes":0,"friends":0,"reviews":0,"phoneConflicts":0}'::jsonb then raise exception 'import twice result: %',res;end if;
+ if (select count(*) from private.crm_guests where account_id=a)<>guests or (select count(*) from private.crm_guest_notes where account_id=a)<>notes then raise exception 'import twice added rows';end if;
+ if (select local_data->>'work' from private.crm_guests where id=current_setting('test.enrich')::uuid)<>'Завод' then raise exception 'import twice changed guest';end if;
+ -- Пакет без изменений журнал не пишет.
+ if (select count(*) from public.audit_logs where account_id=a and action_code='crm.guest.notion_imported' and created_at=now())<>3 then raise exception 'import twice audit';end if;
+ raise notice 'PASS: import twice';
+end $$;
+
+-- import friends: пары по страницам Notion (в том же пакете и из прежнего); неизвестная страница и пара с собой — пропуск.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;n1 text:=current_setting('test.n1');n2 text:=current_setting('test.n2');n3 text:='qa-notion-'||gen_random_uuid();n4 text:='qa-notion-'||gen_random_uuid();res jsonb;x uuid;y uuid;z uuid;begin
+ perform set_config('test.n3',n3,true);perform set_config('test.n4',n4,true);
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n3),'{"name":"QA Friend 3"}'),pg_temp.nrow(jsonb_build_array(n4),'{"name":"QA Friend 4"}')),
+  jsonb_build_array(jsonb_build_object('a',n3,'b',n4),jsonb_build_object('a',n4,'b',n3),jsonb_build_object('a',n3,'b','qa-notion-unknown'),jsonb_build_object('a',n1,'b',n2),jsonb_build_object('a',n1,'b',n3)));
+ if res->>'created'<>'2' or res->>'friends'<>'2' then raise exception 'import friends result: %',res;end if;
+ x:=pg_temp.by_notion(n1);y:=pg_temp.by_notion(n3);z:=pg_temp.by_notion(n4);
+ if not exists(select 1 from private.crm_guest_friends where account_id=a and guest_a=least(y,z) and guest_b=greatest(y,z))
+  or not exists(select 1 from private.crm_guest_friends where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y))
+  or (select count(*) from private.crm_guest_friends where account_id=a and x in(guest_a,guest_b))<>1 then raise exception 'import friends rows';end if;
+ -- Повтор — без новых пар; пакет только со знакомыми — без строк гостей.
+ res:=pg_temp.imp('[]',jsonb_build_array(jsonb_build_object('a',n3,'b',n4)));
+ if res->>'friends'<>'0' then raise exception 'import friends repeat: %',res;end if;
+ raise notice 'PASS: import friends';
+end $$;
+
+-- import reviews: пары на разбор дублей из Notion (с другой страницей или с гостем базы); повтор не дублирует, решённую не открывает.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;n3 text:=current_setting('test.n3');n4 text:=current_setting('test.n4');k uuid:=current_setting('test.enrich')::uuid;res jsonb;y uuid;z uuid;begin
+ y:=pg_temp.by_notion(n3);z:=pg_temp.by_notion(n4);
+ res:=pg_temp.imp('[]','[]',jsonb_build_array(jsonb_build_object('notionId',n3,'otherNotionId',n4),jsonb_build_object('notionId',n3,'guestId',k),
+  jsonb_build_object('notionId','qa-notion-unknown','guestId',k),jsonb_build_object('notionId',n3,'guestId',gen_random_uuid()),jsonb_build_object('notionId',n3,'otherNotionId',n3)));
+ if res is distinct from '{"created":0,"enriched":0,"skipped":0,"notes":0,"friends":0,"reviews":2,"phoneConflicts":0}'::jsonb then raise exception 'import reviews result: %',res;end if;
+ if (select count(*) from private.crm_guest_dup_reviews where account_id=a and source='notion' and status='open' and ((guest_a,guest_b)=(least(y,z),greatest(y,z)) or (guest_a,guest_b)=(least(y,k),greatest(y,k))))<>2 then raise exception 'import reviews rows';end if;
+ update private.crm_guest_dup_reviews set status='kept' where account_id=a and guest_a=least(y,z) and guest_b=greatest(y,z);
+ res:=pg_temp.imp('[]','[]',jsonb_build_array(jsonb_build_object('notionId',n4,'otherNotionId',n3)));
+ if res->>'reviews'<>'0' or (select status from private.crm_guest_dup_reviews where account_id=a and guest_a=least(y,z) and guest_b=greatest(y,z))<>'kept' then raise exception 'import reviews repeat: %',res;end if;
+ -- Ровно один из otherNotionId и guestId.
+ begin perform pg_temp.imp('[]','[]',jsonb_build_array(jsonb_build_object('notionId',n3,'otherNotionId',n4,'guestId',k)));raise exception 'review with both accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте пары переноса гостей' then raise;end if;end;
+ raise notice 'PASS: import reviews';
+end $$;
+
+-- import phones: номер нового гостя уже у живого гостя — ключ не ставится, пара phone_conflict появляется сразу; снимок отдаёт номера.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;x uuid;y uuid;z uuid;n text:='qa-notion-'||gen_random_uuid();res jsonb;snap jsonb;begin
+ x:=pg_temp.mk('{"name":"QA Phone Base","contacts":"+7 903 555-04-55"}','9035550455');
+ z:=pg_temp.mk('{"name":"QA Phone Archived","contacts":"+7 903 555-04-56"}','9035550456');update private.crm_guests set archived_at=now() where id=z;
+ res:=pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA Phone Notion","contacts":"8 903 555 04 55"}')));
+ y:=pg_temp.by_notion(n);
+ if (select phone_key from private.crm_guests where id=y) is not null then raise exception 'import phones key taken';end if;
+ if (res->>'phoneConflicts')::int<1 or not exists(select 1 from private.crm_guest_dup_reviews where account_id=a and guest_a=least(x,y) and guest_b=greatest(x,y) and source='phone_conflict' and status='open') then raise exception 'import phones pair: %',res;end if;
+ snap:=public.crm_guest_import_snapshot(va);
+ if not snap@>jsonb_build_array(jsonb_build_object('id',x,'name','QA Phone Base','phoneKey','9035550455'),jsonb_build_object('id',y,'name','QA Phone Notion','phoneKey','9035550455'))
+  or exists(select 1 from jsonb_array_elements(snap)e where e->>'id'=z::text or e->>'phoneKey' is null or e-array['id','name','phoneKey']<>'{}') then raise exception 'import snapshot';end if;
+ raise notice 'PASS: import phones';
+end $$;
+
+-- import denied: только сервис и только от имени владельца; строгие строки и размеры пакета.
+do $$
+declare f text;n text:='qa-notion-'||gen_random_uuid();m uuid:=current_setting('test.m')::uuid;begin
+ foreach f in array array['public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb)','public.crm_guest_import_snapshot(uuid)'] loop
+  if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'import denied: % privileges',f;end if;
+ end loop;
+ if has_function_privilege('service_role','private.crm_guest_dup_seed_account(uuid)','execute') or has_function_privilege('authenticated','private.crm_guest_dup_seed_account(uuid)','execute') then raise exception 'import denied: seed open';end if;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}')),'[]','[]',m);raise exception 'non-owner actor accepted';
+ exception when raise_exception then if sqlerrm<>'Не подтверждены заведение и владелец переноса гостей' then raise;end if;end;
+ begin perform public.crm_guest_import_notion(gen_random_uuid(),current_setting('test.u')::uuid,'[]','[]','[]');raise exception 'unknown venue accepted';
+ exception when raise_exception then if sqlerrm<>'Не подтверждены заведение и владелец переноса гостей' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,'{"photos":[]}')));raise exception 'unknown row key accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow('[]','{"name":"QA"}')));raise exception 'no notion ids accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,'{"createdAt":"вчера"}')));raise exception 'bad date accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',null,jsonb_build_object('notes',(select jsonb_agg(jsonb_build_object('body','x','createdAt','2022-01-01T00:00:00Z')) from generate_series(1,51))))));raise exception '51 notes accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA","cars":["А1"]}')));raise exception 'cars in patch accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA","groupTitle":"Gold"}')));raise exception 'group in patch accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте строку переноса гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"work":"без имени"}')));raise exception 'nameless guest accepted';
+ exception when raise_exception then if sqlerrm<>'Не указано имя гостя из Notion' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA","day":31,"month":2}')));raise exception 'bad birthday accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте дату рождения гостя' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}'),pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}')));raise exception 'repeated page accepted';
+ exception when raise_exception then if sqlerrm<>'Повторные страницы Notion в переносе' then raise;end if;end;
+ begin perform pg_temp.imp((select jsonb_agg(pg_temp.nrow(jsonb_build_array('qa-notion-big-'||i),'{"name":"QA"}')) from generate_series(1,1001)i));raise exception '1001 rows accepted';
+ exception when raise_exception then if sqlerrm<>'Проверьте состав переноса гостей' then raise;end if;end;
+ begin perform pg_temp.imp(jsonb_build_array(pg_temp.nrow(jsonb_build_array(n),'{"name":"QA"}',gen_random_uuid())));raise exception 'unknown guest accepted';
+ exception when raise_exception then if sqlerrm<>'Гость для переноса недоступен — обновите снимок гостей' then raise;end if;end;
+ if pg_temp.by_notion(n) is not null then raise exception 'refused import left origin';end if;
+ raise notice 'PASS: import denied';
 end $$;
 rollback;

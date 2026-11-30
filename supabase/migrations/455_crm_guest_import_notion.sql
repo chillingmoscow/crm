@@ -1,0 +1,216 @@
+begin;
+-- Гости: перенос базы гостей из Notion (заведение CHILLING). Скрипт переноса читает
+-- выгрузку Notion, сопоставляет страницы с гостями базы (снимок ниже) и шлёт пакеты
+-- строк сервисным ключом от имени владельца аккаунта. Только для сервиса: у anon и
+-- authenticated права нет.
+--
+-- 1. crm_guest_import_snapshot — живые гости аккаунта с ключом телефона и именем: по ним
+--    скрипт находит, к какой карточке относится страница Notion.
+-- 2. crm_guest_import_notion — пакет до 1000 строк. Страница, уже перенесённая
+--    (crm_guest_origins, source='notion'), пропускается — повтор пакета безопасен. Строка
+--    с guestId дополняет карточку по правилу склейки (crm_guest_merge_data, 451) так же,
+--    как слияние: имя, контакты и дата рождения из Quick Resto не перекрываются; без
+--    guestId — новый гость заведения. Заметки Notion — заметки без автора. Затем знакомые
+--    и пары на разбор дублей по страницам Notion, и пары по совпадению телефона (454) —
+--    в той же транзакции. Журнал — одна строка на пакет.
+-- 3. Заполнение пар по телефону — по одному аккаунту (crm_guest_dup_seed_account):
+--    перенос держит блокировку телефонов своего аккаунта и не ждёт чужие.
+
+-- 1. Пары по совпадению телефона в одном аккаунте (тело — из 454, crm_guest_dup_seed_phones).
+-- Под исключительной блокировкой телефонов аккаунта; повторная в той же транзакции не ждёт.
+create function private.crm_guest_dup_seed_account(acc uuid) returns integer language plpgsql set search_path='' as $$
+declare n integer;begin
+ perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||acc,0));
+ insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source)
+ select g.account_id,least(g.id,o.id),greatest(g.id,o.id),'phone_conflict'
+ from private.crm_guests g cross join lateral(select private.crm_guest_phone_of(g.id) k)p
+ join private.crm_guests o on o.account_id=g.account_id and o.phone_key=p.k and o.archived_at is null and o.id<>g.id
+ where g.account_id=acc and g.phone_key is null and g.archived_at is null and p.k is not null
+ on conflict do nothing;
+ get diagnostics n=row_count;
+ return n;
+end $$;
+revoke all on function private.crm_guest_dup_seed_account(uuid) from public,anon,authenticated,service_role;
+create or replace function private.crm_guest_dup_seed_phones() returns integer language plpgsql set search_path='' as $$
+declare acc uuid;total integer:=0;begin
+ for acc in select distinct account_id from private.crm_guests where phone_key is null and archived_at is null order by account_id loop
+  total:=total+private.crm_guest_dup_seed_account(acc);
+ end loop;
+ return total;
+end $$;
+revoke all on function private.crm_guest_dup_seed_phones() from public,anon,authenticated,service_role;
+
+-- 2. Снимок гостей для сопоставления: [{id, name, phoneKey}]. Ключ — записанный или
+-- первый номер в контактах (у гостя, чей номер совпал с другим, ключ снят).
+create function public.crm_guest_import_snapshot(p_venue uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare a uuid;begin
+ select account_id into a from public.venues where id=p_venue and archived_at is null;
+ if a is null then raise exception 'Заведение недоступно';end if;
+ return(select coalesce(jsonb_agg(jsonb_build_object('id',s.id,'name',s.name,'phoneKey',s.k) order by s.id),'[]')
+  from(select g.id,private.crm_guest_name(g,p_venue) name,coalesce(g.phone_key,private.crm_guest_phone_of(g.id)) k
+   from private.crm_guests g where g.account_id=a and g.archived_at is null)s where s.k is not null);
+end $$;
+revoke all on function public.crm_guest_import_snapshot(uuid) from public,anon,authenticated;
+grant execute on function public.crm_guest_import_snapshot(uuid) to service_role;
+
+-- 3. Пакет переноса. Строка:
+--  {notionIds: [id страницы и её дублей в Notion, 1..20], createdAt, updatedAt (ISO, дата
+--   первой страницы), guestId: гость базы или null, patch: анкета (без группы, скидки,
+--   логинов, машин и Face ID), cars: [номера], faceId: true/false/null,
+--   notes: [{body, createdAt}] до 50, legacyData: свойства страницы Notion}.
+-- p_friends: [{a, b}] — id страниц Notion; p_reviews: [{notionId, otherNotionId | guestId}].
+-- Неизвестная страница или гость в знакомых и парах — пропуск (строка могла не перенестись).
+create function public.crm_guest_import_notion(p_venue uuid,p_actor uuid,p_rows jsonb,p_friends jsonb,p_reviews jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
+declare a uuid;owner uuid;actor text;r jsonb;patch jsonb;g private.crm_guests;gid uuid;before_data jsonb;after_data jsonb;eff jsonb;merged jsonb;lpatch jsonb;fld text;
+ new_cars text[];car text;ids text[];last_day integer;created_n integer:=0;enriched_n integer:=0;skipped_n integer:=0;notes_n integer:=0;friends_n integer:=0;reviews_n integer:=0;phones_n integer;n integer;res jsonb;
+ iso constant text:='^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}(:?\d{2})?)$';
+ uuid_re constant text:='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$';
+ row_keys constant text[]:=array['notionIds','createdAt','updatedAt','guestId','patch','cars','faceId','notes','legacyData'];
+ -- Группа и скидка — свои у каждого заведения (связь Quick Resto), в анкету не склеиваются.
+ per_venue constant text[]:=array['groupId','groupTitle','discountPercent','issues','sourceMissing'];
+ birth constant text[]:=array['day','month','year'];begin
+ select v.account_id,ac.owner_id into a,owner from public.venues v join public.accounts ac on ac.id=v.account_id where v.id=p_venue and v.archived_at is null for share of v;
+ if a is null or p_actor is null or p_actor is distinct from owner then raise exception 'Не подтверждены заведение и владелец переноса гостей';end if;
+ if jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows)>1000 or jsonb_typeof(p_friends) is distinct from 'array' or jsonb_array_length(p_friends)>20000
+  or jsonb_typeof(p_reviews) is distinct from 'array' or jsonb_array_length(p_reviews)>20000 or octet_length(p_rows::text)+octet_length(p_friends::text)+octet_length(p_reviews::text)>20000000 then
+  raise exception 'Проверьте состав переноса гостей';
+ end if;
+ -- Строка — объект ровно с нужными ключами (CASE: вычитание ключей из не-объекта — ошибка).
+ if exists(select 1 from jsonb_array_elements(p_rows)x where case when jsonb_typeof(x)<>'object' then true else not(x?&row_keys) or x-row_keys<>'{}'
+   or jsonb_typeof(x->'notionIds') is distinct from 'array' or jsonb_typeof(x->'patch') is distinct from 'object' or jsonb_typeof(x->'cars') is distinct from 'array'
+   or jsonb_typeof(x->'notes') is distinct from 'array' or jsonb_typeof(x->'legacyData') is distinct from 'object' end) then
+  raise exception 'Проверьте строку переноса гостя';
+ end if;
+ if(select count(i)<>count(distinct i) from jsonb_array_elements(p_rows)x cross join jsonb_array_elements_text(x->'notionIds')i) then raise exception 'Повторные страницы Notion в переносе';end if;
+ if exists(select 1 from jsonb_array_elements(p_friends)x where case when jsonb_typeof(x)<>'object' then true else not(x?&array['a','b']) or x-array['a','b']<>'{}'
+   or jsonb_typeof(x->'a') is distinct from 'string' or jsonb_typeof(x->'b') is distinct from 'string' end)
+  or exists(select 1 from jsonb_array_elements(p_reviews)x where case when jsonb_typeof(x)<>'object' then true else not(x?'notionId') or x-array['notionId','otherNotionId','guestId']<>'{}'
+   or jsonb_typeof(x->'notionId') is distinct from 'string' or (x?'otherNotionId')=(x?'guestId')
+   or(x?'otherNotionId' and jsonb_typeof(x->'otherNotionId') is distinct from 'string') or(x?'guestId' and(jsonb_typeof(x->'guestId') is distinct from 'string' or (x->>'guestId')!~uuid_re)) end) then
+  raise exception 'Проверьте пары переноса гостей';
+ end if;
+ select coalesce(nullif(trim(concat_ws(' ',first_name,last_name)),''),'Владелец') into actor from public.profiles where id=p_actor;
+ -- Блокировки — как у переноса из Glide (crm_guest_import_legacy, 431): чтение Quick Resto
+ -- заведения, затем исключительная на телефоны аккаунта (её же берёт заполнение пар ниже).
+ perform pg_advisory_xact_lock(hashtextextended('crm-guest-publish:'||p_venue,0));
+ perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||a,0));
+
+ for r in select value from jsonb_array_elements(p_rows) loop
+  ids:=array(select jsonb_array_elements_text(r->'notionIds'));
+  if cardinality(ids) not between 1 and 20 or exists(select 1 from jsonb_array_elements(r->'notionIds')e where jsonb_typeof(e)<>'string' or length(e#>>'{}') not between 1 and 200)
+   or jsonb_typeof(r->'createdAt') is distinct from 'string' or (r->>'createdAt')!~iso or jsonb_typeof(r->'updatedAt') is distinct from 'string' or (r->>'updatedAt')!~iso
+   or(r->'guestId'<>'null' and(jsonb_typeof(r->'guestId')<>'string' or (r->>'guestId')!~uuid_re))
+   or(r->'faceId'<>'null' and jsonb_typeof(r->'faceId')<>'boolean')
+   or jsonb_array_length(r->'notes')>50 or exists(select 1 from jsonb_array_elements(r->'notes')e where case when jsonb_typeof(e)<>'object' then true else not(e?&array['body','createdAt']) or e-array['body','createdAt']<>'{}'
+    or jsonb_typeof(e->'body') is distinct from 'string' or length(trim(e->>'body')) not between 1 and 1000 or jsonb_typeof(e->'createdAt') is distinct from 'string' or (e->>'createdAt')!~iso end) then
+   raise exception 'Проверьте строку переноса гостя';
+  end if;
+  patch:=r->'patch';
+  if patch?|array['groupTitle','discountPercent','logins','cars','faceId'] then raise exception 'Проверьте строку переноса гостя';end if;
+  perform private.crm_validate_guest_patch(patch,a,p_venue);
+  -- Машины проверяются тем же правилом, что в карточке.
+  perform private.crm_validate_guest_patch(jsonb_build_object('cars',r->'cars'),a,p_venue);
+  if exists(select 1 from private.crm_guest_origins where account_id=a and source='notion' and external_id=any(ids)) then skipped_n:=skipped_n+1;continue;end if;
+
+  if r->'guestId'<>'null' then
+   select * into g from private.crm_guests where account_id=a and id=(r->>'guestId')::uuid for update;
+   -- Гостя успели объединить с другой карточкой — дополняем ту, в которую объединили.
+   if found and g.archived_at is not null and g.merged_into is not null then
+    gid:=g.merged_into;select * into g from private.crm_guests where account_id=a and id=gid for update;
+   end if;
+   if not found or g.archived_at is not null then raise exception 'Гость для переноса недоступен — обновите снимок гостей';end if;
+   before_data:=private.crm_guest_data(g,p_venue);
+   -- Как слияние (crm_guest_merge_core, 451): склеивается то, что показывает карточка (Quick
+   -- Resto + свои), в local_data — только поля, которые после склейки показывались бы иначе;
+   -- день, месяц и год — вместе.
+   eff:=(private.crm_guest_source(g,p_venue)||g.local_data)-per_venue;
+   merged:=private.crm_guest_merge_data(eff,patch);
+   lpatch:='{}';
+   for fld in select x from jsonb_object_keys(merged)x where x<>all(birth) loop
+    if merged->fld is distinct from eff->fld then lpatch:=lpatch||jsonb_build_object(fld,merged->fld);end if;
+   end loop;
+   if exists(select 1 from unnest(birth)b where merged->b is distinct from eff->b) then
+    lpatch:=lpatch||jsonb_build_object('day',merged->'day','month',merged->'month','year',merged->'year');
+   end if;
+   new_cars:=g.cars;
+  else
+   if trim(coalesce(patch->>'name',''))='' then raise exception 'Не указано имя гостя из Notion';end if;
+   before_data:=null;lpatch:=patch;new_cars:='{}';
+  end if;
+  -- Машины — без повторов без учёта регистра, не больше 20 (как машины из резерва, 442).
+  foreach car in array array(select trim(e) from jsonb_array_elements_text(r->'cars')e) loop
+   if cardinality(new_cars)<20 and upper(car)<>all(array(select upper(c) from unnest(new_cars)c)) then new_cars:=new_cars||car;end if;
+  end loop;
+  if r->'guestId'<>'null' then
+   update private.crm_guests set local_data=local_data||lpatch,cars=new_cars,face_id=face_id or coalesce((r->>'faceId')::boolean,false),revision=revision+1,updated_at=now()
+    where id=g.id returning * into g;
+   enriched_n:=enriched_n+1;
+  else
+   insert into private.crm_guests(account_id,venue_id,local_data,cars,face_id,created_by)
+    values(a,p_venue,lpatch,new_cars,coalesce((r->>'faceId')::boolean,false),p_actor) returning * into g;
+   created_n:=created_n+1;
+  end if;
+  -- Дата рождения из Notion целиком: день и месяц вместе, день есть в месяце (без года — как
+  -- в високосный). Дату, которую перенос не менял (например, из Quick Resto), не проверяем.
+  after_data:=private.crm_guest_data(g,p_venue);
+  if lpatch?|birth and(after_data->>'day' is null) is distinct from(after_data->>'month' is null) then raise exception 'Проверьте дату рождения гостя';end if;
+  if lpatch?|birth and after_data->>'day' is not null then
+   last_day:=extract(day from make_date(coalesce((after_data->>'year')::integer,2000),(after_data->>'month')::integer,1)+interval '1 month'-interval '1 day');
+   if (after_data->>'day')::integer>last_day then raise exception 'Проверьте дату рождения гостя';end if;
+  end if;
+  insert into private.crm_guest_origins(account_id,guest_id,source,external_id,source_created_at,source_updated_at,data)
+   select a,g.id,'notion',i.id,(r->>'createdAt')::timestamptz,(r->>'updatedAt')::timestamptz,case when i.n=1 then r->'legacyData' else '{}' end
+   from unnest(ids) with ordinality i(id,n);
+  insert into private.crm_guest_notes(account_id,guest_id,venue_id,body,author_id,created_at)
+   select a,g.id,p_venue,e->>'body',null,(e->>'createdAt')::timestamptz from jsonb_array_elements(r->'notes')e;
+  get diagnostics n=row_count;notes_n:=notes_n+n;
+  insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_id,actor_name,reason)
+   values(g.id,a,p_venue,'notion_imported',g.revision,before_data,after_data,p_actor,coalesce(actor,'Владелец'),'');
+  perform private.crm_guest_set_key(g.id,p_venue,false,true);
+ end loop;
+
+ -- Знакомые: пара по страницам Notion, гость — живой; повтор не дублирует.
+ insert into private.crm_guest_friends(account_id,guest_a,guest_b,created_by)
+  select distinct a,least(x.guest_id,y.guest_id),greatest(x.guest_id,y.guest_id),p_actor
+  from jsonb_array_elements(p_friends)f
+  join private.crm_guest_origins x on x.account_id=a and x.source='notion' and x.external_id=f->>'a'
+  join private.crm_guest_origins y on y.account_id=a and y.source='notion' and y.external_id=f->>'b'
+  join private.crm_guests gx on gx.id=x.guest_id and gx.archived_at is null
+  join private.crm_guests gy on gy.id=y.guest_id and gy.archived_at is null
+  where x.guest_id<>y.guest_id
+  on conflict do nothing;
+ get diagnostics friends_n=row_count;
+ -- Пары на разбор дублей: страница Notion и другая страница или гость базы. Решённая пара
+ -- не открывается заново.
+ insert into private.crm_guest_dup_reviews(account_id,guest_a,guest_b,source)
+  select distinct a,least(x.guest_id,y.id),greatest(x.guest_id,y.id),'notion'
+  from jsonb_array_elements(p_reviews)v
+  join private.crm_guest_origins x on x.account_id=a and x.source='notion' and x.external_id=v->>'notionId'
+  join private.crm_guests y on y.account_id=a and y.archived_at is null and y.id=coalesce(
+   (select o.guest_id from private.crm_guest_origins o where o.account_id=a and o.source='notion' and o.external_id=v->>'otherNotionId'),(v->>'guestId')::uuid)
+  join private.crm_guests gx on gx.id=x.guest_id and gx.archived_at is null
+  where x.guest_id<>y.id
+  on conflict do nothing;
+ get diagnostics reviews_n=row_count;
+ -- Номера, совпавшие с другими гостями, — сразу на разбор (под уже взятой блокировкой аккаунта).
+ phones_n:=private.crm_guest_dup_seed_account(a);
+
+ res:=jsonb_build_object('created',created_n,'enriched',enriched_n,'skipped',skipped_n,'notes',notes_n,'friends',friends_n,'reviews',reviews_n,'phoneConflicts',phones_n);
+ if created_n+enriched_n+notes_n+friends_n+reviews_n+phones_n>0 then
+  insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details)values(a,p_venue,p_actor,'crm.guest.notion_imported','venue',p_venue,res);
+ end if;
+ return res;
+end $$;
+revoke all on function public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb) from public,anon,authenticated;
+grant execute on function public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb) to service_role;
+
+-- 4. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего.
+do $$declare f text;begin
+ foreach f in array array['public.crm_guest_import_snapshot(uuid)','public.crm_guest_import_notion(uuid,uuid,jsonb,jsonb,jsonb)'] loop
+  if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
+ end loop;
+ foreach f in array array['private.crm_guest_dup_seed_account(uuid)','private.crm_guest_dup_seed_phones()'] loop
+  if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
+ end loop;
+end $$;
+commit;

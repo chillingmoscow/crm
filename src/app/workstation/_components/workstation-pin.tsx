@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 
+import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-workstation-heartbeat";
 import { unwrapAction } from "@/lib/actions/result";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -22,6 +23,7 @@ export function WorkstationPin({
   stale: boolean;
 }) {
   const router = useRouter();
+  useWorkstationHeartbeat();
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

@@ -11,29 +11,13 @@ import {
   stationCookieOptions,
 } from "@/lib/workstation/key";
 import { clientIp } from "@/lib/workstation/ip";
+import { crossSite } from "@/lib/workstation/same-origin";
 
 /** Запрос действует 10 минут; cookie держим 15 — с запасом, истечение решает база. */
 const REQUEST_MAX_AGE = 15 * 60;
 
 function requestCookieOptions() {
   return { ...stationCookieOptions(), maxAge: REQUEST_MAX_AGE };
-}
-
-/** Запрос с чужого сайта отклоняем: браузер сообщает источник в Sec-Fetch-Site. */
-function crossSite(request: NextRequest): boolean {
-  const site = request.headers.get("sec-fetch-site");
-  if (site !== null && site !== "same-origin") return true;
-  // Origin, если он есть, должен быть адресом самого приложения.
-  const origin = request.headers.get("origin");
-  if (origin !== null) {
-    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-    try {
-      if (!host || new URL(origin).host !== host) return true;
-    } catch {
-      return true;
-    }
-  }
-  return false;
 }
 
 function forbidden() {

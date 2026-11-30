@@ -114,7 +114,7 @@ export function useReservationEdit({
   const [tableIds, setTableIds] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Номера машин резерва (для пропуска) и добавленные сейчас — уходят командой `details`.
+  // Номера автомобилей резерва (для пропуска) и добавленные сейчас — уходят командой `details`.
   const [cars, setCars] = useState<string[]>([]);
   const [addedCars, setAddedCars] = useState<string[]>([]);
   const [carsToGuest, setCarsToGuest] = useState(false);
@@ -237,8 +237,10 @@ export function useReservationEdit({
         const key = `update:${r.id}:${revision}:${JSON.stringify(input)}`;
         const res = await hall.apply(await reservationCommand("update", { id: r.id, revision, request: requestFor(key), input }));
         revision = res.revision;
+        // Перенос уже записан: если автомобили не сохранятся, повтор не должен слать его снова.
+        setBase({ value: next, revision });
       }
-      // Машины — командой «details» (она же добавит новые номера в карточку гостя).
+      // Автомобили — командой «details» (она же добавит новые номера в карточку гостя).
       if (carsChanged) {
         const carsInput = { cars, carsToGuest };
         const key = `details:${r.id}:${revision}:${JSON.stringify(carsInput)}`;

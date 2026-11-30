@@ -93,7 +93,7 @@ export function TableCard({
   const open = !free && kind !== "closed" && main ? () => onOpen(main) : null;
   const fitOk = fit?.ok === true;
   const dim = fit !== undefined && !fitOk;
-  const soon = soonFree(model);
+  const soon = isToday && soonFree(model);
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       {/* Подбор «Скоро освободятся» подсвечивает сидящих — у них своё время. */}

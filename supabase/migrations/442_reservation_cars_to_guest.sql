@@ -16,11 +16,11 @@ declare
  bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;cn text;cars_dropped integer:=0;today date;raw_late integer;
 begin
  if p_request is null or p_action is null or p_action not in('create','walk_in','update','details','deposit','seat','move','extend','finish','cancel','no_show','revert')
-  or jsonb_typeof(i)<>'object' or octet_length(i::text)>20000 then raise exception 'Проверьте действие с бронью';end if;
+  or jsonb_typeof(i)<>'object' or octet_length(i::text)>20000 then raise exception 'Проверьте действие с резервом';end if;
  -- «Отменить» проверяет право по отменяемому действию (отмена брони — право отмены).
  a:=private.crm_hall_access(p_venue,case when p_action in('cancel','no_show') then 'crm.cancel_reservation' when p_action='revert' then 'crm.view_reservations' else 'crm.manage_reservations' end);
  -- Сначала право, потом устройство (рабочая станция заведения).
- if not private.crm_hall_device_allowed(p_venue) then raise exception 'Брони меняются только с рабочей станции заведения';end if;
+ if not private.crm_hall_device_allowed(p_venue) then raise exception 'Резервы меняются только с рабочей станции заведения';end if;
  hash:=md5(jsonb_build_object('action',p_action,'id',p_id,'revision',p_revision,'input',i)::text);
  perform pg_advisory_xact_lock(hashtextextended('crm-reservation-request:'||p_request,0));
  select * into prior from private.crm_reservation_requests where id=p_request;
@@ -34,8 +34,8 @@ begin
  actor:=coalesce(actor,'Пользователь');
 
  if p_action in('create','walk_in') then
-  if p_id is not null or coalesce(p_revision,0)<>0 then raise exception 'Проверьте действие с бронью';end if;
-  if i-array['guest','startsAt','businessDate','durationMin','partySize','tableIds','channel','wants','wishes']<>'{}' or(p_action='walk_in' and i-array['guest','partySize','tableIds']<>'{}') then raise exception 'Проверьте поля брони';end if;
+  if p_id is not null or coalesce(p_revision,0)<>0 then raise exception 'Проверьте действие с резервом';end if;
+  if i-array['guest','startsAt','businessDate','durationMin','partySize','tableIds','channel','wants','wishes']<>'{}' or(p_action='walk_in' and i-array['guest','partySize','tableIds']<>'{}') then raise exception 'Проверьте поля резерва';end if;
   tables:=private.crm_hall_table_ids(i->'tableIds');tables_changed:=true;
   n.id:=gen_random_uuid();n.account_id:=a;n.venue_id:=p_venue;n.revision:=1;n.confirmed:=true;n.voided:=false;
   n.party_size:=private.crm_hall_int(i,'partySize',1,60,'Проверьте число гостей');
@@ -43,8 +43,8 @@ begin
   if p_action='create' then
    if jsonb_typeof(i->'guest') is distinct from 'object' then raise exception 'Укажите гостя';end if;
    n.starts_at:=private.crm_hall_ts(i->'startsAt');
-   n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность брони');
-   if coalesce(i->>'channel','') not in('call','telegram','whatsapp','instagram') then raise exception 'Укажите, откуда бронь';end if;
+   n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность резерва');
+   if coalesce(i->>'channel','') not in('call','telegram','whatsapp','instagram') then raise exception 'Укажите, откуда резерв';end if;
    n.channel:=i->>'channel';n.state:='booked';
    n.wants:=private.crm_hall_wants(i->'wants');n.wishes:=private.crm_hall_text(i->'wishes',2000,'Пожелания слишком длинные');
   else
@@ -63,18 +63,18 @@ begin
   recalc:=true;
  else
   select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue for update;
-  if not found or(r.voided and p_action<>'revert') then raise exception 'Бронь недоступна. Обновите зал';end if;
-  if p_revision is distinct from r.revision then raise exception 'Бронь уже изменилась. Обновите зал';end if;
+  if not found or(r.voided and p_action<>'revert') then raise exception 'Резерв недоступен. Обновите зал';end if;
+  if p_revision is distinct from r.revision then raise exception 'Резерв уже изменился. Обновите зал';end if;
   bf:=r;n:=r;
   select array_agg(table_id order by table_id) into old_tables from public.reservation_tables where reservation_id=r.id and released_at is null;
   tables:=old_tables;
   case p_action
   when 'update' then
-   if i-array['startsAt','businessDate','durationMin','partySize','tableIds','guest','channel','wishes','confirmed','wants']<>'{}' then raise exception 'Проверьте поля брони';end if;
-   if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
-   if r.state='seated' and(i?'startsAt' or i?'tableIds') then raise exception 'Гости уже за столом — пересадите или продлите бронь';end if;
+   if i-array['startsAt','businessDate','durationMin','partySize','tableIds','guest','channel','wishes','confirmed','wants']<>'{}' then raise exception 'Проверьте поля резерва';end if;
+   if r.state not in('booked','seated') then raise exception 'Резерв уже закрыт';end if;
+   if r.state='seated' and(i?'startsAt' or i?'tableIds') then raise exception 'Гости уже за столом — пересадите или продлите резерв';end if;
    if i?'startsAt' then n.starts_at:=private.crm_hall_ts(i->'startsAt');end if;
-   if i?'durationMin' then n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность брони');end if;
+   if i?'durationMin' then n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность резерва');end if;
    if i?'partySize' then n.party_size:=private.crm_hall_int(i,'partySize',1,60,'Проверьте число гостей');end if;
    if i?'tableIds' then tables:=private.crm_hall_table_ids(i->'tableIds');end if;
    if i?'guest' then
@@ -82,12 +82,12 @@ begin
     if n.guest_id is null and r.channel<>'walk_in' then raise exception 'Укажите гостя';end if;
    end if;
    if i?'channel' then
-    if r.channel='walk_in' then if i->>'channel' is distinct from 'walk_in' then raise exception 'У посадки без брони нет канала';end if;
-    elsif coalesce(i->>'channel','') not in('call','telegram','whatsapp','instagram') then raise exception 'Укажите, откуда бронь';
+    if r.channel='walk_in' then if i->>'channel' is distinct from 'walk_in' then raise exception 'У посадки без резерва нет канала';end if;
+    elsif coalesce(i->>'channel','') not in('call','telegram','whatsapp','instagram') then raise exception 'Укажите, откуда резерв';
     else n.channel:=i->>'channel';end if;
    end if;
    if i?'wishes' then n.wishes:=private.crm_hall_text(i->'wishes',2000,'Пожелания слишком длинные');end if;
-   if i?'confirmed' then if jsonb_typeof(i->'confirmed')<>'boolean' then raise exception 'Проверьте поля брони';end if;n.confirmed:=(i->>'confirmed')::boolean;end if;
+   if i?'confirmed' then if jsonb_typeof(i->'confirmed')<>'boolean' then raise exception 'Проверьте поля резерва';end if;n.confirmed:=(i->>'confirmed')::boolean;end if;
    if i?'wants' then n.wants:=private.crm_hall_wants(i->'wants');end if;
    -- Только когда меняют время: гостя и пожелания засидевшимся записать можно.
    if r.state='seated' and(i?'startsAt' or i?'durationMin') and n.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
@@ -103,13 +103,13 @@ begin
    if tables_changed or n.business_date<>r.business_date then perform private.crm_hall_check_tables(p_venue,a,tables,n.business_date);end if;
    recalc:=true;
   when 'details' then
-   if i-array['cars','carsToGuest','hookah','rulesAck','wishes','channel','phone']<>'{}' then raise exception 'Проверьте поля брони';end if;
+   if i-array['cars','carsToGuest','hookah','rulesAck','wishes','channel','phone']<>'{}' then raise exception 'Проверьте поля резерва';end if;
    -- 442: номера машин запоминаются у гостя, только если хостес так решила (по умолчанию — да,
    -- как раньше): гость мог приехать на машине друга или на такси.
-   if i?'carsToGuest' and jsonb_typeof(i->'carsToGuest')<>'boolean' then raise exception 'Проверьте поля брони';end if;
-   if r.state not in('booked','seated','finished') then raise exception 'Бронь уже закрыта';end if;
+   if i?'carsToGuest' and jsonb_typeof(i->'carsToGuest')<>'boolean' then raise exception 'Проверьте поля резерва';end if;
+   if r.state not in('booked','seated','finished') then raise exception 'Резерв уже закрыт';end if;
    if i?'cars' then
-    if jsonb_typeof(i->'cars')<>'array' or jsonb_array_length(i->'cars')>20 or exists(select 1 from jsonb_array_elements(i->'cars')e where jsonb_typeof(e)<>'string' or length(trim(e#>>'{}')) not between 1 and 20) then raise exception 'Проверьте номера машин';end if;
+    if jsonb_typeof(i->'cars')<>'array' or jsonb_array_length(i->'cars')>20 or exists(select 1 from jsonb_array_elements(i->'cars')e where jsonb_typeof(e)<>'string' or length(trim(e#>>'{}')) not between 1 and 20) then raise exception 'Проверьте номера автомобилей';end if;
     n.cars:=array(select c from(select upper(trim(e)) c,min(o) o from jsonb_array_elements_text(i->'cars')with ordinality t(e,o) group by 1)q order by o);
    end if;
    if i?'hookah' then
@@ -118,11 +118,11 @@ begin
      or(i->'hookah'?'mix' and jsonb_typeof(i->'hookah'->'mix') not in('string','null')) or length(i->'hookah'->>'mix')>200 then raise exception 'Проверьте кальян к приходу';
     else n.hookah:=jsonb_build_object('prepare',(i->'hookah'->>'prepare')::boolean,'mix',nullif(trim(i->'hookah'->>'mix'),''));end if;
    end if;
-   if i?'rulesAck' then if jsonb_typeof(i->'rulesAck')<>'boolean' then raise exception 'Проверьте поля брони';end if;n.rules_ack:=(i->>'rulesAck')::boolean;end if;
+   if i?'rulesAck' then if jsonb_typeof(i->'rulesAck')<>'boolean' then raise exception 'Проверьте поля резерва';end if;n.rules_ack:=(i->>'rulesAck')::boolean;end if;
    if i?'wishes' then n.wishes:=private.crm_hall_text(i->'wishes',2000,'Пожелания слишком длинные');end if;
    if i?'channel' then
-    if r.channel='walk_in' then if i->>'channel' is distinct from 'walk_in' then raise exception 'У посадки без брони нет канала';end if;
-    elsif coalesce(i->>'channel','') not in('call','telegram','whatsapp','instagram') then raise exception 'Укажите, откуда бронь';
+    if r.channel='walk_in' then if i->>'channel' is distinct from 'walk_in' then raise exception 'У посадки без резерва нет канала';end if;
+    elsif coalesce(i->>'channel','') not in('call','telegram','whatsapp','instagram') then raise exception 'Укажите, откуда резерв';
     else n.channel:=i->>'channel';end if;
    end if;
    if i?'phone' and i->'phone'<>'null'::jsonb then
@@ -160,13 +160,13 @@ begin
       rules_ack_at=case when n.rules_ack then coalesce(rules_ack_at,now()) else rules_ack_at end,
       revision=revision+1,updated_at=now() where id=gg.id returning * into gg;
      insert into private.crm_guest_history(guest_id,account_id,venue_id,action,revision,before_data,after_data,actor_id,actor_name,reason)
-      values(gg.id,a,p_venue,'update',gg.revision,g_before,private.crm_guest_data(gg,p_venue),uid,actor,'Из брони');
+      values(gg.id,a,p_venue,'update',gg.revision,g_before,private.crm_guest_data(gg,p_venue),uid,actor,'Из резерва');
     end if;
    end if;
   when 'deposit' then
-   if i-array['final','reason']<>'{}' then raise exception 'Проверьте поля брони';end if;
-   if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
-   if r.deposit is null then raise exception 'У брони нет VIP-стола — депозит не считается';end if;
+   if i-array['final','reason']<>'{}' then raise exception 'Проверьте поля резерва';end if;
+   if r.state not in('booked','seated') then raise exception 'Резерв уже закрыт';end if;
+   if r.deposit is null then raise exception 'У резерва нет VIP-стола — депозит не считается';end if;
    if jsonb_typeof(i->'final') is distinct from 'number' then raise exception 'Проверьте сумму депозита';end if;
    amount:=(i->>'final')::numeric;
    if amount<0 or amount>100000000 or amount<>round(amount,2) then raise exception 'Проверьте сумму депозита';end if;
@@ -176,12 +176,12 @@ begin
   when 'seat' then
    -- late — выбор хостес, когда опоздание больше 15 минут: true — «Опоздали на N мин»,
    -- false — «Пришли вовремя, отмечаю позже». Без него опоздание не записывается.
-   if i-'late'<>'{}' or(i?'late' and jsonb_typeof(i->'late')<>'boolean') then raise exception 'Проверьте поля брони';end if;
-   if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
+   if i-'late'<>'{}' or(i?'late' and jsonb_typeof(i->'late')<>'boolean') then raise exception 'Проверьте поля резерва';end if;
+   if r.state<>'booked' then raise exception 'Резерв уже в другом состоянии. Обновите зал';end if;
    -- Сажаем только бронь текущего рабочего дня и не раньше чем за 3 часа до начала.
-   if r.business_date>private.crm_business_date(now(),tz,dsh) or now()<r.starts_at-interval '3 hours' then raise exception 'Рано отмечать приход: бронь на %',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
-   if r.business_date<private.crm_business_date(now(),tz,dsh) then raise exception 'Бронь была на % — отметьте неявку или разместите гостей без брони',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
-   if now()>=r.starts_at+make_interval(mins=>r.duration_min) then raise exception 'Время брони уже закончилось — продлите бронь перед посадкой';end if;
+   if r.business_date>private.crm_business_date(now(),tz,dsh) or now()<r.starts_at-interval '3 hours' then raise exception 'Рано отмечать приход: резерв на %',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
+   if r.business_date<private.crm_business_date(now(),tz,dsh) then raise exception 'Резерв был на % — отметьте неявку или разместите гостей без резерва',to_char(r.starts_at at time zone tz,'DD.MM HH24:MI');end if;
+   if now()>=r.starts_at+make_interval(mins=>r.duration_min) then raise exception 'Время резерва уже закончилось — продлите резерв перед посадкой';end if;
    -- Стол брони могли за это время убрать в архив или закрыть на сегодня.
    perform private.crm_hall_check_tables(p_venue,a,old_tables,r.business_date);
    n.state:='seated';n.arrived_at:=now();
@@ -192,21 +192,21 @@ begin
    -- Хостес выбрала «Пришли вовремя» там, где опоздание считалось бы: журнал так и скажет.
    if i->'late'='false'::jsonb and private.crm_recorded_late(raw_late,true)>0 then extra:=jsonb_build_object('onTime',true,'lateBy',raw_late);end if;
   when 'move' then
-   if i-'tableIds'<>'{}' then raise exception 'Проверьте поля брони';end if;
-   if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
+   if i-'tableIds'<>'{}' then raise exception 'Проверьте поля резерва';end if;
+   if r.state not in('booked','seated') then raise exception 'Резерв уже закрыт';end if;
    tables:=private.crm_hall_table_ids(i->'tableIds');tables_changed:=tables is distinct from old_tables;
    if not tables_changed then raise exception 'Выберите другой стол';end if;
    perform private.crm_hall_check_tables(p_venue,a,tables,r.business_date);
    recalc:=true;
   when 'extend' then
-   if i-'durationMin'<>'{}' then raise exception 'Проверьте поля брони';end if;
-   if r.state not in('booked','seated') then raise exception 'Бронь уже закрыта';end if;
-   n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность брони');
+   if i-'durationMin'<>'{}' then raise exception 'Проверьте поля резерва';end if;
+   if r.state not in('booked','seated') then raise exception 'Резерв уже закрыт';end if;
+   n.duration_min:=private.crm_hall_int(i,'durationMin',30,900,'Проверьте продолжительность резерва');
    if r.state='seated' and r.starts_at+make_interval(mins=>n.duration_min)<=now() then raise exception 'Новое время окончания уже прошло';end if;
    recalc:=true;
   when 'finish' then
-   if i-'finishedAt'<>'{}' then raise exception 'Проверьте поля брони';end if;
-   if r.state<>'seated' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
+   if i-'finishedAt'<>'{}' then raise exception 'Проверьте поля резерва';end if;
+   if r.state<>'seated' then raise exception 'Резерв уже в другом состоянии. Обновите зал';end if;
    n.state:='finished';n.finished_at:=now();
    -- Стол прошлого дня без времени ухода записал бы уход «сейчас» — спустя дни.
    if not i?'finishedAt' and r.business_date<today then raise exception 'Укажите, во сколько ушли гости';end if;
@@ -222,23 +222,23 @@ begin
     if n.finished_at<date_trunc('minute',r.arrived_at) then raise exception 'Гости не могли уйти раньше, чем пришли (%)',to_char(r.arrived_at at time zone tz,'HH24:MI');end if;
     if n.finished_at>now() then raise exception 'Время ухода ещё не наступило';end if;
     if n.finished_at>=private.crm_business_day_end(r.business_date,tz,dsh) then
-     raise exception 'Время ухода — не позже конца рабочего дня брони (%)',to_char(private.crm_business_day_end(r.business_date,tz,dsh) at time zone tz,'DD.MM HH24:MI');end if;
+     raise exception 'Время ухода — не позже конца рабочего дня резерва (%)',to_char(private.crm_business_day_end(r.business_date,tz,dsh) at time zone tz,'DD.MM HH24:MI');end if;
     select max(x.since) into nxt from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null;
     if n.finished_at<date_trunc('minute',nxt) then raise exception 'Гостей пересадили за этот стол в % — уйти раньше они не могли',to_char(nxt at time zone tz,'HH24:MI');end if;
     n.finished_at:=greatest(n.finished_at,r.arrived_at,nxt);
     extra:=jsonb_build_object('backdated',true,'left',to_char(n.finished_at at time zone tz,'HH24:MI'));
    end if;
   when 'cancel','no_show' then
-   if i-'reason'<>'{}' then raise exception 'Проверьте поля брони';end if;
-   if r.state<>'booked' then raise exception 'Бронь уже в другом состоянии. Обновите зал';end if;
+   if i-'reason'<>'{}' then raise exception 'Проверьте поля резерва';end if;
+   if r.state<>'booked' then raise exception 'Резерв уже в другом состоянии. Обновите зал';end if;
    -- Неявка — только когда время брони наступило: случайное нажатие днём не записывает
    -- гостю «не пришёл» на вечернюю бронь.
-   if p_action='no_show' and now()<r.starts_at then raise exception 'Неявку можно отметить после начала брони';end if;
+   if p_action='no_show' and now()<r.starts_at then raise exception 'Неявку можно отметить после начала резерва';end if;
    reason:=private.crm_hall_text(i->'reason',500,'Причина слишком длинная');
    if reason is not null then extra:=jsonb_build_object('reason',reason);end if;
    n.state:=case p_action when 'cancel' then 'cancelled' else 'no_show' end;
   when 'revert' then
-   if i<>'{}' then raise exception 'Проверьте поля брони';end if;
+   if i<>'{}' then raise exception 'Проверьте поля резерва';end if;
    -- «Отменить» — последнее изменение брони (подробности и депозит не в счёт), если это
    -- посадка, создание, закрытие стола, отмена брони или неявка, сделанные этим же
    -- человеком не раньше 5 минут назад.
@@ -249,7 +249,7 @@ begin
     raise exception 'Отменить можно только своё последнее действие в течение 5 минут';
    end if;
    if not public.has_permission(case when target.action in('cancel','no_show') then 'crm.cancel_reservation' else 'crm.manage_reservations' end) then
-    raise exception '%',case when target.action in('cancel','no_show') then 'Нет права отменять брони' else 'Нет права менять брони' end;
+    raise exception '%',case when target.action in('cancel','no_show') then 'Нет права отменять резервы' else 'Нет права менять резервы' end;
    end if;
    case target.action
    when 'seat' then n.state:='booked';n.arrived_at:=null;n.late_min:=null;

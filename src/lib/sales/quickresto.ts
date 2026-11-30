@@ -39,6 +39,7 @@ export function salesSource(
     module: string,
     id?: number,
     filters?: unknown[],
+    options: { missingOk?: boolean } = {},
   ) => {
     const password = decryptSecret({
       encrypted: connection.password_encrypted,
@@ -75,6 +76,12 @@ export function salesSource(
           ? Math.max(30000, Math.min(delay, 15 * 60000))
           : 60000,
       );
+    }
+    // Карточки, которой нет, Quick Resto отвечает страницей ошибки Tomcat с кодом 500
+    // (проверено 30.11.2026 на клиенте). Вызывающий отличает это от сбоя сам.
+    if (options.missingOk && response.status === 500) {
+      await response.body?.cancel();
+      return null;
     }
     if (!response.ok)
       throw new Error(`Quick Resto: ошибка чтения (${response.status})`);
@@ -123,6 +130,32 @@ export function salesSource(
     staff: guestPage,
     guests: guestPage,
     guestGroups: () => publicRead("crm.customer.group"),
+    // Накопления бонусов всех клиентов по убыванию id операции (статистика клиентов,
+    // src/lib/guests/qr-stats.ts).
+    accrualPage: (start: number, count: number) => {
+      if (
+        !Number.isSafeInteger(start) ||
+        start < 0 ||
+        !Number.isSafeInteger(count) ||
+        count < 1 ||
+        count > 5000
+      )
+        throw new Error("Проверьте страницу накоплений");
+      return backRead("crm.customer.accrual/select", {
+        start,
+        count,
+        businessDayOffsetInMs: settings.day_start_hour * 3600000,
+        timeZone: 0,
+      });
+    },
+    // Карточка клиента (дата регистрации createTime); null — клиента нет.
+    customer: (id: number) => {
+      if (!Number.isSafeInteger(id) || id <= 0)
+        throw new Error("Проверьте клиента Quick Resto");
+      return publicRead("crm.customer", id, undefined, {
+        missingOk: true,
+      }) as Promise<Record<string, unknown> | null>;
+    },
     supplyCompanies: () => publicRead("warehouse.store"),
     supplyPage: (start: number) => {
       if (!Number.isSafeInteger(start) || start < 0)

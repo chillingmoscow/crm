@@ -48,4 +48,4 @@ jobs:
         run: node scripts/test-stock-deduction-rules.mjs
       - name: Stock shortage allocation
         # vm-modules нужен интеграционным тестам, которые грузят настоящий модуль в vm (nomenclature-sync).
-        run: node --test --experimental-strip-types --experimental-vm-modules src/lib/stock/*.test.mts src/lib/inventory/*.test.mts src/components/shared/nav-sections.test.mts
+        run: node --test --experimental-strip-types --experimental-vm-modules src/lib/stock/*.test.mts src/lib/inventory/*.test.mts src/lib/guests/*.test.mts src/components/shared/nav-sections.test.mts

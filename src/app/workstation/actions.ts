@@ -2,13 +2,13 @@
 
 import { cookies } from "next/headers";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
-import { WS_KEY_COOKIE, WS_REQUEST_COOKIE } from "@/lib/workstation/key";
+import { WS_KEY_COOKIE } from "@/lib/workstation/key";
 import { closeStationSession, openPinSession, readStation } from "@/lib/workstation/session";
 
 /** Вход в работу по ПИНу. После успеха клиент сам переходит в «Зал». */
 export async function loginWithPin(pin: string): Promise<ActionResult<void>> {
   return actionResult(async () => {
-    if (!/^\d{4,8}$/.test(pin)) throw new Error("ПИН — от 4 до 8 цифр");
+    if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
     const result = await openPinSession(pin);
     if (!result.ok) throw new Error(result.error);
   }, "Не удалось войти по ПИНу");
@@ -52,5 +52,4 @@ export async function dropStationKey(): Promise<void> {
   await closeStationSession("manual");
   const store = await cookies();
   store.delete(WS_KEY_COOKIE);
-  store.delete(WS_REQUEST_COOKIE);
 }

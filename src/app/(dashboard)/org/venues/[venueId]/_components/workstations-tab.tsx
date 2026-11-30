@@ -4,20 +4,13 @@ import { useState, useTransition } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatDayMonthTime } from "@/lib/format/date";
-import {
-  decideWorkstationRequest,
-  findWorkstationRequest,
-  listWorkstations,
-  revokeWorkstation,
-} from "../workstation-actions";
-import type { WorkstationRequest, WorkstationRow } from "../workstation-read";
+import { listWorkstations, revokeWorkstation } from "../workstation-actions";
+import type { WorkstationRow } from "../workstation-read";
 
 const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone }> = {
   pending: { label: "Ждёт подключения", tone: "warning" },
@@ -52,54 +45,12 @@ export function WorkstationsTab({
   const [stations, setStations] = useState<WorkstationRow[] | null>(initialStations);
   const [reloading, startReload] = useTransition();
   const [reloadError, setReloadError] = useState<string | null>(null);
-  const [code, setCode] = useState("");
-  const [request, setRequest] = useState<WorkstationRequest | null>(null);
-  const [name, setName] = useState("");
-  const [findError, setFindError] = useState<string | null>(null);
-  const [finding, startFind] = useTransition();
-  const [deciding, startDecide] = useTransition();
   const [revokeTarget, setRevokeTarget] = useState<WorkstationRow | null>(null);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [revoking, startRevoke] = useTransition();
 
   const when = (value: string | null) => (value ? formatDayMonthTime(value, new Date(), timezone) : null);
   const activeCount = (stations ?? []).filter((s) => s.status === "active").length;
-
-  const find = () => {
-    setFindError(null);
-    setRequest(null);
-    startFind(async () => {
-      try {
-        const res = unwrapAction(await findWorkstationRequest(venueId, code));
-        if (res.request) {
-          setRequest(res.request);
-          setName(res.request.name);
-        } else {
-          setFindError(res.error);
-        }
-      } catch (e) {
-        setFindError(e instanceof Error ? e.message : "Не удалось найти запрос");
-      }
-    });
-  };
-
-  const decide = (approve: boolean) => {
-    if (!request) return;
-    startDecide(async () => {
-      try {
-        setStations(unwrapAction(await decideWorkstationRequest(venueId, request.requestId, approve, name)));
-        toast.success(approve ? `Станция «${name.trim()}» подключена` : "Запрос отклонён");
-        setRequest(null);
-        setCode("");
-        setName("");
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Не удалось обработать запрос");
-        // Запрос мог истечь или быть обработан: убираем карточку и перечитываем список.
-        setRequest(null);
-        void listWorkstations(venueId).then((r) => r.ok && setStations(r.data));
-      }
-    });
-  };
 
   const reload = () => {
     setReloadError(null);
@@ -126,66 +77,6 @@ export function WorkstationsTab({
 
   return (
     <div className="flex flex-col gap-5">
-      <ProfileSection
-        title="Подключить компьютер"
-        description="Откройте на компьютере заведения страницу /workstation и введите здесь код с его экрана"
-      >
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (code.trim().length === 4 && !finding) find();
-          }}
-        >
-          <Field label="Код с экрана компьютера" error={findError ?? undefined} className="w-full max-w-[260px]">
-            {(control) => (
-              <Input
-                {...control}
-                inputMode="numeric"
-                autoComplete="off"
-                maxLength={4}
-                placeholder="0000"
-                value={code}
-                onChange={(e) => {
-                  setCode(e.target.value.replace(/\D/g, "").slice(0, 4));
-                  setFindError(null);
-                  setRequest(null);
-                }}
-              />
-            )}
-          </Field>
-          <Button type="submit" variant="outline" disabled={code.length !== 4 || finding}>
-            {finding ? "Ищем…" : "Найти запрос"}
-          </Button>
-        </form>
-
-        {request && (
-          <div className="flex flex-col gap-4 rounded-lg border p-4">
-            <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
-              <dt className="text-muted-foreground">Название на экране</dt>
-              <dd className="font-medium">{request.name}</dd>
-              <dt className="text-muted-foreground">Внешний адрес</dt>
-              <dd className="tabular-nums">{request.ip ?? "не определён"}</dd>
-              <dt className="text-muted-foreground">Запрос отправлен</dt>
-              <dd>{when(request.createdAt)}</dd>
-            </dl>
-            <Field label="Название станции" className="max-w-[360px]">
-              {(control) => (
-                <Input {...control} maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
-              )}
-            </Field>
-            <div className="flex flex-wrap gap-2">
-              <Button disabled={deciding || !name.trim()} onClick={() => decide(true)}>
-                {deciding ? "Сохраняем…" : "Подтвердить"}
-              </Button>
-              <Button variant="outline" disabled={deciding} onClick={() => decide(false)}>
-                Отклонить
-              </Button>
-            </div>
-          </div>
-        )}
-      </ProfileSection>
-
       <ProfileSection title="Рабочие станции" description={`Активных станций: ${activeCount}`}>
         {stations === null ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -196,7 +87,7 @@ export function WorkstationsTab({
           </div>
         ) : stations.length === 0 ? (
           <p className="text-[13px] text-muted-foreground">
-            Станций пока нет. Подключите первый компьютер по коду с его экрана
+            Станций пока нет
           </p>
         ) : (
           <ul className="flex flex-col divide-y">

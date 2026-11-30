@@ -25,13 +25,6 @@ export type WorkstationRow = {
   codeExpiresAt: string | null;
 };
 
-export type WorkstationRequest = {
-  requestId: string;
-  name: string;
-  ip: string | null;
-  createdAt: string;
-};
-
 /** Право и «не ограниченная роль» проверяет сама функция: отказ приходит русским текстом. */
 export async function readWorkstations(venueId: string): Promise<WorkstationRow[]> {
   const supabase = await createClient();

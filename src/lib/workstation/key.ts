@@ -7,7 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
  * сам секрет туда не попадает. Модуль без зависимостей от Next — его гоняют
  * под `node --test`, а серверная часть живёт в `session.ts`.
  */
-export { WS_KEY_COOKIE, WS_REQUEST_COOKIE } from "./cookie-names.ts";
+export { WS_KEY_COOKIE } from "./cookie-names.ts";
 /** 400 дней — предел срока cookie в браузерах. */
 export const WS_KEY_MAX_AGE = 400 * 24 * 60 * 60;
 

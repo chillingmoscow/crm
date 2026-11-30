@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   WS_KEY_COOKIE,
   WS_KEY_MAX_AGE,
-  WS_REQUEST_COOKIE,
   formatStationCookie,
   hashSecret,
   newSecret,
@@ -15,7 +14,6 @@ const UUID = "3f2b8c1e-9d4a-4e6b-8a7c-1b2d3e4f5a6b";
 
 test("константы cookie", () => {
   assert.equal(WS_KEY_COOKIE, "ws_key");
-  assert.equal(WS_REQUEST_COOKIE, "ws_req");
   assert.equal(WS_KEY_MAX_AGE, 400 * 24 * 60 * 60);
 });
 

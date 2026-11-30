@@ -281,8 +281,11 @@ const SOURCES: Record<AttentionKind, Source> = {
     ]);
     if (settings.error) throw new Error(settings.error.message);
     const staffPins = new Map(staff.map((r) => [r.user_id, r.terminal_pin]));
+    // ПИН подменного меняют на его странице в «Зарплате» — без доступа к ней подменных не
+    // показываем: пункт звал бы туда, где их не исправить.
+    const canEditCasualPins = ctx.permissions.has("payroll.view");
     const names = peopleWithoutPin({
-      employees,
+      employees: canEditCasualPins ? employees : employees.filter((e) => !e.casual),
       staffPins,
       marks: (id) => {
         const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from);

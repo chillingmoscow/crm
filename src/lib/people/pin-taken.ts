@@ -7,7 +7,7 @@ import {
   withBackOfficeSession,
 } from "@/app/(dashboard)/inventory/actions-shared";
 import { callQuickRestoBackOfficeData } from "@/lib/integrations/quickresto/client";
-import { pickFreePin } from "./pin";
+import { freePins } from "./pin";
 
 // Занятые ПИНы читает только сервер: чужие ПИНы в браузер не уходят, клиент получает
 // один свободный.
@@ -77,7 +77,8 @@ export async function quickRestoTakenPins(accountId: string): Promise<Set<string
   throw new Error("Слишком большой список сотрудников Quick Resto");
 }
 
-/** Случайный ПИН, свободный в `taken`: криптостойкий источник случайности. */
+/** Случайный ПИН, свободный в `taken`: индекс — криптостойко. */
 export function pickFreePinSecure(taken: ReadonlySet<string>) {
-  return pickFreePin(taken, () => randomInt(0, 1_000_000) / 1_000_000);
+  const free = freePins(taken);
+  return free[randomInt(free.length)];
 }

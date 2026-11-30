@@ -64,14 +64,14 @@ export function CasualPinDialog({
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (trimmed !== "" && !/^\d{4}$/.test(trimmed)) {
+    if (!/^\d{4}$/.test(trimmed)) {
       setError("ПИН — 4 цифры");
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      unwrapAction(await updateCasualPin({ employeeId, pin: trimmed || null }));
+      unwrapAction(await updateCasualPin({ employeeId, pin: trimmed }));
       toast.success("ПИН сохранён. Поменяйте его и в кассе Quick Resto");
       onOpenChange(false);
       await onSaved();
@@ -123,7 +123,7 @@ export function CasualPinDialog({
             <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
               Отмена
             </Button>
-            <Button type="submit" disabled={busy || trimmed === (pin ?? "")}>
+            <Button type="submit" disabled={busy || trimmed === "" || trimmed === (pin ?? "")}>
               {saving ? "Сохраняем…" : "Сохранить"}
             </Button>
           </DialogFooter>

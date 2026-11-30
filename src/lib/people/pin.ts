@@ -8,16 +8,25 @@ export function isStationPin(pin: string | null | undefined): pin is string {
 }
 
 /**
- * Случайный свободный ПИН: 4 цифры, не из `taken` и не «0000». `random` — число из [0, 1)
- * (`Math.random` или криптостойкий источник). Свободных нет — ошибка.
+ * Свободные ПИНы для выдачи: 1000–9999 (без ведущего нуля — так их выдаёт и принимает касса
+ * Quick Resto), не из `taken`. Свободных нет — ошибка.
  */
-export function pickFreePin(taken: ReadonlySet<string>, random: () => number): string {
+export function freePins(taken: ReadonlySet<string>): string[] {
   const free: string[] = [];
-  for (let i = 1; i < 10000; i++) {
-    const pin = String(i).padStart(4, "0");
+  for (let i = 1000; i < 10000; i++) {
+    const pin = String(i);
     if (!taken.has(pin)) free.push(pin);
   }
   if (!free.length) throw new Error("Свободных ПИНов не осталось");
+  return free;
+}
+
+/**
+ * Случайный свободный ПИН из `freePins`. `random` — число из [0, 1) (`Math.random` в тестах;
+ * на сервере — `pickFreePinSecure`, он берёт индекс криптостойко).
+ */
+export function pickFreePin(taken: ReadonlySet<string>, random: () => number): string {
+  const free = freePins(taken);
   const index = Math.min(free.length - 1, Math.max(0, Math.floor(random() * free.length)));
   return free[index];
 }

@@ -1,4 +1,5 @@
 "use server";
+import { chunk } from "@/lib/supabase/fetch-all";
 import { payrollMonthRange } from "@/lib/payroll/month-range";
 import { slimOverviewAccrual } from "@/lib/payroll/accrual-slim";
 import { queuePayroll } from "@/lib/payroll/sync";
@@ -159,14 +160,33 @@ async function loadPayrollData(
   const manager = s.permissions.includes("payroll.view");
   const single = employeeUserId !== undefined;
   const employeesRequest = (async () => {
+    // ПИН подменного (и журнал заведения в Quick Resto, где он тоже есть) пользователю не
+    // читается (470): строки — его клиентом под RLS, ПИН — сервером, и в браузер он уходит
+    // только тому, кто меняет данные сотрудников (как в списке сотрудников).
     let query = s.db
       .from<PayrollData["employees"]>("payroll_employees")
-      .select("*")
+      .select(PAYROLL_EMPLOYEE_COLUMNS)
       .eq("venue_id", s.venueId);
     if (single) query = query.eq("local_user_id", employeeUserId);
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    const employees = data ?? [];
+    const casualIds = (data ?? []).filter((e) => e.casual).map((e) => e.id);
+    const pins = new Map<string, string | null>();
+    for (const ids of chunk(casualIds, 200)) {
+      const r = await s.admin
+        .from<{ id: string; quickresto_pin: string | null }[]>("payroll_employees")
+        .select("id,quickresto_pin")
+        .eq("venue_id", s.venueId)
+        .in("id", ids);
+      if (r.error) throw new Error(r.error.message);
+      for (const row of r.data ?? []) pins.set(row.id, row.quickresto_pin);
+    }
+    const showPins = s.permissions.includes("people.edit_staff");
+    const employees = (data ?? []).map((e) => ({
+      ...e,
+      has_quickresto_pin: Boolean(pins.get(e.id)),
+      quickresto_pin: showPins ? (pins.get(e.id) ?? null) : null,
+    }));
     const profileIds = [...new Set(employees.flatMap((e) => e.local_user_id ? [e.local_user_id] : []))];
     if (!profileIds.length) return employees;
     const photos = await s.client.from("profiles").select("id,avatar_url").in("id", profileIds);
@@ -725,6 +745,10 @@ async function queueDecidedDays(
     );
   if (dates.length) await queuePayroll(s.accountId, s.venueId, dates);
 }
+/** Колонки payroll_employees, открытые пользователю (470): все, кроме ПИНа подменного и журнала Quick Resto. */
+const PAYROLL_EMPLOYEE_COLUMNS =
+  "id,account_id,venue_id,quickresto_id,name,local_user_id,role_name,model_id,hired_on,experience_offset_months,active,opening_balance,opening_confirmed,role_id,quickresto_guest_id,quickresto_bonus_account_id,casual,quickresto_lease_until,payout_schedule";
+
 export async function refreshPayroll(from: string, to: string) {
   const s = await scope("payroll.sync");
   const sales = await s.admin

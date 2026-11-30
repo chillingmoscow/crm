@@ -38,8 +38,10 @@ export type PayEmployee = {
   hired_on: string | null;
   experience_offset_months: number;
   casual?: boolean;
-  /** PIN кассы разового, выданный при заведении в Quick Resto. */
+  /** ПИН кассы и станции подменного; в браузер — только с people.edit_staff (иначе null). */
   quickresto_pin?: string | null;
+  /** ПИН у подменного есть (само значение может быть скрыто). */
+  has_quickresto_pin?: boolean;
   attendance_source?: AttendanceSource;
   /** График выплат (план выплат); по умолчанию «Основной». */
   payout_schedule?: "main" | "cleaner" | "transfer";

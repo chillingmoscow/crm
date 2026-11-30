@@ -853,7 +853,7 @@ function Conditions({
     .toISOString()
     .slice(0, 10);
   const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from);
-  const withCode = Boolean(employee.casual && employee.quickresto_id !== null && employee.quickresto_pin);
+  const withCode = Boolean(employee.casual && employee.quickresto_id !== null && (employee.has_quickresto_pin ?? employee.quickresto_pin));
   const fact =
     source === "excluded"
       ? "Не участвует в зарплатном учёте"

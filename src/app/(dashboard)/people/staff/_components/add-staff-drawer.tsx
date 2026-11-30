@@ -110,7 +110,9 @@ function useCasualCreate(roles: Role[], onIssued: (value: CasualIssued) => void)
         : await createCasualEmployee({ firstName, lastName, roleId, chatInvites, telegramId: tg });
       if (result.id) setSavedId(result.id);
       if (!result.pin) {
-        setError(result.error ?? "Quick Resto не ответил");
+        // Связан с сотрудником кассы, чей ПИН в заведении занят: заведён без ПИНа (notice).
+        if (!result.error && result.notice) router.refresh();
+        setError(result.error ?? result.notice ?? "Quick Resto не ответил");
         return;
       }
       router.refresh();

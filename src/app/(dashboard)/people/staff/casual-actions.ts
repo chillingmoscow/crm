@@ -33,7 +33,7 @@ const nameSchema = z.object({
 
 async function provision(id: string, chatInvites: boolean): Promise<CasualResult> {
   try {
-    const { pin } = await provisionCasualQuickResto(id);
+    const { pin, warning } = await provisionCasualQuickResto(id);
     // Разовых в чаты зовут только по переключателю в форме (по умолчанию
     // выключен). Учётной записи у разового нет — в журнале приглашений он
     // записан идентификатором своей записи в зарплате.
@@ -54,7 +54,7 @@ async function provision(id: string, chatInvites: boolean): Promise<CasualResult
           })
         : "Приглашения в чаты Telegram не отправлены — пригласите сотрудника вручную";
     }
-    return { id, pin, error: null, notice };
+    return { id, pin, error: null, notice: [warning, notice].filter(Boolean).join(" · ") || null };
   } catch (e) {
     console.error("[provisionCasual] Quick Resto provisioning failed:", e);
     return { id, pin: null, error: `Не удалось завести сотрудника в Quick Resto: ${quickRestoReason(e)}` };
@@ -162,9 +162,13 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
 
   const supabase = await createClient();
   const db = asLooseDb(supabase);
-  const [venue, employee] = await Promise.all([
-    supabase.rpc("get_active_venue_id"),
-    db
+  const venue = await supabase.rpc("get_active_venue_id");
+  const venueId = venue.data as string | null;
+  if (!venueId) return { userId: null, issuedPin: null, notice: null, error: "Не выбрано заведение" };
+  // ПИН и журнал заведения в Quick Resto пользователю не читаются (470) — сервером, за
+  // проверкой прав выше и в пределах активного заведения.
+  const [employee] = await Promise.all([
+    asLooseDb(createAdminClient())
       .from<{
         id: string;
         casual: boolean;
@@ -175,10 +179,9 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
       }>("payroll_employees")
       .select("id,casual,local_user_id,role_id,quickresto_pin,quickresto_provisioning")
       .eq("id", value.employeeId)
+      .eq("venue_id", venueId)
       .maybeSingle(),
   ]);
-  const venueId = venue.data as string | null;
-  if (!venueId) return { userId: null, issuedPin: null, notice: null, error: "Не выбрано заведение" };
   if (!employee.data?.casual || employee.data.local_user_id)
     return { userId: null, issuedPin: null, notice: null, error: "Подменный сотрудник не найден" };
   // Те же условия, что проверит база, — до создания учётной записи: откат
@@ -216,8 +219,9 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
         return { userId: null, issuedPin: null, notice: null, error: errorText(names.error, "Не удалось подготовить заведение в Quick Resto") };
     }
     try {
-      const { pin } = await provisionCasualQuickResto(value.employeeId);
+      const { pin, warning } = await provisionCasualQuickResto(value.employeeId);
       if (!employee.data.quickresto_pin) issuedPin = pin;
+      if (warning) notices.push(warning);
     } catch (e) {
       console.error("[convertCasualToStaff] Quick Resto provisioning failed:", e);
       const reason = quickRestoReason(e);
@@ -350,10 +354,16 @@ export async function dismissCasualEmployee(input: {
 // рабочей станции. Меняют те, кто меняет данные сотрудников (как ПИН штатного); в кассе его
 // меняют вручную. Занятый в заведении или не из 4 цифр отклоняет база (467) — её текст
 // показывается как есть. Значение ПИНа в журнал не пишется.
+//
+// Журнал заведения в Quick Resto хранит ПИН (шаг employee.pin): пока заведение не доведено,
+// ПИН не меняем — довод записал бы поверх свой; после — новый ПИН пишется и в журнал, чтобы
+// повторный проход не вернул старый. Очистить ПИН нельзя: без ПИНа повторное заведение
+// подобрало бы подменному новый ПИН в кассе.
 export async function updateCasualPin(input: { employeeId: string; pin: string | null }): Promise<ActionResult> {
   return actionResult(async () => {
     const employeeId = z.string().uuid("Сотрудник не найден").parse(input.employeeId);
-    const pin = input.pin?.trim() || null;
+    const pin = input.pin?.trim() ?? "";
+    if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — 4 цифры");
     const supabase = await createClient();
     const [can, venue] = await Promise.all([getCachedPermissionChecker(), supabase.rpc("get_active_venue_id")]);
     if (!can("people.edit_staff")) throw new Error("Нет права редактировать сотрудников");
@@ -361,9 +371,12 @@ export async function updateCasualPin(input: { employeeId: string; pin: string |
     if (!venueId) throw new Error("Выберите заведение");
     // Запись подменного читается и пишется сервером: право проверено выше, заведение — в условии.
     const db = asLooseDb(createAdminClient());
+    type Ledger = { complete?: boolean; steps?: Record<string, { state?: string; pin?: string } | undefined> };
     const current = await db
-      .from<{ id: string; quickresto_lease_until: string | null }>("payroll_employees")
-      .select("id,quickresto_lease_until")
+      .from<{ id: string; quickresto_pin: string | null; quickresto_lease_until: string | null; quickresto_provisioning: Ledger | null }>(
+        "payroll_employees",
+      )
+      .select("id,quickresto_pin,quickresto_lease_until,quickresto_provisioning")
       .eq("id", employeeId)
       .eq("venue_id", venueId)
       .eq("casual", true)
@@ -373,9 +386,17 @@ export async function updateCasualPin(input: { employeeId: string; pin: string |
     if (!current.data) throw new Error("Подменный не найден в заведении");
     if (current.data.quickresto_lease_until && Date.parse(current.data.quickresto_lease_until) > Date.now())
       throw new Error("Подменного сейчас заводят в Quick Resto — повторите через минуту");
+    const ledger = current.data.quickresto_provisioning;
+    if (ledger?.steps && Object.keys(ledger.steps).length > 0 && !ledger.complete)
+      throw new Error("Заведение подменного в Quick Resto не доведено — сначала завершите его, потом меняйте ПИН");
+    if (pin === current.data.quickresto_pin) return;
+    const employeeStep = ledger?.steps?.employee;
+    const provisioning = employeeStep
+      ? { ...ledger, steps: { ...ledger!.steps, employee: { ...employeeStep, pin } } }
+      : undefined;
     const updated = await db
       .from<{ id: string }[]>("payroll_employees")
-      .update({ quickresto_pin: pin })
+      .update({ quickresto_pin: pin, ...(provisioning ? { quickresto_provisioning: provisioning } : {}) })
       .eq("id", employeeId)
       .eq("venue_id", venueId)
       .eq("casual", true)

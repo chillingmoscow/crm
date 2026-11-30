@@ -1,22 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isStationPin, peopleWithoutPin, pickFreePin } from "./pin.ts";
+import { freePins, isStationPin, peopleWithoutPin, pickFreePin } from "./pin.ts";
 
+// Все ПИНы, которые выдаёт подбор: 1000–9999.
 const allPins = () => {
   const pins = new Set<string>();
-  for (let i = 0; i < 10000; i++) pins.add(String(i).padStart(4, "0"));
+  for (let i = 1000; i < 10000; i++) pins.add(String(i));
   return pins;
 };
 
-test("pickFreePin: всегда 4 цифры, не занятый и не «0000»", () => {
-  const taken = new Set(["1234", "5555"]);
+test("pickFreePin: всегда 4 цифры без ведущего нуля и не занятый", () => {
+  const taken = new Set(["1000", "1234", "5555", "9999"]);
   for (const r of [0, 0.0001, 0.1234, 0.5, 0.9999, 0.999999999]) {
     const pin = pickFreePin(taken, () => r);
-    assert.match(pin, /^\d{4}$/);
+    assert.match(pin, /^[1-9]\d{3}$/);
     assert.ok(!taken.has(pin));
-    assert.notEqual(pin, "0000");
   }
+  assert.equal(pickFreePin(taken, () => 0), "1001");
+  assert.equal(pickFreePin(taken, () => 0.999999999), "9998");
+});
+
+test("freePins: 9 000 вариантов, ни одного с ведущим нулём", () => {
+  const free = freePins(new Set());
+  assert.equal(free.length, 9000);
+  assert.ok(free.every((pin) => /^[1-9]\d{3}$/.test(pin)));
 });
 
 test("pickFreePin: остался один свободный — его и отдаёт", () => {
@@ -25,22 +33,20 @@ test("pickFreePin: остался один свободный — его и от
   for (const r of [0, 0.5, 0.999]) assert.equal(pickFreePin(taken, () => r), "4821");
 });
 
-test("pickFreePin: «0000» свободным не считается", () => {
-  const taken = allPins();
-  taken.delete("0000");
-  assert.throws(() => pickFreePin(taken, () => 0), /Свободных ПИНов не осталось/);
+test("pickFreePin: ПИНы с ведущим нулём не выдаются, даже если свободны", () => {
+  // Свободны только 0000–0999 — выдавать нечего.
+  assert.throws(() => pickFreePin(allPins(), () => 0), /Свободных ПИНов не осталось/);
 });
 
-test("pickFreePin: все 9 999 заняты — ошибка", () => {
+test("pickFreePin: все 9 000 заняты — ошибка", () => {
   const taken = allPins();
-  taken.delete("0000");
-  assert.equal(taken.size, 9999);
+  assert.equal(taken.size, 9000);
   assert.throws(() => pickFreePin(taken, Math.random), /Свободных ПИНов не осталось/);
 });
 
 test("pickFreePin: занятые не из 4 цифр не мешают", () => {
   const taken = new Set(["12345", "", "abcd"]);
-  assert.match(pickFreePin(taken, Math.random), /^\d{4}$/);
+  assert.match(pickFreePin(taken, Math.random), /^[1-9]\d{3}$/);
 });
 
 test("isStationPin: только ровно 4 цифры", () => {

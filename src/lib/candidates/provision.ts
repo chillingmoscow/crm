@@ -317,16 +317,16 @@ export async function provisionCandidateHire(hireId: string) {
       h.provisioning.employee = { state: "done", id: employeeId };
       await save();
     } else {
-      if (!h.provisioning.employee?.pin) {
+      // ПИН свободный и в кассе, и в заведении: приём кладёт его в ПИН сотрудника заведения,
+      // а занятый там ПИН база не примет (467) и откатит приём. Проверяем перед самым
+      // созданием в кассе: ПИН из журнала прошлой попытки мог за это время занять другой.
+      const venueTaken = await venueTakenPins(h.input.venue_id, db);
+      const prepared = h.provisioning.employee;
+      if (!prepared?.pin || (prepared.state === "prepared" && venueTaken.has(prepared.pin))) {
         const employees = await rows("personnel.employee/select", {
           showDeleted: "true",
         });
-        // Свободный и в кассе, и в заведении: приём кладёт его в ПИН сотрудника заведения,
-        // а занятый там ПИН база не примет (467) и откатит приём.
-        const used = new Set([
-          ...employees.map((e) => String(e.pin ?? "")),
-          ...(await venueTakenPins(h.input.venue_id, db)),
-        ]);
+        const used = new Set([...employees.map((e) => String(e.pin ?? "")), ...venueTaken]);
         const pin = pickFreePinSecure(used);
         h.provisioning.employee = { state: "prepared", pin };
         await save();

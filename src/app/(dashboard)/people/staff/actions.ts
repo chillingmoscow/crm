@@ -330,7 +330,12 @@ export async function generateStaffPin(venueId: string): Promise<ActionResult<st
     if (!accountId || !venueId || venue.data !== venueId) throw new Error("Выберите заведение");
     const [inVenue, inQuickResto] = await Promise.all([
       venueTakenPins(venueId),
-      quickRestoTakenPins(accountId),
+      quickRestoTakenPins(accountId).catch((error) => {
+        console.error("[generateStaffPin] Quick Resto:", error);
+        throw new Error(
+          "Quick Resto не ответил — не удалось проверить, свободен ли ПИН в кассе. Повторите позже или введите ПИН вручную",
+        );
+      }),
     ]);
     return pickFreePinSecure(new Set([...inVenue, ...inQuickResto]));
   }, "Не удалось подобрать ПИН. Попробуйте ещё раз");

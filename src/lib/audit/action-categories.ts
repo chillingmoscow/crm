@@ -36,7 +36,7 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
   // `_sent`: напоминание прочитать (`kb_page.reminder_sent`), оповещения
   // кассы и гостей (`cash.control.alert_sent`, `crm.guest.notification_sent`).
   // `.rows_added` — в план выплат дописаны сотрудники (`payroll.payout_plan.rows_added`).
-  created: [".created", ".requested", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added"],
+  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added"],
   // Приём в команду (сотрудник, кандидат) и увольнение с закрытием доступов.
   // `.ended` — официальное увольнение (`payroll.official_employment.ended`),
   // `.converted_to_staff` — перевод разового в штат.

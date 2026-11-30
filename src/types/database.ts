@@ -3458,6 +3458,7 @@ export type Database = {
           id: string
           name: string
           permission_template: string | null
+          requires_medical_book: boolean
           updated_at: string
           updated_by: string | null
           venue_id: string | null
@@ -3475,6 +3476,7 @@ export type Database = {
           id?: string
           name: string
           permission_template?: string | null
+          requires_medical_book?: boolean
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -3492,6 +3494,7 @@ export type Database = {
           id?: string
           name?: string
           permission_template?: string | null
+          requires_medical_book?: boolean
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null

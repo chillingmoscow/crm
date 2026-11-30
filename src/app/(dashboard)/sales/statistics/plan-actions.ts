@@ -78,15 +78,18 @@ async function saveMonthPlanImpl(input: { month: string; turnover: number | null
   };
 }
 
-async function savePriceChangeImpl(input: { month: string; date: string; percent: number; note: string }): Promise<MonthPlanView> {
+async function savePriceChangeImpl(input: { month: string; date: string; percent: number; alcoholPercent?: number | null; note: string }): Promise<MonthPlanView> {
   const s = await scope(true);
   const parsed = z.object({
     month: MONTH,
     date: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, "Проверьте дату"),
     percent: z.number().finite().min(-50, "Изменение цен — от −50 до 100%").max(100, "Изменение цен — от −50 до 100%").refine((v) => v !== 0, "Изменение цен не может быть нулём"),
+    alcoholPercent: z.number().finite().min(-50, "Рост цен на алкоголь — от −50 до 100%").max(100, "Рост цен на алкоголь — от −50 до 100%").nullable().optional(),
     note: z.string().trim().max(300, "Комментарий — до 300 символов"),
   }).parse(input);
-  const r = await s.db.rpc("sales_price_change_save", { p_input: { date: parsed.date, percent: parsed.percent, note: parsed.note } });
+  const r = await s.db.rpc("sales_price_change_save", {
+    p_input: { date: parsed.date, percent: parsed.percent, alcohol_percent: parsed.alcoholPercent ?? null, note: parsed.note },
+  });
   if (r.error) throw new Error(r.error.message);
   return loadMonthPlanView(s.venue, `${parsed.month}-01`);
 }
@@ -117,7 +120,7 @@ export async function loadMonthPlan(month: string) {
 export async function saveMonthPlan(input: { month: string; turnover: number | null; alcoholShare: number | null }) {
   return actionResult(() => saveMonthPlanImpl(input), "Не удалось сохранить план месяца");
 }
-export async function savePriceChange(input: { month: string; date: string; percent: number; note: string }) {
+export async function savePriceChange(input: { month: string; date: string; percent: number; alcoholPercent?: number | null; note: string }) {
   return actionResult(() => savePriceChangeImpl(input), "Не удалось сохранить изменение цен");
 }
 export async function deletePriceChange(month: string, id: string) {

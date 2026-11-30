@@ -37,20 +37,39 @@ const shift = (ym: string, by: number) => {
 };
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
-/** Строка под полем: прогноз и факт. Из чего сложен прогноз — в подсказке, а не текстом в панели. */
-function ForecastLine({ forecast, format, fact }: { forecast: Forecast; format: (v: number) => string; fact: string | null }) {
-  const parts = forecast.estimates.map((e) => `${ESTIMATE[e.key]} ${format(e.value)} (${Math.round(e.weight * 100)}%)`);
+/**
+ * Строка под полем: прогноз и факт. Из чего сложен прогноз — в подсказке, а не
+ * текстом в панели: итог как взвешенная сумма оценок и строка-основание каждой
+ * (от какого месяца и с какой поправкой она посчитана).
+ */
+function ForecastLine({ forecast, format, fact, adjusted }: {
+  forecast: Forecast;
+  format: (v: number) => string;
+  fact: string | null;
+  /** Оборот: базы приводятся к ценам и дням недели месяца. Доля алкоголя — нет. */
+  adjusted?: boolean;
+}) {
+  const formula = forecast.estimates.map((e) => `${Math.round(e.weight * 100)}% × ${format(e.value)}`).join(" + ");
+  const bases = forecast.estimates.map((e) => `${ESTIMATE[e.key][0].toUpperCase()}${ESTIMATE[e.key].slice(1)} — ${e.basis}`);
+  if (adjusted) bases.push("Прошлые месяцы пересчитаны в цены и дни недели этого месяца");
   return (
     <span>
       {forecast.value === null ? (
         "Для прогноза мало данных"
       ) : (
-        <span className="cursor-help underline decoration-dotted underline-offset-2" data-tip={`Прогноз: ${parts.join(" · ")}`}
-          data-tip-sub="Учтены сезонность, изменения цен и дни недели">
+        <span className="cursor-help underline decoration-dotted underline-offset-2"
+          data-tip={`Прогноз ${format(forecast.value)}${forecast.estimates.length > 1 ? ` = ${formula}` : ""}`}
+          data-tip-sub={bases.join("\n")}>
           Прогноз {format(forecast.value)}
         </span>
       )}
-      {forecast.diverge && <span className="text-amber-700 dark:text-amber-400"> · оценки расходятся</span>}
+      {forecast.diverge && (
+        <span className="cursor-help text-amber-700 dark:text-amber-400"
+          data-tip="Оценки отличаются больше чем на 15%"
+          data-tip-sub="Итог — их среднее с весами. Проверьте, какая оценка ближе к ожиданиям, и задайте план сами">
+          {" "}· оценки расходятся
+        </span>
+      )}
       {fact && <> · {fact}</>}
     </span>
   );
@@ -80,6 +99,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
   // Цены
   const [day, setDay] = useState("");
   const [percent, setPercent] = useState("");
+  const [alcohol, setAlcohol] = useState("");
   const [note, setNote] = useState("");
   // Сезонность
   const [season, setSeason] = useState<string[]>([]);
@@ -95,7 +115,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
     if (!open) return;
     setTab("plan");
     setMonth(initialMonth);
-    setDay(""); setPercent(""); setNote("");
+    setDay(""); setPercent(""); setAlcohol(""); setNote("");
   }, [open, initialMonth]);
   useEffect(() => {
     if (!open) return;
@@ -138,11 +158,13 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
     const p = num(percent);
     if (!day) return toast.error("Укажите, с какого дня");
     if (p === null || !Number.isFinite(p) || p === 0) return toast.error("Укажите рост чека в процентах");
+    const a = num(alcohol);
+    if (a !== null && !Number.isFinite(a)) return toast.error("Проверьте рост цен на алкоголь");
     setBusy("price");
     try {
       // Цены и сезонность меняют прогноз: берём свежий экран, введённый план не трогаем.
-      setView(unwrapAction(await savePriceChange({ month, date: day, percent: p, note })));
-      setDay(""); setPercent(""); setNote("");
+      setView(unwrapAction(await savePriceChange({ month, date: day, percent: p, alcoholPercent: a, note })));
+      setDay(""); setPercent(""); setAlcohol(""); setNote("");
       toast.success("Изменение цен записано");
     } catch (e) {
       toast.error(message(e, "Не удалось записать изменение цен"));
@@ -238,7 +260,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
           <TabsTrigger value="season" disabled={busy !== null}>Сезонность</TabsTrigger>
         </ProfileTabsList>
 
-        <TabsContent value="plan" className="mt-5 grid gap-5">
+        <TabsContent value="plan" className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5">
           <div className="flex">
             <PeriodStepper
               previous="Предыдущий месяц"
@@ -256,7 +278,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
               <DrawerSection title="Оборот">
                 <Field
                   label={<span className="flex w-full items-center justify-between gap-3"><span>План, ₽</span>{fill(view.turnover.forecast.value, setTurnover)}</span>}
-                  hint={<ForecastLine forecast={view.turnover.forecast} format={(v) => formatRub(v)} fact={factTurnover} />}
+                  hint={<ForecastLine forecast={view.turnover.forecast} format={(v) => formatRub(v)} fact={factTurnover} adjusted />}
                 >
                   {(control) => (
                     <Input {...control} type="number" inputMode="decimal" min={1} step="any" className="text-base sm:text-sm"
@@ -286,15 +308,23 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
           )}
         </TabsContent>
 
-        <TabsContent value="prices" className="mt-5 grid gap-5">
+        <TabsContent value="prices" className="mt-5 grid grid-cols-[minmax(0,1fr)] gap-5">
           {!view ? loading("h-48") : (
             <>
+              <p className="text-sm text-muted-foreground">
+                Как цены влияют на прогноз: прошлые месяцы пересчитываются в цены нужного. Рост чека на 2% с 1-го числа поднимает
+                прогноз оборота месяца на 2%, рост с середины месяца — примерно на 1%. Если алкоголь подорожал сильнее чека, укажите
+                это в поле «Алкоголь, %» — прогноз доли алкоголя вырастет: +5% на алкоголь при +2% чека дают долю ×1,03.
+              </p>
               {canEdit && (
                 <DrawerSection title="Новое изменение">
-                  <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+                  <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_120px_120px]">
                     <Field label="С какого дня">{(control) => <DatePicker {...control} value={day} onChange={setDay} />}</Field>
                     <Field label={<span className="cursor-help" data-tip="Средний рост чека по всему меню" data-tip-sub="Подняли часть меню — пересчитайте в средний рост чека">Рост чека, %</span>}>
                       {(control) => <Input {...control} type="number" inputMode="decimal" step="0.1" className="text-base sm:text-sm" value={percent} onChange={(e) => setPercent(e.target.value)} />}
+                    </Field>
+                    <Field label={<span className="cursor-help" data-tip="Рост цен на алкоголь, если он отличается от чека" data-tip-sub="Влияет на прогноз доли алкоголя. Пусто — как весь чек; 0 — бар не дорожал">Алкоголь, %</span>}>
+                      {(control) => <Input {...control} type="number" inputMode="decimal" step="0.1" className="text-base sm:text-sm" value={alcohol} placeholder="Как чек" onChange={(e) => setAlcohol(e.target.value)} />}
                     </Field>
                   </div>
                   <Field label="Комментарий">
@@ -308,10 +338,16 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
                 ) : (
                   <ul className="divide-y">
                     {[...view.prices].reverse().map((p) => (
-                      <li key={p.id} className="flex min-w-0 items-center gap-3 py-2.5 text-sm">
+                      <li key={p.id} className="flex min-w-0 items-start gap-3 py-2.5 text-sm">
                         <span className="w-36 shrink-0 tabular-nums">{dayLabel(p.date)}</span>
-                        <span className="w-16 shrink-0 font-medium tabular-nums">{signed(p.percent)}</span>
-                        <span className="min-w-0 flex-1 truncate text-muted-foreground">{p.note}</span>
+                        <span className="w-24 shrink-0 tabular-nums">
+                          <span className="font-medium">{signed(p.percent)}</span>
+                          {p.alcoholPercent != null && (
+                            <span className="block text-xs text-muted-foreground">алкоголь {signed(p.alcoholPercent)}</span>
+                          )}
+                        </span>
+                        {/* Комментарий переносится, а не обрезается: в нём суть изменения. */}
+                        <span className="min-w-0 flex-1 break-words text-muted-foreground">{p.note}</span>
                         {canEdit && (
                           <Button variant="ghost" size="sm" className="w-9 shrink-0 px-0 text-destructive touch-target" aria-label="Удалить изменение цен" data-tip="Удалить"
                             onClick={() => void removePrice(p.id, `${dayLabel(p.date)}, ${signed(p.percent)}`)}>

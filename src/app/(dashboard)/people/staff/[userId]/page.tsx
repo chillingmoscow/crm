@@ -44,6 +44,7 @@ type TargetVenueRole = {
   roles: {
     name: string;
     code: string;
+    requires_medical_book: boolean;
     department_id: string | null;
     departments: { id: string; name: string } | null;
   } | null;
@@ -126,7 +127,7 @@ export default async function StaffMemberPage({
       // departments embed disambiguated по FK roles_department_id_fkey
       // — без явного указателя PostgREST видит две связи (есть ещё
       // departments.head_role_id → roles) и возвращает ошибку.
-      "id, role_id, terminal_pin, status, fired_at, fired_reason, created_at, roles(name, code, department_id, departments!roles_department_id_fkey(id, name))",
+      "id, role_id, terminal_pin, status, fired_at, fired_reason, created_at, roles(name, code, requires_medical_book, department_id, departments!roles_department_id_fkey(id, name))",
     )
     .eq("user_id", userId)
     .eq("venue_id", venueId)
@@ -415,6 +416,8 @@ export default async function StaffMemberPage({
         roleId={targetUvr.role_id}
         roleName={targetUvr.roles?.name ?? ""}
         roleCode={targetUvr.roles?.code ?? ""}
+        // Медкнижка — требование должности; у владельца её нет.
+        roleRequiresMedicalBook={targetUvr.roles?.requires_medical_book ?? false}
         departmentId={targetUvr.roles?.departments?.id ?? null}
         departmentName={targetUvr.roles?.departments?.name ?? null}
         // PIN кассы — только с правом редактировать сотрудников.

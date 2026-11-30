@@ -102,6 +102,8 @@ export async function updateRole(
     comment: string | null;
     icon?: string | null;
     iconColor?: string | null;
+    /** Нужна ли медкнижка сотрудникам должности. */
+    requiresMedicalBook?: boolean;
   }
 ): Promise<{ error: string | null }> {
   const supabase = await createClient();
@@ -112,7 +114,7 @@ export async function updateRole(
 
   const { data: role } = await supabase
     .from("roles")
-    .select("code")
+    .select("code, venue_id, requires_medical_book")
     .eq("id", roleId)
     .maybeSingle();
 
@@ -129,6 +131,7 @@ export async function updateRole(
     comment: string | null;
     icon?: string | null;
     icon_color?: string | null;
+    requires_medical_book?: boolean;
   } = {
     name: trimmed,
     comment: data.comment,
@@ -141,12 +144,40 @@ export async function updateRole(
       data.iconColor && data.iconColor.trim() ? data.iconColor : null;
   }
 
-  const { error } = await supabase
+  const medicalChanged =
+    typeof data.requiresMedicalBook === "boolean" &&
+    !!role &&
+    data.requiresMedicalBook !== role.requires_medical_book;
+  if (medicalChanged) {
+    updatePayload.requires_medical_book = data.requiresMedicalBook;
+  }
+
+  // .select: под RLS запрет даёт не ошибку, а 0 строк — журнал пишем только
+  // о настоящем изменении.
+  const { data: updated, error } = await supabase
     .from("roles")
     .update(updatePayload as never)
-    .eq("id", roleId);
+    .eq("id", roleId)
+    .select("id");
 
   if (error) return { error: error.message };
+  if (!updated?.length) return { error: "Нет прав на изменение должности" };
+
+  // Требование медкнижки меняет штрафы и напоминания сотрудников — в журнал.
+  if (medicalChanged) {
+    const accountId = await getCachedActiveAccountId();
+    if (accountId) {
+      await writeAuditEvent({
+        accountId,
+        venueId: role?.venue_id ?? null,
+        userId: user.id,
+        actionCode: "role.medical_book_changed",
+        entityType: "role",
+        entityId: roleId,
+        details: { name: trimmed, required: data.requiresMedicalBook },
+      });
+    }
+  }
 
   revalidatePath("/people/roles");
   return { error: null };

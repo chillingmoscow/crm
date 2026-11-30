@@ -30,6 +30,11 @@ export type EmployeeDocumentsData = {
     local_user_id: string | null;
   };
   person: AutomationPerson | null;
+  /**
+   * Нужна ли медкнижка по должности карточки (флаг должности). null —
+   * у карточки нет должности: требование задаётся у сотрудника, как раньше.
+   */
+  medicalRequired: boolean | null;
   medicalNumber: string | null;
   medicalUntil: string | null;
   settingsVersion: number;

@@ -185,7 +185,7 @@ export function GlobalTooltip() {
         {tip.label}
       </span>
       {tip.sub && (
-        <span className="mt-0.5 block text-xs font-normal leading-tight text-neutral-200">
+        <span className="mt-0.5 block whitespace-pre-line text-xs font-normal leading-tight text-neutral-200">
           {tip.sub}
         </span>
       )}

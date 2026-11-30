@@ -123,3 +123,26 @@ test("share: без прошлого года — прошлый месяц", ()
   assert.deepEqual(f.estimates.map((e) => e.key), ["mom"]);
   assert.equal(f.value, 10.3);
 });
+
+test("share: рост цен на алкоголь выше чека поднимает долю", () => {
+  const share = series([["2026-10-01", 10.4], ["2026-11-01", 10.3]]);
+  const prices = [{ date: "2026-12-01", percent: 2, alcoholPercent: 5 }];
+  const f = forecastShare({ target: "2026-12-01", share, complete: complete([...share.keys()]), prices });
+  assert.equal(f.value, Math.round(10.3 * (1.05 / 1.02) * 10) / 10);
+  assert.match(f.estimates[0].basis, /цены на алкоголь ×1,03/);
+});
+
+test("share: без отдельного роста алкоголя цены на долю не влияют", () => {
+  const share = series([["2026-10-01", 10.4], ["2026-11-01", 10.3]]);
+  const prices = [{ date: "2026-12-01", percent: 8 }, { date: "2026-12-10", percent: 3, alcoholPercent: null }];
+  const f = forecastShare({ target: "2026-12-01", share, complete: complete([...share.keys()]), prices });
+  assert.equal(f.value, 10.3);
+  assert.doesNotMatch(f.estimates[0].basis, /алкоголь/);
+});
+
+test("share: бар не дорожал, а чек вырос — доля ниже", () => {
+  const share = series([["2026-10-01", 10.4], ["2026-11-01", 10.3]]);
+  const prices = [{ date: "2026-12-01", percent: 4, alcoholPercent: 0 }];
+  const f = forecastShare({ target: "2026-12-01", share, complete: complete([...share.keys()]), prices });
+  assert.equal(f.value, Math.round((10.3 / 1.04) * 10) / 10);
+});

@@ -58,6 +58,7 @@ type Role = {
   icon_color: string | null;
   department_id: string | null;
   permission_template: string | null;
+  requires_medical_book: boolean;
   created_at: string | null;
   updated_at: string | null;
   created_by: string | null;
@@ -85,6 +86,8 @@ type RolePermission = {
 type Props = {
   showInSchedule: boolean;
   canEditSchedule: boolean;
+  /** Требование медкнижки меняет только тот, кто настраивает зарплату. */
+  canEditMedicalBook?: boolean;
   initialCompensation?: boolean;
   role: Role;
   permissions: Permission[];
@@ -111,6 +114,7 @@ export function RoleDetailPage({
   role,
   showInSchedule,
   canEditSchedule,
+  canEditMedicalBook = false,
   initialCompensation,
   permissions,
   rolePermissions: initialRolePerms,
@@ -148,7 +152,9 @@ export function RoleDetailPage({
   const [departmentId, setDepartmentId] = useState<string | null>(
     role.department_id,
   );
+  const [medicalBook, setMedicalBook] = useState(role.requires_medical_book);
   const detailsDirty =
+    medicalBook !== role.requires_medical_book ||
     nameValue.trim() !== role.name ||
     (commentValue || null) !== role.comment ||
     iconValue !== role.icon ||
@@ -176,6 +182,7 @@ export function RoleDetailPage({
     setIconValue(role.icon);
     setIconColorValue(role.icon_color ?? null);
     setDepartmentId(role.department_id);
+    setMedicalBook(role.requires_medical_book);
   }
   // Owner и системные роли (после миграции — только owner) не удаляются.
   // Кастомка — физический DELETE.
@@ -198,6 +205,7 @@ export function RoleDetailPage({
           comment: commentValue || null,
           icon: iconValue,
           iconColor: iconColorValue,
+          requiresMedicalBook: medicalBook,
         });
         if (result.error) {
           toast.error(result.error);
@@ -468,6 +476,33 @@ export function RoleDetailPage({
                 )}
               </form>
             </ProfileSection>
+
+            {!isSystem && (
+              <ProfileSection title="Медкнижка">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="role-medical-book"
+                      className="text-sm font-medium"
+                    >
+                      Нужна медкнижка
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      У сотрудников должности в «Документах» появляется блок
+                      медкнижки, и на них действуют напоминания, штрафы и
+                      компенсация из настроек оплаты труда.
+                      {!canEditMedicalBook && " Менять может тот, кто настраивает зарплату."}
+                    </p>
+                  </div>
+                  <Switch
+                    id="role-medical-book"
+                    checked={medicalBook}
+                    onCheckedChange={setMedicalBook}
+                    disabled={!canEdit || !canEditMedicalBook || saving}
+                  />
+                </div>
+              </ProfileSection>
+            )}
 
             <ProfileSection title="Расписание">
               <div className="flex items-start justify-between gap-4">

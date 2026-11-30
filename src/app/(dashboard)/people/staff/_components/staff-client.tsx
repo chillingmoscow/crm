@@ -33,6 +33,7 @@ import { useExitValue } from "@/hooks/use-exit-value";
 import { CasualDismissDialog } from "./casual-dismiss-dialog";
 import { TableRowMenu } from "@/components/shared/table";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import type { StaffMedicalStatus } from "@/lib/people/medical-status-server";
 
 // ── Helpers ──────────────────────────────────────────────────
 
@@ -104,6 +105,10 @@ type Props = {
   initialOverviewData?: PeopleOverviewData;
   /** Сегодня в поясе заведения, «2026-11-27»: отметки медкнижки и дня рождения. */
   today: string;
+  /** Медкнижка по зарплатной карточке, по user_id; пусто без права на детали. */
+  medicalStatuses?: Record<string, StaffMedicalStatus>;
+  /** Должности заведения (и архивные), которым нужна медкнижка. */
+  medicalRoleIds?: string[];
   /** Сейчас на смене (график и отметки): сотрудники Sheerly. */
   onShiftUserIds?: string[];
   /** Сейчас на смене: зарплатные карточки (разовые). */
@@ -134,24 +139,47 @@ function genderShort(g: string | null) {
   return "Не указан";
 }
 
-/**
- * Возвращает статус медкнижки для бейджа в списке. null — поле пустое
- * или срок > 30 дней (никакой бейдж не нужен).
- *
- * Дата сравнивается по локальному календарному дню (без UTC-сдвига),
- * чтобы «истекает сегодня» считалось одинаково в Москве и Калининграде.
- */
 /** «2026-11-27» — календарный день устройства. */
 function localIsoDate(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+/**
+ * Статус медкнижки для бейджа в списке. null — медкнижка не требуется,
+ * не заполнена у сотрудника без зарплатной карточки или срок > 30 дней.
+ *
+ * У сотрудника с зарплатной карточкой источник — блок «Медкнижка» карточки
+ * (`status`): «Не предоставлена» и «Нужно уточнить» тоже видны в списке.
+ * Без неё — простой срок «Действует до» из профиля.
+ *
+ * Дата сравнивается по календарному дню заведения (без UTC-сдвига),
+ * чтобы «истекает сегодня» считалось одинаково в Москве и Калининграде.
+ */
 function medbookStatus(
   medicalBookDate: string | null,
   /** Сегодня в поясе заведения, «2026-11-27» — с сервера, одинаково в разметке и в браузере. */
   todayIso: string,
-): { kind: "expired" | "soon"; label: string; title: string } | null {
+  status?: StaffMedicalStatus,
+): { kind: "expired" | "soon" | "missing"; label: string; title: string } | null {
+  if (status) {
+    if (status.required === false) return null;
+    if (status.required === null || status.state === "unknown")
+      return {
+        kind: "missing",
+        label: "Уточнить медкнижку",
+        title:
+          "Не отмечено, есть ли медкнижка. Укажите состояние в карточке сотрудника → «Документы»: без этого напоминания, штрафы и компенсация по медкнижке не считаются.",
+      };
+    if (status.state === "missing")
+      return {
+        kind: "missing",
+        label: "Нет медкнижки",
+        title:
+          "Медкнижка не предоставлена. Когда сотрудник принесёт её, отметьте «Предоставлена» и даты в карточке → «Документы».",
+      };
+    medicalBookDate = status.validUntil;
+  }
   if (!medicalBookDate) return null;
   const today = new Date(todayIso + "T00:00:00");
   const expiry = new Date(medicalBookDate + "T00:00:00");
@@ -323,6 +351,8 @@ export function StaffClient({
   initialOverviewOpen,
   initialOverviewData,
   today: serverToday,
+  medicalStatuses = {},
+  medicalRoleIds: medicalRoleIdList = [],
   onShiftUserIds = [],
   onShiftEmployeeIds = [],
 }: Props) {
@@ -456,6 +486,7 @@ export function StaffClient({
 
   // ── Cell renderers ─────────────────────────────────────────
   const officialSet = new Set(officialUserIds);
+  const medicalRoleIds = new Set(medicalRoleIdList);
   const renderCell = (key: ColKey, member: StaffMember) => {
     const isMe = member.user_id === currentUserId;
 
@@ -484,7 +515,15 @@ export function StaffClient({
           (Boolean(member.has_pending_invite) ||
             Boolean(member.needs_password_setup) ||
             !member.email_confirmed);
-        const medbook = medbookStatus(member.medical_book_date, today);
+        // Медкнижка — требование должности: у должности без неё (и у
+        // владельца, его должность не в списке) отметки нет.
+        const medbook = medicalRoleIds.has(member.role_id)
+          ? medbookStatus(
+              member.medical_book_date,
+              today,
+              medicalStatuses[member.user_id],
+            )
+          : null;
         const bday = birthdayStatus(member.birth_date, today);
         const nameLabel = (
           <>

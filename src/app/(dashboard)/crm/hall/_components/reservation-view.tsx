@@ -27,6 +27,7 @@ import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
@@ -259,7 +260,7 @@ function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: stri
           placeholder="Заметка о визите: как вели себя гости, что важно знать в следующий раз"
           onSubmit={async (body) => {
             try {
-              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id: crypto.randomUUID(), guest: guestId, reservation: r.id, body }));
+              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id: randomUuid(), guest: guestId, reservation: r.id, body }));
               await reload();
               return true;
             } catch (e) {

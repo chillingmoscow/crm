@@ -62,6 +62,37 @@ export function monthsWorked(e: PayEmployee, date: string) {
       e.experience_offset_months,
   );
 }
+/** День, с которого пониженная ставка новичка уже не действует (дата приёма + N месяцев). */
+export function probationEnds(hiredOn: string, months: number) {
+  const [y, m, d] = hiredOn.split("-").map(Number);
+  const target = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(d, last));
+  return target.toISOString().slice(0, 10);
+}
+/**
+ * Пониженная ставка новичка на дату: сколько вычесть из выхода и процента.
+ * null — не действует (выключена в условиях, нет даты трудоустройства или срок прошёл).
+ */
+export function probationCut(
+  e: Pick<PayEmployee, "hired_on">,
+  m: Pick<PayModel, "probation_months" | "probation_base_cut" | "probation_percent_cut"> | null,
+  date: string,
+) {
+  const months = m?.probation_months ?? 0;
+  if (!m || months <= 0 || !e.hired_on || date < e.hired_on) return null;
+  const until = probationEnds(e.hired_on, months);
+  if (date >= until) return null;
+  const base = m.probation_base_cut ?? 0,
+    percent = m.probation_percent_cut ?? 0;
+  return base > 0 || percent > 0 ? { base, percent, until } : null;
+}
+const addDaysIso = (iso: string, days: number) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+const dateRu = (iso: string) => iso.split("-").reverse().join(".");
 export function computeAccrual(input: {
   employee: PayEmployee;
   model: PayModel | null;
@@ -107,14 +138,18 @@ export function computeAccrual(input: {
     rate = r.rates[String(roleCount)]?.[wd];
   if (!rate || rate.base === null)
     issues.push(`Не задана ставка для ${roleCount} сотрудников этой должности`);
+  // Новичку в первые месяцы выход и процент меньше (условия должности).
+  const cut = probationCut(e, m, date),
+    cutNote = cut ? ` · ставка новичка до ${dateRu(addDaysIso(cut.until, -1))}` : "";
   add(
     "base",
     "Выход",
-    rate?.base ?? null,
-    `${roleCount} сотрудников · ${["", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"][Number(wd)]}`,
+    rate?.base == null ? null : cut ? Math.max(0, rate.base - cut.base) : rate.base,
+    `${roleCount} сотрудников · ${["", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"][Number(wd)]}${cut?.base ? ` · −${cut.base.toLocaleString("ru-RU")} ₽` : ""}${cutNote}`,
     `Правило от ${r.valid_from}`,
   );
-  const pct = rate?.percent ?? (m.basis === "none" ? 0 : null),
+  const ratePct = rate?.percent ?? (m.basis === "none" ? 0 : null),
+    pct = ratePct === null || m.basis === "none" || !cut?.percent ? ratePct : Math.max(0, round(ratePct - cut.percent)),
     basis = m.basis === "none" ? 0 : metrics[m.basis];
   if (pct === null || basis === null || basis === undefined)
     issues.push("Нет ставки процента или базы продаж");
@@ -122,7 +157,7 @@ export function computeAccrual(input: {
     "percent",
     "Процент от продаж",
     pct === null || basis == null ? null : Math.round((basis * pct) / 100),
-    `${basis == null ? "—" : basis.toLocaleString("ru-RU")} ₽ × ${pct ?? "—"}% · ${m.basis === "hookah" ? "кальяны" : m.basis === "bar" ? "бар" : "оборот"}`,
+    `${basis == null ? "—" : basis.toLocaleString("ru-RU")} ₽ × ${pct ?? "—"}% · ${m.basis === "hookah" ? "кальяны" : m.basis === "bar" ? "бар" : "оборот"}${pct !== ratePct ? ` · ставка новичка, −${cut?.percent}%` : ""}`,
     "Quick Resto · финансовая смена",
   );
   if (input.extraShare !== undefined) {

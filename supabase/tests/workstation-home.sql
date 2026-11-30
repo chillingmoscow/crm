@@ -37,6 +37,12 @@ do $$declare f text;begin
  perform pg_temp.ok(exists(select 1 from public.permissions where code='payroll.hand_out' and module='workstation'
   and description='Отмечать выдачу зарплаты на руки'),'payroll.hand_out in registry');
  perform pg_temp.ok(not exists(select 1 from public.permissions where code='schedule.view_all' and station_only),'schedule.view_all in station set');
+ -- Переключатель «Доступ к рабочей станции» выдаёт и выдачу на руки: 462 доносит её
+ -- ролям, у которых доступ уже был, — ни одной роли «1 из 2».
+ perform pg_temp.ok(not exists(select 1 from public.role_permissions rp join public.permissions a on a.id=rp.permission_id
+   where a.code='workstation.access' and rp.granted and not exists(
+    select 1 from public.role_permissions x join public.permissions h on h.id=x.permission_id
+     where x.role_id=rp.role_id and h.code='payroll.hand_out' and x.granted)),'role with workstation.access lacks payroll.hand_out');
  foreach f in array array['public.station_home_blocks(uuid)','public.station_home_set(uuid,jsonb)','public.station_home_metrics()',
   'public.station_home_shift()','public.station_home_payouts()','public.station_payout_hand_out(uuid,boolean)'] loop
   perform pg_temp.ok(not has_function_privilege('anon',f,'execute'),'anon can execute '||f);

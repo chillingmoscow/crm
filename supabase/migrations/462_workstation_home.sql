@@ -257,6 +257,15 @@ insert into public.role_permissions(role_id,permission_id,granted)
 select r.id,p.id,true from public.roles r cross join public.permissions p
  where r.code='owner' and p.code='payroll.hand_out'
 on conflict(role_id,permission_id) do update set granted=excluded.granted;
+-- Переключатель «Доступ к рабочей станции» на странице прав выдаёт оба права разом:
+-- ролям, у которых доступ уже включён, — и выдачу на руки, иначе переключатель
+-- показал бы «свой набор · 1 из 2», а «Выдал(а)» у их сотрудников не работал бы.
+insert into public.role_permissions(role_id,permission_id,granted)
+select rp.role_id,h.id,true from public.role_permissions rp
+ join public.permissions a on a.id=rp.permission_id and a.code='workstation.access'
+ cross join public.permissions h
+ where h.code='payroll.hand_out' and rp.granted
+on conflict(role_id,permission_id) do update set granted=excluded.granted;
 
 -- 8. Проверка: состав набора станции и права. REVOKE/GRANT от не-владельца молча не меняют ничего.
 do $$declare f text;begin
@@ -265,6 +274,11 @@ do $$declare f text;begin
          'crm.view_guests','crm.view_loyalty','crm.view_reservations',
          'kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review'] then
   raise exception 'Набор станции не совпадает с дизайном';end if;
+ if exists(select 1 from public.role_permissions rp join public.permissions a on a.id=rp.permission_id
+   where a.code='workstation.access' and rp.granted and not exists(
+    select 1 from public.role_permissions x join public.permissions h on h.id=x.permission_id
+     where x.role_id=rp.role_id and h.code='payroll.hand_out' and x.granted)) then
+  raise exception 'Роль с доступом к станции без права выдачи на руки';end if;
  foreach f in array array['private.ws_home_venue()','private.ws_home_blocks_check(jsonb)','private.ws_home_payouts(uuid,date,uuid)',
   'private.ws_home_metric_fields(jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then

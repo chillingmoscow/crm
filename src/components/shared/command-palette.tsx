@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { anotherDialogOpen } from "@/lib/dom/open-dialog";
 import { Command as CommandPrimitive } from "cmdk";
@@ -22,8 +23,8 @@ import {
   ClipboardList,
   CornerDownLeft,
   FileBadge2,
+  House,
   Keyboard,
-  LayoutDashboard,
   Moon,
   Receipt,
   Search,
@@ -58,6 +59,7 @@ import {
 import { applyTheme } from "@/lib/theme";
 import { personInitials } from "@/lib/format/initials";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
+import { isStationPath } from "@/lib/workstation/station-paths";
 
 /** Событие окна: открыть палитру (кнопка поиска в верхней панели). */
 export const COMMAND_PALETTE_OPEN_EVENT = "command-palette:open";
@@ -74,6 +76,8 @@ type Entry = {
   icon: LucideIcon;
   /** Дополнительные слова для поиска («операция», «платёж»). */
   keywords?: string;
+  /** Куда ведёт (переход). На станции остаются только переходы в её разделы. */
+  href?: string;
   run: () => void;
 };
 
@@ -112,9 +116,12 @@ const PALETTE_ATTR = "data-command-palette";
 export function CommandPaletteProvider({
   userPermissions,
   activeRoleCode,
+  workstation = false,
 }: {
   userPermissions: string[];
   activeRoleCode: string | null;
+  /** Вход рабочей станции: только гости и переходы в разделы станции. */
+  workstation?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const openRef = useRef(open);
@@ -178,6 +185,7 @@ export function CommandPaletteProvider({
             key={shownSession}
             userPermissions={userPermissions}
             activeRoleCode={activeRoleCode}
+            workstation={workstation}
             onClose={() => setOpen(false)}
           />
         )}
@@ -186,16 +194,26 @@ export function CommandPaletteProvider({
   );
 }
 
+/**
+ * На рабочей станции в палитре только переходы в её разделы (дизайн §2):
+ * без Главной, профиля, уведомлений, темы и справки.
+ */
+function stationOnly(list: Entry[], workstation: boolean): Entry[] {
+  return workstation ? list.filter((e) => e.href !== undefined && isStationPath(e.href)) : list;
+}
+
 function Palette({
   userPermissions,
   activeRoleCode,
+  workstation,
   onClose,
 }: {
   userPermissions: string[];
   activeRoleCode: string | null;
+  workstation: boolean;
   onClose: () => void;
 }) {
-  const router = useRouter();
+  const router = useAppRouter();
   const { open: openKbSearch } = useKbSearch();
   const { resolvedTheme, setTheme } = useTheme();
   const perms = useMemo(() => new Set(userPermissions), [userPermissions]);
@@ -205,6 +223,8 @@ function Palette({
   const go = useCallback(
     (href: string) => {
       onClose();
+      // router из useAppRouter объявляет переход (app:navigate): «Зал» сбрасывает
+      // отложенную запись адреса, иначе Next отбросил бы этот переход.
       router.push(href);
     },
     [onClose, router],
@@ -212,12 +232,12 @@ function Palette({
 
   const pages = useMemo<Entry[]>(() => {
     const list: Entry[] = [
-      { id: "page:/dashboard", title: "Главная", icon: LayoutDashboard, keywords: "сегодня дашборд", run: () => go("/dashboard") },
+      { id: "page:/dashboard", title: "Главная", icon: House, keywords: "сегодня дашборд", href: "/dashboard", run: () => go("/dashboard") },
     ];
     for (const section of NAV_SECTIONS) {
       if (!navSectionVisible(section, perms, activeRoleCode)) continue;
       if (section.href) {
-        list.push({ id: `page:${section.href}`, title: section.label, icon: section.icon, run: () => go(section.href!) });
+        list.push({ id: `page:${section.href}`, title: section.label, icon: section.icon, href: section.href, run: () => go(section.href!) });
         continue;
       }
       for (const item of section.items) {
@@ -227,34 +247,37 @@ function Palette({
           title: item.title,
           hint: section.label,
           icon: item.icon,
+          href: item.href,
           run: () => go(item.href),
         });
       }
     }
-    list.push({ id: "page:/notifications", title: "Уведомления", icon: Bell, run: () => go("/notifications") });
-    list.push({ id: "page:/profile", title: "Мой профиль", icon: UserRound, keywords: "настройки профиля", run: () => go("/profile") });
-    return list;
-  }, [perms, activeRoleCode, go]);
+    list.push({ id: "page:/notifications", title: "Уведомления", icon: Bell, href: "/notifications", run: () => go("/notifications") });
+    list.push({ id: "page:/profile", title: "Мой профиль", icon: UserRound, keywords: "настройки профиля", href: "/profile", run: () => go("/profile") });
+    return stationOnly(list, workstation);
+  }, [perms, activeRoleCode, workstation, go]);
 
   const actions = useMemo<Entry[]>(() => {
     const can = (action: PaletteAction) => paletteActionAllowed(action, perms);
     const list: Entry[] = [];
     if (can("shift"))
-      list.push({ id: "act:shift", title: "Новая смена", hint: "Расписание", icon: CalendarPlus, keywords: "график смена добавить", run: () => go("/schedule?create=shift") });
+      list.push({ id: "act:shift", title: "Новая смена", hint: "Расписание", icon: CalendarPlus, keywords: "график смена добавить", href: "/schedule?create=shift", run: () => go("/schedule?create=shift") });
     if (can("transaction")) {
-      list.push({ id: "act:expense", title: "Добавить расход", hint: "Транзакции", icon: ArrowUpRight, keywords: "операция платёж транзакция", run: () => go("/finance/transactions?create=expense") });
-      list.push({ id: "act:income", title: "Добавить доход", hint: "Транзакции", icon: ArrowDownLeft, keywords: "операция поступление транзакция", run: () => go("/finance/transactions?create=income") });
+      list.push({ id: "act:expense", title: "Добавить расход", hint: "Транзакции", icon: ArrowUpRight, keywords: "операция платёж транзакция", href: "/finance/transactions?create=expense", run: () => go("/finance/transactions?create=expense") });
+      list.push({ id: "act:income", title: "Добавить доход", hint: "Транзакции", icon: ArrowDownLeft, keywords: "операция поступление транзакция", href: "/finance/transactions?create=income", run: () => go("/finance/transactions?create=income") });
     }
+    if (can("reservation"))
+      list.push({ id: "act:reservation", title: "Новый резерв", hint: "Резервы", icon: CalendarPlus, keywords: "бронь стол гость резерв", href: "/crm/hall?create=reservation", run: () => go("/crm/hall?create=reservation") });
     if (can("guest"))
-      list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", run: () => go("/crm/guests?create=1") });
+      list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", href: "/crm/guests?create=1", run: () => go("/crm/guests?create=1") });
     if (can("casual"))
-      list.push({ id: "act:casual", title: "Добавить подменного сотрудника", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подменный разовый подработка", run: () => go("/people/staff?add=casual") });
+      list.push({ id: "act:casual", title: "Добавить подменного сотрудника", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подменный разовый подработка", href: "/people/staff?add=casual", run: () => go("/people/staff?add=casual") });
     if (can("counterparty"))
-      list.push({ id: "act:counterparty", title: "Новый контрагент", hint: "Контрагенты", icon: Users, keywords: "поставщик", run: () => go("/finance/counterparties?create=1") });
+      list.push({ id: "act:counterparty", title: "Новый контрагент", hint: "Контрагенты", icon: Users, keywords: "поставщик", href: "/finance/counterparties?create=1", run: () => go("/finance/counterparties?create=1") });
     if (can("account"))
-      list.push({ id: "act:account", title: "Новый счёт или касса", hint: "Счета и кассы", icon: Wallet, keywords: "банк касса", run: () => go("/finance/accounts?create=1") });
+      list.push({ id: "act:account", title: "Новый счёт или касса", hint: "Счета и кассы", icon: Wallet, keywords: "банк касса", href: "/finance/accounts?create=1", run: () => go("/finance/accounts?create=1") });
     if (can("legalEntity"))
-      list.push({ id: "act:legal", title: "Новое юридическое лицо", hint: "Юридические лица", icon: FileBadge2, keywords: "юрлицо организация", run: () => go("/org/legal-entities?create=1") });
+      list.push({ id: "act:legal", title: "Новое юридическое лицо", hint: "Юридические лица", icon: FileBadge2, keywords: "юрлицо организация", href: "/org/legal-entities?create=1", run: () => go("/org/legal-entities?create=1") });
     if (can("kbSearch"))
       list.push({
         id: "act:kb-search",
@@ -289,8 +312,8 @@ function Palette({
         applyTheme(dark ? "light" : "dark", setTheme);
       },
     });
-    return list;
-  }, [perms, go, onClose, openKbSearch, resolvedTheme, setTheme]);
+    return stationOnly(list, workstation);
+  }, [perms, workstation, go, onClose, openKbSearch, resolvedTheme, setTheme]);
 
   const q = normalize(query);
   const matchedActions = q ? actions.filter((e) => matches(e, q)) : actions.slice(0, 5);
@@ -330,7 +353,7 @@ function Palette({
         <CommandPrimitive.Input
           value={query}
           onValueChange={setQuery}
-          placeholder="Раздел, человек, акт, операция или команда"
+          placeholder={workstation ? "Гость или раздел" : "Раздел, человек, акт, операция или команда"}
           className="h-14 w-full bg-transparent text-base outline-none placeholder:text-muted-foreground sm:text-sm"
         />
         <span className="hide-on-coarse-pointer shrink-0">
@@ -345,7 +368,9 @@ function Palette({
             <EmptyIllustration kind="search" className="h-[72px] w-[90px]" />
             <p className="text-sm font-medium">Ничего не найдено</p>
             <p className="text-[13px] text-muted-foreground">
-              Попробуйте имя, номер акта, сумму или название раздела
+              {workstation
+                ? "Попробуйте имя гостя или название раздела"
+                : "Попробуйте имя, номер акта, сумму или название раздела"}
             </p>
           </div>
         )}

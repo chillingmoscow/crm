@@ -4555,6 +4555,36 @@ html.theme-transition *::after {
   animation: motion-rise 560ms var(--ease-soft) both;
 }
 
+/* «Резервы»: карточка стола, где пора заказать пропуск на парковку, мягко
+   пульсирует янтарным ореолом вокруг рамки (палитра статусов, amber —
+   «внимание»). Без анимации (prefers-reduced-motion) остаётся ровный ореол.
+   Ореол складывается с тенью и кольцом карточки (переменные Tailwind
+   --tw-ring-offset-shadow, --tw-ring-shadow, --tw-shadow): правило стоит после
+   utilities и иначе перебило бы shadow-sm и тень при наведении (shadow-md). */
+@keyframes hall-pass-glow {
+  0%, 100% { box-shadow: 0 0 0 2px rgb(245 158 11 / 0.12), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000); }
+  50%      { box-shadow: 0 0 0 4px rgb(245 158 11 / 0.28), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000); }
+}
+.hall-pass-attention {
+  box-shadow: 0 0 0 2px rgb(245 158 11 / 0.18), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hall-pass-attention {
+    animation: hall-pass-glow 2.4s ease-in-out infinite;
+  }
+}
+/* Пропуск отметили: янтарный ореол не обрывается, а один раз мягко «выдыхает»
+   зелёным и растворяется — тоже поверх тени карточки. При «Уменьшить движение»
+   глобальное правило сводит его к мгновенному концу — ореола просто нет. */
+@keyframes hall-pass-exhale {
+  0%   { box-shadow: 0 0 0 2px rgb(245 158 11 / 0.18), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000); }
+  35%  { box-shadow: 0 0 0 4px rgb(16 185 129 / 0.28), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000); }
+  100% { box-shadow: 0 0 0 9px rgb(16 185 129 / 0), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000); }
+}
+.hall-pass-exhale {
+  animation: hall-pass-exhale 800ms var(--ease-soft) both;
+}
+
 /* Всплывающие окна (календарь, сортировка, столбцы, меню, выпадающие
    списки) выезжают из своего угла — от кнопки, которая их открыла:
    масштаб от 0.94 из точки привязки Radix, мягкая кривая; закрываются
@@ -4631,6 +4661,9 @@ html.theme-transition *::after {
 }
 @keyframes slide-in-left { from { opacity: 0; translate: -8px 0; } to { opacity: 1; translate: 0 0; } }
 .motion-slide-in-left { animation: slide-in-left 320ms var(--ease-soft) both; }
+/* Шаг мастера в панели («Новая бронь»): новый шаг входит справа налево. */
+@keyframes step-in { from { opacity: 0; translate: 12px 0; } to { opacity: 1; translate: 0 0; } }
+.motion-step-in { animation: step-in 380ms var(--ease-soft) both; }
 [data-radix-popper-content-wrapper] > [data-side="top"] { --popper-shift: 4px; }
 [data-radix-popper-content-wrapper] > [data-side="left"],
 [data-radix-popper-content-wrapper] > [data-side="right"] { --popper-shift: 0px; }
@@ -4842,4 +4875,54 @@ html.theme-transition *::after {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Страница 404: цифры прокручиваются барабаном и садятся в «404»
+   (NotFoundView, src/components/shared/not-found-view.tsx). Сдвиг и размытие —
+   на разных слоях: у сдвига одна кривая на весь путь, а размытию нужны
+   промежуточные точки (в CSS кривая действует на каждый отрезок отдельно,
+   и сдвиг с промежуточными точками шёл бы рывками). */
+@keyframes odometer-roll {
+  from { transform: translateY(0); }
+  to   { transform: translateY(calc(var(--odo-steps) * -1 * var(--odo-row))); }
+}
+@keyframes odometer-blur {
+  0%   { filter: blur(0); }
+  30%  { filter: blur(3px); }
+  70%  { filter: blur(1.5px); }
+  100% { filter: blur(0); }
+}
+.odometer-roll {
+  animation: odometer-roll var(--odo-duration) var(--ease-soft) 150ms both;
+}
+.odometer-blur {
+  animation: odometer-blur var(--odo-duration) linear 150ms both;
+}
+
+/* ──── «Резервы»: смены на карточке стола ─────────────────────────
+   Статус и нижняя строка сменяются мягко (новое всплывает на 3px и
+   проявляется), кольцо времени после «Пришли» прорисовывается от нуля.
+   `key` по содержимому — анимация только при смене, не при фоновом
+   обновлении того же значения (docs/motion.md). */
+@keyframes hall-swap {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.hall-swap {
+  animation: hall-swap 320ms var(--ease-soft) both;
+}
+@keyframes hall-ring-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+/* backwards, не both: после прорисовки кольцо снова двигается переходом раз в минуту. */
+.hall-ring-draw {
+  animation: hall-ring-draw 900ms var(--ease-draw) backwards;
 }

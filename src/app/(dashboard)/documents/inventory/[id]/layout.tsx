@@ -10,7 +10,7 @@ import {
 } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
 
-import { PageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { canFillInventoryAct, getDeleteLockReason } from "@/lib/inventory/act-status";
 import { isActCreationActive, type ActCreationJobState } from "@/lib/inventory/act-creation-job";
 import { formatDayMonth } from "@/lib/format/date";
@@ -204,7 +204,7 @@ export default async function InventoryDocumentLayout({
     !(await isDocumentBeingCreated(document.account_id, document.id));
 
   return (
-    <PageFrame className="flex flex-col gap-6">
+    <ProfilePageFrame>
       <DocumentActHeader
         documentId={document.id}
         documentNumber={document.document_number}
@@ -223,7 +223,7 @@ export default async function InventoryDocumentLayout({
         recountParent={recountParent}
       />
       {children}
-    </PageFrame>
+    </ProfilePageFrame>
   );
 }
 

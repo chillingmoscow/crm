@@ -46,6 +46,16 @@ function isInvalid(data: Settings) {
         s.amount <= 0 ||
         s.amount > 1e6 ||
         (i > 0 && s.count <= data.warning_steps[i - 1].count),
+    ) ||
+    data.late_tiers.length > 10 ||
+    data.late_tiers.some(
+      (t, i) =>
+        !Number.isInteger(t.minutes) ||
+        t.minutes > 1440 ||
+        t.minutes <= (i > 0 ? data.late_tiers[i - 1].minutes : data.late_grace) ||
+        !Number.isFinite(t.amount) ||
+        t.amount <= 0 ||
+        t.amount > 1e6,
     )
   );
 }
@@ -66,8 +76,9 @@ export function DisciplineSettings() {
           setMissing(true);
           return;
         }
-        setData(value);
-        setSaved(value);
+        const normalized = { ...value, late_tiers: value.late_tiers ?? [] };
+        setData(normalized);
+        setSaved(normalized);
       })
       .catch((e) => {
         if (alive) setError(e.message);
@@ -208,12 +219,103 @@ export function DisciplineSettings() {
               disabled={!data.enabled || !data.late_enabled}
               className="min-w-0 space-y-5 disabled:opacity-50"
             >
-              <div className="grid gap-4 sm:grid-cols-2">
-                {numeric("late_grace", "Предупреждение до", "мин", 0, 120)}
-                {numeric("late_step", "Каждые начатые", "мин", 1, 120)}
-                {numeric("late_amount", "Размер штрафа за период", "₽")}
-                {numeric("late_max", "Максимум за смену", "₽")}
+              {numeric("late_grace", "Предупреждение до", "мин", 0, 120)}
+              <div className="space-y-2">
+                <p className="text-sm font-medium">Ступени штрафа</p>
+                <div className="overflow-hidden rounded-lg border">
+                  <div className="grid grid-cols-[1fr_1fr_36px] gap-3 bg-muted/40 px-3 py-2.5 text-xs font-medium text-muted-foreground">
+                    <span>Опоздание до, мин</span>
+                    <span>Штраф, ₽</span>
+                    <span />
+                  </div>
+                  {data.late_tiers.map((tier, i) => (
+                    <div
+                      key={i}
+                      className="grid grid-cols-[1fr_1fr_36px] items-center gap-3 border-t px-3 py-2"
+                    >
+                      <Input
+                        aria-label={`Минуты ступени ${i + 1}`}
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={tier.minutes}
+                        className="tabular-nums"
+                        onChange={(e) =>
+                          change({
+                            late_tiers: data.late_tiers.map((t, n) =>
+                              n === i ? { ...t, minutes: Number(e.target.value) } : t,
+                            ),
+                          })
+                        }
+                      />
+                      <Input
+                        aria-label={`Штраф ступени ${i + 1}`}
+                        type="number"
+                        min={1}
+                        max={1e6}
+                        value={tier.amount}
+                        className="tabular-nums"
+                        onChange={(e) =>
+                          change({
+                            late_tiers: data.late_tiers.map((t, n) =>
+                              n === i ? { ...t, amount: Number(e.target.value) } : t,
+                            ),
+                          })
+                        }
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Удалить ступень ${i + 1}`}
+                        onClick={() =>
+                          change({ late_tiers: data.late_tiers.filter((_, n) => n !== i) })
+                        }
+                      >
+                        <Trash2 className="size-4 text-muted-foreground" />
+                      </Button>
+                    </div>
+                  ))}
+                  {!data.late_tiers.length && (
+                    <p className="border-t p-3 text-sm text-muted-foreground">
+                      Ступеней нет — после предупреждения сразу действует формула ниже.
+                    </p>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={data.late_tiers.length >= 10}
+                  onClick={() =>
+                    change({
+                      late_tiers: [
+                        ...data.late_tiers,
+                        {
+                          minutes: Math.min(
+                            1440,
+                            (data.late_tiers.at(-1)?.minutes ?? data.late_grace) + 5,
+                          ),
+                          amount: data.late_tiers.at(-1)?.amount ?? 100,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  <Plus className="size-4" />
+                  Добавить ступень
+                </Button>
               </div>
+              <div className="space-y-2">
+                <p className="text-sm font-medium">
+                  {data.late_tiers.length ? "Дольше последней ступени" : "После предупреждения"}
+                </p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {numeric("late_amount", "Штраф", "₽")}
+                  {numeric("late_step", "За каждые начатые", "мин", 1, 120)}
+                </div>
+              </div>
+              {numeric("late_max", "Максимум за смену", "₽")}
               <div className="space-y-2">
                 <Label htmlFor="late-payment-medium">Как учитывать штраф</Label>
                 <OptionSelect
@@ -263,13 +365,10 @@ export function DisciplineSettings() {
                 </p>
                 {preview.kind === "deduction" && (
                   <p className="mt-2 text-xs text-muted-foreground">
-                    {Math.ceil(preview.minutes / Math.max(1, data.late_step))} ×{" "}
-                    {money(data.late_amount)}
-                    {Math.ceil(preview.minutes / Math.max(1, data.late_step)) *
-                      data.late_amount >
-                    data.late_max
-                      ? `, максимум ${money(data.late_max)}`
-                      : ""}
+                    {preview.tier
+                      ? `Ступень «до ${preview.tier.minutes} мин»`
+                      : `${preview.periods} × ${money(data.late_amount)}`}
+                    {preview.capped ? `, максимум ${money(data.late_max)}` : ""}
                   </p>
                 )}
               </div>
@@ -287,8 +386,9 @@ export function DisciplineSettings() {
                 ))}
               </div>
               <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
-                После {data.late_grace} мин штраф считается за всё опоздание.
-                Секунды округляются до ближайшей минуты.
+                После {data.late_grace} мин штраф считается за всё опоздание:
+                сначала по ступеням, дольше последней — по формуле от нуля
+                минут. Секунды округляются до ближайшей минуты.
               </p>
             </div>
           </div>
@@ -454,7 +554,8 @@ export function DisciplineSettings() {
         </p>
         {invalid && (
           <p role="alert" className="mt-1 text-destructive">
-            Проверьте суммы и порядок порогов. Период: от 1 до 120 минут.
+            Проверьте суммы и порядок порогов. Период: от 1 до 120 минут. Минуты
+            ступеней возрастают и больше времени предупреждения.
           </p>
         )}
       </div>

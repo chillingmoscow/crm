@@ -1,42 +1,62 @@
 import {
-  Users,
-  CalendarDays,
-  CalendarClock,
-  CircleUserRound,
-  ChartNoAxesCombined,
-  Wallet,
+  ArrowLeftRight,
   Banknote,
-  Building2,
   BookOpen,
-  ClipboardList,
+  BriefcaseBusiness,
+  Building2,
+  CalendarClock,
+  CalendarDays,
+  CalendarRange,
+  Carrot,
+  ChartNoAxesCombined,
   ClipboardCheck,
-  Boxes,
-  Warehouse,
+  ConciergeBell,
+  Contact,
+  FileBadge2,
+  Files,
+  HandCoins,
+  LayoutGrid,
+  ListTodo,
+  MonitorSmartphone,
+  PackageMinus,
+  PackageSearch,
+  Receipt,
+  ScrollText,
   Settings as SettingsIcon,
   Shield,
+  Store,
+  Tags,
+  Truck,
+  User,
+  UserPlus,
+  Users,
+  Wallet,
+  Warehouse,
   type LucideIcon,
 } from "lucide-react";
 
 /**
  * Вкладка «Права доступа» в карточке должности.
  *
- * Права (`permissions.code`) сгруппированы в РАЗДЕЛЫ, а разделы — в ГРУППЫ
- * («Гости и продажи», «Склад и документы», …). Раздел собирает права одного
- * или нескольких модулей БД (`permissions.module`): «Акты инвентаризации»,
- * например, объединяют inventory_documents, inventory_integration и
- * inventory_scope.
+ * Группы повторяют разделы меню (nav-sections.ts) в том же порядке, подразделы —
+ * пункты меню. «Рабочая станция» — последней: в меню её нет. Подраздел задаётся
+ * списком прав в уровнях, а не модулями БД: модули people, org, finance, sales
+ * делятся между подразделами.
  *
- * У каждого раздела — кумулятивные уровни: каждый следующий включает все
- * права предыдущего. Уровень — просто готовый набор кодов, сами коды не
- * меняются. Последний уровень всегда равен всем правам раздела. Если
- * выданный набор не совпадает ни с одним уровнем, раздел показывает
- * «Свой набор». Инварианты проверяет `permission-modules.test.mts`.
+ * Шкала уровней одна на всё: Своё · Просмотр · Работа · Полный. Уровни
+ * кумулятивны, последний — все права подраздела. У «Расписания» и «Задач» уровень
+ * «Своё» — пол без прав: своё расписание и свои задачи есть у всех всегда.
+ * Набор, не совпадающий ни с одним уровнем, — «Свой набор».
+ * Инварианты проверяет `permission-modules.test.mts`.
  *
  * Файл импортируется из node:test — без алиасов `@/…`.
  */
 
+export type LevelId = "own" | "view" | "work" | "full";
+export type DetectedLevel = LevelId | "none" | "custom";
+
 export type PermissionLevel = {
-  id: string;
+  id: LevelId;
   label: string;
   /** Что даёт уровень, в словах пользователя. */
   description: string;
@@ -44,593 +64,521 @@ export type PermissionLevel = {
   codes: readonly string[];
 };
 
-export type PermissionSectionDef = {
+export type PermissionSubsectionDef = {
   id: string;
   label: string;
   icon: LucideIcon;
-  /** Модули БД, права которых входят в раздел. */
-  modules: readonly string[];
-  /** Уровни от меньшего к большему, без «Нет доступа». */
+  /** Кумулятивные уровни по возрастанию; [] — только строка-подсказка. */
   levels: readonly PermissionLevel[];
+  /** Нижний уровень «Своё» без прав: «Нет доступа» в списке нет. */
+  floor?: boolean;
+  /** Один уровень — переключатель вместо списка. */
+  toggle?: boolean;
+  /** Серая строка: чем ещё открывается пункт меню. */
+  note?: string;
 };
 
 export type PermissionGroupDef = {
   id: string;
   label: string;
-  sections: readonly PermissionSectionDef[];
+  icon: LucideIcon;
+  subsections: readonly PermissionSubsectionDef[];
 };
 
-export const NO_ACCESS_LEVEL = {
-  id: "none",
-  label: "Нет доступа",
-  description: "Раздел недоступен",
-} as const;
+export const LEVEL_LABELS: Record<DetectedLevel, string> = {
+  none: "Нет доступа",
+  own: "Своё",
+  view: "Просмотр",
+  work: "Работа",
+  full: "Полный доступ",
+  custom: "Свой набор",
+};
 
-export const CUSTOM_LEVEL = {
-  id: "custom",
-  label: "Свой набор",
-  description: "Отдельные права выбраны вручную и не совпадают ни с одним уровнем",
-} as const;
+type Step = { id: LevelId; description: string; add: readonly string[] };
 
-type LevelStep = { id: string; label: string; description: string; add: readonly string[] };
-
-/**
- * Собирает кумулятивные уровни: каждый следующий = предыдущий + `add`.
- * Описание шага — что он добавляет; у старших уровней к нему дописывается
- * «Как «Предыдущий», плюс …», чтобы текст читался и в меню, и под шапкой.
- */
-function cumulative(steps: readonly LevelStep[]): PermissionLevel[] {
+/** Кумулятивные уровни: каждый следующий = предыдущий + `add`. */
+function levels(...steps: Step[]): PermissionLevel[] {
   const acc: string[] = [];
-  return steps.map(({ add, description, ...rest }, i) => {
+  return steps.map(({ id, description, add }) => {
     acc.push(...add);
-    const text =
-      i === 0
-        ? description
-        : `Как «${steps[i - 1].label}», плюс ${description.charAt(0).toLocaleLowerCase("ru")}${description.slice(1)}`;
-    return { ...rest, description: text, codes: [...acc] };
+    return { id, label: LEVEL_LABELS[id], description, codes: [...acc] };
   });
 }
 
-const VIEW = "Просмотр";
-const WORK = "Работа";
-const FULL = "Полный доступ";
+// ── Люди ────────────────────────────────────────────────────────────────────
 
-// ── Гости и продажи ─────────────────────────────────────────────────────────
-
-const CRM: PermissionSectionDef = {
-  id: "crm",
-  label: "Гости",
-  icon: CircleUserRound,
-  modules: ["crm"],
-  levels: cumulative([
+const PEOPLE: PermissionGroupDef = {
+  id: "people",
+  label: "Люди",
+  icon: Users,
+  subsections: [
     {
-      id: "view",
-      label: VIEW,
-      description: "Видит базу гостей, брони и программы лояльности",
-      add: ["crm.view_guests", "crm.view_reservations", "crm.view_loyalty"],
+      id: "staff",
+      label: "Сотрудники",
+      icon: User,
+      levels: levels(
+        { id: "view", description: "Видит список сотрудников", add: ["people.view_staff"] },
+        {
+          id: "work",
+          description: "Открывает карточку с документами, правит данные, приглашает и увольняет",
+          add: ["people.view_staff_details", "people.edit_staff", "people.invite_staff", "people.terminate_staff"],
+        },
+        { id: "full", description: "Ещё и удаляет сотрудников навсегда", add: ["people.delete_staff"] },
+      ),
     },
     {
-      id: "work",
-      label: WORK,
-      description: "открывает карточку гостя, ведёт гостей и брони, отменяет брони",
-      add: [
-        "crm.view_guest_details",
-        "crm.manage_guests",
-        "crm.manage_reservations",
-        "crm.cancel_reservation",
-      ],
+      id: "candidates",
+      label: "Кандидаты",
+      icon: UserPlus,
+      levels: levels({ id: "work", description: "Ведёт кандидатов: анкеты, собеседования, стажировки", add: ["people.manage_candidates"] }),
     },
     {
-      id: "full",
-      label: FULL,
-      description: "настраивает программы лояльности и вручную правит баланс гостя",
-      add: ["crm.manage_loyalty", "crm.adjust_loyalty_balance"],
+      id: "payroll",
+      label: "Зарплата",
+      icon: Banknote,
+      levels: levels(
+        { id: "own", description: "Видит свои начисления и выплаты", add: ["payroll.view_own"] },
+        { id: "view", description: "Видит зарплату всей команды", add: ["payroll.view"] },
+        { id: "work", description: "Загружает табель, проверяет начисления, учитывает выплаты", add: ["payroll.sync", "payroll.review", "payroll.pay"] },
+        { id: "full", description: "Утверждает ведомости и настраивает оплату труда", add: ["payroll.approve", "payroll.configure"] },
+      ),
     },
-  ]),
+    {
+      id: "roles",
+      label: "Должности и подразделения",
+      icon: Shield,
+      levels: levels(
+        { id: "view", description: "Видит должности и подразделения", add: ["people.view_roles"] },
+        {
+          id: "full",
+          description: "Создаёт должности и меняет их права, удаляет должности и подразделения",
+          add: ["people.manage_roles", "people.delete_role", "people.delete_department"],
+        },
+      ),
+    },
+  ],
 };
 
-const SALES: PermissionSectionDef = {
+// ── График работы ───────────────────────────────────────────────────────────
+
+const SCHEDULE: PermissionGroupDef = {
+  id: "schedule",
+  label: "График работы",
+  icon: CalendarDays,
+  subsections: [
+    {
+      id: "schedule_shifts",
+      label: "Расписание",
+      icon: CalendarRange,
+      floor: true,
+      levels: levels(
+        { id: "own", description: "Видит опубликованный график команды и свои смены", add: [] },
+        { id: "view", description: "Видит черновики, стажировки кандидатов и историю смен", add: ["schedule.view_all"] },
+        {
+          id: "work",
+          description: "Создаёт, меняет, копирует и удаляет смены, назначает сотрудников",
+          add: ["schedule.shift_create", "schedule.shift_edit", "schedule.shift_copy", "schedule.shift_delete", "schedule.shift_assign"],
+        },
+        { id: "full", description: "Публикует график и настраивает дополнительные позиции", add: ["schedule.shift_publish", "schedule.qualifications"] },
+      ),
+    },
+    {
+      id: "schedule_tasks",
+      label: "Задачи",
+      icon: ListTodo,
+      floor: true,
+      levels: levels(
+        { id: "own", description: "Видит и выполняет свои задачи", add: [] },
+        {
+          id: "work",
+          description: "Проверяет выполнение, создаёт и меняет чек-листы",
+          add: ["schedule.review", "schedule.checklist_create", "schedule.checklist_edit"],
+        },
+        { id: "full", description: "Публикует чек-листы и отправляет их в архив", add: ["schedule.checklist_publish", "schedule.checklist_archive"] },
+      ),
+    },
+    {
+      id: "schedule_templates",
+      label: "Шаблоны смен",
+      icon: CalendarClock,
+      levels: levels(
+        { id: "work", description: "Создаёт, меняет и копирует шаблоны смен", add: ["schedule.template_create", "schedule.template_edit", "schedule.template_copy"] },
+        { id: "full", description: "Ещё и отправляет шаблоны в архив", add: ["schedule.template_archive"] },
+      ),
+    },
+  ],
+};
+
+// ── Продажи ─────────────────────────────────────────────────────────────────
+
+const SALES: PermissionGroupDef = {
   id: "sales",
   label: "Продажи",
   icon: ChartNoAxesCombined,
-  modules: ["sales"],
-  levels: cumulative([
+  subsections: [
     {
-      id: "view",
-      label: VIEW,
-      description: "Видит смены, статистику и допродажи",
-      add: ["sales.view_shifts"],
+      id: "sales_shifts",
+      label: "Смены и статистика",
+      icon: Receipt,
+      levels: levels(
+        { id: "view", description: "Видит смены, статистику и допродажи команды", add: ["sales.view_shifts"] },
+        { id: "work", description: "Загружает смены из Quick Resto, исправляет показатели, выгружает", add: ["sales.sync_shifts", "sales.adjust_shifts", "sales.export_shifts"] },
+        { id: "full", description: "Задаёт план продаж и настраивает расчёт смен", add: ["sales.plan", "sales.configure_shifts"] },
+      ),
     },
     {
-      id: "work",
-      label: WORK,
-      description: "загружает смены из Quick Resto, исправляет показатели и выгружает смены",
-      add: ["sales.sync_shifts", "sales.adjust_shifts", "sales.export_shifts"],
+      id: "upsells",
+      label: "Допродажи",
+      icon: HandCoins,
+      note: "Допродажи команды — с уровнем «Смены и статистика: Просмотр»",
+      levels: levels({ id: "own", description: "Видит свою прибавку за допродажи по дням", add: ["sales.view_own_upsells"] }),
     },
-    {
-      id: "plan",
-      label: "Планирование",
-      description: "задаёт план продаж месяца, журнал цен и сезонность",
-      add: ["sales.plan"],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description: "настраивает расчёт смен и пересчитывает историю",
-      add: ["sales.configure_shifts"],
-    },
-  ]),
+  ],
 };
 
-// ── График работы и зарплата ────────────────────────────────────────────────
+// ── Организация ─────────────────────────────────────────────────────────────
 
-const SCHEDULE_SHIFTS: PermissionSectionDef = {
-  id: "schedule_shifts",
-  label: "Расписание",
-  icon: CalendarDays,
-  modules: ["schedule_shifts"],
-  levels: cumulative([
+const ORG: PermissionGroupDef = {
+  id: "org",
+  label: "Организация",
+  icon: Building2,
+  subsections: [
     {
-      id: "view",
-      label: VIEW,
-      description: "Видит черновики, стажировки кандидатов и историю смен (опубликованный график видят все)",
-      add: ["schedule.view_all"],
+      id: "account",
+      label: "Аккаунт",
+      icon: BriefcaseBusiness,
+      levels: levels(
+        { id: "view", description: "Видит данные аккаунта", add: ["org.view_account"] },
+        { id: "full", description: "Редактирует аккаунт", add: ["org.manage_account"] },
+      ),
     },
     {
-      id: "work",
-      label: WORK,
-      description: "создаёт, меняет, копирует и удаляет смены, назначает на них сотрудников",
-      add: [
-        "schedule.shift_create",
-        "schedule.shift_edit",
-        "schedule.shift_copy",
-        "schedule.shift_delete",
-        "schedule.shift_assign",
-      ],
+      id: "legal_entities",
+      label: "Юридические лица",
+      icon: FileBadge2,
+      levels: levels(
+        { id: "view", description: "Видит юрлица", add: ["org.view_legal_entities"] },
+        { id: "work", description: "Добавляет и правит юрлица", add: ["org.manage_legal_entities"] },
+        { id: "full", description: "Ещё и удаляет юрлица", add: ["org.delete_legal_entity"] },
+      ),
     },
     {
-      id: "full",
-      label: FULL,
-      description: "публикует смены и настраивает дополнительные позиции сотрудников",
-      add: ["schedule.shift_publish", "schedule.qualifications"],
-    },
-  ]),
-};
-
-const SCHEDULE_TEMPLATES: PermissionSectionDef = {
-  id: "schedule_templates",
-  label: "Шаблоны смен",
-  icon: CalendarClock,
-  modules: ["schedule_templates"],
-  levels: cumulative([
-    {
-      id: "work",
-      label: WORK,
-      description: "Создаёт, меняет и копирует шаблоны смен",
-      add: ["schedule.template_create", "schedule.template_edit", "schedule.template_copy"],
+      id: "venues",
+      label: "Заведения",
+      icon: Store,
+      levels: levels(
+        { id: "view", description: "Видит заведения", add: ["org.view_venues"] },
+        { id: "work", description: "Добавляет и правит заведения", add: ["org.manage_venues"] },
+        { id: "full", description: "Ещё и удаляет заведения", add: ["org.delete_venue"] },
+      ),
     },
     {
-      id: "full",
-      label: FULL,
-      description: "отправляет шаблоны в архив",
-      add: ["schedule.template_archive"],
-    },
-  ]),
-};
-
-const SCHEDULE_CHECKLISTS: PermissionSectionDef = {
-  id: "schedule_checklists",
-  label: "Задачи и чек-листы",
-  icon: ClipboardCheck,
-  modules: ["schedule_checklists"],
-  levels: cumulative([
-    {
-      id: "review",
-      label: "Проверка",
-      description: "Проверяет выполнение чек-листов",
-      add: ["schedule.review"],
+      id: "stores",
+      label: "Склады",
+      icon: Warehouse,
+      levels: levels(
+        { id: "view", description: "Видит склады", add: ["inventory.view_stores"] },
+        { id: "full", description: "Связывает склады с заведениями", add: ["inventory.manage_stores"] },
+      ),
     },
     {
-      id: "work",
-      label: WORK,
-      description: "создаёт и меняет чек-листы",
-      add: ["schedule.checklist_create", "schedule.checklist_edit"],
+      id: "audit",
+      label: "Журнал событий",
+      icon: ScrollText,
+      levels: levels({ id: "view", description: "Видит журнал событий аккаунта", add: ["org.view_audit"] }),
     },
-    {
-      id: "full",
-      label: FULL,
-      description: "публикует чек-листы и отправляет их в архив",
-      add: ["schedule.checklist_publish", "schedule.checklist_archive"],
-    },
-  ]),
-};
-
-const PAYROLL: PermissionSectionDef = {
-  id: "payroll",
-  label: "Зарплата",
-  icon: Banknote,
-  modules: ["payroll"],
-  levels: cumulative([
-    {
-      id: "view",
-      label: VIEW,
-      description: "Видит зарплату команды",
-      add: ["payroll.view"],
-    },
-    {
-      id: "work",
-      label: WORK,
-      description: "загружает табель и инкассации, проверяет начисления, учитывает выплаты",
-      add: ["payroll.sync", "payroll.review", "payroll.pay"],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description: "утверждает ведомости и настраивает оплату труда",
-      add: ["payroll.approve", "payroll.configure"],
-    },
-  ]),
-};
-
-// ── Склад и документы ───────────────────────────────────────────────────────
-
-/** Уровни актов инвентаризации — со своими названиями (исторически сложились). */
-const INVENTORY_ACTS: PermissionSectionDef = {
-  id: "inventory_acts",
-  label: "Акты инвентаризации",
-  icon: ClipboardList,
-  modules: ["inventory_documents", "inventory_integration", "inventory_scope"],
-  levels: cumulative([
-    {
-      id: "executor",
-      label: "Исполнитель",
-      description: "Видит итоги акта, заполняет назначенные ему акты, комментирует итоги",
-      add: [
-        "inventory.view_results",
-        "inventory.fill_assigned_documents",
-        "inventory.comment_results",
-      ],
-    },
-    {
-      id: "editor",
-      label: "Редактор",
-      description:
-        "видит все акты, назначает исполнителя и проверяющего, делает пересорт и исключения, отправляет на пересчёт, разносит списания по плательщикам, синхронизирует Quick Resto, пользуется AI-подсказками",
-      add: [
-        "inventory.view_documents",
-        "inventory.manage_documents",
-        "inventory.adjust_results",
-        "inventory.recount_documents",
-        "inventory.assign_writeoff_pool",
-        "inventory.sync_quickresto",
-        "inventory.use_ai_suggestions",
-      ],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description:
-        "проводит и переоткрывает акты, ставит удержания по недостаче в зарплату, видит все заведения",
-      add: [
-        "inventory.finalize_results",
-        "inventory.post_deductions",
-        "inventory.view_all_venues",
-      ],
-    },
-  ]),
-};
-
-const INVENTORY_PRODUCTS: PermissionSectionDef = {
-  id: "inventory_products",
-  label: "Ингредиенты",
-  icon: Boxes,
-  modules: ["inventory_products"],
-  levels: cumulative([
-    {
-      id: "view",
-      label: VIEW,
-      description: "Видит складские позиции",
-      add: ["inventory.view_products"],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description: "редактирует позиции и их фото",
-      add: ["inventory.manage_products"],
-    },
-  ]),
-};
-
-const INVENTORY_STORES: PermissionSectionDef = {
-  id: "inventory_stores",
-  label: "Склады",
-  icon: Warehouse,
-  modules: ["inventory_stores"],
-  levels: cumulative([
-    {
-      id: "view",
-      label: VIEW,
-      description: "Видит склады",
-      add: ["inventory.view_stores"],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description: "связывает склады с заведениями",
-      add: ["inventory.manage_stores"],
-    },
-  ]),
+  ],
 };
 
 // ── Финансы ─────────────────────────────────────────────────────────────────
 
-const FINANCE: PermissionSectionDef = {
+const FINANCE: PermissionGroupDef = {
   id: "finance",
   label: "Финансы",
   icon: Wallet,
-  modules: ["finance"],
-  levels: cumulative([
+  subsections: [
     {
-      id: "view",
-      label: VIEW,
-      description: "Видит дашборд, транзакции, счета, статьи, контрагентов и файлы",
-      add: [
-        "finance.view_dashboard",
-        "finance.view_transactions",
-        "finance.view_bank_accounts",
-        "finance.view_categories",
-        "finance.view_counterparties",
-        "finance.view_attachments",
-      ],
+      id: "finance_operations",
+      label: "Операции",
+      icon: ArrowLeftRight,
+      levels: levels(
+        {
+          id: "view",
+          description: "Видит дашборд, транзакции, разбор и повторяющиеся платежи",
+          add: ["finance.view_dashboard", "finance.view_transactions", "finance.view_attachments"],
+        },
+        {
+          id: "work",
+          description: "Создаёт транзакции, правит свои, прикрепляет файлы, выгружает",
+          add: ["finance.create_transaction", "finance.update_transaction", "finance.upload_attachments", "finance.export"],
+        },
+        {
+          id: "full",
+          description: "Правит и удаляет любые транзакции, видит все юрлица и заведения",
+          add: [
+            "finance.update_any_transaction",
+            "finance.delete_transaction",
+            "finance.delete_attachments",
+            "finance.view_all_legal_entities",
+            "finance.view_all_venues",
+          ],
+        },
+      ),
     },
     {
-      id: "work",
-      label: WORK,
-      description: "создаёт транзакции, правит свои, прикрепляет файлы, выгружает данные",
-      add: [
-        "finance.create_transaction",
-        "finance.update_transaction",
-        "finance.upload_attachments",
-        "finance.export",
-      ],
+      id: "finance_references",
+      label: "Справочники и правила",
+      icon: Tags,
+      levels: levels(
+        { id: "view", description: "Видит счета и кассы, статьи и контрагентов", add: ["finance.view_bank_accounts", "finance.view_categories", "finance.view_counterparties"] },
+        {
+          id: "work",
+          description: "Ведёт счета, статьи, контрагентов и правила разнесения",
+          add: ["finance.manage_bank_accounts", "finance.manage_categories", "finance.manage_counterparties", "finance.manage_posting_rules"],
+        },
+        {
+          id: "full",
+          description: "Ещё и удаляет счета, статьи и контрагентов навсегда",
+          add: ["finance.delete_bank_account", "finance.delete_category", "finance.delete_counterparty"],
+        },
+      ),
+    },
+  ],
+};
+
+// ── Номенклатура ────────────────────────────────────────────────────────────
+
+const CATALOG: PermissionGroupDef = {
+  id: "catalog",
+  label: "Номенклатура",
+  icon: PackageSearch,
+  subsections: [
+    {
+      id: "catalog_items",
+      label: "Ингредиенты, блюда, полуфабрикаты",
+      icon: Carrot,
+      levels: levels(
+        { id: "view", description: "Видит номенклатуру", add: ["inventory.view_products"] },
+        { id: "full", description: "Редактирует позиции и их фото", add: ["inventory.manage_products"] },
+      ),
+    },
+  ],
+};
+
+// ── Документы ───────────────────────────────────────────────────────────────
+
+const DOCUMENTS: PermissionGroupDef = {
+  id: "documents",
+  label: "Документы",
+  icon: Files,
+  subsections: [
+    {
+      id: "inventory_acts",
+      label: "Акты инвентаризации",
+      icon: ClipboardCheck,
+      levels: levels(
+        {
+          id: "own",
+          description: "Заполняет назначенные ему акты, видит и комментирует итоги",
+          add: ["inventory.fill_assigned_documents", "inventory.comment_results", "inventory.view_results"],
+        },
+        {
+          id: "work",
+          description: "Ведёт все акты: назначает, пересчитывает, правит итоги, синхронизирует Quick Resto",
+          add: [
+            "inventory.view_documents",
+            "inventory.manage_documents",
+            "inventory.adjust_results",
+            "inventory.recount_documents",
+            "inventory.assign_writeoff_pool",
+            "inventory.sync_quickresto",
+            "inventory.use_ai_suggestions",
+          ],
+        },
+        {
+          id: "full",
+          description: "Проводит акты, ставит удержания в зарплату, видит все заведения",
+          add: ["inventory.finalize_results", "inventory.post_deductions", "inventory.view_all_venues"],
+        },
+      ),
+    },
+    { id: "supplies", label: "Приходные накладные", icon: Truck, levels: [], note: "Открывается правом «Финансы → Операции: Просмотр»" },
+    { id: "writeoffs", label: "Списания", icon: PackageMinus, levels: [], note: "Открывается правом «Акты инвентаризации: Своё»" },
+  ],
+};
+
+// ── CRM ─────────────────────────────────────────────────────────────────────
+
+const CRM: PermissionGroupDef = {
+  id: "crm",
+  label: "CRM",
+  icon: ConciergeBell,
+  subsections: [
+    {
+      id: "reservations",
+      label: "Резервы",
+      icon: LayoutGrid,
+      levels: levels(
+        { id: "view", description: "Видит резервы и столы", add: ["crm.view_reservations"] },
+        { id: "work", description: "Создаёт, меняет и отменяет резервы", add: ["crm.manage_reservations", "crm.cancel_reservation"] },
+      ),
     },
     {
-      id: "manage",
-      label: "Управление",
-      description:
-        "правит и удаляет любые транзакции и файлы, ведёт счета, статьи, контрагентов и правила разнесения",
-      add: [
-        "finance.update_any_transaction",
-        "finance.delete_transaction",
-        "finance.delete_attachments",
-        "finance.manage_bank_accounts",
-        "finance.manage_categories",
-        "finance.manage_counterparties",
-        "finance.manage_posting_rules",
-      ],
+      id: "guests",
+      label: "Гости",
+      icon: Contact,
+      levels: levels(
+        { id: "view", description: "Видит базу гостей и лояльность", add: ["crm.view_guests", "crm.view_loyalty"] },
+        { id: "work", description: "Открывает карточку гостя и ведёт гостей", add: ["crm.view_guest_details", "crm.manage_guests"] },
+        { id: "full", description: "Настраивает лояльность и правит баланс гостя вручную", add: ["crm.manage_loyalty", "crm.adjust_loyalty_balance"] },
+      ),
     },
-    {
-      id: "full",
-      label: FULL,
-      description:
-        "видит финансы всех юрлиц и заведений сразу, удаляет счета, статьи и контрагентов навсегда",
-      add: [
-        "finance.view_all_legal_entities",
-        "finance.view_all_venues",
-        "finance.delete_bank_account",
-        "finance.delete_category",
-        "finance.delete_counterparty",
-      ],
-    },
-  ]),
+  ],
 };
 
 // ── База знаний ─────────────────────────────────────────────────────────────
 
-const KB: PermissionSectionDef = {
+const KB: PermissionGroupDef = {
   id: "kb",
   label: "База знаний",
   icon: BookOpen,
-  modules: ["kb"],
-  levels: cumulative([
+  subsections: [
     {
-      id: "read",
-      label: "Чтение",
-      description: "Читает страницы, оставляет комментарии, задаёт вопросы AI",
-      add: ["kb.view_pages", "kb.comment_pages", "kb.ask_ai"],
+      id: "kb",
+      label: "База знаний",
+      icon: BookOpen,
+      levels: levels(
+        { id: "view", description: "Читает и комментирует страницы, задаёт вопросы AI", add: ["kb.view_pages", "kb.comment_pages", "kb.ask_ai"] },
+        {
+          id: "work",
+          description: "Пишет и правит свои страницы, прикрепляет файлы, смотрит историю",
+          add: ["kb.create_pages", "kb.edit_own_pages", "kb.manage_attachments", "kb.use_ai", "kb.view_version_history", "kb.export_pages"],
+        },
+        {
+          id: "full",
+          description: "Правит и удаляет любые страницы, ведёт шаблоны, назначает обязательное чтение",
+          add: [
+            "kb.edit_any_page",
+            "kb.delete_pages",
+            "kb.lock_pages",
+            "kb.import_pages",
+            "kb.manage_templates",
+            "kb.manage_required_reading",
+            "kb.view_analytics",
+          ],
+        },
+      ),
     },
-    {
-      id: "author",
-      label: "Автор",
-      description:
-        "создаёт и правит свои страницы, прикрепляет файлы, пользуется AI в редакторе, смотрит историю версий, скачивает страницы",
-      add: [
-        "kb.create_pages",
-        "kb.edit_own_pages",
-        "kb.manage_attachments",
-        "kb.use_ai",
-        "kb.view_version_history",
-        "kb.export_pages",
-      ],
-    },
-    {
-      id: "editor",
-      label: "Редактор",
-      description:
-        "правит, удаляет и блокирует любые страницы, загружает страницы из файлов, ведёт шаблоны",
-      add: [
-        "kb.edit_any_page",
-        "kb.delete_pages",
-        "kb.lock_pages",
-        "kb.import_pages",
-        "kb.manage_templates",
-      ],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description: "назначает обязательное чтение и смотрит аналитику базы",
-      add: ["kb.manage_required_reading", "kb.view_analytics"],
-    },
-  ]),
+  ],
 };
 
-// ── Команда и организация ───────────────────────────────────────────────────
+// ── Настройки ───────────────────────────────────────────────────────────────
 
-const PEOPLE: PermissionSectionDef = {
-  id: "people",
-  label: "Сотрудники и должности",
-  icon: Users,
-  modules: ["people"],
-  levels: cumulative([
-    {
-      id: "view",
-      label: VIEW,
-      description: "Видит список сотрудников и должностей",
-      add: ["people.view_staff", "people.view_roles"],
-    },
-    {
-      id: "work",
-      label: WORK,
-      description:
-        "открывает карточку сотрудника с документами, правит данные, приглашает и увольняет, ведёт кандидатов",
-      add: [
-        "people.view_staff_details",
-        "people.edit_staff",
-        "people.invite_staff",
-        "people.terminate_staff",
-        "people.manage_candidates",
-      ],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description:
-        "создаёт должности и меняет их права, удаляет должности, подразделения и сотрудников навсегда",
-      add: [
-        "people.manage_roles",
-        "people.delete_role",
-        "people.delete_department",
-        "people.delete_staff",
-      ],
-    },
-  ]),
-};
-
-const ORG: PermissionSectionDef = {
-  id: "org",
-  label: "Организация",
-  icon: Building2,
-  modules: ["org"],
-  levels: cumulative([
-    {
-      id: "view",
-      label: VIEW,
-      description: "Видит аккаунт, юрлица и заведения",
-      add: ["org.view_account", "org.view_legal_entities", "org.view_venues"],
-    },
-    {
-      id: "work",
-      label: WORK,
-      description: "ведёт юрлица и заведения, видит журнал событий",
-      add: ["org.manage_legal_entities", "org.manage_venues", "org.view_audit"],
-    },
-    {
-      id: "full",
-      label: FULL,
-      description: "редактирует аккаунт, удаляет заведения и юрлица",
-      add: ["org.manage_account", "org.delete_venue", "org.delete_legal_entity"],
-    },
-  ]),
-};
-
-const SETTINGS: PermissionSectionDef = {
+const SETTINGS: PermissionGroupDef = {
   id: "settings",
   label: "Настройки",
   icon: SettingsIcon,
-  modules: ["settings"],
-  levels: cumulative([
+  subsections: [
     {
-      id: "work",
-      label: WORK,
-      description: "Ищет реквизиты по ИНН и управляет рассылками",
-      add: ["settings.use_dadata", "settings.manage_notifications"],
+      id: "settings",
+      label: "Настройки и интеграции",
+      icon: SettingsIcon,
+      levels: levels(
+        {
+          id: "work",
+          description: "Ищет реквизиты по ИНН и управляет рассылками — без пунктов меню",
+          add: ["settings.use_dadata", "settings.manage_notifications"],
+        },
+        { id: "full", description: "Открывает настройки, подключает интеграции, управляет подпиской", add: ["settings.manage_integrations", "settings.manage_billing"] },
+      ),
     },
-    {
-      id: "full",
-      label: FULL,
-      description: "подключает интеграции и управляет подпиской",
-      add: ["settings.manage_integrations", "settings.manage_billing"],
-    },
-  ]),
+  ],
 };
 
-/** Порядок на странице — сверху вниз. */
+// ── Рабочая станция ─────────────────────────────────────────────────────────
+
+const WORKSTATION: PermissionGroupDef = {
+  id: "workstation",
+  label: "Рабочая станция",
+  icon: MonitorSmartphone,
+  subsections: [
+    {
+      id: "workstation_access",
+      label: "Доступ к рабочей станции",
+      icon: MonitorSmartphone,
+      toggle: true,
+      levels: levels({
+        id: "full",
+        description: "На компьютере заведения: резервы и гости. Вне станции действуют остальные права должности",
+        add: ["workstation.access"],
+      }),
+    },
+  ],
+};
+
+/** Порядок на странице — как в меню, станция последней. */
 export const PERMISSION_GROUPS: readonly PermissionGroupDef[] = [
-  { id: "guests_sales", label: "Гости и продажи", sections: [CRM, SALES] },
-  {
-    id: "schedule_payroll",
-    label: "График работы и зарплата",
-    sections: [SCHEDULE_SHIFTS, SCHEDULE_TEMPLATES, SCHEDULE_CHECKLISTS, PAYROLL],
-  },
-  {
-    id: "inventory",
-    label: "Склад и документы",
-    sections: [INVENTORY_ACTS, INVENTORY_PRODUCTS, INVENTORY_STORES],
-  },
-  { id: "finance", label: "Финансы", sections: [FINANCE] },
-  { id: "kb", label: "База знаний", sections: [KB] },
-  { id: "team_org", label: "Команда и организация", sections: [PEOPLE, ORG, SETTINGS] },
+  PEOPLE,
+  SCHEDULE,
+  SALES,
+  ORG,
+  FINANCE,
+  CATALOG,
+  DOCUMENTS,
+  CRM,
+  KB,
+  SETTINGS,
+  WORKSTATION,
 ];
 
-export const PERMISSION_SECTIONS: readonly PermissionSectionDef[] =
-  PERMISSION_GROUPS.flatMap((g) => g.sections);
+export const PERMISSION_SUBSECTIONS: readonly PermissionSubsectionDef[] =
+  PERMISSION_GROUPS.flatMap((g) => g.subsections);
 
-/** Группа для модулей БД, которых ещё нет в раскладке (новая миграция). */
+/** Группа для прав, которых ещё нет в раскладке (новая миграция). */
 export const OTHER_GROUP_LABEL = "Другое";
 
+/** Все коды подраздела (= последний уровень). */
+export function subsectionCodes(s: PermissionSubsectionDef): ReadonlySet<string> {
+  return new Set(s.levels.flatMap((l) => l.codes));
+}
+
 /**
- * Раздел для модуля без раскладки: один уровень «Полный доступ» из всех его
- * прав. Право не теряется со страницы, пока его не разложили по уровням.
+ * Подраздел для прав модуля без раскладки: один уровень «Полный доступ».
+ * Право не теряется со страницы, пока его не разложили по уровням.
  */
-export function fallbackSection(module: string, codes: readonly string[]): PermissionSectionDef {
+export function fallbackSubsection(module: string, codes: readonly string[]): PermissionSubsectionDef {
   return {
     id: `module:${module}`,
     label: module,
     icon: Shield,
-    modules: [module],
-    levels: [{ id: "full", label: FULL, description: "Все права раздела", codes: [...codes] }],
+    levels: [{ id: "full", label: LEVEL_LABELS.full, description: "Все права раздела", codes: [...codes] }],
   };
 }
 
-export type DetectedLevel = string; // id уровня | "none" | "custom"
-
 /**
- * Определить уровень раздела по выданным правам.
+ * Уровень подраздела по выданным правам.
  *
- * `available` — коды раздела, которые реально есть в БД. Уровень
- * сравнивается только по ним: если миграция с новым правом ещё не
- * применена, «Полный доступ» всё равно узнаётся.
+ * `available` — коды подраздела, которые реально есть в БД. Уровень
+ * сравнивается только по ним: если миграция с новым правом ещё не применена,
+ * «Полный доступ» всё равно узнаётся.
  */
 export function detectLevel(
-  levels: readonly PermissionLevel[],
+  s: PermissionSubsectionDef,
   granted: ReadonlySet<string>,
   available?: ReadonlySet<string>,
 ): DetectedLevel {
-  if (granted.size === 0) return NO_ACCESS_LEVEL.id;
-  for (const level of levels) {
+  if (granted.size === 0) return s.floor ? "own" : "none";
+  for (const level of s.levels) {
     const codes = available ? level.codes.filter((c) => available.has(c)) : level.codes;
-    if (codes.length === granted.size && codes.every((c) => granted.has(c))) {
-      return level.id;
-    }
+    if (codes.length === granted.size && codes.every((c) => granted.has(c))) return level.id;
   }
-  return CUSTOM_LEVEL.id;
+  return "custom";
 }
 
-/** Порядок прав в «Отдельных правах»: как в уровнях, неизвестные — в конце. */
-export function codeOrder(section: PermissionSectionDef): Map<string, number> {
+/** Порядок прав в панели: как в уровнях, неизвестные — в конце. */
+export function codeOrder(s: PermissionSubsectionDef): Map<string, number> {
   const order = new Map<string, number>();
-  for (const level of section.levels) {
+  for (const level of s.levels) {
     for (const code of level.codes) if (!order.has(code)) order.set(code, order.size);
   }
   return order;

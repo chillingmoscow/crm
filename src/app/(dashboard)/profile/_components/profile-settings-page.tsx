@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { PageFrame } from "@/components/shared/page-frame";
+import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
@@ -325,7 +325,7 @@ export function ProfileSettingsPage({
   };
 
   return (
-    <PageFrame className="flex flex-col gap-6">
+    <ProfilePageFrame>
       {/* Welcome для новых юзеров — теперь живёт в колокольчике
           (notifications.staff.welcome, добавляется в acceptInvitation).
           Раньше был баннер на этой странице, но перегружал верх.
@@ -372,7 +372,7 @@ export function ProfileSettingsPage({
 
       <form
         onSubmit={handleSubmit(onSave)}
-        className="mx-auto w-full max-w-[720px] flex flex-col gap-5"
+        className="flex w-full flex-col gap-5"
       >
         {/* Личные данные с фото */}
         <FormSection
@@ -668,6 +668,6 @@ export function ProfileSettingsPage({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </PageFrame>
+    </ProfilePageFrame>
   );
 }

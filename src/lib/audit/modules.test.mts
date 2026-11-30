@@ -12,6 +12,11 @@ test("раздел события определяется по префиксу
   assert.equal(auditModuleOf("kb_thread.resolved"), "kb");
   assert.equal(auditModuleOf("schedule.shifts.published"), "schedule");
   assert.equal(auditModuleOf("schedule.swap.approved"), "schedule");
+  assert.equal(auditModuleOf("crm.guest.updated"), "guests");
+  assert.equal(auditModuleOf("crm.reservation.seated"), "guests");
+  // Столы и залы правят в карточке заведения — раздел «Организация».
+  assert.equal(auditModuleOf("crm.venue_table.reordered"), "org");
+  assert.equal(auditModuleOf("crm.venue_hall.created"), "org");
   assert.equal(auditModuleOf("unknown.thing"), null);
 });
 

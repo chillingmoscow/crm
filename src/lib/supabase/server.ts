@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { cache } from "react";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
+import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
 
 export async function createClient() {
   const cookieStore = await cookies();
@@ -95,3 +96,67 @@ export const getCachedPermissionChecker = cache(async () => {
   const codes = new Set(await getCachedPermissions());
   return (code: string) => codes.has(code);
 });
+
+/** Вход рабочей станции: где и кто работает (RPC `workstation_context`). */
+export type WorkstationContext = {
+  stationId: string;
+  stationName: string;
+  venueId: string;
+  venueName: string;
+  userName: string;
+};
+
+/**
+ * Состояние входа станции на этот запрос — один раз на RSC-дерево.
+ * `error` — RPC не ответил: решения по нему не принимаем (ни выхода, ни
+ * блокировки), иначе временный сбой закрыл бы исправный вход станции.
+ */
+export const getCachedWorkstationState = cache(
+  async (): Promise<
+    { kind: "station"; context: WorkstationContext } | { kind: "none" } | { kind: "error" }
+  > => {
+    try {
+      const supabase = await createClient();
+      const { data, error } = await supabase.rpc("workstation_context");
+      if (error) return { kind: "error" };
+      if (data === null) return { kind: "none" };
+      const context = parseWorkstationContext(data);
+      return context ? { kind: "station", context } : { kind: "error" };
+    } catch {
+      return { kind: "error" };
+    }
+  },
+);
+
+/** Вход станции или `null` — обычный вход (или проверить не удалось). */
+export const getCachedWorkstation = cache(async (): Promise<WorkstationContext | null> => {
+  const state = await getCachedWorkstationState();
+  return state.kind === "station" ? state.context : null;
+});
+
+/**
+ * Вход станции — только для браузера с ключом станции (cookie `ws_key`).
+ * Обычный браузер вход станции открыть не может (layout и middleware уводят
+ * такой вход), поэтому без cookie сразу `null` — без запроса к базе.
+ * Для частых путей (уведомления, палитра), где лишний RPC у всех дорог.
+ */
+export const getCachedStationBrowserWorkstation = cache(
+  async (): Promise<WorkstationContext | null> => {
+    if (!(await cookies()).has(WS_KEY_COOKIE)) return null;
+    return getCachedWorkstation();
+  },
+);
+
+function parseWorkstationContext(data: unknown): WorkstationContext | null {
+  if (!data || typeof data !== "object") return null;
+  const row = data as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  if (!text(row.stationId) || !text(row.venueId)) return null;
+  return {
+    stationId: text(row.stationId),
+    stationName: text(row.stationName),
+    venueId: text(row.venueId),
+    venueName: text(row.venueName),
+    userName: text(row.userName),
+  };
+}

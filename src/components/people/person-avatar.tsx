@@ -166,7 +166,9 @@ export function PersonAvatar({
         side="bottom"
         align="start"
         collisionPadding={16}
-        className="w-80 max-w-[calc(100vw-32px)] p-2"
+        // Фото только для просмотра: курсор сквозь него. Иначе проход курсора по
+        // закрывающемуся фото (160 мс анимации) снова открывал карточку — мигание.
+        className="pointer-events-none w-80 max-w-[calc(100vw-32px)] p-2"
       >
         <img
           src={previewSrc ?? src!}

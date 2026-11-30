@@ -9,17 +9,41 @@ import {
 } from "@/lib/supabase/server";
 import { dateInZone } from "@/lib/schedule/utils";
 import { unwrapAction } from "@/lib/actions/result";
-import { loadAdditional, loadUpsellRanking } from "./actions";
+import { loadAdditional, loadMyUpsells, loadUpsellRanking } from "./actions";
+import { MyUpsells } from "./my-upsells";
+import { getHomeContext } from "@/lib/home/context";
 import { additionalLatestMonth } from "@/lib/sales/additional-month";
+import { validDate } from "@/lib/sales/time";
 import { AdditionalClient } from "./additional-client";
 import { SalesNoAccess } from "../_components/sales-no-access";
 
 export const metadata: Metadata = { title: "Допродажи" };
 
-export default async function AdditionalPage() {
+const DAY_TABS = ["details", "team", "comments", "history"];
+
+export default async function AdditionalPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ day?: string; tab?: string }>;
+}) {
   if (!(await getCachedUser())) redirect("/login");
-  if (!(await getCachedPermissionChecker())("sales.view_shifts"))
-    return <SalesNoAccess page="Допродажи" />;
+  const can = await getCachedPermissionChecker();
+  if (!can("sales.view_shifts")) {
+    if (!can("sales.view_own_upsells")) return <SalesNoAccess page="Допродажи" />;
+    // Только своя прибавка: без выручки смен, рейтинга и чужих сумм.
+    // Месяц — по рабочему дню заведения (пояс и час начала дня), как на главной.
+    const month = ((await getHomeContext())?.businessDay ?? dateInZone(new Date(), "Europe/Moscow")).slice(0, 7);
+    return <MyUpsells initial={await loadMyUpsells(month).then(unwrapAction)} currentMonth={month} />;
+  }
+  const query = await searchParams;
+  // Ссылка на день (из журнала событий: обсуждение дня) открывает его панель.
+  const initialDay =
+    typeof query.day === "string" && validDate(query.day)
+      ? {
+          date: query.day,
+          tab: DAY_TABS.includes(query.tab ?? "") ? query.tab! : "details",
+        }
+      : undefined;
   const overviewOpen = await readOverviewOpen(OVERVIEW_KEYS.salesAdditional);
   // Рейтинг в «Обзоре» — с сервера: иначе скелетон сменялся списком другой
   // высоты, и таблица под ним уезжала. Грузим одной волной с данными, для
@@ -54,6 +78,7 @@ export default async function AdditionalPage() {
       initial={data}
       initialOverviewOpen={overviewOpen}
       initialRanking={initialRanking}
+      initialDay={initialDay}
     />
   );
 }

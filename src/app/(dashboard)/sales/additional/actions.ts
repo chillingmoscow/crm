@@ -24,6 +24,7 @@ import {
 } from "@/lib/sales/upsell-ranking";
 
 import type { DayReference } from "@/lib/sales/day-context";
+import { summarizeMyUpsells, type MyUpsellRow, type MyUpsellsSummary } from "@/lib/sales/my-upsells";
 import {
   type AdditionalDay,
   type AdditionalRuleVersion,
@@ -47,7 +48,8 @@ async function scope(permission = "sales.view_shifts", expectedVenue?: string) {
     !venue.data ||
     venue.error ||
     !permissions.includes(permission) ||
-    !permissions.includes("sales.view_shifts")
+    // Свои допродажи — без права на смены: только своя прибавка, без выручки.
+    (permission !== "sales.view_own_upsells" && !permissions.includes("sales.view_shifts"))
   )
     throw new Error("Нет доступа к допродажам");
   if (
@@ -535,4 +537,16 @@ export async function loadUpsellRanking(venueId: string, month: string) {
     () => loadUpsellRankingImpl(venueId, month),
     "Не удалось загрузить рейтинг сотрудников",
   );
+}
+
+/** Своя прибавка за допродажи за месяц (`YYYY-MM`) — только свои начисления. */
+async function loadMyUpsellsImpl(month: string): Promise<{ month: string } & MyUpsellsSummary> {
+  z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/).parse(month);
+  const s = await scope("sales.view_own_upsells");
+  const { data, error } = await s.db.rpc("sales_my_upsells", { p_month: `${month}-01` });
+  if (error) throw new Error(error.message);
+  return { month, ...summarizeMyUpsells((data as MyUpsellRow[] | null) ?? []) };
+}
+export async function loadMyUpsells(month: string) {
+  return actionResult(() => loadMyUpsellsImpl(month), "Не удалось загрузить допродажи");
 }

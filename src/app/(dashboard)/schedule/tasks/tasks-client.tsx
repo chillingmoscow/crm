@@ -1,4 +1,5 @@
 "use client";
+import { CardBody } from "@/components/shared/card-layout";
 import {
   cloneElement,
   isValidElement,
@@ -277,13 +278,14 @@ export function TaskScreen({
   backLabel = "К задачам",
   backHref = "/schedule/tasks",
   showFooterActions = true,
-  wide = false,
+  aside,
 }: {
   title: string;
   backLabel?: string;
   backHref?: string;
   showFooterActions?: boolean;
-  wide?: boolean;
+  /** Боковая панель «Сводка» (инструкция и история в отчёте). */
+  aside?: React.ReactNode;
   description?: string;
   onBack: () => void;
   actions?: React.ReactNode;
@@ -351,7 +353,8 @@ export function TaskScreen({
     <section
       ref={screen}
       tabIndex={-1}
-      className={wide ? "w-full space-y-6 outline-none" : "mx-auto w-full max-w-[720px] space-y-6 outline-none"}
+      data-card-layout="sidebar"
+      className="w-full space-y-6 outline-none"
     >
       <TaskPageTitle title={title} />
       <TaskHeaderActions>{actions}</TaskHeaderActions>
@@ -373,15 +376,17 @@ export function TaskScreen({
           { label: title },
         ]}
       />
-      {description && (
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          {description}
-        </p>
-      )}
-      {children}
-      {showFooterActions && actions && (
-        <div className="flex flex-wrap justify-end gap-2 pb-3">{actions}</div>
-      )}
+      <CardBody aside={aside}>
+        {description && (
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {description}
+          </p>
+        )}
+        {children}
+        {showFooterActions && actions && (
+          <div className="flex flex-wrap justify-end gap-2 pb-3">{actions}</div>
+        )}
+      </CardBody>
       {/* Тот же текст, что у общего useLeaveGuard: один вопрос на весь продукт. */}
       <ConfirmDialog
         icon={Undo2}
@@ -1277,8 +1282,33 @@ export function TaskReport({
       setBusy(false);
     }
   }
+  // Боковая панель — история задачи. Инструкция остаётся в основной колонке
+  // над отчётом: на телефоне сводка стоит под содержимым, а длинная
+  // инструкция не помещалась бы в закреплённую панель.
+  const reportAside = history.length > 0 ? (
+    <div className="flex flex-col gap-4 rounded-[14px] border bg-card p-5">
+        {history.length > 0 && (
+          <Disclosure title="История" triggerClassName="text-sm font-medium">
+            <div className="mt-3 space-y-3">
+              {history.map((h) => (
+                <div key={h.id} className="text-sm">
+                  <p>{actionLabels[h.action] || "Событие задачи"}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {new Date(h.created_at).toLocaleString("ru-RU", {
+                      timeZone: data.timezone,
+                    })}
+                  </p>
+                  {h.details.comment && <p>{h.details.comment}</p>}
+                </div>
+              ))}
+            </div>
+          </Disclosure>
+        )}
+    </div>
+  ) : undefined;
   return (
     <TaskScreen
+      aside={reportAside}
       onBack={onClose}
       backLabel="К расписанию"
       backHref="/schedule"
@@ -1331,7 +1361,7 @@ export function TaskReport({
         </div>
       }
     >
-      <div className="max-w-3xl space-y-6">
+      <div className="flex min-w-0 flex-col gap-6">
         {o.planned && (
           <p className="text-sm text-muted-foreground">
             Предварительное назначение. Отчёт станет доступен после
@@ -1390,7 +1420,7 @@ export function TaskReport({
           </Disclosure>
           )
         )}
-{o.snapshot.items.length > 0 && (
+        {o.snapshot.items.length > 0 && (
         <ProfileSection title="Отчёт">
           {o.snapshot.items.map((i, index) => (
             <div key={i.id} className="space-y-2 border-b pb-4">
@@ -1494,23 +1524,6 @@ export function TaskReport({
               дней.
             </p>
           </div>
-        )}
-        {history.length > 0 && (
-          <Disclosure title="История" triggerClassName="text-sm font-medium">
-            <div className="mt-3 space-y-3">
-              {history.map((h) => (
-                <div key={h.id} className="text-sm">
-                  <p>{actionLabels[h.action] || "Событие задачи"}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {new Date(h.created_at).toLocaleString("ru-RU", {
-                      timeZone: data.timezone,
-                    })}
-                  </p>
-                  {h.details.comment && <p>{h.details.comment}</p>}
-                </div>
-              ))}
-            </div>
-          </Disclosure>
         )}
       </div>
     </TaskScreen>

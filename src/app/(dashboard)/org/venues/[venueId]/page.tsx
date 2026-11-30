@@ -12,11 +12,14 @@ import { listLegalEntities } from "@/lib/org/legal-entities";
 import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
 import { getVenueArchiveImpact } from "../actions";
+import type { WorkstationRow } from "./workstation-read";
+import { readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
+import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
 
 export const metadata: Metadata = { title: "Заведение" };
 
-const TABS: VenueTab[] = ["main", "payroll", "inventory", "audit"];
+const TABS: VenueTab[] = ["main", "tables", "payroll", "inventory", "workstations", "audit"];
 
 export default async function VenueDetailServerPage({
   params,
@@ -54,9 +57,11 @@ export default async function VenueDetailServerPage({
   const canViewStockRules = Boolean(can("inventory.view_results"));
   const canConfigurePayroll = Boolean(can("payroll.configure"));
 
-  const [{ data: isOwner }, { data: link }, { rows: legalEntities }, archiveImpact, auditResult] =
+  const [{ data: isOwner }, { data: manageTables }, { data: link }, { rows: legalEntities }, archiveImpact, auditResult] =
     await Promise.all([
       supabase.rpc("is_account_owner", { p_account_id: accountId }),
+      // Столы и залы — по праву в этом заведении (как их политики), не в активном.
+      supabase.rpc("has_venue_permission", { p_venue_id: venueId, p_permission_code: "org.manage_venues" }),
       db
         .from<{ id: string }>("external_entity_links")
         .select("id")
@@ -72,6 +77,58 @@ export default async function VenueDetailServerPage({
         : Promise.resolve({ events: [], hasMore: false, error: null }),
     ]);
 
+  // Справочник столов — только тем, кто управляет этим заведением.
+  const canManageTables = manageTables === true;
+  let halls: VenueHallRow[] = [];
+  let tables: VenueTableRow[] = [];
+  if (canManageTables && !venue.archived_at) {
+    const [hallsRes, tablesRes] = await Promise.all([
+      supabase
+        .from("venue_halls")
+        .select("id, name")
+        .eq("venue_id", venueId)
+        .order("sort_order")
+        .order("created_at"),
+      supabase
+        .from("venue_tables")
+        .select("id, hall_id, code, name, comfort_guests, max_guests, seating_note, description, quickresto_table_id, console, is_vip, vip_hour_price, sort_order, archived_at")
+        .eq("venue_id", venueId)
+        .order("sort_order")
+        .order("code"),
+    ]);
+    halls = hallsRes.data ?? [];
+    tables = (tablesRes.data ?? []).map((t) => ({
+      id: t.id,
+      hallId: t.hall_id,
+      code: t.code,
+      name: t.name,
+      comfortGuests: Math.min(t.comfort_guests ?? t.max_guests, t.max_guests),
+      maxGuests: t.max_guests,
+      seatingNote: t.seating_note,
+      description: t.description,
+      quickrestoTableId: t.quickresto_table_id,
+      console: t.console === "ps4" || t.console === "ps5" ? t.console : null,
+      isVip: t.is_vip,
+      vipHourPrice: t.vip_hour_price == null ? null : Number(t.vip_hour_price),
+      archived: t.archived_at != null,
+    }));
+  }
+
+  // Рабочие станции: право управлять этим заведением. Окончательно его проверяет сама
+  // workstation_list (has_venue_permission; в сессии станции права нет): её отказ =
+  // «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
+  let workstations: { rows: WorkstationRow[] | null } | null = null;
+  if (canManageTables && !venue.archived_at) {
+    try {
+      workstations = { rows: await readWorkstations(venueId) };
+    } catch (error) {
+      if (!(error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL))) {
+        console.error("workstation_list", error);
+        workstations = { rows: null };
+      }
+    }
+  }
+
   const requested = TABS.find((t) => t === tab);
 
   return (
@@ -82,11 +139,14 @@ export default async function VenueDetailServerPage({
       importedFromQuickResto={Boolean(link?.id)}
       legalEntities={legalEntities.map((le) => ({ id: le.id, name: le.short_name ?? le.name }))}
       canManage={Boolean(can("org.manage_venues"))}
+      canManageTables={canManageTables}
       isOwner={Boolean(isOwner)}
-      canHardDelete={Boolean(can("org.delete_venue"))}
       canViewAudit={canViewAudit}
       canViewStockRules={canViewStockRules}
       canConfigurePayroll={canConfigurePayroll}
+      workstations={workstations}
+      halls={halls}
+      tables={tables}
       archiveImpact={archiveImpact}
       initialAuditEvents={auditResult.events}
       initialAuditHasMore={auditResult.hasMore}

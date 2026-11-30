@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type MouseEvent, type ReactNode } from "react";
 import {
   flexRender,
   type Header,
@@ -77,6 +77,7 @@ export function DataTable<T>({
   controlColumns = ["select", "actions"],
   renderControlHeader,
   onRowClick,
+  onRowContextMenu,
   rowClassName,
   empty,
   totals,
@@ -101,6 +102,8 @@ export function DataTable<T>({
   renderControlHeader?: (header: Header<T, unknown>) => ReactNode;
   /** Кликается вся строка; первая ячейка должна сама содержать ссылку или кнопку. */
   onRowClick?: (row: Row<T>) => void;
+  /** Правый клик по строке: меню действий (`preventDefault` — на вызывающем). */
+  onRowContextMenu?: (row: Row<T>, event: MouseEvent<HTMLTableRowElement>) => void;
   rowClassName?: (row: Row<T>) => string | undefined;
   /** Текст или блок вместо строк, когда строк нет. */
   empty: ReactNode;
@@ -186,6 +189,8 @@ export function DataTable<T>({
                     )}
                     style={{ animationDelay: `${Math.min(positionById.get(row.id) ?? 0, 10) * 15}ms` }}
                     data-state={row.getIsSelected() ? "selected" : undefined}
+                    data-row-id={row.id}
+                    onContextMenu={onRowContextMenu ? (e) => onRowContextMenu(row, e) : undefined}
                     onClick={
                       onRowClick
                         ? (e) => {

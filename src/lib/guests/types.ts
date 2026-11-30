@@ -20,8 +20,23 @@ export const guestDataSchema = z
     mobility: z.string().max(4000).nullable().optional(),
     note: z.string().max(4000).nullable().optional(),
     photoPath: z.string().max(300).nullable().optional(),
+    // Хранятся колонками гостя (по ним ищем), в карточке приходят в data.
+    logins: z
+      .array(
+        z
+          .object({
+            kind: z.enum(["telegram", "whatsapp", "instagram"]),
+            value: z.string().trim().min(1).max(200),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+    cars: z.array(z.string().trim().min(1).max(20)).max(20).optional(),
+    faceId: z.boolean().nullable().optional(),
   })
   .strict();
+export type GuestLogin = NonNullable<z.infer<typeof guestDataSchema>["logins"]>[number];
 export type GuestEditable = z.infer<typeof guestDataSchema>;
 export type GuestData = Partial<GuestEditable> & {
   groupId?: number | null;
@@ -55,6 +70,20 @@ export type GuestDetail = Guest & {
   history: GuestHistory[];
   canManage: boolean;
   canDetails: boolean;
+  /** «Исключения из правил» меняет только владелец аккаунта (миграция 441). */
+  canBenefits?: boolean;
+  /** Может оставлять заметки о визитах (право на подробности и на резервы или гостей). */
+  canNote?: boolean;
+  /** Заметки сотрудников, новые сверху (с правом на подробности). */
+  notes?: GuestNote[];
+  /** Знакомые гостя — кого можно подсадить к кому. */
+  friends?: GuestFriend[];
+  /** «обычно пт–сб, 21:00–23:00» по резервам за полгода; null — привычки пока нет. */
+  usualTime?: string | null;
+  /** Последний визит по броням, рабочая дата YYYY-MM-DD; null — визитов нет или не прочитан. */
+  lastVisit?: string | null;
+  /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
+  today?: string | null;
 };
 export type GuestFilters = {
   search: string;
@@ -134,17 +163,20 @@ export const guestFields: Record<string, string> = {
   month: "Месяц рождения",
   year: "Год рождения",
   regular: "Постоянный гость",
-  recognized: "Узнаём в лицо",
+  recognized: "Узнаём в лицо (прежняя отметка)",
   sociability: "Общительность",
-  personality: "Характер",
-  hobbies: "Увлечения",
-  work: "Работа",
-  alcohol: "Предпочтения в напитках",
+  personality: "Тип личности",
+  hobbies: "Хобби",
+  work: "Место работы",
+  alcohol: "Алкоголь",
   channels: "Каналы связи",
-  benefits: "Привилегии",
+  benefits: "Исключения из правил",
   mobility: "Перемещения",
   note: "Заметки",
   photoPath: "Фотография",
+  logins: "Мессенджеры",
+  faceId: "Face ID",
+  cars: "Автомобили",
   groupId: "Группа Quick Resto",
   groupTitle: "Группа",
   discountPercent: "Скидка",
@@ -160,4 +192,27 @@ export const guestHistoryActions: Record<string, string> = {
   source_updated: "Обновлена из Quick Resto",
   source_missing: "Нет в текущей базе Quick Resto",
   legacy_imported: "Перенесена из Glide",
+  source_linked: "Связана с Quick Resto по телефону",
+  phone_conflict: "Телефон совпал с другим гостем",
+};
+
+/** Заметка сотрудника о госте (о визите, если оставлена из резерва). */
+export type GuestNote = {
+  id: string;
+  body: string;
+  createdAt: string;
+  reservationId: string | null;
+  /** Рабочая дата резерва, YYYY-MM-DD. */
+  reservationDate: string | null;
+  author: string;
+  /** Удалить может автор или владелец. */
+  canDelete: boolean;
+};
+export type GuestFriend = {
+  id: string;
+  name: string;
+  /** В поиске: телефон или группа — различить однофамильцев. */
+  hint?: string | null;
+  /** Мини-фото (постоянный адрес `/api/media`); null — фото нет. */
+  photoUrl?: string | null;
 };

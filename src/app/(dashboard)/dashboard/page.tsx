@@ -99,6 +99,7 @@ export default async function DashboardPage({
   const showCelebrations = canSeeCelebrations(perms);
   const manager = showWeek || showShift || showAttention || showCelebrations;
   const canReadKb = perms.has("kb.view_pages");
+  const canSeeOwnPay = perms.has("payroll.view_own");
 
   return (
     <PageFrame className="flex flex-col gap-6">
@@ -137,9 +138,11 @@ export default async function DashboardPage({
         </>
       ) : (
         <>
-          <Suspense fallback={<MetricStripSkeleton count={1} label="Начислено за месяц" />}>
-            <MyAccruedBlock />
-          </Suspense>
+          {canSeeOwnPay ? (
+            <Suspense fallback={<MetricStripSkeleton count={1} label="Начислено за месяц" />}>
+              <MyAccruedBlock />
+            </Suspense>
+          ) : null}
           <div className="grid items-start gap-6 lg:grid-cols-2">
             <Suspense fallback={<HomeSectionSkeleton title="Мои смены" rows={3} avatar={false} />}>
               <MyShiftsBlock />

@@ -26,6 +26,7 @@ import { WriteoffsHelp } from "@/app/(dashboard)/documents/writeoffs/_components
 import { AuditHelp } from "@/app/(dashboard)/org/audit/_components/audit-help";
 import { StoresHelp } from "@/app/(dashboard)/org/stores/_components/stores-help";
 import { GuestsHelp } from "@/app/(dashboard)/crm/guests/guests-help";
+import { HallHelp } from "@/app/(dashboard)/crm/hall/_components/hall-help";
 import { FinanceDashboardHelp } from "@/app/(dashboard)/finance/_components/finance-dashboard-help";
 import { CategoriesHelp } from "@/app/(dashboard)/finance/categories/_components/categories-help";
 import { CounterpartiesHelp } from "@/app/(dashboard)/finance/counterparties/_components/counterparties-help";
@@ -71,7 +72,8 @@ export const PAGE_HELP_ENTRIES: PageHelpEntry[] = [
   { match: p => p === "/people/roles" || p.startsWith("/people/roles/"), title: "Должности", Content: RolesHelp },
   { match: p => p === "/people/departments" || p.startsWith("/people/departments/"), title: "Подразделения", Content: DepartmentsHelp },
   { match: p => p === "/org/stores", title: "Склады", Content: StoresHelp },
-  { match: p => p === "/crm/guests", title: "Гости", Content: GuestsHelp },
+  { match: p => p === "/crm/hall", title: "Резервы", Content: HallHelp },
+  { match: p => p === "/crm/guests" || p.startsWith("/crm/guests/"), title: "Гости", Content: GuestsHelp },
   { match: p => p === "/finance/accounts" || p.startsWith("/finance/accounts/"), title: "Счета и кассы", Content: AccountsHelp },
   { match: p => p === "/documents/supplies", title: "Приходные накладные", Content: SuppliesHelp },
   { match: p => p === "/finance/transactions", title: "Транзакции", Content: TransactionsHelp },

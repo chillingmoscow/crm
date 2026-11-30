@@ -16,6 +16,8 @@ export const PALETTE_ACTION_PERMISSIONS = {
   // Раздел — по view_guests; создание — canManage из crm_guest_list
   // (manage_guests и view_guest_details, миграция 292).
   guest: ["crm.view_guests", "crm.manage_guests", "crm.view_guest_details"],
+  // crm/hall/page.tsx: view_reservations; панель брони — canManage из crm_hall_day.
+  reservation: ["crm.view_reservations", "crm.manage_reservations"],
   // people/staff/page.tsx: view_staff, панель — canInvite.
   casual: ["people.view_staff", "people.invite_staff"],
   counterparty: ["finance.view_counterparties", "finance.manage_counterparties"],

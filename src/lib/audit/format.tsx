@@ -44,6 +44,8 @@ import type { ReactNode } from "react";
 import type { AuditEntitySnapshot, AuditEvent } from "@/lib/audit/list";
 import { auditFallbackHeadline, formatAuditDate as formatDate } from "./labels";
 import {guestAuditSpecs} from "./guests";
+import { crmHallAuditSpecs } from "./crm-hall";
+import { workstationAuditSpecs } from "./workstations";
 import { candidateAuditSpecs } from "./candidates";
 import { catalogAuditSpecs } from "./catalog";
 import { scheduleAuditSpecs } from "./schedule";
@@ -345,6 +347,8 @@ function payrollTransferSpec(verb: string): AuditEventSpec {
 
 const SPECS: Record<string, AuditEventSpec> = {
   ...guestAuditSpecs,
+  ...crmHallAuditSpecs,
+  ...workstationAuditSpecs,
   ...catalogAuditSpecs,
   ...scheduleAuditSpecs,
   ...financeDirectoryAuditSpecs,
@@ -381,7 +385,7 @@ const SPECS: Record<string, AuditEventSpec> = {
             {verb} ·{" "}
             <Link
               className="text-brand hover:underline"
-              href={`/sales/shifts?from=${String(e.details.business_date)}&to=${String(e.details.business_date)}&day=${String(e.details.business_date)}&tab=comments`}
+              href={`/sales/additional?day=${String(e.details.business_date)}&tab=comments`}
             >
               {formatDate(e.details.business_date)}
             </Link>
@@ -1017,6 +1021,17 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildHeadline: (e) => (
       <>
         удалил(а) должность <RoleName event={e} />
+      </>
+    ),
+  },
+  "role.template_applied": {
+    icon: Key,
+    iconClass: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+    buildHeadline: (e) => (
+      <>
+        применил(а) шаблон прав{" "}
+        <strong className="font-medium">«{(e.details.template as string) || "—"}»</strong> к должности{" "}
+        <RoleName event={e} />
       </>
     ),
   },

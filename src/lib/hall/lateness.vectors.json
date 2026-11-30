@@ -1,0 +1,10 @@
+[
+  { "name": "early arrival", "raw": 0, "confirmed": null, "late": 0 },
+  { "name": "within the hold, no question", "raw": 12, "confirmed": null, "late": 0 },
+  { "name": "exactly 15 is not late", "raw": 15, "confirmed": null, "late": 0 },
+  { "name": "15 confirmed is still not late", "raw": 15, "confirmed": true, "late": 0 },
+  { "name": "over 15 without a choice is not counted", "raw": 16, "confirmed": null, "late": 0 },
+  { "name": "over 15 confirmed late", "raw": 16, "confirmed": true, "late": 16 },
+  { "name": "over 15, came on time", "raw": 23, "confirmed": false, "late": 0 },
+  { "name": "long lateness confirmed", "raw": 47, "confirmed": true, "late": 47 }
+]

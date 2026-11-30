@@ -1,0 +1,29 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { reservationHistory } from "./history.ts";
+
+const row = (id: string, code: string, at: string, details: Record<string, unknown>, actor: { name: string; gender?: string | null } | null) => ({
+  id, action_code: `crm.reservation.${code}`, details, created_at: at, actor,
+});
+
+test("история резерва: по порядку, фразы с большой буквы и по полу автора", () => {
+  const items = reservationHistory([
+    row("2", "moved", "2026-11-29T19:10:00Z", { state: "seated", tables: ["5"], tablesBefore: ["4"] }, { name: "Олег Петров", gender: "male" }),
+    row("1", "created", "2026-11-29T15:00:00Z", { tables: ["4"], after: { party_size: 3 } }, { name: "Анна Белова", gender: "female" }),
+  ]);
+  assert.deepEqual(items.map((i) => i.id), ["1", "2"]);
+  assert.equal(items[0].text, "Создала резерв");
+  assert.equal(items[0].actor, "Анна Белова");
+  assert.equal(items[0].verb, "created");
+  assert.match(items[1].text, /^Пересадил гостей/);
+});
+
+test("история резерва: автор неизвестен — двойное окончание и без имени; чужие коды не попадают", () => {
+  const items = reservationHistory([
+    row("1", "cancelled", "2026-11-29T15:00:00Z", {}, null),
+    { id: "x", action_code: "crm.guest.updated", details: {}, created_at: "2026-11-29T16:00:00Z", actor: null },
+  ]);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].text, "Отменил(а) резерв");
+  assert.equal(items[0].actor, null);
+});

@@ -1902,6 +1902,9 @@ export async function runQuickRestoImport(data: {
 
           localRoleId = insertedRole.id;
           summary.rolesCreated += 1;
+          // Своя зарплата и свои допродажи — правами: без них сотрудник новой должности их не увидит.
+          const { error: ownError } = await adminClient.rpc("grant_own_role_permissions", { p_role_id: insertedRole.id });
+          if (ownError) summary.errors.push(`Должность ${role.id}: ${errorText(ownError, "не удалось выдать права на своё")}`);
         }
 
         roleLocalByExternalId.set(role.id, localRoleId);
@@ -2014,6 +2017,10 @@ export async function runQuickRestoImport(data: {
             );
           } else {
             localRoleId = insertedFallbackRole.id;
+            // Существующую строку права (в том числе снятое вручную) функция не трогает.
+            const { error: ownError } = await adminClient.rpc("grant_own_role_permissions", { p_role_id: insertedFallbackRole.id });
+            if (ownError)
+              summary.errors.push(`Сотрудник ${employee.id}: ${errorText(ownError, "не удалось выдать права на своё")}`);
             if (typeof externalRoleId === "number") {
               roleLocalByExternalId.set(externalRoleId, localRoleId);
               await upsertExternalLink({

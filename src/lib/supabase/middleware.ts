@@ -2,8 +2,22 @@ import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
+import { WS_KEY_COOKIE, parseStationCookie } from "@/lib/workstation/cookie-names";
+import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
+import { sameOriginRedirectUrl } from "@/lib/http/request-host";
+
+/**
+ * Редирект на `pathname` того же адреса, по которому пришёл браузер
+ * (`sameOriginRedirectUrl`: `request.nextUrl` пишет 127.0.0.1 как localhost).
+ */
+function redirectTo(request: NextRequest, pathname: string): NextResponse {
+  return NextResponse.redirect(sameOriginRedirectUrl(request.nextUrl.clone(), request.headers, pathname));
+}
 
 export async function updateSession(request: NextRequest) {
+  // Путь страницы для dashboard-layout: на станции он уводит со страниц вне
+  // её разделов. Пришедший от браузера заголовок затираем.
+  request.headers.set(PATHNAME_HEADER, request.nextUrl.pathname);
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient<Database>(
@@ -44,7 +58,10 @@ export async function updateSession(request: NextRequest) {
     "/invite/accept",
     "/set-password",
   ];
-  const isPublicPath = publicPaths.some((path) => pathname.startsWith(path));
+  const isPublicPath =
+    publicPaths.some((path) => pathname.startsWith(path)) ||
+    pathname === "/workstation" ||
+    pathname.startsWith("/workstation/");
 
   const {
     data: { user },
@@ -73,16 +90,44 @@ export async function updateSession(request: NextRequest) {
   // навигации Next prefetch'ит несколько разделов сразу, и
   // параллельные запросы устраивают гонку ротации refresh-токена
   // Supabase SSR — их мы тоже не роняем на /login по transient-ошибке.
+  // Браузер рабочей станции обычным входом не работает: без входа — на экран
+  // станции (ПИН), а не на форму входа по почте.
+  const stationBrowser = parseStationCookie(request.cookies.get(WS_KEY_COOKIE)?.value) !== null;
+
   if (!user && !isPublicPath && !isTransientAuthFailure) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    return NextResponse.redirect(url);
+    return redirectTo(request, stationBrowser ? "/workstation" : "/login");
+  }
+
+  // Форма входа по почте в браузере станции не нужна: туда уводят выход из
+  // аккаунта, ссылки и закладки, а станция входит по ПИНу на своём экране.
+  if (!user && stationBrowser && !isTransientAuthFailure && (pathname === "/login" || pathname === "/register")) {
+    return redirectTo(request, "/workstation");
+  }
+
+  // Вход в браузере станции, но не вход станции (закончился рабочий день,
+  // «Завершить работу» на другой вкладке, станцию отозвали) — на экран
+  // станции, он закроет этот вход. Проверка здесь, а не только в
+  // dashboard-layout: layout при переходах внутри приложения заново не
+  // выполняется. Ошибка проверки — не повод уводить: решит следующий запрос.
+  // Вызов server action (`next-action`) не уводим: ответ-редирект ему не
+  // нужен, а рабочие права вне входа станции и так отнимает база.
+  if (user && stationBrowser && !isPublicPath && !request.headers.has("next-action")) {
+    const { data, error } = await supabase.rpc("workstation_context");
+    // Вход станции открывает только её разделы (дизайн §2): с остальных
+    // страниц — на «Резервы». Тот же ответ RPC, лишнего запроса нет.
+    const target =
+      error ? null : data === null ? "/workstation" : isStationPath(pathname) ? null : STATION_HOME;
+    if (target) {
+      const redirect = redirectTo(request, target);
+      // Обновлённые токены сессии не теряем: /workstation закроет её сам.
+      for (const cookie of supabaseResponse.cookies.getAll()) redirect.cookies.set(cookie);
+      return redirect;
+    }
   }
 
   if (user && (pathname === "/login" || pathname === "/register")) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
+    // Браузер станции — на экран станции: он сам решит, вход ли это станции.
+    return redirectTo(request, stationBrowser ? "/workstation" : "/dashboard");
   }
 
   return supabaseResponse;

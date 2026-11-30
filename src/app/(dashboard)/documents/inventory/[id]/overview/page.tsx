@@ -108,7 +108,7 @@ export default async function InventoryDocumentOverviewPage({
   const qrComment = document.comment?.trim() ?? "";
 
   return (
-    <div className="mx-auto flex w-full min-w-0 max-w-[720px] flex-col gap-6">
+    <div className="flex w-full min-w-0 flex-col gap-6">
       <ProfileSection
         title="Сведения"
         actions={

@@ -209,9 +209,12 @@ function Detail({
   name,
   picker,
   onClose,
+  initialTab = "details",
 }: {
   /** Панель держат смонтированной, пока она уезжает: закрывают через `open`. */
   open: boolean;
+  /** Вкладка при открытии: ссылка на обсуждение дня открывает «Комментарии». */
+  initialTab?: string;
   row: AdditionalRow;
   data: AdditionalData;
   /** Название подразделения (вкладки). */
@@ -287,7 +290,7 @@ function Detail({
           <Money value={bonus} />
         </DrawerSummaryTotal>
       </DrawerSummary>
-      <Tabs defaultValue="details" className={tabStyle.tabs}>
+      <Tabs defaultValue={initialTab} className={tabStyle.tabs}>
         <TabsList aria-label="Разделы дня">
           <TabsTrigger value="details">Продажи</TabsTrigger>
           <TabsTrigger value="team">Команда</TabsTrigger>
@@ -450,8 +453,11 @@ export function AdditionalClient({
   initial,
   initialOverviewOpen,
   initialRanking,
+  initialDay,
 }: {
   initial: AdditionalData;
+  /** Ссылка на день (`?day=…&tab=comments`): открыть его панель сразу. */
+  initialDay?: { date: string; tab: string };
   /** Выбор «Обзора» из cookie — сервер рисует его сразу в нужном состоянии. */
   initialOverviewOpen?: boolean;
   /** Рейтинг сотрудников за последний месяц — с сервера, если «Обзор» открыт. */
@@ -474,6 +480,23 @@ export function AdditionalClient({
   // Панель дня держим смонтированной, пока она уезжает: показываем последний
   // открытый день. `n` — номер открытия: каждое начинается заново.
   const openCount = useRef(0);
+  const [detailTab, setDetailTab] = useState("details");
+  // Ссылка на день открывает его панель один раз: подразделение — первое, где
+  // этот день есть.
+  const openedDay = useRef(false);
+  useEffect(() => {
+    if (!initialDay || openedDay.current) return;
+    openedDay.current = true;
+    for (const t of tabs) {
+      const row = departmentRows(data, t.id).find((r) => r.date === initialDay.date);
+      if (!row) continue;
+      setTabId(t.id);
+      setMonth(initialDay.date.slice(0, 7));
+      setDetailTab(initialDay.tab);
+      setDetail(row);
+      return;
+    }
+  }, [initialDay, tabs, data]);
   const [shownDetail, setShownDetail] = useState<{
     row: AdditionalRow;
     name: string;
@@ -1158,7 +1181,11 @@ export function AdditionalClient({
           data={data}
           name={shownDetail.name}
           picker={picker}
-          onClose={() => setDetail(null)}
+          initialTab={detailTab}
+          onClose={() => {
+            setDetail(null);
+            setDetailTab("details");
+          }}
         />
       )}
     </PageFrame>

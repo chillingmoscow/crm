@@ -12,6 +12,10 @@ const labels: Record<string, string> = {
   read_requested: "запросил(а) обновление гостей",
   notification_sent: "отправил(а) уведомление о госте",
   legacy_imported: "перенёс(ла) сведения гостей из Glide",
+  note_added: "оставил(а) заметку о госте",
+  note_deleted: "удалил(а) заметку о госте",
+  friend_added: "отметил(а) знакомство гостя",
+  friend_removed: "снял(а) знакомство гостя",
 };
 export const guestAuditSpecs: Record<string, AuditEventSpec> =
   Object.fromEntries(
@@ -28,7 +32,7 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
                 {" "}
                 <Link
                   className="font-medium hover:underline"
-                  href={`/crm/guests?guest=${e.entity_id}`}
+                  href={`/crm/guests/${e.entity_id}`}
                 >
                   «{e.details.name}»
                 </Link>
@@ -56,6 +60,7 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
               <p>Версия {e.details.version}</p>
             )}
             {typeof e.details.reason === "string" && <p>{e.details.reason}</p>}
+            {typeof e.details.friendName === "string" && <p>Знакомый: {e.details.friendName}</p>}
             {typeof e.details.recipients === "number" && (
               <p>Получателей: {e.details.recipients}</p>
             )}

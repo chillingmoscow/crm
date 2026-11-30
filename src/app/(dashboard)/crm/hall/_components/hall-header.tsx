@@ -1,0 +1,226 @@
+"use client";
+
+import { useState } from "react";
+import { format } from "date-fns";
+import { ru } from "date-fns/locale";
+import { CalendarDays, ChevronDown, LayoutGrid, Loader2, Plus, Wand2 } from "lucide-react";
+import { PeriodStepper, periodTriggerClass } from "@/components/shared/period-stepper";
+import { SegmentSwitch } from "@/components/shared/segment-switch";
+import { TableIconButton, TablePageHeader, TablePopoverButton } from "@/components/shared/table";
+import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { formatWeekdayDayMonth } from "@/lib/format/date";
+import { countRu } from "@/lib/format/plural";
+import { hallOccupancy, hallScope } from "@/lib/hall/overview";
+import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
+import { addDays } from "@/lib/sales/time";
+import { cn } from "@/lib/utils";
+import { useHall } from "./hall-context";
+
+/**
+ * Шапка «Зала» (DS → «Page header», страница с периодом): заголовок, день со
+ * стрелками и «Сегодня»; справа «Залы и раскладка», «Подобрать стол» и «Новый резерв».
+ * На телефоне (уже 768px, тот же порог, что у всех действий «Зала» — `useWideScreen`)
+ * — только просмотр: без подбора и брони.
+ */
+export function HallHeader() {
+  const hall = useHall();
+  const shown = hall.date ?? hall.today;
+  const weekday = formatWeekdayDayMonth(shown, new Date(`${hall.today}T12:00:00`)) ?? shown;
+  const label = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const noTables = hall.day.tables.length === 0;
+
+  return (
+    <TablePageHeader
+      title="Резервы"
+      period={
+        <>
+          <PeriodStepper
+            previous="Предыдущий день"
+            next="Следующий день"
+            onPrevious={() => hall.setDate(addDays(shown, -1))}
+            onNext={() => hall.setDate(addDays(shown, 1))}
+          >
+            <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+              <PopoverTrigger asChild>
+                <button type="button" className={periodTriggerClass} aria-label="Выбрать день" aria-busy={hall.loading || undefined}>
+                  {/* Пока день грузится — вместо календаря крутится индикатор. */}
+                  {hall.loading ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CalendarDays className="size-4 shrink-0" />}
+                  <span className="whitespace-nowrap">{label}</span>
+                  <ChevronDown className="size-3 shrink-0" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-auto p-0">
+                <Calendar
+                  mode="single"
+                  locale={ru}
+                  weekStartsOn={1}
+                  defaultMonth={new Date(`${shown}T12:00:00`)}
+                  selected={new Date(`${shown}T12:00:00`)}
+                  captionLayout="dropdown"
+                  onSelect={(value) => {
+                    if (!value) return;
+                    hall.setDate(format(value, "yyyy-MM-dd"));
+                    setPickerOpen(false);
+                  }}
+                />
+              </PopoverContent>
+            </Popover>
+          </PeriodStepper>
+          <Button variant="ghost" size="sm" onClick={() => hall.setDate(null)}>
+            Сегодня
+          </Button>
+        </>
+      }
+      actions={
+        <>
+          <ViewMenu />
+          <span className="hidden md:inline-flex">
+            {/* Без столов подбирать нечего: кнопка неактивна, подсказка говорит почему. */}
+            <TableIconButton
+              label={noTables ? "Подобрать стол: в заведении пока нет столов" : hall.finderOpen ? "Скрыть подбор стола" : "Подобрать стол"}
+              active={hall.finderOpen && !noTables}
+              pressed={hall.finderOpen && !noTables}
+              disabled={noTables}
+              onClick={() => hall.setFinderOpen(!hall.finderOpen)}
+            >
+              <Wand2 />
+            </TableIconButton>
+          </span>
+          {/* Без столов брони не на что записать — путь к столам показывает пустой экран. */}
+          {hall.day.canManage && !noTables && (
+            <Button size="sm" className="hidden md:inline-flex" onClick={() => hall.openBooking()}>
+              <Plus size={16} />
+              Новый резерв
+            </Button>
+          )}
+        </>
+      }
+    />
+  );
+}
+
+/**
+ * «Залы и раскладка»: какие залы показывать (несколько сразу — например, без
+ * летней веранды) и, в «Столах», сколько столов в ряд. Выбор запоминается в
+ * браузере. У зала — «занято N из M» (сегодня) или число броней (другой день).
+ * Кнопка не подсвечивается: выбор залов — постоянная настройка, а не временный фильтр.
+ * «Столов в ряд» не предлагает больше, чем помещается на экране (`fitColumns`).
+ */
+function ViewMenu() {
+  const hall = useHall();
+  const [open, setOpen] = useState(false);
+  const { halls, tables, reservations } = hall.day;
+  const pickHalls = halls.length >= 2;
+  const pickColumns = hall.view === "cards";
+  if (!pickHalls && !pickColumns) return null;
+  const hallIds = hall.hallIds;
+  const fit = hall.fitColumns;
+  const count = (ids: string[] | null) => {
+    const scope = hallScope(tables, reservations, ids);
+    if (hall.isToday) {
+      // Занято — по общей занятости зала (`hall.occupancy`: и гости прошлых дней, чей стол не закрыли).
+      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, ids).reservations);
+      return `занято ${busy} из ${total}`;
+    }
+    // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.
+    const booked = scope.reservations.filter((r) => r.state !== "cancelled" && r.state !== "no_show").length;
+    return countRu(booked, "резерв", "резерва", "резервов");
+  };
+  const shownNames = hallIds ? halls.filter((h) => hallIds.includes(h.id)).map((h) => h.name).join(", ") : "все";
+  const label = pickHalls ? `Залы и раскладка · залы: ${shownNames}` : "Раскладка";
+
+  return (
+    <TablePopoverButton
+      icon={<LayoutGrid />}
+      label={label}
+      open={open}
+      onOpenChange={setOpen}
+      contentClassName="w-80 rounded-[10px] p-1 shadow-md"
+      contentLabel={pickHalls ? "Залы и раскладка" : "Раскладка"}
+    >
+      {pickHalls && (
+        <div role="group" aria-label="Залы">
+          <p className="px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground">Залы</p>
+          <HallRow
+            name="Все залы"
+            count={count(null)}
+            checked={hallIds ? "indeterminate" : true}
+            onToggle={() => hall.setHallIds(null)}
+          />
+          {halls.map((h) => (
+            <HallRow
+              key={h.id}
+              name={h.name}
+              count={count([h.id])}
+              checked={!hallIds || hallIds.includes(h.id)}
+              // Последний выбранный зал не снимается — пустой экран ни к чему.
+              locked={hallIds?.length === 1 && hallIds[0] === h.id}
+              onToggle={() => hall.setHallIds(toggleHallId(hallIds, h.id, halls))}
+            />
+          ))}
+        </div>
+      )}
+      {pickColumns && (
+        <div className={cn("px-3 pb-3 pt-2", pickHalls && "mt-1 border-t border-border/60")}>
+          <p className="pb-2 text-xs font-medium text-muted-foreground">Столов в ряд</p>
+          <SegmentSwitch<number>
+            ariaLabel="Столов в ряд"
+            // Выбрано больше, чем влезает, — на экране меньше: показываем то, что видно.
+            value={hall.columns === null ? 0 : fit !== null ? Math.min(hall.columns, fit) : hall.columns}
+            options={[
+              { value: 0, label: "Авто" },
+              ...HALL_COLUMN_OPTIONS.map((n) => ({ value: n, label: String(n), disabled: fit !== null && n > fit })),
+            ]}
+            onChange={(v) => hall.setColumns(v === 0 ? null : (v as HallColumns))}
+            className="flex h-8 w-full"
+            buttonClassName="flex-1 px-2 text-[13px] tabular-nums"
+          />
+          {fit !== null && fit < HALL_COLUMN_OPTIONS[HALL_COLUMN_OPTIONS.length - 1] && (
+            <p className="pt-1.5 text-xs text-muted-foreground">На этом экране помещается до {fit} в ряд</p>
+          )}
+          {/* Вид карточки стола — выбор сотрудника в этом браузере. */}
+          <p className="pb-2 pt-3 text-xs font-medium text-muted-foreground">Вид карточки</p>
+          <SegmentSwitch
+            ariaLabel="Вид карточки"
+            value={hall.cardVariant}
+            options={HALL_CARD_VARIANTS}
+            onChange={hall.setCardVariant}
+            className="flex h-8 w-full"
+            buttonClassName="flex-1 px-2 text-[13px]"
+          />
+        </div>
+      )}
+    </TablePopoverButton>
+  );
+}
+
+function HallRow({ name, count, checked, locked = false, onToggle }: {
+  name: string;
+  count: string;
+  checked: boolean | "indeterminate";
+  locked?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <label
+      className={cn(
+        "flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-accent has-[:focus-visible]:bg-accent",
+        locked && "cursor-default",
+      )}
+      data-tip={locked ? "Хотя бы один зал остаётся на экране" : undefined}
+    >
+      <Checkbox
+        checked={checked}
+        disabled={locked}
+        onCheckedChange={() => onToggle()}
+        className="disabled:cursor-default disabled:opacity-100"
+      />
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{count}</span>
+    </label>
+  );
+}

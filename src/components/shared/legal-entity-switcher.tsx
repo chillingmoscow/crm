@@ -1,7 +1,7 @@
 "use client";
 
 import { useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import { toast } from "sonner";
 
 import { LegalEntityPicker } from "@/components/finance/legal-entity-picker";
@@ -32,7 +32,7 @@ type Props = {
  * getActiveFinanceLegalEntityId.
  */
 export function LegalEntitySwitcher({ legalEntities, activeLegalEntityId }: Props) {
-  const router = useRouter();
+  const router = useAppRouter();
   const [isPending, startTransition] = useTransition();
 
   if (legalEntities.length < 2) return null;

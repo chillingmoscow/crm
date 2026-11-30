@@ -1,0 +1,218 @@
+"use server";
+
+import { z } from "zod";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { listAuditEvents } from "@/lib/audit/list";
+import { writeAuditEvent } from "@/lib/audit/write";
+import { reservationHistory, type ReservationHistoryItem } from "@/lib/hall/history";
+import {
+  dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
+} from "@/lib/hall/map";
+import {
+  reservationInputSchema, type ReservationAction, type ReservationCommandInput,
+} from "@/lib/hall/schema";
+import { usualTimeText } from "@/lib/guests/usual-time";
+import { mediaUrl } from "@/lib/storage/media";
+import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
+import type { Json } from "@/types/database";
+
+async function activeVenue() {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_active_venue_id");
+  if (error || typeof data !== "string") throw new Error("Выберите заведение");
+  return { supabase, venueId: data };
+}
+
+export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> {
+  return actionResult(async () => {
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте дату").parse(date);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: day });
+    if (error) throw new Error(error.message);
+    const hall = mapHallDay(data);
+    return withGuestExtras(hall, await guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate));
+  }, "Не удалось загрузить зал");
+}
+
+/**
+ * Фото гостей и их прошлый визит (раньше дня на экране) — `crm_guest_visit_extras`:
+ * крупное фото при наведении на аватар и «Последний визит» в мини-карточке резерва.
+ * Не получилось (функции ещё нет в базе, сбой) — день без них, а не ошибка зала.
+ */
+async function guestExtras(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  venueId: string,
+  ids: string[],
+  /** Последний визит раньше этой даты; null — раньше сегодняшнего рабочего дня. */
+  before: string | null,
+): Promise<GuestExtras> {
+  const out = new Map<string, { photoUrl: string | null; lastVisit: string | null; usualTime: string | null; friendIds: string[] }>();
+  if (ids.length === 0) return out;
+  const [res, account] = await Promise.all([
+    supabase.rpc("crm_guest_visit_extras", { p_venue: venueId, p_guests: ids, p_before: before }),
+    getCachedActiveAccountId(),
+  ]);
+  if (res.error) return out;
+  const parsed = extrasSchema.safeParse(res.data);
+  if (!parsed.success) return out;
+  for (const g of parsed.data.guests) {
+    // Фото — только из папки своего аккаунта (как в базе гостей), постоянным адресом.
+    const photoUrl = g.photoPath && account && g.photoPath.startsWith(`${account}/`) ? mediaUrl("crm-guest-photos", g.photoPath) : null;
+    out.set(g.id, {
+      photoUrl,
+      lastVisit: g.lastVisit,
+      usualTime: usualTimeText(g.arrivals ?? [], parsed.data.dayStart ?? 0),
+      friendIds: g.friends ?? [],
+    });
+  }
+  return out;
+}
+
+const extrasSchema = z.object({
+  today: z.string(),
+  dayStart: z.number().optional(),
+  guests: z.array(
+    z.object({
+      id: z.string(),
+      photoPath: z.string().nullable(),
+      lastVisit: z.string().nullable(),
+      arrivals: z.array(z.tuple([z.number(), z.number()])).optional(),
+      friends: z.array(z.string()).optional(),
+    }),
+  ),
+});
+
+/**
+ * История резерва для боковой панели: кто создал, перенёс, пересадил, продлил, закрыл,
+ * отменил — из журнала (`crm.reservation.*`, пишет команда резервов). Читать можно с
+ * правом на резервы, без общего журнала (политика `audit_logs_select`, миграция 440).
+ */
+export async function loadReservationHistory(id: string): Promise<ActionResult<ReservationHistoryItem[]>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв не найден").parse(id);
+    const { events, error } = await listAuditEvents({ entityType: "reservation", entityId: rid, pageSize: 200 });
+    if (error) throw new Error(error);
+    return reservationHistory(events.map((e) => ({
+      id: e.id, action_code: e.action_code, details: e.details, created_at: e.created_at,
+      actor: e.actor ? { name: e.actor.name, gender: e.actor.gender } : null,
+    })));
+  }, "Не удалось загрузить историю резерва");
+}
+
+/** Сколько броней в каждый день месяца (`month` — любой день месяца) — точки в календаре новой брони. */
+export async function loadHallMonth(month: string): Promise<ActionResult<{ date: string; count: number }[]>> {
+  return actionResult(async () => {
+    const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте месяц").parse(month);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_hall_month_load", { p_venue: venueId, p_month: day });
+    if (error) throw new Error(error.message);
+    return z.array(z.object({ date: z.string(), count: z.number() })).parse(data ?? []);
+  }, "Не удалось загрузить календарь резервов");
+}
+
+export async function searchGuests(query: string): Promise<ActionResult<GuestHit[]>> {
+  return actionResult(async () => {
+    const q = z.string().max(100, "Запрос слишком длинный").parse(query).trim();
+    if (q.length < 2) return [];
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_guest_search", { p_venue: venueId, p_query: q });
+    if (error) throw new Error(error.message);
+    const details = (await getCachedPermissions()).includes("crm.view_guest_details");
+    const hits = (Array.isArray(data) ? data : [])
+      .map((row) => mapGuestHit(row, details))
+      .filter((hit): hit is GuestHit => hit !== null);
+    // Фото, привычки и знакомые найденного гостя: «Знакомые в зале» при посадке и в шаге «Стол».
+    const extras = await guestExtras(supabase, venueId, hits.map((h) => h.id), null);
+    return hits.map((h) => {
+      const e = extras.get(h.id);
+      return e ? { ...h, ...e } : h;
+    });
+  }, "Не удалось найти гостей");
+}
+
+/**
+ * «Не используется сегодня»: стол закрыт на текущую рабочую дату заведения (или снова
+ * открыт). Право — «менять брони»; сидящих гостей и брони на сегодня проверяет база.
+ */
+export async function setTableClosedToday(tableId: string, closed: boolean, reason = ""): Promise<ActionResult> {
+  return actionResult(async () => {
+    const id = z.string().uuid("Стол не найден").parse(tableId);
+    const { supabase, venueId } = await activeVenue();
+    const why = z.string().trim().max(200, "Причина — не длиннее 200 символов").parse(reason);
+    if (closed && !why) throw new Error("Укажите причину, почему стол не используется");
+    const { data, error } = await supabase.rpc("crm_table_set_closed_today", {
+      p_venue: venueId, p_table: id, p_closed: closed, p_reason: closed ? why : "",
+    });
+    if (error) throw new Error(error.message);
+    const { changed, ...out } = z.object({
+      code: z.string(), name: z.string(), closedOn: z.string().nullable(), reason: z.string().nullable(), changed: z.boolean(),
+    }).parse(data);
+    // Ничего не поменялось (повторное нажатие) — в журнал не пишем.
+    if (!changed) return;
+    const [user, accountId] = await Promise.all([getCachedUser(), getCachedActiveAccountId()]);
+    if (user && accountId) {
+      await writeAuditEvent({
+        accountId, venueId, userId: user.id, actionCode: "crm.venue_table.updated",
+        entityType: "venue_table", entityId: id, details: out,
+      });
+    }
+  }, closed ? "Не удалось закрыть стол на сегодня" : "Не удалось вернуть стол");
+}
+
+const commandSchema = z.object({
+  id: z.string().uuid().optional(),
+  revision: z.number().int().min(1).optional(),
+  request: z.string().uuid("Повторите действие"),
+  input: z.unknown(),
+});
+
+/** `request` задаёт клиент: повтор с тем же значением не создаёт вторую бронь. */
+export async function reservationCommand(
+  action: ReservationAction,
+  command: ReservationCommandInput,
+): Promise<ActionResult<{ id: string; revision: number; carsDropped?: number; carsCapped?: boolean; lateMin?: number }>> {
+  return actionResult(async () => {
+    if (!Object.hasOwn(reservationInputSchema, action)) throw new Error("Неизвестное действие");
+    const schema = reservationInputSchema[action];
+    const cmd = commandSchema.parse(command);
+    const input = schema.parse(cmd.input ?? {});
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_reservation_command", {
+      p_venue: venueId,
+      p_action: action,
+      p_id: (cmd.id ?? null) as string, // null, не undefined: PostgREST ищет функцию по всем аргументам
+      p_revision: (cmd.revision ?? null) as number,
+      p_request: cmd.request,
+      p_input: input as Json,
+    });
+    if (error) throw new Error(error.message);
+    const out = z.object({
+      id: z.string(), revision: z.number(), carsDropped: z.number().int().optional(), carsCapped: z.boolean().optional(),
+      lateMin: z.number().int().optional(),
+    }).parse(data);
+    // carsDropped — сколько новых номеров машин не вошло в карточку гостя (там до 20;
+    // число — только с правом на подробности, без него — carsCapped);
+    // lateMin — опоздание, записанное при посадке.
+    return {
+      id: out.id, revision: out.revision,
+      ...(out.carsDropped ? { carsDropped: out.carsDropped } : {}),
+      ...(out.carsCapped ? { carsCapped: true } : {}),
+      ...(out.lateMin !== undefined ? { lateMin: out.lateMin } : {}),
+    };
+  }, "Не удалось сохранить резерв");
+}
+
+/**
+ * «Пропуск заказан» у резерва с машинами (отметку можно снять). Ревизию резерва не
+ * меняет; повтор того же состояния база не записывает. Журнал пишет база.
+ */
+export async function reservationPass(id: string, ordered: boolean): Promise<ActionResult<{ id: string; ordered: boolean }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const on = z.boolean().parse(ordered);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await supabase.rpc("crm_reservation_pass", { p_venue: venueId, p_id: rid, p_ordered: on });
+    if (error) throw new Error(error.message);
+    return z.object({ id: z.string(), ordered: z.boolean() }).parse(data);
+  }, "Не удалось сохранить отметку пропуска");
+}

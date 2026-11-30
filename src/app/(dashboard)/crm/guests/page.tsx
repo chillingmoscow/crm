@@ -1,30 +1,30 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Lock } from "lucide-react";
-import { PageFrame } from "@/components/shared/page-frame";
-import { EmptyState } from "@/components/ui/empty-state";
 import {
   getCachedUser,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
 import { loadGuests } from "./actions";
+import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
+import { CrmNoAccess } from "../_components/crm-no-access";
 
 export const metadata: Metadata = { title: "Гости" };
 
-export default async function GuestsPage() {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export default async function GuestsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ guest?: string }>;
+}) {
+  // Старые ссылки на гостя (`?guest=<id>`: журнал, закладки) — на страницу гостя.
+  const linkedId = (await searchParams).guest;
+  if (linkedId && UUID.test(linkedId)) redirect(`/crm/guests/${linkedId.toLowerCase()}`);
   if (!(await getCachedUser())) redirect("/login");
-  if (!(await getCachedPermissionChecker())("crm.view_guests"))
-    return (
-      <PageFrame>
-        <EmptyState
-          icon={Lock}
-          title="Нет доступа к гостям"
-          description="Попросите владельца аккаунта выдать доступ"
-        />
-      </PageFrame>
-    );
-  const data = await loadGuests({
+  const can = await getCachedPermissionChecker();
+  if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
+  const data = unwrapAction(await loadGuests({
     search: "",
     group: "",
     birthday: "",
@@ -33,6 +33,6 @@ export default async function GuestsPage() {
     size: 25,
     sort: "name",
     desc: false,
-  });
+  }));
   return <GuestsClient key={data.venueId} initial={data} />;
 }

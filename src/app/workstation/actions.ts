@@ -1,0 +1,98 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { personInitials } from "@/lib/format/initials";
+import { avatarImageUrl } from "@/lib/people/avatar-thumb";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { WS_KEY_COOKIE } from "@/lib/workstation/key";
+import { closeStationSession, openPinSession, readStation } from "@/lib/workstation/session";
+
+/** Кого приветствовать после входа по ПИНу. */
+export type StationPerson = {
+  firstName: string;
+  initials: string;
+  /** Фото для круга 112px (копия 256px через оптимизатор) или `null`. */
+  avatarUrl: string | null;
+  gender: "male" | "female" | null;
+};
+
+/**
+ * Вход в работу по ПИНу. Возвращает, кого приветствовать (имя, инициалы,
+ * фото, пол для фразы); после приветствия клиент сам переходит в «Резервы».
+ */
+export async function loginWithPin(pin: string): Promise<ActionResult<StationPerson>> {
+  return actionResult(async () => {
+    if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
+    const result = await openPinSession(pin);
+    if (!result.ok) throw new Error(result.error);
+    return readStationPerson(result.userId);
+  }, "Не удалось войти по ПИНу");
+}
+
+/**
+ * Имя, фото и пол вошедшего — admin-клиентом по его id (у `profiles` чтение
+ * по списку колонок). Вход уже открыт, поэтому сбой чтения его не отменяет:
+ * приветствие обойдётся без имени.
+ */
+async function readStationPerson(userId: string): Promise<StationPerson> {
+  try {
+    const { data, error } = await createAdminClient()
+      .from("profiles")
+      .select("first_name, last_name, avatar_url, photo_url, gender")
+      .eq("id", userId)
+      .maybeSingle();
+    if (error) throw error;
+    const firstName = data?.first_name?.trim() ?? "";
+    const photo = data?.avatar_url ?? data?.photo_url ?? null;
+    return {
+      firstName,
+      initials: personInitials([firstName, data?.last_name ?? ""].join(" ")),
+      avatarUrl: photo ? avatarImageUrl(photo, 256) : null,
+      gender: data?.gender === "male" || data?.gender === "female" ? data.gender : null,
+    };
+  } catch (error) {
+    console.error("loginWithPin: профиль не прочитан", error instanceof Error ? error.message : error);
+    return { firstName: "", initials: "?", avatarUrl: null, gender: null };
+  }
+}
+
+/**
+ * Закончить работу на станции: закрыть вход и вернуть на экран станции.
+ *
+ * Возвращает адрес, клиент уходит на него полной перезагрузкой (сбросить
+ * Router Cache прошлого входа). Уходим всегда: `closeStationSession("manual")`
+ * выходит из браузера и тогда, когда база не закрыла запись, — «Попробуйте
+ * ещё раз» ничего бы не дало, а незакрытую запись потом закроет touch.
+ */
+export async function endWork(): Promise<{ next: "/workstation" }> {
+  const closed = await closeStationSession("manual");
+  if (!closed.ok) console.error("endWork: вход станции не закрыт в базе", closed.error);
+  return { next: "/workstation" };
+}
+
+/**
+ * Вход, оставшийся в браузере станции без входа станции (день закончился или
+ * сбой между проверкой токена и записью входа): закрываем его, чтобы станция
+ * не работала как обычный вход. Без ключа станции ничего не делает — чужой
+ * обычный вход не трогаем.
+ */
+export async function endStaleSession(): Promise<ActionResult<void>> {
+  return actionResult(async () => {
+    if (!(await readStation())) return;
+    const closed = await closeStationSession("day_end");
+    if (!closed.ok) throw new Error(closed.error);
+  }, "Не удалось завершить прежний вход");
+}
+
+/**
+ * Забыть ключ станции в этом браузере (станция отключена или ключ не узнан).
+ * Вход, ещё открытый в браузере, закрываем до того, как ключ пропадёт: иначе
+ * после новой регистрации он остался бы входом станции без её ключа, и
+ * dashboard-layout принял бы его за унесённый и заблокировал бы станцию.
+ */
+export async function dropStationKey(): Promise<void> {
+  await closeStationSession("manual");
+  const store = await cookies();
+  store.delete(WS_KEY_COOKIE);
+}

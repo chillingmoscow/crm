@@ -9,7 +9,7 @@ import {
   useTransition,
   useContext,
 } from "react";
-import { useRouter } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Archive, Bell, CheckCheck, ListFilter, MoreHorizontal, X } from "lucide-react";
@@ -59,6 +59,8 @@ import {
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { stackNotifications } from "@/lib/notifications/stack";
 import { NotificationSettings } from "@/components/shared/notification-settings";
+import { useWorkstationMode } from "@/components/shared/workstation/workstation-mode";
+import { isStationNotification } from "@/lib/workstation/station-paths";
 import {
   TIME_BUCKET_LABELS,
   TIME_BUCKET_ORDER,
@@ -109,7 +111,12 @@ export function NotificationBell({
 } = {}) {
   const isInbox = mode === "inbox";
   const modern = useWorkspaceAppearance();
-  const router = useRouter();
+  // Рабочая станция: только уведомления о гостях (список фильтрует сервер,
+  // новые из подписки — здесь), без настроек push и страницы «Уведомления».
+  const workstation = useWorkstationMode();
+  const workstationRef = useRef(workstation);
+  workstationRef.current = workstation;
+  const router = useAppRouter();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("all");
 
@@ -258,6 +265,7 @@ export function NotificationBell({
               payload: (raw.payload as NotificationPayload) ?? {},
               created_at: raw.created_at as string,
             };
+            if (workstationRef.current && !isStationNotification(row.type)) return;
             setActiveNotifs((prev) =>
               prev.some((n) => n.id === row.id) ? prev : [row, ...prev],
             );
@@ -765,7 +773,7 @@ export function NotificationBell({
                 </DropdownMenu>
               )}
 
-              <NotificationSettings />
+              {!workstation && <NotificationSettings />}
 
               {/* Закрыть — только на мобильном. */}
               <button
@@ -789,6 +797,7 @@ export function NotificationBell({
             </div>
           )}
           <NotificationClockContext.Provider value={clock}>{list}</NotificationClockContext.Provider>
+          {!workstation && (
           <Link
             href="/notifications"
             onClick={() => setOpen(false)}
@@ -796,6 +805,7 @@ export function NotificationBell({
           >
             Все уведомления →
           </Link>
+          )}
         </div>
       )}
     </div>

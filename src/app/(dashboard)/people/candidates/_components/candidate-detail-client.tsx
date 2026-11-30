@@ -1,4 +1,5 @@
 "use client";
+import { AsideEvents } from "@/components/shared/card-aside";
 import { useExitValue } from "@/hooks/use-exit-value";
 import Link from "next/link";
 import Image from "next/image";
@@ -124,6 +125,19 @@ export function CandidateDetailClient({
   };
   const ageForm = c.age === null ? null : new Intl.PluralRules("ru").select(c.age);
   const ageLabel = c.age === null ? null : `${c.age} ${ageForm === "one" ? "год" : ageForm === "few" ? "года" : "лет"}`;
+  // Боковая панель «Сводка» (ProfilePageFrame aside, docs/design-system.md):
+  // ход подбора виден на любой вкладке, ниже — последние события.
+  const aside = (
+    <>
+      <CandidateTimeline candidate={c} events={data.stageEvents} comments={data.comments} />
+      <AsideEvents
+        entityType="candidate"
+        entityId={c.id}
+        events={data.audit.events}
+        onOpenAll={() => setActiveTab("history")}
+      />
+    </>
+  );
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <Breadcrumbs
@@ -133,7 +147,7 @@ export function CandidateDetailClient({
           { label: c.full_name },
         ]}
       />
-      <ProfilePageFrame>
+      <ProfilePageFrame aside={aside}>
         <ProfileHeader name={c.full_name} avatarUrl={photo} wrapName actions={
           <>
             {canEdit && !c.hired_user_id && !data.hire && ["new", "review", "interview"].includes(c.status) && (
@@ -267,11 +281,11 @@ export function CandidateDetailClient({
               </dl>
             </ProfileSection>
             <ProfileSection title="Опыт и пожелания">
-              <dl className="space-y-5">
-                <ProfileValue label="Опыт работы" wide>{c.experience}</ProfileValue>
-                <ProfileValue label="Образование" wide>{c.education}</ProfileValue>
-                <ProfileValue label="Ожидания по зарплате" wide>{c.salary_expectation}</ProfileValue>
-                <ProfileValue label="Планы" wide>{c.plans}</ProfileValue>
+              <dl className="grid min-w-0 gap-x-8 gap-y-5 sm:grid-cols-2">
+                <ProfileValue label="Опыт работы">{c.experience}</ProfileValue>
+                <ProfileValue label="Образование">{c.education}</ProfileValue>
+                <ProfileValue label="Ожидания по зарплате">{c.salary_expectation}</ProfileValue>
+                <ProfileValue label="Планы">{c.plans}</ProfileValue>
               </dl>
             </ProfileSection>
             <ProfileSection title="Фотографии и файлы" actions={canEdit ? (
@@ -409,7 +423,6 @@ export function CandidateDetailClient({
           </TabsContent>
           <TabsContent value="communication">
             <div className="space-y-5">
-              <CandidateTimeline candidate={c} events={data.stageEvents} />
               <ProfileSection title="Собеседование">
                   {latestInterview ? <CandidateAppointmentRow appointment={latestInterview} options={options} onOpen={() => setViewing(latestInterview)} />
                     : <p className="py-6 text-sm text-muted-foreground">Собеседование ещё не назначено</p>}
@@ -529,9 +542,10 @@ export function CandidateDetailClient({
     </div>
   );
 }
-function ProfileValue({ label, children, wide = false }: { label: string; children?: ReactNode; wide?: boolean }) {
+/** Подпись над значением — одинаково для коротких и длинных полей анкеты. */
+function ProfileValue({ label, children }: { label: string; children?: ReactNode }) {
   return (
-    <div className={wide ? "grid min-w-0 gap-1.5 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-5" : "min-w-0 space-y-1.5"}>
+    <div className="min-w-0 space-y-1.5">
       <dt className="text-[13px] leading-snug text-muted-foreground">{label}</dt>
       <dd className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed">{children || <span className="text-muted-foreground">Не указано</span>}</dd>
     </div>

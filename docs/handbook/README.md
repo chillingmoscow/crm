@@ -26,12 +26,12 @@
 | **Люди** | [Сотрудники](./people/index.md) · [Кандидаты](./people/candidates.md) · [Зарплата](./people/payroll.md) · [Официальное трудоустройство](./people/official-employment.md) · [Подменные сотрудники](./people/casual.md) · [Документы сотрудника](./people/medical-and-uniform.md) · [Журнал и активность сотрудника](./people/staff-journal.md) · [Должности](./people/roles.md) · [Подразделения](./people/departments.md) |
 | **График работы** | [Расписание, задачи и шаблоны смен](./schedule/index.md) |
 | **Продажи** | [Обзор](./sales/index.md) · [Смены](./sales/shifts.md) · [Статистика](./sales/statistics.md) · [Допродажи](./sales/additional.md) |
-| **Организация** | [Обзор](./org/index.md) · [Юридические лица](./org/legal-entities.md) · [Заведения](./org/venues.md) · [Склады](./org/stores.md) · [Журнал событий](./org/audit.md) |
+| **Организация** | [Обзор](./org/index.md) · [Юридические лица](./org/legal-entities.md) · [Заведения](./org/venues.md) · [Рабочие станции](./org/workstations.md) · [Склады](./org/stores.md) · [Журнал событий](./org/audit.md) |
 | **Финансы** | [Обзор](./finance/index.md) · [Дашборд](./finance/dashboard.md) · [Транзакции](./finance/transactions.md) · [Счета и кассы](./finance/accounts.md) · [Статьи](./finance/categories.md) · [Контрагенты](./finance/counterparties.md) · [Повторяющиеся и «На разбор»](./finance/recurring.md) · [Правила](./finance/rules.md) |
 | **Номенклатура** | [Ингредиенты, блюда, полуфабрикаты](./catalog/index.md) |
 | **Документы** | [Обзор](./documents/index.md) · [Приходные накладные](./documents/supplies.md) · [Списания](./documents/writeoffs.md) |
 | **Документы → Акты инвентаризации** | [Обзор](./inventory/index.md) · [Список актов](./inventory/documents.md) · [Создание акта](./inventory/create-act.md) · [Статусы](./inventory/statuses.md) · [Пересчёт](./inventory/recount.md) · [Пересорт](./inventory/resort.md) · [Итоги](./inventory/results.md) · [Исключения](./inventory/exclusions.md) · [Удержание по недостаче](./inventory/deduction.md) |
-| **Гости** | [Обзор](./crm/index.md) · [Гости](./crm/guests.md) |
+| **CRM** | [Обзор](./crm/index.md) · [Резервы](./crm/hall.md) · [Гости](./crm/guests.md) |
 | **База знаний** | [База знаний](./knowledge/index.md) |
 | **Настройки** | [Общие настройки и интеграции](./settings/index.md) |
 

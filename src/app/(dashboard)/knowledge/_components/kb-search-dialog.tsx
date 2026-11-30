@@ -10,7 +10,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { useAppRouter } from "@/hooks/use-app-router";
 import { anotherDialogOpen } from "@/lib/dom/open-dialog";
 import { openCommandPalette } from "@/components/shared/command-palette";
 import { Loader2, Search, Sparkles, ArrowLeft } from "lucide-react";
@@ -141,7 +142,9 @@ interface KbAiState {
 }
 
 function KbSearchDialog({ open, onOpenChange, aiAskEnabled }: KbSearchDialogProps) {
-  const router = useRouter();
+  // Общий элемент оболочки: переход объявляется (`app:navigate`), иначе отложенная
+  // запись адреса «Зала» отбросила бы его (см. src/lib/hall/action-gate.ts).
+  const router = useAppRouter();
   const [query, setQuery] = useState("");
   // Человек выбрал результат стрелками — Enter открывает его, а не ИИ.
   const pickedResultRef = useRef(false);

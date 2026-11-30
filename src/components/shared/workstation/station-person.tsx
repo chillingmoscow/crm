@@ -113,7 +113,7 @@ export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
               setMenuOpen(false);
               end();
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-semibold text-destructive transition-colors hover:bg-destructive/5 disabled:opacity-50"
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-medium transition-colors hover:bg-accent disabled:opacity-50"
           >
             <LogOut className="size-4" />
             Завершить работу

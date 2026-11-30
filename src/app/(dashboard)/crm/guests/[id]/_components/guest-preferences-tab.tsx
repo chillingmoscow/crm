@@ -1,17 +1,21 @@
 "use client";
-import type { ReactNode } from "react";
-import { ChefHat, Lock, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChefHat, Lock, Trash2, X, type LucideIcon } from "lucide-react";
 import { ProfileSection } from "@/components/shared/profile-section";
+import { useConfirm } from "@/components/shared/confirm-dialog";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { NOTION_PREF_KEYS } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 
 /**
- * Вкладка «Предпочтения»: что гость любит заказывать. Сейчас — то, что уже
+ * Вкладка «Предпочтения»: что гость любит заказывать и во что играет. «Игры» —
+ * поля анкеты (правка через общую форму и полосу «Сохранить»). Ниже — то, что
  * собирается из резервов (кальян, приставка и VIP, пожелания). Любимые позиции
  * и категории дадут чеки Quick Resto, миксы и крепость — Telegram-бот; пока их
- * нет, на их месте — тихая плашка «появится», а не пустые поля. Над ними — то, что
- * перенесли со страниц прежней базы в Notion (только чтение; блока нет, если пусто).
+ * нет, на их месте — тихая плашка «появится», а не пустые поля. Отметки «Из Notion» —
+ * временные, со страниц прежней базы: только чтение, но устаревшее значение или
+ * строку можно убрать (с правом менять гостей; блока нет, если пусто).
  */
 
 function Chips({ items }: { items: string[] }) {
@@ -36,6 +40,27 @@ function Upcoming({ icon: Icon, children }: { icon: LucideIcon; children: ReactN
   );
 }
 
+/** Значение «Из Notion» с крестиком «убрать» (с правом менять гостей). */
+function NotionChip({ value, onRemove, busy }: { value: string; onRemove?: () => void; busy: boolean }) {
+  if (!onRemove)
+    return <span className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 text-[13px]">{value}</span>;
+  return (
+    <span className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted pl-2.5 pr-1 text-[13px]">
+      {value}
+      <button
+        type="button"
+        aria-label={`Убрать отметку: ${value}`}
+        data-tip="Убрать"
+        disabled={busy}
+        onClick={onRemove}
+        className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      >
+        <X className="size-3.5" />
+      </button>
+    </span>
+  );
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
@@ -50,12 +75,24 @@ export function GuestPreferencesTab({
   notionPrefs,
   visits,
   summary,
+  gamesForm,
+  boardGames,
+  consoleGames,
+  onRemoveNotion,
 }: {
   canDetails: boolean;
   notionPrefs?: Record<string, string[]>;
   visits: GuestVisits | null;
   summary: GuestVisitSummary | null;
+  /** Раздел «Игры» общей формы гостя — с правом менять живого гостя; иначе игры видны чипами. */
+  gamesForm: ReactNode | null;
+  boardGames?: string[];
+  consoleGames?: string[];
+  /** Убрать значение (`value`) или всю строку (`null`) «Из Notion»; без права менять — не задано. */
+  onRemoveNotion?: (key: string, value: string | null) => Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirm();
   if (!canDetails)
     return (
       <EmptyState
@@ -72,14 +109,76 @@ export function GuestPreferencesTab({
       ]
     : [];
   const fromNotion = NOTION_PREF_KEYS.flatMap((k) => (notionPrefs?.[k]?.length ? [[k, notionPrefs[k]] as const] : []));
+  const remove = onRemoveNotion
+    ? async (key: string, value: string | null) => {
+        setBusy(true);
+        try {
+          await onRemoveNotion(key, value);
+        } finally {
+          setBusy(false);
+        }
+      }
+    : null;
+  async function removeRow(key: string, items: readonly string[]) {
+    if (!remove) return;
+    const ok = await confirm({
+      title: `Убрать «${key}» из отметок Notion?`,
+      description: `Уберутся все значения: ${items.join(", ")}. Вернуть их будет нельзя`,
+      confirmLabel: "Убрать",
+      tone: "destructive",
+      icon: Trash2,
+    });
+    if (ok) await remove(key, null);
+  }
+  const games = [
+    ["Настольные игры", boardGames ?? []],
+    ["Игры PlayStation", consoleGames ?? []],
+  ] as const;
   return (
     <div className="flex flex-col gap-5">
+      {gamesForm ?? (
+        <ProfileSection title="Игры" description="Во что гость играет">
+          <div className="flex flex-col gap-4">
+            {games.some(([, items]) => items.length > 0) ? (
+              games.map(([label, items]) => (
+                <Row key={label} label={label}>
+                  {items.length > 0 ? <Chips items={[...items]} /> : <span className="text-sm text-muted-foreground">Не указано</span>}
+                </Row>
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground">Игры гостя пока не указаны</p>
+            )}
+          </div>
+        </ProfileSection>
+      )}
+
       {fromNotion.length > 0 && (
-        <ProfileSection title="Из Notion" description="Что записали о госте в прежней базе">
+        <ProfileSection
+          title="Из Notion"
+          description="Что записали о госте в прежней базе. Отметки временные: зоны и время посещения придут из чеков, кальянные предпочтения — из Telegram-бота"
+        >
           <div className="flex flex-col gap-4">
             {fromNotion.map(([label, items]) => (
               <Row key={label} label={label}>
-                <Chips items={items} />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {items.map((x) => (
+                    <NotionChip key={x} value={x} busy={busy} onRemove={remove ? () => void remove(label, x) : undefined} />
+                  ))}
+                  {remove && items.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-foreground"
+                      aria-label={`Убрать строку «${label}»`}
+                      data-tip="Убрать строку"
+                      disabled={busy}
+                      onClick={() => void removeRow(label, items)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  )}
+                </div>
               </Row>
             ))}
           </div>
@@ -129,6 +228,7 @@ export function GuestPreferencesTab({
           </div>
         </ProfileSection>
       )}
+      {dialog}
     </div>
   );
 }

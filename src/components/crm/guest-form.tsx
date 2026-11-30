@@ -20,7 +20,7 @@ import {
   type ContactKind,
 } from "@/lib/guests/options";
 import { cn } from "@/lib/utils";
-import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
+import { GAMES_MAX, GAME_MAX_LENGTH, type GuestEditable, type GuestLogin } from "@/lib/guests/types";
 
 /**
  * Форма карточки гостя по разделам: «Основное» (фото, имя, фамилия, пол, день
@@ -28,7 +28,8 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
  * «Добавить» со списком видов: телефон с маской, Telegram, WhatsApp, Instagram, почта;
  * сердечко — предпочтительный способ связи), «Автомобили» (номера для пропуска), «О госте» (варианты из базы гостей в
  * Notion; свободных заметок в форме нет — их ведут «Заметки сотрудников»), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
- * владелец). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
+ * владелец), «Игры» (настольные и PlayStation; на странице гостя — во вкладке
+ * «Предпочтения»). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
  * входят: их дадут анализ чеков Quick Resto и Telegram-бот.
  */
 
@@ -128,6 +129,42 @@ function ManyOf({ label, value, options, onChange, disabled, hint }: {
         onChange={(ids) => onChange(all.filter((o) => ids.includes(o)))}
         disabled={disabled}
         placeholder="Не указано"
+        display="chips"
+      />
+    </Field>
+  );
+}
+
+/** Подсказки для игр — значения, которые уже записаны у гостей аккаунта. */
+export type GuestGameSuggestions = { boardGames: string[]; consoleGames: string[] };
+
+/**
+ * Список игр: варианты из базы гостей и свои — набранный текст, которого нет в
+ * списке, добавляется строкой «Добавить «…»». Не больше 50 игр по 100 знаков (как
+ * проверяет база); если записано больше, лишние можно только снять. Выбранное — в
+ * порядке записи (как при чтении), варианты в списке — по алфавиту.
+ */
+function Games({ label, value, suggestions, onChange }: {
+  label: string;
+  value: string[] | undefined;
+  suggestions: string[];
+  onChange: (v: string[]) => void;
+}) {
+  const selected = value ?? [];
+  const all = [...new Set([...suggestions, ...selected])].sort((a, b) => a.localeCompare(b, "ru"));
+  return (
+    <Field label={label} hint={selected.length >= GAMES_MAX ? `Не больше ${GAMES_MAX} игр` : undefined}>
+      <MultiOptionPicker
+        label={label}
+        options={all.map((o) => ({ id: o, label: o }))}
+        selectedIds={selected}
+        onChange={onChange}
+        onCreate={(v) => onChange([...selected, v])}
+        createMaxLength={GAME_MAX_LENGTH}
+        max={GAMES_MAX}
+        keepOrder
+        placeholder="Не указано"
+        searchPlaceholder="Найти или добавить"
         display="chips"
       />
     </Field>
@@ -429,11 +466,11 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   );
 }
 
-/** Разделы формы. Страница гостя раскладывает их по вкладкам: «Основное» и «Предпочтения». */
-export type GuestFormSection = "main" | "contacts" | "cars" | "about" | "marks" | "benefits";
+/** Разделы формы. Страница гостя раскладывает их по вкладкам: «Основное», «О госте», «Предпочтения» (игры). */
+export type GuestFormSection = "main" | "contacts" | "cars" | "about" | "marks" | "benefits" | "games";
 const ALL_SECTIONS: GuestFormSection[] = ["main", "contacts", "cars", "about", "marks", "benefits"];
 
-export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer", sections = ALL_SECTIONS }: {
+export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer", sections = ALL_SECTIONS, gameSuggestions }: {
   draft: Draft;
   setDraft: SetDraft;
   isNew: boolean;
@@ -445,8 +482,10 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
   onInvalidChange: (invalid: boolean) => void;
   /** `page` — разделы карточками на странице гостя; `drawer` — в боковой панели. */
   layout?: "drawer" | "page";
-  /** Какие разделы показать (по умолчанию все, по порядку). */
+  /** Какие разделы показать (по умолчанию все, кроме «Игр»: они только на странице гостя). */
   sections?: GuestFormSection[];
+  /** Подсказки для раздела «Игры»; пока не загрузились — только уже выбранные. */
+  gameSuggestions?: GuestGameSuggestions;
 }) {
   const show = (x: GuestFormSection) => sections.includes(x);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
@@ -539,6 +578,14 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
             disabled={!canBenefits}
             hint={canBenefits ? undefined : "Меняет только владелец"}
           />
+        </Section>
+      )}
+      {show("games") && (
+        <Section title="Игры" description="Во что гость играет: выберите из списка или добавьте свой вариант">
+          <Cols>
+            <Games label="Настольные игры" value={draft.boardGames} suggestions={gameSuggestions?.boardGames ?? []} onChange={(v) => set("boardGames", v)} />
+            <Games label="Игры PlayStation" value={draft.consoleGames} suggestions={gameSuggestions?.consoleGames ?? []} onChange={(v) => set("consoleGames", v)} />
+          </Cols>
         </Section>
       )}
     </SectionLayout.Provider>

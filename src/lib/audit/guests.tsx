@@ -19,6 +19,8 @@ const labels: Record<string, string> = {
   friend_removed: "снял(а) знакомство гостя",
   merged: "объединил(а) карточки гостей",
   dup_kept: "решил(а), что это разные гости",
+  notion_pref_removed: "удалил(а) отметку Notion у гостя",
+  notion_games_moved: "перенёс(ла) игры гостей из Notion в анкету",
 };
 /** Числа пакета переноса из Notion — в порядке показа. */
 const notionCounts: [string, string][] = [
@@ -82,6 +84,14 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
               <p>Вторая карточка: «{e.details.otherName}»</p>
             )}
             {e.details.source === "dup_review" && <p>Из разбора дублей</p>}
+            {e.action_code === "crm.guest.notion_pref_removed" && typeof e.details.key === "string" && (
+              <p>
+                {e.details.key}: {typeof e.details.value === "string" ? e.details.value : "все значения"}
+              </p>
+            )}
+            {e.action_code === "crm.guest.notion_games_moved" && typeof e.details.guests === "number" && (
+              <p>Гостей: {e.details.guests.toLocaleString("ru-RU")}</p>
+            )}
             {e.action_code === "crm.guest.notion_imported" &&
               notionCounts
                 .filter(([key]) => typeof e.details[key] === "number" && e.details[key] > 0)

@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
 import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Camera, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useSaveSection } from "@/components/shared/save-bar";
 import { forgetPrefetchedGuests, GuestAvatar } from "@/components/crm/guest-card";
 import { GuestDetails } from "@/components/crm/guest-details";
-import { GuestForm, type GuestFormSection } from "@/components/crm/guest-form";
+import { GuestForm, type GuestFormSection, type GuestGameSuggestions } from "@/components/crm/guest-form";
 import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,6 +40,8 @@ import {
   guestFriendCommand as guestFriendCommandAction,
   guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
+  loadGuestGameSuggestions as loadGuestGameSuggestionsAction,
+  removeGuestNotionPref as removeGuestNotionPrefAction,
   saveGuest as saveGuestAction,
   uploadGuestPhoto as uploadGuestPhotoAction,
 } from "../../actions";
@@ -55,6 +57,7 @@ export type GuestTab = "main" | "about" | "preferences" | "visits" | "history" |
 /** Разделы формы по вкладкам: «Основное» — кто это и как связаться, «О госте» — анкета. */
 const MAIN_SECTIONS: GuestFormSection[] = ["main", "contacts", "cars", "marks", "benefits"];
 const ABOUT_SECTIONS: GuestFormSection[] = ["about"];
+const GAMES_SECTIONS: GuestFormSection[] = ["games"];
 const noop = () => {};
 
 /** Основание правки — системное, как в общей карточке гостя: форма его не спрашивает. */
@@ -114,8 +117,29 @@ export function GuestPage({
   const shownConfirm = useExitValue(confirm);
   const request = useRef(randomUuid());
   const file = useRef<HTMLInputElement>(null);
+  // Номер последнего перечитывания: ответ более раннего, пришедший позже, не затирает свежий.
+  // Сброс формы, который просило перечитывание-предшественник, выполняет последнее.
+  const reloadSeq = useRef(0);
+  const resetPending = useRef(false);
+  const [gameSuggestions, setGameSuggestions] = useState<GuestGameSuggestions | undefined>();
 
   const canEdit = guest.canManage && !guest.archived;
+  const canEditGames = canEdit && guest.canDetails;
+
+  // Подсказки для «Игр» — при каждом открытии «Предпочтений»: другие сотрудники могли
+  // добавить новые варианты. Не загрузились — можно выбрать записанное и добавить своё.
+  useEffect(() => {
+    if (tab !== "preferences" || !canEditGames) return;
+    let live = true;
+    loadGuestGameSuggestionsAction(venueId)
+      .then((r) => {
+        if (live && r.ok) setGameSuggestions(r.data);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [tab, canEditGames, venueId]);
   const base = useMemo(() => draftOf(guest), [guest]);
   const patch = useMemo(
     () =>
@@ -149,10 +173,21 @@ export function GuestPage({
     async (resetForm: boolean) => {
       // Гость изменился: карточки, предзагруженные «Резервами» при наведении, уже старые.
       forgetPrefetchedGuests();
-      const next = await unwrap(loadGuestAction(venueId, guest.id));
+      const seq = ++reloadSeq.current;
+      if (resetForm) resetPending.current = true;
+      let next: GuestDetail;
+      try {
+        next = await unwrap(loadGuestAction(venueId, guest.id));
+      } catch (e) {
+        // Не перечитали — сброс формы не переносится на следующее перечитывание (там уже новые правки).
+        if (seq === reloadSeq.current) resetPending.current = false;
+        throw e;
+      }
+      if (seq !== reloadSeq.current) return next;
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
-      if (resetForm) {
+      if (resetPending.current) {
+        resetPending.current = false;
         setDraft(draftOf(next));
         setPhotoUrl(next.photoUrl ?? null);
         setFormKey((k) => k + 1);
@@ -250,6 +285,24 @@ export function GuestPage({
     }
   }
   const findGuests = async (q: string) => unwrap(findGuestsAction(venueId, q));
+  // Отметки «Из Notion» убираются сразу; ревизия гостя не меняется, правки формы не теряются.
+  async function removeNotion(key: string, value: string | null) {
+    let removed: number;
+    try {
+      ({ removed } = await unwrap(removeGuestNotionPrefAction({ venue: venueId, guest: guest.id, key, value })));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось убрать отметку");
+      return;
+    }
+    // 0 — отметку уже убрал кто-то другой (на экране она была старой): карточка всё равно перечитывается.
+    if (removed === 0) toast.info(value === null ? "Отметки уже убраны" : "Отметка уже убрана");
+    else toast.success(value === null ? "Отметки убраны" : "Отметка убрана");
+    try {
+      await reload(false);
+    } catch {
+      toast.error("Убрали, но не удалось обновить карточку. Обновите страницу");
+    }
+  }
 
   async function changeArchive() {
     if (!confirm) return;
@@ -363,7 +416,7 @@ export function GuestPage({
   const notesCount = guest.notes?.length ?? 0;
 
   /** Часть общей формы на вкладке. Черновик один на обе вкладки, полоса сохранения — одна. */
-  const editForm = (sections: GuestFormSection[], onInvalid: (invalid: boolean) => void) => (
+  const editForm = (sections: GuestFormSection[], onInvalid: (invalid: boolean) => void, suggestions?: GuestGameSuggestions) => (
     <form
       className="flex flex-col gap-5"
       onSubmit={(e) => {
@@ -383,6 +436,7 @@ export function GuestPage({
           layout="page"
           sections={sections}
           onInvalidChange={onInvalid}
+          gameSuggestions={suggestions}
         />
       </fieldset>
     </form>
@@ -537,6 +591,10 @@ export function GuestPage({
               notionPrefs={guest.notionPrefs}
               visits={visitsError ? null : visits}
               summary={summary}
+              gamesForm={canEditGames ? editForm(GAMES_SECTIONS, noop, gameSuggestions) : null}
+              boardGames={guest.data.boardGames}
+              consoleGames={guest.data.consoleGames}
+              onRemoveNotion={canEdit ? removeNotion : undefined}
             />
           </TabsContent>
 

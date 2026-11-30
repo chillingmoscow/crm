@@ -382,8 +382,7 @@ import { Button } from "@/components/ui/button";
   кнопки по умолчанию (40px) в шапке не используем. Готовый компонент —
   `ToolbarCountButton` из `src/components/shared/toolbar-count-button.tsx`
   (общий для всех разделов): по нажатию — список во всплывающем окне
-  (`children`, как «Заявки на замену» в графике) или переход на свой экран
-  (`href`, как «Разбор дублей» в гостях).
+  (`children`, как «Заявки на замену» в графике).
 - **Главная (brand) кнопка в шапке, в строке вкладки и в пустом состоянии — всегда с иконкой слева** (в подвале формы и панели «Сохранить» / «Создать» — без иконки), 16px, по смыслу
   действия: `Plus` — «Добавить…», `ListChecks` — «Сформировать…», `Check` —
   «Утвердить», `Banknote` — «Выдать/Провести», `Send` — «Отправить». Во время действия иконку
@@ -505,6 +504,7 @@ import { Button } from "@/components/ui/button";
 | `<PersonAvatar>` / `<EmployeeIdentity>` | `src/components/people/person-avatar.tsx`, `src/components/shared/employee-identity.tsx` | Аватар человека и строка «аватар + имя + должность». |
 | `<EntityAuditTab>` | `src/components/audit/entity-audit-tab.tsx` | Вкладки «Журнал» и «Активность» в карточке сущности: записи по дням («Сегодня», «Вчера», «16 ноября»), под записью время; над лентой `TableFilterChip` «Действие» и «Раздел» (фильтр на сервере, «Показать события старее» догружает с теми же условиями). |
 | `<Field>` | `src/components/ui/field.tsx` | **Поле формы целиком**: подпись `Label` 14px, связанная с полем, красная звёздочка обязательности, подсказка `text-xs text-muted-foreground`, ошибка `text-xs text-destructive`. Поле передаётся функцией и получает `id` + `aria-describedby` / `aria-invalid` / `aria-required`: `<Field label="Номер" required error={e}>{(control) => <Input {...control} … />}</Field>`. Новые формы собираем на нём, своих обёрток «подпись + поле» не заводим. Подробнее — «Поля формы». |
+| `<MultiOptionPicker>` | `src/components/shared/multi-option-picker.tsx` | Выбор нескольких значений из списка с поиском; `display="chips"` — выбранное чипами, поле растёт в высоту (анкета гостя). `onCreate` — свой вариант: набранный текст, которого нет в списке (без учёта регистра), предлагается последней строкой «Добавить «…»» с `Plus` (игры гостя); `max` — сколько можно выбрать. Своих «комбобоксов с добавлением» не собираем. |
 | `<AmountInput>` | `src/components/finance/amount-input.tsx` | **Единственный** способ ввести сумму денег: запятая и точка как разделитель, пробелы-разряды вне фокуса, знак валюты, отдаёт число или `null`. ❌ `type="number"` и текст с ручным разбором для сумм. |
 
 И базовые shadcn-примитивы: `Button`, `Input`, `Label`, `Textarea`, `Select`

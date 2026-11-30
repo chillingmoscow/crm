@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Ban,
   CalendarPlus,
+  Car,
   CircleCheck,
   Clock,
   LayoutGrid,
@@ -43,6 +44,8 @@ const RESERVATION_LOOK: Record<(typeof CRM_RESERVATION_VERBS)[number], [LucideIc
   cancelled: [Ban, DANGER],
   no_show: [UserX, DANGER],
   reverted: [Undo2, MUTED],
+  pass_ordered: [Car, SUCCESS],
+  pass_cleared: [Car, MUTED],
 };
 
 function Lines({ lines }: { lines: string[] }) {

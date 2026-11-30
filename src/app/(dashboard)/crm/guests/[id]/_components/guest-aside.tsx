@@ -63,6 +63,9 @@ export function GuestAside({
                 <SummaryRow label="Опоздания">
                   {summary.late ? `${summary.late} ${plural(summary.late, "раз", "раза", "раз")}` : "нет"}
                 </SummaryRow>
+                {guest.canDetails && guest.usualTime && (
+                  <SummaryRow label="Обычно бывает">{guest.usualTime.replace(/^обычно /, "")}</SummaryRow>
+                )}
               </dl>
             </>
           ) : (
@@ -80,6 +83,25 @@ export function GuestAside({
               </SummaryRow>
             ))}
           </dl>
+        </SummaryCard>
+      )}
+
+      {summary && guest.canDetails && (summary.hookahMixes.length > 0 || summary.wantsConsole || summary.wantsVip || summary.wishes.length > 0) && (
+        <SummaryCard title="По резервам">
+          <dl className="flex flex-col gap-2">
+            {summary.hookahMixes.length > 0 && <SummaryRow label="Кальян">{summary.hookahMixes.slice(0, 2).join(", ")}</SummaryRow>}
+            {summary.wantsConsole && (
+              <SummaryRow label="Приставка">{summary.wantsConsole === "ps5" ? "PlayStation 5" : "PlayStation 4"}</SummaryRow>
+            )}
+            {summary.wantsVip && <SummaryRow label="Стол">Просит VIP</SummaryRow>}
+          </dl>
+          {summary.wishes.length > 0 && (
+            <ul className="flex flex-col gap-1.5 border-t pt-3 text-[13px] text-muted-foreground">
+              {summary.wishes.map((w) => (
+                <li key={w} className="line-clamp-2">«{w}»</li>
+              ))}
+            </ul>
+          )}
         </SummaryCard>
       )}
 

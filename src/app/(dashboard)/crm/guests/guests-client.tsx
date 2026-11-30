@@ -1,12 +1,5 @@
 "use client";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
@@ -16,21 +9,10 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import {
-  Plus,
-  Settings2,
-  RefreshCw,
-  Camera,
-  Archive,
-  Undo2,
-  SearchX,
-  Users,
-} from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users } from "lucide-react";
 import { toast } from "sonner";
-import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { GuestAvatar, ListInput } from "./_components/guest-ui";
 import {
   DataTable,
   TableColumnManager,
@@ -65,23 +47,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
+import {
+  EMPTY,
+  GuestAvatar,
+  GuestField as Field,
+  guestBirthday as birthday,
+  useGuestCard,
+} from "@/components/crm/guest-card";
 import { cn } from "@/lib/utils";
 import { formatDateCell } from "@/lib/format/date";
-import { formatGuestBirthday } from "@/lib/guests/source";
 import {
   defaultGuestRules,
-  guestFields,
   type GuestList,
   type Guest,
-  type GuestEditable,
   type GuestFilters,
   type GuestConfiguration,
 } from "@/lib/guests/types";
 import {
   loadGuests as loadGuestsAction,
-  saveGuest as saveGuestAction,
-  uploadGuestPhoto as uploadGuestPhotoAction,
   guestConfiguration as guestConfigurationAction,
   saveGuestRules as saveGuestRulesAction,
   readGuests as readGuestsAction,
@@ -91,16 +75,17 @@ import { unwrapAction } from "@/lib/actions/result";
 // становится исключением с русским текстом для прежних try/catch.
 const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
   unwrapAction(await loadGuestsAction(...a));
-const saveGuest = async (...a: Parameters<typeof saveGuestAction>) =>
-  unwrapAction(await saveGuestAction(...a));
-const uploadGuestPhoto = async (...a: Parameters<typeof uploadGuestPhotoAction>) =>
-  unwrapAction(await uploadGuestPhotoAction(...a));
 const guestConfiguration = async (...a: Parameters<typeof guestConfigurationAction>) =>
   unwrapAction(await guestConfigurationAction(...a));
 const saveGuestRules = async (...a: Parameters<typeof saveGuestRulesAction>) =>
   unwrapAction(await saveGuestRulesAction(...a));
 const readGuests = async (...a: Parameters<typeof readGuestsAction>) =>
   unwrapAction(await readGuestsAction(...a));
+const dateTime = (v: string) =>
+  new Date(v).toLocaleString("ru-RU", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 // ── Столбцы списка ───────────────────────────────────────────
 
 type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "updated";
@@ -134,55 +119,6 @@ function guestSource(g: Guest) {
       : g.qrId
         ? "Quick Resto"
         : "Карточка заведения";
-}
-const dateTime = (v: string) =>
-  new Date(v).toLocaleString("ru-RU", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-function birthday(g: Guest) {
-  return formatGuestBirthday({
-    day: g.data.day ?? null,
-    month: g.data.month ?? null,
-    year: g.data.year ?? null,
-  });
-}
-/** Пустое значение в таблице — один приглушённый «—» (design-system, «Деньги, числа, даты»). */
-const EMPTY = <span className="text-muted-foreground">—</span>;
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="flex min-w-0 flex-col gap-2 text-sm">
-      <span className="font-medium">{label}</span>
-      {children}
-    </label>
-  );
-}
-function CollapsibleSection({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <DrawerSection
-      title={title}
-      actions={
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? "Скрыть" : "Показать"}
-        </Button>
-      }
-    >
-      <ExpandPanel open={open}>{children}</ExpandPanel>
-    </DrawerSection>
-  );
 }
 /** Заглушка настроек гостей, пока они загружаются. */
 function SettingsSkeleton() {
@@ -227,22 +163,14 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
   const [data, setData] = useState(initial),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
-    [cardOpen, setCardOpen] = useState(false),
-    [draft, setDraft] = useState<GuestEditable>({ name: "" }),
-    [photoUrl, setPhotoUrl] = useState<string | null>(null),
     [saving, setSaving] = useState(false),
-    [confirm, setConfirm] = useState<"close" | "close-settings" | null>(null),
     [config, setConfig] = useState<GuestConfiguration | null>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
     [rulesReason, setRulesReason] = useState("");
-  const request = useRef(crypto.randomUUID()),
-    listSequence = useRef(0),
-    file = useRef<HTMLInputElement>(null);
+  const listSequence = useRef(0);
   const params = useSearchParams(),
     router = useRouter();
-  // Панель здесь — только для нового гостя: карточка открывается своей страницей.
-  const dirty = cardOpen && (!!draft.name || Object.keys(draft).length > 1);
   const refresh = useCallback(
     async (f: GuestFilters) => {
       const seq = ++listSequence.current;
@@ -282,29 +210,40 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
     }, 250);
     return () => clearTimeout(timer);
   }, [filters, refresh, initialFiltersKey]);
+  // Гость открывается своей страницей (`/crm/guests/<id>`). Панель с общей карточкой
+  // (`useGuestCard`) здесь — только для нового гостя: после создания — его страница.
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
   const guestHref = (id: string) => `/crm/guests/${id}`;
+  const card = useGuestCard({
+    venueId: initial.venueId,
+    onChanged: (change, id) => {
+      if (change === "create") {
+        card.close();
+        router.push(guestHref(id));
+        return;
+      }
+      return refresh(filtersRef.current);
+    },
+    canBenefitsNew: initial.canConfigure,
+  });
+  const { startCreate } = card;
+  // Раз в 4 минуты список перечитывается (открытую карточку перечитывает `useGuestCard`).
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void refresh(filters);
     }, 240000);
     return () => clearInterval(timer);
   }, [refresh, filters]);
-  function close() {
-    setCardOpen(false);
-    setConfirm(null);
-  }
+  const settingsDirty =
+    !!config &&
+    JSON.stringify(rules) !==
+      JSON.stringify(config.versions[0]?.config ?? defaultGuestRules);
+  const settingsGuard = useDiscardGuard(settingsDirty);
   function settingsOpenChange(o: boolean) {
     if (saving) return;
-    if (
-      !o &&
-      config &&
-      JSON.stringify(rules) !==
-        JSON.stringify(config.versions[0]?.config ?? defaultGuestRules)
-    ) {
-      setConfirm("close-settings");
-      return;
-    }
-    setSettingsOpen(o);
+    if (!o) settingsGuard.guard(() => setSettingsOpen(false));
+    else setSettingsOpen(o);
   }
   const firstPage = () => st.setPagination((p) => ({ ...p, pageIndex: 0 }));
   const changeSorting = (next: SortingState) => {
@@ -332,53 +271,7 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
     if (!createRequested) return;
     router.replace("/crm/guests", { scroll: false });
     if (data.canManage) startCreate();
-  }, [createRequested, data.canManage, router]);
-  function startCreate() {
-    setDraft({ name: "" });
-    setPhotoUrl(null);
-    request.current = crypto.randomUUID();
-    setCardOpen(true);
-  }
-  async function save() {
-    setSaving(true);
-    try {
-      const result = await saveGuest({
-        venue: initial.venueId,
-        action: "create",
-        id: null,
-        revision: 0,
-        request: request.current,
-        patch: draft,
-        reason: "Создание карточки гостя",
-      });
-      request.current = crypto.randomUUID();
-      toast.success("Гость добавлен");
-      // Новый гость открывается своей страницей; панель закрывается вместе с уходом.
-      router.push(guestHref(result.id));
-      setCardOpen(false);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Не удалось сохранить");
-    } finally {
-      setSaving(false);
-    }
-  }
-  async function photoSelected(f: File | undefined) {
-    if (!f) return;
-    setSaving(true);
-    try {
-      const form = new FormData();
-      form.set("photo", f);
-      const result = await uploadGuestPhoto(initial.venueId, form);
-      setDraft((old) => ({ ...old, photoPath: result.path }));
-      setPhotoUrl(result.url);
-    } catch (e) {
-      toast.error(
-        e instanceof Error ? e.message : "Не удалось загрузить фотографию",
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
+  }, [createRequested, data.canManage, router, startCreate]);
   async function settings() {
     setSettingsOpen(true);
     try {
@@ -767,184 +660,20 @@ export function GuestsClient({ initial }: { initial: GuestList }) {
         </>
       )}
       <EditDrawer
-        open={cardOpen}
+        open={card.open}
         onOpenChange={(o) => {
-          if (!o) {
-            if (saving) return;
-            if (dirty) setConfirm("close");
-            else close();
-          }
+          if (!o) card.requestClose();
         }}
-        title="Новый гость"
-        footer={
-          <>
-            <Button
-              variant="outline"
-              disabled={saving}
-              onClick={() => {
-                if (dirty) setConfirm("close");
-                else close();
-              }}
-            >
-              Отмена
-            </Button>
-            <Button disabled={saving || !draft.name.trim()} onClick={() => void save()}>
-              {saving ? "Сохраняем…" : "Добавить гостя"}
-            </Button>
-          </>
-        }
+        title={card.title}
+        description={card.description}
+        titleLeading={card.titleLeading}
+        titleAccessory={card.titleAccessory}
+        footer={card.footer}
       >
-          <fieldset disabled={saving} className="space-y-5">
-            <div className="flex flex-wrap items-center gap-3">
-              <GuestAvatar large guest={{ data: draft, photoUrl }} />
-              <Button
-                variant="outline"
-                disabled={saving}
-                onClick={() => file.current?.click()}
-              >
-                <Camera className="size-4" />
-                {draft.photoPath ? "Изменить фото" : "Прикрепить фото"}
-              </Button>
-              {draft.photoPath && (
-                <Button
-                  variant="ghost"
-                  onClick={() => {
-                    setDraft((d) => ({ ...d, photoPath: null }));
-                    setPhotoUrl(null);
-                  }}
-                >
-                  Убрать фото
-                </Button>
-              )}
-              <input
-                ref={file}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={(e) => void photoSelected(e.target.files?.[0])}
-              />
-            </div>
-            <Field label="Имя гостя">
-              <Input
-                value={draft.name}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, name: e.target.value }))
-                }
-                maxLength={500}
-              />
-            </Field>
-            <Field label="Телефон и другие контакты">
-              <Textarea
-                value={draft.contacts ?? ""}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, contacts: e.target.value || null }))
-                }
-                maxLength={4000}
-              />
-            </Field>
-            <div className="grid grid-cols-3 gap-3">
-              {(["day", "month", "year"] as const).map((key, i) => (
-                <Field key={key} label={["День", "Месяц", "Год"][i]}>
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={key === "year" ? 1900 : 1}
-                    max={key === "day" ? 31 : key === "month" ? 12 : 2100}
-                    placeholder="—"
-                    value={draft[key] ?? ""}
-                    onChange={(e) =>
-                      setDraft((d) => ({
-                        ...d,
-                        [key]: e.target.value ? Number(e.target.value) : null,
-                      }))
-                    }
-                  />
-                </Field>
-              ))}
-            </div>
-            <p className="-mt-3 text-xs text-muted-foreground">
-              Год рождения можно не указывать.
-            </p>
-            {(["regular", "recognized"] as const).map((key) => (
-              <div key={key} className="flex items-center justify-between">
-                <Label htmlFor={`guest-${key}`}>{guestFields[key]}</Label>
-                <Switch
-                  id={`guest-${key}`}
-                  checked={draft[key] === true}
-                  onCheckedChange={(checked) =>
-                    setDraft((d) => ({ ...d, [key]: checked }))
-                  }
-                />
-              </div>
-            ))}
-            <Field label="Заметки">
-              <Textarea
-                rows={4}
-                maxLength={4000}
-                value={draft.note ?? ""}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, note: e.target.value || null }))
-                }
-              />
-            </Field>
-            <CollapsibleSection title="Предпочтения и подробности">
-              <div className="space-y-4">
-                {(
-                  [
-                    "instagram",
-                    "gender",
-                    "sociability",
-                    "work",
-                    "alcohol",
-                    "mobility",
-                  ] as const
-                ).map((key) => (
-                  <Field key={key} label={guestFields[key]}>
-                    <Input
-                      value={draft[key] ?? ""}
-                      maxLength={4000}
-                      onChange={(e) =>
-                        setDraft((d) => ({
-                          ...d,
-                          [key]: e.target.value || null,
-                        }))
-                      }
-                    />
-                  </Field>
-                ))}
-                {(
-                  ["personality", "hobbies", "channels", "benefits"] as const
-                ).map((key) => (
-                  <Field key={key} label={guestFields[key]}>
-                    <ListInput
-                      value={draft[key]}
-                      onChange={(values) =>
-                        setDraft((d) => ({ ...d, [key]: values }))
-                      }
-                    />
-                  </Field>
-                ))}
-              </div>
-            </CollapsibleSection>
-          </fieldset>
+        {card.body}
       </EditDrawer>
-      <ConfirmDialog
-        open={!!confirm}
-        onOpenChange={(o) => {
-          if (!o) setConfirm(null);
-        }}
-        title="Не сохранять изменения?"
-        description="Внесённые изменения будут потеряны."
-        confirmLabel="Не сохранять"
-        cancelLabel="Продолжить редактирование"
-        destructive
-        icon={Undo2}
-        onConfirm={() =>
-          confirm === "close-settings"
-            ? (setSettingsOpen(false), setConfirm(null))
-            : close()
-        }
-      />
+      {card.dialogs}
+      {settingsGuard.dialog}
       <EditDrawer
         open={settingsOpen}
         onOpenChange={settingsOpenChange}

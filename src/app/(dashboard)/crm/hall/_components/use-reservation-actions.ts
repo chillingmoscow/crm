@@ -42,8 +42,8 @@ export type UndoWhat = "seat" | "finish" | "cancel" | "no_show";
 const UNDO_TEXT: Record<UndoWhat, { done: string; failed: string }> = {
   seat: { done: "Посадка отменена", failed: "Не удалось отменить посадку" },
   finish: { done: "Гости снова за столом", failed: "Не удалось вернуть гостей за стол" },
-  cancel: { done: "Бронь восстановлена", failed: "Не удалось вернуть бронь" },
-  no_show: { done: "Неявка отменена, бронь снова ждёт гостей", failed: "Не удалось отменить неявку" },
+  cancel: { done: "Резерв восстановлен", failed: "Не удалось вернуть резерв" },
+  no_show: { done: "Неявка отменена, резерв снова ждёт гостей", failed: "Не удалось отменить неявку" },
 };
 
 /** «за столом 3» / «за столами 3, 4» — для уведомлений. */
@@ -85,8 +85,8 @@ export function useRequestKeys() {
 /**
  * «Пришли», «Закрыть стол» и «Отменить» из уведомления — общие для видов
  * «Столы», «Резервы» и мини-карточки брони. «Пришли» при опоздании больше 15
- * минут сначала спрашивает хостес (`lateAsk` — отрисуйте `LateArrivalDialog`):
- * до 15 минут опоздания нет, а «Пришли» могли нажать позже, чем гости пришли.
+ * минут спрашивает хостес (`lateAsk` — отрисуйте `LateArrivalDialog`), ответ —
+ * одним нажатием: до 15 минут опоздания нет, а «Пришли» могли нажать позже.
  *
  * Ключ запроса на действие с бронью (действие + бронь + ревизия) живёт в
  * `requestFor`: повтор после сетевой ошибки уходит с тем же ключом, и база
@@ -116,7 +116,10 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: result.id, revision: result.revision, request: requestFor(key), input: {},
       }));
       forget(key);
-      if (tableId) onDone?.(tableId);
+      if (tableId) {
+        hall.flashTable(tableId);
+        onDone?.(tableId);
+      }
       toast.success(UNDO_TEXT[what].done);
     } catch (e) {
       toast.error(errorText(e, UNDO_TEXT[what].failed));
@@ -134,6 +137,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: r.id, revision: r.revision, request: requestFor(key), input: late === undefined ? {} : { late },
       }));
       forget(key);
+      if (flashId) hall.flashTable(flashId);
       onDone?.(flashId);
       // Опоздание — то, что записала база (её «сейчас»), а не часы экрана; не записано — ни слова о нём.
       const lateMin = result.lateMin ?? 0;
@@ -161,8 +165,9 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   const settle = useRef<((ok: boolean) => void) | null>(null);
 
   /**
-   * «Пришли»: бронь → «сидят», уведомление с опозданием и «Отменить». Опоздание
-   * больше 15 минут — сначала вопрос хостес; промис ждёт её ответа (закрыли окно — false).
+   * «Пришли»: резерв → «сидят», уведомление с опозданием и «Отменить». Опоздание
+   * больше 15 минут — вопрос хостес, ответ одним нажатием (`LateArrivalDialog`);
+   * промис ждёт её ответа (закрыли окно — false).
    */
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
     if (inFlight.current.has(r.id) || settle.current) return false;
@@ -186,7 +191,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     if (!asking || askBusyRef.current) return;
     if (askedLive && askedLive.revision === asking.r.revision && askedLive.state === "booked") return;
     finishAsk(false);
-    toast.info(askedLive?.state === "booked" ? "Бронь изменили — посмотрите её ещё раз" : "Бронь уже в другом состоянии");
+    toast.info(askedLive?.state === "booked" ? "Резерв изменили — посмотрите его ещё раз" : "Резерв уже в другом состоянии");
   }, [asking, askedLive, finishAsk]);
   const lateAsk: LateAsk | null = asking && {
     r: asking.r,
@@ -224,6 +229,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: r.id, revision: r.revision, request: requestFor(key), input: left ? { finishedAt: left.at } : {},
       }));
       forget(key);
+      // Стол освободился — зелёная вспышка (посадка и возврат — синие).
+      if (flashId) hall.flashTable(flashId, "success");
       onDone?.(flashId);
       const codes = tables.map((t) => t.code).join(", ");
       const text = left

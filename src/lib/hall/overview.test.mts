@@ -43,7 +43,7 @@ test("overview load of a hall keeps the old table of a booking moved to another 
       { tableId: "t2", fromMin: 1250, toMin: 1320, current: true },
     ],
   });
-  const scope = hallScope(ts, [moved], "h1");
+  const scope = hallScope(ts, [moved], ["h1"]);
   assert.equal(scope.reservations.length, 0, "the booking is now in the other hall");
   const o = hallOverview(scope.tables, scope.reservations, 1300, 9, [moved]);
   assert.equal(o.bars.find((b) => b.hourMin === 1200)?.share, 1, "20:00–21:00 the guests sat at t1");
@@ -66,8 +66,8 @@ test("closed and archived tables are out of load", () => {
 test("hall scope keeps multi-table booking if one table is in the hall", () => {
   const ts = [table("t1"), table("t2", { hallId: "h2" })];
   const rs = [res("a", { tableIds: ["t1", "t2"] }), res("b", { tableIds: ["t2"] })];
-  assert.deepEqual(hallScope(ts, rs, "h1").reservations.map((r) => r.id), ["a"]);
-  assert.deepEqual(hallScope(ts, rs, "h2").reservations.map((r) => r.id), ["a", "b"]);
+  assert.deepEqual(hallScope(ts, rs, ["h1"]).reservations.map((r) => r.id), ["a"]);
+  assert.deepEqual(hallScope(ts, rs, ["h2"]).reservations.map((r) => r.id), ["a", "b"]);
   assert.equal(hallScope(ts, rs, null).reservations.length, 2);
 });
 
@@ -126,12 +126,20 @@ test("past day peak looks at whole day", () => {
 test("hall groups: one group for a chosen hall or a single hall, else per hall with unknown at the end", () => {
   const halls = [{ id: "h1", name: "Основной" }, { id: "h2", name: "Веранда" }];
   const ts = [table("t1"), table("t2", { hallId: "h2" }), table("t3", { hallId: "gone" })];
-  assert.deepEqual(hallGroups(halls, ts, "h1").map((g) => [g.id, g.name, g.tables.length]), [["all", null, 3]]);
+  assert.deepEqual(hallGroups(halls, ts, ["h1"]).map((g) => [g.id, g.name, g.tables.length]), [["all", null, 3]]);
   assert.deepEqual(hallGroups(halls.slice(0, 1), ts, null).map((g) => g.id), ["all"]);
   assert.deepEqual(hallGroups(halls, ts, null).map((g) => [g.id, g.name, g.tables.map((t) => t.id)]), [
     ["h1", "Основной", ["t1"]], ["h2", "Веранда", ["t2"]], ["other", null, ["t3"]],
   ]);
   assert.deepEqual(hallGroups([...halls, { id: "h3", name: "Пусто" }], ts.slice(0, 2), null).map((g) => g.id), ["h1", "h2"]);
+});
+
+test("hall groups and scope: several chosen halls keep their headers, others are hidden", () => {
+  const halls = [{ id: "h1", name: "Основной" }, { id: "h2", name: "Малый" }, { id: "h3", name: "Веранда" }];
+  const ts = [table("t1"), table("t2", { hallId: "h2" }), table("t3", { hallId: "h3" })];
+  const scope = hallScope(ts, [], ["h1", "h2"]);
+  assert.deepEqual(scope.tables.map((t) => t.id), ["t1", "t2"]);
+  assert.deepEqual(hallGroups(halls, scope.tables, ["h1", "h2"]).map((g) => [g.id, g.name]), [["h1", "Основной"], ["h2", "Малый"]]);
 });
 
 test("overview load shows departed overstayers until they left", () => {

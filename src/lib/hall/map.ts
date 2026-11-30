@@ -1,3 +1,4 @@
+import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
 
@@ -23,6 +24,14 @@ export type HallGuest = {
   cars: string[];
   /** Любимые столы заведения: от двух визитов, чаще — первыми. */
   favTableIds: string[];
+  /** Фото гостя (постоянный адрес `/api/media`); только с правом на базу гостей (`withGuestExtras`). */
+  photoUrl: string | null;
+  /** Последний визит раньше дня на экране, рабочая дата YYYY-MM-DD (`withGuestExtras`). */
+  lastVisit: string | null;
+  /** «обычно пт–сб, 21:00–23:00» по резервам за полгода (`withGuestExtras`). */
+  usualTime: string | null;
+  /** Знакомые гостя — id гостей (`withGuestExtras`): к кому можно подсадить. */
+  friendIds: string[];
 };
 export type GuestHit = HallGuest & {
   /** Телефон записан (сам номер — только с правом на подробности). */
@@ -40,6 +49,10 @@ export type HallDayReservation = HallReservation & {
   deposit: Deposit | null;
   hookah: Hookah | null;
   rulesAck: boolean;
+  /** В резерве записан автомобиль — нужен пропуск (и без права видеть сами номера). */
+  needsPass: boolean;
+  /** «Пропуск заказан»: когда и кто; null — не заказан. */
+  pass: PassMark | null;
   /** Пожелания к столу: приставка и VIP. */
   wants: { console: "ps4" | "ps5" | null; vip: boolean };
 };
@@ -126,7 +139,8 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     phone: canSeeDetails ? str(g.phone) : null,
     flags: {
       regular: flags.regular === true,
-      faceId: flags.faceId === true,
+      // Face ID — подробность гостя, как в карточке гостя: без права метки нет.
+      faceId: canSeeDetails && flags.faceId === true,
       birthdayToday: flags.birthdayToday === true,
       oftenLate: isOftenLate(stats.visits, stats.late),
     },
@@ -137,7 +151,31 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     prefs: canSeeDetails ? mapPrefs(g.prefs) : [],
     cars: canSeeDetails ? strs(g.cars) : [],
     favTableIds: strs(g.favTables),
+    photoUrl: null,
+    lastVisit: null,
+    usualTime: null,
+    friendIds: [],
   };
+}
+
+/** Фото и прошлый визит гостя (`crm_guest_visit_extras`), по id гостя. */
+export type GuestExtras = ReadonlyMap<string, Pick<HallGuest, "photoUrl" | "lastVisit" | "usualTime" | "friendIds">>;
+
+/** Гости дня (брони и гости прошлых дней) — для одного запроса `crm_guest_visit_extras`. */
+export function dayGuestIds(day: Pick<HallDay, "reservations" | "carryOver">): string[] {
+  const ids = new Set<string>();
+  for (const r of [...day.reservations, ...day.carryOver]) if (r.guest) ids.add(r.guest.id);
+  return [...ids];
+}
+
+/** День с фото и прошлым визитом гостей; гостя нет в `extras` — без них. */
+export function withGuestExtras(day: HallDay, extras: GuestExtras): HallDay {
+  if (extras.size === 0) return day;
+  const add = (r: HallDayReservation): HallDayReservation => {
+    const e = r.guest ? extras.get(r.guest.id) : undefined;
+    return e && r.guest ? { ...r, guest: { ...r.guest, ...e } } : r;
+  };
+  return { ...day, reservations: day.reservations.map(add), carryOver: day.carryOver.map(add) };
 }
 
 export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | null {
@@ -149,6 +187,11 @@ export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | nu
     hasPhone: g.hasPhone === true || base.phone !== null,
     rulesAckAt: str(g.rulesAckAt),
   };
+}
+
+function mapPass(raw: unknown): PassMark | null {
+  const p = obj(raw);
+  return typeof p.orderedAt === "string" ? { orderedAt: p.orderedAt, by: typeof p.by === "string" ? p.by : "" } : null;
 }
 
 function mapDeposit(raw: unknown): Deposit | null {
@@ -249,6 +292,8 @@ export function mapHallDay(raw: unknown): HallDay {
       deposit: mapDeposit(v.deposit),
       hookah: mapHookah(v.hookah),
       rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
+      needsPass: v.needsPass === true,
+      pass: mapPass(v.pass),
       wants: {
         console: obj(v.wants).console === "ps4" || obj(v.wants).console === "ps5" ? (obj(v.wants).console as "ps4" | "ps5") : null,
         vip: obj(v.wants).vip === true,

@@ -15,13 +15,17 @@ import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { useHall, type TableFit } from "./hall-context";
 import { NO_GUEST, firstName, guestCount } from "./table-card";
-import { useWideScreen } from "./use-reservation-actions";
+import { usePointerMenu, useReservationMenu } from "./action-menu";
+import { useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { LateArrivalDialog } from "./late-arrival-dialog";
 
 /** Ширина колонки столов: на телефоне уже, таймлайн там прокручивается вбок внутри себя. */
 const LABEL_VAR = "[--tl-label:112px] md:[--tl-label:200px]";
 
 const BAR_KIND: Record<BarKind, string> = {
-  seated: "bg-foreground text-background",
+  // В тёмной теме сплошная светлая плашка слепит в полумраке зала: там — приглушённая
+  // заливка поверх card (непрозрачная, линия «сейчас» под ней не просвечивает).
+  seated: "bg-foreground text-background dark:bg-card dark:[background-image:linear-gradient(hsl(var(--foreground)/0.2),hsl(var(--foreground)/0.2))] dark:text-foreground",
   // Оттенок поверх непрозрачного card: линия «сейчас» под плашкой не просвечивает.
   booked: "border-brand/20 bg-card [background-image:linear-gradient(hsl(var(--brand)/0.1),hsl(var(--brand)/0.1))] text-brand",
   late: "border-amber-500/40 bg-card [background-image:linear-gradient(rgb(245_158_11/0.1),rgb(245_158_11/0.1))] text-amber-700 dark:text-amber-400",
@@ -74,6 +78,17 @@ export function TimelineView() {
   // В режиме подбора бронирует только подходящий отрезок подбора.
   const pointerBooking = canBook && fits === null;
   const [hover, setHover] = useState<Hover | null>(null);
+  const { arrive, finish, lateAsk } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish });
+  const pointer = usePointerMenu();
+  // Правая кнопка по плашке — те же действия, что в «Списке» и на карточке стола.
+  const onBarMenu = (e: MouseEvent<HTMLDivElement>) => {
+    if (!wide) return;
+    const id = (e.target as Element).closest<HTMLElement>("[data-reservation-id]")?.dataset.reservationId;
+    const r = id ? hall.occupancy.find((x) => x.id === id) : undefined;
+    if (!r || r.carriedFrom) return;
+    pointer.open(e, menuOf(r, day.tables.filter((t) => r.tableIds.includes(t.id))));
+  };
 
   // Плашки по столам — на минуту «сейчас»; ось — по тем же броням, что нарисованы.
   const barsByTable = useMemo(() => {
@@ -91,7 +106,7 @@ export function TimelineView() {
     return timelineRange([...drawn.values()], nowMin, day.dayStartHour, isToday);
   }, [barsByTable, nowMin, day.dayStartHour, isToday]);
   const hours = useMemo(() => rangeHours(range), [range]);
-  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
+  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
   const nowVisible = isToday && nowMin >= range.from && nowMin <= range.to;
   const nowShare = pct(nowMin, range) / 100;
 
@@ -158,7 +173,7 @@ export function TimelineView() {
   }
 
   return (
-    <div className={cn("min-w-0 rounded-lg border bg-card max-md:overflow-x-auto", LABEL_VAR)}>
+    <div data-hall-scroll className={cn("min-w-0 rounded-lg border bg-card max-md:overflow-x-auto", LABEL_VAR)}>
       <div className="relative max-md:min-w-[720px]">
         {/* Шапка с часами закреплена к окну (на широком экране над таймлайном нет прокрутки). */}
         <div className="grid grid-cols-[var(--tl-label)_1fr] rounded-t-lg border-b bg-card md:sticky md:top-0 md:z-20">
@@ -189,7 +204,13 @@ export function TimelineView() {
           </div>
         </div>
 
-        <div key={hall.hallId ?? "all"} className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0" role="list" aria-label="Столы и брони по времени">
+        <div
+          key={hall.hallIds?.join(",") ?? "all"}
+          className="relative overflow-clip rounded-b-lg [&>div:last-child>div:last-child>*]:border-b-0"
+          role="list"
+          aria-label="Столы и резервы по времени"
+          onContextMenu={onBarMenu}
+        >
           {/* Линия «сейчас» — первой (последним в списке остаётся стол, у него нет нижней
               границы) и под плашками: подписи броней она не перечёркивает. */}
           {nowVisible && (
@@ -242,6 +263,8 @@ export function TimelineView() {
           ))}
         </div>
       </div>
+      <LateArrivalDialog ask={lateAsk} />
+      {pointer.element}
     </div>
   );
 }
@@ -336,7 +359,8 @@ const TimelineRow = memo(function TimelineRow({
         )}
         {bars.map((bar, i) => (
           <Bar
-            key={`${bar.r.id}:${bar.from}`}
+            // Номер в ключе: частые пересадки за одну минуту дают отрезки с одним началом.
+            key={`${bar.r.id}:${bar.from}:${i}`}
             bar={bar}
             range={range}
             delay={barDelay + i}
@@ -350,7 +374,7 @@ const TimelineRow = memo(function TimelineRow({
           <SlotBox
             left={fitBox.left}
             width={fitBox.right - fitBox.left}
-            label={`+ бронь ${formatClock(finderStart)}`}
+            label={`+ резерв ${formatClock(finderStart)}`}
             onClick={canBookFit ? () => onBookFit(table) : undefined}
           />
         )}
@@ -409,7 +433,7 @@ function Bar({
   const name = r.guest?.name ?? NO_GUEST;
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;
   const label = [
-    r.guest ? firstName(r.guest) : "Без брони",
+    r.guest ? firstName(r.guest) : "Без резерва",
     String(r.partySize),
     kind === "seated" ? formatTimer(nowMin - (r.arrivedMin ?? r.startMin)) : null,
     kind === "late" ? "опаздывают" : null,
@@ -437,7 +461,7 @@ function Bar({
   const sub = `${guestCount(r.partySize)} · ${status}`;
   if (!interactive) {
     return (
-      <div data-bar className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>
+      <div data-bar data-reservation-id={r.id} className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>
         {content}
       </div>
     );
@@ -446,6 +470,7 @@ function Bar({
     <button
       type="button"
       data-bar
+      data-reservation-id={r.id}
       className={className}
       style={style}
       data-tip={tip}

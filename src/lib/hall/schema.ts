@@ -6,10 +6,10 @@ export type ReservationAction =
 
 const uuid = z.string().uuid("Проверьте выбранный стол или гостя");
 const tableIds = z.array(uuid).min(1, "Выберите стол").max(8, "Выберите стол");
-const channel = z.enum(["call", "telegram", "whatsapp", "instagram"], { message: "Укажите, откуда бронь" });
+const channel = z.enum(["call", "telegram", "whatsapp", "instagram"], { message: "Укажите, откуда резерв" });
 const partySize = z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей");
-const durationMin = z.number({ message: "Проверьте продолжительность брони" }).int()
-  .min(30, "Проверьте продолжительность брони").max(900, "Проверьте продолжительность брони");
+const durationMin = z.number({ message: "Проверьте продолжительность резерва" }).int()
+  .min(30, "Проверьте продолжительность резерва").max(900, "Проверьте продолжительность резерва");
 const wishes = z.string().max(2000, "Пожелания слишком длинные").nullable();
 const reason = z.string().max(500, "Причина слишком длинная").nullable();
 const wants = z.object({
@@ -26,9 +26,9 @@ const guestRef = z.union([
     contact: z.string().max(200).nullable().optional(),
   }).strict(),
 ]);
-const startsAt = z.string({ message: "Проверьте время брони" }).min(1, "Проверьте время брони");
+const startsAt = z.string({ message: "Проверьте время резерва" }).min(1, "Проверьте время резерва");
 /** Рабочая дата, которую видел клиент: база откажет, если время в неё не попадает. */
-const businessDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте дату брони");
+const businessDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте дату резерва");
 
 export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
   create: z.object({
@@ -44,12 +44,14 @@ export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
     wishes: wishes.optional(), confirmed: z.boolean().optional(), wants: wants.nullable().optional(),
   }).strict(),
   details: z.object({
-    cars: z.array(z.string().trim().min(1, "Проверьте номера машин").max(20, "Проверьте номера машин")).max(20, "Проверьте номера машин").optional(),
+    cars: z.array(z.string().trim().min(1, "Проверьте номера автомобилей").max(20, "Проверьте номера автомобилей")).max(20, "Проверьте номера автомобилей").optional(),
     hookah: z.object({ prepare: z.boolean(), mix: z.string().max(200, "Проверьте кальян к приходу").nullable().optional() }).strict().nullable().optional(),
     rulesAck: z.boolean().optional(),
     wishes: wishes.optional(),
     channel: z.enum(["call", "telegram", "whatsapp", "instagram", "walk_in"]).optional(),
     phone: z.string().max(40, "Проверьте номер телефона гостя").nullable().optional(),
+    /** Записать новые номера автомобилей и в карточку гостя (переключатель в форме). */
+    carsToGuest: z.boolean().optional(),
   }).strict(),
   deposit: z.object({
     final: z.number({ message: "Проверьте сумму депозита" }).min(0, "Проверьте сумму депозита"),

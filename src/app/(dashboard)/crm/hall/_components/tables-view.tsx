@@ -1,28 +1,33 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { CalendarPlus, RotateCcw } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { tableCard } from "@/lib/hall/card";
-import type { GuestHit } from "@/lib/hall/map";
+import { tableCard, type TableCardModel } from "@/lib/hall/card";
+import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
+import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { HALL_CARD_AUTO_PX, HALL_CARD_MIN_PX } from "@/lib/hall/view-prefs";
+import { freeTableMenu, usePointerMenu, useReservationMenu } from "./action-menu";
 import { errorText } from "@/lib/actions/error-text";
 import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SeatPopover, type SeatedResult } from "./seat-popover";
-import { TableCard, firstName, guestCount } from "./table-card";
+import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
+import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
-
-const FLASH_MS = 1400;
+import { useTableDrag } from "./use-table-drag";
 
 /**
  * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
  * заголовками залов. Клик по свободному столу — «Разместить за столом N»; у
- * ждущих гостей — «Пришли». После действия — уведомление с «Отменить».
- * На телефоне — только просмотр.
+ * ждущих гостей — «Пришли». Карточку сидящих или ближайшего резерва можно
+ * перетащить на другой стол (`useTableDrag`). После действия — уведомление с
+ * «Отменить». На телефоне — только просмотр.
  */
 export function TablesView() {
   const hall = useHall();
@@ -33,22 +38,66 @@ export function TablesView() {
   const wide = useWideScreen();
   const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
-  const flashTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(flashTimer.current), []);
 
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
 
-  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallId), [day.halls, scope.tables, hall.hallId]);
+  // Сколько карточек минимальной ширины помещается в ряд — меню «Столов в ряд» не
+  // предлагает больше (иначе выбрано 5, а на экране 4).
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  const highlight = useCallback((tableId: string) => {
-    window.clearTimeout(flashTimer.current);
-    setFlash(tableId);
-    flashTimer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
-  }, []);
+  // Сменили день — столы мягко въезжают со стороны листания (вперёд — справа, назад —
+  // слева). Анимируется весь блок, карточки не пересоздаются (docs/motion.md).
+  const shownDate = useRef(day.businessDate);
+  useLayoutEffect(() => {
+    const prev = shownDate.current;
+    shownDate.current = day.businessDate;
+    const el = rootRef.current;
+    if (!el || prev === day.businessDate) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const dx = day.businessDate > prev ? 16 : -16;
+    el.animate(
+      [{ opacity: 0.35, transform: `translateX(${dx}px)` }, { opacity: 1, transform: "none" }],
+      { duration: 380, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    );
+  }, [day.businessDate]);
+  const { setFitColumns } = hall;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => setFitColumns(Math.max(1, Math.floor((el.clientWidth + 16) / (HALL_CARD_MIN_PX + 16))));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      setFitColumns(null);
+    };
+  }, [setFitColumns]);
 
-  const { arriving, arrive, lateAsk, undo } = useReservationActions({ onDone: highlight });
+  const groups = useMemo(() => hallGroups(day.halls, scope.tables, hall.hallIds), [day.halls, scope.tables, hall.hallIds]);
+
+  // Подсветка стола — общая (`hall.flashTable`): её ставят и действия из мини-карточки.
+  const highlight = hall.flashTable;
+
+  const { arriving, arrive, finish, lateAsk, undo } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish });
+  const pointer = usePointerMenu();
+  const passMark = usePassMark();
+  const drag = useTableDrag({ enabled: interactive, onDone: highlight });
+  // Начали тащить — окно посадки закрывается.
+  useEffect(() => {
+    if (drag.dragging) setSeatId(null);
+  }, [drag.dragging]);
+
+  // Модели карточек — по броням с неподтверждёнными переносами (карточка сразу на новом
+  // столе); пересчёт только при смене данных, а не на каждой перерисовке во время переноса.
+  const { isPast } = hall;
+  const models = useMemo(() => {
+    const out = new Map<string, TableCardModel<HallDayReservation>>();
+    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, drag.occupancy, nowMin, isToday, isPast));
+    return out;
+  }, [groups, drag.occupancy, nowMin, isToday, isPast]);
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -103,17 +152,36 @@ export function TablesView() {
   }, [setClosed]);
 
   return (
-    <div className="space-y-8">
+    <div ref={rootRef} className="space-y-8">
       {groups.map((g) => (
         <section key={g.id} aria-label={g.name ?? undefined}>
           {g.name && <h3 className="mb-3 text-base font-semibold">{g.name}</h3>}
-          {/* Карточка — три строки сетки (шапка / гости / низ) через subgrid: если в одной
-              карточке длинный статус перенёсся на вторую строку, шапки всего ряда растут вместе
-              и блоки гостей остаются на одной высоте. Отступ между рядами — нижним полем
-              карточки (gap сетки лёг бы и между её строками). */}
-          <div key={hall.hallId ?? "all"} className="-mb-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-4">
+          {/* Карточки одной высоты (раскладка — в `TableCard`). Отступ между рядами —
+              нижним полем обёртки карточки. Столов в ряд — «Авто» или выбор в «Залы и раскладка». */}
+          <div
+            key={hall.hallIds?.join(",") ?? "all"}
+            className="-mb-4 grid gap-x-4"
+            // «Авто» — сколько влезает карточек комфортной ширины; выбранное число — потолок,
+            // уже `HALL_CARD_MIN_PX` карточка не сжимается (ряд тогда короче).
+            style={{
+              gridTemplateColumns: hall.columns
+                ? `repeat(auto-fill, minmax(max(min(100%, ${HALL_CARD_MIN_PX}px), calc((100% - ${hall.columns - 1} * 1rem) / ${hall.columns})), 1fr))`
+                : `repeat(auto-fill, minmax(min(100%, ${HALL_CARD_AUTO_PX}px), 1fr))`,
+            }}
+          >
             {g.tables.map((t, i) => {
-              const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
+              const model = models.get(t.id)!;
+              // Пропуск — гостям, которых ждём за этим столом (или следующим за сидящими).
+              const passFor = model.kind === "free" ? null
+                : [model.main, model.following].find((x) => x && showPassReminder(x, nowMin, isToday)) ?? null;
+              const pass: CardPass | null = passFor && {
+                r: passFor,
+                forTime: passFor === model.main ? null : formatClock(passFor.startMin),
+                plates: passPlates(passFor),
+                ordered: passMark.ordered(passFor),
+                busy: passMark.busy(passFor),
+                onToggle: (next) => void passMark.toggle(passFor, next),
+              };
               const card = (
                 <TableCard
                   table={t}
@@ -123,15 +191,19 @@ export function TablesView() {
                   canAct={canAct}
                   interactive={interactive}
                   isToday={isToday}
-                  flash={flash === t.id}
+                  flash={hall.flash?.tableId === t.id ? hall.flash.tone : null}
                   selected={interactive && isToday && seatId === t.id}
                   arriving={model.main !== null && arriving.has(model.main.id)}
                   onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
+                  onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
+                  variant={hall.cardVariant}
+                  drag={drag.cardDrag(t, model)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
+                  pass={pass}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).
@@ -148,6 +220,21 @@ export function TablesView() {
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
                   onBook={() => book(t)}
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
+                  // Правая кнопка — те же действия, что на карточке и в мини-карточке резерва.
+                  onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free"
+                    ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
+                    : model.kind === "closed"
+                      ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
+                      : [
+                        ...(model.main ? menuOf(model.main, [t]) : []),
+                        // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
+                        {
+                          label: fits?.get(t.id)?.ok ? `Резерв на ${formatClock(finder.startMin)}` : "Новый резерв",
+                          icon: <CalendarPlus />,
+                          onSelect: () => book(t),
+                          separatorBefore: true,
+                        },
+                      ]) : undefined}
                   onCloseToday={async (reason) => {
                     await setClosed(t, true, reason);
                     setSeatId(null);
@@ -161,6 +248,8 @@ export function TablesView() {
         </section>
       ))}
       <LateArrivalDialog ask={lateAsk} />
+      {pointer.element}
+      {drag.dialog}
     </div>
   );
 }
@@ -174,6 +263,7 @@ function SeatAnchor({
   defaultParty,
   onBook,
   onSeated,
+  onContextMenu,
   onCloseToday,
   children,
 }: {
@@ -184,6 +274,7 @@ function SeatAnchor({
   defaultParty: number;
   onBook: () => void;
   onSeated: (result: SeatedResult, party: number, guest: GuestHit | null) => void;
+  onContextMenu?: (e: MouseEvent) => void;
   onCloseToday: (reason: string) => Promise<void>;
   children: ReactNode;
 }) {
@@ -200,7 +291,7 @@ function SeatAnchor({
   }, [open]);
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverAnchor ref={anchor} className="table-row-in row-span-3 mb-4 grid grid-rows-subgrid" style={style}>
+      <PopoverAnchor ref={anchor} className="table-row-in mb-4" style={style} onContextMenu={onContextMenu}>
         {children}
       </PopoverAnchor>
       <PopoverContent
@@ -220,7 +311,7 @@ function SeatAnchor({
           // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
           e.preventDefault();
           if (viaPointer.current) return;
-          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"]');
+          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"], [role="button"]');
           target?.focus();
         }}
       >

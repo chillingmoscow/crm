@@ -75,6 +75,11 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".expense_linked",
     ".supplier_added",
     ".supplier_removed",
+    // Гости: заметки сотрудников и знакомства (`crm.guest.note_added`, `…friend_removed`).
+    ".note_added",
+    ".note_deleted",
+    ".friend_added",
+    ".friend_removed",
     // Расписание: публикация, решения по чек-листам, заменам и отчётам.
     ".published",
     ".applied",
@@ -101,6 +106,9 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".no_show",
     ".reverted",
     ".reordered",
+    // Пропуск на парковку у резерва (`crm.reservation.pass_ordered` / `pass_cleared`).
+    ".pass_ordered",
+    ".pass_cleared",
   ],
   deleted: [".deleted", ".archived", ".cancelled"],
   restored: [".restored"],

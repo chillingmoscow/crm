@@ -12,7 +12,7 @@
  * (маппинг в компоненте по детекту платформы).
  */
 
-export type HotkeySection = "global" | "knowledge" | "inventory";
+export type HotkeySection = "global" | "knowledge" | "inventory" | "hall";
 
 export type HotkeyEntry = {
   /** Абстрактные токены: "Mod", "Shift", "Enter", "Esc", "?", "B"… */
@@ -55,6 +55,20 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
     ],
   },
   {
+    title: "Резервы",
+    section: "hall",
+    entries: [
+      { keys: ["N"], description: "Новый резерв" },
+      { keys: ["←"], description: "Предыдущий день" },
+      { keys: ["→"], description: "Следующий день" },
+      { keys: ["T"], description: "Сегодня" },
+      { keys: ["F"], description: "Подобрать стол" },
+      { keys: ["1"], description: "Столы" },
+      { keys: ["2"], description: "Список" },
+      { keys: ["3"], description: "Таймлайн" },
+    ],
+  },
+  {
     title: "База знаний",
     section: "knowledge",
     entries: [
@@ -94,6 +108,7 @@ export function hotkeyGroupsForPath(pathname: string | null | undefined): Hotkey
     if (section === "global") return true;
     if (section === "knowledge") return path.startsWith("/knowledge");
     if (section === "inventory") return path.startsWith("/documents/inventory");
+    if (section === "hall") return path.startsWith("/crm/hall");
     return false;
   };
   return HOTKEY_GROUPS.filter((group) => inSection(group.section)).map((group) => ({

@@ -44,8 +44,6 @@ interface EditDrawerProps {
   headerBottom?: React.ReactNode;
   /** Слева от заголовка: аватар человека (карточка гостя в «Зале»). */
   titleLeading?: React.ReactNode;
-  /** Строка под подзаголовком, вплотную к нему: ссылка «Карточка гостя ›». */
-  headerMeta?: React.ReactNode;
   /** Esc: `preventDefault()` оставляет панель открытой (Esc закрыл раскрытый список внутри). */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }
@@ -63,7 +61,6 @@ export function EditDrawer({
   focusContentOnOpen = true,
   headerBottom,
   titleLeading,
-  headerMeta,
   onEscapeKeyDown,
 }: EditDrawerProps) {
   return (
@@ -96,7 +93,6 @@ export function EditDrawer({
                     {description}
                   </SheetDescription>
                 )}
-                {headerMeta && <div className="mt-0.5">{headerMeta}</div>}
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 {headerActions}

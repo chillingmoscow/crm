@@ -44,28 +44,30 @@ const LATE = new Set(["late", "late_red", "noshow_prompt"]);
 
 export const isLiveTable = (t: HallTable) => !t.closedToday && !t.archived;
 
-/** Столы зала (null — все залы) и брони, у которых хоть один стол в этом зале. */
+/** Столы выбранных залов (null — все залы) и брони, у которых хоть один стол в этих залах. */
 export function hallScope<R extends HallReservation>(
-  tables: HallTable[], rs: R[], hallId: string | null,
+  tables: HallTable[], rs: R[], hallIds: readonly string[] | null,
 ): { tables: HallTable[]; reservations: R[] } {
-  if (!hallId) return { tables, reservations: rs };
-  const scoped = tables.filter((t) => t.hallId === hallId);
+  if (!hallIds) return { tables, reservations: rs };
+  const chosen = new Set(hallIds);
+  const scoped = tables.filter((t) => chosen.has(t.hallId));
   const ids = new Set(scoped.map((t) => t.id));
   return { tables: scoped, reservations: rs.filter((r) => r.tableIds.some((id) => ids.has(id))) };
 }
 
 /**
- * Столы по залам для видов: выбран зал или зал один — одна группа без
- * заголовка; «все залы» — по залу на группу (по порядку залов), столы без
- * известного зала — в конце, пустые группы не показываются.
+ * Столы по залам для видов: выбран один зал или зал один — одна группа без
+ * заголовка; несколько залов или «все залы» — по залу на группу (по порядку
+ * залов), столы без известного зала — в конце, пустые группы не показываются.
  */
 export function hallGroups(
-  halls: { id: string; name: string }[], tables: HallTable[], hallId: string | null,
+  halls: { id: string; name: string }[], tables: HallTable[], hallIds: readonly string[] | null,
 ): { id: string; name: string | null; tables: HallTable[] }[] {
-  if (hallId || halls.length < 2) return [{ id: "all", name: null, tables }];
+  if (hallIds?.length === 1 || halls.length < 2) return [{ id: "all", name: null, tables }];
   const known = new Set(halls.map((h) => h.id));
+  const shown = hallIds ? halls.filter((h) => hallIds.includes(h.id)) : halls;
   return [
-    ...halls.map((h) => ({ id: h.id, name: h.name as string | null, tables: tables.filter((t) => t.hallId === h.id) })),
+    ...shown.map((h) => ({ id: h.id, name: h.name as string | null, tables: tables.filter((t) => t.hallId === h.id) })),
     { id: "other", name: null, tables: tables.filter((t) => !known.has(t.hallId)) },
   ].filter((g) => g.tables.length > 0);
 }

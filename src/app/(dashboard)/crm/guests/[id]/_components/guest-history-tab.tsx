@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils";
 import { guestFields, guestHistoryActions, type GuestData, type GuestHistory } from "@/lib/guests/types";
 import { dateTime, showValue } from "../../_components/guest-ui";
 
+/** Основания, которые ставит сама карточка: в ленте их не повторяем. */
+const SYSTEM_REASONS = new Set(["Изменено в карточке гостя", "Создание карточки гостя"]);
+
 /** Поля, которые поменялись в записи истории. */
 export function changedFields(h: GuestHistory): string[] {
   if (!h.before_data) return [];
@@ -63,7 +66,7 @@ export function GuestHistoryTab({
               title={guestHistoryActions[h.action] ?? "Карточка обновлена"}
               meta={`${h.actor_name} · ${dateTime(h.created_at)}`}
             >
-              {h.reason && <p className="text-muted-foreground">{h.reason}</p>}
+              {h.reason && !SYSTEM_REASONS.has(h.reason) && <p className="text-muted-foreground">{h.reason}</p>}
               {fields.length > 0 && (
                 <Changes count={fields.length}>
                   <dl className="mt-2 flex flex-col gap-1.5 rounded-lg bg-muted/50 p-3">

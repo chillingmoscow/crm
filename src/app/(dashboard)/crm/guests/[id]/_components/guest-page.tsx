@@ -1,15 +1,7 @@
 "use client";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import {
-  AlertTriangle,
-  Archive,
-  ArchiveRestore,
-  CalendarPlus,
-  Camera,
-  Lock,
-  Trash2,
-} from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Gem, Lock, ScanFace } from "lucide-react";
 import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
@@ -18,107 +10,52 @@ import { ProfileSection } from "@/components/shared/profile-section";
 import { ProfileDangerAction } from "@/components/shared/profile-danger-zone";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useSaveSection } from "@/components/shared/save-bar";
+import { GuestAvatar } from "@/components/crm/guest-card";
+import { GuestDetails } from "@/components/crm/guest-details";
+import { GuestForm } from "@/components/crm/guest-form";
+import { GuestFriendsEditor, GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
-import { unwrapAction } from "@/lib/actions/result";
+import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { birthdayBadge, daysUntilBirthday, sinceLabel } from "@/lib/guests/card";
 import { guestFields, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { summarizeVisits, type GuestVisits } from "@/lib/guests/visits";
+import { randomUuid } from "@/lib/hall/uuid";
 import {
+  findGuests as findGuestsAction,
+  guestFriendCommand as guestFriendCommandAction,
+  guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
   saveGuest as saveGuestAction,
   uploadGuestPhoto as uploadGuestPhotoAction,
 } from "../../actions";
-import { GuestAvatar, ListInput } from "../../_components/guest-ui";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
 import { GuestVisitsTab } from "./guest-visits-tab";
 
-const loadGuest = async (...a: Parameters<typeof loadGuestAction>) => unwrapAction(await loadGuestAction(...a));
-const saveGuest = async (...a: Parameters<typeof saveGuestAction>) => unwrapAction(await saveGuestAction(...a));
-const uploadGuestPhoto = async (...a: Parameters<typeof uploadGuestPhotoAction>) =>
-  unwrapAction(await uploadGuestPhotoAction(...a));
+const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 
-export type GuestTab = "profile" | "preferences" | "visits" | "history" | "danger";
+export type GuestTab = "profile" | "notes" | "visits" | "history" | "danger";
 
-/** Поля, которые приходят из Quick Resto или считаются сервером: в форме их нет. */
-const READ_ONLY = ["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"];
-const LIST_KEYS = ["personality", "hobbies", "channels", "benefits"] as const;
+/** Основание правки — системное, как в общей карточке гостя: форма его не спрашивает. */
+const EDIT_REASON = "Изменено в карточке гостя";
 const HISTORY_PAGE = 20;
 
-type Draft = GuestEditable;
-
-function draftOf(g: GuestDetail): Draft {
+/** То же, что правит общая форма (`useGuestCard.startEdit`): поля анкеты, мессенджеры, Face ID, машины. */
+function draftOf(g: GuestDetail): GuestEditable {
   const editable = Object.fromEntries(
-    Object.entries(g.data).filter(([k]) => k in guestFields && !READ_ONLY.includes(k)),
+    Object.entries(g.data).filter(
+      ([k]) =>
+        (k in guestFields || k === "logins" || k === "faceId" || k === "cars") &&
+        !["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"].includes(k),
+    ),
   );
-  return { name: "", ...editable } as Draft;
-}
-
-/** Пустое значение поля — одно: null, "", [] и отсутствие ключа равны. */
-const norm = (v: unknown) =>
-  v == null || v === "" || (Array.isArray(v) && v.length === 0) ? null : v;
-
-const LOGIN_LABEL: Record<string, string> = {
-  telegram: "Telegram",
-  whatsapp: "WhatsApp",
-  instagram: "Instagram",
-};
-
-function Chips({ items }: { items: string[] }) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {items.map((x) => (
-        <span key={x} className="rounded-md bg-muted px-2 py-1 text-[13px]">
-          {x}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** Строка «подпись — значения» внутри секции, для того, что не правится формой. */
-function InfoRow({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
-function SwitchRow({
-  id,
-  label,
-  description,
-  checked,
-  disabled,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  description: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <Label htmlFor={id}>{label}</Label>
-        <span className="text-[13px] text-muted-foreground">{description}</span>
-      </div>
-      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
-    </div>
-  );
+  return { name: "", ...editable } as GuestEditable;
 }
 
 function localToday() {
@@ -147,9 +84,11 @@ export function GuestPage({
   }));
   const [historyMore, setHistoryMore] = useState(initial.history.length > HISTORY_PAGE);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
+  const [draft, setDraft] = useState<GuestEditable>(() => draftOf(initial));
+  // Форма держит имя и фамилию у себя: после «Отменить» и сохранения она собирается заново.
+  const [formKey, setFormKey] = useState(0);
+  const [formInvalid, setFormInvalid] = useState(false);
   const [photoUrl, setPhotoUrl] = useState<string | null>(initial.photoUrl ?? null);
-  const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [tab, setTab] = useState<GuestTab>(initialTab);
@@ -158,62 +97,64 @@ export function GuestPage({
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const shownConfirm = useExitValue(confirm);
-  const request = useRef(crypto.randomUUID());
+  const request = useRef(randomUuid());
   const file = useRef<HTMLInputElement>(null);
 
   const canEdit = guest.canManage && !guest.archived;
-  const readOnly = !canEdit || saving;
   const base = useMemo(() => draftOf(guest), [guest]);
-  const patch = useMemo(() => {
-    const keys = new Set([...Object.keys(base), ...Object.keys(draft)]);
-    const out: Record<string, unknown> = {};
-    for (const k of keys) {
-      const now = draft[k as keyof Draft];
-      if (JSON.stringify(norm(now)) === JSON.stringify(norm(base[k as keyof Draft]))) continue;
-      out[k] = (LIST_KEYS as readonly string[]).includes(k)
-        ? ((now as string[] | undefined) ?? [])
-        : (norm(now) ?? null);
-    }
-    return out;
-  }, [base, draft]);
+  const patch = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(draft).filter(
+          ([k, v]) => JSON.stringify(v ?? null) !== JSON.stringify(base[k as keyof GuestEditable] ?? null),
+        ),
+      ),
+    [base, draft],
+  );
   const dirty = canEdit && Object.keys(patch).length > 0;
-  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   const summary = useMemo(
     () => (visits?.canView ? summarizeVisits(visits.visits, visits.today) : null),
     [visits],
   );
-  const today = visits?.today ?? localToday();
+  const today = visits?.today ?? guest.today ?? localToday();
   const birthday = birthdayBadge(daysUntilBirthday(guest.data.day, guest.data.month, today));
   const since = sinceLabel(summary?.firstVisit?.businessDate ?? guest.createdAt);
   const bookHref = canBook && !guest.archived ? `/crm/hall?create=reservation&guest=${guest.id}` : null;
 
-  /** Свежая карточка — серверным действием в состояние (см. CLAUDE.md, «Запись адреса…»). */
-  async function reload() {
-    const next = await loadGuest(venueId, guest.id);
-    setHistoryMore(next.history.length > HISTORY_PAGE);
-    setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
-    setDraft(draftOf(next));
-    setPhotoUrl(next.photoUrl ?? null);
-    return next;
-  }
+  /** Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»). */
+  const reload = useCallback(
+    async (resetForm: boolean) => {
+      const next = await unwrap(loadGuestAction(venueId, guest.id));
+      setHistoryMore(next.history.length > HISTORY_PAGE);
+      setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
+      if (resetForm) {
+        setDraft(draftOf(next));
+        setPhotoUrl(next.photoUrl ?? null);
+        setFormKey((k) => k + 1);
+      }
+      return next;
+    },
+    [venueId, guest.id],
+  );
 
   async function save(): Promise<boolean> {
     setSaving(true);
     try {
-      await saveGuest({
-        venue: venueId,
-        action: "update",
-        id: guest.id,
-        revision: guest.revision,
-        request: request.current,
-        patch,
-        reason: reason.trim(),
-      });
-      request.current = crypto.randomUUID();
-      setReason("");
+      await unwrap(
+        saveGuestAction({
+          venue: venueId,
+          action: "update",
+          id: guest.id,
+          revision: guest.revision,
+          request: request.current,
+          patch,
+          reason: EDIT_REASON,
+        }),
+      );
+      request.current = randomUuid();
       try {
-        await reload();
+        await reload(true);
       } catch {
         toast.error("Сохранили, но не удалось обновить карточку. Обновите страницу");
       }
@@ -229,7 +170,7 @@ export function GuestPage({
   function reset() {
     setDraft(base);
     setPhotoUrl(guest.photoUrl ?? null);
-    setReason("");
+    setFormKey((k) => k + 1);
   }
 
   const bar = useSaveSection({
@@ -237,11 +178,7 @@ export function GuestPage({
     saving,
     save,
     reset,
-    blocked: !draft.name?.trim()
-      ? "Укажите имя гостя"
-      : !reason.trim()
-        ? "Укажите основание изменения"
-        : null,
+    blocked: !draft.name?.trim() ? "Укажите имя гостя" : formInvalid ? "Проверьте поля, отмеченные красным" : null,
   });
 
   async function photoSelected(f: File | undefined) {
@@ -250,8 +187,8 @@ export function GuestPage({
     try {
       const form = new FormData();
       form.set("photo", f);
-      const result = await uploadGuestPhoto(venueId, form);
-      set("photoPath", result.path);
+      const result = await unwrap(uploadGuestPhotoAction(venueId, form));
+      setDraft((d) => ({ ...d, photoPath: result.path }));
       setPhotoUrl(result.url);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Не удалось загрузить фотографию");
@@ -261,27 +198,58 @@ export function GuestPage({
     }
   }
 
+  // Заметки и знакомые пишутся сразу, без полосы сохранения; правки формы при этом не теряются.
+  async function addNote(body: string): Promise<boolean> {
+    try {
+      await unwrap(guestNoteCommandAction({ venue: venueId, action: "add", id: randomUuid(), guest: guest.id, body }));
+      await reload(false);
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось сохранить заметку");
+      return false;
+    }
+  }
+  async function deleteNote(noteId: string) {
+    try {
+      await unwrap(guestNoteCommandAction({ venue: venueId, action: "delete", id: noteId, guest: guest.id }));
+      await reload(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось удалить заметку");
+    }
+  }
+  async function friend(action: "add" | "remove", friendId: string) {
+    try {
+      await unwrap(guestFriendCommandAction({ venue: venueId, action, guest: guest.id, friend: friendId }));
+      await reload(false);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Не удалось сохранить знакомство");
+    }
+  }
+  const findGuests = async (q: string) => unwrap(findGuestsAction(venueId, q));
+
   async function changeArchive() {
     if (!confirm) return;
     setConfirmBusy(true);
     setConfirmError(null);
     try {
-      await saveGuest({
-        venue: venueId,
-        action: confirm,
-        id: guest.id,
-        revision: guest.revision,
-        request: request.current,
-        patch: {},
-        reason: confirmReason.trim(),
-      });
-      request.current = crypto.randomUUID();
+      await unwrap(
+        saveGuestAction({
+          venue: venueId,
+          action: confirm,
+          id: guest.id,
+          revision: guest.revision,
+          request: request.current,
+          patch: {},
+          reason: confirmReason.trim(),
+        }),
+      );
+      request.current = randomUuid();
       const done = confirm;
       setConfirm(null);
       setConfirmReason("");
       toast.success(done === "archive" ? "Гость в архиве" : "Гость восстановлен");
       try {
-        await reload();
+        await reload(true);
       } catch {
         toast.error("Не удалось обновить карточку. Обновите страницу");
       }
@@ -297,7 +265,7 @@ export function GuestPage({
     if (!last) return;
     setLoadingMore(true);
     try {
-      const next = await loadGuest(venueId, guest.id, last.id);
+      const next = await unwrap(loadGuestAction(venueId, guest.id, last.id));
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest((old) => ({ ...old, history: [...old.history, ...next.history.slice(0, HISTORY_PAGE)] }));
     } catch {
@@ -307,48 +275,33 @@ export function GuestPage({
     }
   }
 
-  const logins = guest.data.logins ?? [];
-  const cars = guest.data.cars ?? [];
-  const fromVisits =
-    summary &&
-    (summary.hookahMixes.length > 0 || summary.wantsConsole || summary.wantsVip || summary.wishes.length > 0);
+  const photoRow = canEdit ? (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="text-sm text-muted-foreground">
+        {draft.photoPath ? "Фото меняется нажатием на него в шапке" : "Фото гостя поможет узнать его на входе"}
+      </span>
+      <div className="ml-auto flex gap-2">
+        <Button type="button" variant="outline" size="sm" disabled={uploading} onClick={() => file.current?.click()}>
+          {draft.photoPath ? "Заменить фото" : "Добавить фото"}
+        </Button>
+        {draft.photoPath && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setDraft((d) => ({ ...d, photoPath: null }));
+              setPhotoUrl(null);
+            }}
+          >
+            Убрать
+          </Button>
+        )}
+      </div>
+    </div>
+  ) : null;
 
-  const textField = (key: keyof Draft, label: string, placeholder?: string) => (
-    <Field id={`guest-${key}`} label={label}>
-      {(control) => (
-        <Input
-          {...control}
-          value={(draft[key] as string | null | undefined) ?? ""}
-          disabled={readOnly}
-          placeholder={placeholder}
-          maxLength={key === "gender" ? 500 : 4000}
-          onChange={(e) => set(key, (e.target.value || null) as never)}
-        />
-      )}
-    </Field>
-  );
-  const listField = (key: (typeof LIST_KEYS)[number], label: string, placeholder: string) => (
-    <Field id={`guest-${key}`} label={label} hint="Через запятую">
-      {(control) => (
-        <ListInput
-          {...control}
-          value={draft[key]}
-          disabled={readOnly}
-          placeholder={placeholder}
-          onChange={(values) => set(key, values)}
-        />
-      )}
-    </Field>
-  );
-
-  const locked = !canEdit
-    ? {
-        tone: "locked" as const,
-        message: guest.archived
-          ? "Гость в архиве. Чтобы менять карточку, восстановите его"
-          : "Менять карточку могут те, у кого есть право управлять гостями",
-      }
-    : undefined;
+  const notesCount = guest.notes?.length ?? 0;
 
   return (
     <div className="flex flex-1 flex-col">
@@ -369,7 +322,7 @@ export function GuestPage({
         <ProfileHeader
           name={draft.name?.trim() || guest.data.name || "Гость"}
           wrapName
-          avatar={<GuestAvatar large guest={{ photoUrl, data: { name: guest.data.name } }} />}
+          avatar={<GuestAvatar large guest={{ ...guest, photoUrl }} />}
           avatarEdit={
             canEdit && !uploading
               ? { label: photoUrl ? "Изменить фото" : "Добавить фото", onClick: () => file.current?.click() }
@@ -388,8 +341,16 @@ export function GuestPage({
         >
           {since && <span className="text-sm text-muted-foreground">Гость {since}</span>}
           {guest.archived && <StatusBadge>В архиве</StatusBadge>}
-          {guest.data.regular && <StatusBadge tone="success">Постоянный гость</StatusBadge>}
-          {guest.data.recognized && <StatusBadge tone="accent">Узнаём в лицо</StatusBadge>}
+          {guest.data.regular && (
+            <StatusBadge tone="accent" icon={<Gem />}>
+              Постоянный
+            </StatusBadge>
+          )}
+          {guest.canDetails && guest.data.faceId && (
+            <StatusBadge tone="success" icon={<ScanFace />}>
+              Face ID
+            </StatusBadge>
+          )}
           {birthday && !guest.archived && <StatusBadge tone="warning">{birthday}</StatusBadge>}
         </ProfileHeader>
         <input
@@ -403,7 +364,7 @@ export function GuestPage({
         <Tabs value={tab} onValueChange={(v) => setTab(v as GuestTab)}>
           <ProfileTabsList>
             <TabsTrigger value="profile">Профиль</TabsTrigger>
-            <TabsTrigger value="preferences">Предпочтения</TabsTrigger>
+            <TabsTrigger value="notes">Заметки и знакомые</TabsTrigger>
             <TabsTrigger value="visits">Визиты</TabsTrigger>
             <TabsTrigger value="history">История</TabsTrigger>
             {guest.canManage && <TabsTrigger value="danger">Опасная зона</TabsTrigger>}
@@ -420,204 +381,82 @@ export function GuestPage({
                 </div>
               </div>
             )}
-            <ProfileSection title="Основное" locked={locked}>
+            {canEdit ? (
               <form
-                className="flex flex-col gap-4"
+                className="rounded-[14px] border bg-card p-5 sm:p-6"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (dirty && !saving && reason.trim() && draft.name?.trim()) void save();
+                  if (dirty && !saving && !formInvalid && draft.name?.trim()) void save();
                 }}
               >
                 {/* Enter в поле сохраняет; видимая кнопка — в полосе. */}
                 <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
-                <Field id="guest-name" label="Имя гостя" required>
-                  {(control) => (
-                    <Input
-                      {...control}
-                      value={draft.name ?? ""}
-                      disabled={readOnly}
-                      maxLength={500}
-                      onChange={(e) => set("name", e.target.value)}
-                    />
-                  )}
-                </Field>
-                {guest.canDetails && (
-                  <Field id="guest-contacts" label="Телефон и другие контакты">
-                    {(control) => (
-                      <Textarea
-                        {...control}
-                        rows={2}
-                        maxLength={4000}
-                        disabled={readOnly}
-                        placeholder="+7 900 000-00-00"
-                        value={draft.contacts ?? ""}
-                        onChange={(e) => set("contacts", e.target.value || null)}
-                      />
-                    )}
-                  </Field>
-                )}
-                <fieldset className="flex flex-col gap-2">
-                  <legend className="mb-2 text-sm font-medium">День рождения</legend>
-                  <div className="grid max-w-sm grid-cols-3 gap-3">
-                    {(["day", "month", "year"] as const).map((key, i) => (
-                      <Input
-                        key={key}
-                        type="number"
-                        inputMode="numeric"
-                        aria-label={["День", "Месяц", "Год"][i]}
-                        min={key === "year" ? 1900 : 1}
-                        max={key === "day" ? 31 : key === "month" ? 12 : 2100}
-                        placeholder={["День", "Месяц", "Год"][i]}
-                        disabled={readOnly}
-                        value={draft[key] ?? ""}
-                        onChange={(e) => set(key, e.target.value ? Number(e.target.value) : null)}
-                      />
-                    ))}
-                  </div>
-                  <span className="text-[13px] text-muted-foreground">Год можно не указывать</span>
+                <fieldset disabled={saving} className="flex flex-col gap-5">
+                  <GuestForm
+                    key={formKey}
+                    draft={draft}
+                    setDraft={setDraft}
+                    isNew={false}
+                    canBenefits={guest.canBenefits === true}
+                    photo={photoRow}
+                    onInvalidChange={setFormInvalid}
+                  />
                 </fieldset>
-                <div className="flex flex-col gap-4 border-t pt-4">
-                  <SwitchRow
-                    id="guest-regular"
-                    label="Постоянный гость"
-                    description="Отмечается в «Резервах» и списке гостей"
-                    checked={draft.regular === true}
-                    disabled={readOnly}
-                    onChange={(v) => set("regular", v)}
-                  />
-                  <SwitchRow
-                    id="guest-recognized"
-                    label="Узнаём в лицо"
-                    description="Команда знает гостя и встречает по имени"
-                    checked={draft.recognized === true}
-                    disabled={readOnly}
-                    onChange={(v) => set("recognized", v)}
-                  />
-                </div>
-                {canEdit && draft.photoPath && (
-                  <div className="flex items-center justify-between gap-4 border-t pt-4">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-sm font-medium">Фотография</span>
-                      <span className="text-[13px] text-muted-foreground">
-                        JPEG, PNG или WebP до 5 МБ
-                      </span>
-                    </div>
-                    <div className="flex shrink-0 gap-2">
-                      <Button type="button" variant="outline" size="sm" disabled={uploading} onClick={() => file.current?.click()}>
-                        <Camera className="size-4" />
-                        Заменить
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          set("photoPath", null);
-                          setPhotoUrl(null);
-                        }}
-                      >
-                        <Trash2 className="size-4" />
-                        Убрать
-                      </Button>
-                    </div>
-                  </div>
-                )}
               </form>
-            </ProfileSection>
-
-            {guest.canDetails && (logins.length > 0 || cars.length > 0) && (
-              <ProfileSection title="Связь и машины" description="Добавляются при резерве в «Резервах»">
-                <div className="flex flex-col gap-4">
-                  {logins.length > 0 && (
-                    <InfoRow label="Мессенджеры">
-                      <Chips items={logins.map((l) => `${LOGIN_LABEL[l.kind] ?? l.kind} ${l.value}`)} />
-                    </InfoRow>
-                  )}
-                  {cars.length > 0 && (
-                    <InfoRow label="Номера машин">
-                      <Chips items={cars} />
-                    </InfoRow>
-                  )}
-                </div>
-              </ProfileSection>
-            )}
-
-            {guest.canDetails ? (
-              <ProfileSection title="Заметки" description="Что важно знать команде: где любит сидеть, чего избегать" locked={locked}>
-                <Textarea
-                  aria-label="Заметки"
-                  rows={4}
-                  maxLength={4000}
-                  disabled={readOnly}
-                  placeholder="Например: просит не сажать у входа"
-                  value={draft.note ?? ""}
-                  onChange={(e) => set("note", e.target.value || null)}
-                />
-              </ProfileSection>
             ) : (
-              <p className="flex items-center gap-2 px-1 text-[13px] text-muted-foreground">
-                <Lock className="size-3.5" aria-hidden />
-                Контакты, заметки и предпочтения видны с правом просмотра подробностей гостей
-              </p>
+              <section className="rounded-[14px] border bg-card p-5 sm:p-6">
+                {guest.archived && (
+                  <p className="mb-4 flex items-center gap-2 text-[13px] text-muted-foreground">
+                    <Lock className="size-3.5" aria-hidden />
+                    Гость в архиве. Чтобы менять карточку, восстановите его во вкладке «Опасная зона»
+                  </p>
+                )}
+                <GuestDetails
+                  detail={{ ...guest, canManage: false, notes: [], friends: [], canNote: false, lastVisit: null, usualTime: null }}
+                  onAddNote={addNote}
+                  onDeleteNote={(n) => deleteNote(n.id)}
+                  onAddFriend={(f) => friend("add", f.id)}
+                  onRemoveFriend={(f) => friend("remove", f.id)}
+                  findGuests={findGuests}
+                />
+              </section>
             )}
           </TabsContent>
 
-          <TabsContent value="preferences" className="flex flex-col gap-5 data-[state=inactive]:hidden">
+          <TabsContent value="notes" className="flex flex-col gap-5 data-[state=inactive]:hidden">
             {!guest.canDetails ? (
               <EmptyState
                 icon={Lock}
-                title="Предпочтения скрыты"
-                description="Предпочтения гостя видны с правом просмотра подробностей гостей"
+                title="Заметки скрыты"
+                description="Заметки и знакомые гостя видны с правом просмотра подробностей гостей"
               />
             ) : (
               <>
-                {fromVisits && summary && (
-                  <ProfileSection title="Из резервов" description="Собирается само по прошлым резервам гостя">
-                    <div className="flex flex-col gap-4">
-                      {summary.hookahMixes.length > 0 && (
-                        <InfoRow label="Кальян">
-                          <Chips items={summary.hookahMixes} />
-                        </InfoRow>
-                      )}
-                      {(summary.wantsConsole || summary.wantsVip) && (
-                        <InfoRow label="Пожелания к столу">
-                          <Chips
-                            items={[
-                              ...(summary.wantsConsole ? [summary.wantsConsole === "ps5" ? "PlayStation 5" : "PlayStation 4"] : []),
-                              ...(summary.wantsVip ? ["VIP-стол"] : []),
-                            ]}
-                          />
-                        </InfoRow>
-                      )}
-                      {summary.wishes.length > 0 && (
-                        <InfoRow label="Просили">
-                          <ul className="flex flex-col gap-1 text-sm">
-                            {summary.wishes.map((w) => (
-                              <li key={w}>{w}</li>
-                            ))}
-                          </ul>
-                        </InfoRow>
-                      )}
-                    </div>
-                  </ProfileSection>
-                )}
-                <ProfileSection title="Напитки и общение" locked={locked}>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    {textField("alcohol", "Предпочтения в напитках", "Сухое белое, без алкоголя по будням")}
-                    {textField("sociability", "Общительность", "Любит поговорить с официантом")}
-                    {listField("personality", "Характер", "Спокойный, пунктуальный")}
-                    {listField("hobbies", "Увлечения", "Теннис, путешествия")}
+                <ProfileSection
+                  title="Заметки сотрудников"
+                  description="Что команде стоит знать о госте. Заметки о визитах добавляются и из «Резервов»"
+                >
+                  <div className="flex flex-col gap-4">
+                    {guest.canNote && !guest.archived && <GuestNoteComposer onSubmit={addNote} />}
+                    <GuestNotesFeed
+                      notes={guest.notes ?? []}
+                      onDelete={(n) => deleteNote(n.id)}
+                      empty={notesCount === 0 ? "Заметок пока нет" : undefined}
+                    />
                   </div>
                 </ProfileSection>
-                <ProfileSection title="Подробнее" locked={locked}>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    {textField("work", "Работа", "Маркетинг, часто с коллегами")}
-                    {textField("gender", "Пол")}
-                    {textField("instagram", "Instagram", "@nickname")}
-                    {textField("mobility", "Перемещения", "Приезжает на машине")}
-                    {listField("channels", "Каналы связи", "Telegram, звонок")}
-                    {listField("benefits", "Привилегии", "Комплимент на день рождения")}
-                  </div>
+                <ProfileSection
+                  title="Знакомые"
+                  description="Кого из гостей можно подсадить друг к другу при полной посадке"
+                >
+                  <GuestFriendsEditor
+                    guestId={guest.id}
+                    friends={guest.friends ?? []}
+                    canManage={guest.canManage && !guest.archived}
+                    onAdd={(f) => friend("add", f.id)}
+                    onRemove={(f) => friend("remove", f.id)}
+                    find={findGuests}
+                  />
                 </ProfileSection>
               </>
             )}
@@ -656,7 +495,7 @@ export function GuestPage({
                 <ProfileDangerAction
                   icon={Archive}
                   title="Убрать в архив"
-                  description="Гость пропадёт из списка и поиска. Визиты и история сохранятся, вернуть можно в любой момент"
+                  description="Гость пропадёт из списка и поиска. Визиты, заметки и история сохранятся, вернуть можно в любой момент"
                   actionLabel="В архив"
                   disabled={dirty}
                   onAction={() => setConfirm("archive")}
@@ -668,25 +507,6 @@ export function GuestPage({
             </TabsContent>
           )}
         </Tabs>
-
-        {dirty && (tab === "profile" || tab === "preferences") && (
-          <ProfileSection
-            title="Основание изменения"
-            description="Обязательно — попадёт в историю гостя рядом с изменениями"
-          >
-            <Input
-              aria-label="Основание изменения"
-              value={reason}
-              maxLength={1000}
-              placeholder="Например: гость сам попросил поправить"
-              disabled={saving}
-              onChange={(e) => setReason(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && reason.trim() && draft.name?.trim() && !saving) void save();
-              }}
-            />
-          </ProfileSection>
-        )}
         {bar}
       </ProfilePageFrame>
 
@@ -701,7 +521,7 @@ export function GuestPage({
         title={shownConfirm === "archive" ? "Переместить гостя в архив?" : "Восстановить гостя?"}
         description={
           shownConfirm === "archive"
-            ? "Визиты и история сохранятся. Вернуть гостя можно на вкладке «Опасная зона»"
+            ? "Визиты, заметки и история сохранятся. Вернуть гостя можно во вкладке «Опасная зона»"
             : undefined
         }
         confirmLabel={shownConfirm === "archive" ? "В архив" : "Восстановить"}

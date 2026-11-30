@@ -24,7 +24,7 @@ test("seated summary: timer from arrival, booking length and arrival time, bar t
   assert.equal(seatedSummary(r, 21 * 60 + 50).tone, "warning"); // 10 минут до конца
   const over = seatedSummary(r, 22 * 60 + 20);
   assert.equal(over.tone, "danger");
-  assert.equal(over.line, "+0:20 сверх брони");
+  assert.equal(over.line, "+0:20 сверх резерва");
   assert.equal(over.progress, 1);
 });
 
@@ -240,7 +240,7 @@ test("departure window: from arrival (or the move to this table) to now or the e
   assert.equal(w.initial, 1320);
   assert.equal(w.options[0].value, 1210);
   assert.equal(w.options[0].hint, "пришли");
-  assert.equal(w.options.find((o) => o.value === 1320)?.hint, "конец брони");
+  assert.equal(w.options.find((o) => o.value === 1320)?.hint, "конец резерва");
   assert.ok(w.options.every((o, i, a) => i === 0 || o.value > a[i - 1].value));
   assert.equal(w.parse("0130"), 1530);
   assert.equal(w.parse("2000"), null); // раньше прихода

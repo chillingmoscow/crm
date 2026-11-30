@@ -209,42 +209,50 @@ const CLOSE_RETRY = "Не удалось завершить работу. Поп
  * Сначала база, потом `signOut`: иначе touch увидел бы пропавший вход раньше,
  * чем его закроют с нужной причиной.
  *
- * Закрывается «в отказ»: локальный выход без базы — только когда точно
- * известно, что действующего входа нет. Любой другой сбой — `{ ok: false }`
- * без выхода, чтобы вход станции не остался открытым в базе. Исключений не
- * бросает.
+ * Для `foreign_browser` закрывается «в отказ»: без отметки в базе локально не
+ * выходим, иначе станция не заблокируется. Для остальных причин локальный
+ * выход делается всегда: незакрытый вход на общем компьютере хуже строки в
+ * базе, которую touch потом закроет как `session_lost`. Если база не закрыла
+ * вход, возвращается `{ ok: false }`, чтобы интерфейс мог об этом сказать.
+ * Исключений не бросает.
  */
 export async function closeStationSession(
   reason: StationCloseReason,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  const foreign = reason === "foreign_browser";
+  let supabase: Awaited<ReturnType<typeof createClient>> | null = null;
+  let result: { ok: true } | { ok: false; error: string } = { ok: false, error: CLOSE_RETRY };
   try {
-    const supabase = await createClient();
+    supabase = await createClient();
     const current = await verifiedSessionId(supabase);
-    if (current.kind === "error") return { ok: false, error: CLOSE_RETRY };
-
     if (current.kind === "none") {
       // Входа нет — закрывать в базе нечего. Но «чужой браузер» без пометки
       // в базе не отпускаем: станция должна заблокироваться.
-      if (reason === "foreign_browser") return { ok: false, error: CLOSE_RETRY };
-      await signOutHere(supabase);
-      return { ok: true };
-    }
-
-    const admin = createAdminClient();
-    const { error } =
-      reason === "foreign_browser"
-        ? await admin.rpc("workstation_flag_foreign", { p_session: current.sessionId })
-        : await admin.rpc("workstation_session_close", {
+      result = foreign ? { ok: false, error: CLOSE_RETRY } : { ok: true };
+    } else if (current.kind === "session") {
+      const { error } = foreign
+        ? await createAdminClient().rpc("workstation_flag_foreign", { p_session: current.sessionId })
+        : await createAdminClient().rpc("workstation_session_close", {
             p_session: current.sessionId,
             p_reason: reason,
           });
-    if (error) return { ok: false, error: errorText(error, CLOSE_RETRY) };
-
-    await signOutHere(supabase);
-    return { ok: true };
+      result = error ? { ok: false, error: errorText(error, CLOSE_RETRY) } : { ok: true };
+    }
   } catch (error) {
     console.error("closeStationSession", error instanceof Error ? error.message : error);
-    return { ok: false, error: CLOSE_RETRY };
+    result = { ok: false, error: CLOSE_RETRY };
+  }
+  // foreign_browser выходит только после успешной отметки в базе.
+  if (supabase && (!foreign || result.ok)) await signOutHere(supabase);
+  return result;
+}
+
+/** session_id текущего входа станции по проверенному токену; `null`, если входа нет или проверить не удалось. */
+export async function currentStationSessionId(): Promise<string | null> {
+  try {
+    return await currentSessionId(await createClient());
+  } catch {
+    return null;
   }
 }
 
@@ -255,7 +263,7 @@ export async function closeStationSession(
  *
  * `none` — только точный ответ «действующего входа нет»: сессии в cookie нет,
  * токен битый (`AuthInvalidJwtError`), GoTrue отверг токен или сессию
- * (401/403/404 — так же их трактует сам `signOut`). Всё прочее (сеть, 5xx,
+ * (400/401/403/404; 401/403/404 так же трактует сам `signOut`). Всё прочее (сеть, 5xx,
  * исключения) — `error`.
  */
 async function verifiedSessionId(
@@ -274,7 +282,8 @@ async function verifiedSessionId(
 
 function isNoSessionError(error: unknown): boolean {
   if (isAuthSessionMissingError(error) || error instanceof AuthInvalidJwtError) return true;
-  return isAuthApiError(error) && [401, 403, 404].includes(error.status);
+  // 400 — refresh-токен не принят (invalid_grant): входа фактически нет.
+  return isAuthApiError(error) && [400, 401, 403, 404].includes(error.status);
 }
 
 /** session_id текущего входа по проверенному токену; `null`, если входа нет. */

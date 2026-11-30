@@ -1,20 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { closeStationSession, touchStation } from "@/lib/workstation/session";
+import { closeStationSession, currentStationSessionId, touchStation } from "@/lib/workstation/session";
 import { crossSite } from "@/lib/workstation/same-origin";
-
-/** session_id входа в этом браузере по проверенному токену; `null`, если входа нет или проверить не удалось. */
-async function currentSessionId(): Promise<string | null> {
-  try {
-    const supabase = await createClient();
-    const { data, error } = await supabase.auth.getClaims();
-    if (error || !data) return null;
-    const id = (data.claims as { session_id?: unknown }).session_id;
-    return typeof id === "string" && id ? id : null;
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Сигнал присутствия станции: проверяет ключ, при необходимости меняет его и
@@ -29,7 +15,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Неверный формат запроса" }, { status: 415 });
   }
 
-  const sessionId = await currentSessionId();
+  const sessionId = await currentStationSessionId();
   let status: string;
   try {
     status = (await touchStation({ sessionId, rotate: true })).status;
@@ -39,8 +25,11 @@ export async function POST(request: NextRequest) {
   }
 
   if (status === "blocked" || status === "revoked" || status === "unknown") {
-    // Вход станции в этом браузере закрываем; сбой закрытия не мешает ответу —
-    // клиент всё равно уйдёт на /workstation, а страница повторит выход.
+    // Вход в этом браузере закрываем; сбой закрытия не мешает ответу — клиент
+    // всё равно уйдёт на /workstation. Причина всегда "manual": база принимает
+    // для закрытия входа только manual и day_end ("revoked"/"blocked" есть лишь
+    // в check таблицы, а функция закрытия их отклоняет), настоящую причину
+    // блокировки или отзыва база пишет в станцию сама.
     if (sessionId) await closeStationSession("manual");
   }
   return NextResponse.json({ status });

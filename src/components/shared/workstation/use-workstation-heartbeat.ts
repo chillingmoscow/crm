@@ -3,6 +3,8 @@
 import { useEffect, useRef } from "react";
 
 const INTERVAL_MS = 60_000;
+/** Возврат на вкладку не чаще раза в 10 с: переключения вкладок не плодят запросы. */
+const VISIBLE_MIN_GAP_MS = 10_000;
 
 /**
  * Сигнал присутствия рабочей станции: раз в минуту и при возврате на вкладку.
@@ -14,6 +16,7 @@ const INTERVAL_MS = 60_000;
  */
 export function useWorkstationHeartbeat(): void {
   const inFlight = useRef(false);
+  const lastDone = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -39,13 +42,19 @@ export function useWorkstationHeartbeat(): void {
         // сеть пропала — повторим на следующем тике
       } finally {
         inFlight.current = false;
+        lastDone.current = Date.now();
       }
     }
 
     const onVisible = () => {
-      if (document.visibilityState === "visible") void beat();
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastDone.current < VISIBLE_MIN_GAP_MS) return;
+      void beat();
     };
-    const timer = window.setInterval(() => void beat(), INTERVAL_MS);
+    // Скрытая вкладка не стучится: при возврате на неё сработает onVisible.
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void beat();
+    }, INTERVAL_MS);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;

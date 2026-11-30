@@ -139,6 +139,11 @@ security definer
 set search_path = public, pg_catalog
 as $$
 begin
+  -- Как и presets: у заведения с должностями ничего не делаем. Иначе любой сотрудник
+  -- через публичную seed_default_venue_roles вернул бы снятые с должностей права.
+  if exists (select 1 from public.roles where venue_id = p_venue_id) then
+    return;
+  end if;
   perform public.seed_default_venue_roles_presets(p_venue_id);
   insert into public.role_permissions(role_id, permission_id, granted)
   select r.id, p.id, true
@@ -151,7 +156,39 @@ end $$;
 revoke all on function public.seed_default_venue_roles_impl(uuid) from public, anon, authenticated;
 grant execute on function public.seed_default_venue_roles_impl(uuid) to service_role;
 
--- 6. Проверка прав на функции: REVOKE от не-владельца молча ничего не делает.
+-- 6. Комментарий к записи зарплаты (staff.payroll_comment, команда записи зарплаты 382)
+-- не уходит тому, кто не видит ни своей зарплаты, ни зарплаты команды: иначе уведомление
+-- показало бы текст комментария и вело бы на «Нет доступа». Проверка на вставке, чтобы
+-- не переписывать большую команду зарплаты ради одного условия.
+create function private.notifications_payroll_access_guard()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $$
+begin
+  if new.type = 'staff.payroll_comment' and not exists (
+    select 1
+      from public.user_venue_roles membership
+      join public.role_permissions rp on rp.role_id = membership.role_id and rp.granted
+      join public.permissions p on p.id = rp.permission_id
+     where membership.user_id = new.user_id
+       and membership.venue_id = new.venue_id
+       and membership.status = 'active'
+       and p.code in ('payroll.view_own', 'payroll.view')
+  ) then
+    return null;
+  end if;
+  return new;
+end $$;
+revoke all on function private.notifications_payroll_access_guard() from public, anon, authenticated;
+
+create trigger notifications_payroll_access_guard
+  before insert on public.notifications
+  for each row when (new.type = 'staff.payroll_comment')
+  execute function private.notifications_payroll_access_guard();
+
+-- 7. Проверка прав на функции: REVOKE от не-владельца молча ничего не делает.
 do $$
 begin
   if has_function_privilege('anon', 'public.sales_my_upsells(date)', 'execute')

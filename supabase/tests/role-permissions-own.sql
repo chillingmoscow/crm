@@ -133,6 +133,26 @@ begin
   perform pg_temp.check(n = 0, 'уволенный — своих допродаж нет');
 end $$;
 
+-- ── c2. Комментарий к своей записи зарплаты — только тому, кто видит свою зарплату ──
+do $$
+declare n_with bigint; n_without bigint;
+begin
+  update public.user_venue_roles set fired_at = null where user_id = pg_temp.fx('waiter') and venue_id = pg_temp.fx('v');
+  insert into public.role_permissions(role_id, permission_id, granted)
+  select pg_temp.fx('role'), id, true from public.permissions where code = 'payroll.view_own'
+  on conflict (role_id, permission_id) do update set granted = true;
+  insert into public.notifications(user_id, venue_id, type, category, title, body)
+  values (pg_temp.fx('waiter'), pg_temp.fx('v'), 'staff.payroll_comment', 'staff', 'тест 454 с правом', 'x');
+  select count(*) into n_with from public.notifications where title = 'тест 454 с правом';
+  delete from public.role_permissions rp using public.permissions p
+   where rp.role_id = pg_temp.fx('role') and rp.permission_id = p.id and p.code = 'payroll.view_own';
+  insert into public.notifications(user_id, venue_id, type, category, title, body)
+  values (pg_temp.fx('waiter'), pg_temp.fx('v'), 'staff.payroll_comment', 'staff', 'тест 454 без права', 'x');
+  select count(*) into n_without from public.notifications where title = 'тест 454 без права';
+  perform pg_temp.check(n_with = 1, 'комментарий к зарплате доходит до сотрудника со своей зарплатой');
+  perform pg_temp.check(n_without = 0, 'без payroll.view_own комментарий к зарплате не приходит');
+end $$;
+
 -- ── d. Права на функции ─────────────────────────────────────
 select pg_temp.check(not has_function_privilege('anon', 'public.sales_my_upsells(date)', 'execute'), 'anon не вызывает sales_my_upsells');
 select pg_temp.check(not has_function_privilege('authenticated', 'private.payroll_my_employee_ids()', 'execute'), 'payroll_my_employee_ids не открыта пользователям');
@@ -148,6 +168,16 @@ begin
    where r.venue_id = v2 and p.code in ('payroll.view_own', 'sales.view_own_upsells')
      and not exists (select 1 from public.role_permissions rp where rp.role_id = r.id and rp.permission_id = p.id and rp.granted);
   perform pg_temp.check(n_roles > 0 and n_missing = 0, 'роли нового заведения с обоими правами');
+
+  -- Повторный вызов для заведения с должностями ничего не раздаёт: снятое право не возвращается.
+  update public.role_permissions rp set granted = false
+    from public.roles r, public.permissions p
+   where rp.role_id = r.id and rp.permission_id = p.id and r.venue_id = v2 and p.code = 'payroll.view_own';
+  perform public.seed_default_venue_roles_impl(v2);
+  perform pg_temp.check(not exists (
+    select 1 from public.role_permissions rp join public.roles r on r.id = rp.role_id join public.permissions p on p.id = rp.permission_id
+     where r.venue_id = v2 and p.code = 'payroll.view_own' and rp.granted),
+    'повторный вызов не возвращает снятое «Видит свою зарплату»');
 end $$;
 
 rollback;

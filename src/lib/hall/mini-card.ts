@@ -125,15 +125,17 @@ export function extendOptions(r: HallReservation, nowMin: number | null = null):
  * занятость — по строкам базы (`busySpans`). Сидящих пересаживают сейчас: стол
  * проверяется хотя бы на минуту «сейчас», чтобы занятый сидящими (и
  * засидевшимися) не предлагался — база откажет «ещё занят». Столы самой брони
- * не предлагаются.
+ * не предлагаются. `wants` — пожелания к столу (PlayStation, VIP): по умолчанию
+ * не проверяются (как у «Пересадить»); перенос резерва перетаскиванием их учитывает.
  */
 export function moveRanking(
   tables: HallTable[], rs: HallReservation[], r: HallReservation, nowMin: number, favTableIds: readonly string[] = [],
+  wants: { console: boolean; vip: boolean } = { console: false, vip: false },
 ): TableRanking {
   const p = tableBounds(r, nowMin);
   const durationMin = r.state === "seated" ? Math.max(1, p.to - p.from) : p.to - p.from;
   return rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
-    startMin: p.from, durationMin, partySize: r.partySize, console: false, vip: false, nowMin,
+    startMin: p.from, durationMin, partySize: r.partySize, console: wants.console, vip: wants.vip, nowMin,
   }, favTableIds);
 }
 

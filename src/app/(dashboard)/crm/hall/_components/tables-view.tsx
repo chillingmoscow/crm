@@ -4,8 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { toast } from "sonner";
 import { CalendarPlus, RotateCcw } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
-import { tableCard } from "@/lib/hall/card";
-import type { GuestHit } from "@/lib/hall/map";
+import { tableCard, type TableCardModel } from "@/lib/hall/card";
+import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
 import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
@@ -20,13 +20,14 @@ import { SeatPopover, type SeatedResult } from "./seat-popover";
 import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
 import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
-
+import { useTableDrag } from "./use-table-drag";
 
 /**
  * Вид «Столы»: карточки столов выбранного зала, при «все залы» — с
  * заголовками залов. Клик по свободному столу — «Разместить за столом N»; у
- * ждущих гостей — «Пришли». После действия — уведомление с «Отменить».
- * На телефоне — только просмотр.
+ * ждущих гостей — «Пришли». Карточку сидящих или ближайшего резерва можно
+ * перетащить на другой стол (`useTableDrag`). После действия — уведомление с
+ * «Отменить». На телефоне — только просмотр.
  */
 export function TablesView() {
   const hall = useHall();
@@ -83,6 +84,20 @@ export function TablesView() {
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   const passMark = usePassMark();
+  const drag = useTableDrag({ enabled: interactive, onDone: highlight });
+  // Начали тащить — окно посадки закрывается.
+  useEffect(() => {
+    if (drag.dragging) setSeatId(null);
+  }, [drag.dragging]);
+
+  // Модели карточек — по броням с неподтверждёнными переносами (карточка сразу на новом
+  // столе); пересчёт только при смене данных, а не на каждой перерисовке во время переноса.
+  const { isPast } = hall;
+  const models = useMemo(() => {
+    const out = new Map<string, TableCardModel<HallDayReservation>>();
+    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, drag.occupancy, nowMin, isToday, isPast));
+    return out;
+  }, [groups, drag.occupancy, nowMin, isToday, isPast]);
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -155,7 +170,7 @@ export function TablesView() {
             }}
           >
             {g.tables.map((t, i) => {
-              const model = tableCard(t, hall.occupancy, nowMin, isToday, hall.isPast);
+              const model = models.get(t.id)!;
               // Пропуск — гостям, которых ждём за этим столом (или следующим за сидящими).
               const passFor = model.kind === "free" ? null
                 : [model.main, model.following].find((x) => x && showPassReminder(x, nowMin, isToday)) ?? null;
@@ -185,6 +200,7 @@ export function TablesView() {
                   onOpen={(r) => hall.selectReservation(r.id)}
                   onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
                   variant={hall.cardVariant}
+                  drag={drag.cardDrag(t, model)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
                   pass={pass}
@@ -233,6 +249,7 @@ export function TablesView() {
       ))}
       <LateArrivalDialog ask={lateAsk} />
       {pointer.element}
+      {drag.dialog}
     </div>
   );
 }

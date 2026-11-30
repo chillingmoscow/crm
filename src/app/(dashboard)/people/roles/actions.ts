@@ -33,6 +33,8 @@ export async function createRole(input: {
    * can adjust permissions manually.
    */
   copyFromRoleId?: string | null;
+  /** Шаблон прав для новой должности. Если задан и `copyFromRoleId` — побеждает копирование. */
+  templateId?: TemplateId | null;
   /** Optional lucide icon name from ICON_REGISTRY. */
   icon?: string | null;
   /** Optional palette tint name from `@/lib/palette` (gray/blue/…). */
@@ -80,6 +82,12 @@ export async function createRole(input: {
     });
     if (copyError) {
       warning = `Должность создана, но не удалось скопировать права: ${copyError.message}`;
+    }
+  } else if (input.templateId) {
+    try {
+      await applyRoleTemplateImpl(data.id, input.templateId);
+    } catch (e) {
+      warning = `Должность создана, но не удалось выставить права по шаблону: ${e instanceof Error ? e.message : "ошибка"}`;
     }
   }
 

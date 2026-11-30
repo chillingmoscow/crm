@@ -73,7 +73,7 @@ declare r jsonb;f jsonb;p jsonb;w uuid;n integer;begin
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
  f:=public.workstation_request_find(pg_temp.id('va'),r->>'code');
  perform pg_temp.ok(f->>'name'='Стойка' and f->>'ip'='10.1.1.1' and (f->>'requestId')::uuid=pg_temp.id('req'),'request_find: '||f::text);
- perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),'abcd'),'Запрос с таким кодом не найден или истёк');
+ perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),'abcd')->>'error'='Запрос с таким кодом не найден или истёк','find unknown code');
  w:=public.workstation_request_decide(pg_temp.id('req'),pg_temp.id('va'),true,'Стойка у входа');
  perform pg_temp.ok((select status='active' and name='Стойка у входа' and approved_by=pg_temp.id('ud') and key_hash is null
   from private.workstations where id=w),'decide: station active');
@@ -114,7 +114,7 @@ declare r jsonb;p jsonb;begin
  r:=public.workstation_request_create('Старый','10.1.1.3',pg_temp.h('poll3'));
  update private.workstation_requests set expires_at=now()-interval '1 second' where id=(r->>'requestId')::uuid;
  perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
- perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),r->>'code'),'Запрос с таким кодом не найден или истёк');
+ perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code')->>'error'='Запрос с таким кодом не найден или истёк','find expired');
  perform pg_temp.fails(format('select public.workstation_request_decide(%L,%L,true,null)',r->>'requestId',pg_temp.id('va')),'Запрос с таким кодом не найден или истёк');
  perform pg_temp.as_server();
  p:=public.workstation_request_poll((r->>'requestId')::uuid,pg_temp.h('poll3'),pg_temp.h('ke'));
@@ -131,6 +131,26 @@ declare i integer;begin
  perform public.workstation_request_create('Другой адрес','10.9.9.10',pg_temp.h('spam7'));
  perform pg_temp.fails(format('select public.workstation_request_create(%L,%L,%L)','','10.9.9.11',pg_temp.h('spam8')),'Название станции');
  raise notice 'PASS: request_rate_limit';
+end $$;
+
+-- request_find_limit: перебор кодов управляющим упирается в лимит промахов.
+do $$
+declare r jsonb;i integer;begin
+ perform pg_temp.as_server();
+ r:=public.workstation_request_create('Перебор','10.1.1.9',pg_temp.h('poll9'));
+ perform pg_temp.as_(pg_temp.id('o'),gen_random_uuid());
+ perform pg_temp.ok((public.workstation_request_find(pg_temp.id('va'),r->>'code')->>'requestId')::uuid=(r->>'requestId')::uuid,'hit does not count');
+ for i in 1..10 loop
+  perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),'x'||i)->>'error'='Запрос с таким кодом не найден или истёк','miss '||i);
+ end loop;
+ perform pg_temp.fails(format('select public.workstation_request_find(%L,%L)',pg_temp.id('va'),r->>'code'),'Слишком много попыток, попробуйте через несколько минут');
+ -- Через 10 минут промахи не считаются.
+ update private.workstation_find_misses set at=at-interval '11 minutes' where user_id=pg_temp.id('o');
+ perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code') ? 'requestId','limit expires');
+ -- Лимит — на пользователя: у директора свой счёт.
+ perform pg_temp.as_(pg_temp.id('ud'),gen_random_uuid());
+ perform pg_temp.ok(public.workstation_request_find(pg_temp.id('va'),r->>'code') ? 'requestId','limit is per user');
+ raise notice 'PASS: request_find_limit';
 end $$;
 
 -- restricted_cannot_approve
@@ -157,14 +177,20 @@ declare t jsonb;n integer;begin
  update private.workstations set key_rotated_at=now()-interval '16 minutes',last_ip='10.1.1.1' where id=pg_temp.id('w');
  t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k0'),pg_temp.h('k1'),'10.1.1.1',null);
  perform pg_temp.ok(t->>'status'='rotate' and (t->>'venueId')::uuid=pg_temp.id('va') and t->>'name'='Стойка у входа','touch rotates: '||t::text);
+ -- Параллельный запрос со старым ключом в первые 30 секунд — ok, без новой смены.
+ t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k0'),pg_temp.h('kz'),'10.1.1.1',null);
+ perform pg_temp.ok(t->>'status'='ok','old key within 30 s: '||t::text);
+ perform pg_temp.ok((select key_hash=pg_temp.h('k1') from private.workstations where id=pg_temp.id('w')),'old key within 30 s rotated');
  -- Ответ со сменой потерялся: старый ключ, новый ещё не предъявлен — другой новый ключ.
+ update private.workstations set key_rotated_at=now()-interval '31 seconds' where id=pg_temp.id('w');
  t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k0'),pg_temp.h('k2'),'10.1.1.1',null);
  perform pg_temp.ok(t->>'status'='rotate','lost response re-rotates: '||t::text);
- perform pg_temp.ok((select status='active' and key_hash=pg_temp.h('k2') and prev_key_hash=pg_temp.h('k0') from private.workstations where id=pg_temp.id('w')),'station after lost response');
+ perform pg_temp.ok((select status='active' and key_hash=pg_temp.h('k2') and prev_key_hash=pg_temp.h('k0') and lost_key_hash=pg_temp.h('k1')
+  from private.workstations where id=pg_temp.id('w')),'station after lost response');
  t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k2'),pg_temp.h('k3'),'10.1.1.1',null);
  perform pg_temp.ok(t->>'status'='ok','new key accepted, no rotation within 15 min: '||t::text);
- t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k1'),null,'10.1.1.1',null);
- perform pg_temp.ok(t->>'status'='unknown' and t->'venueId' is null,'superseded key unknown: '||t::text);
+ t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('never'),null,'10.1.1.1',null);
+ perform pg_temp.ok(t->>'status'='unknown' and t->'venueId' is null,'foreign key unknown: '||t::text);
  perform pg_temp.ok((select status='active' from private.workstations where id=pg_temp.id('w')),'unknown key blocked the station');
  -- Смена адреса пишется в журнал и ничего не блокирует.
  t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k2'),null,'10.2.2.2',null);
@@ -173,7 +199,30 @@ declare t jsonb;n integer;begin
   and details->>'from'='10.1.1.1' and details->>'to'='10.2.2.2';
  perform pg_temp.ok(n=1,'audit ip_changed: '||n);
  perform pg_temp.ok((select last_ip='10.2.2.2' and last_seen_at>now()-interval '1 minute' from private.workstations where id=pg_temp.id('w')),'last_ip/last_seen_at');
+ -- Вторая смена адреса в течение часа — без новой записи, адрес обновляется.
+ t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k2'),null,'10.5.5.5',null);
+ perform pg_temp.ok((select count(*) from public.audit_logs where action_code='org.workstation.ip_changed' and entity_id=pg_temp.id('w'))=1,'ip_changed more than once an hour');
+ perform pg_temp.ok((select last_ip='10.5.5.5' from private.workstations where id=pg_temp.id('w')),'last_ip not updated');
+ t:=public.workstation_touch(pg_temp.id('w'),pg_temp.h('k2'),null,'10.2.2.2',null);
  raise notice 'PASS: key_rotation_lost_response';
+end $$;
+
+-- lost_key_clone_blocks: клон предъявил старый ключ первым и получил новый; законный
+-- браузер приходит с ключом, заменённым при «потерянном ответе», — блокировка.
+do $$
+declare w4 uuid;t jsonb;begin
+ perform pg_temp.as_server();
+ insert into private.workstations(account_id,venue_id,name,approved_by,approved_at,key_hash,key_rotated_at)
+  values(pg_temp.id('a'),pg_temp.id('va'),'QA терраса',pg_temp.id('ud'),now(),pg_temp.h('l1'),now()-interval '16 minutes')returning id into w4;
+ t:=public.workstation_touch(w4,pg_temp.h('l1'),pg_temp.h('l2'),'10.6.6.6',null);
+ perform pg_temp.ok(t->>'status'='rotate','clone fixture rotate: '||t::text);
+ update private.workstations set key_rotated_at=now()-interval '31 seconds' where id=w4;
+ t:=public.workstation_touch(w4,pg_temp.h('l1'),pg_temp.h('l3'),'10.6.6.6',null);
+ perform pg_temp.ok(t->>'status'='rotate','clone gets a new key: '||t::text);
+ t:=public.workstation_touch(w4,pg_temp.h('l2'),null,'10.6.6.6',null);
+ perform pg_temp.ok(t->>'status'='blocked','lost key presented: '||t::text);
+ perform pg_temp.ok((select status='blocked' and close_reason='key_reuse' from private.workstations where id=w4),'lost key blocks as key_reuse');
+ raise notice 'PASS: lost_key_clone_blocks';
 end $$;
 
 -- key_reuse_blocks
@@ -189,6 +238,10 @@ declare w2 uuid;t jsonb;s uuid;n integer;begin
  perform pg_temp.ok(t->>'status'='rotate','rotation right after PIN login: '||t::text);
  t:=public.workstation_touch(w2,pg_temp.h('b2'),null,'10.3.3.3',s);
  perform pg_temp.ok(t->>'status'='ok','new key presented: '||t::text);
+ -- В первые 30 секунд после смены старый ключ ещё принимается (запросы в пути).
+ t:=public.workstation_touch(w2,pg_temp.h('b1'),pg_temp.h('b3'),'10.3.3.3',null);
+ perform pg_temp.ok(t->>'status'='ok' and (select status='active' from private.workstations where id=w2),'old key within 30 s: '||t::text);
+ update private.workstations set key_rotated_at=now()-interval '31 seconds' where id=w2;
  t:=public.workstation_touch(w2,pg_temp.h('b1'),pg_temp.h('b3'),'10.3.3.3',null);
  perform pg_temp.ok(t->>'status'='blocked','old key after new one was used: '||t::text);
  perform pg_temp.ok((select status='blocked' and close_reason='key_reuse' and closed_at is not null from private.workstations where id=w2),'station blocked');
@@ -208,7 +261,7 @@ end $$;
 
 -- session_lost_and_foreign_browser
 do $$
-declare w3 uuid;t jsonb;s uuid;begin
+declare w3 uuid;t jsonb;s uuid;n integer;begin
  perform pg_temp.as_server();
  insert into private.workstations(account_id,venue_id,name,approved_by,approved_at,key_hash,key_rotated_at)
   values(pg_temp.id('a'),pg_temp.id('va'),'QA гардероб',pg_temp.id('ud'),now(),pg_temp.h('c1'),now())returning id into w3;
@@ -217,12 +270,32 @@ declare w3 uuid;t jsonb;s uuid;begin
  update private.workstations set key_rotated_at=now() where id=w3;
  t:=public.workstation_touch(w3,pg_temp.h('c1'),null,'10.4.4.4',s);
  perform pg_temp.ok(t->>'status'='ok','touch with live session: '||t::text);
+ -- Строка auth.sessions исчезла (выход на всех устройствах): закрывается только вход.
  delete from auth.sessions where id=s;
  t:=public.workstation_touch(w3,pg_temp.h('c1'),null,'10.4.4.4',s);
- perform pg_temp.ok(t->>'status'='blocked','session lost: '||t::text);
- perform pg_temp.ok((select close_reason='session_lost' from private.workstation_sessions where session_id=s),'lost session reason');
- perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.blocked' and entity_id=w3 and title like '%открыт на другом устройстве%'),
-  'session_lost notification');
+ perform pg_temp.ok(t->>'status'='ok','session vanished keeps station: '||t::text);
+ perform pg_temp.ok((select closed_at is not null and close_reason='session_lost' from private.workstation_sessions where session_id=s),'lost session closed');
+ perform pg_temp.ok((select status='active' from private.workstations where id=w3),'lost session blocked the station');
+ perform pg_temp.ok(exists(select 1 from public.audit_logs where action_code='org.workstation.logout' and entity_id=w3 and user_id=pg_temp.id('uh')
+  and details->>'reason'='session_lost'),'audit logout session_lost');
+ perform pg_temp.ok(not exists(select 1 from public.notifications where type='org.workstation.blocked' and entity_id=w3),'lost session notified as blocked');
+ -- Повторное использование refresh-токена: сессия жива, но GoTrue отозвал все её токены.
+ s:=pg_temp.auth_session(pg_temp.id('uh'));
+ perform public.workstation_session_open(w3,pg_temp.id('uh'),s);
+ insert into auth.refresh_tokens(token,user_id,revoked,session_id,created_at,updated_at)
+  values('qa-rt-'||s||'-1',pg_temp.id('uh')::text,true,s,now(),now()),('qa-rt-'||s||'-2',pg_temp.id('uh')::text,false,s,now(),now());
+ t:=public.workstation_touch(w3,pg_temp.h('c1'),null,'10.4.4.4',s);
+ perform pg_temp.ok(t->>'status'='ok','live refresh token: '||t::text);
+ update auth.refresh_tokens set revoked=true where session_id=s;
+ t:=public.workstation_touch(w3,pg_temp.h('c1'),null,'10.4.4.4',s);
+ perform pg_temp.ok(t->>'status'='blocked','refresh token family revoked: '||t::text);
+ perform pg_temp.ok((select status='blocked' and close_reason='session_reuse' from private.workstations where id=w3),'session reuse blocks');
+ perform pg_temp.ok((select close_reason='session_reuse' from private.workstation_sessions where session_id=s),'reused session reason');
+ perform pg_temp.ok(not exists(select 1 from auth.sessions where id=s),'reused auth session deleted');
+ select count(*) into n from public.audit_logs where action_code='org.workstation.blocked' and entity_id=w3 and details->>'reason'='session_reuse';
+ perform pg_temp.ok(n=1,'audit blocked session_reuse: '||n);
+ perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.blocked' and entity_id=w3 and user_id=pg_temp.id('ud')
+  and title like '%открыт на другом устройстве%'),'session_reuse notification');
  -- Сессия станции пришла из чужого браузера.
  update private.workstations set status='active',close_reason=null,closed_at=null where id=w3;
  s:=pg_temp.auth_session(pg_temp.id('uh'));
@@ -274,6 +347,24 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  perform pg_temp.ok(exists(select 1 from public.notifications where type='org.workstation.pin_locked' and entity_id=pg_temp.id('w') and user_id=pg_temp.id('ud')),
   'pin_locked notification to director');
  update private.workstations set pin_locked_until=null where id=pg_temp.id('w');
+ -- Любой неуспех идёт в счётчик: общий ПИН и «станция не нужна» тоже (иначе ответы
+ -- подсказывают, чей ПИН).
+ update auth.users set banned_until=null where id=pg_temp.id('ub');
+ update public.user_venue_roles set terminal_pin='8804' where user_id=pg_temp.id('ub');
+ update public.user_venue_roles set fired_at=null,role_id=pg_temp.id('hk') where user_id=pg_temp.id('uh2');
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
+ perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix ambiguous: '||r::text);
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
+ perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','mix not eligible: '||r::text);
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
+ perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix 5th keeps its text: '||r::text);
+ r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');
+ perform pg_temp.ok(r->>'error' like 'Слишком много неверных ПИНов%','mixed failures lock: '||r::text);
+ select count(*) into n from public.audit_logs where action_code='org.workstation.pin_locked' and entity_id=pg_temp.id('w');
+ perform pg_temp.ok(n=2,'audit pin_locked after mix: '||n);
+ update private.workstations set pin_locked_until=null where id=pg_temp.id('w');
  raise notice 'PASS: pin_login_rules';
 end $$;
 
@@ -311,6 +402,13 @@ declare s1 uuid;s2 uuid;n integer;begin
  perform pg_temp.ok(not exists(select 1 from auth.sessions where id=s1),'manual close deletes auth session');
  perform pg_temp.ok(exists(select 1 from public.audit_logs where action_code='org.workstation.logout' and user_id=pg_temp.id('uh') and details->>'reason'='manual'),'audit logout');
  perform pg_temp.fails(format('select public.workstation_session_close(%L,%L)',gen_random_uuid(),'whatever'),'Неизвестная причина закрытия входа');
+ -- Обычный вход (не станции) этой функцией не закрыть.
+ s1:=pg_temp.auth_session(pg_temp.id('ud'));
+ perform public.workstation_session_close(s1,'manual');
+ perform pg_temp.ok(exists(select 1 from auth.sessions where id=s1),'session_close deleted a non-station session');
+ -- Открыть вход станции можно только тому, кому она нужна для работы.
+ perform pg_temp.fails(format('select public.workstation_session_open(%L,%L,%L)',pg_temp.id('w'),pg_temp.id('ud'),s1),
+  'Рабочая станция нужна только для работы в зале');
  s2:=pg_temp.auth_session(pg_temp.id('uk'));
  perform public.workstation_session_open(pg_temp.id('w'),pg_temp.id('uk'),s2);
  perform set_config('test.s2',s2::text,true);
@@ -353,7 +451,8 @@ declare f text;begin
   perform pg_temp.ok(has_function_privilege('authenticated',f,'EXECUTE'),'authenticated cannot execute '||f);
   perform pg_temp.ok(not has_function_privilege('anon',f,'EXECUTE'),'anon can execute '||f);
  end loop;
- foreach f in array array['private.ws_block(uuid,text)','private.ws_match_pin(uuid,text)','private.ws_alert_recipients(uuid)'] loop
+ foreach f in array array['private.ws_block(uuid,text)','private.ws_match_pin(uuid,text)','private.ws_alert_recipients(uuid)',
+  'private.ws_pin_eligible(uuid,uuid)','private.ws_pin_fail(uuid,text)'] loop
   perform pg_temp.ok(not has_function_privilege('authenticated',f,'EXECUTE') and not has_function_privilege('anon',f,'EXECUTE'),'private helper exposed: '||f);
  end loop;
  perform pg_temp.ok(not has_table_privilege('authenticated','private.workstation_requests','select') and not has_table_privilege('anon','private.workstation_requests','select'),

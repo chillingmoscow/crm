@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
   getCoreRowModel,
@@ -59,7 +60,6 @@ import { formatDateCell } from "@/lib/format/date";
 import {
   defaultGuestRules,
   type GuestList,
-  type GuestDetail,
   type Guest,
   type GuestFilters,
   type GuestConfiguration,
@@ -133,10 +133,7 @@ function SettingsSkeleton() {
     </div>
   );
 }
-/** Гость по ссылке `?guest=<id>`, прочитанный сервером (`page.tsx`), или почему его не открыть. */
-export type LinkedGuest = { guest: GuestDetail } | { error: string };
-
-export function GuestsClient({ initial, linked }: { initial: GuestList; linked?: LinkedGuest }) {
+export function GuestsClient({ initial }: { initial: GuestList }) {
   const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
@@ -213,35 +210,24 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
     }, 250);
     return () => clearTimeout(timer);
   }, [filters, refresh, initialFiltersKey]);
-  // Карточка гостя (`useGuestCard`): сохранение и архив перечитывают список.
+  // Гость открывается своей страницей (`/crm/guests/<id>`). Панель с общей карточкой
+  // (`useGuestCard`) здесь — только для нового гостя: после создания — его страница.
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
+  const guestHref = (id: string) => `/crm/guests/${id}`;
   const card = useGuestCard({
     venueId: initial.venueId,
-    onChanged: () => refresh(filtersRef.current),
+    onChanged: (change, id) => {
+      if (change === "create") {
+        card.close();
+        router.push(guestHref(id));
+        return;
+      }
+      return refresh(filtersRef.current);
+    },
     canBenefitsNew: initial.canConfigure,
   });
-  const { showGuest, startCreate } = card;
-  const openGuest = card.openGuest;
-  // Гость по ссылке («Карточка гостя» в «Зале», палитра ⌘K, журнал) прочитан
-  // сервером: панель открывается сразу, а `?guest=` уходит из адреса обычным
-  // replaceState (Next его подхватывает). Серверных действий в этот момент нет —
-  // запись адреса их не оборвёт. Новая ссылка с сервера — новый объект `linked`.
-  const handledLink = useRef<LinkedGuest | null>(null);
-  useEffect(() => {
-    if (!linked || handledLink.current === linked) return;
-    handledLink.current = linked;
-    const url = new URL(window.location.href);
-    if (url.searchParams.has("guest")) {
-      url.searchParams.delete("guest");
-      window.history.replaceState(null, "", url);
-    }
-    if ("error" in linked) {
-      toast.error(linked.error);
-      return;
-    }
-    showGuest(linked.guest);
-  }, [linked, showGuest]);
+  const { startCreate } = card;
   // Раз в 4 минуты список перечитывается (открытую карточку перечитывает `useGuestCard`).
   useEffect(() => {
     const timer = setInterval(() => {
@@ -346,15 +332,14 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
         const g = row.original;
         return (
           <div className="min-w-0">
-            {/* Настоящая кнопка в ячейке имени: карточку можно открыть с клавиатуры. */}
-            <button
-              type="button"
+            {/* Настоящая ссылка в ячейке имени: страницу гостя можно открыть с клавиатуры и в новой вкладке. */}
+            <Link
+              href={guestHref(g.id)}
               className="block max-w-full truncate text-left font-medium transition-colors duration-200 hover:text-brand"
               data-tip={g.data.name}
-              onClick={() => void openGuest(g.id)}
             >
               {g.data.name}
-            </button>
+            </Link>
             <span className="mt-0.5 block truncate text-xs text-muted-foreground">
               {guestSource(g)}
             </span>
@@ -652,7 +637,7 @@ export function GuestsClient({ initial, linked }: { initial: GuestList; linked?:
               onSortingChange={changeSorting}
               sortable={sortFields}
               numeric={["discount"]}
-              onRowClick={(row) => void openGuest(row.original.id)}
+              onRowClick={(row) => router.push(guestHref(row.original.id))}
               empty={null}
               mobile={{
                 label: "Карточки гостей",

@@ -13,6 +13,7 @@ import {
   type GuestFriend,
   type GuestNote,
 } from "@/lib/guests/types";
+import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { splitContacts } from "@/lib/guests/options";
 import { formatPhoneDisplay } from "@/lib/format/phone";
@@ -123,6 +124,15 @@ async function loadGuestImpl(
     today: v.data.today,
     usualTime: own ? usualTimeText(own.arrivals ?? [], v.data.dayStart ?? 0) : null,
   };
+}
+async function loadGuestVisitsImpl(venue: string, id: string): Promise<GuestVisits> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_visits", {
+      p_venue: s.venueId,
+      p_id: readValue(z.string().uuid(), id),
+    });
+  if (r.error) throw Error(r.error.message);
+  return parseGuestVisits(r.data);
 }
 const visitSchema = z.object({
   today: z.string(),
@@ -352,6 +362,12 @@ export async function loadGuest(
   before?: number,
 ): Promise<ActionResult<GuestDetail>> {
   return actionResult(() => loadGuestImpl(venue, id, before), "Не удалось открыть карточку гостя");
+}
+export async function loadGuestVisits(
+  venue: string,
+  id: string,
+): Promise<ActionResult<GuestVisits>> {
+  return actionResult(() => loadGuestVisitsImpl(venue, id), "Не удалось загрузить визиты гостя");
 }
 export async function saveGuest(
   input: Parameters<typeof saveGuestImpl>[0],

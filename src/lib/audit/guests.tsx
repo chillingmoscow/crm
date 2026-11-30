@@ -32,7 +32,7 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
                 {" "}
                 <Link
                   className="font-medium hover:underline"
-                  href={`/crm/guests?guest=${e.entity_id}`}
+                  href={`/crm/guests/${e.entity_id}`}
                 >
                   «{e.details.name}»
                 </Link>

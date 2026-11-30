@@ -15,6 +15,12 @@ import {
   type DeleteBlockerSection,
 } from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
+import { actionResult } from "@/lib/actions/result";
+import {
+  findTemplate,
+  templateCodes,
+  type TemplateId,
+} from "./[roleId]/_components/permission-templates";
 
 export async function createRole(input: {
   name: string;
@@ -449,10 +455,21 @@ export async function setRolePermissions(
   if (role.code === "owner")
     return { error: "Нельзя редактировать должность Владелец", failed: allIds };
 
+  const result = await writeRolePermissions(supabase, roleId, unique);
+  revalidatePath("/people/roles");
+  return result;
+}
+
+/** Запись прав пачками по PERMISSION_WRITE_BATCH. Доступ проверяет вызывающий. */
+async function writeRolePermissions(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  roleId: string,
+  changes: { permissionId: string; granted: boolean }[],
+): Promise<{ error: string | null; failed: string[] }> {
   const failed: string[] = [];
   let firstError: string | null = null;
-  for (let i = 0; i < unique.length; i += PERMISSION_WRITE_BATCH) {
-    const batch = unique.slice(i, i + PERMISSION_WRITE_BATCH);
+  for (let i = 0; i < changes.length; i += PERMISSION_WRITE_BATCH) {
+    const batch = changes.slice(i, i + PERMISSION_WRITE_BATCH);
     const results = await Promise.all(
       batch.map(async (c) => {
         const { error } = await supabase.rpc("set_effective_role_permission", {
@@ -469,9 +486,74 @@ export async function setRolePermissions(
       firstError ??= r.error.message;
     }
   }
-
-  revalidatePath("/people/roles");
   return { error: firstError, failed };
+}
+
+/**
+ * Выставить должности РОВНО права шаблона (остальные снять) и запомнить
+ * шаблон. Права, которых нет в БД, шаблон пропускает. Одна запись в журнале
+ * на весь шаблон — отдельные права пишет триггер role_permissions.
+ */
+async function applyRoleTemplateImpl(roleId: string, templateId: TemplateId | null): Promise<void> {
+  const supabase = await createClient();
+  const user = await getCachedUser();
+  if (!user) throw new Error("Не авторизован");
+  const can = await getCachedPermissionChecker();
+  if (!can("people.manage_roles")) throw new Error("Нет права менять права должностей");
+  const template = templateId ? findTemplate(templateId) : null;
+  if (templateId && !template) throw new Error("Шаблон не найден");
+
+  const { data: role } = await supabase
+    .from("roles")
+    .select("id, code, name, venue_id")
+    .eq("id", roleId)
+    .maybeSingle();
+  if (!role) throw new Error("Должность не найдена");
+  if (role.code === "owner") throw new Error("Нельзя редактировать должность Владелец");
+
+  if (template) {
+    const [{ data: permissions, error: permError }, { data: current, error: curError }] = await Promise.all([
+      supabase.from("permissions").select("id, code"),
+      supabase.rpc("get_effective_role_permissions", { p_role_ids: [roleId] }),
+    ]);
+    if (permError || curError || !permissions) throw new Error("Не удалось загрузить права");
+    const granted = new Set((current ?? []).filter((r) => r.granted).map((r) => r.permission_id));
+    const target = templateCodes(template.id, new Set(permissions.map((p) => p.code)));
+    const changes = permissions
+      .filter((p) => target.has(p.code) !== granted.has(p.id))
+      .map((p) => ({ permissionId: p.id, granted: target.has(p.code) }));
+    const result = await writeRolePermissions(supabase, roleId, changes);
+    if (result.failed.length > 0)
+      throw new Error(`Не удалось применить шаблон: ${result.failed.length} из ${changes.length} прав не записались`);
+  }
+
+  const { data: updated, error } = await asLooseDb(supabase)
+    .from("roles")
+    .update({ permission_template: template?.id ?? null })
+    .eq("id", roleId)
+    .select("id");
+  if (error || !updated || (updated as unknown[]).length === 0)
+    throw new Error("Не удалось сохранить шаблон должности");
+
+  const accountId = await getCachedActiveAccountId();
+  if (template && accountId) {
+    await writeAuditEvent({
+      accountId,
+      venueId: role.venue_id ?? null,
+      userId: user.id,
+      actionCode: "role.template_applied",
+      entityType: "role",
+      entityId: roleId,
+      details: { name: role.name, template: template.label },
+    });
+  }
+  revalidatePath("/people/roles");
+  revalidatePath(`/people/roles/${roleId}`);
+}
+
+/** Применить шаблон прав (`null` — снять отметку шаблона, права не трогать). */
+export async function applyRoleTemplate(roleId: string, templateId: TemplateId | null) {
+  return actionResult(() => applyRoleTemplateImpl(roleId, templateId), "Не удалось применить шаблон");
 }
 
 /**

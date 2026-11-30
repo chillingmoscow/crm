@@ -83,6 +83,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Расписание: публикация, решения по чек-листам, заменам и отчётам.
     ".published",
     ".applied",
+    // Шаблон прав должности (`role.template_applied`).
+    "_applied",
     ".approved",
     ".returned",
     ".rejected",

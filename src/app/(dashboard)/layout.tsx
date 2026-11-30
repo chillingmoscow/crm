@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { CardAsideProvider } from "@/components/shared/card-layout";
 import { CARD_ASIDE_COOKIE } from "@/components/shared/card-layout-cookie";
 import {
@@ -13,6 +13,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { currentStationSessionId, readStation } from "@/lib/workstation/session";
 import { WorkstationBar } from "@/components/shared/workstation/workstation-bar";
 import { WORKSTATION_BAR_HEIGHT } from "@/components/shared/workstation/bar-height";
+import { WorkstationModeProvider } from "@/components/shared/workstation/workstation-mode";
+import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
 import { SidebarInset } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AppSidebar } from "@/components/shared/sidebar";
@@ -80,6 +82,13 @@ export default async function DashboardLayout({
     return <StationSessionElsewhere />;
   }
   const workstation = stationState.kind === "station" ? stationState.context : null;
+  if (workstation) {
+    // На станции только её разделы (дизайн §2). Путь кладёт middleware;
+    // переходы внутри приложения layout не перезапускают — их уводит
+    // middleware, а права всё равно режет база.
+    const pathname = (await headers()).get(PATHNAME_HEADER);
+    if (pathname && !isStationPath(pathname)) redirect(STATION_HOME);
+  }
 
   // На станции заведение — заведение станции, а не выбранное в профиле
   // (профиль общий с телефоном сотрудника). Так же считает и база.
@@ -214,6 +223,7 @@ export default async function DashboardLayout({
     // Должно совпадать с вложенным TooltipProvider в SidebarProvider
     // (components/ui/sidebar.tsx), иначе значение оттуда перекрывает это.
     <WorkspaceAppearance>
+    <WorkstationModeProvider value={Boolean(workstation)}>
     <CardAsideProvider initialHidden={cookieStore.get(CARD_ASIDE_COOKIE)?.value === "1"}>
     <TooltipProvider delayDuration={500} skipDelayDuration={500}>
     <WorkspaceSidebarProvider
@@ -235,8 +245,8 @@ export default async function DashboardLayout({
       {workstation && (
         <WorkstationBar
           stationName={workstation.stationName}
-          venueName={workstation.venueName}
           userName={workstation.userName || userName}
+          avatarUrl={profile?.avatar_url ?? null}
         />
       )}
       {!workstation && activeImpersonation && (
@@ -284,7 +294,11 @@ export default async function DashboardLayout({
             {/* Станция — общий компьютер: уведомления вошедшего сюда не подписываем. */}
             {!activeImpersonation && !workstation && <PushPromptBanner initial={pushPrompt} />}
             <DashboardTopbar />
-            <CommandPaletteProvider userPermissions={userPermissions} activeRoleCode={activeRoleCode} />
+            <CommandPaletteProvider
+              userPermissions={userPermissions}
+              activeRoleCode={activeRoleCode}
+              workstation={Boolean(workstation)}
+            />
             <TableWidthProvider value={tableWidths}>
               <PageTransition className="flex min-w-0 flex-1 flex-col overflow-x-clip">{children}</PageTransition>
             </TableWidthProvider>
@@ -296,6 +310,7 @@ export default async function DashboardLayout({
     </WorkspaceSidebarProvider>
     </TooltipProvider>
     </CardAsideProvider>
+    </WorkstationModeProvider>
     </WorkspaceAppearance>
   );
 }

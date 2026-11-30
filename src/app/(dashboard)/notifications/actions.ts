@@ -1,6 +1,7 @@
 "use server";
 
-import { createClient, getCachedUser } from "@/lib/supabase/server";
+import { createClient, getCachedUser, getCachedWorkstation } from "@/lib/supabase/server";
+import { STATION_NOTIFICATION_PREFIX } from "@/lib/workstation/station-paths";
 import { chunk } from "@/lib/supabase/fetch-all";
 
 /**
@@ -71,7 +72,11 @@ export async function getNotifications(
   const { scope = "active", before, beforeId, limit = 50 } = args;
   // Пользователь — из кэша запроса: страница «Уведомления» зовёт это на
   // сервере рядом с раскладкой, второй поход в Auth не нужен.
-  const [supabase, user] = await Promise.all([createClient(), getCachedUser()]);
+  const [supabase, user, workstation] = await Promise.all([
+    createClient(),
+    getCachedUser(),
+    getCachedWorkstation(),
+  ]);
   if (!user) return [];
 
   let query = supabase
@@ -86,6 +91,9 @@ export async function getNotifications(
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit);
+
+  // Рабочая станция — общий компьютер: только уведомления о гостях.
+  if (workstation) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
 
   if (scope === "active") {
     query = query.is("archived_at", null);
@@ -124,11 +132,14 @@ export async function markAllNotificationsRead(): Promise<void> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return;
-  const { error } = await supabase
+  let query = supabase
     .from("notifications")
     .update({ read: true })
     .eq("user_id", user.id)
     .eq("read", false);
+  // На станции видны только уведомления о гостях — прочитанными делаем их же.
+  if (await getCachedWorkstation()) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
+  const { error } = await query;
   if (error) console.error("[notifications] markAllNotificationsRead failed:", error.message);
 }
 
@@ -222,12 +233,15 @@ export async function archiveAllRead(): Promise<void> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return;
-  const { error } = await supabase
+  let query = supabase
     .from("notifications")
     .update({ archived_at: new Date().toISOString() })
     .eq("user_id", user.id)
     .eq("read", true)
     .is("archived_at", null);
+  // На станции видны только уведомления о гостях — в архив уходят они же.
+  if (await getCachedWorkstation()) query = query.like("type", `${STATION_NOTIFICATION_PREFIX}%`);
+  const { error } = await query;
   if (error) console.error("[notifications] archiveAllRead failed:", error.message);
 }
 

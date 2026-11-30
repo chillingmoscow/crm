@@ -46,6 +46,7 @@ import { stopImpersonation } from "@/lib/impersonation/actions";
 import { toast } from "sonner";
 import { VenueSwitcher } from "@/components/shared/venue-switcher";
 import { useEndWork } from "@/components/shared/workstation/use-end-work";
+import { isStationPath } from "@/lib/workstation/station-paths";
 import { SupportReportDialog } from "@/components/shared/support-report-dialog";
 import { KbNavLink } from "@/app/(dashboard)/knowledge/_components/kb-nav-link";
 import { cn } from "@/lib/utils";
@@ -190,9 +191,13 @@ function SidebarBody({
     [userPermissions],
   );
 
+  // На станции — только её разделы (дизайн §2). Права в сессии станции база
+  // и так сужает, но пункты без прав (Зарплата и т.п.) режет только этот список.
   const isItemVisible = (item: NavItem) =>
+    (!workstation || isStationPath(item.href)) &&
     navItemVisible(item, userPermissionsSet, activeRoleCode);
   const isSectionVisible = (section: NavSection) =>
+    (!workstation || !section.href || isStationPath(section.href)) &&
     navSectionVisible(section, userPermissionsSet, activeRoleCode);
   const modern = useWorkspaceAppearance();
   const pathname = usePathname();
@@ -324,7 +329,7 @@ function SidebarBody({
     // же массив, идентичность стабильна между рендерами с одним
     // userPermissions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [userPermissionsSet, activeRoleCode, staffAttentionCount, candidateCount, inboxCount, certificateAlertCount, actsInWorkCount],
+    [userPermissionsSet, activeRoleCode, workstation, staffAttentionCount, candidateCount, inboxCount, certificateAlertCount, actsInWorkCount],
   );
 
   const [openSections, setOpenSections] = useState<Set<string>>(() => {
@@ -850,6 +855,30 @@ function ProfileMenu({
     : workstation
       ? "Завершить работу"
       : "Выйти из аккаунта";
+  if (workstation) {
+    // Общий компьютер у стойки: ни профиля, ни темы, ни справки — только
+    // завершить работу (дизайн станции §2).
+    return (
+      <PopoverContent
+        align="start"
+        side="top"
+        sideOffset={modern ? 12 : 8}
+        className={cn("w-[240px] p-1.5", modern && appearance.profileMenu)}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onSignOut();
+          }}
+          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] font-semibold text-destructive transition-colors hover:bg-destructive/5"
+        >
+          {isImpersonating ? <Eye className="size-4" /> : <LogOut className="size-4" />}
+          {signOutLabel}
+        </button>
+      </PopoverContent>
+    );
+  }
   if (modern) {
     return (
       <PopoverContent align="start" side="top" sideOffset={12} className={appearance.profileMenu}>

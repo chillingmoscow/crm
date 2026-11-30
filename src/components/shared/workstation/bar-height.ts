@@ -3,4 +3,4 @@
  * освобождает отступом сверху. Отдельный модуль — константу из файла с
  * "use client" сервер получил бы как ссылку на клиентский модуль, а не число.
  */
-export const WORKSTATION_BAR_HEIGHT = 64;
+export const WORKSTATION_BAR_HEIGHT = 52;

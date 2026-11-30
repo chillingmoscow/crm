@@ -3,8 +3,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
+import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
 
 export async function updateSession(request: NextRequest) {
+  // Путь страницы для dashboard-layout: на станции он уводит со страниц вне
+  // её разделов. Пришедший от браузера заголовок затираем.
+  request.headers.set(PATHNAME_HEADER, request.nextUrl.pathname);
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient<Database>(
@@ -96,9 +100,13 @@ export async function updateSession(request: NextRequest) {
   // нужен, а рабочие права вне входа станции и так отнимает база.
   if (user && stationBrowser && !isPublicPath && !request.headers.has("next-action")) {
     const { data, error } = await supabase.rpc("workstation_context");
-    if (!error && data === null) {
+    // Вход станции открывает только её разделы (дизайн §2): с остальных
+    // страниц — на «Резервы». Тот же ответ RPC, лишнего запроса нет.
+    const target =
+      error ? null : data === null ? "/workstation" : isStationPath(pathname) ? null : STATION_HOME;
+    if (target) {
       const url = request.nextUrl.clone();
-      url.pathname = "/workstation";
+      url.pathname = target;
       url.search = "";
       const redirect = NextResponse.redirect(url);
       // Обновлённые токены сессии не теряем: /workstation закроет её сам.

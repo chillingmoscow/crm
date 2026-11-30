@@ -4,6 +4,7 @@ import {
   createClient,
   getCachedActiveAccountId,
   getCachedPermissions,
+  getCachedWorkstation,
 } from "@/lib/supabase/server";
 import { getActiveAccountAmountRoundingScale } from "@/lib/settings/account";
 import type { AmountRoundingScale } from "@/lib/format/amount";
@@ -28,8 +29,12 @@ const PER_GROUP = 5;
 export async function searchPalette(rawQuery: string): Promise<PaletteSearchResult> {
   const query = String(rawQuery ?? "").trim().slice(0, 80);
   if (query.length < 2) return { hits: [] };
-  const perms = new Set(await getCachedPermissions());
-  const supabase = await createClient();
+  const [codes, workstation, supabase] = await Promise.all([
+    getCachedPermissions(),
+    getCachedWorkstation(),
+    createClient(),
+  ]);
+  const perms = new Set(codes);
   const db = asLooseDb(supabase);
   // Заведение нужно двум группам (сотрудники, гости) — спрашиваем один раз.
   let venuePromise: Promise<string | null> | null = null;
@@ -52,7 +57,9 @@ export async function searchPalette(rawQuery: string): Promise<PaletteSearchResu
 
   const results = await Promise.all(
     sources.map(async ([group, allowed, run]) => {
-      if (!allowed) return [];
+      // На рабочей станции палитра ищет только гостей (дизайн станции §2):
+      // права там сужает и база, но список групп держим явно.
+      if (!allowed || (workstation && group !== "guests")) return [];
       try {
         return (await run()).slice(0, PER_GROUP);
       } catch (error) {

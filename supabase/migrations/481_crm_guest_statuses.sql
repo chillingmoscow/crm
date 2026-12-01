@@ -69,12 +69,22 @@ create index if not exists crm_guest_metrics_guest on private.crm_guest_metrics(
 create index if not exists crm_guest_metrics_scope on private.crm_guest_metrics(account_id,venue_id,status);
 alter table private.crm_guest_metrics enable row level security;
 revoke all on private.crm_guest_metrics from public,anon,authenticated,service_role;
+comment on column private.crm_guest_metrics.visits_90d is 'Визиты за последние trendDays дней (порог заведения, по умолчанию 90) — окно «Ходит реже».';
+comment on column private.crm_guest_metrics.visits_prev_90d is 'Визиты за предыдущие trendDays дней (порог заведения, по умолчанию 90) — окно «Ходит реже».';
+comment on column private.crm_guest_metrics.avg_check_90d is 'Средний чек за последние 90 дней (всегда 90, не trendDays).';
 
 -- Когда заведение пересчитано целиком (только полный пересчёт, не по гостям).
+-- first_refreshed_at — первый полный пересчёт заведения, больше не меняется: status_since
+-- не позже него — это дата выкатки статусов, а не смены статуса (чтение её не показывает).
 create table if not exists private.crm_guest_metrics_runs(
  venue_id uuid primary key references public.venues(id) on delete cascade,
- refreshed_at timestamptz not null
+ refreshed_at timestamptz not null,
+ first_refreshed_at timestamptz not null
 );
+-- Повторный накат на базу с прежней версией 481 (без first_refreshed_at).
+alter table private.crm_guest_metrics_runs add column if not exists first_refreshed_at timestamptz;
+update private.crm_guest_metrics_runs set first_refreshed_at=refreshed_at where first_refreshed_at is null;
+alter table private.crm_guest_metrics_runs alter column first_refreshed_at set not null;
 alter table private.crm_guest_metrics_runs enable row level security;
 revoke all on private.crm_guest_metrics_runs from public,anon,authenticated,service_role;
 
@@ -202,7 +212,9 @@ declare a uuid;tz text;ds integer;today date;rules jsonb;td integer;y1 date;ids 
    avg(x.amt) filter(where x.d>today-90) a90
   from gaps x group by x.guest_id
  ),
- -- «Последний визит» Notion (рабочая дата заведения).
+ -- «Последний визит» Notion (рабочая дата заведения). Известное ограничение: источники
+ -- Notion — на аккаунт, не на заведение, поэтому дата применяется к метрикам каждого
+ -- заведения аккаунта, где гость бывал (сейчас заведение одно).
  nt as (
   select coalesce(g.merged_into,g.id) guest_id,private.crm_business_date(max(o.last_visit_at),tz,ds) nd
   from private.crm_guest_origins o join private.crm_guests g on g.account_id=o.account_id and g.id=o.guest_id
@@ -245,7 +257,7 @@ declare a uuid;tz text;ds integer;today date;rules jsonb;td integer;y1 date;ids 
  delete from private.crm_guest_metrics m where m.venue_id=p_venue and m.computed_at is distinct from t0
   and (p_guests is null or m.guest_id=any(p_guests) or m.guest_id=any(scope));
  if p_guests is null then
-  insert into private.crm_guest_metrics_runs(venue_id,refreshed_at) values(p_venue,now())
+  insert into private.crm_guest_metrics_runs(venue_id,refreshed_at,first_refreshed_at) values(p_venue,now(),now())
   on conflict(venue_id) do update set refreshed_at=excluded.refreshed_at;
  end if;
  return n;

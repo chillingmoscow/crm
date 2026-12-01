@@ -210,20 +210,46 @@ declare g1 uuid:=current_setting('test.g1')::uuid;m private.crm_guest_metrics;vb
  raise notice 'PASS: status_since stable, changes with status; partial refresh; stale rows removed; merged card';
 end $$;
 
--- 5. Пороги заведения: значения по умолчанию, ключи из правил, значения вне границ — по умолчанию.
+-- 5. Пороги заведения: значения по умолчанию, ключи из правил, значения вне границ — по
+-- умолчанию; пересчёт берёт пороги заведения (минимум «Остывает», окно trendDays).
 do $$
-declare vb uuid:=current_setting('test.vb')::uuid;r jsonb;begin
+declare vb uuid:=current_setting('test.vb')::uuid;r jsonb;g uuid;m private.crm_guest_metrics;begin
  r:=private.crm_guest_status_rules(vb);
  if r is distinct from '{"coolingFactor":2,"coolingMinDays":14,"lostFactor":4,"lostMinDays":90,"newDays":30,"oneTimeDays":180,"trendDays":90,"trendRatio":0.5,"trendMin":4,"returnedDays":30}'::jsonb then
   raise exception 'FAIL: default rules %',r;end if;
+ -- Визиты 50, 27, 24, 20 дней назад: перерывы 23, 3, 4 → I=4, d=20 > max(14, 8) — cooling;
+ -- окно 90: за последние 90 — 4, за прошлые — 0.
+ g:=pg_temp.mk('QA ST rules');
+ perform pg_temp.res(g,50);perform pg_temp.res(g,27);perform pg_temp.res(g,24);perform pg_temp.res(g,20);
+ perform public.crm_guest_metrics_refresh(vb,array[g]);
+ m:=pg_temp.m(g);
+ if m.interval_days is distinct from 4 or m.status is distinct from 'cooling' or m.visits_90d is distinct from 4 or m.visits_prev_90d is distinct from 0 then
+  raise exception 'FAIL: before rules %',row_to_json(m);end if;
  insert into private.crm_guest_rules(account_id,venue_id,version,config,reason,actor_name)
- values(current_setting('test.a')::uuid,vb,1,'{"statuses":{"coolingMinDays":30,"lostFactor":99,"newDays":"45","trendRatio":0.7}}','QA','QA');
+ values(current_setting('test.a')::uuid,vb,1,'{"statuses":{"coolingMinDays":30,"lostFactor":99,"newDays":"45","trendRatio":0.7,"trendDays":30}}','QA','QA');
  r:=private.crm_guest_status_rules(vb);
- if r->'coolingMinDays' is distinct from '30' or r->'lostFactor' is distinct from '4' or r->'newDays' is distinct from '30' or r->'trendRatio' is distinct from '0.7' or r->'lostMinDays' is distinct from '90' then
+ if r->'coolingMinDays' is distinct from '30' or r->'lostFactor' is distinct from '4' or r->'newDays' is distinct from '30' or r->'trendRatio' is distinct from '0.7'
+  or r->'lostMinDays' is distinct from '90' or r->'trendDays' is distinct from '30' then
   raise exception 'FAIL: venue rules %',r;end if;
- -- Пересчёт берёт пороги заведения: g2 (d=5) не меняется, cooling с минимумом 30 — нет.
+ -- Минимум «Остывает» 30: d=20 — active; окно 30: последние 30 — 3 (27, 24, 20), прошлые 30 — 1 (50).
  perform public.crm_guest_metrics_refresh(vb);
- raise notice 'PASS: status rules — defaults, venue overrides, out-of-range ignored';
+ m:=pg_temp.m(g);
+ if m.status is distinct from 'active' or m.visits_90d is distinct from 3 or m.visits_prev_90d is distinct from 1 then
+  raise exception 'FAIL: refresh with venue rules %',row_to_json(m);end if;
+ raise notice 'PASS: status rules — defaults, venue overrides, out-of-range ignored; refresh uses venue thresholds and trendDays window';
+end $$;
+
+-- 5а. Первый полный пересчёт заведения запоминается один раз.
+do $$
+declare vb uuid:=current_setting('test.vb')::uuid;x private.crm_guest_metrics_runs;begin
+ select * into x from private.crm_guest_metrics_runs where venue_id=vb;
+ if x.first_refreshed_at is null or x.refreshed_at is null then raise exception 'FAIL: runs after first refresh %',row_to_json(x);end if;
+ update private.crm_guest_metrics_runs set first_refreshed_at='2020-01-01T00:00:00Z',refreshed_at=now()-interval '1 day' where venue_id=vb;
+ perform public.crm_guest_metrics_refresh(vb);
+ select * into x from private.crm_guest_metrics_runs where venue_id=vb;
+ if x.first_refreshed_at is distinct from '2020-01-01T00:00:00Z'::timestamptz or x.refreshed_at is distinct from now() then
+  raise exception 'FAIL: first_refreshed_at changed or refreshed_at not updated %',row_to_json(x);end if;
+ raise notice 'PASS: first_refreshed_at set once';
 end $$;
 
 -- 6. Права.

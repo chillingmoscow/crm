@@ -7,7 +7,7 @@
 сводка визитов с учётом чеков; владелец настраивает вкусовые категории; в «Резервах» —
 любимый стол и что гость обычно заказывает.
 
-**Architecture:** одна SQL-функция портрета `private.crm_guest_portrait(account, venue, guests[])`
+**Architecture:** одна SQL-функция портрета `private.crm_guest_portrait(account, venue, guests[], brief)`
 считает всё по визитам (чеки 480 через `crm_guest_check_owner` + резервы) с окнами из
 спецификации. Карточка зовёт её на лету для одного гостя (вариант А); пересчёт метрик (481)
 сохраняет из неё краткую выжимку (топ-3 позиции, «любит …», любимый стол) в
@@ -88,7 +88,7 @@ React 19 UI по `docs/design-system.md`, `node:test`, SQL-тесты.
   замена; журнал одной строкой; после — пересчёт выжимки в метриках заведения.
 - Засев стартового набора в миграции для каждого аккаунта без категорий (по названиям групп,
   Global Constraints).
-- `private.crm_guest_portrait(p_account uuid, p_venue uuid, p_guests uuid[]) returns table
+- `private.crm_guest_portrait(p_account uuid, p_venue uuid, p_guests uuid[], p_brief boolean) returns table
   (guest_id uuid, portrait jsonb)` — `{visits12m, avgCheck12m, items:[{name, visits, share}],
   loves:[{name, share}], arrivals:[[dow, minute]], tables:[{name, hall, visits}],
   lastVisits:[{date, tables:[name], total, items:[{name, quantity}]}], firstVisit, came}`;

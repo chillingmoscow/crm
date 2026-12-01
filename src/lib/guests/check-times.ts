@@ -131,7 +131,7 @@ export async function readCheckTimes(
     counts.checkTimesBroken += broken;
     if (broken)
       console.error(
-        `[guest-qr-stats] заведение ${venue.venueId}: чеков с чужим id в ответе — ${broken}, записаны пустыми`,
+        `[guest-qr-stats] заведение ${venue.venueId}: чеков с чужим id в ответе — ${broken}, обработаны как пустые`,
       );
     if (failure !== undefined) throw failure;
     if (handled < ids.length) return;

@@ -174,6 +174,8 @@ export function StationHallAlerts({
   const seat = async (m: OrderMatchAlert, late: boolean | undefined): Promise<boolean> => {
     const key = matchKey(m);
     setFlag(setSeating, key, true);
+    // Прежняя ошибка «Нет» к посадке не относится: исход посадки — уведомлением.
+    clearError(key);
     try {
       const res = await seatMatch(m, late);
       setAlerts((a) => ({ ...a, matches: a.matches.filter((x) => x.reservationId !== m.reservationId) }));

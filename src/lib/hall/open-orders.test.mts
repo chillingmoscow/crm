@@ -7,7 +7,10 @@ import {
   cashierText,
   openOrdersOutcome,
   parseOpenOrdersTargets,
-  runOpenOrdersTicks,
+  createOpenOrdersGate,
+  OPEN_ORDERS_MIN_GAP_MS,
+  runFirstOpenOrdersPoll,
+  runSecondOpenOrdersPoll,
   ordersDownText,
   OPEN_ORDERS_EMPTY_SLOW_MS,
   OPEN_ORDERS_SLOW_MS,
@@ -153,45 +156,93 @@ function fakeClock(start = 0) {
   };
 }
 
-test("runOpenOrdersTicks: real 50 s deadline, quick first poll — now and 30 s after the start", async () => {
+const okPoll = { changed: 0, errors: 0 };
+
+test("open orders tick: first poll in the request, second 30 s after the start, same 50 s deadline", async () => {
   const c = fakeClock(1000);
+  const gate = createOpenOrdersGate();
   const at: number[] = [];
   const deadlines: number[] = [];
-  const r = await runOpenOrdersTicks({ deadline: 1000 + 50_000, now: c.now, sleep: c.sleep, poll: async (d) => { at.push(c.now()); deadlines.push(d); c.advance(800); return { changed: 1, errors: 0 }; } });
+  const poll = async (d: number) => { at.push(c.now()); deadlines.push(d); c.advance(800); return { changed: 1, errors: 0 }; };
+  const o = { tickStarted: 1000, deadline: 1000 + 50_000, gate, poll, now: c.now };
+  assert.deepEqual(await runFirstOpenOrdersPoll(o), { polls: 1, changed: 1, errors: 0 });
+  assert.deepEqual(await runSecondOpenOrdersPoll({ ...o, sleep: c.sleep }), { polls: 1, changed: 1, errors: 0 });
   assert.deepEqual(at, [1000, 31_000]);
   assert.deepEqual(deadlines, [51_000, 51_000]);
-  assert.deepEqual(r, { polls: 2, changed: 2, errors: 0 });
 });
 
-test("runOpenOrdersTicks: 50 s deadline, the first poll ran long (queue + slow answer) — no second poll", async () => {
+test("open orders tick: the first poll ran long (queue + slow answer) — no second poll", async () => {
   const c = fakeClock(0);
+  const gate = createOpenOrdersGate();
   let n = 0;
-  const r = await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { n++; c.advance(39_000); return { changed: 0, errors: 0 }; } });
+  const poll = async () => { n++; c.advance(39_000); return okPoll; };
+  const o = { tickStarted: 0, deadline: 50_000, gate, poll, now: c.now, sleep: c.sleep };
+  await runFirstOpenOrdersPoll(o);
+  assert.deepEqual(await runSecondOpenOrdersPoll(o), { polls: 0, changed: 0, errors: 0 });
   assert.equal(n, 1);
-  assert.deepEqual(r, { polls: 1, changed: 0, errors: 0 });
 });
 
-test("runOpenOrdersTicks: 50 s deadline, the first poll took 20 s — second at 30 s still fits", async () => {
+test("open orders tick: the first poll took 20 s — second at 30 s still fits", async () => {
   const c = fakeClock(0);
+  const gate = createOpenOrdersGate();
   const at: number[] = [];
-  await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { at.push(c.now()); c.advance(20_000); return { changed: 0, errors: 0 }; } });
+  const o = { tickStarted: 0, deadline: 50_000, gate, now: c.now, sleep: c.sleep, poll: async () => { at.push(c.now()); c.advance(20_000); return okPoll; } };
+  await runFirstOpenOrdersPoll(o);
+  await runSecondOpenOrdersPoll(o);
   assert.deepEqual(at, [0, 30_000]);
 });
 
-test("runOpenOrdersTicks: the pause overslept past the budget — no second poll", async () => {
+test("open orders tick: the pause overslept past the budget — no second poll", async () => {
   const c = fakeClock(0);
+  const gate = createOpenOrdersGate();
   let n = 0;
-  await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: async (ms) => { c.advance(ms + 10_000); }, poll: async () => { n++; return { changed: 0, errors: 0 }; } });
+  const o = { tickStarted: 0, deadline: 50_000, gate, now: c.now, poll: async () => { n++; return okPoll; } };
+  await runFirstOpenOrdersPoll(o);
+  await runSecondOpenOrdersPoll({ ...o, sleep: async (ms) => { c.advance(ms + 10_000); } });
   assert.equal(n, 1);
 });
 
-test("runOpenOrdersTicks: tick already too late — nothing; a failing poll is counted, not thrown", async () => {
+test("open orders tick: a newer tick started during the pause — the old tick's second poll is skipped", async () => {
+  const c = fakeClock(0);
+  const gate = createOpenOrdersGate();
+  const at: number[] = [];
+  const poll = async () => { at.push(c.now()); return okPoll; };
+  await runFirstOpenOrdersPoll({ tickStarted: 0, deadline: 50_000, gate, poll, now: c.now });
+  // Пока второй опрос тика 0 ждёт, начинается тик 25 с (локальный воркер или задержка cron).
+  const second = runSecondOpenOrdersPoll({ tickStarted: 0, deadline: 50_000, gate, poll, now: c.now, sleep: async (ms) => {
+    c.advance(25_000);
+    await runFirstOpenOrdersPoll({ tickStarted: 25_000, deadline: 75_000, gate, poll, now: c.now });
+    c.advance(ms - 25_000);
+  } });
+  assert.deepEqual(await second, { polls: 0, changed: 0, errors: 0 });
+  assert.deepEqual(at, [0, 25_000]);
+});
+
+test("open orders tick: ticks every half second (local worker) poll at most once per 20 s", async () => {
+  const c = fakeClock(0);
+  const gate = createOpenOrdersGate();
+  let n = 0;
+  const poll = async () => { n++; return okPoll; };
+  for (let t = 0; t < 60_000; t += 500) {
+    c.advance(t - c.now());
+    await runFirstOpenOrdersPoll({ tickStarted: t, deadline: t + 50_000, gate, poll, now: c.now });
+  }
+  assert.equal(n, Math.ceil(60_000 / OPEN_ORDERS_MIN_GAP_MS));
+});
+
+test("open orders tick: tick already too late — nothing; a failing poll is counted, not thrown", async () => {
   const c = fakeClock(45_000);
   let n = 0;
-  assert.deepEqual(await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { n++; return { changed: 0, errors: 0 }; } }), { polls: 0, changed: 0, errors: 0 });
+  assert.deepEqual(
+    await runFirstOpenOrdersPoll({ tickStarted: 0, deadline: 50_000, gate: createOpenOrdersGate(), now: c.now, poll: async () => { n++; return okPoll; } }),
+    { polls: 0, changed: 0, errors: 0 },
+  );
   assert.equal(n, 0);
   const c2 = fakeClock(0);
-  assert.deepEqual(await runOpenOrdersTicks({ deadline: 50_000, now: c2.now, sleep: c2.sleep, poll: async () => { throw new Error("boom"); } }), { polls: 2, changed: 0, errors: 2 });
+  const gate = createOpenOrdersGate();
+  const o = { tickStarted: 0, deadline: 50_000, gate, now: c2.now, sleep: c2.sleep, poll: async (): Promise<typeof okPoll> => { throw new Error("boom"); } };
+  assert.deepEqual(await runFirstOpenOrdersPoll(o), { polls: 1, changed: 0, errors: 1 });
+  assert.deepEqual(await runSecondOpenOrdersPoll(o), { polls: 1, changed: 0, errors: 1 });
 });
 
 test("openOrdersReadAllowed: a read released by the queue later than deadline − 12 s does not start", () => {

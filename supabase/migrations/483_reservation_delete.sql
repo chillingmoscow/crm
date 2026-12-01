@@ -26,8 +26,8 @@
 --
 -- Для следующих миграций: каждая новая таблица со ссылкой на public.reservations — с
 -- on delete cascade или on delete set null, иначе удаление резерва упадёт на FK.
--- Другие экраны узнают об удалении из события DELETE канала «Резервов» (use-hall-day.ts:
--- DELETE в Realtime не фильтруется по venue_id) и пульса станции (триггер 477).
+-- Другие экраны узнают об удалении из пульса заведения (триггер 477 station_pulse_del,
+-- раздел reservations; use-hall-day.ts слушает его): DELETE в Realtime по venue_id не фильтруется.
 --
 -- Прод: под supabase_admin (функции «Резервов» принадлежат ему):
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 483_reservation_delete.sql

@@ -392,10 +392,8 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         { event: "*", schema: "public", table: "reservations", filter: `venue_id=eq.${venueId}` },
         schedule,
       )
-      // Удаление резерва (миграция 483): Realtime не фильтрует DELETE по колонкам и с фильтром
-      // их не присылает — слушаем без фильтра. Удаления редкие, лишний перечёт другого
-      // заведения дешевле минуты устаревшего зала.
-      .on("postgres_changes", { event: "DELETE", schema: "public", table: "reservations" }, schedule)
+      // Удаление резерва (483) приходит пульсом заведения (триггер 477 `station_pulse_del`):
+      // DELETE с фильтром Realtime не присылает, а без фильтра слал бы удаления всех аккаунтов.
       // Открытые заказы Quick Resto («Занят по кассе», 485): новые и изменённые — здесь,
       // закрытые (удаление строки) — пульсом ниже.
       .on(

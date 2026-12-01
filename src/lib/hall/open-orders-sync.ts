@@ -13,11 +13,14 @@ import { getConnection, OpenOrdersReadError, readOpenOrders } from "@/lib/sales/
 import { pauseProvider } from "@/lib/sales/provider-pause";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
 import {
+  createOpenOrdersGate,
   openOrdersOutcome,
   parseOpenOrdersTargets,
-  runOpenOrdersTicks,
+  runFirstOpenOrdersPoll,
+  runSecondOpenOrdersPoll,
   type OpenOrderRow,
   type OpenOrdersTarget,
+  type OpenOrdersTotal,
 } from "./open-orders";
 
 const TAG = "[hall-open-orders]";
@@ -91,17 +94,25 @@ export async function pollOpenOrders(deadline?: number): Promise<{ accounts: num
   return total;
 }
 
+/** Опросы этого процесса: начало последнего тика и опроса (см. `createOpenOrdersGate`). */
+const gate = createOpenOrdersGate();
+
+async function poll(deadline: number) {
+  const r = await pollOpenOrders(deadline);
+  return { changed: r.changed, errors: r.errors };
+}
+
+/** Первый опрос минутного тика — в запросе тика. Не бросает. */
+export function runFirstOpenOrdersTick(o: { tickStarted: number; deadline: number }): Promise<OpenOrdersTotal> {
+  return runFirstOpenOrdersPoll({ ...o, gate, poll });
+}
+
 /**
- * Опросы минутного тика: сразу и через `secondAfterMs` (30 с), если второй успеет до
- * `deadline`. Не бросает.
+ * Второй опрос минутного тика — через 30 с от начала тика, уже после ответа тика (`after()`).
+ * Пропускается, если за паузу начался новый тик или он не успеет до `deadline`. Не бросает.
  */
-export async function runOpenOrdersTick(o: { deadline: number; secondAfterMs?: number }): Promise<{ polls: number; changed: number; errors: number }> {
-  return runOpenOrdersTicks({
-    deadline: o.deadline,
-    secondAfterMs: o.secondAfterMs,
-    poll: async (deadline) => {
-      const r = await pollOpenOrders(deadline);
-      return { changed: r.changed, errors: r.errors };
-    },
-  });
+export async function runSecondOpenOrdersTick(o: { tickStarted: number; deadline: number }): Promise<OpenOrdersTotal> {
+  const r = await runSecondOpenOrdersPoll({ ...o, gate, poll });
+  if (r.errors > 0) console.error(`${TAG} второй опрос тика: ошибок ${r.errors}`);
+  return r;
 }

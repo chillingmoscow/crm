@@ -203,39 +203,91 @@ export function openOrdersReadAllowed(now: number, deadline: number): boolean {
 }
 
 /**
- * Опросы одного минутного тика: сразу и, если второй успеет до `deadline`, — через
- * `secondAfterMs` от начала (задержка новости ~30 с вместо минуты). Успеет ли — проверяется
- * после первого опроса и ещё раз после паузы. Сбой опроса считается ошибкой и не бросается.
- * `poll` получает срок — запрос, отпущенный очередью позже, не идёт. `now`/`sleep` — для тестов.
+ * Меньше этого между началами двух опросов не бывает: локальный `pnpm sales:worker` при работе
+ * в очереди зовёт тик каждые полсекунды, и без паузы каждый тик ходил бы в кассу.
  */
-export async function runOpenOrdersTicks(o: {
+export const OPEN_ORDERS_MIN_GAP_MS = 20_000;
+
+export type OpenOrdersTotal = { polls: number; changed: number; errors: number };
+type OpenOrdersPoll = (deadline: number) => Promise<{ changed: number; errors: number }>;
+
+/**
+ * Общее состояние опросов процесса: начало последнего тика и последнего опроса. Второй опрос
+ * тика идёт, только если после его тика не начался новый (новый опрашивает сам), а любой
+ * опрос — не раньше `OPEN_ORDERS_MIN_GAP_MS` после предыдущего.
+ */
+export function createOpenOrdersGate() {
+  let latestTick = -Infinity;
+  let lastPoll = -Infinity;
+  return {
+    tickStarted(at: number) {
+      latestTick = Math.max(latestTick, at);
+    },
+    isLatest(tickStarted: number) {
+      return tickStarted >= latestTick;
+    },
+    /** Занять опрос: false — предыдущий начался меньше `OPEN_ORDERS_MIN_GAP_MS` назад. */
+    claimPoll(at: number) {
+      if (at - lastPoll < OPEN_ORDERS_MIN_GAP_MS) return false;
+      lastPoll = at;
+      return true;
+    },
+  };
+}
+export type OpenOrdersGate = ReturnType<typeof createOpenOrdersGate>;
+
+async function pollOnce(poll: OpenOrdersPoll, deadline: number): Promise<OpenOrdersTotal> {
+  try {
+    const r = await poll(deadline);
+    return { polls: 1, changed: r.changed, errors: r.errors };
+  } catch {
+    return { polls: 1, changed: 0, errors: 1 };
+  }
+}
+
+/**
+ * Первый опрос тика — в самом запросе тика, если успеет до `deadline` и предыдущий опрос был
+ * не меньше 20 с назад. Отмечает начало тика в `gate`. Сбой опроса считается ошибкой и не
+ * бросается.
+ */
+export async function runFirstOpenOrdersPoll(o: {
+  tickStarted: number;
   deadline: number;
+  gate: OpenOrdersGate;
+  poll: OpenOrdersPoll;
+  now?: () => number;
+}): Promise<OpenOrdersTotal> {
+  const now = o.now ?? Date.now;
+  o.gate.tickStarted(o.tickStarted);
+  if (!openOrdersReadAllowed(now(), o.deadline) || !o.gate.claimPoll(now())) return { polls: 0, changed: 0, errors: 0 };
+  return pollOnce(o.poll, o.deadline);
+}
+
+/**
+ * Второй опрос тика — после ответа тика (`after()`), через `secondAfterMs` от начала тика
+ * (задержка новости ~30 с вместо минуты). Не идёт, если не успеет до `deadline` (проверка до и
+ * после паузы), если за паузу начался новый тик или опрос был меньше 20 с назад. `deadline`
+ * (50 с от начала тика) не даёт ему наложиться на первый опрос следующего минутного тика.
+ */
+export async function runSecondOpenOrdersPoll(o: {
+  tickStarted: number;
+  deadline: number;
+  gate: OpenOrdersGate;
+  poll: OpenOrdersPoll;
   secondAfterMs?: number;
-  poll: (deadline: number) => Promise<{ changed: number; errors: number }>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-}): Promise<{ polls: number; changed: number; errors: number }> {
+}): Promise<OpenOrdersTotal> {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const second = now() + (o.secondAfterMs ?? OPEN_ORDERS_SECOND_AFTER_MS);
-  const total = { polls: 0, changed: 0, errors: 0 };
-  const once = async () => {
-    total.polls++;
-    try {
-      const r = await o.poll(o.deadline);
-      total.changed += r.changed;
-      total.errors += r.errors;
-    } catch {
-      total.errors++;
-    }
-  };
-  if (!openOrdersReadAllowed(now(), o.deadline)) return total;
-  await once();
-  if (!openOrdersReadAllowed(Math.max(now(), second), o.deadline)) return total;
+  const none = { polls: 0, changed: 0, errors: 0 };
+  const second = o.tickStarted + (o.secondAfterMs ?? OPEN_ORDERS_SECOND_AFTER_MS);
+  if (!openOrdersReadAllowed(Math.max(now(), second), o.deadline)) return none;
   const wait = second - now();
   if (wait > 0) await sleep(wait);
-  if (openOrdersReadAllowed(now(), o.deadline)) await once();
-  return total;
+  if (!o.gate.isLatest(o.tickStarted)) return none;
+  if (!openOrdersReadAllowed(now(), o.deadline) || !o.gate.claimPoll(now())) return none;
+  return pollOnce(o.poll, o.deadline);
 }
 
 /**

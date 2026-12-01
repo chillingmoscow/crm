@@ -135,7 +135,8 @@ declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;d dat
   'birthday',bd,
   -- Праздник — при новой отметке, если сегодня ещё не поздравляли (ни здесь, ни при входе).
   -- Повторный ПИН («уже отметились») поздравление не тратит.
-  'birthdayFirst',bd and r->>'status'='marked' and private.ws_birthday_claim(w.venue_id,p.user_id,d));
+  -- case: отметка поздравления ставится, только когда приход правда отмечен (порядок and не гарантирован).
+  'birthdayFirst',case when bd and r->>'status'='marked' then private.ws_birthday_claim(w.venue_id,p.user_id,d) else false end);
 end $$;
 revoke all on function public.workstation_check_in(uuid,text,text,text) from public,anon,authenticated;
 grant execute on function public.workstation_check_in(uuid,text,text,text) to service_role;
@@ -157,7 +158,7 @@ declare w private.workstations;e uuid;r jsonb;d date;bd boolean;begin
  bd:=coalesce((select private.ws_birthday_on(pr.birth_date,d) from public.profiles pr where pr.id=p_user),false);
  return r||jsonb_build_object(
   'birthday',bd,
-  'birthdayFirst',bd and private.ws_birthday_claim(w.venue_id,p_user,d),
+  'birthdayFirst',case when bd then private.ws_birthday_claim(w.venue_id,p_user,d) else false end,
   'sound',coalesce((select h.check_in_sound from private.workstation_home h where h.venue_id=w.venue_id),true));
 end $$;
 revoke all on function public.workstation_check_in_self(uuid,uuid) from public,anon,authenticated;
@@ -298,7 +299,9 @@ do $$declare o name;f text;tb text;fn text;begin
  if has_function_privilege('anon','private.ws_birthday_on(date,date)','execute')
    or has_function_privilege('authenticated','private.ws_birthday_on(date,date)','execute') then
   raise exception 'ws_birthday_on: права не применились';end if;
- if has_function_privilege('authenticated','private.ws_birthday_claim(uuid,uuid,date)','execute')
+ if has_function_privilege('anon','private.ws_birthday_claim(uuid,uuid,date)','execute')
+   or has_function_privilege('authenticated','private.ws_birthday_claim(uuid,uuid,date)','execute')
+   or has_table_privilege('anon','private.ws_birthday_greetings','select')
    or has_table_privilege('authenticated','private.ws_birthday_greetings','select')
    or has_table_privilege('service_role','private.ws_birthday_greetings','select') then
   raise exception 'ws_birthday_greetings: права не применились';end if;

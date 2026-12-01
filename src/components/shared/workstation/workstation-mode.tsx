@@ -1,6 +1,8 @@
 "use client";
 
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+
+import { CheckInDialog } from "./check-in-dialog";
 
 /** Открытый вход рабочей станции: где мы и кто вошёл. */
 export type WorkstationInfo = {
@@ -13,6 +15,7 @@ export type WorkstationInfo = {
 };
 
 const WorkstationModeContext = createContext<WorkstationInfo | null>(null);
+const CheckInContext = createContext<(() => void) | null>(null);
 
 /**
  * Сессия рабочей станции для глубоких частей оболочки (меню, колокольчик,
@@ -25,7 +28,19 @@ export function WorkstationModeProvider({
   value: WorkstationInfo | null;
   children: ReactNode;
 }) {
-  return <WorkstationModeContext.Provider value={value}>{children}</WorkstationModeContext.Provider>;
+  // Окно «Отметить приход» живёт здесь, над меню: на телефоне меню (выезжающая
+  // панель) закрывается при открытии окна и не уносит его с собой.
+  const [checkIn, setCheckIn] = useState({ open: false, session: 0 });
+  const openCheckIn = useCallback(() => setCheckIn((c) => ({ open: true, session: c.session + 1 })), []);
+  const onOpenChange = useCallback((open: boolean) => setCheckIn((c) => ({ ...c, open })), []);
+  return (
+    <WorkstationModeContext.Provider value={value}>
+      <CheckInContext.Provider value={value ? openCheckIn : null}>
+        {children}
+        {value && <CheckInDialog open={checkIn.open} session={checkIn.session} onOpenChange={onOpenChange} />}
+      </CheckInContext.Provider>
+    </WorkstationModeContext.Provider>
+  );
 }
 
 /** `true` — открыт вход рабочей станции: только её разделы. */
@@ -36,4 +51,9 @@ export function useWorkstationMode(): boolean {
 /** Станция и вошедший; `null` — обычный вход. */
 export function useWorkstationInfo(): WorkstationInfo | null {
   return useContext(WorkstationModeContext);
+}
+
+/** Открыть «Отметить приход»; `null` — не станция. */
+export function useOpenCheckIn(): (() => void) | null {
+  return useContext(CheckInContext);
 }

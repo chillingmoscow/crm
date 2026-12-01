@@ -15,6 +15,7 @@ import {
 import { enqueueChatInvites } from "./jobs";
 import { normalizePhone } from "./schema";
 import { runProvisionStep, type ProvisionStep } from "./provision-state";
+import { pickFreePinSecure, venueTakenPins } from "../people/pin-taken";
 type Obj = Record<string, unknown>;
 type Hire = {
   id: string;
@@ -316,20 +317,33 @@ export async function provisionCandidateHire(hireId: string) {
       h.provisioning.employee = { state: "done", id: employeeId };
       await save();
     } else {
-      if (!h.provisioning.employee?.pin) {
+      // ПИН свободный и в кассе, и в заведении: приём кладёт его в ПИН сотрудника заведения,
+      // а занятый там ПИН база не примет (469) и откатит приём. Проверяем перед самым
+      // созданием в кассе: ПИН из журнала прошлой попытки мог за это время занять другой.
+      const venueTaken = await venueTakenPins(h.input.venue_id, db);
+      const prepared = h.provisioning.employee;
+      // Прежде чем заменить занятый ПИН из журнала — поискать в кассе сотрудника, которого
+      // прошлая попытка могла создать с ним (по ПИНу и имени): найден один — он и есть, второго
+      // не заводим. Его ПИН в заведении занят, поэтому приём пройдёт без ПИНа (469 его не
+      // примет) — ПИН выдадут в карточке («Требует внимания» покажет сотрудника без ПИНа).
+      if (prepared?.state === "prepared" && prepared.pin && venueTaken.has(prepared.pin)) {
+        const created = (
+          await rows("personnel.employee/select", { showDeleted: "true" })
+        ).filter(
+          (e) => e.deleted !== true && String(e.pin ?? "") === prepared.pin && name(e) === desiredName,
+        );
+        if (created.length === 1) {
+          h.provisioning.employee = { state: "done", id: Number(created[0].id) };
+          await save();
+        }
+      }
+      const current = h.provisioning.employee;
+      if (!current || (current.state === "prepared" && (!current.pin || venueTaken.has(current.pin)))) {
         const employees = await rows("personnel.employee/select", {
           showDeleted: "true",
         });
-        const used = new Set(employees.map((e) => String(e.pin ?? "")));
-        let pin = "";
-        for (let i = 0; i < 100; i++) {
-          const p = String(randomInt(1000, 10000));
-          if (!used.has(p)) {
-            pin = p;
-            break;
-          }
-        }
-        if (!pin) throw new Error("Не удалось подобрать свободный PIN");
+        const used = new Set([...employees.map((e) => String(e.pin ?? "")), ...venueTaken]);
+        const pin = pickFreePinSecure(used);
         h.provisioning.employee = { state: "prepared", pin };
         await save();
       }

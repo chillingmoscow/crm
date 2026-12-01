@@ -32,7 +32,7 @@ export function attendanceView(mark: ShiftAttendanceMark) {
       ? "Выход засчитан"
       : mark.hasQuickResto
       ? mark.state === "missing" ? "Отметка не связана со сменой" : "Выход проверен"
-      : "Нет отметки в Quick Resto";
+      : mark.markSource === "workstation" ? "Нет отметки на рабочей станции" : "Нет отметки в Quick Resto";
   // Значок по состоянию: внимание — янтарный, решённое — нейтральная
   // галочка, исключённая из расчёта смена — приглушённый минус.
   const attention = mark.sourceState === "error" || mark.crossBoundary || mark.state === "missing";

@@ -231,6 +231,68 @@ do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other u
  raise notice 'PASS: shift';
 end $$;
 
+-- Смена сейчас: отметки «Отметить приход» (471) видны сразу, без загрузки дня в табель.
+do $$declare c record;d date:=pg_temp.d();r jsonb;late uuid;eh uuid;ek uuid;pm uuid;kshift uuid;kearly uuid;begin
+ select * into c from private.crm_hall_clock(pg_temp.id('vh'));
+ select id into late from public.schedule_shifts where venue_id=pg_temp.id('vh') and title='QA вечер';
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)
+  values(pg_temp.id('a'),pg_temp.id('vh'),'QA хостес','Хостес',pg_temp.id('uh'))returning id into eh;
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,casual)
+  values(pg_temp.id('a'),pg_temp.id('vh'),'QA подменный','Раннер',true)returning id into ek;
+ insert into public.payroll_models(account_id,venue_id,name,role_name,basis)
+  values(pg_temp.id('a'),pg_temp.id('vh'),'QA модель подменного','Раннер','none')returning id into pm;
+ insert into public.schedule_shifts(venue_id,payroll_employee_id,payroll_model_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),ek,pm,'QA подменный утро',(d::timestamp+interval '9 hours') at time zone c.tz,(d::timestamp+interval '11 hours') at time zone c.tz,true)
+  returning id into kearly;
+ insert into public.schedule_shifts(venue_id,payroll_employee_id,payroll_model_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),ek,pm,'QA подменный вечер',(d::timestamp+interval '19 hours') at time zone c.tz,(d::timestamp+interval '23 hours') at time zone c.tz,true)
+  returning id into kshift;
+ -- Не считаются для вечерней смены подменного (19:00): отметка без смены прошлого рабочего дня,
+ -- отметка, привязанная к его утренней смене, и отметка без смены в 10:30 — две смены в день,
+ -- утренняя (до 11:00) ещё идёт: она — приход на утреннюю.
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d-1,ek,null,((d-1)::timestamp+interval '18 hours') at time zone c.tz,pg_temp.id('w')),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,ek,kearly,(d::timestamp+interval '8 hours 58 minutes') at time zone c.tz,pg_temp.id('w')),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,ek,null,(d::timestamp+interval '10 hours 30 minutes') at time zone c.tz,pg_temp.id('w'));
+ perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select x->'arrivedAt' from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=kshift)='null'::jsonb,
+  'station mark of another day / another shift counted: '||r::text);
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=kearly)
+  =(d::timestamp+interval '8 hours 58 minutes') at time zone c.tz,'station mark linked to shift: '||r::text);
+ -- Считаются: отметка без смены того же дня по сотруднику смены (подменный — payroll_employee_id)
+ -- и отметка, привязанная к вечерней смене хостес раньше прихода из табеля (берётся самая ранняя).
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d,ek,null,(d::timestamp+interval '18 hours 50 minutes') at time zone c.tz,pg_temp.id('w'),null),
+  (pg_temp.id('a'),pg_temp.id('vh'),d,eh,late,(d::timestamp+interval '22 hours 3 minutes') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=kshift)
+  =(d::timestamp+interval '18 hours 50 minutes') at time zone c.tz,'shiftless station mark by payroll_employee_id: '||r::text);
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
+  =(d::timestamp+interval '22 hours 3 minutes') at time zone c.tz,'earliest of attendance and station mark: '||r::text);
+ -- Отметка без смены хостес (по local_user_id) засчитывается её смене (22:00), если пришла до
+ -- конца смены, как бы рано (решение 01.12.2026: нижней границы нет); привязанная к смене
+ -- отметка прошлого рабочего дня (смену передвинули) — нет.
+ delete from public.payroll_station_marks where employee_id=eh;
+ delete from public.payroll_attendance where shift_id=late;
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d-1,eh,late,((d-1)::timestamp+interval '22 hours') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select x->'arrivedAt' from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)='null'::jsonb,
+  'mark of another day counted: '||r::text);
+ insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,ends_at,employee_id,shift_id,status)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d,990009,(d::timestamp+interval '12 hours 5 minutes') at time zone c.tz,null,eh,null,'unplanned');
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
+  =(d::timestamp+interval '12 hours 5 minutes') at time zone c.tz,'unlinked attendance row long before the shift: '||r::text);
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)values
+  (pg_temp.id('a'),pg_temp.id('vh'),d,eh,null,(d::timestamp+interval '12 hours') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
+  =(d::timestamp+interval '12 hours') at time zone c.tz,'shiftless station mark 10 h before the shift: '||r::text);
+ raise notice 'PASS: shift station marks';
+end $$;
+
 -- Выплаты сегодня и отметка «Выдал(а)».
 do $$
 declare a uuid:=pg_temp.id('a');vh uuid:=pg_temp.id('vh');vo uuid:=pg_temp.id('vo');d date:=pg_temp.d();m date:=date_trunc('month',pg_temp.d())::date;

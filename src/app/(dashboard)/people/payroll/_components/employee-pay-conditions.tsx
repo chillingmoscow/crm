@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
-import { attendanceRuleAtDate } from "@/lib/payroll/attendance";
+import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import type { PayrollData, PayEmployee } from "@/lib/payroll/types";
 import { assignPayrollPosition, setPayrollAttendanceSource } from "../actions";
 import { unwrapAction } from "@/lib/actions/result";
@@ -15,7 +15,7 @@ import form from "@/app/(dashboard)/people/payroll/_components/payroll-payment-f
 
 const dateLabel = (value: string) =>
   new Date(`${value}T12:00:00Z`).toLocaleDateString("ru-RU", { timeZone: "UTC" });
-const sourceLabel = { quickresto: "Отметки Quick Resto", schedule: "Опубликованный график", excluded: "Не учитывать в зарплате" } as const;
+const sourceLabel = { workstation: "Отметки рабочей станции", quickresto: "Отметки Quick Resto", schedule: "Опубликованный график", excluded: "Не учитывать в зарплате" } as const;
 type Source = keyof typeof sourceLabel;
 
 export type ConditionMode = "attendance" | "model";
@@ -41,9 +41,9 @@ export function EmployeeConditionDrawer({ open = true, data, employee, month, mo
   const rules = (data.attendanceRules ?? [])
     .filter((r) => r.employee_id === employee.id)
     .sort((a, b) => b.valid_from.localeCompare(a.valid_from) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
-  const current = attendanceRuleAtDate(data.attendanceRules ?? [], employee.id, lastDay);
+  const current = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from);
   const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState<Source>(current?.source ?? "quickresto");
+  const [source, setSource] = useState<Source>(current);
   const [model, setModel] = useState(employee.role_id ?? "");
   const [from, setFrom] = useState(month);
   const [reason, setReason] = useState("");

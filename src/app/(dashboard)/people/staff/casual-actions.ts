@@ -16,6 +16,7 @@ import { createStaffWithoutEmail } from "./actions";
 import { dropStaffChatInvites, queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { normalizeTelegramId, telegramIdError } from "@/lib/people/telegram-id";
 import { processCasualDismissal } from "@/lib/payroll/casual-dismissal";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
 
 export type CasualResult = {
   id: string | null;
@@ -32,7 +33,7 @@ const nameSchema = z.object({
 
 async function provision(id: string, chatInvites: boolean): Promise<CasualResult> {
   try {
-    const { pin } = await provisionCasualQuickResto(id);
+    const { pin, warning } = await provisionCasualQuickResto(id);
     // Разовых в чаты зовут только по переключателю в форме (по умолчанию
     // выключен). Учётной записи у разового нет — в журнале приглашений он
     // записан идентификатором своей записи в зарплате.
@@ -53,7 +54,7 @@ async function provision(id: string, chatInvites: boolean): Promise<CasualResult
           })
         : "Приглашения в чаты Telegram не отправлены — пригласите сотрудника вручную";
     }
-    return { id, pin, error: null, notice };
+    return { id, pin, error: null, notice: [warning, notice].filter(Boolean).join(" · ") || null };
   } catch (e) {
     console.error("[provisionCasual] Quick Resto provisioning failed:", e);
     return { id, pin: null, error: `Не удалось завести сотрудника в Quick Resto: ${quickRestoReason(e)}` };
@@ -161,9 +162,13 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
 
   const supabase = await createClient();
   const db = asLooseDb(supabase);
-  const [venue, employee] = await Promise.all([
-    supabase.rpc("get_active_venue_id"),
-    db
+  const venue = await supabase.rpc("get_active_venue_id");
+  const venueId = venue.data as string | null;
+  if (!venueId) return { userId: null, issuedPin: null, notice: null, error: "Не выбрано заведение" };
+  // ПИН и журнал заведения в Quick Resto пользователю не читаются (472) — сервером, за
+  // проверкой прав выше и в пределах активного заведения.
+  const [employee] = await Promise.all([
+    asLooseDb(createAdminClient())
       .from<{
         id: string;
         casual: boolean;
@@ -174,10 +179,9 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
       }>("payroll_employees")
       .select("id,casual,local_user_id,role_id,quickresto_pin,quickresto_provisioning")
       .eq("id", value.employeeId)
+      .eq("venue_id", venueId)
       .maybeSingle(),
   ]);
-  const venueId = venue.data as string | null;
-  if (!venueId) return { userId: null, issuedPin: null, notice: null, error: "Не выбрано заведение" };
   if (!employee.data?.casual || employee.data.local_user_id)
     return { userId: null, issuedPin: null, notice: null, error: "Подменный сотрудник не найден" };
   // Те же условия, что проверит база, — до создания учётной записи: откат
@@ -215,8 +219,9 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
         return { userId: null, issuedPin: null, notice: null, error: errorText(names.error, "Не удалось подготовить заведение в Quick Resto") };
     }
     try {
-      const { pin } = await provisionCasualQuickResto(value.employeeId);
+      const { pin, warning } = await provisionCasualQuickResto(value.employeeId);
       if (!employee.data.quickresto_pin) issuedPin = pin;
+      if (warning) notices.push(warning);
     } catch (e) {
       console.error("[convertCasualToStaff] Quick Resto provisioning failed:", e);
       const reason = quickRestoReason(e);
@@ -343,4 +348,37 @@ export async function dismissCasualEmployee(input: {
   revalidatePath("/people/payroll");
   revalidatePath("/schedule");
   return { done: pending === null, pending, error: null };
+}
+
+// ПИН подменного — тот, что выдан ему для Quick Resto: им же он входит в кассу и отмечается на
+// рабочей станции. Меняют те, кто меняет данные сотрудников (как ПИН штатного); в кассе его
+// меняют вручную. Занятый в заведении или не из 4 цифр отклоняет база (469) — её текст
+// показывается как есть. Значение ПИНа в журнал не пишется.
+//
+// Журнал заведения в Quick Resto хранит ПИН (шаг employee.pin): пока заведение не доведено,
+// ПИН не меняем — довод записал бы поверх свой; после — новый ПИН пишется и в журнал, чтобы
+// повторный проход не вернул старый. Очистить ПИН нельзя: без ПИНа повторное заведение
+// подобрало бы подменному новый ПИН в кассе.
+export async function updateCasualPin(input: {
+  employeeId: string;
+  pin: string | null;
+  /** ПИН, который видел пользователь: изменился с тех пор — отказ «обновите страницу». */
+  expectedPin: string | null;
+}): Promise<ActionResult> {
+  return actionResult(async () => {
+    const employeeId = z.string().uuid("Сотрудник не найден").parse(input.employeeId);
+    const pin = input.pin?.trim() ?? "";
+    if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — 4 цифры");
+    // Право, заведение, аренда и журнал заведения в Quick Resto, «ПИН не изменился» и запись
+    // ПИНа вместе с шагом employee журнала — одной функцией под блокировкой строки (473).
+    const supabase = await createClient();
+    const { error } = await asLooseDb(supabase).rpc("payroll_casual_set_pin", {
+      p_employee: employeeId,
+      p_pin: pin,
+      p_expected_pin: input.expectedPin ?? null,
+    });
+    if (error) throw new Error(errorText(error, "Не удалось сохранить ПИН"));
+    revalidatePath("/people/staff");
+    revalidatePath("/people/payroll", "layout");
+  }, "Не удалось сохранить ПИН");
 }

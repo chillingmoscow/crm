@@ -1,6 +1,7 @@
 "use server";
 
 import { errorText } from "@/lib/actions/error-text";
+import { pinRejectionReason } from "@/lib/people/pin-rejection";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasCustomMailerConfig, sendInvitationEmail } from "@/lib/people/invitations/mailer";
@@ -439,6 +440,8 @@ type ImportSummary = {
   skippedMissingRoleEmployees: number;
   skippedNoVenueEmployees: number;
   errors: string[];
+  /** Импортировано, но не целиком (например, ПИН кассы не сохранён). */
+  warnings: string[];
 };
 
 function isValidEmail(value: string | undefined | null): boolean {
@@ -1608,6 +1611,7 @@ export async function runQuickRestoImport(data: {
     skippedMissingRoleEmployees: 0,
     skippedNoVenueEmployees: 0,
     errors: [],
+    warnings: [],
   };
 
   const selectedVenueIdSet = new Set((data.selectedVenueExternalIds ?? []).map((id) => String(id)));
@@ -2167,21 +2171,31 @@ export async function runQuickRestoImport(data: {
           })
           .eq("id", localUserId);
 
-        // PIN кассы — venue-specific, кладётся в UVR (не в profiles).
+        // PIN кассы — venue-specific, кладётся в UVR (не в profiles). База не принимает ПИН не из
+        // 4 цифр или занятый в заведении (миграция 469): тогда сотрудник добавляется без нового
+        // ПИНа (у новой строки — пустой, у существующей — прежний), а в итог импорта уходит
+        // предупреждение — ПИН выдадут в карточке сотрудника.
         for (const localVenueId of localVenueIds) {
-          const { error: membershipError } = await adminClient
+          const membership = {
+            user_id: localUserId,
+            venue_id: localVenueId,
+            role_id: localRoleId,
+            status: "active",
+            invited_by: user.id,
+          };
+          let { error: membershipError } = await adminClient
             .from("user_venue_roles")
-            .upsert(
-              {
-                user_id: localUserId,
-                venue_id: localVenueId,
-                role_id: localRoleId,
-                status: "active",
-                invited_by: user.id,
-                terminal_pin: pin,
-              },
-              { onConflict: "user_id,venue_id" }
-            );
+            .upsert({ ...membership, terminal_pin: pin }, { onConflict: "user_id,venue_id" });
+          const pinReason = pin ? pinRejectionReason(membershipError) : null;
+          if (pinReason) {
+            ({ error: membershipError } = await adminClient
+              .from("user_venue_roles")
+              .upsert(membership, { onConflict: "user_id,venue_id" }));
+            if (!membershipError) {
+              const who = [name.firstName, name.lastName].filter(Boolean).join(" ") || `№${employee.id}`;
+              summary.warnings.push(`${who}: ПИН кассы не сохранён — ${pinReason}`);
+            }
+          }
           if (membershipError) {
             summary.errors.push(`Сотрудник ${employee.id}: ${errorText(membershipError, "не удалось добавить в заведение")}`);
           }
@@ -2226,7 +2240,7 @@ export async function runQuickRestoImport(data: {
       await adminClient.from("profiles").update({ active_venue_id: firstVenueId }).eq("id", user.id);
     }
 
-    const hasErrors = summary.errors.length > 0;
+    const hasErrors = summary.errors.length > 0 || summary.warnings.length > 0;
     const hasSkips =
       summary.skippedBlockedEmployees > 0 ||
       summary.skippedNoEmailEmployees > 0 ||

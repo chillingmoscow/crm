@@ -21,6 +21,7 @@ interface ImportSummary {
   skippedMissingRoleEmployees: number;
   skippedNoVenueEmployees: number;
   errors: string[];
+  warnings?: string[];
 }
 
 interface Props {
@@ -151,6 +152,17 @@ export function StepQuickRestoImport({
             <p>Склады: синхронизировано {summaryView.inventoryStoresSynced}</p>
             <p>Группы ингредиентов: синхронизировано {summaryView.inventoryGroupsSynced}</p>
             <p>Ингредиенты: синхронизировано {summaryView.inventoryProductsSynced}</p>
+            {summaryView.warnings && summaryView.warnings.length > 0 ? (
+              <div>
+                <p className="font-medium text-amber-700">Предупреждения:</p>
+                <ul className="list-disc pl-5">
+                  {summaryView.warnings.slice(0, 8).map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+                {summaryView.warnings.length > 8 ? <p>и ещё {summaryView.warnings.length - 8}</p> : null}
+              </div>
+            ) : null}
             {summaryView.errors.length > 0 ? (
               <div>
                 <p className="font-medium text-red-600">Ошибки:</p>

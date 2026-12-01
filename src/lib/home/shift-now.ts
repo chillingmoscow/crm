@@ -7,6 +7,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 
 import { getHomeContext } from "./context";
+import { markCountsForShift, type ArrivalMark } from "./shift-arrival";
 
 export type ShiftPerson = {
   shiftId: string;
@@ -19,7 +20,7 @@ export type ShiftPerson = {
   startsAt: string;
   endsAt: string;
   /**
-   * Отметка Quick Resto: `true` — отметился, `false` — смена началась, а
+   * Отметка прихода (табель или «Отметить приход» на станции): `true` — отметился, `false` — смена началась, а
    * отметки нет, `null` — не знаем (смена ещё не началась, нет права на
    * отметки или данные за день ещё не пришли).
    */
@@ -50,6 +51,17 @@ type TeamRow = {
   starts_at: string;
   ends_at: string;
 };
+type AttendanceRow = {
+  shift_id: string | null;
+  employee_id: string | null;
+  status: string;
+  business_date: string;
+  starts_at: string;
+  ends_at: string | null;
+};
+type StationMarkRow = { shift_id: string | null; employee_id: string; business_date: string; marked_at: string };
+/** Строки табеля, которые означают приход (как в 471 `station_home_shift`). */
+const ARRIVAL_STATUSES = new Set(["confirmed", "deviation", "open", "unplanned"]);
 type StaffRow = {
   user_id: string;
   first_name: string | null;
@@ -65,7 +77,8 @@ export function canSeeShiftNow(permissions: Set<string>): boolean {
 
 /**
  * «Смена сейчас» на главной: кто сегодня на смене по опубликованному графику,
- * кто из начавших смену не отметился в Quick Resto и оборот открытой смены.
+ * кто из начавших смену не отметился (табель или отметка станции) и оборот
+ * открытой смены.
  * Каждая часть — по своему праву; запросы идут параллельно. Отказ одной
  * части бросает исключение — блок покажет «не удалось загрузить», а
  * автообновление — «не удалось обновить», не выдавая старое за новое.
@@ -82,7 +95,7 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
   const seeTeam = can("schedule.view_all");
   const seeMarks = seeTeam && can("payroll.view");
 
-  const [team, staff, marks, source, sales] = await Promise.all([
+  const [team, staff, marks, stationMarks, source, sales] = await Promise.all([
     seeTeam
       ? (db.rpc("schedule_team_shifts", { p_from: from, p_to: to }) as Promise<{
           data: TeamRow[] | null;
@@ -97,8 +110,19 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
       : null,
     seeMarks
       ? db
-          .from<{ shift_id: string | null; employee_id: string | null; status: string }[]>("payroll_attendance")
-          .select("shift_id,employee_id,status")
+          .from<AttendanceRow[]>("payroll_attendance")
+          .select("shift_id,employee_id,status,business_date,starts_at,ends_at")
+          .eq("venue_id", ctx.venueId)
+          .eq("business_date", ctx.businessDay)
+          .limit(1000)
+      : null,
+    // Отметки станции («Отметить приход») — сразу, не дожидаясь загрузки дня в
+    // табель. Таблица закрыта от пользователей; право на отметки проверено выше.
+    seeMarks
+      ? asLooseDb(createAdminClient())
+          .from<StationMarkRow[]>("payroll_station_marks")
+          .select("shift_id,employee_id,business_date,marked_at")
+          .eq("account_id", ctx.accountId)
           .eq("venue_id", ctx.venueId)
           .eq("business_date", ctx.businessDay)
           .limit(1000)
@@ -123,23 +147,45 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           .maybeSingle()
       : null,
   ]);
-  for (const r of [team, staff, marks, source, sales]) if (r?.error) throw new Error(r.error.message);
+  for (const r of [team, staff, marks, stationMarks, source, sales]) if (r?.error) throw new Error(r.error.message);
 
   let people: ShiftPerson[] | null = null;
   if (team) {
     const byUser = new Map((staff?.data ?? []).map((s) => [s.user_id, s]));
-    // Отметка привязана к смене (`shift_id`), а если сверка её не связала —
-    // к сотруднику Quick Resto; его карточку в приложении ищем по связке.
-    const checkedShifts = new Set<string>();
-    const checkedEmployees = new Set<string>();
-    for (const m of marks?.data ?? []) {
-      if (m.status === "ignored") continue;
-      if (m.shift_id) checkedShifts.add(m.shift_id);
-      if (m.employee_id) checkedEmployees.add(m.employee_id);
-    }
-    const employeeUsers = await employeeUserIds(db, ctx.venueId, [...checkedEmployees]);
+    // Приход — строка табеля или отметка станции, по одному правилу с
+    // зарплатой (`markCountsForShift`): своя смена или отметка без смены того
+    // же сотрудника, пришедшая до конца смены (самой ранней его смене дня, которая
+    // кончается после отметки). В переходную неделю — и Quick Resto, и станция.
+    const arrivals: ArrivalMark[] = [
+      ...(marks?.data ?? [])
+        .filter((m) => ARRIVAL_STATUSES.has(m.status))
+        .map((m) => ({
+          shiftId: m.shift_id,
+          employeeId: m.employee_id,
+          businessDate: m.business_date,
+          at: m.starts_at,
+          endsAt: m.ends_at,
+        })),
+      ...(stationMarks?.data ?? []).map((m) => ({
+        shiftId: m.shift_id,
+        employeeId: m.employee_id,
+        businessDate: m.business_date,
+        at: m.marked_at,
+        endsAt: null,
+      })),
+    ];
+    // Карточку зарплаты в приложении ищем по связке с пользователем.
+    const userOf = await employeeUsers(db, ctx.venueId, [
+      ...new Set(arrivals.flatMap((m) => (m.employeeId && !m.shiftId ? [m.employeeId] : []))),
+    ]);
     const now = Date.now();
     const synced = !!source?.data?.synced_at;
+    const dayShifts = (team.data ?? []).filter((s) => {
+      const start = Date.parse(s.starts_at);
+      return start >= window.start && start < window.end;
+    }).map((s) => ({
+      id: s.id, startsAt: s.starts_at, endsAt: s.ends_at, userId: s.user_id, casualId: s.casual_id,
+    }));
     people = (team.data ?? [])
       // Смена этого рабочего дня — та, что в нём начинается. Смена без
       // сотрудника — не человек на смене: её видно в «Требует внимания».
@@ -154,8 +200,9 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           ? [person.first_name, person.last_name].filter(Boolean).join(" ") || "Сотрудник"
           : (s.casual_name ?? "Сотрудник");
         const started = Date.parse(s.starts_at) <= now;
-        const checked =
-          checkedShifts.has(s.id) || (!!s.user_id && employeeUsers.has(s.user_id));
+        const shift = { id: s.id, startsAt: s.starts_at, endsAt: s.ends_at, userId: s.user_id, casualId: s.casual_id };
+        const checked = arrivals.some((m) =>
+          markCountsForShift(m, shift, ctx.businessDay, (id) => userOf.get(id), dayShifts));
         return {
           shiftId: s.id,
           userId: s.user_id,
@@ -187,18 +234,18 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
   };
 }
 
-/** Пользователи приложения за сотрудниками ведомости (связка с Quick Resto). */
-async function employeeUserIds(
+/** Пользователи приложения за сотрудниками ведомости: id сотрудника → id пользователя. */
+async function employeeUsers(
   db: ReturnType<typeof asLooseDb>,
   venueId: string,
   employeeIds: string[],
-): Promise<Set<string>> {
-  if (!employeeIds.length) return new Set();
+): Promise<Map<string, string>> {
+  if (!employeeIds.length) return new Map();
   const { data, error } = await db
-    .from<{ local_user_id: string | null }[]>("payroll_employees")
-    .select("local_user_id")
+    .from<{ id: string; local_user_id: string | null }[]>("payroll_employees")
+    .select("id,local_user_id")
     .eq("venue_id", venueId)
     .in("id", employeeIds.slice(0, 200));
   if (error) throw new Error(error.message);
-  return new Set((data ?? []).flatMap((e) => (e.local_user_id ? [e.local_user_id] : [])));
+  return new Map((data ?? []).flatMap((e) => (e.local_user_id ? [[e.id, e.local_user_id] as const] : [])));
 }

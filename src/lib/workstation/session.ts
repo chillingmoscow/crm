@@ -391,3 +391,68 @@ async function signOutHere(supabase: Awaited<ReturnType<typeof createClient>>): 
     console.error("signOutHere: не удалось снять sb-* cookie", error instanceof Error ? error.message : error);
   }
 }
+
+export type StationCheckIn = {
+  status: "marked" | "already";
+  /** Время отметки (ISO). */
+  markedAt: string;
+  name: string;
+  gender: string | null;
+  /** Пояс заведения станции — время отметки показывается по нему. */
+  timezone: string | null;
+};
+
+/**
+ * «Отметить приход» по ПИНу на этой станции (ключ — из cookie). Вход того, кто
+ * работает за станцией, не трогает: ни сессии, ни cookie, ключ не меняется.
+ * Отказ (неверный ПИН, блокировка ввода) — `{ ok: false }` с текстом базы.
+ * ПИН никуда не пишется.
+ */
+export async function checkInByPin(
+  pin: string,
+): Promise<{ ok: true; mark: StationCheckIn } | { ok: false; error: string }> {
+  const station = await readStation();
+  if (!station) return { ok: false, error: "Станция не узнана" };
+  const { data, error } = await createAdminClient().rpc("workstation_check_in", {
+    p_station: station.stationId,
+    p_key_hash: hashSecret(station.secret),
+    p_pin: pin,
+    p_ip: clientIp(await headers()),
+  });
+  if (error) return { ok: false, error: errorText(error, "Не удалось отметить приход") };
+  const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  if (typeof row.error === "string") return { ok: false, error: row.error };
+  const status = row.status === "marked" || row.status === "already" ? row.status : null;
+  const markedAt = typeof row.markedAt === "string" ? row.markedAt : null;
+  if (!status || !markedAt) return { ok: false, error: "Не удалось отметить приход" };
+  return {
+    ok: true,
+    mark: {
+      status,
+      markedAt,
+      name: typeof row.name === "string" ? row.name : "",
+      gender: typeof row.gender === "string" ? row.gender : null,
+      timezone: typeof row.timezone === "string" && row.timezone ? row.timezone : null,
+    },
+  };
+}
+
+/**
+ * Отметка прихода того, кто только что вошёл на станцию своим ПИНом: база
+ * отмечает, только если у него сегодня есть неотмеченная смена и его приход
+ * считается по станции. Вход от этого не зависит: исключений не бросает,
+ * сбой только пишется в лог сервера.
+ */
+export async function checkInSelf(userId: string): Promise<void> {
+  try {
+    const station = await readStation();
+    if (!station) return;
+    const { error } = await createAdminClient().rpc("workstation_check_in_self", {
+      p_user: userId,
+      p_station: station.stationId,
+    });
+    if (error) console.error("workstation_check_in_self", error.code, error.message);
+  } catch (error) {
+    console.error("workstation_check_in_self", error instanceof Error ? error.message : error);
+  }
+}

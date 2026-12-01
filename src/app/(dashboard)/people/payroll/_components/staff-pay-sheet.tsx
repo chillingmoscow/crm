@@ -21,7 +21,7 @@ import { toKopecks } from "@/lib/format/amount";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { countRu } from "@/lib/format/plural";
 import { accrualRole, isShiftAccrual, shiftSalary } from "@/lib/payroll/accrual-view";
-import { attendanceRuleAtDate } from "@/lib/payroll/attendance";
+import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import { effectivePayModel, probationCut, selectRule, statementRows } from "@/lib/payroll/calculate";
 import { officialExpectedNote, officialPartLabel, officialPaymentLabel } from "@/lib/payroll/official";
 import {
@@ -47,6 +47,7 @@ import { PayrollTransferDrawer } from "./payroll-transfer-drawer";
 import { PayrollPaymentForm } from "@/app/(dashboard)/people/payroll/_components/payroll-payment-form";
 import paymentStyle from "@/app/(dashboard)/people/payroll/_components/payroll-payment-form.module.css";
 import { EmployeeConditionDrawer, type ConditionMode } from "./employee-pay-conditions";
+import { CasualPinDialog } from "./casual-pin-dialog";
 import { PayrollDetailDialog } from "./payroll-detail-dialog";
 
 /** Сколько строк раскрытой статьи видно до «Показать все». */
@@ -101,6 +102,7 @@ export function StaffPaySheet({
   onChange: () => Promise<void>;
 }) {
   const [condition, setCondition] = useState<ConditionMode | null>(null);
+  const [pinOpen, setPinOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [dayId, setDayId] = useState<string | null>(null);
@@ -159,6 +161,8 @@ export function StaffPaySheet({
   const canPay = can("payroll.pay") && can("finance.create_transaction");
   const canReview = can("payroll.review");
   const canConfigure = can("payroll.configure");
+  // ПИН подменного видит и меняет тот, кто меняет данные сотрудников (как ПИН штатного).
+  const canEditPin = Boolean(employee.casual) && can("people.edit_staff");
 
   const name = monthName(month);
   const earned = row?.earned ?? 0,
@@ -512,10 +516,25 @@ export function StaffPaySheet({
           employee={employee}
           month={month}
           canConfigure={canConfigure}
+          canEditPin={canEditPin}
           context={context}
           onEdit={setCondition}
+          onEditPin={() => setPinOpen(true)}
         />
       </ProfileSection>
+
+      {canEditPin && (
+        <CasualPinDialog
+          key={`${employee.id}:${employee.quickresto_pin ?? ""}:${pinOpen}`}
+          open={pinOpen}
+          onOpenChange={setPinOpen}
+          employeeId={employee.id}
+          employeeName={employee.name}
+          venueId={data.venueId}
+          pin={employee.quickresto_pin ?? null}
+          onSaved={onChange}
+        />
+      )}
 
       {shownCondition && (
         <EmployeeConditionDrawer
@@ -542,7 +561,7 @@ export function StaffPaySheet({
           <div className="flex flex-col">
             {isShiftAccrual(day) && (
               <p className="mb-2 text-xs text-muted-foreground">
-                {day.calculation_snapshot.source === "schedule" ? "Выход по опубликованному графику" : "Выход по отметке Quick Resto"}
+                {day.calculation_snapshot.source === "schedule" ? "Выход по опубликованному графику" : day.calculation_snapshot.source === "workstation" ? "Выход по отметке рабочей станции" : "Выход по отметке Quick Resto"}
               </p>
             )}
             {day.components
@@ -816,37 +835,47 @@ function Conditions({
   employee,
   month,
   canConfigure,
+  canEditPin,
   context,
   onEdit,
+  onEditPin,
 }: {
   data: PayrollData;
   employee: PayEmployee;
   month: string;
   canConfigure: boolean;
+  canEditPin: boolean;
   context: "staff" | "payroll";
   onEdit: (mode: ConditionMode) => void;
+  onEditPin: () => void;
 }) {
   const lastDay = new Date(new Date(`${shiftMonth(month, 1)}T12:00:00Z`).getTime() - 86400000)
     .toISOString()
     .slice(0, 10);
-  const rule = attendanceRuleAtDate(data.attendanceRules ?? [], employee.id, lastDay);
-  const withCode = Boolean(employee.casual && employee.quickresto_id !== null && employee.quickresto_pin);
+  const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from);
+  const withCode = Boolean(employee.casual && employee.quickresto_id !== null && (employee.has_quickresto_pin ?? employee.quickresto_pin));
   const fact =
-    rule?.source === "excluded"
+    source === "excluded"
       ? "Не участвует в зарплатном учёте"
+      : source === "workstation"
+        ? "По отметкам рабочей станции"
       : withCode
-        ? `По отметкам Quick Resto · PIN ${employee.quickresto_pin}`
-        : !employee.casual && rule?.source !== "schedule"
+        ? "По отметкам Quick Resto"
+        : !employee.casual && source !== "schedule"
           ? "По отметкам Quick Resto"
           : "По опубликованному графику";
   const factNote =
-    rule?.source === "excluded"
+    source === "excluded"
       ? "Начисления за работу отключены, прежняя история сохраняется."
+      : source === "workstation"
+        ? employee.casual
+          ? "Нет отметки — смена засчитывается по графику."
+          : "График задаёт план, отметка на рабочей станции подтверждает приход."
       : withCode
         ? "Нет отметки — смена засчитывается по графику."
         : employee.casual
           ? "Завершённая смена в графике считается отработанной."
-          : rule?.source === "schedule"
+          : source === "schedule"
             ? "Завершённая смена в графике считается отработанной."
             : "График задаёт план, отметка на кассе подтверждает выход.";
   const tenureStart = data.settings?.experience_starts_on ?? data.experienceStartsOn;
@@ -884,6 +913,19 @@ function Conditions({
           <button type="button" className={link} onClick={() => onEdit("attendance")}>Изменить</button>
         ) : null,
     },
+    // ПИН подменного — тот, что выдан ему для кассы: им же он отмечается на рабочей станции.
+    ...(canEditPin
+      ? [{
+          label: "ПИН",
+          value: employee.quickresto_pin ? (
+            <span className="font-mono tabular-nums">{employee.quickresto_pin}</span>
+          ) : (
+            <span className="text-muted-foreground">Не задан</span>
+          ),
+          note: "ПИН кассы и рабочей станции — меняйте в обоих",
+          action: <button type="button" className={link} onClick={onEditPin}>Изменить</button>,
+        }]
+      : []),
     {
       label: "Надбавка за стаж",
       value: tenureStart ? `С ${fullDate(tenureStart)}` : "Дата начала не назначена",

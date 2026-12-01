@@ -7,9 +7,9 @@ import ts from 'typescript';
 
 // Execute the actual orchestrator with closed dependency boundaries. No live
 // environment, credentials, database client or HTTP transport enter this VM.
-async function harness({ master = false, reuse = false, failAfter = '' } = {}) {
+async function harness({ master = false, reuse = false, failAfter = '', venueTaken = new Set<string>(), prepared = '', existing = [] as Record<string, unknown>[] } = {}) {
   const writes: string[] = [];
-  const employees: Record<string, unknown>[] = [];
+  const employees: Record<string, unknown>[] = [...existing];
   const guests: Record<string, unknown>[] = reuse ? [{ id: 201, firstName: 'QA', lastName: 'Test', tokens: [{ key: '+79990000000' }], customerGroup: { id: 5 } }] : [];
   const contacts: Record<string, unknown>[] = reuse ? [{ id: 501, type: 'phoneNumber', value: '+79990000000' }] : [];
   const stores = new Map<number, Record<string, unknown>[]>();
@@ -18,7 +18,7 @@ async function harness({ master = false, reuse = false, failAfter = '' } = {}) {
   const hire = {
     id: 'hire-qa', account_id: 'account-qa', candidate_id: 'candidate-qa', target_user_id: 'user-qa', existing_user: false, actor_id: 'actor-qa', state: 'reserved',
     input: { venue_id: 'venue-qa', role_id: 'role-qa', first_name: 'QA', last_name: 'Test', employment_date: '2026-10-30', attendance_source: 'quickresto' },
-    provisioning: {} as Record<string, {state: string; id?: number; pin?: string}>,
+    provisioning: (prepared ? { employee: { state: 'prepared', pin: prepared } } : {}) as Record<string, {state: string; id?: number; pin?: string}>,
   };
   function interrupt(key: string) { if (fail === key) { fail = ''; throw new Error('Connection lost after remote commit'); } }
   function query(table: string) {
@@ -59,7 +59,8 @@ async function harness({ master = false, reuse = false, failAfter = '' } = {}) {
       assert.equal(fn, 'candidate_finish_hire');
       for (const key of ['employee', 'guest', 'bonus']) assert.equal(hire.provisioning[key]?.state, 'done');
       assert.ok(door && user);
-      assert.equal(hire.provisioning.employee.pin, employees[0].pin);
+      // Приём без ПИНа — только когда восстановленный сотрудник кассы с занятым ПИНом.
+      if (hire.provisioning.employee.pin !== undefined) assert.equal(hire.provisioning.employee.pin, employees[0].pin);
       finishes++; hire.state = 'complete'; return { data: 'user-qa', error: null };
     },
     auth: { admin: {
@@ -118,6 +119,15 @@ async function harness({ master = false, reuse = false, failAfter = '' } = {}) {
     '@/app/(dashboard)/inventory/actions-shared': { getConnection: async () => ({ login: 'qa', password_encrypted: 'qa' }), withBackOfficeSession: async ({run}: {run: (value: string) => unknown}) => run('qa-only') },
     '@/lib/integrations/quickresto/client': client,
     './schema': { normalizePhone: (value: string) => value.replace(/\D/g, '') },
+    './jobs': { enqueueChatInvites: async () => {} },
+  };
+  // Занятые в заведении ПИНы — из базы; подбор — настоящий (pin.ts).
+  const pinModule = await load('../people/pin.ts');
+  await pinModule.evaluate();
+  const pickFreePin = pinModule.namespace.pickFreePin as (taken: ReadonlySet<string>, random: () => number) => string;
+  modules['../people/pin-taken'] = {
+    venueTakenPins: async (venueId: string) => { assert.equal(venueId, 'venue-qa'); return new Set(venueTaken); },
+    pickFreePinSecure: (taken: ReadonlySet<string>) => pickFreePin(taken, Math.random),
   };
   async function load(file: string): Promise<vm.SourceTextModule> {
     const code = ts.transpileModule(await readFile(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
@@ -164,4 +174,32 @@ test('ambiguous guest creation without a confirmed phone stops instead of matchi
  const h=await harness({failAfter:'guest'}); await assert.rejects(h.run(),/Connection lost/);
  await assert.rejects(h.run(),/не подтверждён/);
  assert.equal(h.writes.filter(key=>key==='guest').length,1);assert.equal(h.finishes,0);
+});
+
+// Свободен только 4821: остальные 1000–9999 заняты в заведении.
+const venueTakenExcept = (free: string) => {
+  const taken = new Set<string>();
+  for (let i = 1000; i < 10000; i++) taken.add(String(i));
+  taken.delete(free);
+  return taken;
+};
+test('hire PIN is free in the venue too, not only in Quick Resto', async () => {
+  const h = await harness({ venueTaken: venueTakenExcept('4821') }); await h.run();
+  assert.equal(h.hire.provisioning.employee.pin, '4821');
+  assert.equal(h.finishes, 1);
+});
+test('a prepared PIN taken in the venue meanwhile is replaced before the Quick Resto create', async () => {
+  const h = await harness({ venueTaken: venueTakenExcept('4821'), prepared: '5555' }); await h.run();
+  assert.equal(h.hire.provisioning.employee.pin, '4821');
+  assert.equal(h.writes.filter((key) => key === 'employee').length, 1);
+});
+test('a prepared PIN taken in the venue: an employee created with it by an earlier attempt is reused, not duplicated', async () => {
+  const h = await harness({
+    venueTaken: new Set(['5555']), prepared: '5555',
+    existing: [{ id: 101, pin: '5555', firstName: 'QA', lastName: 'Test' }],
+  });
+  await h.run();
+  assert.equal(h.writes.filter((key) => key === 'employee').length, 0);
+  assert.deepEqual(h.hire.provisioning.employee, { state: 'done', id: 101 });
+  assert.equal(h.finishes, 1);
 });

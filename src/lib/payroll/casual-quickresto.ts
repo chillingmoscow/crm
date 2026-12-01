@@ -1,5 +1,4 @@
 import "server-only";
-import { randomInt } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { decryptSecret } from "@/lib/integrations/crypto";
@@ -14,6 +13,7 @@ import {
 } from "@/lib/integrations/quickresto/client";
 import { runProvisionStep, type ProvisionStep } from "../candidates/provision-state";
 import { splitCasualName } from "./casual-name";
+import { pickFreePinSecure, venueTakenPins } from "../people/pin-taken";
 
 // A casual worker gets only a Quick Resto employee (name, role, PIN) and the
 // warehouse links of the venue. No guest, bonus account or chats: those belong
@@ -60,7 +60,13 @@ const fullName = (row: Obj) =>
     .trim()
     .toLocaleLowerCase("ru");
 
-export async function provisionCasualQuickResto(employeeId: string): Promise<{ pin: string }> {
+/**
+ * `pin: null` + `warning` — подменного связали с живым сотрудником кассы, но его ПИН в
+ * заведении уже занят (469): связь сохранена без ПИНа, ПИН выдают в карточке подменного.
+ */
+export type CasualProvisionResult = { pin: string | null; warning?: string };
+
+export async function provisionCasualQuickResto(employeeId: string): Promise<CasualProvisionResult> {
   const db = asLooseDb(createAdminClient());
   const claim = checked(
     await db.rpc("payroll_casual_claim_quickresto", { p_employee_id: employeeId }),
@@ -228,19 +234,33 @@ export async function provisionCasualQuickResto(employeeId: string): Promise<{ p
         await save();
       }
     }
-    if (!steps.employee?.pin) {
-      const used = new Set((await allEmployees()).map((e) => String(e.pin ?? "")));
-      let pin = "";
-      for (let i = 0; i < 100 && !pin; i++) {
-        const p = String(randomInt(1000, 10000));
-        if (!used.has(p)) pin = p;
+    // ПИНы, занятые в заведении (469 не примет такой же), — перед самым созданием в кассе:
+    // ПИН из журнала прошлой попытки мог за это время занять кто-то другой. Свой ПИН
+    // подменного (уже сохранённый) занятым не считается.
+    const venueTaken = await venueTakenPins(claim.venue_id, db);
+    if (claim.quickresto_pin) venueTaken.delete(claim.quickresto_pin);
+    const desiredName = `${firstName} ${lastName}`.toLocaleLowerCase("ru");
+    // Прежде чем заменить занятый ПИН из журнала — поискать в кассе сотрудника, которого
+    // прошлая попытка могла создать с ним (по ПИНу и имени): найден один — он и есть, второго
+    // не заводим (его ПИН в заведении занят — подменного свяжут без ПИНа, ниже).
+    if (steps.employee?.state === "prepared" && steps.employee.pin && venueTaken.has(steps.employee.pin)) {
+      const old = steps.employee.pin;
+      const created = (await allEmployees()).filter(
+        (e) => e.deleted !== true && String(e.pin ?? "") === old && fullName(e) === desiredName,
+      );
+      if (created.length === 1) {
+        steps.employee = { state: "done", id: Number(created[0].id), pin: old };
+        await save();
       }
-      if (!pin) throw new Error("Не удалось подобрать свободный PIN");
+    }
+    if (!steps.employee?.pin || (steps.employee.state === "prepared" && venueTaken.has(steps.employee.pin))) {
+      // Свободный и в кассе, и в заведении.
+      const used = new Set([...(await allEmployees()).map((e) => String(e.pin ?? "")), ...venueTaken]);
+      const pin = pickFreePinSecure(used);
       steps.employee = { state: "prepared", pin };
       await save();
     }
     const pin = steps.employee.pin!;
-    const desiredName = `${firstName} ${lastName}`.toLocaleLowerCase("ru");
     const qrEmployeeId = await step(
       "employee",
       () =>
@@ -268,7 +288,13 @@ export async function provisionCasualQuickResto(employeeId: string): Promise<{ p
       },
     );
     // Link right away: marks made with the new PIN must reach this worker.
-    await save({ quickresto_id: qrEmployeeId, quickresto_pin: pin });
+    // Связали с уже живым сотрудником кассы, а его ПИН в заведении занят другим — связь
+    // сохраняем без ПИНа (иначе база отклонит запись), ПИН выдают в карточке подменного.
+    const pinTaken = venueTaken.has(pin);
+    await save({ quickresto_id: qrEmployeeId, quickresto_pin: pinTaken ? null : pin });
+    const warning = pinTaken
+      ? "ПИН сотрудника в Quick Resto уже занят в заведении другим человеком — подменный связан без ПИНа. Выдайте ему новый ПИН в карточке и поменяйте его в кассе"
+      : undefined;
 
     const role = checked(
       await db.from<{ name: string }>("roles").select("name").eq("id", claim.role_id).single(),
@@ -308,7 +334,7 @@ export async function provisionCasualQuickResto(employeeId: string): Promise<{ p
     }
     ledger.complete = true;
     await save({ quickresto_lease_until: null });
-    return { pin };
+    return pinTaken ? { pin: null, warning } : { pin };
   } catch (e) {
     await db
       .from("payroll_employees")

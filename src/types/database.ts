@@ -3081,6 +3081,45 @@ export type Database = {
         }
         Relationships: []
       }
+      payroll_station_marks: {
+        Row: {
+          account_id: string
+          business_date: string
+          created_by: string | null
+          employee_id: string
+          fact_id: number
+          id: string
+          marked_at: string
+          shift_id: string | null
+          station_id: string
+          venue_id: string
+        }
+        Insert: {
+          account_id: string
+          business_date: string
+          created_by?: string | null
+          employee_id: string
+          fact_id?: never
+          id?: string
+          marked_at?: string
+          shift_id?: string | null
+          station_id: string
+          venue_id: string
+        }
+        Update: {
+          account_id?: string
+          business_date?: string
+          created_by?: string | null
+          employee_id?: string
+          fact_id?: never
+          id?: string
+          marked_at?: string
+          shift_id?: string | null
+          station_id?: string
+          venue_id?: string
+        }
+        Relationships: []
+      }
       permissions: {
         Row: {
           code: string
@@ -4401,6 +4440,14 @@ export type Database = {
       }
       workstation_activate: {
         Args: { p_code_hash: string; p_ip: string | null; p_key_hash: string }
+        Returns: Json
+      }
+      workstation_check_in: {
+        Args: { p_ip: string | null; p_key_hash: string; p_pin: string; p_station: string }
+        Returns: Json
+      }
+      workstation_check_in_self: {
+        Args: { p_station: string; p_user: string }
         Returns: Json
       }
       workstation_context: { Args: never; Returns: Json }

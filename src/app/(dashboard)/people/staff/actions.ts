@@ -8,8 +8,12 @@ import { genderSchema, type Gender } from "@/lib/people/gender";
 
 import {
   createClient,
+  getCachedActiveAccountId,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
+import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { pickFreePinSecure, quickRestoTakenPins, venueTakenPins } from "@/lib/people/pin-taken";
+import { restoredPinWarning } from "@/lib/people/pin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasCustomMailerConfig, sendInvitationEmail } from "@/lib/people/invitations/mailer";
 import { revalidatePath } from "next/cache";
@@ -290,7 +294,8 @@ export async function changeStaffDocument(input: {
   return { paths: result.data as string[], error: null };
 }
 
-// PIN кассы — venue-specific, лежит на UVR.
+// ПИН кассы и рабочей станции — venue-specific, лежит на UVR. Не из 4 цифр или занятый в
+// заведении база не примет (469): её текст («Этот ПИН уже занят в заведении») — как есть.
 export async function updateStaffTerminalPin(
   uvrId: string,
   pin: string | null,
@@ -303,10 +308,38 @@ export async function updateStaffTerminalPin(
     .update({ terminal_pin: trimmed })
     .eq("id", uvrId)
     .select("id");
-  if (error) return { error: errorText(error, "Не удалось сохранить PIN кассы") };
-  if (!updated?.length) return { error: "PIN кассы не сохранён: нет права или сотрудник уже не в заведении" };
+  if (error) return { error: errorText(error, "Не удалось сохранить ПИН") };
+  if (!updated?.length) return { error: "ПИН не сохранён: нет права или сотрудник уже не в заведении" };
   revalidatePath("/people/staff");
   return { error: null };
+}
+
+/**
+ * Свободный ПИН для сотрудника или подменного заведения: не занят ни у кого в заведении и
+ * ни у кого в кассе Quick Resto. Занятые ПИНы читает только сервер — клиент получает один
+ * свободный. Сохраняется он вместе с карточкой, как ПИН, введённый вручную.
+ */
+export async function generateStaffPin(venueId: string): Promise<ActionResult<string>> {
+  return actionResult(async () => {
+    const supabase = await createClient();
+    const [can, accountId, venue] = await Promise.all([
+      getCachedPermissionChecker(),
+      getCachedActiveAccountId(),
+      supabase.rpc("get_active_venue_id"),
+    ]);
+    if (!can("people.edit_staff")) throw new Error("Нет права редактировать сотрудников");
+    if (!accountId || !venueId || venue.data !== venueId) throw new Error("Выберите заведение");
+    const [inVenue, inQuickResto] = await Promise.all([
+      venueTakenPins(venueId),
+      quickRestoTakenPins(accountId).catch((error) => {
+        console.error("[generateStaffPin] Quick Resto:", error);
+        throw new Error(
+          "Quick Resto не ответил — не удалось проверить, свободен ли ПИН в кассе. Повторите позже или введите ПИН вручную",
+        );
+      }),
+    ]);
+    return pickFreePinSecure(new Set([...inVenue, ...inQuickResto]));
+  }, "Не удалось подобрать ПИН. Попробуйте ещё раз");
 }
 
 export async function inviteStaff(data: {
@@ -1048,13 +1081,20 @@ export async function retryStaffTermination(uvrId:string) {
  */
 export async function restoreStaff(
   uvrId: string
-): Promise<{ error: string | null }> {
+): Promise<{ error: string | null; warning?: string | null }> {
   const supabase = await createClient();
+  // ПИН до возврата: если его за это время выдали другому, база (469) сбросит его при
+  // возврате — тогда предупреждаем. Читаем ключом сервиса: ПИН не в пользовательском доступе.
+  const admin = asLooseDb(createAdminClient());
+  const pinOf = async () =>
+    (await admin.from<{ terminal_pin: string | null }>("user_venue_roles").select("terminal_pin").eq("id", uvrId).maybeSingle())
+      .data?.terminal_pin ?? null;
+  const pinBefore = await pinOf();
   const { data, error } = await asLooseDb(supabase).rpc("staff_begin_restore", { p_uvr: uvrId });
   if (error) return { error: errorText(error, "Не удалось вернуть сотрудника") };
   try {
     await processStaffRestore(String(data));
-    const status = await asLooseDb(createAdminClient()).from<{ state: string; error: string | null }>("staff_restorations")
+    const status = await admin.from<{ state: string; error: string | null }>("staff_restorations")
       .select("state,error").eq("id", data).single();
     if (status.error || status.data?.state !== "complete")
       throw new Error(status.data?.error ?? "Возврат ещё выполняется. Состояние доступно в карточке сотрудника");
@@ -1063,7 +1103,7 @@ export async function restoreStaff(
     return { error: errorText(e, "Сотрудник не возвращён. Проверьте карточку сотрудника") };
   }
   revalidatePath("/people/staff");
-  return { error: null };
+  return { error: null, warning: restoredPinWarning(pinBefore, await pinOf()) };
 }
 
 export async function getFiredStaff(venueId: string): Promise<FiredStaffMember[]> {

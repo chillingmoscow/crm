@@ -55,6 +55,7 @@ import { bankReconciliationAuditSpecs } from "./bank-reconciliation";
 import { writeoffAuditSpecs } from "./writeoffs";
 import { payrollOfficialAuditSpecs } from "./payroll-official";
 import { payrollPayoutAuditSpecs } from "./payroll-payout";
+import { checkInPhrase } from "./payroll-attendance-text";
 import { ChangeLines } from "./change-lines";
 import { countRu } from "@/lib/format/plural";
 import { monthLabel } from "@/lib/sales/format";
@@ -708,12 +709,17 @@ const SPECS: Record<string, AuditEventSpec> = {
   "payroll.attendance_source.changed": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>изменил(а) источник факта работы · {String(e.details.employee_name)}</>,
-    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{e.details.source==="excluded"?"Не учитывать в зарплате":e.details.source==="schedule"?"Опубликованный график":"Quick Resto"} · с {String(e.details.valid_from)}</p><p>{String(e.details.reason??"")}</p></div>,
+    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{e.details.source==="excluded"?"Не учитывать в зарплате":e.details.source==="schedule"?"Опубликованный график":e.details.source==="workstation"?"Рабочая станция":"Quick Resto"} · с {String(e.details.valid_from)}</p><p>{String(e.details.reason??"")}</p></div>,
   },
   "payroll.attendance.reviewed": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>{e.details.status==="ignored"?"исключил(а) выход из расчёта":"подтвердил(а) выход"} · {String(e.details.employee_name??"Сотрудник")}</>,
-    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{formatDate(e.details.business_date)} · отметка Quick Resto</p><p>{String(e.details.reason??"")}</p></div>,
+    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{formatDate(e.details.business_date)} · отметка прихода</p><p>{String(e.details.reason??"")}</p></div>,
+  },
+  "payroll.attendance.checked_in": {
+    icon:CheckCheck,iconClass:"bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+    buildHeadline:e=><>{checkInPhrase(e.details,!!e.actor).text}</>,
+    buildDetails:e=>{const {lines}=checkInPhrase(e.details,!!e.actor);return lines.length?<p className="text-xs text-muted-foreground">{lines.join(" · ")}</p>:null;},
   },
   "payroll.missing_shift.reviewed": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",

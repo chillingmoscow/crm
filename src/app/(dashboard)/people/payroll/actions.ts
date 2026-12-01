@@ -1,13 +1,15 @@
 "use server";
+import { chunk } from "@/lib/supabase/fetch-all";
 import { payrollMonthRange } from "@/lib/payroll/month-range";
 import { slimOverviewAccrual } from "@/lib/payroll/accrual-slim";
 import { queuePayroll } from "@/lib/payroll/sync";
 import { normalizeOfficialExpected, type OfficialExpectedRow } from "@/lib/payroll/official-expected";
-import { attendanceReviewRows, needsAttendanceReview } from "@/lib/payroll/attendance-review-rows";
+import { attendanceReviewRows, countsInAttendanceAttention, needsAttendanceReview } from "@/lib/payroll/attendance-review-rows";
 import { validateRates, tipBatch, tipMatch } from "@/lib/payroll/calculate";
 import { validDate, addDays, businessDate } from "@/lib/sales/time";
 import type {
   AdeskSync,
+  AttendanceSource,
   PayrollData,
   PaySettings,
   Payment,
@@ -34,6 +36,7 @@ async function loadEmployeePayrollImpl(userId: string): Promise<PayrollData> {
  */
 async function loadAttendanceAttentionImpl(
   months: string[],
+  { home = false }: { home?: boolean } = {},
 ): Promise<{ month: string; count: number }[]> {
   const list = z.array(z.string().regex(/^\d{4}-\d{2}$/)).min(1).max(3).parse([...new Set(months)]).sort();
   const s = await scope();
@@ -78,7 +81,10 @@ async function loadAttendanceAttentionImpl(
   const closed = new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7)));
   return list.map((month) => ({
     month,
-    count: closed.has(month) ? 0 : attendanceReviewRows(input, month).filter(needsAttendanceReview).length,
+    count: closed.has(month) ? 0 : attendanceReviewRows(input, month)
+      // Главная показывает отметки станции без смены отдельным пунктом — там их не считаем
+      // второй раз; уведомления «Расписания» и «Зарплаты» совпадают со списком «На проверке».
+      .filter(home ? countsInAttendanceAttention : needsAttendanceReview).length,
   }));
 }
 
@@ -158,14 +164,33 @@ async function loadPayrollData(
   const manager = s.permissions.includes("payroll.view");
   const single = employeeUserId !== undefined;
   const employeesRequest = (async () => {
+    // ПИН подменного (и журнал заведения в Quick Resto, где он тоже есть) пользователю не
+    // читается (472): строки — его клиентом под RLS, ПИН — сервером, и в браузер он уходит
+    // только тому, кто меняет данные сотрудников (как в списке сотрудников).
     let query = s.db
       .from<PayrollData["employees"]>("payroll_employees")
-      .select("*")
+      .select(PAYROLL_EMPLOYEE_COLUMNS)
       .eq("venue_id", s.venueId);
     if (single) query = query.eq("local_user_id", employeeUserId);
     const { data, error } = await query;
     if (error) throw new Error(error.message);
-    const employees = data ?? [];
+    const casualIds = (data ?? []).filter((e) => e.casual).map((e) => e.id);
+    const pins = new Map<string, string | null>();
+    for (const ids of chunk(casualIds, 200)) {
+      const r = await s.admin
+        .from<{ id: string; quickresto_pin: string | null }[]>("payroll_employees")
+        .select("id,quickresto_pin")
+        .eq("venue_id", s.venueId)
+        .in("id", ids);
+      if (r.error) throw new Error(r.error.message);
+      for (const row of r.data ?? []) pins.set(row.id, row.quickresto_pin);
+    }
+    const showPins = s.permissions.includes("people.edit_staff");
+    const employees = (data ?? []).map((e) => ({
+      ...e,
+      has_quickresto_pin: Boolean(pins.get(e.id)),
+      quickresto_pin: showPins ? (pins.get(e.id) ?? null) : null,
+    }));
     const profileIds = [...new Set(employees.flatMap((e) => e.local_user_id ? [e.local_user_id] : []))];
     if (!profileIds.length) return employees;
     const photos = await s.client.from("profiles").select("id,avatar_url").in("id", profileIds);
@@ -724,6 +749,15 @@ async function queueDecidedDays(
     );
   if (dates.length) await queuePayroll(s.accountId, s.venueId, dates);
 }
+/**
+ * Колонки payroll_employees, открытые пользователю (472): все, кроме ПИНа подменного и журнала Quick Resto.
+ * Список ручной: новую колонку payroll_employees добавить и сюда, и в её миграции —
+ * `grant select (<колонка>) on public.payroll_employees to anon, authenticated` (иначе «Зарплата»
+ * её не увидит, а `select("*")` пользовательским клиентом падает с permission denied).
+ */
+const PAYROLL_EMPLOYEE_COLUMNS =
+  "id,account_id,venue_id,quickresto_id,name,local_user_id,role_name,model_id,hired_on,experience_offset_months,active,opening_balance,opening_confirmed,role_id,quickresto_guest_id,quickresto_bonus_account_id,casual,quickresto_lease_until,payout_schedule";
+
 export async function refreshPayroll(from: string, to: string) {
   const s = await scope("payroll.sync");
   const sales = await s.admin
@@ -1201,7 +1235,7 @@ export async function requeuePayrollFrom(from:string) {
  await queueChangedConditions(s,from);
 }
 
-async function setPayrollAttendanceSourceImpl(employeeId:string,source:"quickresto"|"schedule"|"excluded",from:string,reason:string,expectedRuleId:string|null) {
+async function setPayrollAttendanceSourceImpl(employeeId:string,source:AttendanceSource,from:string,reason:string,expectedRuleId:string|null) {
  const s=await scope("payroll.configure");
  if(!validDate(from))throw new Error("Укажите дату начала действия");
  const result=await s.db.rpc("payroll_set_attendance_source",{p_employee_id:employeeId,p_source:source,p_valid_from:from,p_reason:reason,p_expected_rule_id:expectedRuleId});
@@ -1222,8 +1256,8 @@ export async function loadPayrollOverview(month?: string) {
 export async function loadEmployeePayroll(userId: string) {
   return actionResult(() => loadEmployeePayrollImpl(userId), "Не удалось загрузить зарплату сотрудника");
 }
-export async function loadAttendanceAttention(months: string[]) {
-  return actionResult(() => loadAttendanceAttentionImpl(months), "Не удалось загрузить отметки на проверке");
+export async function loadAttendanceAttention(months: string[], options: { home?: boolean } = {}) {
+  return actionResult(() => loadAttendanceAttentionImpl(months, { home: options.home === true }), "Не удалось загрузить отметки на проверке");
 }
 export async function loadStatementExportData(month: string) {
   return actionResult(() => loadStatementExportDataImpl(month), "Не удалось подготовить выгрузку ведомости");
@@ -1278,7 +1312,7 @@ export async function assignPayrollPosition(employeeId: string, roleId: string, 
 }
 export async function setPayrollAttendanceSource(
   employeeId: string,
-  source: "quickresto" | "schedule" | "excluded",
+  source: AttendanceSource,
   from: string,
   reason: string,
   expectedRuleId: string | null,

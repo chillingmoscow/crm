@@ -42,7 +42,9 @@ import { Label } from "@/components/ui/label";
 import { attendanceLabels, type PayrollData } from "@/lib/payroll/types";
 import {
   attendanceDecisionBlock,
+  attendanceExplanation,
   attendanceReviewRows,
+  attendanceStatusLabel,
   needsAttendanceReview,
   type AttendanceDecision,
   type AttendanceReviewRow,
@@ -82,7 +84,7 @@ function presets(rows: Row[], decision: AttendanceDecision): string[] {
   const kind = kinds.size === 1 ? [...kinds][0] : "mixed";
   if (decision === "confirm")
     return kind === "shift"
-      ? ["Работа без отметки в Quick Resto"]
+      ? ["Работа без отметки"]
       : kind === "unplanned"
         ? ["Выход на замену", "Подработка вне графика, согласовано", "Смену не внесли в график"]
         : ["Проверено, выход верный"];
@@ -93,40 +95,12 @@ function presets(rows: Row[], decision: AttendanceDecision): string[] {
       : ["Ошибочная отметка", "Выхода в этот день не было"];
 }
 
-/** Что значит строка для зарплаты и что с ней сделать. */
-function explanation(row: Row): string {
-  if (row.awaitingSource)
-    return "Данные Quick Resto за этот день ещё не получены. Отсутствие данных не означает невыход: решение станет доступно после загрузки.";
-  if (row.noShow) return "Невыход подтверждён: смена не оплачивается.";
-  if (row.plannedShift)
-    return row.status === "confirmed"
-      ? "Выход засчитан по графику и оплачивается."
-      : "Смена в графике есть, а отметки в Quick Resto нет. Пока решения нет, смена не оплачивается. Подтвердите выход, если сотрудник работал, или «Не учитывать», если он не вышел.";
-  const a = row.attendance;
-  if (!a) return "";
-  if (a.status === "ignored") return "Отметка исключена: выход не оплачивается.";
-  if (a.status === "confirmed")
-    return a.reviewed_by
-      ? "Выход подтверждён и оплачивается."
-      : "Отметка совпала с графиком, выход оплачивается.";
-  if (a.status === "unplanned")
-    return "В Quick Resto есть отметка, а смены в опубликованном графике нет. Выход уже идёт в зарплату. Подтвердите его, если это замена или подработка, или «Не учитывать», если отметка ошибочная.";
-  if (a.status === "unlinked")
-    return "Сотрудник Quick Resto не связан с сотрудником в Sheerly, поэтому начисление за день ждёт. Свяжите его в карточке сотрудника: отметка пересчитается сама.";
-  if (a.status === "open" || !a.ends_at)
-    return "Смена в Quick Resto не закрыта, поэтому начисление за день ждёт. Закройте смену на кассе: отметка обновится сама. Если отметка ошибочная, выберите «Не учитывать».";
-  return a.issue?.includes("границ")
-    ? "Отметка выходит за границы рабочего дня, поэтому начисление ждёт решения. Подтвердите выход, если сотрудник работал, или «Не учитывать»."
-    : "К отметке подходит несколько смен в графике. Выход оплачивается; подтвердите его или «Не учитывать», если отметка ошибочная.";
-}
-
 function statusView(row: Row): { label: string; tone: StatusTone } {
-  if (row.noShow) return { label: "Невыход подтверждён", tone: "neutral" };
-  if (row.awaitingSource) return { label: "Ожидаем данные", tone: "neutral" };
-  if (row.plannedShift && row.status === "confirmed")
-    return { label: "Засчитана", tone: "success" };
+  const label = attendanceStatusLabel(row, attendanceLabels);
+  if (row.noShow || row.awaitingSource) return { label, tone: "neutral" };
+  if (row.plannedShift && row.status === "confirmed") return { label, tone: "success" };
   return {
-    label: attendanceLabels[row.status],
+    label,
     tone:
       row.status === "confirmed"
         ? "success"
@@ -314,7 +288,11 @@ export function AttendanceReview({
               <span className="block font-medium">{row.original.employee}</span>
               <span className="block text-xs text-muted-foreground">
                 {row.original.role}
-                {row.original.attendance?.source === "schedule" ? " · по графику" : ""}
+                {row.original.attendance?.source === "schedule"
+                  ? " · по графику"
+                  : row.original.attendance?.source === "workstation"
+                    ? " · рабочая станция"
+                    : ""}
               </span>
             </span>
           </span>
@@ -596,7 +574,7 @@ export function AttendanceReview({
           {row?.issue ? (
             <p className="rounded-lg bg-muted p-3 text-sm">{row.issue}</p>
           ) : null}
-          {row ? <p className="text-sm text-muted-foreground">{explanation(row)}</p> : null}
+          {row ? <p className="text-sm text-muted-foreground">{attendanceExplanation(row)}</p> : null}
           {drawerDecisions.length ? (
             <ReasonField
               id="attendance-reason"

@@ -1,8 +1,11 @@
 "use client";
 
+import { useEffect } from "react";
+
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { ActionResult } from "@/lib/actions/result";
+import { CHECK_IN_EVENT } from "@/lib/workstation/check-in-text";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
@@ -12,11 +15,18 @@ import { BlockFrame, useBlockData } from "./block-frame";
 
 /**
  * «Смена сейчас»: кто сегодня работает по опубликованному графику — аватар,
- * имя, должность и время смены, статус прихода (отметки из Quick Resto).
- * Статусы пересчитываются при каждом обновлении блока (раз в минуту).
+ * имя, должность и время смены, статус прихода (отметки табеля и станции).
+ * Статусы пересчитываются при каждом обновлении блока (раз в минуту) и сразу
+ * после «Отметить приход» на станции.
  */
 export function ShiftBlock({ initial, className }: { initial: ActionResult<ShiftBlockData>; className?: string }) {
   const state = useBlockData(initial, refreshShiftBlock);
+  const { retry } = state;
+  useEffect(() => {
+    const onCheckIn = () => void retry();
+    window.addEventListener(CHECK_IN_EVENT, onCheckIn);
+    return () => window.removeEventListener(CHECK_IN_EVENT, onCheckIn);
+  }, [retry]);
 
   return (
     <BlockFrame

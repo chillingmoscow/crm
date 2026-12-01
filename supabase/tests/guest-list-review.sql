@@ -460,8 +460,8 @@ end $$;
 
 -- Права: публичные функции — как задумано, внутренние — закрыты.
 do $$declare f text;begin
- if not has_function_privilege('authenticated','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','execute')
-  or has_function_privilege('anon','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','execute') then raise exception 'list privileges';end if;
+ if not has_function_privilege('authenticated','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean,text[])','execute')
+  or has_function_privilege('anon','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean,text[])','execute') then raise exception 'list privileges';end if;
  foreach f in array array['public.crm_guest_claim(boolean)','public.crm_guest_manual_pending()'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'service function privileges: %',f;end if;
  end loop;

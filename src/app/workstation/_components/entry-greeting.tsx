@@ -13,7 +13,7 @@ export const AVATAR_LIFT = 70;
 
 /**
  * Заголовок приветствия входа: «Доброй смены, <имя>!», в день рождения (признак из
- * базы, 487) — «С днём рождения, <имя>!».
+ * базы, 488) — «С днём рождения, <имя>!».
  */
 export function entryHello(person: Pick<StationPerson, "firstName" | "birthday">): string {
   if (person.birthday) return person.firstName ? `С днём рождения, ${person.firstName}!` : "С днём рождения!";

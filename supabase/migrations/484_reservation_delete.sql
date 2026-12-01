@@ -1,4 +1,4 @@
--- 483. «Резервы»: удаление резерва. Новые функции (пересозданных нет).
+-- 484. «Резервы»: удаление резерва. Новые функции (пересозданных нет).
 --
 -- Право crm.delete_reservations («Удалять резервы», модуль crm) — по умолчанию только у
 -- системной роли владельца; в набор станции (permissions.station_only, 455/463) не входит,
@@ -30,7 +30,7 @@
 -- раздел reservations; use-hall-day.ts слушает его): DELETE в Realtime по venue_id не фильтруется.
 --
 -- Прод: под supabase_admin (функции «Резервов» принадлежат ему):
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 483_reservation_delete.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 484_reservation_delete.sql
 
 insert into public.permissions(code,module,description)
 values('crm.delete_reservations','crm','Удалять резервы')
@@ -136,7 +136,7 @@ do $$begin
  -- Функция зовёт private-функции «Резервов» от имени своего владельца.
  if (select proowner from pg_proc where oid='public.crm_reservation_delete(uuid,uuid,integer,boolean)'::regprocedure)
   <>(select proowner from pg_proc where oid='public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure) then
-  raise exception 'Владелец crm_reservation_delete не совпадает с владельцем crm_reservation_command: применяйте 483 под тем же пользователем (на проде — supabase_admin)';end if;
+  raise exception 'Владелец crm_reservation_delete не совпадает с владельцем crm_reservation_command: применяйте 484 под тем же пользователем (на проде — supabase_admin)';end if;
  if exists(select 1 from public.permissions where code='crm.delete_reservations' and station_only) then
   raise exception 'crm.delete_reservations не должно входить в набор станции';end if;
  if has_function_privilege('anon','public.crm_reservation_delete_preview(uuid,uuid)','execute')

@@ -1,4 +1,4 @@
--- 481. Мероприятия в «Резервах»: резерв на несколько столов, «Условия», до 500 гостей.
+-- 482. Мероприятия в «Резервах»: резерв на несколько столов, «Условия», до 500 гостей.
 -- Тела функций: crm_reservation_command — из 479, crm_hall_day — из 453 (последние версии
 -- в main и открытых PR; 480 — гостевые чеки, #858, — их не трогает).
 --
@@ -16,7 +16,7 @@
 -- ограничен 20 000 байт ввода).
 --
 -- Прод: под supabase_admin (функции принадлежат ему):
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 481_hall_events.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 482_hall_events.sql
 
 alter table public.reservations drop constraint reservations_party_size_check;
 alter table public.reservations add constraint reservations_party_size_check check(party_size between 1 and 500);
@@ -35,7 +35,7 @@ do $$declare o text:=(select pg_get_userbyid(proowner) from pg_proc where oid='p
  execute format('alter function private.crm_reservation_is_event(text,integer) owner to %I',o);
 end $$;
 
--- Резервы на 2+ стола, записанные до 481 с автодепозитом VIP-стола, теперь мероприятия:
+-- Резервы на 2+ стола, записанные до 482 с автодепозитом VIP-стола, теперь мероприятия:
 -- автодепозита у них нет, а действие «депозит» отказывает. Сумму (ручную, если её меняли,
 -- иначе расчётную) переносим в «Условия», если там депозита ещё нет; депозит снимаем —
 -- первый же пересчёт сделал бы это сам. Возвращает число перенесённых резервов.
@@ -58,7 +58,7 @@ do $$declare o text:=(select pg_get_userbyid(proowner) from pg_proc where oid='p
 end $$;
 do $$declare n integer;begin
  n:=private.crm_reservation_event_deposit_backfill();
- raise notice '481: депозит перенесён в «Условия» у % резервов на несколько столов',n;
+ raise notice '482: депозит перенесён в «Условия» у % резервов на несколько столов',n;
 end $$;
 
 -- Столы команды: массив из одного и больше id (без верхней границы 8).
@@ -120,7 +120,7 @@ begin
   if i-array['guest','startsAt','businessDate','durationMin','partySize','tableIds','channel','wants','wishes']<>'{}' or(p_action='walk_in' and i-array['guest','partySize','tableIds']<>'{}') then raise exception 'Проверьте поля резерва';end if;
   tables:=private.crm_hall_table_ids(i->'tableIds');tables_changed:=true;
   n.id:=gen_random_uuid();n.account_id:=a;n.venue_id:=p_venue;n.revision:=1;n.confirmed:=true;n.voided:=false;
-  -- 481: число гостей — после столов: у мероприятия (2+ стола) до 500, иначе до 60.
+  -- 482: число гостей — после столов: у мероприятия (2+ стола) до 500, иначе до 60.
   n.party_size:=private.crm_hall_int(i,'partySize',1,case when private.crm_reservation_is_event(case when p_action='walk_in' then 'walk_in' else i->>'channel' end,cardinality(tables)) then 500 else 60 end,'Проверьте число гостей');
   n.cars:='{}';n.rules_ack:=false;n.created_by:=uid;
   if p_action='create' then
@@ -170,7 +170,7 @@ begin
    end if;
    if i?'wishes' then n.wishes:=private.crm_hall_text(i->'wishes',2000,'Пожелания слишком длинные');end if;
    if i?'confirmed' then if jsonb_typeof(i->'confirmed')<>'boolean' then raise exception 'Проверьте поля резерва';end if;n.confirmed:=(i->>'confirmed')::boolean;end if;
-   -- 481: число гостей — после столов и канала: у мероприятия до 500, иначе до 60.
+   -- 482: число гостей — после столов и канала: у мероприятия до 500, иначе до 60.
    if i?'partySize' then n.party_size:=private.crm_hall_int(i,'partySize',1,case when private.crm_reservation_is_event(n.channel,cardinality(tables)) then 500 else 60 end,'Проверьте число гостей');end if;
    if i?'wants' then n.wants:=private.crm_hall_wants(i->'wants');end if;
    -- Только когда меняют время: гостя и пожелания засидевшимся записать можно.
@@ -250,7 +250,7 @@ begin
   when 'deposit' then
    if i-array['final','reason']<>'{}' then raise exception 'Проверьте поля резерва';end if;
    if r.state not in('booked','seated') then raise exception 'Резерв уже закрыт';end if;
-   -- 481: у мероприятия автодепозита нет — депозит записывают в «Условиях».
+   -- 482: у мероприятия автодепозита нет — депозит записывают в «Условиях».
    if private.crm_reservation_is_event(r.channel,cardinality(old_tables)) then raise exception 'У мероприятия депозит указывается в «Условиях»';end if;
    if r.deposit is null then raise exception 'У резерва нет VIP-стола — депозит не считается';end if;
    if jsonb_typeof(i->'final') is distinct from 'number' then raise exception 'Проверьте сумму депозита';end if;
@@ -260,7 +260,7 @@ begin
    if reason is null then raise exception 'Укажите причину';end if;
    n.deposit:=r.deposit||jsonb_build_object('final',trim_scale(amount),'reason',reason,'changedBy',actor,'changedById',uid,'changedAt',now());
   when 'terms' then
-   -- 481: «Условия» мероприятия — депозит, предоплата (пометки-суммы, в счёт не уходят) и
+   -- 482: «Условия» мероприятия — депозит, предоплата (пометки-суммы, в счёт не уходят) и
    -- комментарий. Переданные ключи заменяют записанные, null очищает поле.
    if i-array['deposit','prepayment','note']<>'{}' then raise exception 'Проверьте поля резерва';end if;
    if not private.crm_reservation_is_event(r.channel,cardinality(old_tables)) then raise exception 'Условия есть только у мероприятия — резерва на несколько столов';end if;
@@ -378,7 +378,7 @@ begin
    extra:=jsonb_build_object('reverted',target.action);
   end case;
  end if;
- -- 481: один стол (и посадка без резерва) — не больше 60 гостей; мероприятие — до 500.
+ -- 482: один стол (и посадка без резерва) — не больше 60 гостей; мероприятие — до 500.
  if not private.crm_reservation_is_event(n.channel,cardinality(tables)) and n.party_size>60 then raise exception 'Для одного стола — не больше 60 гостей';end if;
 
  -- Период столов и проверка пересечений (понятный текст вместо ошибки ограничения).
@@ -434,7 +434,7 @@ begin
  update public.reservation_tables set active=act where reservation_id=r.id and released_at is not null and active is distinct from act;
  -- Депозит — по записанным отрезкам столов (пересадка с VIP и на VIP).
  if recalc then
-  -- 481: у мероприятия автодепозита VIP-столов нет (депозит — в «Условиях»).
+  -- 482: у мероприятия автодепозита VIP-столов нет (депозит — в «Условиях»).
   dep:=case when private.crm_reservation_is_event(r.channel,cardinality(tables)) then null
    else private.crm_reservation_deposit(case when p_action in('create','walk_in') then null else bf.deposit end,r.id,r.starts_at,r.duration_min) end;
   if dep is distinct from r.deposit then update public.reservations set deposit=dep where id=r.id returning * into r;end if;
@@ -551,7 +551,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
    'partySize',rs.party_size,'state',rs.state,'confirmed',rs.confirmed,'arrivedAt',rs.arrived_at,'finishedAt',rs.finished_at,'autoFinished',rs.auto_finished,'channel',rs.channel,
    'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,'hookah',rs.hookah,'rulesAck',rs.rules_ack,
    'deposit',rs.deposit-'changedById','createdAt',rs.created_at,
-   -- 481: «Условия» мероприятия (без id автора).
+   -- 482: «Условия» мероприятия (без id автора).
    'eventTerms',rs.event_terms-'changedById',
    -- Пропуск на парковку: в резерве записан автомобиль (сами номера — с правом на
    -- подробности); отметка «Пропуск заказан» — кто и когда.

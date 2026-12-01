@@ -1,14 +1,14 @@
--- 482. «Резервы»: вид «Неделя / Месяц». Новая функция (пересозданных нет).
+-- 483. «Резервы»: вид «Неделя / Месяц». Новая функция (пересозданных нет).
 --
 -- public.crm_hall_range(p_venue, p_from, p_to) — дни с резервами за период (до 42 дней:
 -- сетка месяца — 6 недель): число резервов и гостей, сколько из них мероприятий
--- (резерв на 2+ стола, private.crm_reservation_is_event из 481) и первые три резерва
+-- (резерв на 2+ стола, private.crm_reservation_is_event из 482) и первые три резерва
 -- дня по началу — время в поясе заведения, имя гостя, мероприятие ли. Резервы считаются
 -- как в crm_hall_month_load (432): не удалённые, не посадка без резерва, «ждём»,
 -- «сидят» или «ушли». Право — crm.view_reservations (crm_hall_access).
 --
 -- Прод: под supabase_admin (функции «Резервов» принадлежат ему):
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 482_hall_range.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 483_hall_range.sql
 
 create function public.crm_hall_range(p_venue uuid,p_from date,p_to date) returns jsonb language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text;begin

@@ -1,5 +1,5 @@
--- 484. Напоминания станции «Резервов»: «Кальян к приходу». Новые таблица и функции
--- (пересозданных нет; crm_hall_alerts пересоздаст 486 — тело брать отсюда).
+-- 485. Напоминания станции «Резервов»: «Кальян к приходу». Новые таблица и функции
+-- (пересозданных нет; crm_hall_alerts пересоздаст 487 — тело брать отсюда).
 --
 -- Резерв с включённым «Кальян к приходу» (reservations.hookah.prepare) за 15 минут до
 -- начала появляется в public.crm_hall_alerts(p_venue).hookah — плашка на рабочей станции
@@ -15,13 +15,13 @@
 -- резерва (starts_at): резерв перенесли на другое время — напоминание появится снова, новое
 -- «Передал(а)» перезапишет строку. И пульс раздела reservations (477), чтобы
 -- плашка ушла со всех вкладок станции. Журнал событий не пишется: это отметка о передаче
--- мастеру, резерв не меняется. Вид order_match («это резерв?», заказ Quick Resto) заполнит 486.
+-- мастеру, резерв не меняется. Вид order_match («это резерв?», заказ Quick Resto) заполнит 487.
 --
 -- Права: показ — crm.view_reservations, «Передал(а)» — crm.manage_reservations (оба в наборе
 -- станции); заведение — активное (private.crm_hall_access, 432).
 --
 -- Прод: под supabase_admin (функции «Резервов» и private.station_pulse_send принадлежат ему):
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 484_station_hall_alerts.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 485_station_hall_alerts.sql
 
 create table private.crm_hall_alert_acks (
  id uuid primary key default gen_random_uuid(),
@@ -46,7 +46,7 @@ create index crm_hall_alert_acks_venue on private.crm_hall_alert_acks(account_id
 alter table private.crm_hall_alert_acks enable row level security;
 revoke all on table private.crm_hall_alert_acks from public,anon,authenticated;
 
--- Напоминания станции на сейчас. matches — «это резерв?» (486), пока пусто.
+-- Напоминания станции на сейчас. matches — «это резерв?» (487), пока пусто.
 create or replace function public.crm_hall_alerts(p_venue uuid) returns jsonb
 language plpgsql stable security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text;d date;hookah jsonb;begin
@@ -104,7 +104,7 @@ declare f text;o regrole;begin
    or not has_function_privilege(o,'private.crm_guest_data(private.crm_guests,uuid)','execute')
    or not has_function_privilege(o,'private.station_pulse_send(uuid,text)','execute')
    or not has_table_privilege(o,'private.crm_hall_alert_acks','insert') then
-   raise exception 'Владелец % функции % не может вызвать функции «Резервов» или пульса — применяйте 484 под supabase_admin',o,f;end if;
+   raise exception 'Владелец % функции % не может вызвать функции «Резервов» или пульса — применяйте 485 под supabase_admin',o,f;end if;
  end loop;
  if has_table_privilege('authenticated','private.crm_hall_alert_acks','select') or has_table_privilege('anon','private.crm_hall_alert_acks','select') then
   raise exception 'private.crm_hall_alert_acks открыта пользователям';end if;

@@ -35,7 +35,7 @@ export type ShiftNow = {
   /**
    * Именинники сегодняшней смены (рабочая дата заведения) — строка «Сегодня на смене
    * день рождения у …» и торт в стопке. Только имя: сама дата рождения сюда не приходит
-   * (`home_shift_birthdays`, 487). `null` — нет права на планирование графика.
+   * (`home_shift_birthdays`, 488). `null` — нет права на планирование графика.
    */
   birthdays: { userId: string; name: string; gender: "male" | "female" | null }[] | null;
   /** Отметки за день: `null` — нет права; `syncedAt: null` — данных ещё нет. */
@@ -66,7 +66,7 @@ type AttendanceRow = {
   ends_at: string | null;
 };
 type StationMarkRow = { shift_id: string | null; employee_id: string; business_date: string; marked_at: string };
-/** Строка `home_shift_birthdays` (487). */
+/** Строка `home_shift_birthdays` (488). */
 type BirthdayRow = { userId: string; firstName: string | null; gender: string | null };
 /** Строки табеля, которые означают приход (как в 471 `station_home_shift`). */
 const ARRIVAL_STATUSES = new Set(["confirmed", "deviation", "open", "unplanned"]);

@@ -135,7 +135,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   staleRef.current = stale;
   // Пульс заведения (477): на станции — общая подписка станции, иначе своя. Несёт и то, что
   // канал таблиц не присылает: удаление открытого заказа Quick Resto и начало / конец сбоя
-  // опроса кассы (485).
+  // опроса кассы (486).
   const stationPulse = useStationVenuePulse();
   const ownPulse = useVenuePulse(stationPulse ? null : venueId);
   const pulseListen = (stationPulse ?? ownPulse).listen;
@@ -422,9 +422,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         { event: "*", schema: "public", table: "reservations", filter: `venue_id=eq.${venueId}` },
         () => schedule({ kind: "realtime", table: "reservations" }),
       )
-      // Удаление резерва (483) приходит пульсом заведения (триггер 477 `station_pulse_del`):
+      // Удаление резерва (484) приходит пульсом заведения (триггер 477 `station_pulse_del`):
       // DELETE с фильтром Realtime не присылает, а без фильтра слал бы удаления всех аккаунтов.
-      // Открытые заказы Quick Resto («Занят по кассе», 485): новые и изменённые — здесь,
+      // Открытые заказы Quick Resto («Занят по кассе», 486): новые и изменённые — здесь,
       // закрытые (удаление строки) — пульсом `orders` ниже.
       .on(
         "postgres_changes",

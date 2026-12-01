@@ -17,7 +17,7 @@ export const CRM_RESERVATION_VERBS = [
   // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
   "pass_ordered",
   "pass_cleared",
-  // Удаление резерва владельцем (`crm_reservation_delete`, миграция 483).
+  // Удаление резерва владельцем (`crm_reservation_delete`, миграция 484).
   "deleted",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
@@ -133,7 +133,7 @@ function deposit(d: Details): Deposit | null {
   };
 }
 
-/** «Условия» мероприятия (миграция 481): что поменялось — строками «было → стало».
+/** «Условия» мероприятия (миграция 482): что поменялось — строками «было → стало».
  *  Стрелка — только когда поле было записано раньше. */
 function termsLines(d: Details): string[] {
   const after = obj(d.after);

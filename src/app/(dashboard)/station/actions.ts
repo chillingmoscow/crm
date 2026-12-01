@@ -71,7 +71,7 @@ export async function markHandedOut(rowId: string, done: boolean): Promise<Actio
 }
 
 /**
- * Напоминания станции из «Резервов» (кальян к приходу, 484; «это резерв?», 486): когда
+ * Напоминания станции из «Резервов» (кальян к приходу, 485; «это резерв?», 487): когда
  * пора, права и заведение решает база (`crm_hall_alerts`).
  */
 export async function loadHallAlerts(): Promise<ActionResult<HallAlerts>> {

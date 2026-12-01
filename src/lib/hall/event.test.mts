@@ -9,7 +9,7 @@ test("мероприятие — резерв на 2+ стола, не поса�
   assert.equal(isEvent({ channel: "telegram", tableIds: [] }), false);
 });
 
-test("верх числа гостей: 60 на стол, 500 у мероприятия (как в базе, миграция 481)", () => {
+test("верх числа гостей: 60 на стол, 500 у мероприятия (как в базе, миграция 482)", () => {
   assert.equal(MAX_PARTY_SINGLE, 60);
   assert.equal(MAX_PARTY_EVENT, 500);
 });

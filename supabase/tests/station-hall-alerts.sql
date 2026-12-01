@@ -1,6 +1,6 @@
--- Напоминание «Кальян к приходу» на станции (миграция 484): за 15 минут до начала резерва
+-- Напоминание «Кальян к приходу» на станции (миграция 485): за 15 минут до начала резерва
 -- с кальяном, созданный позже — сразу; гость пришёл, резерв отменён или перенесён на другой
--- день, «Передал(а)» — напоминания нет. Подсказка «это резерв?» (486): заказ Quick Resto на
+-- день, «Передал(а)» — напоминания нет. Подсказка «это резерв?» (487): заказ Quick Resto на
 -- столе резерва в окне [начало − 30 мин, конец). Всё откатывается.
 -- psql "$DB" -v ON_ERROR_STOP=1 -f supabase/tests/station-hall-alerts.sql
 begin;
@@ -33,7 +33,7 @@ create function pg_temp.hookah_ids() returns uuid[] language sql as $f$
  select coalesce(array_agg((x->>'reservationId')::uuid),'{}') from jsonb_array_elements(public.crm_hall_alerts(current_setting('test.va')::uuid)->'hookah')x;
 $f$;
 create function pg_temp.shown(rid uuid) returns boolean language sql as $f$ select rid=any(pg_temp.hookah_ids()) $f$;
--- «Кальян передан» в дне «Резервов» (485: hookah.handed) — отметка на карточке стола.
+-- «Кальян передан» в дне «Резервов» (486: hookah.handed) — отметка на карточке стола.
 create function pg_temp.handed(rid uuid) returns jsonb language sql as $f$
  select e->'hookah'->'handed' from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,
   private.crm_venue_today(current_setting('test.va')::uuid))->'reservations')e where e->>'id'=rid::text;
@@ -155,7 +155,7 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  raise notice 'PASS: hookah alert window (also past end, next business day), seated/cancelled/moved hidden, ack per start time, needs manage right, hall day handed';
 end $$;
 
--- «Это резерв?» (486): заказ на столе резерва в окне [начало − 30 мин, конец), гость не пришёл.
+-- «Это резерв?» (487): заказ на столе резерва в окне [начало − 30 мин, конец), гость не пришёл.
 create function pg_temp.order_on(tcode text,oid bigint,opened timestamptz) returns void language sql as $f$
  insert into public.venue_table_orders(account_id,venue_id,table_id,order_id,opened_at,total,guests)
  select account_id,venue_id,id,oid,opened,1500,2 from public.venue_tables where venue_id=current_setting('test.va')::uuid and code=tcode;

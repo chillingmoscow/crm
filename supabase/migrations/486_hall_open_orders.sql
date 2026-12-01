@@ -1,6 +1,6 @@
--- 485. Открытые заказы Quick Resto на столах «Резервов»: «Занят по кассе · 3 690 ₽ · 1 гость
--- · с 17:42». crm_hall_day — тело из 481 (+ openOrders, ordersDownSince, hookah.handed из
--- private.crm_hall_alert_acks 484 — применять после 484); остальное новое.
+-- 486. Открытые заказы Quick Resto на столах «Резервов»: «Занят по кассе · 3 690 ₽ · 1 гость
+-- · с 17:42». crm_hall_day — тело из 482 (+ openOrders, ordersDownSince, hookah.handed из
+-- private.crm_hall_alert_acks 485 — применять после 485); остальное новое.
 --
 -- Источник — публичный API Quick Resto `list?moduleName=front.openorders`. Опрашивает его
 -- фоновый обработчик /api/cron/sales-shifts отдельным шагом каждого минутного тика (не полосой
@@ -26,7 +26,7 @@
 -- пульсу резервов, и пульсы кассы (до двух в минуту) не должны его дёргать.
 --
 -- Прод: под supabase_admin (владелец crm_hall_day и private.station_pulse_send):
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 485_hall_open_orders.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 486_hall_open_orders.sql
 
 create table public.venue_table_orders (
  account_id uuid not null,
@@ -219,7 +219,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
    and((r.state='booked' and can_cancel and r.business_date>=d-7)
     or(can_manage and r.id in(select o.reservation_id from private.crm_hall_open_seats(a,p_venue)o)));
  end if;
- -- 485: открытые заказы Quick Resto («Занят по кассе») и начало сбоя опроса — только
+ -- 486: открытые заказы Quick Resto («Занят по кассе») и начало сбоя опроса — только
  -- на сегодняшнем экране.
  if d=today then
   select coalesce(jsonb_agg(jsonb_build_object('tableId',o.table_id,'orderId',o.order_id,'openedAt',o.opened_at,
@@ -271,13 +271,13 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
    'id',rs.id,'revision',rs.revision,'tableIds',coalesce(tabs.ids,'[]'),'stints',coalesce(tabs.stints,'[]'),'tableSince',coalesce(tabs.since,'{}'),'guestId',rs.guest_id,'startsAt',rs.starts_at,'durationMin',rs.duration_min,
    'partySize',rs.party_size,'state',rs.state,'confirmed',rs.confirmed,'arrivedAt',rs.arrived_at,'finishedAt',rs.finished_at,'autoFinished',rs.auto_finished,'channel',rs.channel,
    'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,
-   -- «Кальян к приходу» + handed: мастер отметил «Передал(а)» (484) к нынешнему началу резерва —
+   -- «Кальян к приходу» + handed: мастер отметил «Передал(а)» (485) к нынешнему началу резерва —
    -- отметка на карточке стола гаснет; перенос резерва — снова не передан.
    'hookah',case when jsonb_typeof(rs.hookah)='object' then rs.hookah||jsonb_build_object('handed',exists(select 1 from private.crm_hall_alert_acks k
     where k.reservation_id=rs.id and k.kind='hookah' and k.starts_at=rs.starts_at)) end,
    'rulesAck',rs.rules_ack,
    'deposit',rs.deposit-'changedById','createdAt',rs.created_at,
-   -- 481: «Условия» мероприятия (без id автора).
+   -- 482: «Условия» мероприятия (без id автора).
    'eventTerms',rs.event_terms-'changedById',
    -- Пропуск на парковку: в резерве записан автомобиль (сами номера — с правом на
    -- подробности); отметка «Пропуск заказан» — кто и когда.
@@ -343,14 +343,14 @@ do $$declare f text;o name;begin
   raise exception 'Внутренняя функция опроса касс доступна пользователям';end if;
  if has_table_privilege('authenticated','private.crm_open_orders_state','select') then
   raise exception 'Состояние опроса касс доступно пользователям';end if;
- -- «Передан ли кальян» (484) crm_hall_day читает от имени своего владельца.
+ -- «Передан ли кальян» (485) crm_hall_day читает от имени своего владельца.
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.crm_hall_day(uuid,date)'::regprocedure;
  if not has_table_privilege(o,'private.crm_hall_alert_acks','select') then
-  raise exception 'Владелец crm_hall_day (%) не читает private.crm_hall_alert_acks: применяйте 485 под supabase_admin после 484',o;end if;
+  raise exception 'Владелец crm_hall_day (%) не читает private.crm_hall_alert_acks: применяйте 486 под supabase_admin после 485',o;end if;
  -- Сохранение шлёт пульс от имени своего владельца (у ролей права на функцию пульса сняты).
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.crm_open_orders_save(uuid,uuid[],jsonb,boolean)'::regprocedure;
  if not has_function_privilege(o,'private.station_pulse_send(uuid,text)','execute') then
-  raise exception 'Владелец crm_open_orders_save (%) не может слать пульс: применяйте 485 под supabase_admin',o;end if;
+  raise exception 'Владелец crm_open_orders_save (%) не может слать пульс: применяйте 486 под supabase_admin',o;end if;
  if exists(select 1 from pg_publication where pubname='supabase_realtime')
    and not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='venue_table_orders') then
   raise exception 'Заказы не попали в публикацию живых изменений';end if;

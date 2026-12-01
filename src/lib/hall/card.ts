@@ -14,7 +14,7 @@ import type { DisplayStatus, HallReservation, HallTable, StatusTone } from "./ty
 /**
  * `unclosed` — прошедший день: за столом осталась бронь «сидят» или «ждём».
  * `cashier` — по резервам стол свободен, а на кассе Quick Resto открыт заказ («Занят по
- * кассе», миграция 485): сейчас не свободен, но резерв на другое время ставится, посадка —
+ * кассе», миграция 486): сейчас не свободен, но резерв на другое время ставится, посадка —
  * с предупреждением.
  */
 export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free" | "unclosed" | "cashier";

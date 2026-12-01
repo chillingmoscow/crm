@@ -1,4 +1,4 @@
--- Мероприятия: резерв на несколько столов, «Условия», до 500 гостей (миграция 481).
+-- Мероприятия: резерв на несколько столов, «Условия», до 500 гостей (миграция 482).
 -- Всё откатывается. psql "$DB" -v ON_ERROR_STOP=1 -f supabase/tests/hall-events.sql
 begin;
 create function pg_temp.as_user(u text) returns void language sql as $f$
@@ -49,7 +49,7 @@ declare u uuid;a uuid;va uuid;h uuid;d date;begin
  perform set_config('test.va',va::text,true);perform set_config('test.d',d::text,true);
 end $$;
 
--- Перенос депозита записанных до 481 резервов на 2+ стола в «Условия» (ручная сумма —
+-- Перенос депозита записанных до 482 резервов на 2+ стола в «Условия» (ручная сумма —
 -- если её меняли); резерв на один стол и уже заполненные «Условия» не трогаются.
 do $$
 declare d date:=current_setting('test.d')::date;a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;
@@ -239,7 +239,7 @@ do $$begin
  raise notice 'PASS: grants';
 end $$;
 
--- «Неделя / Месяц» (482): дни с резервами за период — число резервов и гостей, мероприятия,
+-- «Неделя / Месяц» (483): дни с резервами за период — число резервов и гостей, мероприятия,
 -- первые три по началу. Отменённый не считается; период до 42 дней; без права — отказ.
 create function pg_temp.book_on(d date,name text,hm text,party integer,tables jsonb) returns jsonb language sql as $f$
  select pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name',name),'startsAt',pg_temp.at(d,hm),

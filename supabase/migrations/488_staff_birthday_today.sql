@@ -25,7 +25,7 @@
 --                                        schedule.view_all.
 --
 -- Функции станции принадлежат supabase_admin: применять под ним (проверка в конце).
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 487_staff_birthday_today.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 488_staff_birthday_today.sql
 
 -- Без «set search_path»: с ним SQL-функция не встраивается в запрос, а «Смена сейчас» зовёт её на
 -- каждую строку. Внутри только встроенные выражения и pg_catalog.make_date (имя схемы указано
@@ -249,36 +249,36 @@ do $$declare o name;f text;tb text;fn text;begin
   select pg_get_userbyid(proowner) into o from pg_proc where oid=fn::regprocedure;
   foreach f in array array['private.ws_birthday_on(date,date)','private.crm_venue_today(uuid)','private.ws_birthday_claim(uuid,uuid,date)','private.ws_day_bounds(uuid,date)'] loop
    if not has_function_privilege(o,f,'execute') then
-    raise exception 'Владелец % (%) не может вызвать %: применяйте 487 под supabase_admin',fn,o,f;end if;
+    raise exception 'Владелец % (%) не может вызвать %: применяйте 488 под supabase_admin',fn,o,f;end if;
   end loop;
   if not has_column_privilege(o,'public.profiles','birth_date','select') then
-   raise exception 'Владелец % (%) не читает profiles.birth_date: применяйте 487 под supabase_admin',fn,o;end if;
+   raise exception 'Владелец % (%) не читает profiles.birth_date: применяйте 488 под supabase_admin',fn,o;end if;
  end loop;
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.workstation_check_in(uuid,text,text,text)'::regprocedure;
  foreach f in array array['public.workstation_touch(uuid,text,text,text,uuid)','private.ws_pin_people(uuid,text)',
   'private.ws_pin_fail(uuid,text)','private.ws_check_in_mark(uuid,uuid,uuid,boolean)','private.crm_hall_clock(uuid)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 487 под supabase_admin',o,f;end if;
+   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 488 под supabase_admin',o,f;end if;
  end loop;
  foreach tb in array array['public.payroll_employees','public.profiles','public.schedule_shifts','public.roles'] loop
   if not has_table_privilege(o,tb,'select') then
-   raise exception 'Владелец workstation_check_in (%) не читает %: применяйте 487 под supabase_admin',o,tb;end if;
+   raise exception 'Владелец workstation_check_in (%) не читает %: применяйте 488 под supabase_admin',o,tb;end if;
  end loop;
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.workstation_check_in_self(uuid,uuid)'::regprocedure;
  if not has_function_privilege(o,'private.ws_check_in_mark(uuid,uuid,uuid,boolean)','execute')
    or not has_table_privilege(o,'private.workstation_home','select') then
-  raise exception 'Владелец workstation_check_in_self (%) без прав на отметку или настройку звука: применяйте 487 под supabase_admin',o;end if;
+  raise exception 'Владелец workstation_check_in_self (%) без прав на отметку или настройку звука: применяйте 488 под supabase_admin',o;end if;
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.station_home_shift()'::regprocedure;
  if not has_table_privilege(o,'public.payroll_station_marks','select') then
-  raise exception 'Владелец station_home_shift (%) не читает отметки станции: применяйте 487 под supabase_admin',o;end if;
+  raise exception 'Владелец station_home_shift (%) не читает отметки станции: применяйте 488 под supabase_admin',o;end if;
  foreach f in array array['private.ws_home_venue()','private.ws_day_bounds(uuid,date)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец station_home_shift (%) не может вызвать %: применяйте 487 под supabase_admin',o,f;end if;
+   raise exception 'Владелец station_home_shift (%) не может вызвать %: применяйте 488 под supabase_admin',o,f;end if;
  end loop;
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.home_shift_birthdays(uuid)'::regprocedure;
  if not has_function_privilege(o,'public.has_venue_permission(uuid,text)','execute')
    or not has_table_privilege(o,'public.schedule_shifts','select') then
-  raise exception 'Владелец home_shift_birthdays (%) без прав на проверку права или смены: применяйте 487 под supabase_admin',o;end if;
+  raise exception 'Владелец home_shift_birthdays (%) без прав на проверку права или смены: применяйте 488 под supabase_admin',o;end if;
  -- Права вызова.
  if has_function_privilege('anon','public.workstation_check_in(uuid,text,text,text)','execute')
    or has_function_privilege('authenticated','public.workstation_check_in(uuid,text,text,text)','execute')

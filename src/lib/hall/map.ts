@@ -2,6 +2,7 @@ import { countRu } from "../format/plural.ts";
 import type { EventTerms } from "./event.ts";
 import type { HookahState } from "./hookah.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
+import { guestStatus, type GuestStatus } from "../guests/status.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
@@ -18,9 +19,10 @@ export type HallGuest = {
   flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
   /**
    * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
-   * ни визита в Notion (миграция 475); `visits` — только наши визиты.
+   * ни визита в Notion (миграция 475); `visits` — только наши визиты. `status` — статус гостя
+   * в активном заведении (миграция 481); null — визитов нет или ещё не посчитан.
    */
-  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean };
+  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean; status: GuestStatus | null };
   /** Группа Quick Resto этого заведения и её скидка, %. */
   group: string | null;
   discount: number | null;
@@ -50,7 +52,7 @@ export type GuestHit = HallGuest & {
   rulesAckAt: string | null;
 };
 export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
-/** «Кальян к приходу»; `handed` — мастер отметил «Передал(а)» к нынешнему началу резерва (485). */
+/** «Кальян к приходу»; `handed` — мастер отметил «Передал(а)» к нынешнему началу резерва (486). */
 export type Hookah = HookahState;
 
 export type HallDayReservation = HallReservation & {
@@ -98,7 +100,7 @@ export type HallDay = {
    */
   unclosed: { count: number; firstDate: string } | null;
   /**
-   * Открытые заказы Quick Resto на столах (миграция 485): только у сегодняшнего дня. По столу
+   * Открытые заказы Quick Resto на столах (миграция 486): только у сегодняшнего дня. По столу
    * — `tableOrders`.
    */
   openOrders: HallOpenOrder[];
@@ -145,6 +147,20 @@ export function guestVisitsText(stats: Pick<HallGuest["stats"], "visits" | "isNe
 }
 
 /**
+ * Статус гостя, который стоит показать бейджем в «Резервах»: «Активный» и «Разовый» — нет
+ * (ничего не подсказывают у стола). Рядом с подписью о визитах (`withVisitsText`: поиск
+ * гостя, окно посадки) «Новый» тоже не показываем — там уже есть «новый гость» / «1 визит».
+ */
+export function hallGuestStatus(
+  stats: Pick<HallGuest["stats"], "status">,
+  withVisitsText = false,
+): GuestStatus | null {
+  const s = stats.status;
+  if (!s || s === "active" || s === "one_time" || (withVisitsText && s === "new")) return null;
+  return s;
+}
+
+/**
  * Занятость столов дня: брони дня и гости прошлых дней, которые по базе ещё сидят
  * (`carryOver`, есть только у сегодняшнего дня). Единственный вход для всего, что
  * решает «свободен ли стол» (карточка, подбор, «Разместить», шаг «Стол» новой брони
@@ -165,6 +181,7 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     noshow: num(st.noshow), cancel: num(st.cancel),
     // До 475 признака не было — тогда «новый» значило «нет наших визитов».
     isNew: typeof st.isNew === "boolean" ? st.isNew : num(st.visits) === 0,
+    status: guestStatus(st.status),
   };
   return {
     id: String(g.id),

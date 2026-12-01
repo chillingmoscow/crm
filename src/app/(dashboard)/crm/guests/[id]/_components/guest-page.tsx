@@ -53,6 +53,8 @@ import {
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { applyDraftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
+import { guestStatus, guestStatusSinceText } from "@/lib/guests/status";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
 import { GuestMergeDialog } from "./guest-merge-dialog";
@@ -211,6 +213,9 @@ export function GuestPage({
   const sinceDate = firstVisit && firstVisit < sinceAt.slice(0, 10) ? firstVisit : sinceAt;
   const since = sinceLabel(sinceDate);
   const sinceFull = formatDateCell(sinceDate);
+  // Статус по визитам в этом заведении и с какого дня он такой («с 12.11»), если известно.
+  const status = guestStatus(guest.status);
+  const statusSince = status ? guestStatusSinceText(guest.statusSince, today) : null;
   const bookHref = canBook && !guest.archived ? `/crm/hall?create=reservation&guest=${guest.id}` : null;
 
   /**
@@ -566,6 +571,12 @@ export function GuestPage({
           {since && (
             <span className="text-sm text-muted-foreground" data-tip={sinceFull ? `С нами с ${sinceFull}` : undefined}>
               Гость {since}
+            </span>
+          )}
+          {status && (
+            <span className="inline-flex items-center gap-1.5">
+              <GuestStatusBadge status={status} />
+              {statusSince && <span className="text-sm tabular-nums text-muted-foreground">{statusSince}</span>}
             </span>
           )}
           {guest.archived && <StatusBadge>В архиве</StatusBadge>}

@@ -1,7 +1,7 @@
--- 486. Подсказка станции «это резерв?». crm_hall_alerts — тело из 484 (+ matches); остальное
--- без изменений (crm_hall_alert_ack из 484 уже принимает вид order_match с заказом).
+-- 487. Подсказка станции «это резерв?». crm_hall_alerts — тело из 485 (+ matches); остальное
+-- без изменений (crm_hall_alert_ack из 485 уже принимает вид order_match с заказом).
 --
--- На столе резерва открылся заказ Quick Resto (public.venue_table_orders, 485) в окне
+-- На столе резерва открылся заказ Quick Resto (public.venue_table_orders, 486) в окне
 -- [начало − 30 мин, конец резерва), а гость ещё не пришёл (state = 'booked', не voided) — на
 -- станции «Похоже, пришёл Алексей (резерв на 15:00, стол 8)?». «Да, посадить» — обычная
 -- посадка (crm_reservation_command 'seat', с вопросом об опоздании, как вручную); «Нет» —
@@ -16,7 +16,7 @@
 -- В ответе и «now» базы: опоздание для вопроса при «Да, посадить» — по часам базы.
 --
 -- Прод: под supabase_admin (владелец функций «Резервов» и private.station_pulse_send):
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 486_hall_order_match.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 487_hall_order_match.sql
 
 create or replace function public.crm_hall_alerts(p_venue uuid) returns jsonb
 language plpgsql stable security definer set search_path=public,pg_catalog as $$
@@ -37,7 +37,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
   and now()>=r.starts_at-interval '15 minutes' and now()<r.starts_at+make_interval(mins=>r.duration_min)
   and not exists(select 1 from private.crm_hall_alert_acks k where k.reservation_id=r.id and k.kind='hookah' and k.starts_at=r.starts_at);
 
- -- 486: «это резерв?» — пары «заказ на текущем столе резерва — резерв» в окне, без «Нет».
+ -- 487: «это резерв?» — пары «заказ на текущем столе резерва — резерв» в окне, без «Нет».
  with pairs as(
   select r.id rid,r.revision,r.starts_at,r.guest_id,o.order_id,o.opened_at,t.code table_code
   from public.reservations r
@@ -86,7 +86,7 @@ declare f text:='public.crm_hall_alerts(uuid)';o regrole;begin
   or not has_function_privilege(o,'private.crm_guest_data(private.crm_guests,uuid)','execute')
   or not has_table_privilege(o,'public.venue_table_orders','select')
   or not has_table_privilege(o,'private.crm_hall_alert_acks','select') then
-  raise exception 'Владелец % функции % не может читать заказы или функции «Резервов» — применяйте 486 под supabase_admin',o,f;end if;
+  raise exception 'Владелец % функции % не может читать заказы или функции «Резервов» — применяйте 487 под supabase_admin',o,f;end if;
 end $$;
 
 notify pgrst,'reload schema';

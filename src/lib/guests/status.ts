@@ -1,0 +1,181 @@
+import type { StatusTone } from "@/components/ui/status-badge";
+import { pluralRu } from "../format/plural.ts";
+
+/**
+ * Статусы гостей (миграция 481): коды — те же, что отдаёт база и принимает фильтр списка,
+ * в порядке «жизни» гостя — так они идут в фильтре и в справке.
+ */
+export const GUEST_STATUS_CODES = [
+  "new",
+  "not_returned",
+  "one_time",
+  "active",
+  "slowing",
+  "cooling",
+  "lost",
+  "returned",
+] as const;
+export type GuestStatus = (typeof GUEST_STATUS_CODES)[number];
+
+/** Подпись, тон бейджа и подсказка без порогов (пороги у заведения свои). */
+export const GUEST_STATUSES: Record<GuestStatus, { label: string; tone: StatusTone; hint: string }> = {
+  new: { label: "Новый", tone: "info", hint: "Был один раз, недавно" },
+  not_returned: { label: "Не вернулся", tone: "warning", hint: "Был один раз и пока не вернулся" },
+  one_time: { label: "Разовый", tone: "neutral", hint: "Был один раз, давно" },
+  active: { label: "Активный", tone: "success", hint: "Ходит в своём обычном ритме" },
+  slowing: { label: "Ходит реже", tone: "warning", hint: "Стал ходить заметно реже, чем раньше" },
+  cooling: { label: "Остывает", tone: "warning", hint: "Не был дольше, чем обычно" },
+  lost: { label: "Пропал", tone: "danger", hint: "Не был намного дольше, чем обычно" },
+  returned: { label: "Вернулся", tone: "accent", hint: "Пришёл после долгого перерыва" },
+};
+
+/** Код статуса из ответа базы; незнакомое значение — null (бейдж не показываем). */
+export function guestStatus(value: unknown): GuestStatus | null {
+  return typeof value === "string" && (GUEST_STATUS_CODES as readonly string[]).includes(value)
+    ? (value as GuestStatus)
+    : null;
+}
+
+/** Пороги статусов заведения: ключи, значения по умолчанию и границы — как в базе (`crm_guest_status_limits`). */
+export type GuestStatusRules = {
+  coolingFactor: number;
+  coolingMinDays: number;
+  lostFactor: number;
+  lostMinDays: number;
+  newDays: number;
+  oneTimeDays: number;
+  trendDays: number;
+  trendRatio: number;
+  trendMin: number;
+  returnedDays: number;
+};
+export type GuestStatusRuleKey = keyof GuestStatusRules;
+
+export const GUEST_STATUS_RULE_LIMITS: Record<
+  GuestStatusRuleKey,
+  { def: number; min: number; max: number; whole: boolean }
+> = {
+  coolingFactor: { def: 2, min: 1, max: 10, whole: false },
+  coolingMinDays: { def: 14, min: 1, max: 730, whole: true },
+  lostFactor: { def: 4, min: 1, max: 10, whole: false },
+  lostMinDays: { def: 90, min: 1, max: 730, whole: true },
+  newDays: { def: 30, min: 1, max: 730, whole: true },
+  oneTimeDays: { def: 180, min: 1, max: 730, whole: true },
+  trendDays: { def: 90, min: 1, max: 730, whole: true },
+  trendRatio: { def: 0.5, min: 0.1, max: 0.9, whole: false },
+  trendMin: { def: 4, min: 1, max: 50, whole: true },
+  returnedDays: { def: 30, min: 1, max: 730, whole: true },
+};
+const RULE_KEYS = Object.keys(GUEST_STATUS_RULE_LIMITS) as GuestStatusRuleKey[];
+
+export const defaultGuestStatusRules: GuestStatusRules = Object.fromEntries(
+  RULE_KEYS.map((k) => [k, GUEST_STATUS_RULE_LIMITS[k].def]),
+) as GuestStatusRules;
+
+/** Значение порога в границах (целое — для дней и числа визитов). */
+export function guestStatusRuleValid(key: GuestStatusRuleKey, value: number): boolean {
+  const l = GUEST_STATUS_RULE_LIMITS[key];
+  return Number.isFinite(value) && value >= l.min && value <= l.max && (!l.whole || Number.isInteger(value));
+}
+
+/**
+ * Действующие пороги: отсутствующий ключ, не число или значение вне границ — значение по
+ * умолчанию (так их читает база).
+ */
+export function fullGuestStatusRules(raw: Partial<Record<string, unknown>> | null | undefined): GuestStatusRules {
+  const out = { ...defaultGuestStatusRules };
+  for (const k of RULE_KEYS) {
+    const v = raw?.[k];
+    if (typeof v === "number" && guestStatusRuleValid(k, v)) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Несогласованные пороги — ошибка у второго поля пары (как проверяет база при сохранении,
+ * «Проверьте пороги статусов гостей»): «Новый» короче «Разового», у «Остывает» дни и
+ * множитель меньше, чем у «Пропал». Иначе «Не вернулся» или «Остывает» не наступают
+ * никогда. Пустое поле (NaN) не сравнивается — у него своя ошибка.
+ */
+export function guestStatusRuleConflicts(r: GuestStatusRules): Partial<Record<GuestStatusRuleKey, string>> {
+  const out: Partial<Record<GuestStatusRuleKey, string>> = {};
+  if (r.newDays >= r.oneTimeDays) out.oneTimeDays = "Больше, чем у «Новый»";
+  if (r.coolingMinDays >= r.lostMinDays) out.lostMinDays = "Больше, чем у «Остывает»";
+  if (r.coolingFactor >= r.lostFactor) out.lostFactor = "Больше, чем у «Остывает»";
+  return out;
+}
+
+/**
+ * Пороги для сохранения: только отличающиеся от значений по умолчанию; все по умолчанию —
+ * undefined (ключ `statuses` не нужен). Так в правилах не «застывают» значения по умолчанию.
+ */
+export function compactGuestStatusRules(rules: GuestStatusRules): Partial<GuestStatusRules> | undefined {
+  const out: Partial<GuestStatusRules> = {};
+  for (const k of RULE_KEYS) if (rules[k] !== defaultGuestStatusRules[k]) out[k] = rules[k];
+  return Object.keys(out).length ? out : undefined;
+}
+
+const num = (v: number) => v.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+
+/** Одна строка: что значит статус при этих порогах (настройки гостей, справка). */
+export function guestStatusExplanation(status: GuestStatus, r: GuestStatusRules): string {
+  switch (status) {
+    case "new":
+      return `Один визит, и с него прошло не больше ${num(r.newDays)} дн.`;
+    case "not_returned":
+      return `Один визит: прошло больше ${num(r.newDays)}, но не больше ${num(r.oneTimeDays)} дн.`;
+    case "one_time":
+      return `Один визит, и с него прошло больше ${num(r.oneTimeDays)} дн.`;
+    case "active":
+      return "Ходит в своём ритме — ни одно другое условие не подошло.";
+    case "slowing":
+      return `За последние ${num(r.trendDays)} дн. визитов не больше ${Math.round(r.trendRatio * 100)}% от предыдущих ${num(r.trendDays)} дн., где их было от ${num(r.trendMin)}.`;
+    case "cooling":
+      return `Не был дольше, чем ${num(r.coolingFactor)} × свой обычный перерыв, и не меньше ${num(r.coolingMinDays)} дн.`;
+    case "lost":
+      return `Не был дольше, чем ${num(r.lostFactor)} × свой обычный перерыв, и не меньше ${num(r.lostMinDays)} дн.`;
+    case "returned":
+      return `Пришёл после перерыва длиннее порога «Пропал»; статус держится ${num(r.returnedDays)} дн.`;
+  }
+}
+
+const RULE_TEXT: Record<GuestStatusRuleKey, (r: GuestStatusRules) => string> = {
+  newDays: (r) => `«Новый» — ${num(r.newDays)} дн.`,
+  oneTimeDays: (r) => `«Разовый» — после ${num(r.oneTimeDays)} дн.`,
+  coolingFactor: (r) => `«Остывает» — ${num(r.coolingFactor)} × перерыв`,
+  coolingMinDays: (r) => `«Остывает» — не меньше ${num(r.coolingMinDays)} дн.`,
+  lostFactor: (r) => `«Пропал» — ${num(r.lostFactor)} × перерыв`,
+  lostMinDays: (r) => `«Пропал» — не меньше ${num(r.lostMinDays)} дн.`,
+  returnedDays: (r) => `«Вернулся» — ${num(r.returnedDays)} дн.`,
+  trendDays: (r) => `«Ходит реже» — период ${num(r.trendDays)} дн.`,
+  trendRatio: (r) => `«Ходит реже» — ${Math.round(r.trendRatio * 100)}% визитов`,
+  trendMin: (r) => `«Ходит реже» — от ${num(r.trendMin)} визитов`,
+};
+
+/** Изменённые пороги для «Истории настроек»: «пороги статусов: «Новый» — 20 дн., …»; без изменений — "". */
+export function describeGuestStatusRulesChange(
+  before: Partial<Record<string, unknown>> | null | undefined,
+  after: Partial<Record<string, unknown>> | null | undefined,
+): string {
+  const b = fullGuestStatusRules(before),
+    a = fullGuestStatusRules(after);
+  const changed = RULE_KEYS.filter((k) => b[k] !== a[k]).map((k) => RULE_TEXT[k](a));
+  return changed.length ? `пороги статусов: ${changed.join(", ")}` : "";
+}
+
+/** «Обычно раз в N дней» по медиане перерывов; меньше дня или нет — null. */
+export function guestIntervalText(intervalDays: number | null | undefined): string | null {
+  if (intervalDays == null || !Number.isFinite(intervalDays)) return null;
+  const n = Math.round(intervalDays);
+  if (n < 1) return null;
+  if (n === 1) return "Обычно каждый день";
+  return `Обычно раз в ${n} ${pluralRu(n, "день", "дня", "дней")}`;
+}
+
+/** «с 12.11» — дата смены статуса (рабочая дата `YYYY-MM-DD`); другой год — «с 12.11.2025». */
+export function guestStatusSinceText(since: string | null | undefined, today?: string | null): string | null {
+  const m = since ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(since) : null;
+  if (!m) return null;
+  const sameYear = !today || today.slice(0, 4) === m[1];
+  return `с ${m[3]}.${m[2]}${sameYear ? "" : `.${m[1]}`}`;
+}

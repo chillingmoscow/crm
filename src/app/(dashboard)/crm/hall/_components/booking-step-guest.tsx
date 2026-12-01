@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Clock, Plus, Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
@@ -14,7 +14,7 @@ import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { searchGuests } from "./hall-actions";
-import { GuestMarks } from "./table-card";
+import { GuestHitBadges, GuestHitStatus, GuestMarks } from "./table-card";
 
 type NewGuest = Extract<BookingGuest, { kind: "new" }>;
 
@@ -236,11 +236,7 @@ function GuestCombobox({
                 {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats), favText(g, tables)].filter(Boolean).join(" · ")}
               </span>
             </span>
-            {g.flags.oftenLate && (
-              <StatusBadge tone="warning" icon={<Clock />} className="shrink-0">
-                Опаздывает
-              </StatusBadge>
-            )}
+            <GuestHitBadges guest={g} />
           </div>
         ))}
         {ready && (
@@ -371,6 +367,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
         <div className="flex min-w-0 items-center gap-1">
           <span className="line-clamp-2 break-words text-sm font-semibold">{guest.name}</span>
           <GuestMarks guest={guest} />
+          <GuestHitStatus guest={guest} />
         </div>
         <div className="truncate text-xs text-muted-foreground">
           {[

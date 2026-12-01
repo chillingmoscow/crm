@@ -147,6 +147,11 @@ export function SalesTrend({
   const [selected, setSelected] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  // Подсказка держится в видимой части ряда: ширину берём у неё самой, сдвиг
+  // ряда — из прокрутки (иначе у крайнего столбца её обрезал край карточки).
+  const tipBox = useRef<HTMLDivElement>(null);
+  const [tipWidth, setTipWidth] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
   const points = currentSeries.points;
   const values = points.flatMap((p) => (p.value === null ? [] : [p.value]));
   const hasValues = values.length > 0;
@@ -195,6 +200,17 @@ export function SalesTrend({
   };
   // Подсказка — только у месяца, который выбирают сейчас (наведение, палец, стрелки).
   const tip = selected ? current : undefined;
+  useLayoutEffect(() => {
+    if (tipBox.current) setTipWidth(tipBox.current.offsetWidth);
+  }, [tip?.month, metric]);
+  const tipHalf = (tipWidth || 160) / 2 + 4;
+  const tipLeft =
+    currentIndex < 0
+      ? 0
+      : Math.min(
+          Math.max(currentIndex * slot + slot / 2, scrollLeft + tipHalf),
+          scrollLeft + (width || points.length * slot) - tipHalf,
+        );
   const step = Math.min(70, Math.round(900 / Math.max(1, points.length)));
   return (
     <section
@@ -296,7 +312,11 @@ export function SalesTrend({
             setSelected(points[next].month);
           }}
         >
-          <div ref={scroller} className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+          <div
+            ref={scroller}
+            className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]"
+            onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
+          >
             <div
               aria-hidden
               className="relative select-none"
@@ -377,10 +397,7 @@ export function SalesTrend({
                 <div
                   className="pointer-events-none absolute z-10 -translate-x-1/2"
                   style={{
-                    left: Math.min(
-                      Math.max(currentIndex * slot + slot / 2, 70),
-                      points.length * slot - 70,
-                    ),
+                    left: tipLeft,
                     // Над столбцом, если помещается; у высокого — поверх его верха.
                     top: Math.max(
                       0,
@@ -392,7 +409,7 @@ export function SalesTrend({
                     ),
                   }}
                 >
-                  <div className="motion-popper-in w-max max-w-[220px] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
+                  <div ref={tipBox} className="motion-popper-in w-max max-w-[220px] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
                     <p className="font-medium first-letter:uppercase">{monthLabel(tip.month)}</p>
                     <p className="tabular-nums">
                       <TrendValue value={tip.value} unit={currentSeries.unit} />

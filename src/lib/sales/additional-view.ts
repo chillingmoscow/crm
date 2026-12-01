@@ -253,10 +253,27 @@ export function additionalValue(r: AdditionalRow, key: string): number | null {
     return r.metrics[key as Exclude<keyof AdditionalRowMetrics, "quantities">];
   return r.metrics.quantities[key] ?? null;
 }
-export function additionalTotal(rows: AdditionalRow[], key: string) {
-  const known = rows.flatMap((r) =>
-    additionalValue(r, key) === null ? [] : [additionalValue(r, key)!],
-  );
+/**
+ * Значение дня по одному показателю или сумма нескольких (ряд графика,
+ * собранный из нескольких строк правил); `null` — ни у одного нет данных.
+ */
+export function additionalValueOf(
+  r: AdditionalRow,
+  key: string | readonly string[],
+): number | null {
+  if (typeof key === "string") return additionalValue(r, key);
+  let sum: number | null = null;
+  for (const k of key) {
+    const v = additionalValue(r, k);
+    if (v !== null) sum = (sum ?? 0) + v;
+  }
+  return sum === null ? null : Math.round(sum * 1e8) / 1e8;
+}
+export function additionalTotal(rows: AdditionalRow[], key: string | readonly string[]) {
+  const known = rows.flatMap((r) => {
+    const v = additionalValueOf(r, key);
+    return v === null ? [] : [v];
+  });
   return {
     value: known.length
       ? Math.round(known.reduce((a, b) => a + b, 0) * 100) / 100
@@ -318,7 +335,8 @@ export type MonthlyTrendPoint = {
  */
 export function monthlyTrend(
   rows: AdditionalRow[],
-  key: string,
+  /** Показатель или несколько, сложенных в один ряд (`trendGroups`). */
+  key: string | readonly string[],
   mode: "sum" | "avg",
 ): MonthlyTrendPoint[] {
   const byMonth = new Map<string, AdditionalRow[]>();
@@ -339,7 +357,7 @@ export function monthlyTrend(
   return [...byMonth.keys()].sort().map((month) => {
     const list = byMonth.get(month)!;
     const current = measure(list);
-    const withData = list.filter((r) => additionalValue(r, key) !== null).map((r) => r.date).sort();
+    const withData = list.filter((r) => additionalValueOf(r, key) !== null).map((r) => r.date).sort();
     const lastDay = withData.at(-1)?.slice(8, 10) ?? null;
     const prevMonth = shiftMonth(month, -12);
     const [py, pm] = prevMonth.split("-").map(Number);
@@ -360,4 +378,34 @@ export function monthlyTrend(
       yearAgoNote: notes.length ? notes.join(", ") : null,
     };
   });
+}
+
+export type TrendGroup = { id: string; label: string; keys: string[] };
+const branchName = (name: string) =>
+  name.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+
+/**
+ * Ряды количества для графика по месяцам — без дублей прежнего учёта и
+ * расчёта по чекам. Строка правил, чья ветка номенклатуры входит в
+ * категорию прежнего учёта («Лимонад (бокал)» → «Лимонады, бокалы»,
+ * «Виски» → «Крепкий алкоголь»), складывается в эту категорию: один ряд с
+ * историей до и после перехода. Название — категории: оно общее для обеих
+ * эпох. Строки без такой категории — отдельными рядами.
+ */
+export function trendGroups(
+  legacy: readonly { id: string; label: string; branches: readonly string[] }[],
+  upsell: readonly { id: string; names: readonly string[]; label: string }[],
+): TrendGroup[] {
+  const groups = legacy.map((g) => ({
+    group: { id: g.id, label: g.label, keys: [g.id] } as TrendGroup,
+    branches: new Set(g.branches.map(branchName)),
+  }));
+  const own: TrendGroup[] = [];
+  for (const u of upsell) {
+    const names = u.names.map(branchName);
+    const home = groups.find((g) => names.some((n) => g.branches.has(n)));
+    if (home) home.group.keys.push(u.id);
+    else own.push({ id: u.id, label: u.label, keys: [u.id] });
+  }
+  return [...groups.map((g) => g.group), ...own];
 }

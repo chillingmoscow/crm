@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { monthlyTrend, type AdditionalRow } from "./additional-view.ts";
+import { monthlyTrend, trendGroups, type AdditionalRow } from "./additional-view.ts";
 
 const row = (date: string, bonus: number | null, tea = 2): AdditionalRow =>
   ({
@@ -54,4 +54,37 @@ test("29 февраля сравнивается с 28-м", () => {
   const feb = monthlyTrend(rows, "bonus", "sum").find((p) => p.month === "2028-02")!;
   assert.equal(feb.yearAgo, 280);
   assert.equal(feb.yearAgoNote, null);
+});
+
+test("строки правил по чекам сведены в категории прежнего учёта без дублей", () => {
+  const groups = trendGroups(
+    [
+      { id: "lemonade_glass", label: "Лимонады, бокалы", branches: ["Лимонад (бокал)"] },
+      { id: "alcohol", label: "Крепкий алкоголь", branches: ["Виски", "Ром"] },
+      { id: "degust", label: "Дегустационные сеты", branches: ["Дегустация"] },
+    ],
+    [
+      { id: "group:1", label: "Лимонад (бокал)", names: ["Лимонад (бокал)"] },
+      { id: "group:2", label: "Виски", names: ["виски "] },
+      { id: "group:3", label: "Ром", names: ["Ром"] },
+      { id: "group:4", label: "Дегустация", names: ["Дегустация"] },
+      { id: "item:9", label: "Новый сет", names: ["Новый сет"] },
+    ],
+  );
+  assert.deepEqual(groups, [
+    { id: "lemonade_glass", label: "Лимонады, бокалы", keys: ["lemonade_glass", "group:1"] },
+    { id: "alcohol", label: "Крепкий алкоголь", keys: ["alcohol", "group:2", "group:3"] },
+    { id: "degust", label: "Дегустационные сеты", keys: ["degust", "group:4"] },
+    { id: "item:9", label: "Новый сет", keys: ["item:9"] },
+  ]);
+});
+
+test("ряд из нескольких показателей складывает их по дню", () => {
+  const legacy = row("2026-10-01", 100, 3);
+  const fresh = {
+    ...row("2026-11-01", 100),
+    metrics: { revenue: 1, primeCost: 1, bonus: 1, points: null, quantities: { "group:1": 2, "group:2": 1.5 } },
+  } as unknown as AdditionalRow;
+  const points = monthlyTrend([legacy, fresh], ["tea", "group:1", "group:2"], "avg");
+  assert.deepEqual(points.map((p) => p.value), [3, 3.5]);
 });

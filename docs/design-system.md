@@ -500,6 +500,7 @@ import { Button } from "@/components/ui/button";
 | `<ConfirmDialog>` / `useConfirm` | `src/components/shared/confirm-dialog.tsx` | Подтверждение действия: тон и значок (`tone`, `icon`), список последствий (`consequences`), `⌘↵`. Поля для причины — в `children`, ошибка сервера — в `error`. `useConfirm` — вместо `window.confirm`. См. «Modal». |
 | `useLeaveGuard` | `src/components/shared/leave-guard.tsx` | Защита ухода со страницы с несохранёнными изменениями. Встроена в `SaveBar`. |
 | `<ProfileHeader>` / `<ProfileSection>` / `<ProfileTabsList>` | `src/components/shared/profile-*.tsx`, `src/components/ui/tabs.tsx` | Шапка, секция и вкладки карточки сущности. |
+| `<OverviewPager>` | `src/components/shared/overview-pager.tsx` | «Обзор» из нескольких крупных блоков (рейтинг, график) — по одному: справа над блоком ghost-стрелки 32px и точки 8px (текущая `bg-brand`), листание по кругу, выбор помнится в localStorage. Скрытые блоки смонтированы, показ — `.motion-rise`. Первое применение — «Допродажи» (01.12.2026): подряд блоки занимали весь экран. |
 | `<PeriodStepper>` + `<MonthPicker variant="period">` | `src/components/shared/period-stepper.tsx`, `month-picker.tsx` | Выбор периода: капсула 36px, стрелки шагают на период, центр открывает выбор. Своих поповеров выбора месяца нет. |
 | `<TableSortSettings>` | `src/components/shared/table/table-sort-settings.tsx` | Настройка сортировки списка вместе с `useMultiSort`. |
 | `<PersonAvatar>` / `<EmployeeIdentity>` | `src/components/people/person-avatar.tsx`, `src/components/shared/employee-identity.tsx` | Аватар человека и строка «аватар + имя + должность». |
@@ -1684,6 +1685,7 @@ import { EntityInfoPopover } from "@/components/shared/entity-info-popover";
 Утверждено владельцем 27.11.2026 (раздел «Продажи»). Динамика показателя по месяцам — `SalesTrend` из `src/components/shared/sales-trend.tsx` («Статистика», обзор «Допродаж»), не линия: месячные значения обычно близки, и линия на оси от нуля выглядела плоской.
 - Столбцы от нуля, по столбцу на месяц, ширина не больше 40px. Выделенный месяц (`highlight`: текущий в «Статистике», выбранный в шапке в «Допродажах») — `bg-brand`, остальные — `bg-brand/25` (в тёмной теме `/30`), месяц под курсором — `bg-brand/55`. Подпись месяца выделенного столбца — `font-medium text-foreground`.
 - Над столбцом — короткое значение («4,46 млн», три значащие цифры, чтобы близкие месяцы различались). Когда месту под столбец меньше 64px (телефон), подписано только выделенный месяц и месяц под курсором; при месте меньше 36px ряд листается вбок и открывается на последних месяцах.
+- Подсказка над столбцом держится в видимой части ряда (ширина — по самой подсказке, с учётом прокрутки), у крайнего столбца не обрезается.
 - Подсказка над столбцом — месяц, точное значение (`Money` / доля / количество) и, если месяц неполный, вторая строка «По 23 из 24 смен» / «По 26 ноября». Месяц без данных — черта на оси вместо столбца, не нулевой столбец.
 - Управление — как у «Графика по дням»: одна остановка фокуса `role="slider"`, стрелки, Home/End, Esc.
 - Если месяцев с данными меньше трёх, график не рисуем: по одной-двум точкам динамика ничего не говорит.

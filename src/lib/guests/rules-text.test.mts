@@ -36,3 +36,24 @@ test("основание укладывается в 1000 знаков при в
   }, () => "x".repeat(200));
   assert.ok(all.length > 0 && all.length <= 1000);
 });
+
+test("пороги статусов: изменённые — по-русски; значения по умолчанию — не изменение", () => {
+  assert.equal(
+    describeGuestRulesChange(defaultGuestRules, {
+      ...defaultGuestRules,
+      statuses: { coolingFactor: 2, coolingMinDays: 14, lostFactor: 4, lostMinDays: 90, newDays: 30, oneTimeDays: 180, trendDays: 90, trendRatio: 0.5, trendMin: 4, returnedDays: 30 },
+    }),
+    "",
+  );
+  assert.equal(
+    describeGuestRulesChange(
+      { ...defaultGuestRules, statuses: { lostMinDays: 120 } },
+      { ...defaultGuestRules, intervalMinutes: 30, statuses: { lostFactor: 5, newDays: 14 } },
+    ),
+    "Интервал 30 мин; пороги статусов: «Пропал» — 5 × перерыв, «Пропал» — не меньше 90 дн., «Новый» — 14 дн.",
+  );
+  assert.equal(
+    describeGuestRulesChange(defaultGuestRules, { ...defaultGuestRules, statuses: { trendRatio: 0.3 } }),
+    "Пороги статусов: «Ходит реже» — 30% визитов",
+  );
+});

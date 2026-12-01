@@ -7,7 +7,6 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
@@ -38,7 +37,7 @@ export type SeatDraft = {
   request: string;
 };
 import { useHall } from "./hall-context";
-import { firstName, GuestMarks, guestCount } from "./table-card";
+import { firstName, GuestHitBadges, GuestHitStatus, GuestMarks, guestCount } from "./table-card";
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
@@ -514,11 +513,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
                     {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats)].filter(Boolean).join(" · ")}
                   </span>
                 </span>
-                {g.flags.oftenLate && (
-                  <StatusBadge tone="warning" icon={<Clock />} tip="Часто опаздывает" className="shrink-0">
-                    Опаздывает
-                  </StatusBadge>
-                )}
+                <GuestHitBadges guest={g} lateTip="Часто опаздывает" />
               </button>
             ))
           )}
@@ -537,6 +532,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
         <div className="flex min-w-0 items-center gap-1">
           <span className="truncate text-sm font-semibold">{guest.name}</span>
           <GuestMarks guest={guest} />
+          <GuestHitStatus guest={guest} />
         </div>
         <div className="truncate text-xs text-muted-foreground">
           {[guest.phone && formatPhoneDisplay(guest.phone), guestVisitsText(guest.stats), guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group]

@@ -15,6 +15,18 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { GuestRules } from "@/lib/guests/types";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
+import {
+  GUEST_STATUS_CODES,
+  GUEST_STATUS_RULE_LIMITS,
+  defaultGuestStatusRules,
+  fullGuestStatusRules,
+  guestStatusExplanation,
+  guestStatusRuleValid,
+  type GuestStatus,
+  type GuestStatusRuleKey,
+  type GuestStatusRules,
+} from "@/lib/guests/status";
 
 type Group = { id: number; title: string; discountPercent: number };
 
@@ -166,7 +178,100 @@ function TimeField({
   );
 }
 
-/** Правила гостей: автообновление и уведомления. Сохраняет родитель (подвал панели). */
+/** Поля порогов у каждого статуса; у «Не вернулся» и «Активный» своих нет. */
+const STATUS_FIELDS: Partial<
+  Record<GuestStatus, { key: GuestStatusRuleKey; label: string; unit: string; percent?: boolean }[]>
+> = {
+  new: [{ key: "newDays", label: "Сколько дней после визита", unit: "дн." }],
+  one_time: [{ key: "oneTimeDays", label: "Через сколько дней после визита", unit: "дн." }],
+  slowing: [
+    { key: "trendDays", label: "Период сравнения", unit: "дн." },
+    { key: "trendRatio", label: "Визитов не больше", unit: "%", percent: true },
+    { key: "trendMin", label: "Визитов в прошлом периоде, от", unit: "виз." },
+  ],
+  cooling: [
+    { key: "coolingFactor", label: "Во сколько раз дольше обычного", unit: "×" },
+    { key: "coolingMinDays", label: "И не меньше", unit: "дн." },
+  ],
+  lost: [
+    { key: "lostFactor", label: "Во сколько раз дольше обычного", unit: "×" },
+    { key: "lostMinDays", label: "И не меньше", unit: "дн." },
+  ],
+  returned: [{ key: "returnedDays", label: "Сколько дней держится", unit: "дн." }],
+};
+
+/** Порог статуса: доля «Ходит реже» — в процентах (10–90), остальное — как есть. */
+function StatusRuleField({
+  field,
+  rules,
+  onChange,
+}: {
+  field: { key: GuestStatusRuleKey; label: string; unit: string; percent?: boolean };
+  rules: GuestStatusRules;
+  onChange: (key: GuestStatusRuleKey, value: number) => void;
+}) {
+  const { key, percent } = field;
+  const limits = GUEST_STATUS_RULE_LIMITS[key];
+  const raw = rules[key];
+  const shown = percent && Number.isFinite(raw) ? Math.round(raw * 100) : raw;
+  const error = guestStatusRuleValid(key, raw)
+    ? null
+    : percent
+      ? `От ${Math.round(limits.min * 100)} до ${Math.round(limits.max * 100)}`
+      : `От ${limits.min} до ${limits.max}`;
+  return (
+    <IntegerField
+      label={field.label}
+      unit={field.unit}
+      value={shown}
+      onChange={(n) => onChange(key, percent && Number.isFinite(n) ? n / 100 : n)}
+      error={error}
+    />
+  );
+}
+
+/** Статусы гостей: у каждого — что он значит при текущих порогах и поля его порогов. */
+function GuestStatusRulesSection({
+  statuses,
+  onChange,
+}: {
+  statuses: GuestRules["statuses"];
+  onChange: (next: GuestStatusRules) => void;
+}) {
+  // Поля — набранные значения (пустое поле — NaN, с ошибкой); пояснения — действующие.
+  const values: GuestStatusRules = { ...defaultGuestStatusRules, ...statuses };
+  const effective = fullGuestStatusRules(statuses);
+  const set = (key: GuestStatusRuleKey, value: number) => onChange({ ...values, [key]: value });
+  return (
+    <DrawerSection
+      title="Статусы гостей"
+      description="Статус считается по визитам гостя в этом заведении. «Остывает» и «Пропал» — личные: от обычного перерыва между визитами самого гостя. Статусы пересчитываются каждую ночь и сразу после сохранения порогов."
+    >
+      {GUEST_STATUS_CODES.map((code) => {
+        const fields = STATUS_FIELDS[code] ?? [];
+        return (
+          <div key={code} className="space-y-3">
+            <div className="space-y-1.5">
+              <GuestStatusBadge status={code} />
+              <p className="text-xs text-muted-foreground">
+                {guestStatusExplanation(code, effective)}
+              </p>
+            </div>
+            {fields.length > 0 && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {fields.map((f) => (
+                  <StatusRuleField key={f.key} field={f} rules={values} onChange={set} />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </DrawerSection>
+  );
+}
+
+/** Правила гостей: автообновление, уведомления и пороги статусов. Сохраняет родитель (подвал панели). */
 export function GuestRulesForm({
   rules,
   onChange,
@@ -309,6 +414,10 @@ export function GuestRulesForm({
           Время — по часам заведения.
         </p>
       </DrawerSection>
+      <GuestStatusRulesSection
+        statuses={rules.statuses}
+        onChange={(statuses) => set({ statuses })}
+      />
     </>
   );
 }

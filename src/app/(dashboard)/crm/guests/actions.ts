@@ -19,6 +19,7 @@ import {
   NOTION_PREF_KEYS,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
+import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
@@ -75,6 +76,7 @@ async function loadGuestsImpl(
         regular: z.boolean().nullable().optional(),
         absent: z.enum(["", "30", "60", "90", "never"]).optional(),
         hasNotes: z.boolean().nullable().optional(),
+        status: z.array(z.enum(GUEST_STATUS_CODES)).max(GUEST_STATUS_CODES.length).optional(),
       })
       .strict(),
     filters,
@@ -93,6 +95,8 @@ async function loadGuestsImpl(
     ...(f.regular != null && { p_regular: f.regular }),
     ...(f.absent && { p_absent: f.absent }),
     ...(f.hasNotes != null && { p_has_notes: f.hasNotes }),
+    // Фильтр по статусу (481) — тоже только заданный.
+    ...(f.status && f.status.length > 0 && { p_status: f.status }),
   });
   if (r.error) throw Error(r.error.message);
   const data = r.data as GuestList;

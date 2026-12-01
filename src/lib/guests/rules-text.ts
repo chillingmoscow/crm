@@ -1,3 +1,4 @@
+import { describeGuestStatusRulesChange } from "./status.ts";
 import type { GuestRules } from "./types";
 
 const hm = (h: number, m: number) => `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
@@ -26,6 +27,9 @@ export function describeGuestRulesChange(
   if (before.groupId !== after.groupId) parts.push(`группа ${groupTitle(after.groupId)}`);
   if (before.groupHour !== after.groupHour || before.groupMinute !== after.groupMinute)
     parts.push(`время уведомлений о новых гостях ${hm(after.groupHour, after.groupMinute)}`);
+  // Пороги статусов — по действующим значениям: нет ключа и значение по умолчанию — одно и то же.
+  const statuses = describeGuestStatusRulesChange(before.statuses, after.statuses);
+  if (statuses) parts.push(statuses);
   const text = parts.join("; ");
   return text ? text[0].toUpperCase() + text.slice(1) : "";
 }

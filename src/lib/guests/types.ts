@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { GuestStatus } from "./status.ts";
 /** Игр в списке гостя — не больше, длина названия — до (как проверяет база, миграция 462). */
 export const GAMES_MAX = 50;
 export const GAME_MAX_LENGTH = 100;
@@ -142,6 +143,14 @@ export type GuestDetail = Guest & {
    * (после полного прохода чеков клиент без статистики — 0 чеков).
    */
   qrStats?: GuestQrStats | null;
+  /** Статус гостя в этом заведении (миграция 481): факт визитов, его видит каждый, кто видит гостя. */
+  status?: GuestStatus | null;
+  /** С какой рабочей даты статус такой (`YYYY-MM-DD`); null — неизвестно (например, с выкатки статусов). */
+  statusSince?: string | null;
+  /** Обычный перерыв между визитами, дней (медиана, может быть дробным); null — не посчитан. */
+  intervalDays?: number | null;
+  /** Визитов за 12 месяцев в этом заведении. */
+  visits12m?: number | null;
 };
 /**
  * Регистрация и чеки клиента Quick Resto. Даты — рабочие даты заведения (`YYYY-MM-DD`, миграция 475: чек в 01:00 — вечер накануне).
@@ -182,6 +191,8 @@ export type GuestFilters = {
   absent?: GuestAbsent;
   /** «Есть заметки» (заметки сотрудников). Только с правом на подробности: без него база фильтр не применяет. */
   hasNotes?: boolean | null;
+  /** «Статус» (миграция 481): гости с любым из этих статусов; пусто или не задано — без фильтра. */
+  status?: GuestStatus[];
 };
 /** Строка списка гостей: проекция без контактов и анкеты и столбцы списка. */
 export type GuestListRow = Guest & {
@@ -193,6 +204,10 @@ export type GuestListRow = Guest & {
   lastVisitAt: string | null;
   /** Отметка «Постоянный гость». */
   regular: boolean;
+  /** Статус гостя в этом заведении (миграция 481); null — визитов нет или ещё не посчитан. */
+  status?: GuestStatus | null;
+  /** С какой рабочей даты статус такой (`YYYY-MM-DD`); null — неизвестно. */
+  statusSince?: string | null;
 };
 export type GuestList = {
   venueId: string;
@@ -303,6 +318,8 @@ export type GuestConfiguration = {
     checksFullAt: string | null;
   };
   groups: { id: number; title: string; discountPercent: number }[];
+  /** Действующие пороги статусов заведения (миграция 481) с подставленными значениями по умолчанию; нет — база раньше 481. */
+  statusRules?: Partial<Record<string, number>>;
   versions: {
     id: string;
     version: number;

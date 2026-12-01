@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayGuestIds, guestVisitsText, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
+import { dayGuestIds, guestVisitsText, hallGuestStatus, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -205,4 +205,21 @@ test("guestVisitsText: визиты по резервам, «новый гост
   assert.equal(guestVisitsText({ visits: 0, isNew: true }), "новый гость");
   // Резервов нет, но был по чеку Quick Resto или в Notion — не «новый».
   assert.equal(guestVisitsText({ visits: 0, isNew: false }), "бывал у нас");
+});
+
+test("статус гостя: из ответа базы, незнакомый или без статуса — null", () => {
+  const hit = (status: unknown) => mapGuestHit({ id: "g", name: "Игорь", stats: { visits: 2, status } }, true)!.stats.status;
+  assert.equal(hit("cooling"), "cooling");
+  assert.equal(hit("gone"), null);
+  assert.equal(hit(undefined), null);
+});
+
+test("hallGuestStatus: без «Активного» и «Разового», рядом с подписью о визитах — и без «Нового»", () => {
+  assert.equal(hallGuestStatus({ status: "active" }), null);
+  assert.equal(hallGuestStatus({ status: "one_time" }), null);
+  assert.equal(hallGuestStatus({ status: null }), null);
+  assert.equal(hallGuestStatus({ status: "lost" }), "lost");
+  assert.equal(hallGuestStatus({ status: "new" }), "new");
+  assert.equal(hallGuestStatus({ status: "new" }, true), null);
+  assert.equal(hallGuestStatus({ status: "returned" }, true), "returned");
 });

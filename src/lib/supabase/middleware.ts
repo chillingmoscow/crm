@@ -3,7 +3,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/types/database";
 import { internalGlobalOptions } from "./internal-url";
 import { WS_KEY_COOKIE, parseStationCookie } from "@/lib/workstation/cookie-names";
-import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
+import {
+  PATHNAME_HEADER,
+  STATION_HOME,
+  STATION_OFFLINE_HEADER,
+  STATION_OFFLINE_PAGES,
+  isStationPath,
+} from "@/lib/workstation/station-paths";
 import { sameOriginRedirectUrl } from "@/lib/http/request-host";
 
 /**
@@ -122,6 +128,11 @@ export async function updateSession(request: NextRequest) {
       // Обновлённые токены сессии не теряем: /workstation закроет её сам.
       for (const cookie of supabaseResponse.cookies.getAll()) redirect.cookies.set(cookie);
       return redirect;
+    }
+    // Вход станции подтверждён: «Главную» и «Резервы» service worker станции может
+    // сохранить для просмотра без интернета (public/sw.js). Без пометки не сохраняет.
+    if (!error && data !== null && STATION_OFFLINE_PAGES.includes(pathname)) {
+      supabaseResponse.headers.set(STATION_OFFLINE_HEADER, "1");
     }
   }
 

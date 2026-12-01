@@ -39,7 +39,7 @@ export function ShiftBlock({
   className?: string;
   tileClassName?: string;
 }) {
-  const state = useBlockData(initial, refreshShiftBlock, BLOCK_SECTIONS.shift);
+  const state = useBlockData(initial, refreshShiftBlock, BLOCK_SECTIONS.shift, "shift");
   const { data, failed, updatedAt, retry, retrying, refreshSoon } = state;
   const flash = useRowFlash(data?.rows, shiftKey, shiftSignature);
   // Отметка на этой станции: перечитать через общий шлюз — вместе с пульсом отметки

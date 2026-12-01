@@ -1,12 +1,9 @@
-import Link from "next/link";
-import { Plus } from "lucide-react";
-
-import { Button } from "@/components/ui/button";
+import { StationNewReservation } from "./station-offline";
 
 /**
  * Шапка главной станции: «Смена · понедельник, 30 ноября», под ней
  * «<заведение> · рабочий день с 09:00 до 09:00»; справа «Новый резерв» —
- * открывает создание резерва в «Резервах».
+ * открывает создание резерва в «Резервах» (без связи — неактивна).
  */
 export function StationHeader({
   date,
@@ -29,14 +26,7 @@ export function StationHeader({
         <h1 className="text-[28px] font-bold leading-[1.2] tracking-[-0.5px] sm:text-[36px]">Смена · {date}</h1>
         {sub ? <p className="mt-1 text-sm text-muted-foreground">{sub}</p> : null}
       </div>
-      {canCreateReservation ? (
-        <Button asChild className="shrink-0 self-start md:self-auto">
-          <Link href="/crm/hall?create=reservation">
-            <Plus />
-            Новый резерв
-          </Link>
-        </Button>
-      ) : null}
+      {canCreateReservation ? <StationNewReservation /> : null}
     </div>
   );
 }

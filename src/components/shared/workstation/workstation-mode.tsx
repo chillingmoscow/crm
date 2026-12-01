@@ -1,9 +1,13 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { unlockCheckInSound } from "@/lib/workstation/check-in-sound";
+import { assumeOffline, isNetworkOffline, onReconnect, startNetworkWatch, useNetworkOffline } from "@/lib/workstation/network";
+import { claimOfflineData } from "@/lib/workstation/offline-store";
+import { forgetStationPages, pageCachedAt, registerStationWorker } from "@/lib/workstation/station-sw";
 import type { TipNeed } from "@/lib/workstation/tips";
 
 import { CheckInDialog } from "./check-in-dialog";
@@ -24,6 +28,60 @@ export type WorkstationInfo = {
 };
 
 const WorkstationModeContext = createContext<WorkstationInfo | null>(null);
+
+/** Перезагрузка страницы из сохранённой копии, когда вернулась связь, — не чаще раза в минуту. */
+const RELOAD_GAP_MS = 60_000;
+const RELOAD_KEY = "station-offline-reload";
+
+/**
+ * Станция без интернета (только просмотр): наблюдение за связью, service worker
+ * (файлы сборки и последние страницы «Главной» и «Резервов»), снимки данных —
+ * только вошедшего. Страница открыта из сохранённой копии — сразу «нет связи»;
+ * связь вернулась — такая страница перезагружается с сервера (копия могла
+ * устареть вместе с версией приложения), обычная — перечитывает данные сама.
+ */
+function useStationOffline(userId: string | null): void {
+  const station = userId !== null;
+  useEffect(() => {
+    if (!station) {
+      forgetStationPages();
+      return;
+    }
+    const stop = startNetworkWatch();
+    let fromCache = false;
+    void pageCachedAt().then((at) => {
+      if (at === null) return;
+      fromCache = true;
+      assumeOffline();
+    });
+    const off = onReconnect(() => {
+      if (!fromCache) return;
+      let last = 0;
+      try {
+        last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0;
+      } catch {
+        // без sessionStorage — просто без защиты от частых перезагрузок
+      }
+      if (Date.now() - last < RELOAD_GAP_MS) return;
+      try {
+        sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      } catch {
+        // см. выше
+      }
+      window.location.reload();
+    });
+    return () => {
+      off();
+      stop();
+    };
+  }, [station]);
+
+  useEffect(() => {
+    if (!userId) return;
+    void claimOfflineData(userId);
+    void registerStationWorker(userId);
+  }, [userId]);
+}
 const CheckInContext = createContext<((firstDigit?: string) => void) | null>(null);
 
 /**
@@ -46,13 +104,21 @@ export function WorkstationModeProvider({
   // Окно «Отметить приход» живёт здесь, над меню: на телефоне меню (выезжающая
   // панель) закрывается при открытии окна и не уносит его с собой.
   const [checkIn, setCheckIn] = useState({ open: false, session: 0, firstDigit: "" });
-  const openCheckIn = useCallback(
-    (firstDigit?: string) =>
-      setCheckIn((c) => ({ open: true, session: c.session + 1, firstDigit: typeof firstDigit === "string" ? firstDigit : "" })),
-    [],
-  );
+  // Без связи отметиться нельзя: окно не открываем, говорим почему (не чаще раза в 5 с).
+  const offlineToastAt = useRef(0);
+  const openCheckIn = useCallback((firstDigit?: string) => {
+    if (isNetworkOffline()) {
+      if (Date.now() - offlineToastAt.current > 5_000) {
+        offlineToastAt.current = Date.now();
+        toast.warning("Нет интернета — отметить приход сейчас нельзя");
+      }
+      return;
+    }
+    setCheckIn((c) => ({ open: true, session: c.session + 1, firstDigit: typeof firstDigit === "string" ? firstDigit : "" }));
+  }, []);
   const onOpenChange = useCallback((open: boolean) => setCheckIn((c) => ({ ...c, open })), []);
   const station = value !== null;
+  useStationOffline(value?.userId ?? null);
 
   useEffect(() => {
     if (!station) return;
@@ -94,6 +160,11 @@ export function WorkstationModeProvider({
       </CheckInContext.Provider>
     </WorkstationModeContext.Provider>
   );
+}
+
+/** Станция без связи с сервером: данные — из сохранённого, действия выключены. Не станция — всегда `false`. */
+export function useStationNetworkOffline(): boolean {
+  return useNetworkOffline(useContext(WorkstationModeContext) !== null);
 }
 
 /** `true` — открыт вход рабочей станции: только её разделы. */

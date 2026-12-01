@@ -34,7 +34,7 @@ export function ReservationsBlock({
   initial: ActionResult<ReservationsBlockData>;
   className?: string;
 }) {
-  const state = useBlockData(initial, refreshReservationsBlock, BLOCK_SECTIONS.reservations);
+  const state = useBlockData(initial, refreshReservationsBlock, BLOCK_SECTIONS.reservations, "reservations");
   const flash = useRowFlash(state.data?.rows, reservationKey, reservationSignature);
   return (
     <BlockFrame

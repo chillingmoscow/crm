@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-workstation-heartbeat";
 import { cn } from "@/lib/utils";
 import { writeArrival } from "@/lib/workstation/arrival";
+import { clearOfflineData } from "@/lib/workstation/offline-store";
+import { clearStationPages } from "@/lib/workstation/station-sw";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
 import { STATION_HOME } from "@/lib/workstation/station-paths";
 import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
@@ -68,6 +70,15 @@ export function PinScreen({
 }) {
   const router = useRouter();
   useWorkstationHeartbeat();
+
+  // Экран ПИНа без открытого входа: сохранённое для просмотра без интернета
+  // (страницы и снимки прошлого входа) стереть — следующий войдёт с чистого листа.
+  const signedInAtMount = useRef(signedIn);
+  useEffect(() => {
+    if (signedInAtMount.current) return;
+    void clearOfflineData();
+    void clearStationPages();
+  }, []);
 
   const [pin, pinRef, setPin] = useRefState("");
   const [error, setError] = useState<string | null>(null);

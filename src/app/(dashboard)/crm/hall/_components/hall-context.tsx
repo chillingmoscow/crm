@@ -50,6 +50,8 @@ export type HallContextValue = HallDayState & {
   canEditTables: boolean;
   /** Право открыть базу гостей: кнопка «Карточка гостя» в мини-карточке резерва. */
   canViewGuests: boolean;
+  /** Станция без связи, а резервы этому человеку менять можно: кнопки видны неактивными с подсказкой. */
+  manageBlockedOffline: boolean;
   /** Дата из адреса; null — «сегодня». */
   date: string | null;
   /** Выбрать день; `null` или сегодняшняя дата — вернуться к «сегодня». */

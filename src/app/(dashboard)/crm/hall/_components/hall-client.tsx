@@ -48,6 +48,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { LayoutGrid } from "lucide-react";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
+import { OfflineBanner } from "@/components/shared/workstation/offline-banner";
+import { useWorkstationMode } from "@/components/shared/workstation/workstation-mode";
 import { ExpandPanel, OverviewToggle, TabsRow, useOverviewOpen } from "@/components/shared/overview-toggle";
 import { PageFrame } from "@/components/shared/page-frame";
 import tabStyle from "@/components/shared/workspace-tabs.module.css";
@@ -198,12 +200,13 @@ export function HallClient({
   const writeParams = urlQueue.schedule;
 
   const { date } = nav;
-  const live = useHallDay(initial, date, venueId);
-  const { today, venueChanged } = live;
-  // Заведение сменили в другой вкладке: показываем прежний день, команды закрыты.
+  const live = useHallDay(initial, date, venueId, useWorkstationMode());
+  const { today, venueChanged, offline } = live;
+  // Заведение сменили в другой вкладке или у станции нет связи: показываем
+  // прежний день (без связи — из снимка), команды закрыты.
   const day = useMemo(
-    () => (venueChanged ? { ...live.day, canManage: false, canCancel: false } : live.day),
-    [venueChanged, live.day],
+    () => (venueChanged || offline ? { ...live.day, canManage: false, canCancel: false } : live.day),
+    [venueChanged, offline, live.day],
   );
 
   const view = nav.view;
@@ -377,14 +380,14 @@ export function HallClient({
   }, [finderOpen, scope.tables, occupancy, finder, nowMin, day.businessDate, today]);
 
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, day, venueId, canEditTables, canViewGuests,
+    ...live, day, venueId, canEditTables, canViewGuests, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);
@@ -436,7 +439,7 @@ export function HallClient({
     return () => window.removeEventListener("keydown", onKey);
   }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView]);
   // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
-  const unclosed = day.businessDate === today && wide && !venueChanged ? day.unclosed : null;
+  const unclosed = day.businessDate === today && wide && !venueChanged && !offline ? day.unclosed : null;
 
   return (
     <HallContext.Provider value={ctx}>
@@ -459,7 +462,14 @@ export function HallClient({
             </Button>
           </div>
         )}
-        {live.stale && !venueChanged && (
+        {offline && !venueChanged && (
+          <OfflineBanner className="mt-4" at={live.updatedAt} timeZone={day.timezone}>
+            {day.businessDate !== (date ?? today)
+              ? `Этот день без связи не сохранён — на экране ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
+              : null}
+          </OfflineBanner>
+        )}
+        {live.stale && !venueChanged && !offline && (
           // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
           <div
             role="status"

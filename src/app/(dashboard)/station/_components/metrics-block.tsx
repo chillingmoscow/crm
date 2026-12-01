@@ -31,7 +31,7 @@ export function MetricsBlock({
   tileClassName?: string;
   errorClassName?: string;
 }) {
-  const state = useBlockData(initial, refreshMetricsBlock, BLOCK_SECTIONS.metrics);
+  const state = useBlockData(initial, refreshMetricsBlock, BLOCK_SECTIONS.metrics, "metrics");
   const { data, failed, updatedAt, retry, retrying } = state;
 
   if (data === null)

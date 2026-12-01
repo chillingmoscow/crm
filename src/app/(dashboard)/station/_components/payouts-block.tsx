@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
+import { OFFLINE_ACTION_TIP } from "@/lib/workstation/offline";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { payoutRowView, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
@@ -33,7 +34,7 @@ const FAILED = "Не удалось отметить выдачу";
  * по отмеченной строке снимает отметку. Строка обновляется из ответа действия.
  */
 export function PayoutsBlock({ initial, className }: { initial: ActionResult<PayoutsBlockData>; className?: string }) {
-  const state = useBlockData(initial, refreshPayoutsBlock, BLOCK_SECTIONS.payouts);
+  const state = useBlockData(initial, refreshPayoutsBlock, BLOCK_SECTIONS.payouts, "payouts");
   const { update } = state;
   const flash = useRowFlash(state.data?.rows, payoutKey, payoutSignature);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
@@ -111,10 +112,14 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void mark(row, false, true)}
+                      // Без связи не disabled, а aria-disabled: подсказка «Нет интернета» должна всплывать.
+                      aria-disabled={state.offline || undefined}
+                      onClick={() => {
+                        if (!state.offline) void mark(row, false, true);
+                      }}
                       aria-label={`Снять отметку о выдаче: ${row.name}`}
-                      data-tip="Нажмите, чтобы снять отметку"
-                      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                      data-tip={state.offline ? OFFLINE_ACTION_TIP : "Нажмите, чтобы снять отметку"}
+                      className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
                     >
                       {body}
                       <StatusBadge tone="success" className="hidden shrink-0 sm:inline-flex">
@@ -132,15 +137,17 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
                 >
                   {body}
                   {view.kind === "ready" ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="shrink-0"
-                      disabled={busy}
-                      onClick={() => void mark(row, true, true)}
-                    >
-                      Выдал(а)
-                    </Button>
+                    // Без связи — неактивна, подсказка на обёртке (у disabled-кнопки нет событий).
+                    <span data-tip={state.offline ? OFFLINE_ACTION_TIP : undefined} className="inline-flex shrink-0">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy || state.offline}
+                        onClick={() => void mark(row, true, true)}
+                      >
+                        Выдал(а)
+                      </Button>
+                    </span>
                   ) : null}
                 </li>
               );

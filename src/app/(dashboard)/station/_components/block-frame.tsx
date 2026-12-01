@@ -176,6 +176,15 @@ export function useBlockData<T>(
       if (pulseConcerns(section, deps)) refreshSoon();
     });
   }, [pulse, sectionsKey, refreshSoon]);
+  // Подписка на пульс общая на станцию и живёт дольше главной: вернулись на главную при
+  // живой подписке — «перечитать всё» один раз, как при её подключении (правки, сделанные,
+  // пока главной не было, пульсом уже прошли мимо).
+  const caughtUp = useRef(false);
+  useEffect(() => {
+    if (!pulse || caughtUp.current) return;
+    caughtUp.current = true;
+    if (pulse.live) refreshSoon();
+  }, [pulse, refreshSoon]);
 
   return { data, reload, refreshSoon, update, failed: failed && !offline, updatedAt, retry, retrying, offline };
 }

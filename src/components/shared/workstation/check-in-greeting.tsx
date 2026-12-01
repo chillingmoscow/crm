@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { celebrate } from "@/lib/celebrate";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import type { CheckInGreeting as Greeting, CheckInResult } from "@/lib/workstation/check-in-text";
@@ -25,7 +26,8 @@ const BURST = Array.from({ length: 16 }, (_, i) => {
  * (или инициалы), кольцо прорисовывается и «закрывается» галочкой, «Привет,
  * <имя>!», фраза и две плашки — время прихода (вовремя / опоздание) и смена.
  * Вовремя — зелёная вспышка и конфетти; с опозданием — янтарная, без конфетти;
- * отметка без смены — нейтрально, без вспышки и конфетти.
+ * отметка без смены — нейтрально, без вспышки и конфетти. В день рождения —
+ * «С днём рождения, <имя>!» и конфетти на весь экран (фанфары играет окно отметки).
  * Полоска внизу — сколько осталось до автозакрытия; нажатие (и Enter / пробел —
  * фокус встаёт на приветствие) закрывает сразу. Приветствие — заголовок и описание
  * окна (`DialogTitle` / `DialogDescription`): их читает экранный диктор.
@@ -42,6 +44,11 @@ export function CheckInGreeting({
   const [photoFailed, setPhotoFailed] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => button.current?.focus({ preventScroll: true }), []);
+  // День рождения: конфетти на весь экран поверх окна (при reduced-motion `celebrate` молчит).
+  const party = greeting.birthday && greeting.celebrate;
+  useEffect(() => {
+    if (party) void celebrate();
+  }, [party]);
   const { tone } = greeting;
   const ring = tone === "success" ? "stroke-emerald-500" : tone === "warning" ? "stroke-amber-500" : "stroke-muted-foreground";
   const fill = tone === "success" ? "bg-emerald-500" : tone === "warning" ? "bg-amber-500" : "bg-muted-foreground";

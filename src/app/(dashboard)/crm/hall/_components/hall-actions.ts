@@ -33,6 +33,7 @@ function track<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args
 
 export const loadHallDay = track(server.loadHallDay);
 export const loadHallMonth = track(server.loadHallMonth);
+export const loadHallRange = track(server.loadHallRange);
 export const searchGuests = track(server.searchGuests);
 /** Команда резерва может поменять гостя (посадка, привязка, номер в карточку): предзагруженные карточки — забыть. */
 export const reservationCommand = track(deploySafe(async (...args: Parameters<typeof server.reservationCommand>) => {
@@ -59,3 +60,6 @@ export function prefetchHallGuest(venueId: string, guestId: string) {
   prefetchGuest(guestCardActions, venueId, guestId);
 }
 export const reservationPass = track(deploySafe(server.reservationPass));
+export const reservationHookah = track(deploySafe(server.reservationHookah));
+export const deleteReservation = track(deploySafe(server.deleteReservation));
+export const reservationDeletePreview = track(server.reservationDeletePreview);

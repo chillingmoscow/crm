@@ -11,6 +11,15 @@ export type EntryPhase = "merge" | "avatar" | "greet";
 export const AVATAR_SIZE = 112;
 export const AVATAR_LIFT = 70;
 
+/**
+ * Заголовок приветствия входа: «Доброй смены, <имя>!», в день рождения (признак из
+ * базы, 488) — «С днём рождения, <имя>!».
+ */
+export function entryHello(person: Pick<StationPerson, "firstName" | "birthday">): string {
+  if (person.birthday) return person.firstName ? `С днём рождения, ${person.firstName}!` : "С днём рождения!";
+  return person.firstName ? `Доброй смены, ${person.firstName}!` : "Доброй смены!";
+}
+
 /** Шаг букв в «Доброй смены, <имя>!». */
 const LETTER_STEP_S = 0.028;
 
@@ -20,6 +29,7 @@ const LETTER_STEP_S = 0.028;
  * прорисовывается кольцо; аватар поднимается, «Доброй смены, <имя>!»
  * появляется по буквам, под ним фраза и полоска до перехода на «Главную».
  * Место аватара для «прилёта в меню» считает `PinScreen` по `AVATAR_SIZE` / `AVATAR_LIFT`.
+ * В день рождения — «С днём рождения, <имя>!»; конфетти и фанфары запускает `PinScreen`.
  */
 export function EntryGreeting({
   phase,
@@ -36,7 +46,7 @@ export function EntryGreeting({
   // Ушли из «слияния» раньше времени — сразу аватар: его место нужно полёту в меню.
   const showAvatar = phase !== "merge" || leaving;
   const greeting = phase === "greet";
-  const hello = person.firstName ? `Доброй смены, ${person.firstName}!` : "Доброй смены!";
+  const hello = entryHello(person);
 
   // Буквы по словам: слово не рвётся посередине, если строка не влезает.
   let index = 0;

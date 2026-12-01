@@ -1,0 +1,196 @@
+-- Удаление резерва владельцем (миграция 484): строк резерва и столов не остаётся, в
+-- статистике гостя визита нет, заметки к резерву удалены, гость, созданный резервом и
+-- без других данных, удаляется по выбору; в журнале — одна строка crm.reservation.deleted.
+-- Всё откатывается. psql "$DB" -v ON_ERROR_STOP=1 -f supabase/tests/hall-reservation-delete.sql
+begin;
+create function pg_temp.as_user(u text,session uuid default null) returns void language sql as $f$
+ select set_config('request.jwt.claim.sub',u,true),
+  set_config('request.jwt.claims',case when session is null then '' else jsonb_build_object('sub',u,'session_id',session,'role','authenticated')::text end,true),
+  set_config('app.ctx_ready','0',true);
+$f$;
+create function pg_temp.fails(q text,pat text) returns void language plpgsql as $f$
+declare ok boolean:=false;begin
+ begin execute q;ok:=true;
+ exception when others then
+  if sqlerrm not like '%'||pat||'%' then raise exception 'Wrong error for %: % (expected %)',q,sqlerrm,pat;end if;
+ end;
+ if ok then raise exception 'Expected error "%" from %',pat,q;end if;
+end $f$;
+create function pg_temp.at(d date,hm text) returns timestamptz language sql as $f$
+ select ((d::text||' '||hm)::timestamp at time zone 'Europe/Moscow');
+$f$;
+create function pg_temp.tbl(code text) returns uuid language sql as $f$
+ select id from public.venue_tables where venue_id=current_setting('test.va')::uuid and code=$1 and archived_at is null;
+$f$;
+create function pg_temp.cmd(act text,rid uuid,input jsonb) returns jsonb language plpgsql as $f$
+declare rev integer:=0;begin
+ if rid is not null then select revision into rev from public.reservations where id=rid;end if;
+ return public.crm_reservation_command(current_setting('test.va')::uuid,act,rid,rev,gen_random_uuid(),input);
+end $f$;
+create function pg_temp.book(name text,hm text,tables jsonb) returns uuid language sql as $f$
+ select (pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name',name),
+  'startsAt',pg_temp.at(current_setting('test.d')::date,hm),'durationMin',120,'partySize',4,'tableIds',tables,'channel','call'))->>'id')::uuid;
+$f$;
+create function pg_temp.del(rid uuid,with_guest boolean default false,rev integer default null) returns jsonb language sql as $f$
+ select public.crm_reservation_delete(current_setting('test.va')::uuid,rid,coalesce(rev,(select revision from public.reservations where id=rid)),with_guest);
+$f$;
+create function pg_temp.preview(rid uuid) returns jsonb language sql as $f$
+ select public.crm_reservation_delete_preview(current_setting('test.va')::uuid,rid);
+$f$;
+create function pg_temp.guest_of(rid uuid) returns uuid language sql as $f$ select guest_id from public.reservations where id=rid $f$;
+create function pg_temp.log(rid uuid) returns jsonb language plpgsql as $f$
+declare n integer;l jsonb;begin
+ select count(*),max(details::text)::jsonb into n,l from public.audit_logs where entity_id=rid and action_code='crm.reservation.deleted';
+ if n<>1 then raise exception 'Expected one deleted audit row for %, got %',rid,n;end if;
+ return l;
+end $f$;
+create function pg_temp.gone(rid uuid) returns void language plpgsql as $f$begin
+ if exists(select 1 from public.reservations where id=rid) or exists(select 1 from public.reservation_tables where reservation_id=rid)
+  or exists(select 1 from private.crm_reservation_requests where reservation_id=rid) then raise exception 'Reservation % traces left',rid;end if;
+end $f$;
+
+-- Заведение владельца из seed; свой зал и столы; сотрудник с правом менять резервы; станция.
+do $$
+declare u uuid;a uuid;va uuid;h uuid;rm uuid;m uuid;w uuid;s uuid:=gen_random_uuid();begin
+ select id into u from auth.users where email='owner@test.com';
+ perform pg_temp.as_user(u::text);
+ a:=public.get_active_account_id();va:=public.get_active_venue_id();
+ insert into public.sales_settings(account_id,venue_id,timezone,day_start_hour)values(a,va,'Europe/Moscow',9)
+  on conflict(venue_id)do update set timezone='Europe/Moscow',day_start_hour=9;
+ insert into public.venue_halls(venue_id,name)values(va,'QA delete hall')returning id into h;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,console,is_vip,vip_hour_price,sort_order)
+  select a,va,h,'DEL'||n,'QA delete table '||n,1,6,null,false,null,n from generate_series(1,4)n;
+ insert into public.roles(venue_id,name,code)values(va,'QA hall manager','qa_hall_delete_mgr')returning id into rm;
+ insert into public.role_permissions(role_id,permission_id,granted)select rm,id,true from public.permissions
+  where code in('crm.view_reservations','crm.manage_reservations','crm.cancel_reservation');
+ m:=gen_random_uuid();
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)values(m,'authenticated','authenticated','hall-del-'||m||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,active_venue_id)values(m,'QA',va)on conflict(id)do update set active_venue_id=va;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(m,va,rm,'active');
+ insert into private.workstations(account_id,venue_id,name,approved_by,approved_at)values(a,va,'QA delete station',u,now())returning id into w;
+ insert into private.workstation_sessions(session_id,account_id,venue_id,workstation_id,user_id,business_date)values(s,a,va,w,u,private.crm_venue_today(va));
+ perform set_config('test.u',u::text,true);perform set_config('test.m',m::text,true);perform set_config('test.s',s::text,true);
+ perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);
+ perform set_config('test.d',(((now() at time zone 'Europe/Moscow')-interval '9 hours')::date+7)::text,true);
+end $$;
+
+-- Право: есть в справочнике, не входит в набор станции, выдано только системной роли владельца.
+do $$begin
+ if not exists(select 1 from public.permissions where code='crm.delete_reservations' and module='crm' and not station_only) then
+  raise exception 'crm.delete_reservations missing or in the station set';end if;
+ if not exists(select 1 from public.role_permissions rp join public.roles r on r.id=rp.role_id join public.permissions p on p.id=rp.permission_id
+   where r.code='owner' and r.venue_id is null and p.code='crm.delete_reservations' and rp.granted) then
+  raise exception 'owner role lacks crm.delete_reservations';end if;
+ if exists(select 1 from public.role_permissions rp join public.roles r on r.id=rp.role_id join public.permissions p on p.id=rp.permission_id
+   where r.code<>'owner' and p.code='crm.delete_reservations' and rp.granted) then
+  raise exception 'crm.delete_reservations granted to a non-owner role';end if;
+ if has_function_privilege('anon','public.crm_reservation_delete(uuid,uuid,integer,boolean)','execute')
+  or not has_function_privilege('authenticated','public.crm_reservation_delete(uuid,uuid,integer,boolean)','execute')
+  or has_function_privilege('anon','public.crm_reservation_delete_preview(uuid,uuid)','execute')
+  or has_function_privilege('authenticated','private.crm_reservation_guest_disposable(uuid,uuid,uuid)','execute') then
+  raise exception 'grants wrong';end if;
+ raise notice 'PASS: permission is owner-only, not station-only; anon cannot call';
+end $$;
+
+-- Сидящий резерв: визит в статистике есть; сотрудник и станция удалить не могут; устаревшая
+-- ревизия — отказ; владелец удаляет без гостя — следов нет, гость остаётся.
+do $$
+declare v jsonb;rid uuid;g uuid;rev integer;l jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ rid:=(pg_temp.cmd('walk_in',null,jsonb_build_object('guest',jsonb_build_object('name','QA Delete'),'partySize',3,
+  'tableIds',jsonb_build_array(pg_temp.tbl('DEL1'))))->>'id')::uuid;
+ select guest_id,revision into g,rev from public.reservations where id=rid;
+ if g is null or (private.crm_guest_stats(current_setting('test.a')::uuid,g)->>'visits')::integer<>1 then
+  raise exception 'Fixture: visit not counted: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+
+ perform pg_temp.as_user(current_setting('test.m'));
+ perform pg_temp.fails(format('select pg_temp.del(%L)',rid),'Нет права удалять резервы');
+ perform pg_temp.fails(format('select pg_temp.preview(%L)',rid),'Нет права удалять резервы');
+ -- Сессия станции владельца: набор станции без права удаления.
+ perform pg_temp.as_user(current_setting('test.u'),current_setting('test.s')::uuid);
+ perform pg_temp.fails(format('select pg_temp.del(%L)',rid),'Нет ');
+ if not exists(select 1 from public.reservations where id=rid) then raise exception 'Station deleted a reservation';end if;
+
+ perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.fails(format('select pg_temp.del(%L,false,%s)',rid,rev-1),'Резерв уже изменился. Обновите зал');
+ perform pg_temp.fails(format('select pg_temp.del(%L)',gen_random_uuid()),'Резерв недоступен. Обновите зал');
+ if (pg_temp.preview(rid)->>'guestDeletable')::boolean is not true then raise exception 'Guest created by the walk-in must be deletable: %',pg_temp.preview(rid);end if;
+
+ v:=pg_temp.del(rid);
+ if v->>'id' is distinct from rid::text or (v->>'guestDeleted')::boolean then raise exception 'Wrong result: %',v;end if;
+ perform pg_temp.gone(rid);
+ if not exists(select 1 from private.crm_guests where id=g) then raise exception 'Guest deleted without consent';end if;
+ if (private.crm_guest_stats(current_setting('test.a')::uuid,g)->>'visits')::integer<>0 or private.crm_guest_stats(current_setting('test.a')::uuid,g)->>'lastVisit' is not null then
+  raise exception 'Guest stats still count the deleted visit: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ l:=pg_temp.log(rid);
+ if l->>'guest'<>'QA Delete' or l->>'partySize'<>'3' or l->>'state'<>'seated' or l->'tables'<>'["DEL1"]'::jsonb
+  or l->>'date' is null or l->>'start' is null or l->>'end' is null or l->>'notes'<>'0' or (l->>'guestDeleted')::boolean then raise exception 'Audit details wrong: %',l;end if;
+ raise notice 'PASS: seated deleted, guest kept; staff, station and stale revision refused';
+end $$;
+
+-- Закрытый резерв (ушли): удаляется, столы свободны.
+do $$
+declare rid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ rid:=(pg_temp.cmd('walk_in',null,jsonb_build_object('partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('DEL2'))))->>'id')::uuid;
+ perform pg_temp.cmd('finish',rid,'{}');
+ perform pg_temp.del(rid);
+ perform pg_temp.gone(rid);
+ if pg_temp.log(rid)->>'state'<>'finished' then raise exception 'Finished state not logged';end if;
+ raise notice 'PASS: finished reservation deleted';
+end $$;
+
+-- Мероприятие на 3 стола: все столы освобождаются, в журнале — все номера.
+do $$
+declare rid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ rid:=pg_temp.book('QA Delete Event','19:00',jsonb_build_array(pg_temp.tbl('DEL2'),pg_temp.tbl('DEL3'),pg_temp.tbl('DEL4')));
+ if (select count(*) from public.reservation_tables where reservation_id=rid)<>3 then raise exception 'Fixture: event tables';end if;
+ perform pg_temp.del(rid,true);
+ perform pg_temp.gone(rid);
+ if pg_temp.log(rid)->'tables'<>'["DEL2","DEL3","DEL4"]'::jsonb or not (pg_temp.log(rid)->>'guestDeleted')::boolean then raise exception 'Event audit wrong: %',pg_temp.log(rid);end if;
+ -- Столы снова свободны в это время.
+ perform pg_temp.book('QA Delete Again','19:00',jsonb_build_array(pg_temp.tbl('DEL3')));
+ raise notice 'PASS: multi-table event deleted, tables freed';
+end $$;
+
+-- Ждём гостей, у резерва заметка: заметка удаляется, гость (создан резервом) — тоже.
+do $$
+declare rid uuid;g uuid;nid uuid:=gen_random_uuid();l jsonb;p jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ rid:=pg_temp.book('QA Delete Note','13:00',jsonb_build_array(pg_temp.tbl('DEL1')));g:=pg_temp.guest_of(rid);
+ perform public.crm_guest_note_command(current_setting('test.va')::uuid,'add',nid,g,rid,'QA заметка к резерву');
+ p:=pg_temp.preview(rid);
+ if p<>'{"notes":1,"guestDeletable":true}'::jsonb then raise exception 'Preview wrong: %',p;end if;
+ perform pg_temp.del(rid,true);
+ perform pg_temp.gone(rid);
+ if exists(select 1 from private.crm_guests where id=g) or exists(select 1 from private.crm_guest_notes where id=nid) then raise exception 'Guest or note left';end if;
+ l:=pg_temp.log(rid);
+ if l->>'notes'<>'1' or not (l->>'guestDeleted')::boolean or l->>'state'<>'booked' then raise exception 'Audit wrong: %',l;end if;
+ raise notice 'PASS: booked reservation with a note deleted with its guest';
+end $$;
+
+-- Гость остаётся: заметка к гостю не по резерву, другой резерв или гость не из этого резерва.
+do $$
+declare r1 uuid;r2 uuid;r3 uuid;g uuid;nid uuid:=gen_random_uuid();begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ r1:=pg_temp.book('QA Delete Keep','09:30',jsonb_build_array(pg_temp.tbl('DEL4')));g:=pg_temp.guest_of(r1);
+ -- Заметка о госте без резерва: гость не одноразовый, только резерв, заметка остаётся.
+ perform public.crm_guest_note_command(current_setting('test.va')::uuid,'add',nid,g,null,'QA заметка о госте');
+ if (pg_temp.preview(r1)->>'guestDeletable')::boolean then raise exception 'Guest with own note is deletable';end if;
+ perform pg_temp.fails(format('select pg_temp.del(%L,true)',r1),'удалите только резерв');
+ if not exists(select 1 from public.reservations where id=r1) then raise exception 'Refused delete removed the reservation';end if;
+ perform pg_temp.del(r1);
+ if not exists(select 1 from private.crm_guests where id=g) or exists(select 1 from private.crm_guest_notes where id=nid and deleted_at is not null) then raise exception 'Guest note touched';end if;
+ -- Второй резерв того же гостя (выбран из базы): гость создан не им и не одноразовый.
+ r2:=pg_temp.book('QA Delete Two','10:00',jsonb_build_array(pg_temp.tbl('DEL1')));g:=pg_temp.guest_of(r2);
+ r3:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(current_setting('test.d')::date,'16:00'),
+  'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('DEL1')),'channel','call'))->>'id')::uuid;
+ if (pg_temp.preview(r2)->>'guestDeletable')::boolean or (pg_temp.preview(r3)->>'guestDeletable')::boolean then raise exception 'Guest with two reservations is deletable';end if;
+ perform pg_temp.del(r3);
+ perform pg_temp.del(r2,true);
+ if exists(select 1 from private.crm_guests where id=g) then raise exception 'Guest of r2 must go once r3 is deleted';end if;
+ raise notice 'PASS: guest kept when it has other data; deleted once alone';
+end $$;
+
+rollback;

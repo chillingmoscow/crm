@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner";
 import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import {
-  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
+  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, Quote, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
@@ -21,12 +21,14 @@ import { formatPhoneDisplay } from "@/lib/format/phone";
 import { pluralRu } from "@/lib/format/plural";
 import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
+import { isEvent, type EventTerms } from "@/lib/hall/event";
 import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
 import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { hookahMixText } from "@/lib/hall/hookah";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -38,6 +40,7 @@ import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
 import { GuestAvatar, guestCount, PassBox } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
+import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
 import { useWideScreen } from "./use-reservation-actions";
 
@@ -156,14 +159,14 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
             <button
               type="button"
               data-tip="Открыть карточку гостя"
-              className="max-w-full truncate rounded-sm text-left text-base font-semibold outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+              className="max-w-full break-words rounded-sm text-left text-base font-semibold outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenGuest(g)}
               {...prefetch}
             >
               {g.name}
             </button>
           ) : (
-            <p className="truncate text-base font-semibold">{g.name}</p>
+            <p className="break-words text-base font-semibold">{g.name}</p>
           )}
           {line && <p className="truncate text-[13px] text-muted-foreground">{line}</p>}
         </div>
@@ -171,6 +174,18 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
       <GuestChips guest={g} />
     </div>
   );
+}
+
+/** «Депозит 30 000 ₽ · предоплата 10 000 ₽ · Банкет» («Без депозита» при 0); пустые «Условия» — null. */
+function termsText(t: EventTerms | null): string | null {
+  if (!t) return null;
+  const parts = [
+    // 0 — без депозита (как у депозита VIP), а не «депозит 0 ₽».
+    t.deposit === null ? null : t.deposit === 0 ? "без депозита" : `депозит ${formatRub(t.deposit)}`,
+    t.prepayment !== null ? `предоплата ${formatRub(t.prepayment)}` : null,
+    t.note,
+  ].filter(Boolean).join(" · ");
+  return parts ? parts.charAt(0).toUpperCase() + parts.slice(1) : null;
 }
 
 /**
@@ -195,6 +210,9 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
       r.state === "finished" && r.autoFinished ? "закрыт автоматически по закрытию заведения" : null,
     ].filter(Boolean).join(" · ")
     : null;
+  // Мероприятие — резерв на 2+ стола; у одного стола записанные «Условия» не показываются.
+  const event = isEvent(r);
+  const termsLine = termsText(r.eventTerms);
   return (
     <DrawerSummary label="Резерв">
       <DrawerSummaryItem icon={<Clock />} label="Время резерва">
@@ -211,7 +229,11 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
         {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
         {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
       </DrawerSummaryItem>
-      {r.deposit && (
+      {event && termsLine && (
+        <DrawerSummaryItem icon={<HandCoins />} label="Условия">{termsLine}</DrawerSummaryItem>
+      )}
+      {/* У мероприятия автодепозита VIP нет: депозит — в «Условиях». */}
+      {!event && r.deposit && (
         <DrawerSummaryItem icon={<Crown />} label="Депозит">
           {r.deposit.final === r.deposit.calculated ? (
             <span className="tabular-nums">{formatRub(r.deposit.final)}</span>
@@ -238,9 +260,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
       )}
       <PassItem r={r} />
       {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
-      {r.hookah?.prepare && (
-        <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
-      )}
+      <HookahItem r={r} />
     </DrawerSummary>
   );
 }
@@ -370,6 +390,57 @@ function PassItem({ r }: { r: HallDayReservation }) {
       )}
       {r.pass && on && (
         <span className="block text-[13px] text-muted-foreground">{passStamp(r.pass, new Date(), day.timezone)}</span>
+      )}
+    </DrawerSummaryItem>
+  );
+}
+
+/**
+ * «Кальян к приходу» в сводке: что приготовить (старые резервы без него — «На выбор мастера»)
+ * и, пока кальян не передан, галочка «Передан мастеру» — та же отметка, что на карточке стола
+ * и «Передал(а)» на станции (`useHookahMark`); снимается, как пропуск. Галочка — сегодня, пока
+ * резерв ждёт гостей или они сидят, с правом менять резервы и на широком экране.
+ */
+function HookahItem({ r }: { r: HallDayReservation }) {
+  const { day, isToday, isPast } = useHall();
+  const wide = useWideScreen();
+  const hookahMark = useHookahMark();
+  if (!r.hookah?.prepare) return null;
+  const on = hookahMark.handed(r);
+  // Отметку ставят и снимают сегодня, пока резерв ждёт гостей или они сидят.
+  const active = isToday && (r.state === "booked" || r.state === "seated");
+  const canToggle = active && day.canManage && !isPast && wide;
+  const look = cn(
+    "mt-1 inline-flex items-center gap-2 text-[13px] font-medium transition-colors",
+    on ? "duration-500 ease-[var(--ease-soft)] text-emerald-700 dark:text-emerald-400" : "duration-200 ease-in text-amber-700 dark:text-amber-400",
+  );
+  const body = (
+    <>
+      <PassBox on={on} size="md" />
+      {on ? "Передан мастеру" : "Передать мастеру"}
+    </>
+  );
+  return (
+    <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">
+      <span className="break-words">{hookahMixText(r.hookah.mix)}</span>
+      {(active || on) && (
+        <span className="block">
+          {canToggle ? (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              aria-label={on ? "Кальян передан мастеру — снять отметку" : "Отметить: кальян передан мастеру"}
+              disabled={hookahMark.busy(r)}
+              onClick={() => void hookahMark.toggle(r, !on)}
+              className={cn(look, "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
+            >
+              {body}
+            </button>
+          ) : (
+            <span className={look}>{body}</span>
+          )}
+        </span>
       )}
     </DrawerSummaryItem>
   );

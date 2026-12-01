@@ -139,7 +139,7 @@ export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
           <div className="flex items-center gap-2.5 px-2 py-1.5">
             <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-semibold leading-tight">{name}</span>
+              <span className="line-clamp-2 break-words text-sm font-semibold leading-tight">{name}</span>
               <span className="truncate text-xs leading-tight text-muted-foreground">Работает сейчас</span>
             </span>
           </div>
@@ -167,7 +167,7 @@ export function StationSidebarFooter({ collapsed }: { collapsed: boolean }) {
         <PersonAvatar name={name} src={station.avatarUrl} interactive={false} />
       </span>
       <span ref={nameRef} className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-semibold leading-tight">{name}</span>
+        <span className="line-clamp-2 break-words text-sm font-semibold leading-tight">{name}</span>
         <span className="truncate text-xs leading-tight text-muted-foreground">Работает сейчас</span>
       </span>
       <IconTooltip label="Завершить работу" side="top">

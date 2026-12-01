@@ -32,6 +32,12 @@ export type ShiftNow = {
   timezone: string;
   /** Кто на смене сегодня; `null` — блок команды не показываем (нет права). */
   team: ShiftPerson[] | null;
+  /**
+   * Именинники сегодняшней смены (рабочая дата заведения) — строка «Сегодня на смене
+   * день рождения у …» и торт в стопке. Только имя: сама дата рождения сюда не приходит
+   * (`home_shift_birthdays`, 488). `null` — нет права на планирование графика.
+   */
+  birthdays: { userId: string; name: string; gender: "male" | "female" | null }[] | null;
   /** Отметки за день: `null` — нет права; `syncedAt: null` — данных ещё нет. */
   attendance: { syncedAt: string | null } | null;
   /** Оборот смены; `null` — нет права на смены продаж. */
@@ -60,6 +66,8 @@ type AttendanceRow = {
   ends_at: string | null;
 };
 type StationMarkRow = { shift_id: string | null; employee_id: string; business_date: string; marked_at: string };
+/** Строка `home_shift_birthdays` (488). */
+type BirthdayRow = { userId: string; firstName: string | null; gender: string | null };
 /** Строки табеля, которые означают приход (как в 471 `station_home_shift`). */
 const ARRIVAL_STATUSES = new Set(["confirmed", "deviation", "open", "unplanned"]);
 type StaffRow = {
@@ -95,7 +103,7 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
   const seeTeam = can("schedule.view_all");
   const seeMarks = seeTeam && can("payroll.view");
 
-  const [team, staff, marks, stationMarks, source, sales] = await Promise.all([
+  const [team, staff, marks, stationMarks, source, sales, birthdays] = await Promise.all([
     seeTeam
       ? (db.rpc("schedule_team_shifts", { p_from: from, p_to: to }) as Promise<{
           data: TeamRow[] | null;
@@ -146,8 +154,17 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           .eq("business_date", ctx.businessDay)
           .maybeSingle()
       : null,
+    // Дни рождения — признак из базы по рабочей дате заведения, без самих дат
+    // (у `profiles.birth_date` нет чтения пользователем). День, окно смен и право
+    // база считает и проверяет сама.
+    seeTeam
+      ? (db.rpc("home_shift_birthdays", { p_venue: ctx.venueId }) as Promise<{
+          data: BirthdayRow[] | null;
+          error: { message: string } | null;
+        }>)
+      : null,
   ]);
-  for (const r of [team, staff, marks, stationMarks, source, sales]) if (r?.error) throw new Error(r.error.message);
+  for (const r of [team, staff, marks, stationMarks, source, sales, birthdays]) if (r?.error) throw new Error(r.error.message);
 
   let people: ShiftPerson[] | null = null;
   if (team) {
@@ -222,6 +239,13 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
     businessDay: ctx.businessDay,
     timezone: ctx.timezone,
     team: people,
+    birthdays: birthdays
+      ? (birthdays.data ?? []).flatMap((b) =>
+          b.firstName?.trim()
+            ? [{ userId: b.userId, name: b.firstName.trim(), gender: b.gender === "male" || b.gender === "female" ? b.gender : null }]
+            : [],
+        )
+      : null,
     attendance: seeMarks ? { syncedAt: source?.data?.synced_at ?? null } : null,
     turnover: sales
       ? {

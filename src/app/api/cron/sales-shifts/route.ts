@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { runOneSlice, scheduleDueDays } from "@/lib/sales/sync";
 import { scheduleHistoryDay } from "@/lib/sales/history-backfill-run";
 import {
@@ -39,12 +39,27 @@ import { refreshDueGuestMetrics } from "@/lib/guests/metrics";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
+import { runFirstOpenOrdersTick, runSecondOpenOrdersTick } from "@/lib/hall/open-orders-sync";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 /** Бюджет полосы тика: полосы с циклом и бюджетом (4–11) не начинают новую часть после
  * него. Тик ручного чтения гостей полосу не запускает (см. MANUAL_GUEST_BUDGET_MS). */
 const LANE_BUDGET_MS = 25000;
+/**
+ * Открытые заказы Quick Resto для «Резервов» — шаг каждого тика, не полоса. Первый опрос идёт
+ * параллельно остальной работе тика, и ответ тика его ждёт. Второй — через 30 с от начала тика,
+ * уже после ответа (`after()`): ответ тика им не задерживается, иначе на проде `/api/cron/payroll`
+ * (идёт следом в том же скрипте хоста под `flock`) стартовал бы на 30–50 с позже, а минута
+ * с медленной кассой пропускалась бы. Срок обоих — 50 с от начала тика: второй опрос (с 12 с
+ * ожидания ответа) кончается раньше первого опроса следующего минутного тика.
+ */
+const OPEN_ORDERS_DEADLINE_MS = 50000;
+/**
+ * Дольше этого (от начала тика) ответ тика первый опрос не ждёт: cron хоста
+ * (`crm-module-workers`) бросает запрос на 55-й секунде.
+ */
+const OPEN_ORDERS_WAIT_MS = 53000;
 /** Ручное «Обновить базу» гостей вне ротации: пока ручное задание живо, тик целиком отдан
  * ему — части чтения и сохранения идут подряд, новая не начинается после этого бюджета.
  * Полоса в таком тике не запускается и ротация не сдвигается (как после синка
@@ -66,6 +81,31 @@ export async function POST(request: NextRequest) {
     actual = Buffer.from(request.headers.get("x-cron-secret") ?? "");
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual))
     return NextResponse.json({ error: "Нет доступа" }, { status: 401 });
+  const tickStarted = Date.now();
+  const openOrdersDeadline = tickStarted + OPEN_ORDERS_DEADLINE_MS;
+  // Первый опрос открытых заказов не ждёт очередь смен и сам не бросает; ответ тика — после него.
+  const openOrdersRun = runFirstOpenOrdersTick({ tickStarted, deadline: openOrdersDeadline }).catch((error) => {
+    console.error("[hall-open-orders] опрос открытых заказов:", error instanceof Error ? error.message : error);
+    return { polls: 0, changed: 0, errors: 1 };
+  });
+  // Второй опрос — после ответа тика: ответ его не ждёт (см. OPEN_ORDERS_DEADLINE_MS).
+  after(async () => {
+    await openOrdersRun;
+    await runSecondOpenOrdersTick({ tickStarted, deadline: openOrdersDeadline }).catch((error) => {
+      console.error("[hall-open-orders] второй опрос открытых заказов:", error instanceof Error ? error.message : error);
+    });
+  });
+  // Ответ тика ждёт первый опрос не дольше 53 с от начала: cron хоста бросает запрос на 55-й секунде.
+  let openOrdersTimer: ReturnType<typeof setTimeout> | undefined;
+  const openOrders = Promise.race([
+    openOrdersRun,
+    new Promise<{ polls: number; changed: number; errors: number }>((resolve) => {
+      openOrdersTimer = setTimeout(() => {
+        console.error("[hall-open-orders] опрос открытых заказов не уложился в тик");
+        resolve({ polls: 0, changed: 0, errors: 1 });
+      }, Math.max(0, tickStarted + OPEN_ORDERS_WAIT_MS - Date.now()));
+    }),
+  ]).finally(() => clearTimeout(openOrdersTimer));
   try {
     const queued = await scheduleDueDays();
     // История продаж для прогноза плана: по дню, только когда очередь пуста.
@@ -444,9 +484,13 @@ export async function POST(request: NextRequest) {
         }
       }
     }
+    const orders = await openOrders;
     return NextResponse.json({
       queued,
       hallAutoclosed,
+      openOrdersPolls: orders.polls,
+      openOrdersChanged: orders.changed,
+      openOrdersErrors: orders.errors,
       hallAutocloseErrors,
       slices,
       failed,
@@ -489,6 +533,8 @@ export async function POST(request: NextRequest) {
       guestQrCheckLinks,
     });
   } catch {
+    // Опрос заказов дорабатывает и при сбое очереди: процесс не бросает его на полпути.
+    await openOrders;
     return NextResponse.json(
       { error: "Не удалось обработать очередь смен" },
       { status: 500 },

@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Crown, Gamepad2, Minus, Plus } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Crown, Gamepad2 } from "lucide-react";
+import { PartySizeInput } from "@/components/crm/party-size-input";
+import { MAX_PARTY_EVENT } from "@/lib/hall/event";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
@@ -19,7 +21,6 @@ import { ToggleChip } from "./toggle-chip";
 /** Дальше этого база бронь не примет (`crm_hall_ts`: до 400 дней). */
 const MAX_AHEAD_DAYS = 399;
 const WEEK_DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
-const MAX_PARTY = 60;
 
 export type WhenValue = {
   date: string;
@@ -42,6 +43,7 @@ export function BookingStepWhen({
   today,
   nowToday,
   dayStartHour,
+  maxParty = MAX_PARTY_EVENT,
 }: {
   value: WhenValue;
   onChange: (patch: Partial<WhenValue>) => void;
@@ -50,6 +52,8 @@ export function BookingStepWhen({
   nowToday: number;
   /** Начало рабочего дня заведения: «0730» при 9 — ночь (+1440), а не утро. */
   dayStartHour: number;
+  /** Верх числа гостей: мероприятие (2+ стола) — до 500, один стол — до 60 (база проверит по столам). */
+  maxParty?: number;
 }) {
   const week = weekChips(today);
   const beyondWeek = !week.some((d) => d.date === value.date);
@@ -129,27 +133,7 @@ export function BookingStepWhen({
 
       <DrawerSection title="Сколько гостей">
         <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Меньше гостей"
-            disabled={value.partySize <= 1}
-            onClick={() => onChange({ partySize: Math.max(1, value.partySize - 1) })}
-          >
-            <Minus />
-          </Button>
-          <span className="w-14 text-center text-xl font-semibold tabular-nums" aria-live="polite">
-            {value.partySize}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Больше гостей"
-            disabled={value.partySize >= MAX_PARTY}
-            onClick={() => onChange({ partySize: Math.min(MAX_PARTY, value.partySize + 1) })}
-          >
-            <Plus />
-          </Button>
+          <PartySizeInput value={value.partySize} max={maxParty} onChange={(partySize) => onChange({ partySize })} />
           <span className="ml-1 text-sm text-muted-foreground">{pluralRu(value.partySize, "гость", "гостя", "гостей")}</span>
         </div>
       </DrawerSection>

@@ -7,6 +7,7 @@ import { errorText } from "@/lib/actions/error-text";
 import type { TableCardModel } from "@/lib/hall/card";
 import { dragSource, dropTargets, pendingMoves, refusalText, withPending, type PendingMoves } from "@/lib/hall/drag";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
@@ -241,9 +242,15 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
           // На столе скоро чужой резерв или меняется депозит (VIP) — сначала спросить. Пока окно
           // открыто, стол могли занять: тогда откажет база, и отказ появится на карточке.
           const { soon, deposit } = verdict;
-          if (soon || deposit) {
-            const seated = r.state === "seated";
+          const seated = r.state === "seated";
+          // Пересадка сидящих — это посадка сейчас: на столе открыт заказ на кассе — спросить.
+          // Ждущих и перенос на другое время это не касается.
+          const cashier = seated
+            ? cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone, "пересадить")
+            : null;
+          if (soon || deposit || cashier) {
             const lines = [
+              cashier,
               soon ? `За столом ${t.code} в ${formatClock(soon.startMin)} резерв: ${soon.guest ? `${firstName(soon.guest)}, ${guestCount(soon.partySize)}` : guestCount(soon.partySize)}.` : null,
               deposit ? (t.isVip ? "Стол VIP: депозит пересчитается." : "Стол не VIP: депозит пересчитается.") : null,
             ].filter(Boolean);

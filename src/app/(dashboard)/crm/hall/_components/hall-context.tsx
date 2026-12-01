@@ -2,14 +2,15 @@
 
 import { createContext, useContext } from "react";
 import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
+import type { HallOpenOrder } from "@/lib/hall/open-orders";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
-import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
+import type { HallCalendarMode, HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
 
-/** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
-export type HallView = "cards" | "list" | "timeline";
-export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline"];
+/** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». `calendar` — «Неделя / Месяц». */
+export type HallView = "cards" | "list" | "timeline" | "calendar";
+export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline", "calendar"];
 
 /** Условия «Подобрать стол» (панель `TableFinder`): подходящие столы подсвечиваются во всех видах. */
 export type FinderQuery = {
@@ -52,6 +53,10 @@ export type HallContextValue = HallDayState & {
   canEditTables: boolean;
   /** Право открыть базу гостей: кнопка «Карточка гостя» в мини-карточке резерва. */
   canViewGuests: boolean;
+  /** Право удалять резервы совсем (по умолчанию — только владелец): пункт «Удалить резерв» в «⋯». */
+  canDelete: boolean;
+  /** «Удалить резерв» (с `canDelete`): подтверждение, удаление и уведомление. */
+  removeReservation: (r: HallDayReservation, tables: HallTable[]) => void;
   /** Станция без связи, а резервы этому человеку менять можно: кнопки видны неактивными с подсказкой. */
   manageBlockedOffline: boolean;
   /** Дата из адреса; null — «сегодня». */
@@ -77,6 +82,9 @@ export type HallContextValue = HallDayState & {
   /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
   cardVariant: HallCardVariant;
   setCardVariant: (variant: HallCardVariant) => void;
+  /** «Неделя / Месяц»: какой период показывать (выбор в этом браузере); стрелки шапки двигают на него. */
+  calendarMode: HallCalendarMode;
+  setCalendarMode: (mode: HallCalendarMode) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).
@@ -88,6 +96,12 @@ export type HallContextValue = HallDayState & {
    * «Разместить», таймлайн, пересадка), берёт брони отсюда, а не из `day.reservations`.
    */
   occupancy: HallDayReservation[];
+  /**
+   * Открытые заказы Quick Resto по столам (`tableOrders`, только сегодня): «Занят по кассе».
+   * Только сведения: стол не свободен сейчас, резерв на другое время ставится, посадка —
+   * с предупреждением.
+   */
+  cashier: ReadonlyMap<string, HallOpenOrder>;
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;

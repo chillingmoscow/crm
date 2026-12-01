@@ -17,6 +17,9 @@ import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
 import { usualTimeText } from "@/lib/guests/usual-time";
+import type { HallRangeDay } from "@/lib/hall/calendar";
+import { hookahRightText } from "@/lib/hall/hookah";
+import { asLooseDb } from "@/lib/supabase/loose";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { mediaUrl } from "@/lib/storage/media";
 import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
@@ -134,6 +137,29 @@ export async function loadHallMonth(month: string): Promise<ActionResult<{ date:
     if (error) throw new Error(error.message);
     return z.array(z.object({ date: z.string(), count: z.number() })).parse(data ?? []);
   }, "Не удалось загрузить календарь резервов");
+}
+
+const rangeDaySchema = z.object({
+  date: z.string(),
+  count: z.number(),
+  guests: z.number(),
+  events: z.number(),
+  first: z.array(z.object({ time: z.string(), name: z.string().nullable(), event: z.boolean() })),
+});
+
+/**
+ * «Неделя / Месяц»: дни с резервами за период (`crm_hall_range`, до 42 дней) — число
+ * резервов и гостей, мероприятия, первые три резерва дня.
+ */
+export async function loadHallRange(from: string, to: string): Promise<ActionResult<HallRangeDay[]>> {
+  return actionResult(async () => {
+    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте период");
+    const [p_from, p_to] = [date.parse(from), date.parse(to)];
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_range", { p_venue: venueId, p_from, p_to });
+    if (error) throw new Error(error.message);
+    return z.array(rangeDaySchema).parse(data ?? []);
+  }, "Не удалось загрузить резервы за период");
 }
 
 export async function searchGuests(query: string): Promise<ActionResult<GuestHit[]>> {
@@ -279,4 +305,59 @@ export async function reservationPass(id: string, ordered: boolean): Promise<Act
     if (error) throw new Error(error.message);
     return z.object({ id: z.string(), ordered: z.boolean() }).parse(data);
   }, "Не удалось сохранить отметку пропуска");
+}
+
+/**
+ * Галочка «Кальян к приходу» на карточке стола или в мини-карточке — как отметка пропуска:
+ * `handed` true — передан мастеру (то же, что «Передал(а)» на рабочей станции: напоминание
+ * уходит со всех станций), false — снять (в окне напоминания плашка станции вернётся).
+ * `crm_hall_hookah_handed` (485); пульс раздела резервов обновляет все экраны. Перенос резерва
+ * на другое время — снова не передан. Журнал не пишется: резерв не меняется.
+ */
+export async function reservationHookah(id: string, handed: boolean): Promise<ActionResult<{ id: string; handed: boolean }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const on = z.boolean().parse(handed);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_hookah_handed", {
+      p_venue: venueId, p_reservation: rid, p_handed: on,
+    });
+    if (error) throw new Error(hookahRightText(error.message));
+    return z.object({ id: z.string(), handed: z.boolean() }).parse(data);
+  }, "Не удалось сохранить отметку кальяна");
+}
+
+/** Что удалится вместе с резервом: заметки к нему и гость, которого создал сам резерв (миграция 484). */
+export async function reservationDeletePreview(id: string): Promise<ActionResult<{ notes: number; guestDeletable: boolean }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete_preview", { p_venue: venueId, p_id: rid });
+    if (error) throw new Error(error.message);
+    return z.object({ notes: z.number().int(), guestDeletable: z.boolean() }).parse(data);
+  }, "Не удалось проверить резерв");
+}
+
+/**
+ * «Удалить резерв» (право `crm.delete_reservations`, по умолчанию только у владельца):
+ * резерв удаляется совсем — его нет в истории и статистике гостя, заметки к нему удалены;
+ * `withGuest` — и гость, которого создал этот резерв, если у гостя ничего другого нет (база
+ * проверяет заново). Журнал (одна строка `crm.reservation.deleted`) пишет база (миграция 484).
+ */
+export async function deleteReservation(
+  id: string,
+  revision: number,
+  withGuest: boolean,
+): Promise<ActionResult<{ id: string; notes: number; guestDeleted: boolean }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const rev = z.number().int().parse(revision);
+    const guest = z.boolean().parse(withGuest);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete", {
+      p_venue: venueId, p_id: rid, p_revision: rev, p_with_guest: guest,
+    });
+    if (error) throw new Error(error.message);
+    return z.object({ id: z.string(), notes: z.number().int(), guestDeleted: z.boolean() }).parse(data);
+  }, "Не удалось удалить резерв");
 }

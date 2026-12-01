@@ -79,3 +79,14 @@ export const HALL_CARD_COOKIE = "sheerly_hall_card";
 export function parseHallCardVariant(value: string | null | undefined): HallCardVariant {
   return HALL_CARD_VARIANTS.find((v) => v.value === value)?.value ?? "classic";
 }
+
+/** «Неделя / Месяц»: какой период показывать — выбор сотрудника в этом браузере. */
+export const HALL_CALENDAR_MODES = [
+  { value: "week", label: "Неделя" },
+  { value: "month", label: "Месяц" },
+] as const;
+export type HallCalendarMode = (typeof HALL_CALENDAR_MODES)[number]["value"];
+export const HALL_CALENDAR_COOKIE = "sheerly_hall_calendar";
+export function parseHallCalendarMode(value: string | null | undefined): HallCalendarMode {
+  return HALL_CALENDAR_MODES.find((m) => m.value === value)?.value ?? "week";
+}

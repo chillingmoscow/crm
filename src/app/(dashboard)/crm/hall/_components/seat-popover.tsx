@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, Minus, Plus, Search, Users, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, ReceiptText, Search, Users, X } from "lucide-react";
+import { PartySizeInput } from "@/components/crm/party-size-input";
+import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
+import { cashierText } from "@/lib/hall/open-orders";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
@@ -102,6 +105,7 @@ export function SeatPopover({
   const closed = state.status === "closed";
   const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
+  const order = hall.cashier.get(table.id) ?? null;
 
   // Свойства стола — чипами со значками, а не строкой через точки.
   const facts: { key: string; icon: ReactNode; text: string; tip?: string }[] = [
@@ -189,25 +193,7 @@ export function SeatPopover({
         <div>
           <div className="mb-2 text-[13px] font-medium">Сколько гостей</div>
           <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Меньше гостей"
-              disabled={party <= 1}
-              onClick={() => setParty((p) => Math.max(1, p - 1))}
-            >
-              <Minus />
-            </Button>
-            <span className="w-14 text-center text-xl font-semibold tabular-nums" aria-live="polite">{party}</span>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Больше гостей"
-              disabled={party >= 60}
-              onClick={() => setParty((p) => Math.min(60, p + 1))}
-            >
-              <Plus />
-            </Button>
+            <PartySizeInput value={party} max={MAX_PARTY_SINGLE} onChange={setParty} />
             {hint && (
               <span className={cn("ml-auto text-right text-xs text-muted-foreground", hint.warn && "text-amber-700 dark:text-amber-400")}>
                 {hint.text}
@@ -253,6 +239,12 @@ export function SeatPopover({
             </Note>
           )
         ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
+        {/* Открыт заказ на кассе: посадку уже подтвердили (вопрос перед окном) — здесь только сведения. */}
+        {!occupied && !closed && order && (
+          <Note warn icon={<ReceiptText />}>
+            {cashierText(order, hall.day.timezone)}
+          </Note>
+        )}
 
         {!closed && (
           <div className="flex flex-col gap-2">
@@ -506,7 +498,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
                 <PersonAvatar name={g.name} size="md" interactive={false} />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-1">
-                    <span className="truncate text-sm font-medium">{g.name}</span>
+                    <span className="line-clamp-2 break-words text-sm font-medium">{g.name}</span>
                     <GuestMarks guest={g} />
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
@@ -530,7 +522,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
       <PersonAvatar name={guest.name} interactive={false} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="truncate text-sm font-semibold">{guest.name}</span>
+          <span className="line-clamp-2 break-words text-sm font-semibold">{guest.name}</span>
           <GuestMarks guest={guest} />
           <GuestHitStatus guest={guest} />
         </div>

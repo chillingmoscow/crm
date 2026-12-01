@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { CalendarDays, ChevronDown, LayoutGrid, Loader2, Plus, Wand2 } from "lucide-react";
+import { CalendarDays, ChevronDown, LayoutGrid, Loader2, Plus, ReceiptText, Wand2 } from "lucide-react";
 import { PeriodStepper, periodTriggerClass } from "@/components/shared/period-stepper";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { TableIconButton, TablePageHeader, TablePopoverButton } from "@/components/shared/table";
@@ -13,6 +13,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
+import { calendarTitle, shiftAnchor } from "@/lib/hall/calendar";
+import { ordersDownText } from "@/lib/hall/open-orders";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
 import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
@@ -24,15 +26,23 @@ import { useHall } from "./hall-context";
  * Шапка «Зала» (DS → «Page header», страница с периодом): заголовок, день со
  * стрелками и «Сегодня»; справа «Залы и раскладка», «Подобрать стол» и «Новый резерв».
  * На телефоне (уже 768px, тот же порог, что у всех действий «Зала» — `useWideScreen`)
- * — только просмотр: без подбора и брони.
+ * — только просмотр: без подбора и брони. В «Неделе / Месяце» стрелки двигают на неделю
+ * или месяц, а в подписи — период.
  */
 export function HallHeader() {
   const hall = useHall();
   const shown = hall.date ?? hall.today;
   const weekday = formatWeekdayDayMonth(shown, new Date(`${hall.today}T12:00:00`)) ?? shown;
-  const label = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const calendar = hall.view === "calendar";
+  const mode = hall.calendarMode;
+  const label = calendar ? calendarTitle(mode, shown) : weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const step = (dir: 1 | -1) => hall.setDate(calendar ? shiftAnchor(mode, shown, dir) : addDays(shown, dir));
   const [pickerOpen, setPickerOpen] = useState(false);
   const noTables = hall.day.tables.length === 0;
+  // Опрос кассы не удаётся дольше 3 минут: тихая пометка — столы «Занят по кассе» на экране
+  // по последнему ответу, которому поверили. «Сейчас» — по часам экрана (сервер + прошедшие минуты).
+  const now = new Date(Date.parse(hall.day.now) + (hall.nowMin - hall.day.nowMin) * 60_000);
+  const ordersDown = hall.isToday && !calendar ? ordersDownText(hall.day.ordersDownSince, now, hall.day.timezone) : null;
 
   return (
     <TablePageHeader
@@ -40,14 +50,14 @@ export function HallHeader() {
       period={
         <>
           <PeriodStepper
-            previous="Предыдущий день"
-            next="Следующий день"
-            onPrevious={() => hall.setDate(addDays(shown, -1))}
-            onNext={() => hall.setDate(addDays(shown, 1))}
+            previous={!calendar ? "Предыдущий день" : mode === "week" ? "Предыдущая неделя" : "Предыдущий месяц"}
+            next={!calendar ? "Следующий день" : mode === "week" ? "Следующая неделя" : "Следующий месяц"}
+            onPrevious={() => step(-1)}
+            onNext={() => step(1)}
           >
             <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
               <PopoverTrigger asChild>
-                <button type="button" className={periodTriggerClass} aria-label="Выбрать день" aria-busy={hall.loading || undefined}>
+                <button type="button" className={periodTriggerClass} aria-label={calendar ? "Выбрать период" : "Выбрать день"} aria-busy={hall.loading || undefined}>
                   {/* Пока день грузится — вместо календаря крутится индикатор. */}
                   {hall.loading ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CalendarDays className="size-4 shrink-0" />}
                   <span className="whitespace-nowrap">{label}</span>
@@ -74,6 +84,22 @@ export function HallHeader() {
           <Button variant="ghost" size="sm" onClick={() => hall.setDate(null)}>
             Сегодня
           </Button>
+          {ordersDown && (
+            <>
+              <span className="hidden whitespace-nowrap text-xs text-muted-foreground xl:inline" data-tip="«Занят по кассе» — по последнему ответу кассы">
+                {ordersDown}
+              </span>
+              {/* Уже 1280px шапке тесно: та же пометка значком с подсказкой. */}
+              <span
+                role="img"
+                aria-label={ordersDown}
+                data-tip={`${ordersDown.charAt(0).toUpperCase()}${ordersDown.slice(1)} — «Занят по кассе» по последнему ответу`}
+                className="inline-flex text-muted-foreground xl:hidden [&_svg]:size-4"
+              >
+                <ReceiptText />
+              </span>
+            </>
+          )}
         </>
       }
       actions={
@@ -133,7 +159,7 @@ function ViewMenu() {
     const scope = hallScope(tables, reservations, ids);
     if (hall.isToday) {
       // Занято — по общей занятости зала (`hall.occupancy`: и гости прошлых дней, чей стол не закрыли).
-      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, ids).reservations);
+      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, ids).reservations, hall.cashier);
       return `занято ${busy} из ${total}`;
     }
     // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.

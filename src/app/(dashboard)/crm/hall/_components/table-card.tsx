@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Cake, Check, Clock, Flame, Gem, Hourglass, MessageSquare, SquareParking, PartyPopper, ReceiptText, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
-import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { isEvent } from "@/lib/hall/event";
+import { cashierCaption } from "@/lib/hall/open-orders";
+import { firstName, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { hookahMixText } from "@/lib/hall/hookah";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
@@ -30,8 +33,22 @@ export type CardPass = {
   onToggle: (ordered: boolean) => void;
 };
 
+/**
+ * «Кальян к приходу» в нижней строке карточки (`hookahCardFor`): пока кальян не передан —
+ * и до прихода гостей, и пока они сидят. Галочка — та же отметка, что «Передал(а)» на станции.
+ */
+export type CardHookah = {
+  r: HallDayReservation;
+  /** Кальян — следующим гостям стола: «Кальян к 22:00». */
+  forTime: string | null;
+  handed: boolean;
+  busy: boolean;
+  /** Поставить или снять «передан мастеру» (как отметка пропуска). */
+  onToggle: (handed: boolean) => void;
+};
+
 export const guestCount = (n: number) => countRu(n, "гость", "гостя", "гостей");
-export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
+export { firstName };
 
 /**
  * Перетаскивание карточки в виде «Столы» (`TablesView`, правила — `src/lib/hall/drag.ts`).
@@ -69,7 +86,12 @@ export type CardDrag = {
  *   правая кнопка — меню «Разместить» / «Резерв». С клавиатуры свободная
  *   карточка сама кнопка: Tab, Enter или пробел.
  * - За 10 минут до резерва с машинами нижняя строка вместо «Дальше …» напоминает
- *   «☐ Заказать пропуск · А123ВС77» (`pass`). Пока пропуск не заказан, карточка
+ *   «☐ Заказать пропуск · А123ВС77» (`pass`).
+ * - Открыт заказ на кассе Quick Resto (`model.cashier`): нижняя строка — «Занят по кассе ·
+ *   3 690 ₽ · 1 гость · с 17:42» (у сидящих — тоже, вместо «Дальше …»; резерв стола в
+ *   ближайшие 2 часа дописывается: «· резерв 19:30»). Стол без гостей
+ *   резерва с заказом — статус «Занят по кассе», нажимается как свободный (посадка — с
+ *   предупреждением, его задаёт вид «Столы»). Пока пропуск не заказан, карточка
  *   подсвечена: янтарный ореол с пульсацией, в «Классике» — ещё рамка и фон. Рамка
  *   опоздания и «время вышло» главнее — тогда пропуск остаётся только строкой.
  *
@@ -99,6 +121,9 @@ export function TableCard({
   onReopen,
   reopening = false,
   pass = null,
+  hookah = null,
+  timezone,
+  nowMin,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -131,9 +156,16 @@ export function TableCard({
   reopening?: boolean;
   /** Пора заказать пропуск гостям этого стола; null — не нужно. */
   pass?: CardPass | null;
+  /** Кальян к приходу не передан; null — не нужно. */
+  hookah?: CardHookah | null;
+  /** Пояс заведения — время открытия заказа на кассе. */
+  timezone: string;
+  /** «Сейчас» экрана, минуты дня: строка кассы называет резерв стола в ближайшие 2 часа. */
+  nowMin: number;
 }) {
   const { kind, main, following } = model;
-  const free = kind === "free";
+  // «Занят по кассе» по резервам свободен: нажимается и сажает так же (с предупреждением).
+  const free = kind === "free" || kind === "cashier";
   const canSeat = canAct && free && isToday;
   const clickable = interactive && free;
   const activate = canSeat ? onSeat : onBook;
@@ -178,11 +210,27 @@ export function TableCard({
   // нет: стол нажимают (окно посадки или мини-карточка) или правой кнопкой — меню действий.
   // Пропуск важнее «скоро освободится» и следующего резерва: тот виден в мини-карточке
   // и в «Резервах».
-  const passLine = pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null;
-  const info: ReactNode = fitLine ?? passLine ?? soonLine ?? (following ? <NextLine r={following} free={free} /> : null);
+  // Пропуск и кальян сразу — обе метки в одну строку, коротко («Пропуск», «Кальян»):
+  // высота карточки та же, подробности — в подсказках.
+  const marks = pass && hookah ? (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <PassMark pass={pass} canToggle={canAct && interactive} />
+      <HookahLine hookah={hookah} canToggle={canAct && interactive} compact />
+    </span>
+  ) : null;
+  const passLine = marks ?? (pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null);
+  // Кальян к приходу — после пропуска (тот срочнее: гости уже у ворот).
+  const hookahLine = hookah ? <HookahLine hookah={hookah} canToggle={canAct && interactive} /> : null;
+  // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
+  const cashierLine = model.cashier ? (
+    <FooterLine icon={<ReceiptText />} className="text-foreground/80">
+      <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>{cashierCaption(model.cashier, following, nowMin, timezone)}</span>
+    </FooterLine>
+  ) : null;
+  const info: ReactNode = fitLine ?? passLine ?? hookahLine ?? cashierLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);
   // Что сейчас в нижней строке — по смыслу: сменилось — строка мягко всплывает. Ключ пропуска
   // не зависит от отметки: «заказан» перетекает на месте (`PassLine`), а не всплывает заново.
-  const infoKey = fitLine ? "fit" : passLine ? `pass:${pass?.r.id}` : soonLine ? "soon" : following ? `next:${following.id}` : "none";
+  const infoKey = fitLine ? "fit" : marks ? `marks:${pass?.r.id}:${hookah?.r.id}` : passLine ? `pass:${pass?.r.id}` : hookahLine ? `hookah:${hookah?.r.id}` : cashierLine ? "cashier" : soonLine ? "soon" : following ? `next:${following.id}` : "none";
   let action: ReactNode = null;
 
   if (kind === "closed" && canAct && isToday && onReopen) {
@@ -202,17 +250,13 @@ export function TableCard({
 
   return (
     <div
-      role={clickable ? "button" : "group"}
-      aria-label={clickable ? `Стол ${table.code}, ${model.label.toLowerCase()} — ${canSeat ? "разместить" : "резерв"}` : `Стол ${table.code}`}
-      // Свободный стол — кнопка (внутри кнопок нет); остальные — группа, фокус возвращается
-      // сюда, когда закрывается окно посадки.
-      tabIndex={clickable ? 0 : -1}
-      onClick={clickable ? activate : open ?? undefined}
-      onKeyDown={clickable ? (e) => {
-        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
-        e.preventDefault();
-        activate();
-      } : undefined}
+      role="group"
+      aria-label={`Стол ${table.code}`}
+      // Свободный стол нажимается кнопкой на всю карточку (`data-card-hit`, ниже): кнопки
+      // внутри карточки (следующий резерв) лежат поверх неё, а не внутри — вложенных
+      // кнопок нет. Остальные карточки — группа, фокус возвращается сюда после окна посадки.
+      tabIndex={-1}
+      onClick={clickable ? undefined : open ?? undefined}
       draggable={drag?.draggable || undefined}
       onDragStart={drag?.draggable ? drag.onDragStart : undefined}
       onDragEnd={drag?.draggable ? drag.onDragEnd : undefined}
@@ -242,6 +286,7 @@ export function TableCard({
         // долю пикселя при каждом наведении (замечание 30.11.2026).
         "md:will-change-transform",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "has-[[data-card-hit]:focus-visible]:ring-2 has-[[data-card-hit]:focus-visible]:ring-ring",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         clickable && dim && "md:cursor-pointer",
@@ -265,6 +310,15 @@ export function TableCard({
         flash === "success" && "ring-4 ring-emerald-500/35",
       )}
     >
+      {clickable && (
+        <button
+          type="button"
+          data-card-hit
+          aria-label={`Стол ${table.code}, ${model.label.toLowerCase()} — ${canSeat ? "разместить" : "резерв"}`}
+          onClick={activate}
+          className="absolute inset-0 z-0 rounded-lg outline-none md:cursor-pointer"
+        />
+      )}
       {/* Шапка всегда в одну строку: название стола уступает место статусу. */}
       <div className={cn("flex items-end gap-2 px-4", variant === "accent" ? "h-12" : "h-11")}>
         <span className={cn("min-w-5 shrink-0 font-bold leading-none tracking-tight", variant === "accent" ? "text-2xl" : "text-xl")}>{table.code}</span>
@@ -330,7 +384,7 @@ function CardBody({ model, onOpen, reason }: {
       </div>
     );
   }
-  if (kind === "free") return null;
+  if (kind === "free" || kind === "cashier") return null;
   if (!main) return null;
   const guest = main.guest;
 
@@ -366,12 +420,13 @@ function CardBody({ model, onOpen, reason }: {
       <div className="flex min-w-0 items-center gap-3">
         {avatar}
         <div className="min-w-0 flex-1">
-          <GuestName guest={guest} onOpen={onOpen} />
+          <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} />
           <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
         </div>
       </div>
       {main.wishes && (
-        <p className="mt-1.5 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] text-muted-foreground" data-tip={main.wishes}>
+        // Тесно: имя в две строки + строка гостей + пожелания должны уложиться в тело 92 px.
+        <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-snug text-muted-foreground" data-tip={main.wishes}>
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
           <span className="truncate">{main.wishes}</span>
         </p>
@@ -576,13 +631,117 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
   );
 }
 
-/** Следующий резерв стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …». */
-function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
+/**
+ * Метка-галочка нижней строки: квадратик, значок и подпись на подложке — янтарная, пока не
+ * отмечено, зелёная после. Общая для кальяна и короткого пропуска (когда нужны оба).
+ * Без права или на телефоне — тот же вид, не нажимается.
+ */
+function MarkToggle({ on, busy, canToggle, icon, label, tip, ariaLabel, onToggle }: {
+  on: boolean; busy: boolean; canToggle: boolean; icon: ReactNode; label: string; tip: string; ariaLabel: string;
+  onToggle: (next: boolean) => void;
+}) {
+  const look = cn(
+    "relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs font-medium [&_svg]:size-3.5 [&_svg]:shrink-0",
+    on ? "transition-colors duration-500 ease-[var(--ease-soft)]" : "transition-colors duration-200 ease-in",
+    on ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
+  );
+  const body = (
+    <>
+      <PassBox on={on} />
+      {icon}
+      <span className="truncate">{label}</span>
+    </>
+  );
+  if (!canToggle) return <span className={look} data-tip={tip}>{body}</span>;
   return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      aria-label={ariaLabel}
+      data-tip={tip}
+      disabled={busy}
+      onClick={stop(() => onToggle(!on))}
+      className={cn(look, "z-[1] outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default", on ? "hover:bg-emerald-500/15" : "hover:bg-amber-500/15")}
+    >
+      {body}
+    </button>
+  );
+}
+
+/**
+ * «Кальян к приходу» — заметка в нижней строке, как пропуск: квадратик и подпись («Кальян к
+ * 22:00» — у следующих гостей стола), что приготовить — в подсказке. Нажатие — «передан
+ * мастеру» (та же отметка, что «Передал(а)» на станции), повторное — снять (плашка станции
+ * вернётся). Пока гостей ждут, переданный остаётся тихой зелёной заметкой; гости сели —
+ * переданный уходит с карточки. `compact` — рядом с пропуском: «Кальян».
+ */
+function HookahLine({ hookah, canToggle, compact = false }: { hookah: CardHookah; canToggle: boolean; compact?: boolean }) {
+  const on = hookah.handed;
+  const mix = hookahMixText(hookah.r.hookah?.mix);
+  const head = hookah.forTime ? `Кальян к ${hookah.forTime}` : "Кальян к приходу";
+  const label = compact ? "Кальян" : on ? (hookah.forTime ? `${head} передан` : "Кальян передан") : head;
+  const tip = `${compact ? `${head} · ` : ""}Что приготовить: ${mix}${on ? " · передан мастеру" : ""}${canToggle ? (on ? " · нажмите, чтобы снять отметку" : " · нажмите, когда передали мастеру") : ""}`;
+  return (
+    <MarkToggle
+      on={on}
+      busy={hookah.busy}
+      canToggle={canToggle}
+      icon={<Flame aria-hidden />}
+      label={label}
+      tip={tip}
+      ariaLabel={on ? "Кальян передан мастеру — снять отметку" : `Отметить: кальян передан мастеру (${mix})`}
+      onToggle={hookah.onToggle}
+    />
+  );
+}
+
+/** Пропуск коротко — рядом с кальяном: «Пропуск», номера и время — в подсказке. */
+function PassMark({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
+  const on = pass.ordered;
+  const head = pass.forTime ? `К ${pass.forTime} · ` : "";
+  const tip = `${head}${passText(pass.plates, on)}${canToggle ? (on ? " · нажмите, чтобы снять отметку" : " · нажмите, когда заказали") : ""}`;
+  return (
+    <MarkToggle
+      on={on}
+      busy={pass.busy}
+      canToggle={canToggle}
+      icon={<SquareParking aria-hidden />}
+      label="Пропуск"
+      tip={tip}
+      ariaLabel={on ? "Пропуск заказан — снять отметку" : "Отметить: пропуск заказан"}
+      onToggle={pass.onToggle}
+    />
+  );
+}
+
+/**
+ * Следующий резерв стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …».
+ * Вся строка — кнопка: открывает этот резерв (а не резерв сидящих и не окно посадки).
+ */
+function NextLine({ r, free, onOpen }: { r: HallDayReservation; free: boolean; onOpen: ((r: HallDayReservation) => void) | null }) {
+  const text = (
     <FooterLine icon={<Clock />}>
       {free ? "Резерв в" : "Дальше"} <b className="font-semibold tabular-nums text-foreground">{formatClock(r.startMin)}</b> ·{" "}
       {firstName(r.guest)}, {guestCount(r.partySize)}
     </FooterLine>
+  );
+  const line = onOpen ? (
+    <button
+      type="button"
+      onClick={stop(() => onOpen(r))}
+      className="relative z-[1] flex min-w-0 rounded-sm text-left outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring [&_b]:transition-colors [&:hover_b]:text-brand"
+    >
+      {text}
+    </button>
+  ) : text;
+  if (!isEvent(r)) return line;
+  // Следующий резерв — мероприятие: пометка в той же строке (высота карточки та же).
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {line}
+      <EventMark />
+    </span>
   );
 }
 
@@ -602,27 +761,54 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
 }
 
 /** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
-function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
+function GuestName({ guest, onOpen, event = false }: {
+  guest: HallGuest | null;
+  onOpen?: (() => void) | null;
+  /** Резерв на несколько столов — пометка «Мероприятие» в той же строке (высота карточки не меняется). */
+  event?: boolean;
+}) {
   const label = guest?.name ?? NO_GUEST;
   // Наведение на имя заранее грузит карточку гостя: нажатие откроет её без ожидания.
   const prefetch = useGuestPrefetch(onOpen ? guest?.id : null);
   return (
     <div className="flex min-w-0 items-center gap-1">
       {onOpen ? (
+        // Имя — до двух строк (дальше многоточие, целиком — в подсказке); ограничение строк —
+        // на вложенном span: `-webkit-box` у самой кнопки ведёт себя по-разному (Safari).
         <button
           type="button"
           data-tip={label}
           onClick={stop(onOpen)}
           {...prefetch}
-          className="min-w-0 truncate rounded-sm text-left text-sm font-semibold outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-0 rounded-sm text-left text-sm font-semibold leading-tight outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {label}
+          <span className="line-clamp-2 break-words">{label}</span>
         </button>
       ) : (
-        <span className="truncate text-sm font-semibold" data-tip={label}>{label}</span>
+        <span className="min-w-0 line-clamp-2 break-words text-sm font-semibold leading-tight" data-tip={label}>{label}</span>
       )}
       {guest && <GuestMarks guest={guest} late />}
+      {event && <EventMark />}
     </div>
+  );
+}
+
+/**
+ * Пометка «Мероприятие» у резерва на несколько столов: карточка стола, «Список», таймлайн.
+ * `tip: false` — внутри элемента со своей подсказкой (плашка таймлайна): вложенная
+ * подсказка перехватила бы внешнюю. `icon` — значок перед словом: на короткой плашке
+ * слово ужимается, значок остаётся.
+ */
+export function EventMark({ className, tip = true, icon = false }: { className?: string; tip?: boolean; icon?: boolean }) {
+  return (
+    <StatusBadge
+      tone="neutral"
+      tip={tip ? "Резерв на несколько столов" : undefined}
+      icon={icon ? <PartyPopper aria-hidden /> : undefined}
+      className={cn("shrink-0", className)}
+    >
+      Мероприятие
+    </StatusBadge>
   );
 }
 

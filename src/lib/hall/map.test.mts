@@ -207,6 +207,13 @@ test("guestVisitsText: визиты по резервам, «новый гост
   assert.equal(guestVisitsText({ visits: 0, isNew: false }), "бывал у нас");
 });
 
+test("кальян: «передан» приходит из базы; в старом ответе его нет — не передан", () => {
+  const h = (hookah: unknown) => mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}), { hookah })])).reservations[0].hookah;
+  assert.deepEqual(h({ prepare: true, mix: "крепкий", handed: true }), { prepare: true, mix: "крепкий", handed: true });
+  assert.deepEqual(h({ prepare: true, mix: null }), { prepare: true, mix: null, handed: false });
+  assert.equal(h(null), null);
+});
+
 test("статус гостя: из ответа базы, незнакомый или без статуса — null", () => {
   const hit = (status: unknown) => mapGuestHit({ id: "g", name: "Игорь", stats: { visits: 2, status } }, true)!.stats.status;
   assert.equal(hit("cooling"), "cooling");

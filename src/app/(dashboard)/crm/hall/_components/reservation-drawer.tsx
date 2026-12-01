@@ -113,7 +113,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
-  const { arriving, arrive, lateAsk, finish, undo, requestFor, forget } = useReservationActions();
+  const { arriving, arrive, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
   // см. CLAUDE.md про запись адреса во время действия).
@@ -479,6 +479,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
       {dialog}
       {card.dialogs}
       <LateArrivalDialog ask={lateAsk} />
+      {cashierDialog}
       <DepartureDialog
         open={departOpen && departure !== null}
         onOpenChange={(o) => {

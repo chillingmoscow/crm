@@ -1,4 +1,7 @@
 import { countRu } from "../format/plural.ts";
+import type { EventTerms } from "./event.ts";
+import type { HookahState } from "./hookah.ts";
+import type { HallOpenOrder } from "./open-orders.ts";
 import { guestStatus, type GuestStatus } from "../guests/status.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
@@ -40,6 +43,8 @@ export type HallGuest = {
   /** Знакомые гостя — id гостей (`withGuestExtras`): к кому можно подсадить. */
   friendIds: string[];
 };
+
+export { firstName } from "./guest-name.ts";
 export type GuestHit = HallGuest & {
   /** Телефон записан (сам номер — только с правом на подробности). */
   hasPhone: boolean;
@@ -47,13 +52,16 @@ export type GuestHit = HallGuest & {
   rulesAckAt: string | null;
 };
 export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
-export type Hookah = { prepare: boolean; mix: string | null };
+/** «Кальян к приходу»; `handed` — мастер отметил «Передал(а)» к нынешнему началу резерва (486). */
+export type Hookah = HookahState;
 
 export type HallDayReservation = HallReservation & {
   guest: HallGuest | null;
   wishes: string | null;
   cars: string[];
   deposit: Deposit | null;
+  /** «Условия» мероприятия (резерв на 2+ стола); null — не заполнялись. */
+  eventTerms: EventTerms | null;
   hookah: Hookah | null;
   rulesAck: boolean;
   /** В резерве записан автомобиль — нужен пропуск (и без права видеть сами номера). */
@@ -72,7 +80,8 @@ export type HallDay = {
   timezone: string;
   dayStartHour: number;
   nowMin: number;
-  halls: { id: string; name: string }[];
+  /** Залы по порядку (`sortOrder`). */
+  halls: { id: string; name: string; sortOrder: number }[];
   tables: HallTable[];
   reservations: HallDayReservation[];
   /**
@@ -90,6 +99,13 @@ export type HallDay = {
    * сегодняшнего дня; `firstDate` — самый ранний такой день. null — нет.
    */
   unclosed: { count: number; firstDate: string } | null;
+  /**
+   * Открытые заказы Quick Resto на столах (миграция 486): только у сегодняшнего дня. По столу
+   * — `tableOrders`.
+   */
+  openOrders: HallOpenOrder[];
+  /** С какого момента опрос кассы не удаётся (null — касса отвечает); подпись — `ordersDownText`. */
+  ordersDownSince: string | null;
 };
 
 type Obj = Record<string, unknown>;
@@ -237,10 +253,20 @@ function mapDeposit(raw: unknown): Deposit | null {
   };
 }
 
+function mapEventTerms(raw: unknown): EventTerms | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const t = obj(raw);
+  const money = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    deposit: money(t.deposit), prepayment: money(t.prepayment), note: str(t.note),
+    changedBy: str(t.changedBy), changedAt: str(t.changedAt),
+  };
+}
+
 function mapHookah(raw: unknown): Hookah | null {
   if (!raw || typeof raw !== "object") return null;
   const h = obj(raw);
-  return { prepare: h.prepare === true, mix: str(h.mix) };
+  return { prepare: h.prepare === true, mix: str(h.mix), handed: h.handed === true };
 }
 
 function mapUnclosed(raw: unknown): HallDay["unclosed"] {
@@ -325,6 +351,7 @@ export function mapHallDay(raw: unknown): HallDay {
       wishes: str(v.wishes),
       cars: strs(v.cars),
       deposit: mapDeposit(v.deposit),
+      eventTerms: mapEventTerms(v.eventTerms),
       hookah: mapHookah(v.hookah),
       rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
       needsPass: v.needsPass === true,
@@ -337,6 +364,13 @@ export function mapHallDay(raw: unknown): HallDay {
     };
   };
   const reservations = (Array.isArray(r.reservations) ? r.reservations : []).map(mapReservation);
+  const openOrders: HallOpenOrder[] = (Array.isArray(r.openOrders) ? r.openOrders : []).flatMap((x) => {
+    const o = obj(x);
+    const openedMin = min(o.openedAt);
+    return typeof o.tableId === "string" && typeof o.openedAt === "string" && openedMin !== null
+      ? [{ tableId: o.tableId, orderId: num(o.orderId), openedAt: o.openedAt, openedMin, total: num(o.total), guests: num(o.guests), waiter: str(o.waiter) }]
+      : [];
+  });
   const carryOver = (Array.isArray(r.carryOver) ? r.carryOver : []).map(mapReservation);
 
   return {
@@ -344,11 +378,13 @@ export function mapHallDay(raw: unknown): HallDay {
     now, businessDate, timezone,
     dayStartHour: num(r.dayStartHour),
     nowMin: toDayMinutes(now, businessDate, timezone),
-    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name) })),
+    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name), sortOrder: num(obj(h).sortOrder) })),
     tables, reservations, carryOver,
     canManage: r.canManage === true,
     canCancel: r.canCancel === true,
     canSeeDetails,
     unclosed: mapUnclosed(r.unclosed),
+    openOrders,
+    ordersDownSince: str(r.ordersDownSince),
   };
 }

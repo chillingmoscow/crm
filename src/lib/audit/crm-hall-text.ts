@@ -17,6 +17,8 @@ export const CRM_RESERVATION_VERBS = [
   // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
   "pass_ordered",
   "pass_cleared",
+  // Удаление резерва владельцем (`crm_reservation_delete`, миграция 484).
+  "deleted",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
   "created",
@@ -42,6 +44,7 @@ const RESERVATION_FIELDS: Record<string, string> = {
   cars: "машины",
   hookah: "кальян к приходу",
   rules_ack: "правила заведения",
+  event_terms: "условия мероприятия",
 };
 /** Поля стола в справочнике. */
 const TABLE_FIELDS: Record<string, string> = {
@@ -97,6 +100,13 @@ export function dayMonth(value: string): string {
   return m ? `${m[3]}.${m[2]}` : value;
 }
 
+const MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+/** «1 декабря» из `2026-12-01`. */
+export function dayMonthLong(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${Number(m[3])} ${MONTHS_GEN[Number(m[2]) - 1]}` : value;
+}
+
 export function rub(value: unknown): string {
   const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   if (!Number.isFinite(n)) return "";
@@ -121,6 +131,25 @@ function deposit(d: Details): Deposit | null {
     calculated: rub(dep.calculated),
     reason: typeof dep.reason === "string" ? dep.reason : "",
   };
+}
+
+/** «Условия» мероприятия (миграция 482): что поменялось — строками «было → стало».
+ *  Стрелка — только когда поле было записано раньше. */
+function termsLines(d: Details): string[] {
+  const after = obj(d.after);
+  if (!("event_terms" in after)) return [];
+  const b = obj(obj(d.before).event_terms), a = obj(after.event_terms);
+  const money = (v: unknown) => (v == null ? "—" : rub(v) || "—");
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : "—");
+  const rows: [string, string, (v: unknown) => string][] = [
+    ["deposit", "Депозит мероприятия", money],
+    ["prepayment", "Предоплата", money],
+    ["note", "Комментарий к условиям", text],
+  ];
+  return rows.flatMap(([key, label, fmt]) => {
+    if (!(key in a) || (key in b && b[key] === a[key])) return [];
+    return [`${label}: ${key in b ? `${fmt(b[key])} → ` : ""}${fmt(a[key])}`];
+  });
 }
 
 function guestsWord(n: number): string {
@@ -219,6 +248,17 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (line) lines.push(line);
       return { text: verb === "pass_ordered" ? "заказал(а) пропуск на парковку" : "снял(а) отметку о пропуске на парковку", lines };
     }
+    case "deleted": {
+      // Резерва больше нет — что именно удалили, только из журнала: гость, день, часы, столы.
+      const date = str(d, "date"), start = str(d, "start"), end = str(d, "end");
+      const day = [date && dayMonthLong(date), start && end ? `${start}–${end}` : start].filter(Boolean).join(", ");
+      const line = [str(d, "guest"), day, tablesText(tables)].filter(Boolean).join(" · ");
+      if (line) lines.push(line);
+      const notes = typeof d.notes === "number" ? d.notes : 0;
+      if (notes > 0) lines.push(`Удалены заметки к резерву: ${notes}`);
+      if (d.guestDeleted === true) lines.push("Удалён и гость — его создал этот резерв");
+      return { text: "удалил(а) резерв", lines };
+    }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);
       return { text: "отменил(а) резерв", lines };
@@ -251,6 +291,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         if (!dep || "removed" in dep) return { text: "изменил(а) депозит резерва", lines };
         lines.push(`Расчёт ${dep.calculated}${dep.reason ? ` · ${dep.reason}` : ""}`);
         return { text: `изменил(а) депозит резерва: ${dep.amount}`, lines };
+      }
+      if (action === "terms") {
+        lines.push(...termsLines(d));
+        return { text: "изменил(а) условия мероприятия", lines };
       }
       if (action === "details") {
         const parts = [

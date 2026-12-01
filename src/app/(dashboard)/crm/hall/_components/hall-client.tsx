@@ -14,7 +14,7 @@
  *   текстом, а день перечитается сам.
  * - `scope` — столы и брони выбранного зала; виды рисуют только его.
  * - `view` / `setView`, `hallIds` / `setHallIds`, `date` / `setDate` — состояние
- *   экрана, повторённое в адресе (`?view=cards|list|timeline&hall=<id>,<id>&date=
+ *   экрана, повторённое в адресе (`?view=cards|list|timeline|calendar&hall=<id>,<id>&date=
  *   YYYY-MM-DD`) без перезагрузки; запись ждёт конца серверных действий (см.
  *   комментарий у `nav`). Без `date` экран показывает «сегодня» и сам переходит на новый
  *   рабочий день. Выбор залов и `columns` (столов в ряд) ещё и запоминаются в
@@ -61,13 +61,15 @@ import { formatDayMonth } from "@/lib/format/date";
 import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { dayLabel, LAST_START_MIN } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
+import { tableOrders } from "@/lib/hall/open-orders";
 import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
 import { soonFree, tableCard } from "@/lib/hall/card";
 import { useHallDay, useHallUpdatedAt } from "@/lib/hall/use-hall-day";
 import type { ValueStore } from "@/lib/hall/value-store";
 import {
-  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallCardVariant, type HallColumns,
+  HALL_CALENDAR_COOKIE, HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie,
+  type HallCalendarMode, type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
 import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
@@ -81,7 +83,12 @@ import {
 } from "./hall-context";
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
+import { shiftAnchor } from "@/lib/hall/calendar";
 import { actionGate } from "./hall-actions";
+import { DeleteReservationDialog, type DeleteTarget } from "./delete-reservation-dialog";
+import type { HallDayReservation } from "@/lib/hall/map";
+import type { HallTable } from "@/lib/hall/types";
+import { CalendarView } from "./calendar-view";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
 import { ReservationDrawer } from "./reservation-drawer";
@@ -116,8 +123,10 @@ export function HallClient({
   initialHallIds,
   initialColumns,
   initialCardVariant,
+  initialCalendarMode,
   canEditTables,
   canViewGuests,
+  canDelete,
   bookingGuest,
 }: {
   initial: HallDay;
@@ -129,8 +138,11 @@ export function HallClient({
   initialColumns: HallColumns;
   /** Вид карточки стола из cookie: «Классика» или «Акцент». */
   initialCardVariant: HallCardVariant;
+  /** «Неделя / Месяц» из cookie: неделя или месяц. */
+  initialCalendarMode: HallCalendarMode;
   canEditTables: boolean;
   canViewGuests: boolean;
+  canDelete: boolean;
   /**
    * Гость для `?create=reservation&guest=<id>`, найденный сервером: панель
    * брони открывается сразу на «Когда»; `"missing"` — по ссылке гостя нет.
@@ -246,6 +258,11 @@ export function HallClient({
   const setCardVariant = useCallback((next: HallCardVariant) => {
     writePrefCookie(HALL_CARD_COOKIE, next);
     setCardVariantState(next);
+  }, []);
+  const [calendarMode, setCalendarModeState] = useState<HallCalendarMode>(initialCalendarMode);
+  const setCalendarMode = useCallback((next: HallCalendarMode) => {
+    writePrefCookie(HALL_CALENDAR_COOKIE, next);
+    setCalendarModeState(next);
   }, []);
   const setDate = useCallback((next: string | null) => {
     const value = next === null || next === today ? null : next;
@@ -386,6 +403,8 @@ export function HallClient({
   }), [day.tables, day.reservations, day.carryOver, hallIds]);
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
   const occupancy = useMemo(() => dayOccupancy(day), [day]);
+  // «Занят по кассе»: открытые заказы Quick Resto по столам (их отдаёт только сегодняшний день).
+  const cashier = useMemo(() => tableOrders(day.openOrders), [day.openOrders]);
 
   // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
   const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
@@ -402,15 +421,20 @@ export function HallClient({
     return new Map(scope.tables.map((t) => [t.id, fitsTable(t, occupancy, { ...finder, nowMin })]));
   }, [finderOpen, scope.tables, occupancy, finder, nowMin, day.businessDate, today]);
 
+  // «Удалить резерв» (право удалять резервы, по умолчанию — владелец): окно с тем, что уйдёт
+  // вместе с резервом (`DeleteReservationDialog`).
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const removeReservation = useCallback((r: HallDayReservation, tables: HallTable[]) => setDeleting({ r, tables }), []);
+
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, day, venueId, canEditTables, canViewGuests, manageBlockedOffline: offline && live.day.canManage,
+    ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
+    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);
@@ -435,7 +459,9 @@ export function HallClient({
         case "ArrowRight":
           // Стрелки внутри вкладок, переключателей и прокручиваемой ленты — их собственные.
           if (t?.closest("[role='tab'], [role='radio'], [role='radiogroup'], [role='slider'], [role='tablist'], [data-hall-scroll]")) return;
-          setDate(addDays(shown, e.code === "ArrowLeft" ? -1 : 1));
+          // В «Неделе / Месяце» — на неделю или месяц, как стрелки шапки.
+          if (view === "calendar") setDate(shiftAnchor(calendarMode, shown, e.code === "ArrowLeft" ? -1 : 1));
+          else setDate(addDays(shown, e.code === "ArrowLeft" ? -1 : 1));
           break;
         case "KeyT":
           setDate(null);
@@ -453,6 +479,9 @@ export function HallClient({
         case "Digit3":
           setView("timeline");
           break;
+        case "Digit4":
+          setView("calendar");
+          break;
         default:
           return;
       }
@@ -460,7 +489,7 @@ export function HallClient({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView]);
+  }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView, view, calendarMode]);
   // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
   const unclosed = day.businessDate === today && wide && !venueChanged && !offline ? day.unclosed : null;
 
@@ -549,6 +578,7 @@ export function HallClient({
                     <TabsTrigger value="cards">Столы</TabsTrigger>
                     <TabsTrigger value="list">Список · {scope.reservations.length}</TabsTrigger>
                     <TabsTrigger value="timeline">Таймлайн</TabsTrigger>
+                    <TabsTrigger value="calendar">Неделя / Месяц</TabsTrigger>
                   </TabsList>
                 }
                 aside={
@@ -569,6 +599,7 @@ export function HallClient({
                     {v === "cards" && <TablesView />}
                     {v === "list" && <ReservationsView />}
                     {v === "timeline" && <TimelineView />}
+                    {v === "calendar" && <CalendarView />}
                   </HallViewSlot>
                 </TabsContent>
               ))}
@@ -586,11 +617,12 @@ export function HallClient({
           onClose={closeReservation}
         />
       )}
+      <DeleteReservationDialog target={deleting} onClose={() => setDeleting(null)} />
     </HallContext.Provider>
   );
 }
 
-const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Список", timeline: "Таймлайн" };
+const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Список", timeline: "Таймлайн", calendar: "Неделя / Месяц" };
 
 /** Место вида в оболочке; содержимое — «Столы», «Резервы», «Таймлайн». */
 function HallViewSlot({ view, children }: { view: HallView; children?: ReactNode }) {

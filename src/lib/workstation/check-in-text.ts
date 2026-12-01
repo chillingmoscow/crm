@@ -27,6 +27,12 @@ export type CheckInResult = {
    * round((отметка − начало смены) / 1 мин), не меньше 0; `null` — отметка без смены.
    */
   lateMinutes: number | null;
+  /**
+   * Праздник: сегодня (рабочая дата заведения) день рождения и это первое поздравление за
+   * день (база решает одна на оба пути — вход своим ПИНом и «Отметить приход»). Повтор —
+   * `false` и обычное приветствие. Сама дата не приходит.
+   */
+  birthday: boolean;
 };
 
 /**
@@ -118,8 +124,10 @@ export type CheckInGreeting = {
   shift: CheckInChip;
   /** Цвет кольца и вспышки: вовремя — зелёный, опоздание — янтарный, без смены — нейтральный. */
   tone: "success" | "warning" | "neutral";
-  /** Конфетти — только первая отметка вовремя на смену. */
+  /** Конфетти — первая отметка вовремя на смену или в день рождения. */
   celebrate: boolean;
+  /** День рождения: «С днём рождения, <имя>!» и конфетти на весь экран при первой отметке. */
+  birthday: boolean;
 };
 
 /** Приветствие после ПИНа; `phrase` — из `pickCheckInPhrase` (для новой отметки). */
@@ -158,13 +166,22 @@ export function checkInGreeting(r: CheckInResult, phrase: string): CheckInGreeti
           );
   }
   const tone = r.shift === null ? "neutral" : late ? "warning" : "success";
+  const hello = r.birthday
+    ? name
+      ? `С днём рождения, ${name}!`
+      : "С днём рождения!"
+    : name
+      ? `Привет, ${name}!`
+      : "Привет!";
   return {
-    hello: name ? `Привет, ${name}!` : "Привет!",
+    hello,
     line,
     arrival,
     shift,
     tone,
-    celebrate: r.status === "marked" && tone === "success",
+    // В день рождения праздник и с опозданием, и без смены; повторный ПИН — без конфетти.
+    celebrate: r.status === "marked" && (tone === "success" || r.birthday),
+    birthday: r.birthday,
   };
 }
 

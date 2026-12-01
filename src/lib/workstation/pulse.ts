@@ -8,7 +8,8 @@
 
 import type { HomeBlock } from "./home-blocks.ts";
 
-export const PULSE_SECTIONS = ["reservations", "tasks", "marks", "attendance", "shifts", "payouts", "sales"] as const;
+/** `orders` — открытые заказы кассы на столах «Резервов» (486), отдельно от `reservations`. */
+export const PULSE_SECTIONS = ["reservations", "tasks", "marks", "attendance", "shifts", "payouts", "sales", "orders"] as const;
 export type PulseSection = (typeof PULSE_SECTIONS)[number];
 
 export const PULSE_EVENT = "pulse";

@@ -4,11 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
 import { addDays } from "@/lib/sales/time";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { useStationVenuePulse } from "@/components/shared/workstation/workstation-mode";
 import { createClient } from "@/lib/supabase/client";
+import { useVenuePulse } from "@/lib/workstation/use-venue-pulse";
 import { isNetworkOffline, onReconnect, reportNetworkFailure, useNetworkOffline } from "@/lib/workstation/network";
 import { inSnapshotWindow, preferSnapshot, SNAPSHOT_WINDOW_REFRESH_MS, snapshotWindow } from "@/lib/workstation/offline";
 import { pruneHallSnapshots, readHallSnapshot, saveHallSnapshot } from "@/lib/workstation/offline-store";
 import { pageCachedAt } from "@/lib/workstation/station-sw";
+import { changesHallRange, refreshesHallDay, type HallChange } from "./hall-changes";
 import { mapHallDay, sameHallDay, type HallDay } from "./map";
 import { businessDate } from "./time";
 import { randomUuid } from "./uuid";
@@ -23,6 +26,11 @@ const POLL_MS = 20_000;
 const SLOW_POLL_MS = 60_000;
 /** Пачку событий одной команды (бронь + её столы) перечитываем одним запросом. */
 const DEBOUNCE_MS = 250;
+/**
+ * Период «Неделя / Месяц» — 42 дня, пауза длиннее: своя команда, её строка в канале и пульс
+ * приходят в пределах полсекунды — одно перечтение периода.
+ */
+const RANGE_DEBOUNCE_MS = 800;
 /**
  * Сколько живёт день в кэше: в пределах этого срока стрелки показывают его сразу,
  * а свежая копия догружается следом (через доли секунды поправит, если что-то
@@ -62,6 +70,12 @@ export type HallDayState = {
    * (`updatedAt` — его время), команды закрыты. У обычного входа всегда `false`.
    */
   offline: boolean;
+  /**
+   * Номер изменения резервов заведения на любую дату: растёт на событие резервов (канал,
+   * пульс), после своей удачной команды, при переподключении и опросе без канала — не на
+   * заказы кассы (`hall-changes.ts`). По нему «Неделя / Месяц» перечитывает период.
+   */
+  rangeRevision: number;
   /** Перечитать день сейчас. Ошибку не бросает — ставит `stale`. */
   refresh: () => Promise<void>;
   /**
@@ -119,6 +133,12 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const [failedDate, setFailedDate] = useState<string | null>(null);
   const staleRef = useRef(false);
   staleRef.current = stale;
+  // Пульс заведения (477): на станции — общая подписка станции, иначе своя. Несёт и то, что
+  // канал таблиц не присылает: удаление открытого заказа Quick Resto и начало / конец сбоя
+  // опроса кассы (486).
+  const stationPulse = useStationVenuePulse();
+  const ownPulse = useVenuePulse(stationPulse ? null : venueId);
+  const pulseListen = (stationPulse ?? ownPulse).listen;
   // Когда получены данные на экране: плашки «не удалось обновить» и «нет интернета».
   const [updatedAt] = useState(() => createValueStore(Date.parse(initial.now)));
   const offline = useNetworkOffline(station);
@@ -207,14 +227,30 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     }
   }, [load]);
 
+  // Изменения резервов на любую дату (для периода «Неделя / Месяц»): пачка событий одной
+  // команды (своя команда, её строка в канале, пульс) — одно перечтение периода.
+  const [rangeRevision, setRangeRevision] = useState(0);
+  const rangeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const markRange = useCallback(() => {
+    if (rangeTimer.current) clearTimeout(rangeTimer.current);
+    rangeTimer.current = setTimeout(() => {
+      rangeTimer.current = null;
+      setRangeRevision((n) => n + 1);
+    }, RANGE_DEBOUNCE_MS);
+  }, []);
+  useEffect(() => () => {
+    if (rangeTimer.current) clearTimeout(rangeTimer.current);
+  }, []);
+
   const apply = useCallback(async <T,>(result: ActionResult<T>): Promise<T> => {
     if (!result.ok) {
       void refresh();
       throw new Error(result.error);
     }
+    if (changesHallRange({ kind: "command" })) markRange();
     await refresh();
     return result.data;
-  }, [refresh]);
+  }, [refresh, markRange]);
 
   // Часы: проверяем раз в секунду, состояние меняется только на смене минуты.
   // Отсчёт от серверного «сейчас» начинается с гидратации, поэтому отстаёт на
@@ -369,8 +405,10 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     let live = false;
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
+    const schedule = (change: HallChange) => {
       if (disposed) return;
+      if (changesHallRange(change)) markRange();
+      if (!refreshesHallDay(change)) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void refresh(), DEBOUNCE_MS);
     };
@@ -382,42 +420,57 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "reservations", filter: `venue_id=eq.${venueId}` },
-        schedule,
+        () => schedule({ kind: "realtime", table: "reservations" }),
+      )
+      // Удаление резерва (484) приходит пульсом заведения (триггер 477 `station_pulse_del`):
+      // DELETE с фильтром Realtime не присылает, а без фильтра слал бы удаления всех аккаунтов.
+      // Открытые заказы Quick Resto («Занят по кассе», 486): новые и изменённые — здесь,
+      // закрытые (удаление строки) — пульсом `orders` ниже.
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "venue_table_orders", filter: `venue_id=eq.${venueId}` },
+        () => schedule({ kind: "realtime", table: "venue_table_orders" }),
       )
       .subscribe((status) => {
         if (disposed) return;
         if (status === "SUBSCRIBED") {
           live = true;
-          schedule();
+          schedule({ kind: "resync" });
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
           live = false;
         }
       });
     const visible = () => document.visibilityState === "visible";
     const poll = window.setInterval(() => {
-      if ((!live || staleRef.current) && visible()) void refresh();
+      if (!visible()) return;
+      // Без живого канала изменения других дней приходят только опросом — и период тоже.
+      if (!live) schedule({ kind: "resync" });
+      else if (staleRef.current) void refresh();
     }, POLL_MS);
     const slowPoll = window.setInterval(() => {
       if (live && !staleRef.current && visible()) void refresh();
     }, SLOW_POLL_MS);
     const onVisible = () => {
-      if (document.visibilityState === "visible") schedule();
+      if (document.visibilityState === "visible") schedule({ kind: "resync" });
     };
     document.addEventListener("visibilitychange", onVisible);
+    // Пульс разделов «Резервы» и заказов кассы (и «перечитать всё» после переподключения).
+    const unlisten = pulseListen((section) => schedule({ kind: "pulse", section }));
     return () => {
       disposed = true;
+      unlisten();
       if (timer) clearTimeout(timer);
       window.clearInterval(poll);
       window.clearInterval(slowPoll);
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [supabase, venueId, refresh]);
+  }, [supabase, venueId, refresh, pulseListen, markRange]);
 
   const loading = wanted !== day.businessDate && failedDate !== wanted;
   return useMemo(
-    () => ({ day, nowMin, today, venueChanged, loading, stale, updatedAt, offline, refresh, apply }),
-    [day, nowMin, today, venueChanged, loading, stale, updatedAt, offline, refresh, apply],
+    () => ({ day, nowMin, today, venueChanged, loading, stale, updatedAt, offline, rangeRevision, refresh, apply }),
+    [day, nowMin, today, venueChanged, loading, stale, updatedAt, offline, rangeRevision, refresh, apply],
   );
 }
 

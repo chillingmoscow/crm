@@ -2,11 +2,13 @@
 
 import { useCallback, useState } from "react";
 import Link from "next/link";
+import { Cake } from "lucide-react";
 
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { AnimatedMoney } from "@/components/shared/animated-money";
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
+import { birthdayLine } from "@/lib/home/birthday-line";
 import type { ShiftNow, ShiftPerson } from "@/lib/home/shift-now";
 import { cn } from "@/lib/utils";
 
@@ -23,7 +25,8 @@ const STACK = 6;
 /**
  * «Смена сейчас»: оборот открытой смены (досчитывается и тихо обновляется,
  * пока вкладка видна), кто сегодня на смене — аватары стопкой, и кто из уже
- * начавших смену не отметился в Quick Resto. Фоновое обновление не
+ * начавших смену не отметился в Quick Resto; именинники смены — строкой и тортом
+ * у аватара. Фоновое обновление не
  * перерисовывает блок заново: меняются только числа и строки.
  */
 export function ShiftNowCard({ initial, canOpenStaff }: { initial: ShiftNow; canOpenStaff: boolean }) {
@@ -56,6 +59,7 @@ export function ShiftNowCard({ initial, canOpenStaff }: { initial: ShiftNow; can
         {data.team ? (
           <TeamToday
             team={data.team}
+            birthdays={data.birthdays ?? []}
             marks={data.attendance}
             time={time}
             canOpenStaff={canOpenStaff}
@@ -78,12 +82,14 @@ function turnoverHint(t: NonNullable<ShiftNow["turnover"]>, time: (iso: string) 
 
 function TeamToday({
   team,
+  birthdays,
   marks,
   time,
   canOpenStaff,
   divided,
 }: {
   team: ShiftPerson[];
+  birthdays: NonNullable<ShiftNow["birthdays"]>;
   marks: ShiftNow["attendance"];
   time: (iso: string) => string;
   canOpenStaff: boolean;
@@ -98,14 +104,34 @@ function TeamToday({
   const shown = people.slice(0, STACK);
   const rest = people.length - shown.length;
   const names = people.slice(0, 3).map((p) => p.name.split(" ")[0]);
+  // Именинники — только те, кто сегодня в стопке (смена этого рабочего дня).
+  const birthdayIds = new Set(birthdays.map((b) => b.userId));
+  const line = birthdayLine(birthdays.filter((b) => people.some((p) => p.userId === b.userId)));
 
   return (
     <div className={cn(wrap, "space-y-4")}>
+      {line ? (
+        <p className="flex items-center gap-2 text-sm font-medium">
+          <Cake aria-hidden className="size-4 shrink-0 text-brand" />
+          <span className="min-w-0">{line}</span>
+        </p>
+      ) : null}
       <div className="flex items-center gap-3">
         <div className="flex shrink-0 -space-x-2">
           {shown.map((p) => (
-            <span key={p.userId ?? p.casualId ?? p.shiftId} className="rounded-full ring-2 ring-card" data-tip={`${p.name} · ${time(p.startsAt)}–${time(p.endsAt)}`}>
+            <span
+              key={p.userId ?? p.casualId ?? p.shiftId}
+              className="relative rounded-full ring-2 ring-card"
+              data-tip={`${p.name} · ${time(p.startsAt)}–${time(p.endsAt)}`}
+              data-tip-sub={p.userId && birthdayIds.has(p.userId) ? "Сегодня день рождения" : undefined}
+            >
               <PersonAvatar src={p.avatarUrl} name={p.name} />
+              {p.userId && birthdayIds.has(p.userId) ? (
+                <span className="absolute -bottom-1 -left-1 grid size-4 place-items-center rounded-full bg-card text-brand ring-1 ring-card">
+                  <Cake aria-hidden className="size-3" />
+                  <span className="sr-only">Сегодня день рождения</span>
+                </span>
+              ) : null}
             </span>
           ))}
           {rest > 0 ? (

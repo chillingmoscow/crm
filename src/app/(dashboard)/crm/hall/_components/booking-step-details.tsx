@@ -5,12 +5,14 @@ import { Car, Check, CircleCheck } from "lucide-react";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { formatRub } from "@/components/shared/money";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDayMonth } from "@/lib/format/date";
 import type { BookingGuest } from "@/lib/hall/booking";
+import { eventTermsInput, type EventTermsDraft } from "@/lib/hall/event";
 import type { Channel } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { CHANNEL } from "./reservations-view";
@@ -29,12 +31,22 @@ export type DetailsValue = {
   /** Запомнить новые номера в карточке гостя (по умолчанию нет: мог приехать на чужой машине). */
   carsToGuest: boolean;
   hookah: boolean;
+  /** «Что приготовить» к кальяну; при включённом кальяне обязательно (`hookahMixError`). */
+  hookahMix: string;
   channel: BookingChannel;
   wishes: string;
   depositMode: DepositMode;
   depositAmount: string;
   depositReason: string;
+  /** «Условия» мероприятия (резерв на 2+ стола); у одного стола не показываются. */
+  terms: EventTermsDraft;
 };
+
+/** Поле «Что приготовить» — «Готово» с пустым полем переводит фокус сюда (панель резерва одна на экран). */
+export const HOOKAH_MIX_ID = "booking-hookah-mix";
+
+/** Пустые «Условия» — по умолчанию у нового мероприятия. */
+export const EMPTY_TERMS: EventTermsDraft = { deposit: "", prepayment: "", note: "" };
 
 const CHANNELS: BookingChannel[] = ["call", "telegram", "whatsapp", "instagram"];
 const PLATE_MAX = 12;
@@ -47,7 +59,8 @@ export function needsPhone(guest: BookingGuest): boolean {
 
 /**
  * Шаг «Детали» — после создания брони: телефон (если его нет), правила,
- * машины, кальян к приходу, депозит VIP, откуда бронь и пожелания.
+ * машины, кальян к приходу, депозит VIP (у мероприятия — «Условия»), откуда
+ * бронь и пожелания.
  */
 export function BookingStepDetails({
   banner,
@@ -56,7 +69,9 @@ export function BookingStepDetails({
   onChange,
   startLabel,
   deposit,
+  event,
   error,
+  hookahError = null,
 }: {
   banner: { title: string; line: string };
   guest: BookingGuest;
@@ -66,7 +81,11 @@ export function BookingStepDetails({
   startLabel: string;
   /** Расчётный депозит VIP: сумма и как посчитан; null — VIP-столов нет. */
   deposit: { amount: number; note: string } | null;
+  /** Мероприятие (2+ стола): вместо депозита VIP — «Условия». */
+  event: boolean;
   error: string | null;
+  /** Ошибка «Что приготовить» — показывается после нажатия «Готово». */
+  hookahError?: string | null;
 }) {
   const id = useId();
   const known = guest.kind === "existing" && (guest.guest.flags.regular || guest.guest.rulesAckAt !== null) ? guest.guest : null;
@@ -159,16 +178,27 @@ export function BookingStepDetails({
             title={`Подготовить к ${startLabel}`}
           />
           <ExpandPanel open={value.hookah}>
-            <div className="flex flex-wrap gap-2 py-1">
-              <span className="inline-flex h-8 items-center rounded-full border border-brand bg-brand/10 px-3 text-[13px] text-brand">
-                На выбор мастера
-              </span>
-            </div>
+            {/* «Что приготовить» обязательно (варианта «На выбор мастера» нет с 01.12.2026):
+                мастер не гадает; гость не уточнил — «как всегда». */}
+            <Field id={HOOKAH_MIX_ID} label="Что приготовить" required error={hookahError ?? undefined} className="pt-1">
+              {(control) => (
+                <Input
+                  {...control}
+                  autoComplete="off"
+                  placeholder="Например: двойное яблоко, крепкий или «как всегда»"
+                  maxLength={200}
+                  value={value.hookahMix}
+                  onChange={(e) => onChange({ hookahMix: e.target.value })}
+                />
+              )}
+            </Field>
           </ExpandPanel>
         </div>
       </DrawerSection>
 
-      {deposit && <DepositSection id={id} deposit={deposit} value={value} onChange={onChange} />}
+      {event ? (
+        <EventTermsSection value={value.terms} onChange={(terms) => onChange({ terms })} />
+      ) : deposit && <DepositSection id={id} deposit={deposit} value={value} onChange={onChange} />}
 
       <DrawerSection title="Откуда резерв">
         <div role="group" aria-label="Откуда резерв" className="flex flex-wrap gap-2">
@@ -266,6 +296,68 @@ function DepositSection({
       </div>
     </DrawerSection>
   );
+}
+
+/**
+ * «Условия» мероприятия: депозит, предоплата (только пометка) и комментарий —
+ * всё необязательно. Общий для шага «Детали» и «Изменить».
+ */
+export function EventTermsSection({ value, onChange }: { value: EventTermsDraft; onChange: (next: EventTermsDraft) => void }) {
+  const id = useId();
+  // Неверная сумма — у своего поля: подсветка и текст «Проверьте сумму».
+  const bad = (field: "deposit" | "prepayment") => eventTermsInput({ ...EMPTY_TERMS, [field]: value[field] }) === null;
+  const badDeposit = bad("deposit");
+  const badPrepayment = bad("prepayment");
+  return (
+    <DrawerSection title="Условия">
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label htmlFor={`${id}-deposit`} className="mb-2 block text-sm font-medium">Депозит, ₽</label>
+            <Input
+              id={`${id}-deposit`}
+              inputMode="decimal"
+              autoComplete="off"
+              value={value.deposit}
+              aria-invalid={badDeposit ? true : undefined}
+              aria-describedby={badDeposit ? `${id}-deposit-error` : undefined}
+              onChange={(e) => onChange({ ...value, deposit: e.target.value })}
+            />
+            {badDeposit && <FieldError id={`${id}-deposit-error`} />}
+          </div>
+          <div>
+            <label htmlFor={`${id}-prepayment`} className="mb-2 block text-sm font-medium">Предоплата, ₽</label>
+            <Input
+              id={`${id}-prepayment`}
+              inputMode="decimal"
+              autoComplete="off"
+              value={value.prepayment}
+              aria-invalid={badPrepayment ? true : undefined}
+              aria-describedby={badPrepayment ? `${id}-prepayment-error ${id}-prepayment-note` : `${id}-prepayment-note`}
+              onChange={(e) => onChange({ ...value, prepayment: e.target.value })}
+            />
+            {badPrepayment && <FieldError id={`${id}-prepayment-error`} />}
+            <p id={`${id}-prepayment-note`} className="mt-2 text-xs text-muted-foreground">Только пометка — в счёт не уходит</p>
+          </div>
+        </div>
+        <div>
+          <label htmlFor={`${id}-note`} className="mb-2 block text-sm font-medium">Комментарий к условиям</label>
+          <Textarea
+            id={`${id}-note`}
+            maxLength={500}
+            placeholder="Например: банкет, меню согласовано"
+            value={value.note}
+            onChange={(e) => onChange({ ...value, note: e.target.value })}
+          />
+        </div>
+      </div>
+    </DrawerSection>
+  );
+}
+
+/** Неверная сумма под полем «Условий» — те же слова, что у базы. */
+function FieldError({ id }: { id: string }) {
+  return <p id={id} className="mt-2 text-xs text-destructive">Проверьте сумму</p>;
 }
 
 /** «9 000» / «9000» → 9000; пусто или не число — null. */

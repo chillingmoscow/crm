@@ -2,12 +2,13 @@
 
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
-import { Footprints, Instagram, MessageCircle, Phone, Send } from "lucide-react";
+import { Footprints, Instagram, MessageCircle, Phone, ReceiptText, Send } from "lucide-react";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
 import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
+import { cashierText } from "@/lib/hall/open-orders";
 import { LIST_GROUP_TITLE, listGroup, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
@@ -15,7 +16,8 @@ import { cn } from "@/lib/utils";
 import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
-import { GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
+import { EventMark, GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
+import { isEvent } from "@/lib/hall/event";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 
@@ -134,14 +136,33 @@ function GuestNameCell({ r }: { r: HallDayReservation }) {
   );
 }
 
+/**
+ * Столы резерва: номера и названия. На столе ждущего или сидящего резерва открыт заказ на
+ * кассе — вместо названий «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у нескольких
+ * столов — с номером стола).
+ */
 function TablesCell({ r }: { r: HallDayReservation }) {
   const ts = useListActions().tablesOf(r);
+  const { cashier, day } = useHall();
   if (ts.length === 0) return <>—</>;
   const names = ts.map((t) => t.name).join(", ");
+  const active = r.state === "booked" || r.state === "seated";
+  const orders = active ? ts.flatMap((t) => {
+    const o = cashier.get(t.id);
+    return o ? [ts.length > 1 ? `${t.code}: ${cashierText(o, day.timezone)}` : cashierText(o, day.timezone)] : [];
+  }) : [];
+  const caption = orders.length ? orders.join("; ") : null;
   return (
     <span className="block min-w-0">
       <span className="block truncate font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
-      <span className="block truncate text-xs text-muted-foreground" data-tip={names}>{names}</span>
+      {caption ? (
+        <span className="flex min-w-0 items-center gap-1 text-xs text-foreground/80" data-tip={caption}>
+          <ReceiptText className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="truncate">{caption}</span>
+        </span>
+      ) : (
+        <span className="block truncate text-xs text-muted-foreground" data-tip={names}>{names}</span>
+      )}
     </span>
   );
 }
@@ -208,6 +229,8 @@ const COLUMN_DEFS: ColumnDef<HallDayReservation>[] = [
             <span className="flex min-w-0 items-center gap-1.5">
               <GuestNameCell r={r} />
               {g && <GuestMarks guest={g} />}
+              {/* В узкой колонке пометка ужимается вместе с именем, а не вытесняет его. */}
+              {isEvent(r) && <EventMark className="min-w-0 shrink" />}
             </span>
             <span className="block truncate text-xs tabular-nums text-muted-foreground">
               {g?.flags.oftenLate && (
@@ -294,7 +317,7 @@ export function ReservationsView() {
   const { scope, day, isToday, isPast, selectedReservationId, selectReservation } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arriving, arrive, finish, lateAsk } = useReservationActions();
+  const { arriving, arrive, finish, lateAsk, cashierDialog } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
@@ -376,6 +399,8 @@ export function ReservationsView() {
         onSortingChange={setSorting}
         sortable={SORTABLE}
         controlColumns={["actions"]}
+        // Широкие столбцы и узкое окно — «⋯» остаётся у правого края.
+        stickyControls
         onRowContextMenu={canAct && wide ? (row, e) => pointer.open(e, menuFor(row.original)) : undefined}
         // И на телефоне: карточка брони там только для просмотра.
         onRowClick={(row) => selectReservation(row.original.id)}
@@ -394,6 +419,7 @@ export function ReservationsView() {
       />
       </div>
       <LateArrivalDialog ask={lateAsk} />
+      {cashierDialog}
       {pointer.element}
     </ListActionsContext.Provider>
   );

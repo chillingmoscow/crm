@@ -229,7 +229,7 @@ function GuestCombobox({
             <PersonAvatar name={g.name} size="md" interactive={false} />
             <span className="min-w-0 flex-1">
               <span className="flex min-w-0 items-center gap-1">
-                <span className="truncate text-sm font-medium">{g.name}</span>
+                <span className="line-clamp-2 break-words text-sm font-medium">{g.name}</span>
                 <GuestMarks guest={g} />
               </span>
               <span className="block truncate text-xs text-muted-foreground">
@@ -365,7 +365,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
       <PersonAvatar name={guest.name} interactive={false} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="truncate text-sm font-semibold">{guest.name}</span>
+          <span className="line-clamp-2 break-words text-sm font-semibold">{guest.name}</span>
           <GuestMarks guest={guest} />
           <GuestHitStatus guest={guest} />
         </div>

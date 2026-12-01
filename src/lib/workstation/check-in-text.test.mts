@@ -20,6 +20,7 @@ const base: CheckInResult = {
   avatarUrl: null,
   shift: { start: "17:30", end: "03:00", role: "Мастер", ended: false },
   lateMinutes: 0,
+  birthday: false,
 };
 
 test("вовремя: «Привет», зелёная плашка, смена с должностью, конфетти", () => {
@@ -113,4 +114,16 @@ test("фразы опоздания без упрёка", () => {
 test("время отметки — часы заведения", () => {
   assert.equal(checkInClock("2026-11-30T16:52:10.123Z", "Europe/Moscow"), "19:52");
   assert.equal(checkInClock("2026-11-30T21:05:00Z", "Europe/Moscow"), "00:05");
+});
+
+test("день рождения: «С днём рождения, Никита!» и конфетти даже с опозданием; повтор — без конфетти", () => {
+  const g = checkInGreeting({ ...base, birthday: true, lateMinutes: 10 }, "Фраза");
+  assert.equal(g.hello, "С днём рождения, Никита!");
+  assert.equal(g.celebrate, true);
+  assert.equal(g.birthday, true);
+  const again = checkInGreeting({ ...base, status: "already", birthday: true }, "");
+  assert.equal(again.hello, "С днём рождения, Никита!");
+  assert.equal(again.celebrate, false);
+  assert.equal(checkInGreeting({ ...base, name: "", birthday: true }, "").hello, "С днём рождения!");
+  assert.equal(checkInGreeting(base, "").birthday, false);
 });

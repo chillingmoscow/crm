@@ -13,7 +13,9 @@ import {
 
 test("каждый блок зависит от раздела, каждый раздел кого-то обновляет", () => {
   for (const block of HOME_BLOCKS) assert.ok(BLOCK_SECTIONS[block].length > 0, block);
-  for (const s of PULSE_SECTIONS) assert.ok(blocksForSections([s]).length > 0, `раздел ${s} никого не обновляет`);
+  // orders (заказы кассы) — не для блоков главной: его слушают экран «Резервов» и подсказки станции.
+  for (const s of PULSE_SECTIONS) if (s !== "orders") assert.ok(blocksForSections([s]).length > 0, `раздел ${s} никого не обновляет`);
+  assert.deepEqual(blocksForSections(["orders"]), []);
 });
 
 test("раздел → блоки", () => {

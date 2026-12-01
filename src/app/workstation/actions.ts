@@ -24,6 +24,13 @@ export type StationPerson = {
   /** Фото для круга 112px (копия 256px через оптимизатор) или `null`. */
   avatarUrl: string | null;
   gender: "male" | "female" | null;
+  /**
+   * Праздник: сегодня день рождения (рабочая дата заведения) и его ещё не поздравляли —
+   * поздравление, конфетти и фанфары; повторный вход в тот же день — обычное приветствие.
+   */
+  birthday: boolean;
+  /** «Звук при отметке прихода» заведения (478): фанфары в день рождения — только при нём. */
+  sound: boolean;
 };
 
 /**
@@ -37,8 +44,8 @@ export async function loginWithPin(pin: string): Promise<ActionResult<StationPer
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
     const result = await openPinSession(pin);
     if (!result.ok) throw new Error(result.error);
-    const [person] = await Promise.all([readStationPerson(result.userId), checkInSelf(result.userId)]);
-    return person;
+    const [person, self] = await Promise.all([readStationPerson(result.userId), checkInSelf(result.userId)]);
+    return { ...person, birthday: self.birthday, sound: self.sound };
   }, "Не удалось войти по ПИНу");
 }
 
@@ -74,6 +81,7 @@ export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInR
       avatarUrl: mark.avatarUrl ? avatarImageUrl(mark.avatarUrl, 256) : null,
       shift,
       lateMinutes: shift ? mark.lateMinutes : null,
+      birthday: mark.birthday,
       sound,
     };
   }, "Не удалось отметить приход");
@@ -100,7 +108,7 @@ async function readCheckInSound(): Promise<boolean> {
  * по списку колонок). Вход уже открыт, поэтому сбой чтения его не отменяет:
  * приветствие обойдётся без имени.
  */
-async function readStationPerson(userId: string): Promise<StationPerson> {
+async function readStationPerson(userId: string): Promise<Omit<StationPerson, "birthday" | "sound">> {
   try {
     const { data, error } = await createAdminClient()
       .from("profiles")

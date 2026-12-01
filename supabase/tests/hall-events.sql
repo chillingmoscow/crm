@@ -238,4 +238,45 @@ do $$begin
  if has_function_privilege('anon','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','execute') then raise exception 'anon can execute command';end if;
  raise notice 'PASS: grants';
 end $$;
+
+-- «Неделя / Месяц» (482): дни с резервами за период — число резервов и гостей, мероприятия,
+-- первые три по началу. Отменённый не считается; период до 42 дней; без права — отказ.
+create function pg_temp.book_on(d date,name text,hm text,party integer,tables jsonb) returns jsonb language sql as $f$
+ select pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name',name),'startsAt',pg_temp.at(d,hm),
+  'durationMin',60,'partySize',party,'tableIds',tables,'channel','call'));
+$f$;
+do $$
+declare va uuid:=current_setting('test.va')::uuid;d2 date:=current_setting('test.d')::date+1;r jsonb;x jsonb;w uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.book_on(d2,'QA Range Event','18:00',10,pg_temp.tbls('EV1','EV2'));
+ perform pg_temp.book_on(d2,'QA Range A','19:00',2,pg_temp.tbls('EV3'));
+ perform pg_temp.book_on(d2,'QA Range B','20:00',3,pg_temp.tbls('EV4'));
+ perform pg_temp.book_on(d2,'QA Range C','21:00',4,pg_temp.tbls('EV5'));
+ r:=pg_temp.book_on(d2,'QA Range Gone','18:30',6,pg_temp.tbls('EV6'));
+ perform pg_temp.cmd('cancel',(r->>'id')::uuid,'{"reason":"Передумали"}');
+ r:=public.crm_hall_range(va,d2-3,d2+3);
+ select e into x from jsonb_array_elements(r)e where e->>'date'=d2::text;
+ if x is null then raise exception 'Range: day missing: %',r;end if;
+ if (x->>'count')::integer<>4 or (x->>'guests')::integer<>19 or (x->>'events')::integer<>1 then raise exception 'Range counts: %',x;end if;
+ if jsonb_array_length(x->'first')<>3 or x->'first'->0->>'time'<>'18:00' or x->'first'->0->>'name'<>'QA Range Event'
+  or not (x->'first'->0->>'event')::boolean or (x->'first'->1->>'event')::boolean or x->'first'->2->>'time'<>'20:00' then
+  raise exception 'Range first: %',x->'first';end if;
+ -- Только дни с резервами.
+ if exists(select 1 from jsonb_array_elements(r)e where (e->>'count')::integer=0) then raise exception 'Range returns empty days';end if;
+ perform pg_temp.fails(format('select public.crm_hall_range(%L,%L,%L)',va,d2,d2+42),'Проверьте период');
+ perform pg_temp.fails(format('select public.crm_hall_range(%L,%L,%L)',va,d2,d2-1),'Проверьте период');
+ perform pg_temp.fails(format('select public.crm_hall_range(%L,null,%L)',va,d2),'Проверьте период');
+ if jsonb_typeof(public.crm_hall_range(va,d2,d2+41))<>'array' then raise exception 'Range of 42 days rejected';end if;
+ -- Официант из seed: без crm.view_reservations.
+ select id into w from auth.users where email='waiter@test.com';
+ if w is null then raise exception 'Seed user waiter@test.com missing';end if;
+ perform pg_temp.as_user(w::text);
+ perform pg_temp.fails(format('select public.crm_hall_range(%L,%L,%L)',va,d2,d2+6),'Нет доступа к залу');
+ raise notice 'PASS: week / month range';
+end $$;
+do $$begin
+ if has_function_privilege('anon','public.crm_hall_range(uuid,date,date)','execute')
+  or not has_function_privilege('authenticated','public.crm_hall_range(uuid,date,date)','execute') then raise exception 'crm_hall_range grants';end if;
+ raise notice 'PASS: crm_hall_range grants';
+end $$;
 rollback;

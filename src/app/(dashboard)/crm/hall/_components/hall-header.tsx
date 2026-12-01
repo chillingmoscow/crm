@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
+import { calendarTitle, shiftAnchor } from "@/lib/hall/calendar";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
 import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
@@ -24,13 +25,17 @@ import { useHall } from "./hall-context";
  * Шапка «Зала» (DS → «Page header», страница с периодом): заголовок, день со
  * стрелками и «Сегодня»; справа «Залы и раскладка», «Подобрать стол» и «Новый резерв».
  * На телефоне (уже 768px, тот же порог, что у всех действий «Зала» — `useWideScreen`)
- * — только просмотр: без подбора и брони.
+ * — только просмотр: без подбора и брони. В «Неделе / Месяце» стрелки двигают на неделю
+ * или месяц, а в подписи — период.
  */
 export function HallHeader() {
   const hall = useHall();
   const shown = hall.date ?? hall.today;
   const weekday = formatWeekdayDayMonth(shown, new Date(`${hall.today}T12:00:00`)) ?? shown;
-  const label = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const calendar = hall.view === "calendar";
+  const mode = hall.calendarMode;
+  const label = calendar ? calendarTitle(mode, shown) : weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  const step = (dir: 1 | -1) => hall.setDate(calendar ? shiftAnchor(mode, shown, dir) : addDays(shown, dir));
   const [pickerOpen, setPickerOpen] = useState(false);
   const noTables = hall.day.tables.length === 0;
 
@@ -40,14 +45,14 @@ export function HallHeader() {
       period={
         <>
           <PeriodStepper
-            previous="Предыдущий день"
-            next="Следующий день"
-            onPrevious={() => hall.setDate(addDays(shown, -1))}
-            onNext={() => hall.setDate(addDays(shown, 1))}
+            previous={!calendar ? "Предыдущий день" : mode === "week" ? "Предыдущая неделя" : "Предыдущий месяц"}
+            next={!calendar ? "Следующий день" : mode === "week" ? "Следующая неделя" : "Следующий месяц"}
+            onPrevious={() => step(-1)}
+            onNext={() => step(1)}
           >
             <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
               <PopoverTrigger asChild>
-                <button type="button" className={periodTriggerClass} aria-label="Выбрать день" aria-busy={hall.loading || undefined}>
+                <button type="button" className={periodTriggerClass} aria-label={calendar ? "Выбрать период" : "Выбрать день"} aria-busy={hall.loading || undefined}>
                   {/* Пока день грузится — вместо календаря крутится индикатор. */}
                   {hall.loading ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CalendarDays className="size-4 shrink-0" />}
                   <span className="whitespace-nowrap">{label}</span>

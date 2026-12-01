@@ -5,11 +5,11 @@ import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
-import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
+import type { HallCalendarMode, HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
 
-/** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
-export type HallView = "cards" | "list" | "timeline";
-export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline"];
+/** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». `calendar` — «Неделя / Месяц». */
+export type HallView = "cards" | "list" | "timeline" | "calendar";
+export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline", "calendar"];
 
 /** Условия «Подобрать стол» (панель `TableFinder`): подходящие столы подсвечиваются во всех видах. */
 export type FinderQuery = {
@@ -77,6 +77,9 @@ export type HallContextValue = HallDayState & {
   /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
   cardVariant: HallCardVariant;
   setCardVariant: (variant: HallCardVariant) => void;
+  /** «Неделя / Месяц»: какой период показывать (выбор в этом браузере); стрелки шапки двигают на него. */
+  calendarMode: HallCalendarMode;
+  setCalendarMode: (mode: HallCalendarMode) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).

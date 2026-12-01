@@ -16,6 +16,8 @@ import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
 import { usualTimeText } from "@/lib/guests/usual-time";
+import type { HallRangeDay } from "@/lib/hall/calendar";
+import { asLooseDb } from "@/lib/supabase/loose";
 import { mediaUrl } from "@/lib/storage/media";
 import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
@@ -132,6 +134,29 @@ export async function loadHallMonth(month: string): Promise<ActionResult<{ date:
     if (error) throw new Error(error.message);
     return z.array(z.object({ date: z.string(), count: z.number() })).parse(data ?? []);
   }, "Не удалось загрузить календарь резервов");
+}
+
+const rangeDaySchema = z.object({
+  date: z.string(),
+  count: z.number(),
+  guests: z.number(),
+  events: z.number(),
+  first: z.array(z.object({ time: z.string(), name: z.string().nullable(), event: z.boolean() })),
+});
+
+/**
+ * «Неделя / Месяц»: дни с резервами за период (`crm_hall_range`, до 42 дней) — число
+ * резервов и гостей, мероприятия, первые три резерва дня.
+ */
+export async function loadHallRange(from: string, to: string): Promise<ActionResult<HallRangeDay[]>> {
+  return actionResult(async () => {
+    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте период");
+    const [p_from, p_to] = [date.parse(from), date.parse(to)];
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_range", { p_venue: venueId, p_from, p_to });
+    if (error) throw new Error(error.message);
+    return z.array(rangeDaySchema).parse(data ?? []);
+  }, "Не удалось загрузить резервы за период");
 }
 
 export async function searchGuests(query: string): Promise<ActionResult<GuestHit[]>> {

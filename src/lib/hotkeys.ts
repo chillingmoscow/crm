@@ -63,13 +63,14 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
     section: "hall",
     entries: [
       { keys: ["N"], description: "Новый резерв" },
-      { keys: ["←"], description: "Предыдущий день" },
-      { keys: ["→"], description: "Следующий день" },
+      { keys: ["←"], description: "Предыдущий день (в «Неделе / Месяце» — неделя или месяц)" },
+      { keys: ["→"], description: "Следующий день (в «Неделе / Месяце» — неделя или месяц)" },
       { keys: ["T"], description: "Сегодня" },
       { keys: ["F"], description: "Подобрать стол" },
       { keys: ["1"], description: "Столы", station: false },
       { keys: ["2"], description: "Список", station: false },
       { keys: ["3"], description: "Таймлайн", station: false },
+      { keys: ["4"], description: "Неделя / Месяц", station: false },
     ],
   },
   {

@@ -7,6 +7,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { reservationsEmptyText, reservationsFooter, staleText, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { refreshReservationsBlock } from "../actions";
@@ -24,7 +25,7 @@ export function ReservationsBlock({
   initial: ActionResult<ReservationsBlockData>;
   className?: string;
 }) {
-  const state = useBlockData(initial, refreshReservationsBlock);
+  const state = useBlockData(initial, refreshReservationsBlock, BLOCK_SECTIONS.reservations);
   return (
     <BlockFrame
       title={HOME_BLOCK_META.reservations.title}

@@ -6,6 +6,7 @@ import { signedAmountClass } from "@/lib/format/amount";
 import { countRu } from "@/lib/format/plural";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { tipsShareText } from "@/lib/workstation/home-metrics";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockError, HomeSection } from "../../dashboard/_components/section";
 import { refreshMetricsBlock } from "../actions";
@@ -30,7 +31,7 @@ export function MetricsBlock({
   tileClassName?: string;
   errorClassName?: string;
 }) {
-  const state = useBlockData(initial, refreshMetricsBlock);
+  const state = useBlockData(initial, refreshMetricsBlock, BLOCK_SECTIONS.metrics);
   const { data, failed, updatedAt, retry, retrying } = state;
 
   if (data === null)

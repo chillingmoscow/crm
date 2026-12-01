@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { CHECK_IN_EVENT } from "@/lib/workstation/check-in-text";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { shiftSummaryParts } from "@/lib/workstation/home-shift";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { refreshShiftBlock } from "../actions";
@@ -35,7 +36,7 @@ export function ShiftBlock({
   className?: string;
   tileClassName?: string;
 }) {
-  const state = useBlockData(initial, refreshShiftBlock);
+  const state = useBlockData(initial, refreshShiftBlock, BLOCK_SECTIONS.shift);
   const { data, failed, updatedAt, retry, retrying } = state;
   useEffect(() => {
     const onCheckIn = () => void retry();

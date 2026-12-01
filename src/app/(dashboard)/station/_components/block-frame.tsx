@@ -1,19 +1,20 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { createCoalescer, pollInterval, PULSE_DEBOUNCE_MS, pulseKey, type PulseSection } from "@/lib/workstation/pulse";
 
 import { BlockError, HomeSection, SectionLink } from "../../dashboard/_components/section";
 import { RefreshFailedNotice, useAutoRefresh } from "../../people/payroll/_components/auto-refresh";
-
-/** Блок обновляется сам раз в минуту, пока вкладка видна. */
-export const BLOCK_REFRESH_MS = 60_000;
+import { useStationPulse } from "./station-pulse";
 
 /**
  * Данные блока главной станции: первая загрузка — с сервера (`initial`), дальше
- * блок перечитывает себя своим действием — раз в минуту и по `reload()` после
- * действия в блоке. Ошибка остаётся внутри блока: соседи работают.
+ * блок перечитывает себя своим действием — когда растёт версия его разделов в пульсе
+ * заведения (`sections`, пауза 300 мс, несколько событий — одно чтение), по `reload()`
+ * после действия в блоке и запасным опросом: раз в минуту, при живой подписке — раз
+ * в 3 минуты. Ошибка остаётся внутри блока: соседи работают.
  */
 export type BlockState<T> = {
   /** null — первая загрузка не удалась и повтор пока тоже. */
@@ -27,7 +28,11 @@ export type BlockState<T> = {
   retrying: boolean;
 };
 
-export function useBlockData<T>(initial: ActionResult<T>, refresh: () => Promise<ActionResult<T>>): BlockState<T> {
+export function useBlockData<T>(
+  initial: ActionResult<T>,
+  refresh: () => Promise<ActionResult<T>>,
+  sections: readonly PulseSection[] = [],
+): BlockState<T> {
   const [data, setData] = useState<T | null>(initial.ok ? initial.data : null);
   // Версия правок из действий: перечитывание, начатое до правки, своё
   // (уже устаревшее) чтение отбрасывает и не затирает ответ действия.
@@ -41,8 +46,48 @@ export function useBlockData<T>(initial: ActionResult<T>, refresh: () => Promise
     version.current += 1;
     setData((d) => (d === null ? d : fn(d)));
   }, []);
-  const auto = useAutoRefresh(reload, BLOCK_REFRESH_MS);
+  const pulse = useStationPulse();
+  const { refresh: refreshNow, ...auto } = useAutoRefresh(reload, pollInterval(pulse?.live ?? false));
+  usePulseReload(pulseKey(pulse?.versions ?? null, sections), refreshNow);
   return { data, reload, update, ...auto };
+}
+
+/**
+ * Перечитать блок, когда меняется ключ версий его разделов. Первая версия — точка
+ * отсчёта (данные пришли с сервера). Вкладка скрыта — чтение откладывается до показа.
+ */
+function usePulseReload(key: string | null, refresh: () => Promise<void>) {
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+  const coalescer = useRef<ReturnType<typeof createCoalescer> | null>(null);
+  const hiddenPending = useRef(false);
+  useEffect(() => {
+    const c = createCoalescer(() => refreshRef.current(), PULSE_DEBOUNCE_MS);
+    coalescer.current = c;
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && hiddenPending.current) {
+        hiddenPending.current = false;
+        c.trigger();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      c.dispose();
+      coalescer.current = null;
+    };
+  }, []);
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    const prev = seen.current;
+    seen.current = key;
+    if (prev === null || prev === key) return;
+    if (document.visibilityState === "visible") coalescer.current?.trigger();
+    else hiddenPending.current = true;
+  }, [key]);
 }
 
 /**

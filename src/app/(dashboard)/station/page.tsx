@@ -20,6 +20,7 @@ import { PayoutsBlock } from "./_components/payouts-block";
 import { ReservationsBlock } from "./_components/reservations-block";
 import { ShiftBlock } from "./_components/shift-block";
 import { StationHeader } from "./_components/station-header";
+import { StationPulseProvider } from "./_components/station-pulse";
 import { TasksBlock } from "./_components/tasks-block";
 import { loadMetricsBlock, loadPayoutsBlock, loadReservationsBlock, loadShiftBlock, loadTasksBlock } from "./data";
 
@@ -200,17 +201,20 @@ export default async function StationHomePage() {
           description="Блоки выбирает управляющий в карточке заведения, во вкладке «Рабочие станции»"
         />
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-12">
-          {visible.map((block) => {
-            const entry = BLOCKS[block];
-            const place = placeOf(block);
-            return (
-              <Suspense key={block} fallback={entry.skeleton(place)}>
-                {entry.render(place)}
-              </Suspense>
-            );
-          })}
-        </div>
+        // Пульс заведения: блоки перечитываются сразу, как поменялись данные их раздела.
+        <StationPulseProvider venueId={state.context.venueId}>
+          <div className="grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-12">
+            {visible.map((block) => {
+              const entry = BLOCKS[block];
+              const place = placeOf(block);
+              return (
+                <Suspense key={block} fallback={entry.skeleton(place)}>
+                  {entry.render(place)}
+                </Suspense>
+              );
+            })}
+          </div>
+        </StationPulseProvider>
       )}
     </PageFrame>
   );

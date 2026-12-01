@@ -12,6 +12,7 @@ import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { payoutRowView, type StationPayoutRow } from "@/lib/workstation/home-payouts";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { markHandedOut, refreshPayoutsBlock } from "../actions";
@@ -31,7 +32,7 @@ const FAILED = "Не удалось отметить выдачу";
  * по отмеченной строке снимает отметку. Строка обновляется из ответа действия.
  */
 export function PayoutsBlock({ initial, className }: { initial: ActionResult<PayoutsBlockData>; className?: string }) {
-  const state = useBlockData(initial, refreshPayoutsBlock);
+  const state = useBlockData(initial, refreshPayoutsBlock, BLOCK_SECTIONS.payouts);
   const { update } = state;
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 

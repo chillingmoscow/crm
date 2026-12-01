@@ -11,6 +11,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { taskStatus } from "@/lib/schedule/tasks";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { taskWhen } from "@/lib/workstation/home-tasks";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { STATUS_TONE } from "../../schedule/_components/task-list-view";
@@ -35,7 +36,7 @@ const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").the
  * «Принять» и «Вернуть» (право `schedule.review` в наборе станции).
  */
 export function TasksBlock({ initial, className }: { initial: ActionResult<TasksBlockData>; className?: string }) {
-  const state = useBlockData(initial, refreshTasksBlock);
+  const state = useBlockData(initial, refreshTasksBlock, BLOCK_SECTIONS.tasks);
   const [openId, setOpenId] = useState<string | null>(null);
   const shownId = useExitValue(openId);
   const shown = shownId ? (state.data?.rows.find((o) => o.id === shownId) ?? null) : null;

@@ -12,12 +12,21 @@ set local lock_timeout='5s';
 -- 2. Затем строка в реестр:
 --      insert into supabase_migrations.schema_migrations(version,name) values('480','crm_guest_checks');
 -- 3. Порядок: сначала миграция, потом приложение. Прежнее приложение функций не зовёт —
---    новые дни просто не попадут в таблицу до выкатки (задача 2 их дописывает); новое
---    приложение со старой базой получит «function does not exist» на шаге гостевых чеков,
---    который синхронизацию продаж не ломает.
--- 4. Перенос истории — в конце файла (несколько секунд на ~40 тыс. чеков). Повторный накат
---    безопасен: таблица и индексы — if not exists, функции — create or replace, перенос —
---    on conflict do nothing.
+--    дни, опубликованные между миграцией и выкаткой, в таблицу не попадут, пока задачу
+--    продаж того же дня не повторит синхронизация (текущий день — каждые 15 минут, прошлые
+--    7 дней — раз в сутки после 09:45; старше — никогда). Поэтому, если между миграцией и
+--    выкаткой приложения прошло больше недели, после выкатки повторить перенос от
+--    supabase_admin (идемпотентно, существующие строки не трогает):
+--      select private.crm_guest_checks_backfill();
+--    Новое приложение со старой базой получит «function does not exist» на шаге гостевых
+--    чеков, который синхронизацию продаж не ломает.
+-- 4. Накатывать вне работы зала (утром до открытия). Создание таблицы с FK на reservations и
+--    venues держит их блокировку (SHARE ROW EXCLUSIVE — запись резервов ждёт) до commit
+--    первой транзакции — это доли секунды. Перенос истории (~40 тыс. чеков, ожидаемо
+--    10–30 секунд) идёт второй транзакцией после неё: вставка берёт только строчные
+--    блокировки KEY SHARE на заведения и резервы не задерживает. Повторный накат безопасен:
+--    таблица и индексы — if not exists, функции — create or replace, перенос — on conflict
+--    do nothing.
 --
 -- Решения (спецификация 2026-12-01-guest-portrait-from-checks-design.md, решения R1–R4 плана):
 -- * Чек хранит не гостя, а резерв, к которому привязан по столу (reservation_id); гость по
@@ -32,7 +41,10 @@ set local lock_timeout='5s';
 -- * Писатели одного дня заведения (запись задачи, запись стола и времени, привязка за
 --   период) идут по очереди: advisory-lock на (заведение, рабочий день), дни — по порядку.
 -- * Время из Quick Resto — миллисекунды или ISO-строка с поясом (Z или ±чч[:мм]); строка
---   без пояса не разбирается (null), чтобы не угадывать пояс сессии.
+--   без пояса не разбирается (null), чтобы не угадывать пояс сессии. Живая проверка
+--   01.12.2026 (front.orders): createDate и tableOrderCreateTime — строки вида
+--   "2026-11-30T23:59:47.000Z". Неразобранное время приложение считает сбоем чтения
+--   (src/lib/guests/check-times.ts), чек при этом не помечается прочитанным.
 -- * Привязка по столу: чек без карты, не сотрудника, со столом и временем; ровно один резерв
 --   seated/finished (не voided) заведения, чей стол с этим quickresto_table_id занят
 --   ([since или начало периода, released_at или конец периода)) в момент, пересекающийся с
@@ -69,7 +81,12 @@ create index if not exists crm_guest_checks_day on private.crm_guest_checks(acco
 create index if not exists crm_guest_checks_card on private.crm_guest_checks(venue_id,qr_id) where qr_id is not null;
 -- Композитный FK на резерв: индекс в порядке ключа (CLAUDE.md «Композитный FK требует композитного индекса»).
 create index if not exists crm_guest_checks_reservation on private.crm_guest_checks(account_id,reservation_id) where reservation_id is not null;
-create index if not exists crm_guest_checks_times on private.crm_guest_checks(venue_id,times_read_at) where times_read_at is null;
+-- Очередь дочитывания (crm_guest_check_times_next): непрочитанные чеки с картой — по
+-- порядку очереди; прочитанные пустыми — по времени чтения (повтор через неделю).
+-- Непрочитанные чеки без карты в дни без резервов (их большинство) в индексы не входят.
+create index if not exists crm_guest_checks_times_card on private.crm_guest_checks(venue_id,business_date desc,order_id desc) where times_read_at is null and qr_id is not null;
+create index if not exists crm_guest_checks_times_empty on private.crm_guest_checks(venue_id,times_read_at)
+ where times_read_at is not null and qr_table_id is null and opened_at is null and closed_at is null;
 -- Привязка по столу и очередь дочитывания фильтруют по заведению и рабочему дню.
 create index if not exists crm_guest_checks_venue_day on private.crm_guest_checks(venue_id,business_date);
 alter table private.crm_guest_checks enable row level security;
@@ -138,12 +155,21 @@ returns table(account_id uuid,venue_id uuid,order_id bigint,business_date date,v
  staff boolean,qr_table_id bigint,table_title text,opened_at timestamptz,closed_at timestamptz,has_times boolean)
 language sql stable set search_path='' as $$
  with day as (select j.venue_id,j.business_date from public.sales_sync_jobs j where j.id=p_job),
+ -- Две ветки без «p_job is null or …»: функция не инлайнится, и с or поиск дня не шёл бы
+ -- по индексу sales_sync_jobs_success_day. Вторая ветка пуста, когда p_job не задан.
  latest as (
-  -- Сортируются только ключи задач, без payload и строк чеков.
-  select distinct on (j.venue_id,j.business_date) j.id job_id,j.account_id,j.venue_id,j.business_date
-  from public.sales_sync_jobs j
-  where j.status='success' and (p_job is null or (j.venue_id,j.business_date)=(select x.venue_id,x.business_date from day x))
-  order by j.venue_id,j.business_date,j.created_at desc,j.id desc
+  -- Вся история: сортируются только ключи задач, без payload и строк чеков.
+  (select distinct on (j.venue_id,j.business_date) j.id job_id,j.account_id,j.venue_id,j.business_date
+   from public.sales_sync_jobs j
+   where p_job is null and j.status='success'
+   order by j.venue_id,j.business_date,j.created_at desc,j.id desc)
+  union all
+  -- День задачи p_job: последняя опубликованная задача этого дня.
+  select k.id,k.account_id,k.venue_id,k.business_date
+  from day x
+  cross join lateral (select j.id,j.account_id,j.venue_id,j.business_date from public.sales_sync_jobs j
+   where j.venue_id=x.venue_id and j.business_date=x.business_date and j.status='success'
+   order by j.created_at desc,j.id desc limit 1) k
  ),
  parsed as (
   select l.*,s.staff_ids,r.order_id,r.order_data o,r.detail_data d,
@@ -158,8 +184,10 @@ language sql stable set search_path='' as $$
  )
  select p.account_id,p.venue_id,p.order_id,p.business_date,
   p.d is not null and jsonb_typeof(p.d->'lines')='array' and jsonb_typeof(p.o->'gross')='number'
-   and coalesce((p.o->>'returned')::boolean,false) is false and coalesce((p.o->>'deleted')::boolean,false) is false
-   and coalesce((p.d->>'returned')::boolean,false) is false and coalesce((p.d->>'deleted')::boolean,false) is false
+   -- Флаги — только JSON true (как `=== true` в normalizeOrder/normalizeDetail): без приведения
+   -- текста к boolean, которое уронило бы перенос на непривычном значении.
+   and p.o->'returned' is distinct from 'true'::jsonb and p.o->'deleted' is distinct from 'true'::jsonb
+   and p.d->'returned' is distinct from 'true'::jsonb and p.d->'deleted' is distinct from 'true'::jsonb
    and lower(coalesce(p.o->>'status','')) not in('cancelled','canceled','returned','deleted','void','voided','refunded'),
   p.payer,
   case when jsonb_typeof(p.o->'gross')='number' then (p.o->>'gross')::numeric end,
@@ -245,6 +273,14 @@ declare j public.sales_sync_jobs;n integer;begin
   returning 1
  )
  select count(*) into n from put;
+ -- Задача дня — последняя опубликованная: чеки дня, которых в ней нет (ушли из списка
+ -- Quick Resto), удаляются — иначе гостю остался бы лишний визит. Старая задача дня
+ -- (повтор после новой) ничего не удаляет.
+ if p_job=(select k.id from public.sales_sync_jobs k where k.venue_id=j.venue_id and k.business_date=j.business_date and k.status='success'
+   order by k.created_at desc,k.id desc limit 1) then
+  delete from private.crm_guest_checks c where c.venue_id=j.venue_id and c.business_date=j.business_date
+   and not exists(select 1 from public.sales_sync_receipts r where r.job_id=p_job and r.order_id=c.order_id);
+ end if;
  perform private.crm_guest_checks_link_core(j.venue_id,j.business_date,j.business_date,null);
  return n;
 end $$;
@@ -264,17 +300,40 @@ end $$;
 revoke all on function public.crm_guest_checks_link(uuid,date,date) from public,anon,authenticated;
 grant execute on function public.crm_guest_checks_link(uuid,date,date) to service_role;
 
--- 7. Какие чеки дочитать (стол и время из Quick Resto): сначала чеки с картой не
--- сотрудника, от новых к старым, затем чеки дней, когда у заведения были резервы
--- seated/finished. Остальные не дочитываются — им не к чему привязаться.
+-- 7. Какие чеки дочитать (стол и время из Quick Resto), не сотрудников:
+--   1) непрочитанные чеки дней, когда у заведения были резервы seated/finished (их мало —
+--      резервы ведутся с ноября 2026, а привязка по столу зависит именно от них);
+--   2) непрочитанные чеки с картой остальных дней (время нужно для признака «Staff»);
+--   3) прочитанные пустыми (ни стола, ни времени) больше недели назад из тех же групп —
+--      повтор: пустой ответ мог быть временным сбоем Quick Resto.
+-- Внутри групп — от новых к старым (третья — по давности чтения). Остальные чеки без карты
+-- не дочитываются — им не к чему привязаться; по индексам их строки не перебираются.
 create or replace function public.crm_guest_check_times_next(p_venue uuid,p_limit integer) returns bigint[] language sql stable security definer set search_path='' as $$
+ with lim as (select least(greatest(coalesce(p_limit,0),0),200) n),
+ res_days as (
+  select distinct r.business_date from public.reservations r
+  where r.account_id=(select v.account_id from public.venues v where v.id=p_venue) and r.venue_id=p_venue
+   and r.state in('seated','finished') and not r.voided
+ ),
+ q as (
+  (select 1 g,c.business_date,c.order_id,null::timestamptz read_at from res_days d
+   join private.crm_guest_checks c on c.venue_id=p_venue and c.business_date=d.business_date
+   where c.times_read_at is null and not c.staff
+   order by c.business_date desc,c.order_id desc limit (select n from lim))
+  union all
+  (select 2,c.business_date,c.order_id,null from private.crm_guest_checks c
+   where c.venue_id=p_venue and c.times_read_at is null and c.qr_id is not null and not c.staff
+    and not exists(select 1 from res_days d where d.business_date=c.business_date)
+   order by c.business_date desc,c.order_id desc limit (select n from lim))
+  union all
+  (select 3,c.business_date,c.order_id,c.times_read_at from private.crm_guest_checks c
+   where c.venue_id=p_venue and c.times_read_at is not null and c.qr_table_id is null and c.opened_at is null and c.closed_at is null
+    and c.times_read_at<now()-interval '7 days' and not c.staff
+    and (c.qr_id is not null or exists(select 1 from res_days d where d.business_date=c.business_date))
+   order by c.times_read_at,c.order_id limit (select n from lim))
+ )
  select coalesce(array(
-  select c.order_id from private.crm_guest_checks c
-  where c.venue_id=p_venue and c.times_read_at is null and not c.staff
-   and (c.qr_id is not null or exists(select 1 from public.reservations r where r.account_id=c.account_id and r.venue_id=c.venue_id
-    and r.business_date=c.business_date and r.state in('seated','finished') and not r.voided))
-  order by c.qr_id is not null desc,c.business_date desc,c.order_id desc
-  limit least(greatest(coalesce(p_limit,0),0),200)
+  select q.order_id from q order by q.g,q.read_at nulls first,q.business_date desc,q.order_id desc limit (select n from lim)
  ),'{}')
 $$;
 revoke all on function public.crm_guest_check_times_next(uuid,integer) from public,anon,authenticated;
@@ -282,7 +341,8 @@ grant execute on function public.crm_guest_check_times_next(uuid,integer) to ser
 
 -- 8. Запись дочитанных стола и времени: [{orderId, openedAt|null, closedAt|null, tableId|null,
 -- tableTitle|null}]. times_read_at ставится всем переданным чекам (и тем, о которых Quick
--- Resto не отдал ничего), чтобы очередь шла дальше. Возвращает число обновлённых чеков.
+-- Resto не отдал ничего), чтобы очередь шла дальше; пустые через неделю встают в конец
+-- очереди снова (crm_guest_check_times_next). Возвращает число обновлённых чеков.
 create or replace function public.crm_guest_check_times_save(p_venue uuid,p_rows jsonb) returns integer language plpgsql security definer set search_path='' as $$
 declare ids bigint[];n integer;begin
  if p_venue is null then raise exception 'Укажите заведение';end if;
@@ -343,8 +403,9 @@ declare ids uuid[];begin
   from private.crm_guest_checks c
   join public.reservations r on r.account_id=c.account_id and r.id=c.reservation_id and r.state in('seated','finished') and not r.voided
   join private.crm_guests g on g.account_id=r.account_id and g.id=r.guest_id
-  where c.account_id=p_account and c.venue_id=p_venue and not c.staff and c.reservation_id is not null
-   and not exists(select 1 from private.crm_guest_links l where l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id);
+  -- По столу привязываются только чеки без карты (link_core; карта в новой версии дня
+  -- привязку снимает), поэтому ветки «карта» и «стол» не пересекаются.
+  where c.account_id=p_account and c.venue_id=p_venue and not c.staff and c.reservation_id is not null and c.qr_id is null;
   return;
  end if;
  -- Гости и карточки, объединённые в них (связи и резервы объединение переносит, но
@@ -367,8 +428,7 @@ declare ids uuid[];begin
  join private.crm_guests g on g.account_id=r.account_id and g.id=r.guest_id
  join private.crm_guest_checks c on c.account_id=r.account_id and c.reservation_id=r.id
  where r.account_id=p_account and r.guest_id=any(ids) and r.venue_id=p_venue and r.state in('seated','finished') and not r.voided
-  and c.venue_id=p_venue and not c.staff
-  and not exists(select 1 from private.crm_guest_links l where l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id);
+  and c.venue_id=p_venue and not c.staff and c.qr_id is null;
 end $$;
 revoke all on function private.crm_guest_check_owner(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
 
@@ -384,11 +444,6 @@ declare n integer;begin
  return n;
 end $$;
 revoke all on function private.crm_guest_checks_backfill() from public,anon,authenticated,service_role;
-
-do $$declare n integer;begin
- n:=private.crm_guest_checks_backfill();
- raise notice 'Гостевые чеки: перенесено из истории продаж %',n;
-end $$;
 
 -- 11. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего.
 do $$declare f text;o oid;begin
@@ -411,10 +466,22 @@ do $$declare f text;o oid;begin
    where not r.rolsuper and n.nspname='public' and p.proname in('crm_guest_checks_from_job','crm_guest_checks_link','crm_guest_check_times_next','crm_guest_check_times_save') loop
   if not has_table_privilege(o,'public.sales_sync_jobs','select') or not has_table_privilege(o,'public.sales_sync_receipts','select')
    or not has_table_privilege(o,'public.reservations','select') or not has_table_privilege(o,'public.reservation_tables','select')
-   or not has_table_privilege(o,'public.venue_tables','select') or not has_table_privilege(o,'private.crm_guest_checks','update') then
+   or not has_table_privilege(o,'public.venue_tables','select') or not has_table_privilege(o,'public.venues','select')
+   or not has_table_privilege(o,'private.crm_guest_checks','update') or not has_table_privilege(o,'private.crm_guest_checks','delete') then
    raise exception 'Владелец % функций гостевых чеков не читает продажи или резервы — накатывать от supabase_admin',o::regrole;
   end if;
  end loop;
 end $$;
 notify pgrst,'reload schema';
+commit;
+
+-- 12. Перенос истории — отдельной транзакцией: блокировка reservations/venues от создания
+-- таблицы с FK уже снята, вставка берёт только строчные KEY SHARE на заведения. Повтор
+-- безопасен (on conflict do nothing); при сбое здесь схема уже на месте — повторить
+-- select private.crm_guest_checks_backfill(); от supabase_admin.
+begin;
+do $$declare n integer;begin
+ n:=private.crm_guest_checks_backfill();
+ raise notice 'Гостевые чеки: перенесено из истории продаж %',n;
+end $$;
 commit;

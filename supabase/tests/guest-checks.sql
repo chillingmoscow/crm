@@ -1,6 +1,7 @@
 -- Гостевые чеки (миграция 480): запись чеков опубликованной задачи продаж и повтор дня,
 -- возвраты и сотрудники, гость чека по карте (и после объединения гостей) и по столу,
--- неоднозначный стол, очередь и запись стола и времени, перенос истории, права.
+-- неоднозначный стол, очередь и запись стола и времени (и повтор пустых), чеки, ушедшие из
+-- новой задачи дня, перенос истории, права.
 -- Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-checks.sql
@@ -101,8 +102,12 @@ declare j3 uuid;c private.crm_guest_checks;begin
  c:=pg_temp.chk(1005);
  if not c.staff or c.qr_table_id is distinct from 99 or c.table_title is distinct from 'STAFF' or c.opened_at is distinct from '2025-06-10T19:00:00Z'::timestamptz
   or c.closed_at is distinct from '2025-06-10T19:30:00Z'::timestamptz or c.times_read_at is null then raise exception 'FAIL: job keys %',row_to_json(c);end if;
- -- Чек 1002 вернём для следующих проверок: задача j4 — последняя, 1002 снова действующий.
+ -- Чек 1002 вернём для следующих проверок: задача j4 — последняя, 1002 снова действующий
+ -- (остальные чеки дня в ней тоже есть — иначе последняя задача дня их бы удалила).
  perform set_config('test.j4',pg_temp.job('2025-06-10',interval '5 minutes')::text,true);
+ perform pg_temp.receipt(current_setting('test.j4')::uuid,1001,501,1600);
+ perform pg_temp.receipt(current_setting('test.j4')::uuid,1004,777,400);
+ perform pg_temp.receipt(current_setting('test.j4')::uuid,1005,null,250);
  perform pg_temp.receipt(current_setting('test.j4')::uuid,1002,null,800);
  perform pg_temp.receipt(current_setting('test.j4')::uuid,1006,null,900);
  perform public.crm_guest_checks_from_job(current_setting('test.j4')::uuid);
@@ -126,8 +131,8 @@ declare x jsonb;begin
  raise notice 'PASS: card owner, merged guest resolves to kept; owner by guest list';
 end $$;
 
--- Очередь стола и времени: сначала чек с картой, затем чеки дня с резервом; чек без карты
--- в день без резервов, сотрудники и уже прочитанные — нет.
+-- Очередь стола и времени: сначала чеки дней с резервами, затем чеки с картой; чек без
+-- карты в день без резервов, сотрудники и уже прочитанные — нет.
 do $$
 declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;t uuid:=current_setting('test.t')::uuid;r1 uuid;r2 uuid;j uuid;q bigint[];begin
  -- День без резервов: чек без карты 2001 в очередь не идёт, с картой 2002 — идёт.
@@ -146,9 +151,9 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  insert into public.reservation_tables(account_id,reservation_id,table_id,period)values(a,r2,t,tstzrange('2025-06-10T22:00:00Z','2025-06-11T00:00:00Z'));
  perform set_config('test.r1',r1::text,true);
  q:=public.crm_guest_check_times_next(vb,10);
- if q<>array[1001,2002,1006,1002]::bigint[] then raise exception 'FAIL: queue order %',q;end if;
- if public.crm_guest_check_times_next(vb,1)<>array[1001]::bigint[] or cardinality(public.crm_guest_check_times_next(vb,1000))<>4 then raise exception 'FAIL: queue limit';end if;
- raise notice 'PASS: times queue — card checks first (newest first), then days with reservations; limit';
+ if q<>array[1006,1002,1001,2002]::bigint[] then raise exception 'FAIL: queue order %',q;end if;
+ if public.crm_guest_check_times_next(vb,1)<>array[1006]::bigint[] or cardinality(public.crm_guest_check_times_next(vb,1000))<>4 then raise exception 'FAIL: queue limit';end if;
+ raise notice 'PASS: times queue — days with reservations first, then card checks (newest first); limit';
 end $$;
 
 -- Запись стола и времени: ISO-строка и миллисекунды; пустой ответ — только times_read_at;
@@ -174,6 +179,10 @@ declare vb uuid:=current_setting('test.vb')::uuid;n integer;c private.crm_guest_
   or pg_temp.owner(1002) is distinct from current_setting('test.g_table')||'/table' then raise exception 'FAIL: table link %',pg_temp.owner(1002);end if;
  if (pg_temp.chk(1006)).reservation_id is not null or pg_temp.owner(1006) is not null then raise exception 'FAIL: ambiguous table linked';end if;
  if public.crm_guest_check_times_next(vb,10)<>array[2002]::bigint[] then raise exception 'FAIL: queue after save %',public.crm_guest_check_times_next(vb,10);end if;
+ -- Пустой больше недели назад — снова в конце очереди; прочитанный со столом — нет.
+ update private.crm_guest_checks set times_read_at=now()-interval '8 days' where venue_id=vb and order_id in(1001,1002);
+ if public.crm_guest_check_times_next(vb,10)<>array[2002,1001]::bigint[] then raise exception 'FAIL: stale empty requeue %',public.crm_guest_check_times_next(vb,10);end if;
+ update private.crm_guest_checks set times_read_at=now() where venue_id=vb and order_id in(1001,1002);
  -- Повтор дня без ключей стола не стирает прочитанное и сохраняет привязку.
  perform public.crm_guest_checks_from_job(current_setting('test.j4')::uuid);
  c:=pg_temp.chk(1002);
@@ -217,6 +226,28 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  raise notice 'PASS: table transfer — check goes to the reservation holding the table at that time; voided reservation drops owner';
 end $$;
 
+-- Чек, которого нет в более новой задаче дня, удаляется; старая задача дня его не
+-- возвращает и ничего не удаляет; непривычный флаг returned не роняет запись.
+do $$
+declare ja uuid;jb uuid;begin
+ ja:=pg_temp.job('2025-06-12',interval '2 hours');
+ perform pg_temp.receipt(ja,5001,null,100);
+ perform pg_temp.receipt(ja,5002,null,200);
+ perform public.crm_guest_checks_from_job(ja);
+ if (pg_temp.chk(5002)).order_id is null then raise exception 'FAIL: job A rows';end if;
+ jb:=pg_temp.job('2025-06-12',interval '1 hour');
+ perform pg_temp.receipt(jb,5001,null,100);
+ insert into public.sales_sync_receipts(job_id,order_id,order_data,detail_data)values(jb,5003,
+  '{"id":5003,"payer_id":null,"gross":50,"returned":"maybe","deleted":false,"status":"CLOSED"}',
+  '{"id":5003,"returned":false,"deleted":false,"service":0,"lines":[]}');
+ perform public.crm_guest_checks_from_job(jb);
+ if (pg_temp.chk(5002)).order_id is not null or (pg_temp.chk(5001)).order_id is null or (pg_temp.chk(5003)).order_id is null then
+  raise exception 'FAIL: check gone from newer job (5001 %, 5002 %, 5003 %)',(pg_temp.chk(5001)).order_id,(pg_temp.chk(5002)).order_id,(pg_temp.chk(5003)).order_id;end if;
+ perform public.crm_guest_checks_from_job(ja);
+ if (pg_temp.chk(5002)).order_id is not null or (pg_temp.chk(5003)).order_id is null then raise exception 'FAIL: older job changed day';end if;
+ raise notice 'PASS: check missing from the newer job removed; older job keeps the day; odd returned flag tolerated';
+end $$;
+
 -- Перенос истории: последняя опубликованная задача, без возвратов, staff по staff_ids
 -- своей задачи, существующие строки не трогает.
 do $$
@@ -242,6 +273,8 @@ do $$begin
   or private.crm_guest_check_ts('"1749587400000"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
   or private.crm_guest_check_ts('"2025-06-10T23:30:00+03:00"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
   or private.crm_guest_check_ts('"2025-06-10T20:30:00Z"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
+  -- Вид front.orders по живой проверке 01.12.2026.
+  or private.crm_guest_check_ts('"2025-06-10T20:30:00.609Z"'::jsonb) is distinct from '2025-06-10T20:30:00.609Z'::timestamptz
   or private.crm_guest_check_ts('"2025-06-10 23:30:00+0300"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
   or private.crm_guest_check_ts('"2025-06-10T20:30:00"'::jsonb) is not null or private.crm_guest_check_ts('"2025-06-10"'::jsonb) is not null
   or private.crm_guest_check_ts('"вчера"'::jsonb) is not null or private.crm_guest_check_ts('""'::jsonb) is not null

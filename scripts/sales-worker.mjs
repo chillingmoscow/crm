@@ -88,7 +88,7 @@ while (!stopping) {
         );
       if (stats.guestQrRuns || stats.guestQrErrors)
         console.log(
-          `Статистика клиентов Quick Resto: ходов ${stats.guestQrRuns}, страниц накоплений ${stats.guestQrPages ?? 0}, дат регистрации ${stats.guestQrCards ?? 0}, без даты ${stats.guestQrUnknown ?? 0}, чеков со столом и временем ${stats.guestQrCheckTimes ?? 0}, чеков без данных ${stats.guestQrCheckTimesEmpty ?? 0}, ошибок ${stats.guestQrErrors}`,
+          `Статистика клиентов Quick Resto: ходов ${stats.guestQrRuns}, страниц накоплений ${stats.guestQrPages ?? 0}, дат регистрации ${stats.guestQrCards ?? 0}, без даты ${stats.guestQrUnknown ?? 0}, чеков со столом и временем ${stats.guestQrCheckTimes ?? 0}, чеков без данных ${stats.guestQrCheckTimesEmpty ?? 0}, привязок к резервам ${stats.guestQrCheckLinks ?? 0}, ошибок ${stats.guestQrErrors}`,
         );
       if (stats.guestSlices || stats.guestErrors)
         console.log(

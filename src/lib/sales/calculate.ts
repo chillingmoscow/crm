@@ -71,7 +71,8 @@ export function normalizeOrder(row: Record<string, unknown>): Order {
     status: String(o.status ?? o.state ?? ""),
   };
 }
-/** Время Quick Resto (мс или ISO с зоной) в ISO; иначе null. */
+/** Время Quick Resto (мс или ISO с зоной) в ISO; иначе null. Живая проверка 01.12.2026:
+ * front.orders отдаёт createDate/tableOrderCreateTime строкой "2026-11-30T23:59:47.000Z". */
 export function qrTime(value: unknown): string | null {
   let ms: number;
   if (typeof value === "number") ms = value;

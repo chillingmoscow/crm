@@ -519,6 +519,16 @@ export async function runOneSlice() {
         p_complete: complete,
       });
       if (r.error) throw new Error(r.error.message);
+      // Время чека не разобралось (normalizeDetail не бросает, чтобы не ломать продажи):
+      // сбой формата Quick Resto виден в логе в первый же день. undefined — чек прочитан
+      // до появления ключа, это не сбой.
+      const untimed = details.filter(
+        (d) => d.closed_at === null && d.lines.length > 0,
+      ).length;
+      if (untimed)
+        console.error(
+          `[guest-checks] задача ${job.id}: чеков без времени закрытия — ${untimed} из ${details.length}`,
+        );
       // Гостевые чеки дня: сбой записи не должен ломать задачу продаж.
       try {
         const g = await q.rpc("crm_guest_checks_from_job", { p_job: job.id });

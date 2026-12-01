@@ -36,7 +36,36 @@ test("чужой id в ответе — исключение", () => {
   assert.throws(() => parseCheckTimes(7, { id: 8 }), /Детали относятся к другому чеку/);
 });
 
-import { readCheckTimes } from "./check-times.ts";
+test("вид front.orders по живой проверке 01.12.2026: ISO с миллисекундами и Z, стол Staff", () => {
+  const r = parseCheckTimes(79253, {
+    id: 79253,
+    table: { id: 9, title: "Staff" },
+    tableOrderCreateTime: "2026-11-30T11:26:17.609Z",
+    createDate: "2026-11-30T23:59:47.000Z",
+  });
+  assert.deepEqual(r, {
+    orderId: 79253,
+    openedAt: "2026-11-30T11:26:17.609Z",
+    closedAt: "2026-11-30T23:59:47.000Z",
+    tableId: 9,
+    tableTitle: "Staff",
+  });
+});
+
+test("время незнакомого вида — сбой чтения, а не пустой чек", () => {
+  assert.throws(
+    () => parseCheckTimes(7, { id: 7, createDate: "2025-12-01T21:10:00" }),
+    (e: unknown) => e instanceof CheckTimeFormatError && /Не разобрать время чека Quick Resto/.test(e.message),
+  );
+  assert.throws(
+    () => parseCheckTimes(7, { id: 7, tableOrderCreateTime: "01.12.2025 21:10", createDate: 1764622800000 }),
+    CheckTimeFormatError,
+  );
+  // Пустое время — не сбой.
+  assert.equal(parseCheckTimes(7, { id: 7, createDate: "" }).closedAt, null);
+});
+
+import { readCheckTimes, CheckTimeFormatError } from "./check-times.ts";
 
 const full = (id: number) => ({ id, table: { id: 1, title: "5" }, createDate: 1764622800000 });
 function setup(opts: {
@@ -67,21 +96,21 @@ function setup(opts: {
       return [];
     },
   };
-  const counts = { checkTimes: 0, checkTimesEmpty: 0, checkTimesBroken: 0 };
+  const counts = { checkTimes: 0, checkTimesEmpty: 0, checkTimesBroken: 0, checkTimesFailed: 0 };
   return { db, source, counts, saved };
 }
 const noSleep = async () => {};
 
 test("пустая очередь — ничего", async () => {
   const t = setup({ ids: [[]], detail: () => null });
-  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep });
   assert.equal(t.saved.length, 0);
 });
 
 test("429: прочитанное записывается, ошибка пробрасывается", async () => {
   const t = setup({ ids: [[1, 2]], detail: (id) => (id === 1 ? full(1) : new Error("429")) });
   await assert.rejects(
-    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep),
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep }),
     /429/,
   );
   assert.equal(t.saved.length, 1);
@@ -101,14 +130,14 @@ test("время кончилось посреди пачки — читаем �
     },
   };
   // Запас 3 с: после двух чтений (clock = 2000) до конца ровно запас — стоп.
-  await readCheckTimes(t.db, src, { venueId: "v" }, 5_000, t.counts, noSleep, () => clock);
+  await readCheckTimes(t.db, src, { venueId: "v" }, 5_000, t.counts, { sleep: noSleep, now: () => clock });
   assert.equal(t.saved.length, 1);
   assert.deepEqual(t.saved[0].map((r) => r.orderId), [1, 2]);
 });
 
 test("500, затем успех на повторе — записывается настоящая строка", async () => {
   const t = setup({ ids: [[1], []], detail: (id, n) => (n === 1 ? null : full(id)) });
-  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep });
   assert.equal(t.saved[0][0].tableId, 1);
   assert.equal(t.counts.checkTimes, 1);
   assert.equal(t.counts.checkTimesEmpty, 0);
@@ -116,7 +145,7 @@ test("500, затем успех на повторе — записываетс�
 
 test("чека нет и Quick Resto отвечает — пустая строка записана", async () => {
   const t = setup({ ids: [[1], []], detail: () => null });
-  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep });
   assert.equal(t.saved[0][0].tableId, null);
   assert.equal(t.counts.checkTimesEmpty, 1);
   assert.equal(t.counts.checkTimes, 0);
@@ -125,7 +154,7 @@ test("чека нет и Quick Resto отвечает — пустая стро�
 test("Quick Resto не отвечает — пустые не пишутся, непустые пишутся, ошибка", async () => {
   const t = setup({ ids: [[1, 2]], detail: (id) => (id === 1 ? null : full(2)), alive: false });
   await assert.rejects(
-    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep),
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep }),
     /down/,
   );
   assert.equal(t.saved.length, 1);
@@ -134,7 +163,7 @@ test("Quick Resto не отвечает — пустые не пишутся, н
 
 test("чужой id в ответе — пустая строка после проверки связи, считается", async () => {
   const t = setup({ ids: [[1], []], detail: () => ({ id: 99 }) });
-  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep });
   assert.equal(t.saved.length, 1);
   assert.equal(t.saved[0][0].tableId, null);
   assert.equal(t.counts.checkTimesBroken, 1);
@@ -144,7 +173,7 @@ test("чужой id в ответе — пустая строка после п�
 test("чужой id и Quick Resto не отвечает — не записывается", async () => {
   const t = setup({ ids: [[1]], detail: () => ({ id: 99 }), alive: false });
   await assert.rejects(
-    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep),
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep }),
     /down/,
   );
   assert.equal(t.saved.length, 0);
@@ -155,6 +184,68 @@ test("чужой id первым в пачке: остальные тоже за
     ids: [[1, 2], []],
     detail: (id) => (id === 1 ? { id: 99 } : full(id)),
   });
-  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep });
   assert.deepEqual(t.saved[0].map((r) => r.orderId).sort(), [1, 2]);
+});
+
+test("время незнакомого вида: прочитанное до него записано, остальное не читается, ошибка", async () => {
+  const t = setup({
+    ids: [[1, 2, 3]],
+    detail: (id) => (id === 2 ? { id: 2, createDate: "2025-12-01T21:10:00" } : full(id)),
+  });
+  let read3 = false;
+  const src = {
+    ...t.source,
+    detailOrNull: async (id: number) => {
+      if (id === 3) read3 = true;
+      return t.source.detailOrNull(id);
+    },
+  };
+  await assert.rejects(
+    readCheckTimes(t.db, src, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep }),
+    /Не разобрать время чека Quick Resto/,
+  );
+  assert.deepEqual(t.saved.map((b) => b.map((r) => r.orderId)), [[1]]);
+  assert.equal(read3, false);
+});
+
+test("сбой чтения одного чека (не 429) — пустая строка после проверки связи, пачка идёт дальше", async () => {
+  const t = setup({
+    ids: [[1, 2], []],
+    detail: (id) => (id === 1 ? new Error("Quick Resto: ошибка чтения (400)") : full(id)),
+  });
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep });
+  assert.equal(t.saved.length, 1);
+  const byId = Object.fromEntries(t.saved[0].map((r) => [r.orderId, r]));
+  assert.equal(byId[1].tableId, null);
+  assert.equal(byId[2].tableId, 1);
+  assert.equal(t.counts.checkTimesFailed, 1);
+  assert.equal(t.counts.checkTimesEmpty, 1);
+  assert.equal(t.counts.checkTimes, 1);
+});
+
+test("сбой чтения одного чека и Quick Resto не отвечает — пустая не пишется, ошибка", async () => {
+  const t = setup({
+    ids: [[1, 2]],
+    detail: (id) => (id === 1 ? new Error("timeout") : full(id)),
+    alive: false,
+  });
+  await assert.rejects(
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, { sleep: noSleep }),
+    /down/,
+  );
+  assert.deepEqual(t.saved.map((b) => b.map((r) => r.orderId)), [[2]]);
+});
+
+test("429 по признаку isRateLimit останавливает пачку", async () => {
+  class Limit extends Error {}
+  const t = setup({ ids: [[1, 2]], detail: (id) => (id === 1 ? new Limit("стоп") : full(id)) });
+  await assert.rejects(
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, {
+      sleep: noSleep,
+      isRateLimit: (e) => e instanceof Limit,
+    }),
+    /стоп/,
+  );
+  assert.equal(t.saved.length, 0);
 });

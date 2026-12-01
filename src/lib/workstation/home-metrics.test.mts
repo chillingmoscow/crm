@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { comparisonText, dayMetrics, metricsSummary, type StationMetricsRaw } from "./home-metrics.ts";
+import { comparisonText, dayMetrics, metricsSummary, tipsShareText, type StationMetricsRaw } from "./home-metrics.ts";
 
 const day = (status: "preliminary" | "complete" | "imported", turnover: number, extra = {}, overrides = {}) => ({
   status,
@@ -83,4 +83,13 @@ test("ответ блока: подпись сравнения, пустой о�
   const empty = metricsSummary(null);
   assert.equal(empty.metrics.empty, true);
   assert.equal(empty.comparison, null);
+});
+
+test("чаевые — доля от оборота с одной цифрой после запятой", () => {
+  assert.equal(tipsShareText(1850, 88225), "2,1% от оборота");
+  assert.equal(tipsShareText(0, 1000), "0% от оборота");
+  assert.equal(tipsShareText(500, 1000), "50% от оборота");
+  assert.equal(tipsShareText(100, 0), null);
+  assert.equal(tipsShareText(null, 1000), null);
+  assert.equal(tipsShareText(100, null), null);
 });

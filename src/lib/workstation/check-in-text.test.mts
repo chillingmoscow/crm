@@ -1,24 +1,93 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { checkInClock, checkInMessage } from "./check-in-text.ts";
+import {
+  CHECK_IN_PHRASES,
+  checkInClock,
+  checkInGreeting,
+  isLate,
+  pickCheckInPhrase,
+  type CheckInResult,
+} from "./check-in-text.ts";
 
-test("отмечено: род по полу", () => {
-  assert.equal(checkInMessage({ status: "marked", time: "19:52", name: "Иван", gender: "male" }), "Отмечено, 19:52, Иван");
-  assert.equal(checkInMessage({ status: "marked", time: "19:52", name: "Анна", gender: "female" }), "Отмечена, 19:52, Анна");
+const base: CheckInResult = {
+  status: "marked",
+  time: "17:22",
+  name: "Никита",
+  gender: "male",
+  initials: "НВ",
+  avatarUrl: null,
+  shift: { start: "17:30", end: "03:00", role: "Мастер" },
+  lateMinutes: 0,
+};
+
+test("вовремя: «Привет», зелёная плашка, смена с должностью, конфетти", () => {
+  const g = checkInGreeting(base, "Фраза");
+  assert.equal(g.hello, "Привет, Никита!");
+  assert.equal(g.line, "Фраза");
+  assert.deepEqual(g.arrival, { text: "Пришёл 17:22 · вовремя", tone: "success" });
+  assert.deepEqual(g.shift, { text: "Смена 17:30–03:00 · Мастер", tone: "neutral" });
+  assert.equal(g.late, false);
+  assert.equal(g.celebrate, true);
 });
 
-test("отмечено: пол не указан — «Отмечено»", () => {
-  assert.equal(checkInMessage({ status: "marked", time: "08:05", name: "Саша", gender: null }), "Отмечено, 08:05, Саша");
-  assert.equal(checkInMessage({ status: "marked", time: "08:05", name: "Саша", gender: "other" }), "Отмечено, 08:05, Саша");
+test("опоздание: янтарная плашка с минутами, без конфетти; род — по полу", () => {
+  const g = checkInGreeting(
+    { ...base, name: "Кристина", gender: "female", time: "13:16", lateMinutes: 16, shift: { start: "13:00", end: "03:00", role: "Менеджер" } },
+    "Фраза",
+  );
+  assert.deepEqual(g.arrival, { text: "Пришла 13:16 · опоздание 16 мин", tone: "warning" });
+  assert.equal(g.shift.text, "Смена 13:00–03:00 · Менеджер");
+  assert.equal(g.late, true);
+  assert.equal(g.celebrate, false);
+  assert.equal(checkInGreeting({ ...base, gender: null, lateMinutes: 3 }, "").arrival.text, "Пришёл(а) 17:22 · опоздание 3 мин");
 });
 
-test("отмечено без имени — без хвоста", () => {
-  assert.equal(checkInMessage({ status: "marked", time: "19:52", name: "  ", gender: "female" }), "Отмечена, 19:52");
+test("опоздание — от полной минуты, как в зарплате", () => {
+  assert.equal(isLate({ lateMinutes: 0 }), false);
+  assert.equal(isLate({ lateMinutes: 1 }), true);
+  assert.equal(isLate({ lateMinutes: null }), false);
 });
 
-test("уже отметились", () => {
-  assert.equal(checkInMessage({ status: "already", time: "19:52", name: "Иван", gender: "male" }), "Вы уже отметились в 19:52");
+test("отметка без смены и смена без должности", () => {
+  const g = checkInGreeting({ ...base, shift: null, lateMinutes: null }, "Фраза");
+  assert.deepEqual(g.arrival, { text: "Пришёл 17:22", tone: "success" });
+  assert.deepEqual(g.shift, { text: "Смены в графике нет", tone: "neutral" });
+  assert.equal(checkInGreeting({ ...base, shift: { start: "10:00", end: "22:00", role: " " } }, "").shift.text, "Смена 10:00–22:00");
+});
+
+test("повторный ПИН: «уже на смене» с родом, без конфетти", () => {
+  const already = { ...base, status: "already" as const };
+  assert.equal(checkInGreeting(already, "Фраза").line, "Ты уже отметился — на смене с 17:22");
+  assert.equal(checkInGreeting({ ...already, gender: "female" }, "").line, "Ты уже отметилась — на смене с 17:22");
+  assert.equal(checkInGreeting({ ...already, gender: null }, "").line, "Ты уже на смене с 17:22");
+  assert.equal(checkInGreeting(already, "").celebrate, false);
+  assert.equal(checkInGreeting(already, "").arrival.text, "Пришёл 17:22 · вовремя");
+});
+
+test("без имени — просто «Привет!»", () => {
+  assert.equal(checkInGreeting({ ...base, name: "  " }, "").hello, "Привет!");
+});
+
+test("фразы: набор по опозданию и полу", () => {
+  const all = (fn: (r: () => number) => string) => new Set(Array.from({ length: 200 }, (_, i) => fn(() => i / 200)));
+  const maleOnTime = all((r) => pickCheckInPhrase("male", false, null, r));
+  const femaleLate = all((r) => pickCheckInPhrase("female", true, null, r));
+  const noneLate = all((r) => pickCheckInPhrase(null, true, null, r));
+  assert.deepEqual(maleOnTime, new Set([...CHECK_IN_PHRASES.onTime.common, ...CHECK_IN_PHRASES.onTime.male]));
+  assert.deepEqual(femaleLate, new Set([...CHECK_IN_PHRASES.late.common, ...CHECK_IN_PHRASES.late.female]));
+  assert.deepEqual(noneLate, new Set(CHECK_IN_PHRASES.late.common));
+  assert.ok(!maleOnTime.has("Пришла вовремя — уважаем"));
+});
+
+test("фразы: подряд одна и та же не выпадает", () => {
+  const first = pickCheckInPhrase("male", false, null, () => 0);
+  for (let i = 0; i < 20; i++) assert.notEqual(pickCheckInPhrase("male", false, first, () => i / 20), first);
+});
+
+test("фразы опоздания без упрёка", () => {
+  const late = [...CHECK_IN_PHRASES.late.common, ...CHECK_IN_PHRASES.late.male, ...CHECK_IN_PHRASES.late.female];
+  for (const p of late) assert.doesNotMatch(p, /опозд|снова|опять|штраф/i);
 });
 
 test("время отметки — часы заведения", () => {

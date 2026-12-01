@@ -12,7 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import type { AttendanceRule } from "@/lib/payroll/types";
-import { peopleWithoutPin, type PinEmployee } from "@/lib/people/pin";
+import { checkInStaffPins, peopleWithoutPin, type PinEmployee, type PinStaffRow } from "@/lib/people/pin";
 import { pickShiftlessMarks, shiftlessMarksText, type ShiftlessMarkRow } from "./shiftless-marks";
 
 import {
@@ -302,11 +302,12 @@ const SOURCES: Record<AttentionKind, Source> = {
   },
 
   // ПИН нужен каждому, кто отмечает приход (на станции или в кассе): действующие сотрудники
-  // зарплаты, кроме тех, кто «не участвует» в учёте или считается по графику. ПИН не из 4
+  // зарплаты, кроме тех, кто «не участвует» в учёте, считается по графику или в должности,
+  // которая не выходит на смены (`schedule_hidden_roles`). ПИН не из 4
   // цифр — то же, что нет ПИНа. Читает сервер: в пункт попадают только имена, без ПИНов.
   station_pins: async (ctx) => {
     const db = asLooseDb(createAdminClient());
-    const [employees, staff, rules, settings] = await Promise.all([
+    const [employees, staff, rules, settings, hidden] = await Promise.all([
       fetchAllRows<PinEmployee>(() =>
         db
           .from<PinEmployee[]>("payroll_employees")
@@ -315,10 +316,10 @@ const SOURCES: Record<AttentionKind, Source> = {
           .eq("venue_id", ctx.venueId)
           .eq("active", true),
       ),
-      fetchAllRows<{ user_id: string; terminal_pin: string | null }>(() =>
+      fetchAllRows<PinStaffRow>(() =>
         db
-          .from<{ user_id: string; terminal_pin: string | null }[]>("user_venue_roles")
-          .select("user_id,terminal_pin")
+          .from<PinStaffRow[]>("user_venue_roles")
+          .select("user_id,terminal_pin,role_id")
           .eq("venue_id", ctx.venueId)
           .eq("status", "active")
           .is("fired_at", null),
@@ -334,9 +335,12 @@ const SOURCES: Record<AttentionKind, Source> = {
         .select("station_marks_from")
         .eq("venue_id", ctx.venueId)
         .maybeSingle(),
+      // Должности, которые не выходят на смены («Выходит на смены» выключен в карточке должности).
+      db.from<{ role_id: string }[]>("schedule_hidden_roles").select("role_id").eq("venue_id", ctx.venueId),
     ]);
     if (settings.error) throw new Error(settings.error.message);
-    const staffPins = new Map(staff.map((r) => [r.user_id, r.terminal_pin]));
+    if (hidden.error) throw new Error(hidden.error.message);
+    const staffPins = checkInStaffPins(staff, new Set((hidden.data ?? []).map((r) => r.role_id)));
     // ПИН подменного меняют на его странице в «Зарплате» — без доступа к ней подменных не
     // показываем: пункт звал бы туда, где их не исправить.
     const canEditCasualPins = ctx.permissions.has("payroll.view");

@@ -11,7 +11,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { plannedNote, payoutRows, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { metricsSummary, type DayMetrics, type StationMetricsRaw } from "@/lib/workstation/home-metrics";
 import { reservationsBlockData, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
-import { shiftRows, type ShiftRow, type StationShiftRaw } from "@/lib/workstation/home-shift";
+import { shiftRows, shiftSummary, type ShiftRow, type ShiftSummary, type StationShiftRaw } from "@/lib/workstation/home-shift";
 import { summarizeTasks } from "@/lib/workstation/home-tasks";
 import { stationDay, stationVenue } from "@/lib/workstation/station-day";
 
@@ -84,14 +84,20 @@ export async function loadMetricsBlock(): Promise<MetricsBlockData> {
   return { ...metricsSummary(data as StationMetricsRaw | null), scale };
 }
 
-export type ShiftBlockData = { rows: ShiftRow[] };
+export type ShiftBlockData = {
+  rows: ShiftRow[];
+  /** Плитка «На смене»: сколько пришло, опоздало и ещё не пришло. */
+  summary: ShiftSummary;
+};
 
 export async function loadShiftBlock(): Promise<ShiftBlockData> {
   const [client, day] = await Promise.all([createClient(), stationDay()]);
   const { data, error } = await asLooseDb(client).rpc("station_home_shift", {});
   if (error) throw new Error(error.message);
   // Статусы считаются на сервере в момент чтения: блок перечитывает себя раз в минуту.
-  return { rows: shiftRows((data as StationShiftRaw[] | null) ?? [], new Date(), day.timezone) };
+  const raw = (data as StationShiftRaw[] | null) ?? [];
+  const now = new Date();
+  return { rows: shiftRows(raw, now, day.timezone), summary: shiftSummary(raw, now) };
 }
 
 export type PayoutsBlockData = {

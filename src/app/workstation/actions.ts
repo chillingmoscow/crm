@@ -51,12 +51,25 @@ export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInR
     const result = await checkInByPin(pin);
     if (!result.ok) throw new Error(result.error);
     const { mark } = result;
+    // Пояс отдаёт сама отметка; запасной путь — пояс станции из её сессии.
+    const timezone = mark.timezone ?? (await stationDay()).timezone;
+    const shift =
+      mark.shiftStartsAt && mark.shiftEndsAt
+        ? {
+            start: checkInClock(mark.shiftStartsAt, timezone),
+            end: checkInClock(mark.shiftEndsAt, timezone),
+            role: mark.roleName,
+          }
+        : null;
     return {
       status: mark.status,
-      // Пояс отдаёт сама отметка; запасной путь — пояс станции из её сессии.
-      time: checkInClock(mark.markedAt, mark.timezone ?? (await stationDay()).timezone),
+      time: checkInClock(mark.markedAt, timezone),
       name: mark.name,
-      gender: mark.gender,
+      gender: mark.gender === "male" || mark.gender === "female" ? mark.gender : null,
+      initials: personInitials(mark.fullName || mark.name),
+      avatarUrl: mark.avatarUrl ? avatarImageUrl(mark.avatarUrl, 256) : null,
+      shift,
+      lateMinutes: shift ? mark.lateMinutes : null,
     };
   }, "Не удалось отметить приход");
 }

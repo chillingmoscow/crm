@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { useExitValue } from "@/hooks/use-exit-value";
+import { cn } from "@/lib/utils";
 import type { ActionResult } from "@/lib/actions/result";
 import { taskStatus } from "@/lib/schedule/tasks";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
@@ -48,7 +49,7 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
         what="задачи"
         link={{ href: "/schedule?view=tasks", label: "Все задачи" }}
         state={state}
-        className={className}
+        className={cn("flex flex-col", className)}
       >
         {(data) => {
           if (data.total === 0) return <BlockEmpty>Задач на сегодня нет</BlockEmpty>;
@@ -74,7 +75,7 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
                   style={{ width: `${pct}%` }}
                 />
               </div>
-              <ul className="-mx-2">
+              <ul className="-mx-2 -mb-1.5 max-h-[272px] min-h-0 overflow-y-auto pb-1.5">
                 {data.rows.map((o, i) => {
                   const when = taskWhen(o, data.timezone);
                   const sub = [o.employee_name || "Без сотрудника", when].filter(Boolean).join(" · ");

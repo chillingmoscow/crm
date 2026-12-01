@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { shiftRows, shiftStatus, shiftStatusLabel, type StationShiftRaw } from "./home-shift.ts";
+import { shiftRows, shiftStatus, shiftStatusLabel, shiftSummary, shiftSummaryParts, type StationShiftRaw } from "./home-shift.ts";
 
 // Москва UTC+3: 18:00 МСК = 15:00 UTC.
 const START = "2026-11-30T15:00:00Z";
@@ -100,4 +100,33 @@ test("строки блока: время смены, должность, неи
   });
   assert.equal(rows[1].sub, "18:00–04:00");
   assert.deepEqual(rows[1].status, { text: "Не отметился(ась)", tone: "danger" });
+});
+
+test("плитка «На смене»: пришли (с опоздавшими), опоздали, не пришли; будущие — только в «из»", () => {
+  const now = at("15:30:00");
+  const s = shiftSummary(
+    [
+      { startsAt: START, arrivedAt: "2026-11-30T14:55:00Z" },
+      { startsAt: START, arrivedAt: "2026-11-30T15:16:00Z" },
+      { startsAt: START, arrivedAt: "2026-11-30T15:26:00Z" },
+      { startsAt: START, arrivedAt: null },
+      { startsAt: "2026-11-30T17:00:00Z", arrivedAt: null },
+    ],
+    now,
+  );
+  assert.deepEqual(s, { arrived: 3, total: 5, late: 2, absent: 1 });
+  assert.deepEqual(shiftSummaryParts(s), [
+    { text: "2\u00a0опоздали", warning: true },
+    { text: "1\u00a0ещё не пришёл", warning: false },
+  ]);
+});
+
+const hint = (s: Parameters<typeof shiftSummaryParts>[0]) => shiftSummaryParts(s).map((p) => p.text).join(" · ") || null;
+
+test("подпись плитки «На смене»", () => {
+  assert.equal(hint({ arrived: 0, total: 0, late: 0, absent: 0 }), null);
+  assert.equal(hint({ arrived: 3, total: 4, late: 0, absent: 0 }), "Все вовремя");
+  assert.equal(hint({ arrived: 0, total: 2, late: 0, absent: 0 }), "Смены ещё не начались");
+  assert.equal(hint({ arrived: 1, total: 6, late: 1, absent: 5 }), "1\u00a0опоздал · 5\u00a0ещё не пришли");
+  assert.equal(hint({ arrived: 0, total: 22, late: 0, absent: 21 }), "21\u00a0ещё не пришёл");
 });

@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { ActionResult } from "@/lib/actions/result";
+import { cn } from "@/lib/utils";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { reservationsEmptyText, reservationsFooter, staleText, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
 
@@ -12,8 +13,9 @@ import { refreshReservationsBlock } from "../actions";
 import { BlockFrame, useBlockData } from "./block-frame";
 
 /**
- * «Резервы сегодня»: ближайшие резервы рабочего дня, которые ещё ждём
- * (опоздавшие — первыми). Строка открывает резерв в «Резервах».
+ * «Резервы сегодня»: сверху цифры дня — «ждём / сидят / за день», ниже
+ * ближайшие резервы, которые ещё ждём (опоздавшие — первыми); длинный список
+ * прокручивается внутри карточки. Строка открывает резерв в «Резервах».
  */
 export function ReservationsBlock({
   initial,
@@ -29,17 +31,32 @@ export function ReservationsBlock({
       what="резервы"
       link={{ href: "/crm/hall", label: "Все резервы" }}
       state={state}
-      className={className}
+      className={cn("flex flex-col", className)}
     >
       {(data) => {
-        const footer = reservationsFooter(data);
+        // «Сидят» уже в цифрах дня сверху — в строке под списком только «ещё N после …».
+        const footer = reservationsFooter({ ...data, seatedTables: 0 });
         const stale = staleText(data.staleCount);
         return (
           <>
+            <dl className="mb-3 flex gap-6">
+              {(
+                [
+                  ["ждём", data.stats.waiting],
+                  ["сидят", data.stats.seated],
+                  ["за день", data.stats.day],
+                ] as const
+              ).map(([label, n]) => (
+                <div key={label} className="flex flex-col-reverse">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="text-xl font-semibold tabular-nums">{n.toLocaleString("ru-RU")}</dd>
+                </div>
+              ))}
+            </dl>
             {data.rows.length === 0 ? (
               <BlockEmpty>{reservationsEmptyText(data)}</BlockEmpty>
             ) : (
-              <ul className="-mx-2">
+              <ul className="-mx-2 -mb-1.5 max-h-64 min-h-0 overflow-y-auto pb-1.5">
                 {data.rows.map((r, i) => (
                   <li key={r.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
                     <Link

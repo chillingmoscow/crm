@@ -39,6 +39,23 @@ export type PinEmployee = {
   quickresto_pin: string | null;
 };
 
+/** Сотрудник заведения: учётная запись, ПИН и должность (`user_venue_roles`). */
+export type PinStaffRow = { user_id: string; terminal_pin: string | null; role_id: string | null };
+
+/**
+ * ПИНы штатных сотрудников, которые выходят на смены: учётная запись → ПИН. Должность с
+ * выключенным «Выходит на смены» (`schedule_hidden_roles` заведения) на смены не выходит и
+ * приход не отмечает — её сотрудников в карте нет, и `peopleWithoutPin` их не считает.
+ */
+export function checkInStaffPins(
+  staff: readonly PinStaffRow[],
+  hiddenRoleIds: ReadonlySet<string>,
+): Map<string, string | null> {
+  return new Map(
+    staff.filter((r) => !(r.role_id && hiddenRoleIds.has(r.role_id))).map((r) => [r.user_id, r.terminal_pin]),
+  );
+}
+
 /**
  * Кому нужно выдать ПИН для рабочей станции: действующие сотрудники зарплаты, которые
  * отмечают приход (`marks`), без ПИНа из 4 цифр. Штатный — по ПИНу в заведении

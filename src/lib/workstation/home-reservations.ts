@@ -65,8 +65,31 @@ export type ReservationsBlockRow = {
   badge: { label: string; tone: StatusTone };
 };
 
+/** Строка цифр над списком: «ждём / сидят / за день». */
+export type ReservationsDayStats = {
+  /** Ещё ждём (без опоздавших дольше часа — как в списке). */
+  waiting: number;
+  /** Сидят сейчас (резервов, вместе с гостями прошлых дней за незакрытыми столами). */
+  seated: number;
+  /** Резервов рабочего дня, кроме отменённых. */
+  day: number;
+};
+
+export function reservationsDayStats(
+  day: Pick<HallDay, "reservations" | "carryOver" | "nowMin">,
+): ReservationsDayStats {
+  const all = day.carryOver.length ? [...day.reservations, ...day.carryOver] : day.reservations;
+  const waiting = all.filter((r) => r.state === "booked" && r.startMin >= day.nowMin - OVERDUE_HIDE_MIN).length;
+  return {
+    waiting,
+    seated: all.filter((r) => r.state === "seated").length,
+    day: day.reservations.filter((r) => r.state !== "cancelled").length,
+  };
+}
+
 export type ReservationsBlockData = {
   businessDate: string;
+  stats: ReservationsDayStats;
   rows: ReservationsBlockRow[];
   restCount: number;
   restAfter: string | null;
@@ -104,6 +127,7 @@ export function reservationsBlockData(day: HallDay): ReservationsBlockData {
   });
   return {
     businessDate: day.businessDate,
+    stats: reservationsDayStats(day),
     rows,
     restCount: picked.restCount,
     restAfter: picked.restAfter,

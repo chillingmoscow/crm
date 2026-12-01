@@ -10,10 +10,11 @@ import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient, getCachedPermissionChecker, getCachedWorkstationState } from "@/lib/supabase/server";
 import { enabledHomeBlocks, HOME_BLOCK_META, type HomeBlock } from "@/lib/workstation/home-blocks";
-import { homeGridSpans, type GridSpan } from "@/lib/workstation/home-layout";
+import { homeLayout, type HomeRow, type HomeSpan } from "@/lib/workstation/home-layout";
 import { stationDay, type StationDay } from "@/lib/workstation/station-day";
 
 import { BlockError, HomeSectionSkeleton } from "../dashboard/_components/section";
+import { KpiTileSkeleton } from "./_components/kpi-tile";
 import { MetricsBlock } from "./_components/metrics-block";
 import { PayoutsBlock } from "./_components/payouts-block";
 import { ReservationsBlock } from "./_components/reservations-block";
@@ -26,46 +27,103 @@ export const metadata: Metadata = { title: "Главная" };
 
 const LOAD_FAILED = "Не удалось загрузить блок";
 
-async function MetricsSection() {
-  return <MetricsBlock initial={await actionResult(loadMetricsBlock, LOAD_FAILED)} />;
+/** Классы клеток сетки: плитки и колонки — по месту из `homeLayout`. */
+type Place = { tile: string; column: string; error: string };
+
+async function MetricsSection({ place }: { place: Place }) {
+  return (
+    <MetricsBlock
+      initial={await actionResult(loadMetricsBlock, LOAD_FAILED)}
+      tileClassName={place.tile}
+      errorClassName={place.error}
+    />
+  );
 }
 
-async function ShiftSection() {
-  return <ShiftBlock initial={await actionResult(loadShiftBlock, LOAD_FAILED)} />;
+async function ShiftSection({ place }: { place: Place }) {
+  return (
+    <ShiftBlock initial={await actionResult(loadShiftBlock, LOAD_FAILED)} tileClassName={place.tile} className={place.column} />
+  );
 }
 
-async function ReservationsSection() {
-  return <ReservationsBlock initial={await actionResult(loadReservationsBlock, LOAD_FAILED)} />;
+async function ReservationsSection({ place }: { place: Place }) {
+  return <ReservationsBlock initial={await actionResult(loadReservationsBlock, LOAD_FAILED)} className={place.column} />;
 }
 
-async function TasksSection() {
-  return <TasksBlock initial={await actionResult(loadTasksBlock, LOAD_FAILED)} />;
+async function TasksSection({ place }: { place: Place }) {
+  return <TasksBlock initial={await actionResult(loadTasksBlock, LOAD_FAILED)} className={place.column} />;
 }
 
-async function PayoutsSection() {
-  return <PayoutsBlock initial={await actionResult(loadPayoutsBlock, LOAD_FAILED)} />;
+async function PayoutsSection({ place }: { place: Place }) {
+  return <PayoutsBlock initial={await actionResult(loadPayoutsBlock, LOAD_FAILED)} className={place.column} />;
 }
 
 /**
  * Блоки главной: код блока → право, без которого блок не показывается (null —
- * хватает входа станции: данные отдаёт только сессия станции), и серверная
- * часть (первая загрузка; дальше блок обновляется сам). Новый блок — одна
- * запись здесь (`avatar` — скелетон со строками-людьми).
+ * хватает входа станции: данные отдаёт только сессия станции), серверная часть
+ * (первая загрузка; дальше блок обновляется сам) и скелетон. Блок рисует свои
+ * клетки сетки сам (плитки верхнего ряда и/или колонку) — Suspense не добавляет
+ * обёртки, поэтому клетки и скелетоны встают прямо в сетку. Новый блок — одна
+ * запись здесь и место в `homeLayout`.
  */
-const BLOCKS: Record<HomeBlock, { permission: string | null; rows: number; avatar?: boolean; render: () => ReactNode }> = {
-  metrics: { permission: null, rows: 3, render: () => <MetricsSection /> },
-  shift: { permission: null, rows: 4, avatar: true, render: () => <ShiftSection /> },
-  reservations: { permission: "crm.view_reservations", rows: 4, render: () => <ReservationsSection /> },
-  tasks: { permission: "schedule.review", rows: 4, render: () => <TasksSection /> },
-  payouts: { permission: "payroll.hand_out", rows: 3, avatar: true, render: () => <PayoutsSection /> },
+const BLOCKS: Record<
+  HomeBlock,
+  { permission: string | null; render: (place: Place) => ReactNode; skeleton: (place: Place) => ReactNode }
+> = {
+  metrics: {
+    permission: null,
+    render: (place) => <MetricsSection place={place} />,
+    skeleton: (place) => (
+      <>
+        {["Оборот", "Чаевые", "Депозиты"].map((label) => (
+          <KpiTileSkeleton key={label} label={label} className={place.tile} />
+        ))}
+      </>
+    ),
+  },
+  shift: {
+    permission: null,
+    render: (place) => <ShiftSection place={place} />,
+    skeleton: (place) => (
+      <>
+        <KpiTileSkeleton label="На смене" className={place.tile} />
+        <HomeSectionSkeleton title={HOME_BLOCK_META.shift.title} rows={4} className={place.column} />
+      </>
+    ),
+  },
+  reservations: {
+    permission: "crm.view_reservations",
+    render: (place) => <ReservationsSection place={place} />,
+    skeleton: (place) => (
+      <HomeSectionSkeleton title={HOME_BLOCK_META.reservations.title} rows={4} avatar={false} className={place.column} />
+    ),
+  },
+  tasks: {
+    permission: "schedule.review",
+    render: (place) => <TasksSection place={place} />,
+    skeleton: (place) => (
+      <HomeSectionSkeleton title={HOME_BLOCK_META.tasks.title} rows={4} avatar={false} className={place.column} />
+    ),
+  },
+  payouts: {
+    permission: "payroll.hand_out",
+    render: (place) => <PayoutsSection place={place} />,
+    skeleton: (place) => <HomeSectionSkeleton title={HOME_BLOCK_META.payouts.title} rows={3} className={place.column} />,
+  },
 };
 
-const SPAN: Record<GridSpan, string> = {
-  5: "lg:col-span-5",
+// Классы целиком (Tailwind собирает их из исходников). Ряды задаются только на широком
+// экране: там плитки встают в первый ряд, колонки — в свой; уже — всё по порядку столбиком,
+// плитки по две в ряд.
+const ROW: Record<HomeRow, string> = { 1: "lg:row-start-1", 2: "lg:row-start-2", 3: "lg:row-start-3" };
+const SPAN: Record<HomeSpan | 9, string> = {
+  3: "lg:col-span-3",
+  4: "lg:col-span-4",
   6: "lg:col-span-6",
-  7: "lg:col-span-7",
+  9: "lg:col-span-9",
   12: "lg:col-span-12",
 };
+const WIDE = "col-span-2";
 
 /** Включённые блоки заведения ([] или сбой чтения — порядок по умолчанию, все включены). */
 async function loadEnabledBlocks(): Promise<HomeBlock[]> {
@@ -107,7 +165,20 @@ export default async function StationHomePage() {
     const entry = BLOCKS[b];
     return entry && (entry.permission === null || can(entry.permission));
   });
-  const spans = homeGridSpans(visible);
+  const layout = homeLayout(visible);
+  const tile = layout.tiles ? `${ROW[layout.tiles.row]} ${SPAN[layout.tiles.span]}` : "";
+  // Ошибка первой загрузки показателей — одна карточка на месте их трёх плиток
+  // (рядом с «На смене» — 9 колонок из 12, без неё — весь ряд).
+  const metricsError = layout.tiles
+    ? `${WIDE} ${ROW[layout.tiles.row]} ${SPAN[layout.tiles.span === 3 ? 9 : 12]}`
+    : "";
+  const column = layout.columns ? `${WIDE} ${ROW[layout.columns.row]} ${SPAN[layout.columns.span]}` : "";
+  const payouts = layout.payouts ? `${WIDE} ${ROW[layout.payouts]} ${SPAN[12]}` : "";
+  const placeOf = (block: HomeBlock): Place => ({
+    tile,
+    error: metricsError,
+    column: block === "payouts" ? payouts : column,
+  });
   const date = day ? (formatWeekdayDayMonth(day.businessDate) ?? day.businessDate) : null;
 
   return (
@@ -125,17 +196,14 @@ export default async function StationHomePage() {
           description="Блоки выбирает управляющий в карточке заведения, во вкладке «Рабочие станции»"
         />
       ) : (
-        <div className="grid items-start gap-6 lg:grid-cols-12">
-          {visible.map((block, i) => {
+        <div className="grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-12">
+          {visible.map((block) => {
             const entry = BLOCKS[block];
+            const place = placeOf(block);
             return (
-              <div key={block} className={`min-w-0 ${SPAN[spans[i]]}`}>
-                <Suspense
-                  fallback={<HomeSectionSkeleton title={HOME_BLOCK_META[block].title} rows={entry.rows} avatar={entry.avatar ?? false} />}
-                >
-                  {entry.render()}
-                </Suspense>
-              </div>
+              <Suspense key={block} fallback={entry.skeleton(place)}>
+                {entry.render(place)}
+              </Suspense>
             );
           })}
         </div>

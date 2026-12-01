@@ -4,6 +4,7 @@
  * «Отметить приход» на станции, как в «Смене сейчас» главной приложения.
  * Чистый модуль без React и Next.
  */
+import { countRu } from "../format/plural.ts";
 
 /** Строка из `station_home_shift()`. */
 export type StationShiftRaw = {
@@ -91,4 +92,39 @@ export function shiftRows(raw: StationShiftRaw[], now: Date, timezone: string): 
     sub: [p.role, `${clock(p.startsAt, timezone)}–${clock(p.endsAt, timezone)}`].filter(Boolean).join(" · "),
     status: shiftStatusLabel(shiftStatus(p, now), genderOf(p.gender), timezone),
   }));
+}
+
+/**
+ * Плитка «На смене» над колонками: сколько пришло из тех, кто сегодня работает
+ * (опоздавшие тоже пришли), сколько из пришедших опоздали и сколько не отметились,
+ * хотя смена уже началась. Те, чья смена ещё впереди, — только в «из Y».
+ * Статусы — те же, что в строках «Смены сейчас» (`shiftStatus`).
+ */
+export type ShiftSummary = { arrived: number; total: number; late: number; absent: number };
+
+export function shiftSummary(raw: Pick<StationShiftRaw, "startsAt" | "arrivedAt">[], now: Date): ShiftSummary {
+  const out: ShiftSummary = { arrived: 0, total: raw.length, late: 0, absent: 0 };
+  for (const p of raw) {
+    const status = shiftStatus(p, now);
+    if (status.kind === "arrived" || status.kind === "late") out.arrived += 1;
+    if (status.kind === "late") out.late += 1;
+    if (status.kind === "absent") out.absent += 1;
+  }
+  return out;
+}
+
+/** Кусок подписи плитки; `warning` — янтарным (опоздавшие). */
+export type ShiftSummaryPart = { text: string; warning: boolean };
+
+/**
+ * Подпись плитки: «2 опоздали · 1 ещё не пришёл»; все пришли вовремя — «Все вовремя»;
+ * пока ни у кого смена не началась — «Смены ещё не начались»; никто не работает — [].
+ */
+export function shiftSummaryParts(s: ShiftSummary): ShiftSummaryPart[] {
+  if (s.total === 0) return [];
+  const parts: ShiftSummaryPart[] = [];
+  if (s.late > 0) parts.push({ text: countRu(s.late, "опоздал", "опоздали", "опоздали"), warning: true });
+  if (s.absent > 0) parts.push({ text: countRu(s.absent, "ещё не пришёл", "ещё не пришли", "ещё не пришли"), warning: false });
+  if (parts.length) return parts;
+  return [{ text: s.arrived === 0 ? "Смены ещё не начались" : "Все вовремя", warning: false }];
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HallDayReservation, HallGuest } from "../hall/map.ts";
-import { pickUpcoming, reservationMarks, reservationsEmptyText, reservationsFooter, staleText, tablesText } from "./home-reservations.ts";
+import { pickUpcoming, reservationMarks, reservationsDayStats, reservationsEmptyText, reservationsFooter, staleText, tablesText } from "./home-reservations.ts";
 
 function r(id: string, startMin: number, state: HallDayReservation["state"], tableIds = [`t-${id}`]): HallDayReservation {
   return {
@@ -91,4 +91,18 @@ test("столы: номер — «Стол N», код с именем — ка
   assert.equal(tablesText(["2", "5"]), "Столы 2, 5");
   assert.equal(tablesText(["VIP-1"]), "VIP-1");
   assert.equal(tablesText([]), "Без стола");
+});
+
+test("цифры дня: ждём (без давно опоздавших), сидят (с прошлым днём), за день без отменённых", () => {
+  const reservations = [
+    r("b1", 20 * 60, "booked"),
+    r("b2", 18 * 60 + 30, "booked"),
+    r("old", 16 * 60, "booked"),
+    r("s1", 17 * 60, "seated"),
+    r("f", 15 * 60, "finished"),
+    r("c", 21 * 60, "cancelled"),
+    r("n", 14 * 60, "no_show"),
+  ];
+  const carryOver = [r("prev", 23 * 60, "seated")];
+  assert.deepEqual(reservationsDayStats({ reservations, carryOver, nowMin: 19 * 60 }), { waiting: 2, seated: 2, day: 6 });
 });

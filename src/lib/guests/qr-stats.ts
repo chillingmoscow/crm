@@ -5,7 +5,8 @@ import "server-only";
 //   1. накопления бонусов — страницами по списку всех клиентов: сначала полный проход до
 //      пустой страницы, потом дочитывание новых строк до курсора и раз в неделю
 //      перечитывание списка целиком (поздние отмены чеков);
-//   2. даты регистрации — карточки клиентов, которых ещё не читали, пачками.
+//   2. даты регистрации — карточки клиентов, которых ещё не читали, пачками;
+//   3. стол и время чеков истории — полные чеки, пачками (check-times.ts).
 // Только чтение Quick Resto. Положение прохода хранит база (467): обрыв, таймаут или
 // ответ 429 не теряют прочитанного — следующий ход продолжает с того же места. В журнал
 // и логи — только числа и наши тексты, без данных клиентов.
@@ -24,6 +25,7 @@ import {
   parseMissingClients,
   runCreatedBatch,
 } from "./qr-stats-parse";
+import { readCheckTimes } from "./check-times";
 
 const TURN_MS = 25_000;
 /** Новую страницу накоплений (500 строк ≈ 4,5 с, на дальних сдвигах дольше) начинаем,
@@ -58,6 +60,8 @@ type Counts = {
   unknown: number;
   /** Из них — карточка не того клиента или не карточка. */
   unparseable: number;
+  /** Чеков истории с дочитанными столом и временем. */
+  checkTimes: number;
 };
 
 export type GuestQrStatsTurn =
@@ -192,7 +196,7 @@ export async function processGuestQrStats(
   const venue = picked.data as PickedVenue | null;
   if (!venue) return { idle: true };
 
-  const counts: Counts = { pages: 0, rows: 0, passDone: false, dated: 0, unknown: 0, unparseable: 0 };
+  const counts: Counts = { pages: 0, rows: 0, passDone: false, dated: 0, unknown: 0, unparseable: 0, checkTimes: 0 };
   const errors: string[] = [];
   let pauseMs: number | null = null;
   const fail = (e: unknown, fallback: string) => {
@@ -227,11 +231,17 @@ export async function processGuestQrStats(
         fail(e, "Не удалось прочитать даты регистрации клиентов Quick Resto");
       }
   }
+  if (source && pauseMs === null)
+    try {
+      await readCheckTimes(db, source, venue, deadline, counts);
+    } catch (e) {
+      fail(e, "Не удалось прочитать стол и время чеков Quick Resto");
+    }
   if (pauseMs !== null) await pauseProvider(db, venue.accountId, pauseMs);
   const error = errors.length ? errors.join("; ") : undefined;
   if (error)
     console.error(`[guest-qr-stats] заведение ${venue.venueId}${pauseMs !== null ? " (пауза)" : ""}:`, error);
-  if (!error && counts.pages === 0 && counts.dated + counts.unknown === 0)
+  if (!error && counts.pages === 0 && counts.dated + counts.unknown + counts.checkTimes === 0)
     return { idle: true };
   return { idle: false, ...counts, ...(error ? { error } : {}) };
 }

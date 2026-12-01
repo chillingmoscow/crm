@@ -168,6 +168,14 @@ export function salesSource(
     supplies: () => publicRead("warehouse.documents.incoming"),
     detail: (id: number) =>
       publicRead("front.orders", id) as Promise<Record<string, unknown>>,
+    // Чек истории гостей: null — Quick Resto чека уже нет.
+    detailOrNull: (id: number) => {
+      if (!Number.isSafeInteger(id) || id <= 0)
+        throw new Error("Проверьте чек Quick Resto");
+      return publicRead("front.orders", id, undefined, {
+        missingOk: true,
+      }) as Promise<Record<string, unknown> | null>;
+    },
     payments: (id: number, start: number) => {
       if (
         !Number.isSafeInteger(id) ||

@@ -35,6 +35,7 @@ import {
 } from "@/lib/finance/native-sync";
 import { scheduleGuestReads, processGuestRead, hasManualGuestRead } from "@/lib/guests/sync";
 import { scheduleSupplies, processSupplyRead } from "@/lib/supplies/sync";
+import { refreshDueGuestMetrics } from "@/lib/guests/metrics";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
@@ -108,6 +109,8 @@ export async function POST(request: NextRequest) {
       supplySlices = 0,
       supplyErrors = 0,
       supplyPending = 0,
+      guestMetricsVenues = 0,
+      guestMetricsErrors = 0,
       nomenclatureRuns = 0,
       nomenclatureErrors = 0,
       dishPhotoRuns = 0,
@@ -170,6 +173,13 @@ export async function POST(request: NextRequest) {
       supplyPending = await scheduleSupplies();
     } catch {
       supplyErrors++;
+    }
+    // Суточный пересчёт статусов гостей: только база, без Quick Resto, одно заведение
+    // за тик; полосу и ротацию не занимает.
+    {
+      const r = await refreshDueGuestMetrics();
+      guestMetricsVenues += r.venues;
+      if (r.error) guestMetricsErrors++;
     }
     // The full Quick Resto sync (nomenclature, stores, open inventory acts —
     // the same as the «Синхронизировать» button) runs once per account every
@@ -459,6 +469,8 @@ export async function POST(request: NextRequest) {
       supplySlices,
       supplyErrors,
       supplyPending,
+      guestMetricsVenues,
+      guestMetricsErrors,
       nomenclatureRuns,
       nomenclatureErrors,
       dishPhotoRuns,

@@ -78,6 +78,10 @@ while (!stopping) {
         console.log(
           `Поставки: частей ${stats.supplySlices}, ошибок ${stats.supplyErrors}`,
         );
+      if (stats.guestMetricsVenues || stats.guestMetricsErrors)
+        console.log(
+          `Статусы гостей: заведений ${stats.guestMetricsVenues}, ошибок ${stats.guestMetricsErrors}`,
+        );
       if (stats.nomenclatureRuns || stats.nomenclatureErrors)
         console.log(
           `Номенклатура: сверок ${stats.nomenclatureRuns}, ошибок ${stats.nomenclatureErrors}`,

@@ -574,7 +574,7 @@ do $$declare f text;o oid;begin
  -- supabase_admin для вызывающей, затем накат заново.
  for o in select distinct p.proowner from pg_proc p join pg_roles r on r.oid=p.proowner join pg_namespace n on n.oid=p.pronamespace
    where not r.rolsuper and n.nspname in('public','private') and p.proname in('crm_guest_list','crm_guest_detail','crm_guest_configuration','crm_guest_save_rules',
-    'crm_guest_stats_many','crm_guest_stats','crm_hall_day','crm_guest_search','crm_guest_status_read','crm_guest_status_rules') loop
+    'crm_guest_stats_many','crm_hall_day','crm_guest_search','crm_guest_status_read','crm_guest_status_rules') loop
   if not has_table_privilege(o,'private.crm_guest_metrics','select') or not has_table_privilege(o,'private.crm_guest_metrics_runs','select')
    or not has_table_privilege(o,'private.crm_guest_rules','select')
    or not has_function_privilege(o,'private.crm_guest_status_read(uuid,uuid[])','execute')

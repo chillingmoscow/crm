@@ -2,6 +2,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { getConnection, salesSource } from "./quickresto";
+import { refreshVenueGuestMetrics } from "@/lib/guests/metrics";
 import {
   calculateOrdersDetailed,
   normalizeOrder,
@@ -533,6 +534,15 @@ export async function runOneSlice() {
       try {
         const g = await q.rpc("crm_guest_checks_from_job", { p_job: job.id });
         if (g.error) throw new Error(g.error.message);
+        // Статусы гостей после нового дня чеков — заведение целиком (≈0,3 с).
+        try {
+          await refreshVenueGuestMetrics(job.venue_id);
+        } catch (e) {
+          console.error(
+            "[guest-metrics]",
+            e instanceof Error ? e.message : String(e),
+          );
+        }
       } catch (e) {
         console.error(
           "[guest-checks]",

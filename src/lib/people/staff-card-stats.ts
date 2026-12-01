@@ -24,6 +24,18 @@ async function employeeIds(venueId: string, userId: string): Promise<string[]> {
   return (data ?? []).map((e) => e.id);
 }
 
+/** Должность скрыта из графика заведения (настройка должности). */
+async function roleHiddenFromSchedule(venueId: string, roleId: string): Promise<boolean> {
+  const { data, error } = await asLooseDb(createAdminClient())
+    .from<{ role_id: string }[]>("schedule_hidden_roles")
+    .select("role_id")
+    .eq("venue_id", venueId)
+    .eq("role_id", roleId)
+    .limit(1);
+  if (error) return false;
+  return (data ?? []).length > 0;
+}
+
 /**
  * Опубликованные смены сотрудника, начавшиеся в окне `[from, to)`. Смены, на
  * которые человек выходил разовым до перевода в штат, стоят на его записи в
@@ -82,7 +94,8 @@ async function excludedShiftIds(venueId: string, shiftIds: string[]): Promise<Se
 export type StaffMonthStats = {
   /** Первое число месяца, `YYYY-MM-DD`. */
   month: string;
-  /** Нет права на график — null. */
+  /** Нет права на график или должность не стоит в графике (скрыта из него
+   *  и смен в месяце нет) — null. */
   shifts: { done: number; upcoming: number; hours: number } | null;
   /** Нет права на зарплату или зарплатной карточки — undefined; не загрузилось — null.
    *  Пока часть статей считается, это сумма посчитанного (см. `pending`). */
@@ -99,19 +112,21 @@ export type StaffMonthStats = {
 export async function loadStaffMonthStats(input: {
   venueId: string;
   userId: string;
+  /** Должность сотрудника в заведении. */
+  roleId: string | null;
   today: string;
   clock: VenueClock;
   canViewSchedule: boolean;
   canViewPayroll: boolean;
 }): Promise<StaffMonthStats | null> {
-  const { venueId, userId, today, clock, canViewSchedule, canViewPayroll } = input;
+  const { venueId, userId, roleId, today, clock, canViewSchedule, canViewPayroll } = input;
   if (!canViewSchedule && !canViewPayroll) return null;
   const month = `${today.slice(0, 7)}-01`;
   const lastDay = addDays(`${addDays(month, 32).slice(0, 7)}-01`, -1);
   const now = Date.now();
   // Записи зарплаты нужны и сменам (история разового), и начислениям — один запрос.
   const ids = employeeIds(venueId, userId);
-  const [shifts, earned] = await Promise.all([
+  const [shifts, earned, offSchedule] = await Promise.all([
     canViewSchedule
       ? ids.then((employees) => publishedShifts(
           venueId,
@@ -157,8 +172,12 @@ export async function loadStaffMonthStats(input: {
           }
         })
       : Promise.resolve(undefined),
+    canViewSchedule && roleId ? roleHiddenFromSchedule(venueId, roleId) : Promise.resolve(false),
   ]);
-  return { month, shifts, ...(earned ?? {}) };
+  // Должность, которой нет в графике (директор, бухгалтер), — «0 смен» ни о чём
+  // не говорит. Если смены всё же стоят, показываем их.
+  const noShifts = shifts && shifts.done === 0 && shifts.upcoming === 0;
+  return { month, shifts: offSchedule && noShifts ? null : shifts, ...(earned ?? {}) };
 }
 
 export type ShiftHeatmapData = {

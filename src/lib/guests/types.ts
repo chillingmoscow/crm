@@ -123,6 +123,23 @@ export type GuestDetail = Guest & {
    * Только с правом на подробности; `{}` — свойств нет. Порядок свойств — `NOTION_PREF_KEYS`.
    */
   notionPrefs?: Record<string, string[]>;
+  /**
+   * Клиент Quick Resto этого заведения (тот же, что `qrId`): регистрация и чеки. Только с
+   * правом на подробности; `null` — связи нет или о клиенте ещё ничего не прочитано (после
+   * полного прохода чеков клиент без статистики — 0 чеков).
+   */
+  qrStats?: GuestQrStats | null;
+};
+/**
+ * Регистрация и чеки клиента Quick Resto. Даты — календарные даты заведения (`YYYY-MM-DD`).
+ * `null` — не известно: дата не прочитана, а число чеков и первый чек — пока чеки не
+ * прочитаны целиком.
+ */
+export type GuestQrStats = {
+  createdAt: string | null;
+  checks: number | null;
+  firstCheckAt: string | null;
+  lastCheckAt: string | null;
 };
 /** Свойства Notion для блока «Из Notion» во вкладке «Предпочтения» — в этом порядке. */
 export const NOTION_PREF_KEYS = [

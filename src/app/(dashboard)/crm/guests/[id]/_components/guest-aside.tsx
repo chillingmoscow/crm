@@ -40,6 +40,23 @@ function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
 }
 
 /**
+ * Строки блока «Quick Resto»: регистрация клиента и его чеки в этом заведении — только
+ * известные (статистика приходит с правом на подробности, число чеков и первый чек — когда
+ * чеки прочитаны целиком). Даты — календарные даты заведения, пояс их не сдвигает.
+ */
+function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
+  const s = guest.qrStats;
+  if (!s) return [];
+  const rows: { label: string; value: string | null }[] = [
+    { label: "Регистрация", value: formatDateCell(s.createdAt) },
+    { label: "Чеков", value: s.checks != null ? s.checks.toLocaleString("ru-RU") : null },
+    { label: "Первый чек", value: formatDateCell(s.firstCheckAt) },
+    { label: "Последний чек", value: formatDateCell(s.lastCheckAt) },
+  ];
+  return rows.flatMap((r) => (r.value ? [{ label: r.label, value: r.value }] : []));
+}
+
+/**
  * Боковая панель «Сводка» страницы гостя: то, чего нет во вкладках-формах —
  * цифры визитов, любимые столы, условия Quick Resto, последние изменения и
  * «О госте». Порядок — docs/design-system.md, «Карточка сущности».
@@ -124,6 +141,11 @@ export function GuestAside({
             <SummaryRow label="Скидка">
               {guest.data.discountPercent != null ? `${guest.data.discountPercent}%` : "—"}
             </SummaryRow>
+            {qrStatsRows(guest).map((r) => (
+              <SummaryRow key={r.label} label={r.label}>
+                {r.value}
+              </SummaryRow>
+            ))}
           </dl>
           {guest.data.sourceMissing && (
             <p className="text-[13px] text-amber-700 dark:text-amber-400">

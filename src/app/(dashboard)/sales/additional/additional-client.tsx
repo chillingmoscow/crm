@@ -53,6 +53,7 @@ import {
   additionalCoverage,
   additionalNeedsRefresh,
   departmentRows,
+  monthlyTrend,
   readyUpsellResult,
   upsellUnknown,
   type AdditionalRow,
@@ -800,50 +801,39 @@ export function AdditionalClient({
     }
   }
 
-  const months = [...new Set(allRows.map((r) => r.date.slice(0, 7)))].sort();
-  const series: Record<string, TrendSeries> = Object.fromEntries(
-    groups.map((g) => [
-      g.id,
-      {
-        label: g.label,
-        unit: "шт. / день",
-        points: months.map((m) => {
-          const sum = additionalTotal(
-            allRows.filter((r) => r.date.startsWith(m)),
-            g.id,
-          );
-          return {
-            month: m,
-            value:
-              sum.value === null
-                ? null
-                : Math.round((sum.value / sum.known) * 100) / 100,
-          };
-        }),
-      },
-    ]),
-  );
-  if (hasPoints)
-    series.points = {
-      label: "Баллы за месяц",
-      unit: "б.",
-      title: "Баллы по месяцам",
-      points: months.map((m) => ({
-        month: m,
-        value: additionalTotal(
-          allRows.filter((r) => r.date.startsWith(m)),
-          "points",
-        ).value,
-      })),
-    };
-  const chartSeries = hasPoints
-    ? {
-        points: series.points,
-        ...Object.fromEntries(
-          Object.entries(series).filter(([k]) => k !== "points"),
-        ),
-      }
-    : series;
+  // Ряды графика по месяцам: суммы за месяц (прибавка, выручка, баллы) и
+  // среднее в день по группам; у каждого — сравнение с тем же месяцем год назад.
+  const money = (key: "bonus" | "revenue"): TrendSeries => ({
+    label: labels[key],
+    unit: "₽",
+    title: `${labels[key]} по месяцам`,
+    points: monthlyTrend(allRows, key, "sum"),
+  });
+  const chartSeries: Record<string, TrendSeries> = {
+    bonus: money("bonus"),
+    revenue: money("revenue"),
+    ...(hasPoints
+      ? {
+          points: {
+            label: "Баллы за месяц",
+            unit: "б.",
+            title: "Баллы по месяцам",
+            points: monthlyTrend(allRows, "points", "sum"),
+          },
+        }
+      : {}),
+    ...Object.fromEntries(
+      groups.map((g) => [
+        `group:${g.id}`,
+        {
+          label: g.label,
+          unit: "шт. / день",
+          title: "Среднее количество в день с данными",
+          points: monthlyTrend(allRows, g.id, "avg"),
+        },
+      ]),
+    ),
+  };
   const switchDate = tab?.switchDate ?? null;
   const workedDays = rows.filter((r) => additionalValue(r, "bonus") !== null).length;
   const stripKeys = ["bonus", "revenue", "primeCost"];
@@ -851,7 +841,6 @@ export function AdditionalClient({
   const unknown = upsellUnknown(monthRows);
   const showOverview = allRows.length > 0 && monthRows.length > 0;
   const showTrend =
-    groups.length > 0 &&
     Object.values(chartSeries).some(
       (s) => s.points.filter((p) => p.value !== null).length >= 3,
     );
@@ -934,7 +923,6 @@ export function AdditionalClient({
                   key={tab.id}
                   series={chartSeries}
                   highlight={month}
-                  title="Среднее количество в день с данными"
                 />
               )}
             </div>

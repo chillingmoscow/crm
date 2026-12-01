@@ -52,3 +52,8 @@ test("гости: перенос из Glide и Notion — «Создание»",
   assert.ok(matches("created", "crm.guest.legacy_imported"));
   assert.ok(matches("created", "crm.guest.notion_imported"));
 });
+
+test("гости: удаление гостей без чеков Quick Resto — «Удаление»", () => {
+  assert.ok(matches("deleted", "crm.guest.deleted"));
+  assert.ok(!matches("deleted", "crm.guest.note_added"));
+});

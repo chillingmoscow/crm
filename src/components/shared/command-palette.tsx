@@ -17,10 +17,12 @@ import { useTheme } from "next-themes";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Banknote,
   Bell,
   BookOpen,
   CalendarPlus,
   ClipboardList,
+  CirclePlus,
   CornerDownLeft,
   FileBadge2,
   House,
@@ -287,6 +289,10 @@ function Palette({
       list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", href: "/crm/guests?create=1", run: () => go("/crm/guests?create=1") });
     if (can("casual"))
       list.push({ id: "act:casual", title: "Добавить подменного сотрудника", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подменный разовый подработка", href: "/people/staff?add=casual", run: () => go("/people/staff?add=casual") });
+    if (can("payrollPayment"))
+      list.push({ id: "act:payroll-payment", title: "Выплата сотруднику", hint: "Зарплата", icon: Banknote, keywords: "зарплата выплата выдать аванс деньги", href: "/people/payroll?create=payment", run: () => go("/people/payroll?create=payment") });
+    if (can("payrollEntry"))
+      list.push({ id: "act:payroll-entry", title: "Премия или штраф", hint: "Зарплата", icon: CirclePlus, keywords: "зарплата премия штраф удержание бонус", href: "/people/payroll?create=entry", run: () => go("/people/payroll?create=entry") });
     if (can("counterparty"))
       list.push({ id: "act:counterparty", title: "Новый контрагент", hint: "Контрагенты", icon: Users, keywords: "поставщик", href: "/finance/counterparties?create=1", run: () => go("/finance/counterparties?create=1") });
     if (can("account"))

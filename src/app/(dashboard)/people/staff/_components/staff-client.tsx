@@ -7,7 +7,7 @@ import { flyToStaffCard, isPlainClick } from "@/lib/people/avatar-flight";
 import { isStaffPlaceholderEmail } from "@/lib/people/staff-identity";
 import { isGender } from "@/lib/people/gender";
 import { toast } from "sonner";
-import { UserPlus, Calendar, Clock, Archive, HeartPulse, Cake, CalendarClock, UserRound, UserCheck, UserMinus, RotateCcw, AlertTriangle, ArchiveRestore, MailX } from "lucide-react";
+import { UserPlus, Calendar, FileCheck2, Clock, Archive, HeartPulse, Cake, CalendarClock, UserRound, UserCheck, UserMinus, RotateCcw, AlertTriangle, ArchiveRestore, MailX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { formatPhoneDisplay } from "@/lib/format/phone";
@@ -558,14 +558,6 @@ export function StaffClient({
             >
               {nameLabel}
             </StaffCardLink>
-            {officialSet.has(member.user_id) && (
-              <span
-                className="inline-flex shrink-0"
-                data-tip="Оформлен официально: период трудоустройства открыт."
-              >
-                <StatusBadge tone="info">Офиц.</StatusBadge>
-              </span>
-            )}
             {isPendingInvite && (
               <span
                 className="inline-flex shrink-0"
@@ -588,10 +580,9 @@ export function StaffClient({
             )}
             {bday && (
               <span className="inline-flex shrink-0" data-tip={bday.title}>
-                <StatusBadge
-                  tone={bday.kind === "today" ? "accent" : "info"}
-                  icon={<Cake />}
-                >
+                {/* Свой цвет: синий занят ссылками и бренд-кнопками, в строке
+                    с ними бейдж терялся. */}
+                <StatusBadge tone="accent" icon={<Cake />}>
                   {bday.label}
                 </StatusBadge>
               </span>
@@ -688,6 +679,18 @@ export function StaffClient({
           >
             <Calendar className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
             {formatDate(member.employment_date ?? member.joined_at)}
+            {/* Официальное оформление — значком у даты, а не бейджем у имени:
+                у имени и так теснятся статусы. */}
+            {officialSet.has(member.user_id) && (
+              <span
+                className="inline-flex shrink-0"
+                data-tip="Оформлен официально"
+                data-tip-sub="Период трудоустройства открыт"
+                aria-label="Оформлен официально"
+              >
+                <FileCheck2 className="size-3.5 text-brand" />
+              </span>
+            )}
           </div>
         );
     }

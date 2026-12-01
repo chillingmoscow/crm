@@ -147,7 +147,7 @@ export function StepQuickRestoImport({
               <CheckCircle2 className="w-4 h-4" /> Итог импорта
             </div>
             <p>Заведения: создано {summaryView.venuesCreated}, обновлено {summaryView.venuesUpdated}</p>
-            <p>Должности: создано {summaryView.rolesCreated}, обновлено {summaryView.rolesUpdated}</p>
+            <p>Должности: создано {summaryView.rolesCreated}, уже были {summaryView.rolesUpdated}</p>
             <p>Сотрудники: создано {summaryView.employeesAutoCreated}, обновлено {summaryView.employeesAutoUpdated}</p>
             <p>Склады: синхронизировано {summaryView.inventoryStoresSynced}</p>
             <p>Группы ингредиентов: синхронизировано {summaryView.inventoryGroupsSynced}</p>

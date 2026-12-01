@@ -20,9 +20,14 @@ export type HallGuest = {
   /**
    * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
    * ни визита в Notion (миграция 475); `visits` — только наши визиты. `status` — статус гостя
-   * в активном заведении (миграция 481); null — визитов нет или ещё не посчитан.
+   * в активном заведении (миграция 481); null — визитов нет или ещё не посчитан. `brief` —
+   * выжимка портрета гостя в активном заведении (миграция 482) для подсказки «Любимый стол 5 ·
+   * Обычно: …»; null — портрета нет или ещё не посчитан.
    */
-  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean; status: GuestStatus | null };
+  stats: {
+    visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean;
+    status: GuestStatus | null; brief: GuestBrief | null;
+  };
   /** Группа Quick Resto этого заведения и её скидка, %. */
   group: string | null;
   discount: number | null;
@@ -43,6 +48,12 @@ export type HallGuest = {
   /** Знакомые гостя — id гостей (`withGuestExtras`): к кому можно подсадить. */
   friendIds: string[];
 };
+
+/**
+ * Выжимка портрета гостя (`crm_guest_portrait_brief`, миграция 482): до трёх позиций, которые
+ * гость обычно заказывает, до трёх любимых категорий и код самого частого стола.
+ */
+export type GuestBrief = { items: string[]; loves: string[]; table: string | null };
 
 export { firstName } from "./guest-name.ts";
 export type GuestHit = HallGuest & {
@@ -146,6 +157,35 @@ export function guestVisitsText(stats: Pick<HallGuest["stats"], "visits" | "isNe
   return stats.isNew ? "новый гость" : "бывал у нас";
 }
 
+const briefNames = (v: unknown): string[] =>
+  strs(v).map((x) => x.trim()).filter(Boolean).slice(0, 3);
+
+/** Выжимка портрета из статистики гостя; пустая (ни позиций, ни стола) — null. */
+export function mapBrief(raw: unknown): GuestBrief | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const b = obj(raw);
+  const items = briefNames(b.items);
+  const loves = briefNames(b.loves);
+  const t = typeof b.table === "string" ? b.table.trim() : typeof b.table === "number" ? String(b.table) : "";
+  const table = t || null;
+  if (!items.length && !loves.length && !table) return null;
+  return { items, loves, table };
+}
+
+/**
+ * Подсказка о госте одной строкой в «Резервах» (поиск гостя, окно посадки, панель резерва):
+ * «Любимый стол 5 · Обычно: Кальян / Классика, Молочный улун». Из выжимки портрета — по
+ * чекам Quick Resto и резервам; нет ни стола, ни позиций — null (строку не показываем).
+ */
+export function guestBriefText(brief: GuestBrief | null | undefined): string | null {
+  if (!brief) return null;
+  const parts = [
+    brief.table ? `Любимый стол ${brief.table}` : null,
+    brief.items.length ? `Обычно: ${brief.items.join(", ")}` : null,
+  ].filter((x): x is string => !!x);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /**
  * Статус гостя, который стоит показать бейджем в «Резервах»: «Активный» и «Разовый» — нет
  * (ничего не подсказывают у стола). Рядом с подписью о визитах (`withVisitsText`: поиск
@@ -182,6 +222,7 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
     // До 475 признака не было — тогда «новый» значило «нет наших визитов».
     isNew: typeof st.isNew === "boolean" ? st.isNew : num(st.visits) === 0,
     status: guestStatus(st.status),
+    brief: mapBrief(st.brief),
   };
   return {
     id: String(g.id),

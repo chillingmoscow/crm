@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayGuestIds, guestVisitsText, hallGuestStatus, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
+import { dayGuestIds, guestBriefText, guestVisitsText, hallGuestStatus, mapBrief, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -229,4 +229,32 @@ test("hallGuestStatus: без «Активного» и «Разового», р
   assert.equal(hallGuestStatus({ status: "new" }), "new");
   assert.equal(hallGuestStatus({ status: "new" }, true), null);
   assert.equal(hallGuestStatus({ status: "returned" }, true), "returned");
+});
+
+test("выжимка портрета: из статистики гостя, пустая или кривая — null", () => {
+  const hit = (brief: unknown) => mapGuestHit({ id: "g", name: "Игорь", stats: { visits: 2, brief } }, false)!.stats.brief;
+  assert.deepEqual(hit({ items: ["Кальян / Классика", " ", 5, "Молочный улун"], loves: ["Чай"], table: "5" }), {
+    items: ["Кальян / Классика", "Молочный улун"], loves: ["Чай"], table: "5",
+  });
+  // Без права на подробности выжимка та же: позиции и столы видит каждый, кто видит гостя.
+  assert.equal(hit({ items: ["a", "b", "c", "d"], loves: [], table: null })!.items.length, 3);
+  assert.equal(hit({ items: [], loves: [], table: null }), null);
+  assert.equal(hit(null), null);
+  assert.equal(hit(undefined), null);
+  assert.equal(hit("мусор"), null);
+  assert.equal(hit([]), null);
+  assert.equal(mapBrief({ items: [], table: 12 })!.table, "12");
+});
+
+test("guestBriefText: «Любимый стол 5 · Обычно: …», пустая выжимка — без строки", () => {
+  assert.equal(
+    guestBriefText({ items: ["Кальян / Классика", "Молочный улун"], loves: ["Чай"], table: "5" }),
+    "Любимый стол 5 · Обычно: Кальян / Классика, Молочный улун",
+  );
+  assert.equal(guestBriefText({ items: ["Морс"], loves: [], table: null }), "Обычно: Морс");
+  assert.equal(guestBriefText({ items: [], loves: [], table: "V1" }), "Любимый стол V1");
+  // Только категории — строка без «Обычно»: категории видны в карточке гостя.
+  assert.equal(guestBriefText({ items: [], loves: ["Чай"], table: null }), null);
+  assert.equal(guestBriefText(null), null);
+  assert.equal(guestBriefText(undefined), null);
 });

@@ -8,7 +8,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
 import { cashierCaption } from "@/lib/hall/open-orders";
-import { firstName, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { firstName, guestBriefText, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { hookahMixText } from "@/lib/hall/hookah";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { passText } from "@/lib/hall/pass";
@@ -859,6 +859,16 @@ export function GuestHitBadges({ guest, lateTip }: { guest: HallGuest; lateTip?:
 export function GuestHitStatus({ guest }: { guest: HallGuest }) {
   const status = hallGuestStatus(guest.stats, true);
   return status ? <GuestStatusBadge status={status} className="ml-1 shrink-0" /> : null;
+}
+
+/**
+ * Подсказка о госте в «Резервах» — «Любимый стол 5 · Обычно: …» из выжимки портрета (поиск
+ * гостя, окно посадки, панель резерва); пустая выжимка — строки нет.
+ */
+export function GuestBriefLine({ guest, wrap = false, className }: { guest: Pick<HallGuest, "stats">; wrap?: boolean; className?: string }) {
+  const text = guestBriefText(guest.stats.brief);
+  if (!text) return null;
+  return <span className={cn("block text-xs text-muted-foreground", wrap ? "break-words" : "truncate", className)}>{text}</span>;
 }
 
 /** Кольцо времени резерва вокруг аватара: обычное → жёлтое за 15 мин до конца → красное после. */

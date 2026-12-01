@@ -256,7 +256,7 @@ export function GuestPreferencesTab({
       {fromNotion.length > 0 && (
         <ProfileSection
           title="Из Notion"
-          description="Что записали о госте в прежней базе. Отметки временные: зоны и время посещения придут из чеков, кальянные предпочтения — из Telegram-бота"
+          description="Что записали о госте в прежней базе. Отметки временные: зоны и время посещения скрываются, когда появятся по чекам; кальянные предпочтения придут из Telegram-бота"
         >
           <div className="flex flex-col gap-4">
             {fromNotion.map(([label, items]) => (

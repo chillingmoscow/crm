@@ -21,6 +21,7 @@ import {
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { parseGuestPortrait, type GuestPortrait } from "@/lib/guests/portrait";
+import { TASTE_LIMITS, parseTasteConfig, type TasteConfig } from "@/lib/guests/taste";
 import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
@@ -271,6 +272,38 @@ async function saveGuestRulesImpl(
       p_reason: readValue(z.string().trim().min(1).max(1000), reason),
     });
   if (r.error) throw Error(r.error.message);
+}
+/** Вкусовые категории и группы меню (миграция 482) — владельцу. */
+async function loadGuestTasteImpl(venue: string): Promise<TasteConfig> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_taste_config", { p_venue: s.venueId });
+  if (r.error) throw Error(r.error.message);
+  return parseTasteConfig(r.data);
+}
+const tasteSaveSchema = z
+  .object({
+    categories: z
+      .array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(TASTE_LIMITS.name) }).strict())
+      .max(TASTE_LIMITS.categories),
+    groups: z
+      .array(z.object({ id: z.string().uuid(), categoryId: z.string().uuid().nullable(), ignored: z.boolean() }).strict())
+      .max(5000),
+  })
+  .strict();
+/**
+ * Сохранение полной заменой; база проверяет версию, пишет журнал и сразу пересчитывает
+ * выжимку портрета в метриках заведения. Возвращает свежую настройку — экран берёт её, а не
+ * ждёт обновления страницы.
+ */
+async function saveGuestTasteImpl(venue: string, version: number, config: unknown): Promise<TasteConfig> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_taste_save", {
+      p_venue: s.venueId,
+      p_config: readValue(tasteSaveSchema, config),
+      p_version: readValue(z.number().int().min(0), version),
+    });
+  if (r.error) throw Error(r.error.message);
+  return loadGuestTasteImpl(s.venueId);
 }
 async function readGuestsImpl(venue: string) {
   const s = await scope(venue),
@@ -535,6 +568,16 @@ export async function saveGuestRules(
   reason: string,
 ): Promise<ActionResult<void>> {
   return actionResult(() => saveGuestRulesImpl(venue, version, config, reason), "Не удалось сохранить настройки гостей");
+}
+export async function loadGuestTaste(venue: string): Promise<ActionResult<TasteConfig>> {
+  return actionResult(() => loadGuestTasteImpl(venue), "Не удалось загрузить вкусовые категории");
+}
+export async function saveGuestTaste(
+  venue: string,
+  version: number,
+  config: unknown,
+): Promise<ActionResult<TasteConfig>> {
+  return actionResult(() => saveGuestTasteImpl(venue, version, config), "Не удалось сохранить вкусовые категории");
 }
 export async function readGuests(venue: string): Promise<ActionResult<string>> {
   return actionResult(() => readGuestsImpl(venue), "Не удалось запустить обновление гостей");

@@ -13,7 +13,7 @@ import { listAuditEvents } from "@/lib/audit/list";
 import type { WorkingHours } from "@/types/database";
 import { getVenueArchiveImpact } from "../actions";
 import type { WorkstationRow } from "./workstation-read";
-import { readStationHome, readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
+import { readCheckInSound, readStationHome, readWorkstations, WORKSTATION_MANAGER_REFUSAL } from "./workstation-read";
 import type { HomeBlockSetting } from "@/lib/workstation/home-blocks";
 import type { VenueHallRow, VenueTableRow } from "./_components/venue-tables-tab";
 import { VenueDetailPage, type VenueDetail, type VenueTab } from "./_components/venue-detail-page";
@@ -120,23 +120,35 @@ export default async function VenueDetailServerPage({
   // «вкладки нет». Прочий сбой — вкладка с ошибкой и «Повторить».
   // Главный экран станций грузится вместе со списком, чтобы секция не мигала загрузкой;
   // его сбой не прячет вкладку — секция покажет ошибку и «Повторить».
-  let workstations: { rows: WorkstationRow[] | null; homeBlocks: HomeBlockSetting[] | null } | null = null;
+  let workstations: {
+    rows: WorkstationRow[] | null;
+    homeBlocks: HomeBlockSetting[] | null;
+    checkInSound: boolean | null;
+  } | null = null;
   if (canManageTables && !venue.archived_at) {
-    const [rowsRes, homeRes] = await Promise.allSettled([readWorkstations(venueId), readStationHome(venueId)]);
+    const [rowsRes, homeRes, soundRes] = await Promise.allSettled([
+      readWorkstations(venueId),
+      readStationHome(venueId),
+      readCheckInSound(venueId),
+    ]);
     const homeBlocks = homeRes.status === "fulfilled" ? homeRes.value : null;
+    const checkInSound = soundRes.status === "fulfilled" ? soundRes.value : null;
     const refused = (error: unknown) =>
       error instanceof Error && error.message.includes(WORKSTATION_MANAGER_REFUSAL);
     // Отказ по праву ожидаем (нет права в заведении, сессия станции) — не логируем.
     if (homeRes.status === "rejected" && !refused(homeRes.reason)) {
       console.error("station_home_blocks", homeRes.reason);
     }
+    if (soundRes.status === "rejected" && !refused(soundRes.reason)) {
+      console.error("station_check_in_sound", soundRes.reason);
+    }
     if (rowsRes.status === "fulfilled") {
-      workstations = { rows: rowsRes.value, homeBlocks };
+      workstations = { rows: rowsRes.value, homeBlocks, checkInSound };
     } else {
       const error = rowsRes.reason;
       if (!refused(error)) {
         console.error("workstation_list", error);
-        workstations = { rows: null, homeBlocks };
+        workstations = { rows: null, homeBlocks, checkInSound };
       }
     }
   }

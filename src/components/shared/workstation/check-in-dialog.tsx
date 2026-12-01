@@ -15,6 +15,7 @@ import {
   type CheckInGreeting as Greeting,
   type CheckInResult,
 } from "@/lib/workstation/check-in-text";
+import { checkInTone, playCheckInTone } from "@/lib/workstation/check-in-sound";
 
 import { CheckInGreeting, GREETING_MS } from "./check-in-greeting";
 
@@ -31,27 +32,31 @@ const SHAKE_MS = 450;
  *
  * Окно смонтировано всегда (закрытие доигрывает анимацию); `session` меняется
  * при каждом открытии и пересоздаёт содержимое — ввод с чистого листа.
+ * `firstDigit` — окно открыто цифрой с клавиатуры (ПИН без нажатий): она уже стоит
+ * первой точкой.
  */
 export function CheckInDialog({
   open,
   session,
+  firstDigit,
   onOpenChange,
 }: {
   open: boolean;
   session: number;
+  firstDigit: string;
   onOpenChange: (open: boolean) => void;
 }) {
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <CheckInContent key={session} open={open} close={close} />
+      <CheckInContent key={session} open={open} close={close} firstDigit={firstDigit} />
     </Dialog>
   );
 }
 
-function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
+function CheckInContent({ open, close, firstDigit }: { open: boolean; close: () => void; firstDigit: string }) {
   // Обработчик клавиш читает ref: две клавиши в одном кадре не теряют цифру.
-  const [pin, pinRef, setPin] = useRefState("");
+  const [pin, pinRef, setPin] = useRefState(/^\d$/.test(firstDigit) ? firstDigit : "");
   const [busy, busyRef, setBusy] = useRefState(false);
   const [error, setError] = useState<string | null>(null);
   const [shake, setShake] = useState(false);
@@ -81,7 +86,7 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
   const submit = useCallback(
     async (value: string) => {
       setBusy(true);
-      let outcome: { ok: true; data: CheckInResult } | { ok: false; error: string };
+      let outcome: { ok: true; data: CheckInResult & { sound: boolean } } | { ok: false; error: string };
       try {
         const res = await checkInWithPin(value);
         outcome = res.ok ? { ok: true, data: res.data } : { ok: false, error: res.error };
@@ -93,6 +98,8 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
         const phrase = pickCheckInPhrase(data.gender, phraseSet(data), lastPhrase);
         if (data.status === "marked") lastPhrase = phrase;
         setResult({ data, greeting: checkInGreeting(data, phrase) });
+        // Звук — вместе с приветствием, если он включён в заведении.
+        if (data.sound) playCheckInTone(checkInTone(data));
         // «Смена сейчас» перечитывает себя сразу.
         window.dispatchEvent(new Event(CHECK_IN_EVENT));
         stopAutoClose();

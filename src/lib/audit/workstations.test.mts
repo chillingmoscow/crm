@@ -185,3 +185,14 @@ test("уведомления станции зарегистрированы", (
   }
   assert.equal(getNotificationTypeSpec("org.workstation.approved").icon, getNotificationTypeSpec("unknown.type").icon);
 });
+
+test("звук при отметке прихода (477): фраза включения и выключения, тот же код", () => {
+  assert.match(migration("477_station_check_in_sound.sql"), /ws_audit\([^;]*'org\.workstation\.home_changed'/);
+  const on = workstationPhrase("org.workstation.home_changed", { checkInSound: true });
+  assert.equal(on.text, "включил(а) звук при отметке прихода на станциях");
+  assert.deepEqual(on.lines, []);
+  assert.equal(
+    workstationPhrase("org.workstation.home_changed", { checkInSound: false }).text,
+    "выключил(а) звук при отметке прихода на станциях",
+  );
+});

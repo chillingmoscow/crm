@@ -5,6 +5,7 @@ import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { personInitials } from "@/lib/format/initials";
 import { avatarImageUrl } from "@/lib/people/avatar-thumb";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 import { checkInClock, type CheckInResult } from "@/lib/workstation/check-in-text";
 import { WS_KEY_COOKIE } from "@/lib/workstation/key";
 import {
@@ -45,10 +46,11 @@ export async function loginWithPin(pin: string): Promise<ActionResult<StationPer
  * «Отметить приход» на станции по ПИНу сотрудника. Того, кто работает за
  * станцией, не меняет. Время — по часам заведения станции.
  */
-export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInResult>> {
+export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInResult & { sound: boolean }>> {
   return actionResult(async () => {
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
-    const result = await checkInByPin(pin);
+    // Настройка звука читается параллельно с отметкой и ничего не ждёт.
+    const [result, sound] = await Promise.all([checkInByPin(pin), readCheckInSound()]);
     if (!result.ok) throw new Error(result.error);
     const { mark } = result;
     // Пояс отдаёт сама отметка; запасной путь — пояс станции из её сессии.
@@ -72,8 +74,25 @@ export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInR
       avatarUrl: mark.avatarUrl ? avatarImageUrl(mark.avatarUrl, 256) : null,
       shift,
       lateMinutes: shift ? mark.lateMinutes : null,
+      sound,
     };
   }, "Не удалось отметить приход");
+}
+
+/**
+ * «Звук при отметке прихода» заведения станции (миграция 477). Звук — украшение:
+ * сбой чтения отметку не отменяет, а звук остаётся по умолчанию включённым.
+ */
+async function readCheckInSound(): Promise<boolean> {
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("station_check_in_sound");
+    if (error) throw error;
+    return data !== false;
+  } catch (error) {
+    console.error("checkInWithPin: настройка звука не прочитана", error instanceof Error ? error.message : error);
+    return true;
+  }
 }
 
 /**

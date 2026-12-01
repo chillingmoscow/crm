@@ -90,7 +90,7 @@ export function VenueDetailPage({
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
   /** Список станций; null — вкладка недоступна (нет права в этом заведении). */
-  workstations: { rows: WorkstationRow[] | null; homeBlocks: HomeBlockSetting[] | null } | null;
+  workstations: { rows: WorkstationRow[] | null; homeBlocks: HomeBlockSetting[] | null; checkInSound: boolean | null } | null;
   halls: VenueHallRow[];
   tables: VenueTableRow[];
   archiveImpact: VenueArchiveImpact;
@@ -341,6 +341,7 @@ export function VenueDetailPage({
                   timezone={venue.timezone}
                   initialStations={workstations.rows}
                   initialHomeBlocks={workstations.homeBlocks}
+                  initialCheckInSound={workstations.checkInSound}
                 />
               </TabsContent>
             )}

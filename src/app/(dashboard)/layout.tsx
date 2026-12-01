@@ -225,6 +225,7 @@ export default async function DashboardLayout({
         venueName: workstation.venueName,
         userName: workstation.userName || userName,
         avatarUrl: profile?.avatar_url ?? null,
+        userId: user.id,
       }
     : null;
 

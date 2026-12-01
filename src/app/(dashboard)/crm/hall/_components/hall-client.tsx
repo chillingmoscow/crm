@@ -56,6 +56,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dayOccupancy, type GuestHit, type HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
+import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { dayLabel, LAST_START_MIN } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
 import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
@@ -397,8 +398,7 @@ export function HallClient({
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const t = e.target instanceof HTMLElement ? e.target : null;
-      if (t?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='combobox']")) return;
-      if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) return;
+      if (isEditableTarget(t) || anyLayerOpen()) return;
       const shown = date ?? today;
       switch (e.code) {
         case "KeyN":

@@ -4483,6 +4483,8 @@ export type Database = {
       }
       station_home_blocks: { Args: { p_venue?: string | null }; Returns: Json }
       station_home_set: { Args: { p_blocks: Json; p_venue: string }; Returns: Json }
+      station_check_in_sound: { Args: { p_venue?: string | null }; Returns: boolean }
+      station_check_in_sound_set: { Args: { p_on: boolean; p_venue: string }; Returns: boolean }
       station_home_metrics: { Args: never; Returns: Json }
       station_home_shift: { Args: never; Returns: Json }
       station_home_payouts: { Args: never; Returns: Json }

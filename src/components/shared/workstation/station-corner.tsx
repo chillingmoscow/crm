@@ -17,6 +17,7 @@ import {
   tipCountsKey,
   tipPlaceOf,
   type StationTip,
+  type TipNeed,
 } from "@/lib/workstation/tips";
 
 /** Как часто проверять, не пора ли подсказке. */
@@ -52,7 +53,15 @@ function devInterval(): number | null {
  *   Наберите свой ПИН».
  * Пока открыто окно отметки, угол пустой: ничего не всплывает поверх него.
  */
-export function StationCorner({ userId, checkInOpen }: { userId: string; checkInOpen: boolean }) {
+export function StationCorner({
+  userId,
+  features,
+  checkInOpen,
+}: {
+  userId: string;
+  features: TipNeed[];
+  checkInOpen: boolean;
+}) {
   const pathname = usePathname();
   const place = tipPlaceOf(pathname);
   const [tip, setTip] = useState<StationTip | null>(null);
@@ -94,6 +103,7 @@ export function StationCorner({ userId, checkInOpen }: { userId: string; checkIn
         counts,
         place,
         busy,
+        features,
         ...(dev ? { intervalMs: dev, firstDelayMs: dev } : {}),
       });
       if (!next) return;
@@ -103,7 +113,7 @@ export function StationCorner({ userId, checkInOpen }: { userId: string; checkIn
     };
     const timer = window.setInterval(check, dev ? Math.min(dev, CHECK_MS) : CHECK_MS);
     return () => window.clearInterval(timer);
-  }, [tip, userId, place]);
+  }, [tip, userId, place, features]);
 
   if (checkInOpen) return null;
   const pinHint = !shownTip && (place === "home" || place === "hall");

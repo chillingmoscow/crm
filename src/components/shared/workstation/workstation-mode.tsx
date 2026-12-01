@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { unlockCheckInSound } from "@/lib/workstation/check-in-sound";
+import type { TipNeed } from "@/lib/workstation/tips";
 
 import { CheckInDialog } from "./check-in-dialog";
 import { StationCorner } from "./station-corner";
@@ -18,6 +19,8 @@ export type WorkstationInfo = {
   avatarUrl: string | null;
   /** Кто вошёл: счётчик подсказок «А вы знали?» на этом компьютере — свой у каждого. */
   userId: string;
+  /** Включённые блоки главной и права вошедшего — какие подсказки «А вы знали?» уместны. */
+  tipFeatures: TipNeed[];
 };
 
 const WorkstationModeContext = createContext<WorkstationInfo | null>(null);
@@ -85,7 +88,7 @@ export function WorkstationModeProvider({
               onOpenChange={onOpenChange}
             />
             {/* Вошёл другой человек — его подсказки и его счётчик с чистого листа. */}
-            <StationCorner key={value.userId} userId={value.userId} checkInOpen={checkIn.open} />
+            <StationCorner key={value.userId} userId={value.userId} features={value.tipFeatures} checkInOpen={checkIn.open} />
           </>
         )}
       </CheckInContext.Provider>

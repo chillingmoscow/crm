@@ -9,7 +9,9 @@
  *   счётчик хранится на этом компьютере для этого человека;
  * - не во время ввода, не при открытом окне или меню и не при отметке прихода
  *   (`busy` — это решает экран);
- * - подсказка про «Резервы» — только в «Резервах», про главную — только на главной.
+ * - подсказка про «Резервы» — только в «Резервах», про главную — только на главной;
+ * - подсказка про блок главной или действие по праву — только если блок включён для
+ *   заведения и право у вошедшего есть (`needs` ⊂ `features`, см. `stationTipFeatures`).
  *
  * Набор пополняется правкой `STATION_TIPS`. Чистый модуль без React и Next;
  * `localStorage` трогает экран, здесь — только разбор и запись значений.
@@ -17,7 +19,23 @@
 
 export type TipPlace = "home" | "hall" | "any";
 
-export type StationTip = { id: string; text: string; place: TipPlace };
+/** Что должно быть у станции, чтобы подсказка имела смысл: включённый блок главной или право. */
+export type TipNeed = "block:tasks" | "block:payouts" | "perm:schedule.review" | "perm:payroll.hand_out";
+
+export type StationTip = { id: string; text: string; place: TipPlace; needs?: readonly TipNeed[] };
+
+/**
+ * Возможности станции для подсказок: включённые блоки главной заведения и права
+ * вошедшего (коды `list_my_permissions`).
+ */
+export function stationTipFeatures(enabledBlocks: readonly string[], permissions: readonly string[]): TipNeed[] {
+  const out: TipNeed[] = [];
+  if (enabledBlocks.includes("tasks")) out.push("block:tasks");
+  if (enabledBlocks.includes("payouts")) out.push("block:payouts");
+  if (permissions.includes("schedule.review")) out.push("perm:schedule.review");
+  if (permissions.includes("payroll.hand_out")) out.push("perm:payroll.hand_out");
+  return out;
+}
 
 export const STATION_TIPS: readonly StationTip[] = [
   {
@@ -43,16 +61,18 @@ export const STATION_TIPS: readonly StationTip[] = [
   {
     id: "hall-hotkeys",
     place: "hall",
-    text: "В «Резервах» есть горячие клавиши: N — новый резерв, ← и → — соседний день, T — сегодня. Все клавиши — Shift + ?",
+    text: "В «Резервах» есть горячие клавиши: N — новый резерв, ← и → — соседний день, T — сегодня. Цифры на станции — для ПИНа. Все клавиши — Shift + ?",
   },
   {
     id: "task-accept",
     place: "home",
+    needs: ["block:tasks", "perm:schedule.review"],
     text: "Задачу можно принять прямо с главной: нажмите на неё в блоке «Задачи на сегодня».",
   },
   {
     id: "payout-hand-out",
     place: "home",
+    needs: ["block:payouts", "perm:payroll.hand_out"],
     text: "Отдали зарплату на руки — нажмите «Выдал(а)» в блоке «Выплаты сегодня»: будет видно, кто и когда выдал.",
   },
   {
@@ -118,6 +138,8 @@ export type PickTipInput = {
   place: "home" | "hall" | "other";
   /** Ввод, открытое окно или меню, отметка прихода, скрытая вкладка. */
   busy: boolean;
+  /** Включённые блоки и права станции; подсказка с `needs` вне этого набора не показывается. */
+  features: readonly TipNeed[];
   intervalMs?: number;
   firstDelayMs?: number;
   tips?: readonly StationTip[];
@@ -134,6 +156,7 @@ export function pickTip({
   counts,
   place,
   busy,
+  features,
   intervalMs = TIP_INTERVAL_MS,
   firstDelayMs = TIP_FIRST_DELAY_MS,
   tips = STATION_TIPS,
@@ -146,6 +169,7 @@ export function pickTip({
   let bestCount = Infinity;
   for (const tip of tips) {
     if (tip.place !== "any" && tip.place !== place) continue;
+    if (tip.needs?.some((n) => !features.includes(n))) continue;
     const n = counts[tip.id] ?? 0;
     if (n >= TIP_MAX_SHOWS) continue;
     if (n < bestCount) {

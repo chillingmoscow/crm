@@ -21,6 +21,9 @@ export type HotkeyEntry = {
   /** Разделы, где строку не показываем: там то же сочетание значит другое
    *  и описано в группе раздела (⌘K в базе знаний — её поиск). */
   hiddenIn?: HotkeySection[];
+  /** Только на рабочей станции (`true`) или только вне её (`false`): на станции
+   *  цифры — ввод ПИНа для отметки прихода, а не горячие клавиши разделов. */
+  station?: boolean;
 };
 
 export type HotkeyGroup = {
@@ -41,6 +44,7 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
         hiddenIn: ["knowledge"],
       },
       { keys: ["Mod", "B"], description: "Свернуть / развернуть боковое меню" },
+      { keys: ["0–9"], description: "Отметить приход: набрать свой ПИН", station: true },
     ],
   },
   {
@@ -63,9 +67,9 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
       { keys: ["→"], description: "Следующий день" },
       { keys: ["T"], description: "Сегодня" },
       { keys: ["F"], description: "Подобрать стол" },
-      { keys: ["1"], description: "Столы" },
-      { keys: ["2"], description: "Список" },
-      { keys: ["3"], description: "Таймлайн" },
+      { keys: ["1"], description: "Столы", station: false },
+      { keys: ["2"], description: "Список", station: false },
+      { keys: ["3"], description: "Таймлайн", station: false },
     ],
   },
   {
@@ -100,9 +104,10 @@ export const HOTKEY_GROUPS: HotkeyGroup[] = [
 /**
  * Группы для текущего пути: всегда «global» + те, чей раздел совпадает с
  * pathname. KB-клавиши — только в /knowledge, инвентарные — в
- * /documents/inventory.
+ * /documents/inventory. `station` — вход рабочей станции: цифры там набирают
+ * ПИН, поэтому 1–3 «Резервов» не показываются, а показывается ввод ПИНа.
  */
-export function hotkeyGroupsForPath(pathname: string | null | undefined): HotkeyGroup[] {
+export function hotkeyGroupsForPath(pathname: string | null | undefined, station = false): HotkeyGroup[] {
   const path = pathname ?? "";
   const inSection = (section: HotkeySection) => {
     if (section === "global") return true;
@@ -114,7 +119,9 @@ export function hotkeyGroupsForPath(pathname: string | null | undefined): Hotkey
   return HOTKEY_GROUPS.filter((group) => inSection(group.section)).map((group) => ({
     ...group,
     entries: group.entries.filter(
-      (entry) => !entry.hiddenIn?.some((section) => section !== "global" && inSection(section)),
+      (entry) =>
+        !entry.hiddenIn?.some((section) => section !== "global" && inSection(section)) &&
+        (entry.station === undefined || entry.station === station),
     ),
   }));
 }

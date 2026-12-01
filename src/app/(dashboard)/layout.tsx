@@ -37,6 +37,8 @@ import { syncPendingInvitationsForUser } from "@/lib/people/invitations/sync-pen
 import { countInbox } from "@/lib/finance/recurring";
 import { countCertificateAlerts } from "@/lib/finance/certificates-actions";
 import { countActsInWork } from "@/lib/inventory/acts-in-work";
+import { enabledHomeBlocks } from "@/lib/workstation/home-blocks";
+import { stationTipFeatures } from "@/lib/workstation/tips";
 
 export default async function DashboardLayout({
   children,
@@ -219,8 +221,17 @@ export default async function DashboardLayout({
   const topBarOffset = !workstation && activeImpersonation ? 49 : 0;
   // Станция: где мы и кто вошёл — в шапке и подвале меню (на телефоне ещё и
   // в верхней панели), полосы сверху нет.
+  // Подсказки «А вы знали?» про блоки главной и действия по праву — только когда блок
+  // включён для заведения и право есть. Сбой чтения настройки — блоки по умолчанию.
+  const stationBlocks = workstation
+    ? await supabase.rpc("station_home_blocks", {}).then(
+        ({ data, error }) => enabledHomeBlocks(error ? null : data),
+        () => enabledHomeBlocks(null),
+      )
+    : [];
   const workstationInfo = workstation
     ? {
+        tipFeatures: stationTipFeatures(stationBlocks, userPermissions),
         stationName: workstation.stationName,
         venueName: workstation.venueName,
         userName: workstation.userName || userName,

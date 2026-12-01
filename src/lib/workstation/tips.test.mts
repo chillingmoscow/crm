@@ -12,8 +12,11 @@ import {
   TIP_MAX_SHOWS,
   tipCountsKey,
   tipPlaceOf,
+  stationTipFeatures,
   type PickTipInput,
 } from "./tips.ts";
+
+const ALL = stationTipFeatures(["metrics", "shift", "reservations", "tasks", "payouts"], ["schedule.review", "payroll.hand_out"]);
 
 const HOUR = 60 * 60 * 1000;
 const start = 1_000_000_000_000;
@@ -24,6 +27,7 @@ const base: PickTipInput = {
   counts: {},
   place: "home",
   busy: false,
+  features: ALL,
 };
 
 test("набор: 6–8 подсказок, id уникальны, тексты по-русски, «резерв», не «бронь»", () => {
@@ -108,4 +112,30 @@ test("хранилище: битые значения не ломают пока
   assert.equal(parseTipLast("abc"), null);
   assert.equal(parseTipLast("1700000000000"), 1_700_000_000_000);
   assert.equal(tipCountsKey("u1"), "ws_tips:u1");
+});
+
+test("подсказка про блок или право — только если блок включён и право есть", () => {
+  const ids = (features: PickTipInput["features"]) => {
+    let counts = {};
+    const out = new Set<string>();
+    for (;;) {
+      const tip = pickTip({ ...base, features, counts });
+      if (!tip) return out;
+      out.add(tip.id);
+      counts = countTipShown(counts, tip.id);
+    }
+  };
+  assert.deepEqual(ALL.slice().sort(), ["block:payouts", "block:tasks", "perm:payroll.hand_out", "perm:schedule.review"]);
+  const all = ids(ALL);
+  assert.ok(all.has("task-accept") && all.has("payout-hand-out"));
+  // Блоки выключены в карточке заведения.
+  const noBlocks = ids(stationTipFeatures(["metrics", "shift", "reservations"], ["schedule.review", "payroll.hand_out"]));
+  assert.ok(!noBlocks.has("task-accept") && !noBlocks.has("payout-hand-out"));
+  assert.ok(noBlocks.has("pin-keyboard"));
+  // Блоки есть, прав нет.
+  const noPerms = ids(stationTipFeatures(["tasks", "payouts"], []));
+  assert.ok(!noPerms.has("task-accept") && !noPerms.has("payout-hand-out"));
+  // Только одно из двух.
+  const tasksOnly = ids(stationTipFeatures(["tasks", "payouts"], ["schedule.review"]));
+  assert.ok(tasksOnly.has("task-accept") && !tasksOnly.has("payout-hand-out"));
 });

@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/dialog";
 import { hotkeyGroupsForPath } from "@/lib/hotkeys";
 
+import { useWorkstationMode } from "./workstation/workstation-mode";
+
 // ─── kbd-чип ──────────────────────────────────────────────────────
 // Стиль скопирован с хинта в меню профиля (sidebar.tsx) — единый вид
 // клавиш по всему приложению.
@@ -41,7 +43,7 @@ function HotkeysDialog({
 }) {
   const [isMac, setIsMac] = useState(false);
   const pathname = usePathname();
-  const groups = hotkeyGroupsForPath(pathname);
+  const groups = hotkeyGroupsForPath(pathname, useWorkstationMode());
   // navigator доступен только в браузере — детектим после маунта,
   // чтобы избежать SSR-mismatch (приём из kb-search-dialog).
   useEffect(() => {

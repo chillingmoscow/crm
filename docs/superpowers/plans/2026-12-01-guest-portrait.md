@@ -23,8 +23,8 @@ React 19 UI по `docs/design-system.md`, `node:test`, SQL-тесты.
 
 ## Global Constraints
 
-- Миграция `482_crm_guest_portrait.sql` (main заканчивается на 481; открытый #860 держит
-  481–487 и перенумеруется — перепроверить номер в `origin/main` и открытых PR перед PR).
+- Миграция `489_crm_guest_portrait.sql` (сначала была 482; #860 смержен раньше и занял
+  482–488 — перепроверить номер в `origin/main` и открытых PR перед PR).
   `set search_path=''`; revoke/grant + `has_function_privilege`; тексты по-русски; одна строка
   журнала на команду (`writeAuditEvent`/`log_audit`, код `crm.guest.taste_saved` с фразой);
   `create or replace` — от последнего тела (`crm_guest_metrics_refresh`, `crm_guest_status_read`
@@ -71,9 +71,9 @@ React 19 UI по `docs/design-system.md`, `node:test`, SQL-тесты.
 
 ---
 
-### Task 1: Вкусовые категории и портрет (миграция 482)
+### Task 1: Вкусовые категории и портрет (миграция 489)
 
-**Files:** Create `supabase/migrations/482_crm_guest_portrait.sql`,
+**Files:** Create `supabase/migrations/489_crm_guest_portrait.sql`,
 `supabase/tests/guest-portrait.sql`.
 
 **Interfaces — Produces:**

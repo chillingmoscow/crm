@@ -173,7 +173,7 @@ async function loadGuestVisitsImpl(venue: string, id: string): Promise<GuestVisi
   return parseGuestVisits(r.data);
 }
 /**
- * Портрет гостя по чекам и резервам (миграция 482) — отдельно от карточки: его сбой не
+ * Портрет гостя по чекам и резервам (миграция 489) — отдельно от карточки: его сбой не
  * ломает страницу, блок портрета просто говорит, что не загрузился.
  */
 async function loadGuestPortraitImpl(venue: string, id: string): Promise<GuestPortrait> {
@@ -273,7 +273,7 @@ async function saveGuestRulesImpl(
     });
   if (r.error) throw Error(r.error.message);
 }
-/** Вкусовые категории и группы меню (миграция 482) — владельцу. */
+/** Вкусовые категории и группы меню (миграция 489) — владельцу. */
 async function loadGuestTasteImpl(venue: string): Promise<TasteConfig> {
   const s = await scope(venue),
     r = await s.db.rpc("crm_guest_taste_config", { p_venue: s.venueId });

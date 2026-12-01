@@ -1,13 +1,14 @@
 begin;
 -- Новые таблицы и функции; ждать чужих блокировок дольше 5 с незачем.
 set local lock_timeout='5s';
--- Гости, этап 2, часть 3: вкусовые категории и портрет гостя по чекам и резервам (миграция 482).
+-- Гости, этап 2, часть 3: вкусовые категории и портрет гостя по чекам и резервам (миграция 489).
 --
 -- Накат на прод (SSH, см. memory self_hosted_supabase / prod_migration_drift_122):
 -- 0. Перед накатом:
 --    * 480 и 481 должны быть уже применены (crm_guest_checks, crm_guest_check_owner,
---      crm_guest_metrics) — без них 482 откатится.
---    * Номер 482 перепроверить прямо перед мержем (ls supabase/migrations в origin/main и
+--      crm_guest_metrics) — без них 489 откатится. 482–488 (#860: мероприятия,
+--      касса Quick Resto, день рождения на станции) функций этой миграции не трогают.
+--    * Номер 489 перепроверить прямо перед мержем (ls supabase/migrations в origin/main и
 --      открытых PR): второй из одинаковых номеров перенумеровывается.
 --    * Владельцы функций гостей — supabase_admin (проверка в конце откатит миграцию с
 --      «alter function … owner to supabase_admin»):
@@ -15,9 +16,9 @@ set local lock_timeout='5s';
 --         'crm_guest_detail','crm_guest_stats_many','crm_guest_metrics_refresh','crm_guest_save_rules',
 --         'crm_hall_day','crm_guest_search');
 -- 1. От supabase_admin. У файла свои begin/commit — подавать через stdin БЕЗ psql -1:
---      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 482_crm_guest_portrait.sql
+--      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 489_crm_guest_portrait.sql
 -- 2. Затем строка в реестр:
---      insert into supabase_migrations.schema_migrations(version,name) values('482','crm_guest_portrait');
+--      insert into supabase_migrations.schema_migrations(version,name) values('489','crm_guest_portrait');
 -- 3. Выжимка (brief) в метриках после наката пуста: её пишет следующий полный пересчёт
 --    заведения (cron, раз в 20 часов). Сразу — от supabase_admin, со временем:
 --      \timing on

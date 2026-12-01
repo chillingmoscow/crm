@@ -137,3 +137,14 @@ test("чужой id в ответе — не записывается, счит�
   assert.equal(t.saved.length, 0);
   assert.equal(t.counts.checkTimesBroken, 1);
 });
+
+test("чужой id первым в пачке не останавливает ход: остальные записаны", async () => {
+  const t = setup({
+    ids: [[1, 2], [1], [1]],
+    detail: (id) => (id === 1 ? { id: 99 } : full(id)),
+  });
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  assert.equal(t.saved.length, 1);
+  assert.deepEqual(t.saved[0].map((r) => r.orderId), [2]);
+  assert.equal(t.counts.checkTimesBroken, 1);
+});

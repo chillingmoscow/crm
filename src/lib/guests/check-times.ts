@@ -70,6 +70,8 @@ export async function readCheckTimes(
   counts: Counts,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<void> {
+  // Чеки с чужим id: за ход пропускаем, не читаем снова и не считаем дважды.
+  const skipped = new Set<number>();
   while (Date.now() < deadline - TIMES_ROOM_MS) {
     const raw = await rpc<unknown>(db, "crm_guest_check_times_next", {
       p_venue: venue.venueId,
@@ -78,13 +80,14 @@ export async function readCheckTimes(
     const ids = (Array.isArray(raw) ? raw : [])
       .map(Number)
       .filter((n) => Number.isSafeInteger(n) && n > 0);
-    if (!ids.length) return;
+    const fresh = ids.filter((id) => !skipped.has(id));
+    if (!fresh.length) return;
     const rows: CheckTimes[] = [];
     const empties: CheckTimes[] = [];
     let failure: unknown;
     let broken = 0;
     let handled = 0;
-    for (const id of ids) {
+    for (const id of fresh) {
       if (Date.now() >= deadline - TIMES_ROOM_MS) break;
       try {
         let check = await source.detailOrNull(id);
@@ -98,6 +101,7 @@ export async function readCheckTimes(
           (check === null ? empties : rows).push(row);
         } catch {
           broken++;
+          skipped.add(id);
         }
       } catch (e) {
         failure = e;
@@ -132,6 +136,6 @@ export async function readCheckTimes(
         `[guest-qr-stats] заведение ${venue.venueId}: чеков с чужим id в ответе — ${broken}, не записаны`,
       );
     if (failure !== undefined) throw failure;
-    if (handled < ids.length || broken) return;
+    if (handled < fresh.length) return;
   }
 }

@@ -78,11 +78,12 @@ export function qrTime(value: unknown): string | null {
   else if (typeof value === "string" && value.trim() !== "") {
     const t = value.trim();
     if (/^\d+$/.test(t)) ms = Number(t);
-    else if (/(Z|[+-]\d{2}(:?\d{2})?)$/i.test(t) && /\d{4}-\d{2}-\d{2}/.test(t))
+    else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}(:?\d{2})?)$/i.test(t))
       ms = new Date(t).getTime();
     else return null;
   } else return null;
-  if (!Number.isFinite(ms)) return null;
+  // Меньше 1e11 мс — до 1973 года, скорее всего секунды.
+  if (!Number.isFinite(ms) || ms < 1e11) return null;
   const date = new Date(ms);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }

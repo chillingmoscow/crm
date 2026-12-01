@@ -107,3 +107,9 @@ test("qrTime: мусор и строка без зоны — null", () => {
   assert.equal(qrTime("2025-12-01T21:10:00"), null);
   assert.equal(qrTime(null), null);
 });
+
+test("qrTime: дата без времени и секунды — null", () => {
+  assert.equal(qrTime("2025-12-01"), null);
+  assert.equal(qrTime(1764612000), null);
+  assert.equal(qrTime("2025-12-01T21:10:00+03:00"), "2025-12-01T18:10:00.000Z");
+});

@@ -174,7 +174,7 @@ test("повторная отметка станции не ждёт решен�
   }), "2026-11", undefined, NOW);
   assert.equal(needsAttendanceReview(row), false);
   assert.equal(attendanceStatusLabel(row, attendanceLabels), "Повторная отметка");
-  assert.match(attendanceExplanation(row), /ещё раз/);
+  assert.match(attendanceExplanation(row), /уже отмечена/);
   // Повтор, который управляющий сам исключил с основанием, — обычное «Не учитывать».
   const [reviewed] = attendanceReviewRows(base({
     attendance: [stationMark({ status: "ignored", reviewed_by: "u9", review_reason: "Ошибка", issue: "Повторная отметка: смена уже отмечена" })],
@@ -218,4 +218,14 @@ test("главная: отметка станции без смены — отд
   const deviation = attendanceReviewRows(base({ attendance: [stationMark({ status: "deviation", issue: "Несколько подходящих смен в графике" })] }),
     "2026-11", undefined, NOW);
   assert.equal(deviation.filter(countsInAttendanceAttention).length, 1);
+});
+
+test("переходная неделя: отметка станции рядом с отметкой Quick Resto той же смены — не проблема", () => {
+  const rows = attendanceReviewRows(base({
+    attendance: [
+      stationMark({ status: "confirmed", shift_id: "s1", ends_at: "2026-11-25T23:00:00.000Z" }),
+      { ...stationMark({ status: "confirmed", shift_id: "s1", ends_at: "2026-11-25T23:05:00.000Z" }), id: "qr", external_id: 77, source: "quickresto" },
+    ],
+  }), "2026-11", undefined, NOW);
+  assert.equal(rows.filter(needsAttendanceReview).length, 0);
 });

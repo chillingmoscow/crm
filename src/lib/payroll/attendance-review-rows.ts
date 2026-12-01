@@ -48,7 +48,10 @@ export function attendanceMarkSource(a: Pick<Attendance, "source" | "external_id
   return a.source ?? (a.external_id < 0 ? "schedule" : isStationFact(a.external_id) ? "workstation" : "quickresto");
 }
 
-/** Повторный ввод ПИНа на уже отмеченную смену: не учитывается сам, решения не ждёт. */
+/**
+ * Отметка станции на уже отмеченную смену (после правки графика; повторный ввод ПИНа во
+ * время смены отметку не пишет): не учитывается сама, решения не ждёт.
+ */
 export function isRepeatStationMark(a: Pick<Attendance, "status" | "reviewed_by" | "issue">): boolean {
   return a.status === "ignored" && !a.reviewed_by && !!a.issue?.startsWith("Повторная отметка");
 }
@@ -235,7 +238,7 @@ export function attendanceExplanation(row: AttendanceReviewRow): string {
   const a = row.attendance;
   if (!a) return "";
   if (isRepeatStationMark(a))
-    return "Сотрудник ввёл ПИН ещё раз, когда смена уже была отмечена. Повторная отметка не учитывается и решения не требует: приход считается по первой.";
+    return "Отметка станции относится к смене, которая уже отмечена (так бывает, если график поправили после отметки). Повторная отметка не учитывается и решения не требует: приход считается по первой.";
   if (a.status === "ignored") return "Отметка исключена: выход не оплачивается.";
   if (a.status === "confirmed")
     return a.reviewed_by

@@ -6,6 +6,7 @@ import { buildPaySheet } from "@/lib/payroll/pay-sheet";
 import type { Accrual } from "@/lib/payroll/types";
 import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { OPEN_CLOCK_MAX_HOURS, heatmapStart, hoursByDay } from "./staff-activity";
+import { withoutDuplicateStationFacts } from "@/lib/payroll/attendance";
 
 /** Часовой пояс и начало рабочего дня заведения. */
 export type VenueClock = { timezone: string; dayStartHour: number };
@@ -233,10 +234,13 @@ export async function loadShiftHeatmap(input: {
           const [marks, days, rules] = await Promise.all([
             fetchAllRows(() =>
               db
-                .from<{ business_date: string; starts_at: string; ends_at: string | null }[]>(
+                .from<{
+                  business_date: string; starts_at: string; ends_at: string | null;
+                  external_id: number; employee_id: string | null; shift_id: string | null; status: string;
+                }[]>(
                   "payroll_attendance",
                 )
-                .select("business_date, starts_at, ends_at")
+                .select("business_date, starts_at, ends_at, external_id, employee_id, shift_id, status")
                 .eq("venue_id", venueId)
                 .in("employee_id", ids)
                 .gte("business_date", from)
@@ -277,7 +281,9 @@ export async function loadShiftHeatmap(input: {
           );
           return {
             verified,
-            marked: marks.map((m) => ({
+            // В переходную неделю у смены бывают и отметка Quick Resto, и отметка
+            // станции — часы по одной.
+            marked: withoutDuplicateStationFacts(marks).map((m) => ({
               date: m.business_date,
               // Незакрытая отметка — до «сейчас», но не дольше 16 ч.
               hours:

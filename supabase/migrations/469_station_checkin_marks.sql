@@ -85,49 +85,66 @@ $$;
 
 -- 3. Сама отметка: станция st, человек (учётная запись u — у подменного null, сотрудник
 -- зарплаты e). p_self — отметка при входе на станцию: только если сегодня есть неотмеченная
--- смена и приход сотрудника считается по станции; иначе ничего не делает.
+-- смена и приход сотрудника считается по станции (или заведение в переходной неделе: дата
+-- перехода задана, а приход пока по Quick Resto — отмечаются и там, и здесь); иначе ничего
+-- не делает.
 --
 -- Рабочий день — станции (crm_venue_today): отметка в 00:30 относится к вчерашнему дню.
--- Смена — опубликованная неотмеченная смена человека в этот рабочий день, которая ещё не
--- кончилась и начинается не позже чем через 4 часа; из таких — самая ранняя. Закончившаяся
--- смена и смена далеко впереди не берутся: случайный повторный ввод ПИНа не «приходит»
--- на вторую смену дня раньше времени. Подходящей нет: отметка за день уже есть — «уже
--- отметились» (время последней отметки), нет — отметка без смены. Отметка без смены не
--- мешает потом отметиться на смену, которую поставили позже.
+-- Правило выбора смены (решения Павла 01.12.2026):
+--   1. У человека есть отмеченная смена этого рабочего дня, которая ещё не кончилась, —
+--      «Вы уже отметились в HH:MM», ничего не меняется: повторный ввод ПИНа во время смены
+--      ничего не пишет.
+--   2. Иначе — самая ранняя неотмеченная опубликованная смена человека в этот рабочий день,
+--      которая ещё не кончилась, как бы рано он ни пришёл (генеральная уборка за 6 часов до
+--      смены — приход на эту смену). Вторая смена дня отмечается после конца первой.
+--   3. Такой смены нет: отметка за день уже есть — «уже отметились» (время последней
+--      отметки), нет — отметка без смены. Отметка без смены не мешает потом отметиться на
+--      смену, которую поставили позже: смену получит она (ниже).
 create function private.ws_check_in_mark(p_station uuid,p_user uuid,p_employee uuid,p_self boolean) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare w private.workstations;e public.payroll_employees;d date;b record;sh uuid;m public.payroll_station_marks;
- nm text;g text;st text;attached boolean:=false;begin
+ nm text;g text;st text;src text;attached boolean:=false;begin
  select * into w from private.workstations where id=p_station;
  d:=private.crm_venue_today(w.venue_id);
  -- Отметки одного человека — по очереди: две одновременные не займут одну смену дважды.
  select * into e from public.payroll_employees where id=p_employee and venue_id=w.venue_id for update;
  if not found then raise exception 'Сотрудник не найден в зарплатном учёте заведения';end if;
  select * into b from private.ws_day_bounds(w.venue_id,d);
- select s.id into sh from public.schedule_shifts s
-  where s.venue_id=w.venue_id and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
-    and s.ends_at>now() and s.starts_at-interval '4 hours'<=now()
-    and (s.payroll_employee_id=e.id or (coalesce(p_user,e.local_user_id) is not null and s.user_id=coalesce(p_user,e.local_user_id)))
-    and not exists(select 1 from public.payroll_station_marks x where x.employee_id=e.id and x.shift_id=s.id)
-  order by s.starts_at,s.id
-  limit 1;
- if p_self and (sh is null or private.payroll_attendance_source(e.id,d) is distinct from 'workstation') then
-  return jsonb_build_object('status','skipped');
+ -- 1. Отмеченная смена ещё идёт.
+ select x.* into m from public.payroll_station_marks x
+  join public.schedule_shifts s on s.id=x.shift_id
+  where x.employee_id=e.id and x.business_date=d and s.ends_at>now()
+  order by x.marked_at desc,x.fact_id desc limit 1;
+ -- 2. Самая ранняя неотмеченная смена дня, которая ещё не кончилась.
+ if m.id is null then
+  select s.id into sh from public.schedule_shifts s
+   where s.venue_id=w.venue_id and s.published and s.starts_at>=b.lo and s.starts_at<b.hi and s.ends_at>now()
+     and (s.payroll_employee_id=e.id or (coalesce(p_user,e.local_user_id) is not null and s.user_id=coalesce(p_user,e.local_user_id)))
+     and not exists(select 1 from public.payroll_station_marks x where x.employee_id=e.id and x.shift_id=s.id)
+   order by s.starts_at,s.id
+   limit 1;
  end if;
- if sh is null then
+ if p_self then
+  src:=private.payroll_attendance_source(e.id,d);
+  if sh is null or not (src='workstation' or (src='quickresto' and exists(select 1 from public.payroll_settings ps
+    where ps.account_id=w.account_id and ps.venue_id=w.venue_id and ps.station_marks_from is not null))) then
+   return jsonb_build_object('status','skipped');
+  end if;
+ end if;
+ if m.id is null and sh is null then
+  -- 3. Смены нет: «уже», если сегодня отметка есть.
   select * into m from public.payroll_station_marks x
    where x.employee_id=e.id and x.business_date=d
    order by x.marked_at desc,x.fact_id desc limit 1;
- else
+ elsif m.id is null then
   -- Человек уже отметился сегодня без смены (смену поставили позже или пришёл заранее):
-  -- смена достаётся самой ранней такой отметке, новая не пишется — иначе опоздание
-  -- считалось бы по повторному вводу ПИНа, а ранняя отметка висела бы без смены.
-  -- Только отметке не раньше чем за 4 часа до начала смены (то же окно, что у выбора
-  -- смены): утренняя отметка при вечерней смене остаётся без смены — её разбирает управляющий.
+  -- смена достаётся самой ранней такой отметке, если она до конца смены; новая не пишется —
+  -- иначе опоздание считалось бы по повторному вводу ПИНа, а ранняя отметка висела бы без
+  -- смены. Нижней границы нет (решение 01.12.2026): утренняя отметка при вечерней смене —
+  -- приход на неё.
   select x.* into m from public.payroll_station_marks x
    join public.schedule_shifts s on s.id=sh
-   where x.employee_id=e.id and x.business_date=d and x.shift_id is null
-     and x.marked_at>=s.starts_at-interval '4 hours' and x.marked_at<s.ends_at
+   where x.employee_id=e.id and x.business_date=d and x.shift_id is null and x.marked_at<s.ends_at
    order by x.marked_at,x.fact_id limit 1;
   if m.id is not null then
    update public.payroll_station_marks set shift_id=sh where id=m.id returning * into m;
@@ -197,8 +214,9 @@ end $$;
 
 -- 5. Отметка при входе на станцию по ПИНу (сервер зовёт её после workstation_session_open).
 -- Ничего не делает ({status: 'skipped'}), если станция не действует, человек не работает в
--- заведении или не в зарплатном учёте, у него сегодня нет неотмеченной смены или его приход
--- считается не по станции: управляющий, вошедший в выходной, не создаёт «отметку без смены».
+-- заведении или не в зарплатном учёте, у него сегодня нет неотмеченной смены (или отмеченная
+-- ещё идёт) или его приход считается не по станции (кроме переходной недели, см. п. 3):
+-- управляющий, вошедший в выходной, не создаёт «отметку без смены».
 create function public.workstation_check_in_self(p_user uuid,p_station uuid) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare w private.workstations;e uuid;begin

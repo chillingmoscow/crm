@@ -7,6 +7,7 @@ import {
   clocksOnPayrollShifts,
   reconcileAttendance,
   stationAttendance,
+  withoutDuplicateStationFacts,
 } from "./attendance.ts";
 import type { AttendanceRule, PayEmployee, StationMark } from "./types.ts";
 import type { Shift } from "../schedule/types.ts";
@@ -54,17 +55,31 @@ test("a shift put in the schedule later picks up the shiftless mark", () => {
   assert.equal(row.ends_at, "2026-11-25T23:00:00.000Z");
 });
 
-test("a shiftless mark early on the day is linked to the only shift within four hours", () => {
+test("a shiftless mark early on the day is linked to the only shift", () => {
   const [row] = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T13:30:00.000Z" })],
     [shift()], [staff], date, tz, hour);
   assert.equal(row.shift_id, "s");
 });
 
-test("a shiftless mark far from the only shift is not guessed", () => {
+test("there is no lower bound: a shiftless mark at 08:00 is linked to the shift placed later at 19:00", () => {
   const [row] = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T05:00:00.000Z" })],
     [shift()], [staff], date, tz, hour);
-  assert.equal(row.shift_id, null);
-  assert.equal(row.status, "unplanned");
+  assert.deepEqual([row.shift_id, row.status, row.starts_at, row.ends_at],
+    ["s", "confirmed", "2026-11-25T05:00:00.000Z", "2026-11-25T23:00:00.000Z"]);
+});
+
+test("a mark six hours early (general cleaning) is the arrival for that shift", () => {
+  const [row] = stationAttendance([mark({ marked_at: "2026-11-25T10:00:00.000Z" })], [shift()], [staff], date, tz, hour);
+  assert.deepEqual([row.shift_id, row.status], ["s", "confirmed"]);
+});
+
+test("two shifts a day: a mark before both takes the first, a mark after the first ends takes the second", () => {
+  const morning = shift({ id: "m1", starts_at: "2026-11-25T06:00:00.000Z", ends_at: "2026-11-25T10:00:00.000Z", payroll_fact_id: -8 } as Partial<Shift>);
+  const rows = stationAttendance([
+    mark({ shift_id: null, marked_at: "2026-11-25T05:30:00.000Z" }),
+    mark({ fact_id: STATION_FACT_MIN + 1, shift_id: null, marked_at: "2026-11-25T12:00:00.000Z" }),
+  ], [shift(), morning], [staff], date, tz, hour);
+  assert.deepEqual(rows.map((r) => [r.shift_id, r.status]), [["m1", "confirmed"], ["s", "confirmed"]]);
 });
 
 test("a shift already held by another mark of the person is not taken twice", () => {
@@ -88,20 +103,21 @@ test("the shift goes to the person's earliest suitable mark", () => {
   ]);
 });
 
-test("an early shiftless mark does not take an evening shift; the mark before the shift does", () => {
-  // 08:00 без смены; смену 18:00–23:00 поставили позже; ПИН в 17:50 записал отметку со сменой.
+test("an early shiftless mark takes the evening shift; a later mark on it is a repeat", () => {
+  // 08:00 без смены; смену 18:00–23:00 поставили позже; отметка со сменой в 17:50 (так бывает
+  // только после правки графика: сама отметка отдала бы смену утренней) — повторная.
   const evening = shift({ starts_at: "2026-11-25T15:00:00.000Z", ends_at: "2026-11-25T20:00:00.000Z" });
   const rows = stationAttendance([
     mark({ shift_id: null, marked_at: "2026-11-25T05:00:00.000Z" }),
     mark({ fact_id: STATION_FACT_MIN + 1, shift_id: "s", marked_at: "2026-11-25T14:50:00.000Z" }),
   ], [evening], [staff], date, tz, hour);
-  assert.deepEqual(rows.map((r) => [r.starts_at, r.shift_id, r.status, r.issue]), [
-    ["2026-11-25T05:00:00.000Z", null, "unplanned", "Отметка без смены"],
-    ["2026-11-25T14:50:00.000Z", "s", "confirmed", null],
+  assert.deepEqual(rows.map((r) => [r.starts_at, r.shift_id, r.status]), [
+    ["2026-11-25T05:00:00.000Z", "s", "confirmed"],
+    ["2026-11-25T14:50:00.000Z", null, "ignored"],
   ]);
-  // Отметка, записанная на смену, но дальше 4 часов от неё, смену не держит.
+  // Отметка, записанная на смену задолго до неё, смену держит.
   const [far] = stationAttendance([mark({ marked_at: "2026-11-25T05:00:00.000Z" })], [evening], [staff], date, tz, hour);
-  assert.deepEqual([far.shift_id, far.status], [null, "unplanned"]);
+  assert.deepEqual([far.shift_id, far.status], ["s", "confirmed"]);
 });
 
 test("a recorded shift moved to another working day is not kept; the mark is relinked by the rule", () => {
@@ -139,8 +155,8 @@ test("a mark linked to an unpublished or moved shift is relinked by the rule", (
   assert.equal(row.shift_id, "s");
 });
 
-test("marks of people whose arrival is not counted by the station are skipped", () => {
-  for (const source of ["quickresto", "schedule", "excluded"] as const) {
+test("marks of people whose arrival is by schedule or excluded are skipped", () => {
+  for (const source of ["schedule", "excluded"] as const) {
     const rows = stationAttendance([mark()], [shift()], [{ ...staff, attendance_source: source }], date, tz, hour);
     assert.equal(rows.length, 0, source);
   }
@@ -193,7 +209,7 @@ test("a mark after the end of the only shift stays shiftless and never ends befo
   const [late] = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T23:30:00.000Z" })],
     [shift()], [staff], date, tz, hour);
   assert.deepEqual([late.shift_id, late.status, late.ends_at, late.issue], [null, "unplanned", null, "Отметка без смены"]);
-  // Отметка ровно в конец смены — тоже без смены: окно [начало − 4 ч, конец).
+  // Отметка ровно в конец смены — тоже без смены: приход раньше конца смены.
   const [atEnd] = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T23:00:00.000Z" })],
     [shift()], [staff], date, tz, hour);
   assert.equal(atEnd.status, "unplanned");
@@ -226,4 +242,69 @@ test("the shift mark says where the arrival is counted: station marks are not la
   const qr = { ...staff, attendance_source: "quickresto" as const };
   const qrNone = applyScheduleReviews(reconcileAttendance([], [qr], [ended], date, tz, hour, []), [ended], [], date, null);
   assert.equal(qrNone.marks.s.markSource, "quickresto");
+});
+
+// Переходная неделя (до даты перехода 07.12.2026): приход по Quick Resto, сотрудники
+// отмечаются и там, и на станции.
+const qrStaff = { ...staff, attendance_source: "quickresto" as const };
+const ended = () => shift({ ends_at: "2026-11-25T20:00:00.000Z" });
+const clock = (start: string) => ({
+  id: 1, owner: { id: 42 }, startTime: Date.parse(start), endTime: Date.parse("2026-11-25T20:05:00.000Z"),
+});
+
+test("transition: a linked station mark goes to the timesheet next to the Quick Resto mark", () => {
+  const station = stationAttendance([mark({ marked_at: "2026-11-25T16:03:00.000Z" })], [ended()], [qrStaff], date, tz, hour);
+  assert.deepEqual(station.map((r) => [r.shift_id, r.status, r.starts_at]), [["s", "confirmed", "2026-11-25T16:03:00.000Z"]]);
+  const reconciled = reconcileAttendance([clock("2026-11-25T16:10:00.000Z")], [qrStaff], [ended()], date, tz, hour, station);
+  assert.deepEqual(reconciled.items.map((i) => [i.external_id, i.shift_id, i.status]).sort(),
+    [[1, "s", "confirmed"], [STATION_FACT_MIN, "s", "confirmed"]].sort());
+  const { items, missing, marks } = applyScheduleReviews(reconciled, [ended()], [], date, null);
+  assert.equal(items.length, 2);
+  assert.deepEqual(missing, []);
+  assert.equal(marks.s, undefined);
+  // Опоздание считает база по самой ранней строке смены — 19:03, а не 19:10.
+  const earliest = items.filter((i) => i.shift_id === "s").map((i) => i.starts_at).sort()[0];
+  assert.equal(earliest, "2026-11-25T16:03:00.000Z");
+});
+
+test("transition: only a station mark — the shift counts, no missing mark", () => {
+  const station = stationAttendance([mark()], [ended()], [qrStaff], date, tz, hour);
+  const { items, missing } = applyScheduleReviews(
+    reconcileAttendance([], [qrStaff], [ended()], date, tz, hour, station), [ended()], [], date, null);
+  assert.deepEqual(items.map((i) => [i.external_id, i.status]), [[STATION_FACT_MIN, "confirmed"]]);
+  assert.deepEqual(missing, []);
+});
+
+test("transition: neither mark — the shift is missing a Quick Resto mark", () => {
+  const { items, missing, marks } = applyScheduleReviews(
+    reconcileAttendance([], [qrStaff], [ended()], date, tz, hour, []), [ended()], [], date, null);
+  assert.deepEqual(items, []);
+  assert.deepEqual(missing.map((m) => m.shift.id), ["s"]);
+  assert.equal(marks.s.markSource, "quickresto");
+});
+
+test("transition: a shiftless station mark does not enter the timesheet and does not hold the pay", () => {
+  assert.deepEqual(stationAttendance([mark({ shift_id: null })], [], [qrStaff], date, tz, hour), []);
+  // Отметка после конца смены — тоже без смены, тоже не в табель.
+  assert.deepEqual(stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T21:00:00.000Z" })],
+    [ended()], [qrStaff], date, tz, hour), []);
+  // Повторная (смена занята) — тоже нет.
+  const rows = stationAttendance([
+    mark(), mark({ fact_id: STATION_FACT_MIN + 1, shift_id: null, marked_at: "2026-11-25T17:00:00.000Z" }),
+  ], [shift()], [qrStaff], date, tz, hour);
+  assert.deepEqual(rows.map((r) => r.external_id), [STATION_FACT_MIN]);
+});
+
+test("hours on screen: a station row next to a Quick Resto row of the same shift is not counted twice", () => {
+  const rows = [
+    { external_id: 1, employee_id: "e", shift_id: "s", status: "confirmed" },
+    { external_id: STATION_FACT_MIN, employee_id: "e", shift_id: "s", status: "confirmed" },
+    { external_id: STATION_FACT_MIN + 1, employee_id: "e", shift_id: "s2", status: "confirmed" },
+    { external_id: -5, employee_id: "e", shift_id: "s3", status: "confirmed" },
+    { external_id: STATION_FACT_MIN + 2, employee_id: "e", shift_id: "s3", status: "confirmed" },
+  ];
+  assert.deepEqual(withoutDuplicateStationFacts(rows).map((r) => r.external_id),
+    [1, STATION_FACT_MIN + 1, -5, STATION_FACT_MIN + 2]);
+  // Исключённая отметка Quick Resto не прячет отметку станции.
+  assert.equal(withoutDuplicateStationFacts([{ ...rows[0], status: "ignored" }, rows[1]]).length, 2);
 });

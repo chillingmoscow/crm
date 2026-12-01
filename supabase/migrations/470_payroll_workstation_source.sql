@@ -21,6 +21,13 @@
 --     'quickresto', уже стоящее на дату после перехода, перекрывает правилом 'workstation' на
 --     ту же дату — иначе с неё приход снова считался бы по Quick Resto.
 --     Прошлые дни не пересчитываются.
+--   * переходная неделя (решение Павла 01.12.2026): дата перехода — 2026-12-07, до неё
+--     сотрудники отмечаются и в Quick Resto, и на станции. Пока приход сотрудника по Quick
+--     Resto, отметки станции, привязанные к смене, загрузка дня кладёт в табель рядом с
+--     отметками Quick Resto (src/lib/payroll/attendance.ts, stationAttendance): опоздание —
+--     по более ранней из двух (дисциплина ниже берёт самую раннюю строку смены, номера станции
+--     > 0), «нет отметки» — только если нет ни той, ни другой, оплата — одна на сотрудника и
+--     день. Отметки станции без смены в переходную неделю в табель не попадают.
 --
 -- Дата перехода — первый полный рабочий день после выкатки — передаётся настройкой сессии
 -- app.station_marks_from (переменная psql -v тут не годится: локальный `supabase db reset`
@@ -28,7 +35,7 @@
 -- подаётся потоком, а настройка — первой строкой того же потока (одна сессия; `-c` вместе с
 -- `-f` здесь не годится: файл лежит не в контейнере, а `-c … -f -` psql выполняет по-разному
 -- в разных версиях):
---   { echo "set app.station_marks_from = '2026-12-02';"; cat supabase/migrations/470_payroll_workstation_source.sql; } \
+--   { echo "set app.station_marks_from = '2026-12-07';"; cat supabase/migrations/470_payroll_workstation_source.sql; } \
 --     | docker exec -i <контейнер БД> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1
 -- Пробный прогон — тем же потоком с `sed 's/^commit;$/rollback;/'` вместо `cat`.
 -- Без даты миграция падает, если есть хоть одна действующая станция (на чистой базе
@@ -213,7 +220,8 @@ begin
  from public.schedule_shifts p join public.payroll_employees e on e.venue_id=p.venue_id and e.active and (e.local_user_id=p.user_id or (e.casual and p.payroll_employee_id=e.id))
  cross join lateral(select private.payroll_attendance_source(e.id,new.business_date) src) so
  -- Отметка смены: у источника «рабочая станция» — только отметки станции (и графиковые до
- -- строгого правила), отметки Quick Resto не считаются.
+ -- строгого правила), отметки Quick Resto не считаются. У источника «Quick Resto» в переходную
+ -- неделю — и отметки Quick Resto, и отметки станции этой смены: берётся самая ранняя.
  left join lateral(select t.* from public.payroll_attendance t where t.venue_id=p.venue_id and t.employee_id=e.id and t.business_date=new.business_date and t.shift_id=p.id and t.status<>'ignored' and (t.external_id>0 or p.starts_at<s.missing_mark_strict_from) and (so.src<>'workstation' or t.source<>'quickresto') order by t.starts_at limit 1) actual on true
  -- Подменный отмечается на кассе своим кодом Quick Resto или ПИНом на рабочей станции.
  where so.src in ('quickresto','workstation') and (not e.casual or e.local_user_id=p.user_id or e.quickresto_id is not null or so.src='workstation') and p.venue_id=new.venue_id and p.published and (p.user_id is not null or p.payroll_employee_id is not null) and p.ends_at<now() and ((p.starts_at at time zone tz)-make_interval(hours=>day_hour))::date=new.business_date

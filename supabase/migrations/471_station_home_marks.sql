@@ -6,13 +6,18 @@
 -- рабочего дня (470). Пока день не перезагружен, «Смена сейчас» станции не видела бы прихода,
 -- поэтому приход берётся и из табеля, и из самих отметок станции — самый ранний.
 -- Правило одно для обоих источников и то же, что у зарплаты (469 ws_check_in_mark, 470,
--- src/lib/payroll/attendance.ts) и у «Смены сейчас» главной (src/lib/home/shift-arrival.ts):
--- отметка засчитывается смене, если она того же рабочего дня, время прихода в окне
--- [начало смены − 4 ч, конец смены) и она либо привязана к этой смене, либо не привязана ни к
--- какой и принадлежит сотруднику смены (payroll_employee_id смены или карточка зарплаты,
--- связанная с пользователем смены). Строка табеля, закончившаяся до начала смены, — приход на
--- другую смену (как в 463). Отметка без смены в 08:00 не делает «пришедшим» на смену в 19:00,
--- а смену, передвинутую от отметки дальше чем на 4 часа, — тоже.
+-- src/lib/payroll/attendance.ts) и у «Смены сейчас» главной (src/lib/home/shift-arrival.ts),
+-- с решениями Павла 01.12.2026 (нижней границы окна нет):
+-- отметка засчитывается смене, если она того же рабочего дня, время прихода раньше конца
+-- смены и она либо привязана к этой смене, либо не привязана ни к какой и принадлежит
+-- сотруднику смены (payroll_employee_id смены или карточка зарплаты, связанная с пользователем
+-- смены). Непривязанная отметка достаётся самой ранней смене человека в этот день, которая
+-- кончается после неё: утренняя отметка без смены — приход на вечернюю смену, а при двух
+-- сменах — на первую. Строка табеля, закончившаяся до начала смены, — приход на другую смену
+-- (как в 463).
+--
+-- В переходную неделю (до даты перехода сотрудники отмечаются и в Quick Resto, и на станции)
+-- приход — самый ранний из отметки Quick Resto в табеле и отметки станции.
 --
 -- 2. workstation_check_in (тело из 469) отдаёт ещё пояс заведения (timezone) — время отметки
 -- на экране станции показывается по нему, а не по поясу по умолчанию.
@@ -32,22 +37,33 @@ declare c record;begin
      (select min(a.starts_at) from public.payroll_attendance a
       where a.venue_id=s.venue_id and a.business_date=c.business_date
         and a.status in('confirmed','deviation','open','unplanned')
-        and a.starts_at>=s.starts_at-interval '4 hours' and a.starts_at<s.ends_at
+        and a.starts_at<s.ends_at
         and (a.ends_at is null or a.ends_at>s.starts_at)
         and (a.shift_id=s.id
          or (a.shift_id is null and a.employee_id is not null
           and (a.employee_id=s.payroll_employee_id
            or (s.user_id is not null and exists(select 1 from public.payroll_employees pe
-                where pe.venue_id=a.venue_id and pe.id=a.employee_id and pe.local_user_id=s.user_id)))))),
+                where pe.venue_id=a.venue_id and pe.id=a.employee_id and pe.local_user_id=s.user_id)))
+          -- Не раньше другой смены человека этого дня, которая кончается после отметки.
+          and not exists(select 1 from public.schedule_shifts o
+           where o.venue_id=s.venue_id and o.published and o.id<>s.id and o.starts_at>=b.lo and o.starts_at<b.hi
+             and o.starts_at<s.starts_at and o.ends_at>a.starts_at
+             and ((s.user_id is not null and o.user_id=s.user_id)
+              or (s.payroll_employee_id is not null and o.payroll_employee_id=s.payroll_employee_id)))))),
      -- Отметки станции — сразу, не дожидаясь загрузки дня в табель.
      (select min(m.marked_at) from public.payroll_station_marks m
       where m.venue_id=s.venue_id and m.business_date=c.business_date
-        and m.marked_at>=s.starts_at-interval '4 hours' and m.marked_at<s.ends_at
+        and m.marked_at<s.ends_at
         and (m.shift_id=s.id
          or (m.shift_id is null
           and (m.employee_id=s.payroll_employee_id
            or (s.user_id is not null and exists(select 1 from public.payroll_employees pe
-                where pe.venue_id=m.venue_id and pe.id=m.employee_id and pe.local_user_id=s.user_id)))))))) j
+                where pe.venue_id=m.venue_id and pe.id=m.employee_id and pe.local_user_id=s.user_id)))
+          and not exists(select 1 from public.schedule_shifts o
+           where o.venue_id=s.venue_id and o.published and o.id<>s.id and o.starts_at>=b.lo and o.starts_at<b.hi
+             and o.starts_at<s.starts_at and o.ends_at>m.marked_at
+             and ((s.user_id is not null and o.user_id=s.user_id)
+              or (s.payroll_employee_id is not null and o.payroll_employee_id=s.payroll_employee_id)))))))) j
   from private.ws_day_bounds(c.venue,c.business_date) b
   join public.schedule_shifts s on s.venue_id=c.venue and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
    -- Свободная смена (никто не назначен) — не «кто работает».

@@ -219,19 +219,29 @@ export function reconcileAttendance(
 }
 
 /**
- * Строки табеля из отметок рабочей станции за рабочий день — только у тех, чей
- * приход на этот день считается по станции. Приход — время отметки как есть
- * (строкой из базы: `Date` обрезал бы микросекунды, и табель не узнал бы
- * отметку), уход — конец смены по графику.
+ * Строки табеля из отметок рабочей станции за рабочий день.
  *
- * Смена — та, что записана в отметке, если это своя опубликованная смена того
- * же рабочего дня и отметка в окне [начало − 4 ч, конец); иначе (отметились без
- * смены, смену поставили позже, перенесли или отметились после конца) — смена,
- * в которую попала отметка, или единственная смена человека в этот день, в окно
- * которой попала отметка. Отметки идут по времени, и смена достаётся самой ранней
- * подходящей отметке человека; повтор на уже отмеченную смену не учитывается
- * и день не держит. Без смены — «Отметка без смены» без ухода: день не
- * оплачивается, пока управляющий не решит.
+ * У кого приход на этот день считается по станции — все отметки. Приход — время
+ * отметки как есть (строкой из базы: `Date` обрезал бы микросекунды, и табель
+ * не узнал бы отметку), уход — конец смены по графику.
+ *
+ * Смена (решения Павла 01.12.2026, то же правило, что при самой отметке — 469
+ * `ws_check_in_mark`): та, что записана в отметке, если это своя опубликованная
+ * смена того же рабочего дня, ещё свободная и кончается после отметки; иначе —
+ * самая ранняя своя свободная смена этого дня, которая кончается после отметки,
+ * как бы рано человек ни пришёл. Отметки идут по времени, и смена достаётся
+ * самой ранней подходящей отметке человека. Отметка после конца всех своих смен
+ * дня к ним не относится — приход не может быть позже ухода.
+ *
+ * Не нашлось смены: если подходящая смена уже занята другой отметкой (так бывает
+ * только после правки графика — повторный ввод ПИНа во время смены отметку не
+ * пишет), — «Повторная отметка», не учитывается и день не держит; иначе —
+ * «Отметка без смены» без ухода: день не оплачивается, пока управляющий не решит.
+ *
+ * Переходная неделя: у кого приход пока по Quick Resto (до даты перехода
+ * заведения), в табель идут только отметки станции, привязанные к смене, — рядом
+ * с отметками Quick Resto (опоздание — по более ранней, `payroll_generate_discipline`).
+ * Отметки без смены и повторные в это время в табель не попадают и оплату не держат.
  */
 export function stationAttendance(
   marks: StationMark[],
@@ -243,33 +253,26 @@ export function stationAttendance(
 ): AttendanceDraft[] {
   const counted = marks
     .filter((m) => m.business_date === date &&
-      employees.some((e) => e.id === m.employee_id && e.attendance_source === "workstation"))
+      employees.some((e) => e.id === m.employee_id &&
+        (e.attendance_source === "workstation" || e.attendance_source === "quickresto")))
     .sort((a, b) => Date.parse(a.marked_at) - Date.parse(b.marked_at) || a.fact_id - b.fact_id);
   const taken = new Set<string>();
-  return counted.map((m) => {
+  const rows: AttendanceDraft[] = [];
+  for (const m of counted) {
     const e = employees.find((person) => person.id === m.employee_id)!;
-    const sameDay = ownShifts(e, shifts).filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date);
     const at = Date.parse(m.marked_at);
-    // Окно отметки станции — [начало − 4 ч, конец), как при самой отметке (469), в «Смене
-    // сейчас» (471) и shift-arrival.ts. Отметка в конце смены или позже к ней не относится:
-    // это «Отметка без смены» на решение управляющего. Иначе строка табеля получила бы
-    // приход позже ухода и загрузка дня упала бы на CHECK (ends_at >= starts_at).
-    const near = (s: Shift) =>
-      at >= Date.parse(s.starts_at) - SAME_DAY_GAP && at < Date.parse(s.ends_at);
-    const byRule = (pool: Shift[]) => {
-      const inside = pool.filter((s) => Date.parse(s.starts_at) <= at && Date.parse(s.ends_at) > at);
-      return inside.length ? inside : pool.length === 1 && near(pool[0]) ? pool : [];
-    };
-    // Смена из отметки — только своя смена этого дня и в том же окне (смену могли
-    // перенести раньше времени отметки).
-    const recorded = sameDay.find((s) => s.id === m.shift_id && near(s));
+    // Своя смена этого дня, которая кончается после отметки: приход не позже ухода.
+    const suits = (s: Shift) => Date.parse(s.ends_at) > at;
+    const sameDay = ownShifts(e, shifts)
+      .filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date && suits(s))
+      .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at) || a.id.localeCompare(b.id));
     const free = (s: Shift) => !taken.has(`${e.id}:${s.id}`);
-    const candidates = recorded && free(recorded) ? [recorded] : byRule(sameDay.filter(free));
-    // Пояс безопасности: строка «подтверждена» только с уходом не раньше прихода.
-    const shift = candidates.length === 1 && Date.parse(candidates[0].ends_at) > at ? candidates[0] : null;
-    const repeat = !shift && !candidates.length &&
-      (recorded ? !free(recorded) : byRule(sameDay).some((s) => !free(s)));
+    const recorded = sameDay.find((s) => s.id === m.shift_id);
+    const shift = recorded && free(recorded) ? recorded : sameDay.find(free) ?? null;
+    const repeat = !shift && sameDay.length > 0;
     if (shift) taken.add(`${e.id}:${shift.id}`);
+    // Переходная неделя: только отметки, привязанные к смене.
+    if (e.attendance_source !== "workstation" && !shift) continue;
     const base = {
       external_id: m.fact_id,
       employee_id: e.id,
@@ -277,12 +280,26 @@ export function stationAttendance(
       starts_at: m.marked_at,
       role_name: e.role_name,
     };
-    if (shift) return { ...base, ends_at: shift.ends_at, shift_id: shift.id, status: "confirmed", issue: null } satisfies AttendanceDraft;
-    if (repeat) return { ...base, ends_at: null, shift_id: null, status: "ignored", issue: "Повторная отметка: смена уже отмечена" } satisfies AttendanceDraft;
-    return candidates.length > 1
-      ? { ...base, ends_at: null, shift_id: null, status: "deviation", issue: "Несколько подходящих смен в графике" } satisfies AttendanceDraft
-      : { ...base, ends_at: null, shift_id: null, status: "unplanned", issue: "Отметка без смены" } satisfies AttendanceDraft;
-  });
+    rows.push(shift
+      ? { ...base, ends_at: shift.ends_at, shift_id: shift.id, status: "confirmed", issue: null }
+      : repeat
+        ? { ...base, ends_at: null, shift_id: null, status: "ignored", issue: "Повторная отметка: смена уже отмечена" }
+        : { ...base, ends_at: null, shift_id: null, status: "unplanned", issue: "Отметка без смены" });
+  }
+  return rows;
+}
+
+/**
+ * Строки табеля для часов на экране: в переходную неделю у смены бывает и отметка
+ * Quick Resto, и отметка станции — часы считаем по одной (Quick Resto, у неё
+ * настоящий уход), иначе часы смены удвоились бы. Оплата от этого не зависит:
+ * начисление — одно на сотрудника и день.
+ */
+export function withoutDuplicateStationFacts<T extends { external_id: number; employee_id: string | null; shift_id: string | null; status: string }>(rows: T[]): T[] {
+  return rows.filter((row) =>
+    !isStationFact(row.external_id) || !row.shift_id ||
+    !rows.some((other) => other !== row && !isStationFact(other.external_id) && other.external_id > 0 &&
+      other.status !== "ignored" && other.employee_id === row.employee_id && other.shift_id === row.shift_id));
 }
 
 export function applyScheduleReviews(

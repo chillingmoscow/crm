@@ -193,12 +193,60 @@ do $$declare m1 public.payroll_station_marks;m4 public.payroll_station_marks;lea
  raise notice 'PASS: day load with station marks';
 end $$;
 
+-- Переходная неделя (решение 01.12.2026): день 10.11 — до даты перехода (15.11), приход по
+-- Quick Resto, сотрудники отмечаются и там, и на станции. Привязанные отметки станции лежат в
+-- табеле рядом с отметками Quick Resto: опоздание — по более ранней (19:03, а не 19:10 по
+-- кассе), только отметка станции — смена отмечена, «нет отметки» нет.
+do $$declare lease uuid:=gen_random_uuid();t1 uuid;t2 uuid;m1 public.payroll_station_marks;m2 public.payroll_station_marks;
+ x public.payroll_adjustments;row public.payroll_attendance;
+ at10 timestamptz:=('2026-11-10 19:00'::timestamp) at time zone 'Europe/Moscow';begin
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),'2026-11-10')='quickresto'
+  and private.payroll_attendance_source(pg_temp.id('ez'),'2026-11-10')='quickresto','transition week source is quickresto');
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)
+  select pg_temp.id('vw'),uw,(select role_id from public.schedule_shifts where id=pg_temp.id('s1')),'QA ew 10.11',at10,at10+interval '7 hours',true
+  from (select local_user_id uw from public.payroll_employees where id=pg_temp.id('ew')) q returning id into t1;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)
+  select pg_temp.id('vw'),uz,(select role_id from public.schedule_shifts where id=pg_temp.id('s1')),'QA ez 10.11',at10,at10+interval '7 hours',true
+  from (select local_user_id uz from public.payroll_employees where id=pg_temp.id('ez')) q returning id into t2;
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id)
+  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-10',pg_temp.id('ew'),t1,at10+interval '3 minutes',pg_temp.id('w'))returning * into m1;
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id)
+  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-10',pg_temp.id('ez'),t2,at10+interval '12 minutes',pg_temp.id('w'))returning * into m2;
+ insert into public.payroll_source_days(account_id,venue_id,business_date,state,lease_token)
+  values(pg_temp.id('a'),pg_temp.id('vw'),'2026-11-10','loading',lease)
+  on conflict(venue_id,business_date)do update set state='loading',lease_token=excluded.lease_token;
+ perform public.payroll_commit_day(jsonb_build_object('account_id',pg_temp.id('a'),'venue_id',pg_temp.id('vw'),'date','2026-11-10',
+  'lease_token',lease,'accruals','[]'::jsonb,'cashbox','[]'::jsonb,'source',jsonb_build_object('shift_attendance','{}'::jsonb),
+  'attendance',jsonb_build_array(
+   jsonb_build_object('external_id',946900,'employee_id',pg_temp.id('ew'),'starts_at',at10+interval '10 minutes',
+    'ends_at',at10+interval '7 hours 5 minutes','shift_id',t1,'role_name','Официант','status','confirmed'),
+   jsonb_build_object('external_id',m1.fact_id,'employee_id',pg_temp.id('ew'),'starts_at',m1.marked_at,'ends_at',at10+interval '7 hours',
+    'shift_id',t1,'role_name','Официант','status','confirmed'),
+   jsonb_build_object('external_id',m2.fact_id,'employee_id',pg_temp.id('ez'),'starts_at',m2.marked_at,'ends_at',at10+interval '7 hours',
+    'shift_id',t2,'role_name','Официант','status','confirmed'))));
+ select * into row from public.payroll_attendance where external_id=m1.fact_id and venue_id=pg_temp.id('vw');
+ perform pg_temp.ok(row.status='confirmed' and row.source='workstation','transition station row kept: '||to_jsonb(row)::text);
+ select * into row from public.payroll_attendance where external_id=946900 and venue_id=pg_temp.id('vw');
+ perform pg_temp.ok(row.status='confirmed' and row.source='quickresto','transition quickresto row kept: '||to_jsonb(row)::text);
+ -- Опоздание — по более ранней отметке: станция 19:03 (предупреждение), а не касса 19:10 (штраф).
+ select * into x from public.payroll_adjustments where venue_id=pg_temp.id('vw') and automation_key=t1||':lateness';
+ perform pg_temp.ok(x.employee_id=pg_temp.id('ew') and x.kind='warning' and x.reason='Опоздание на 3 мин.',
+  'transition lateness by the earlier mark: '||coalesce(to_jsonb(x)::text,'none'));
+ -- Только отметка станции: опоздание по ней, «нет отметки» нет.
+ select * into x from public.payroll_adjustments where venue_id=pg_temp.id('vw') and automation_key=t2||':lateness';
+ perform pg_temp.ok(x.employee_id=pg_temp.id('ez') and x.kind='deduction' and x.reason='Опоздание на 12 мин.',
+  'transition lateness by the station mark only: '||coalesce(to_jsonb(x)::text,'none'));
+ perform pg_temp.ok(not exists(select 1 from public.payroll_adjustments where venue_id=pg_temp.id('vw') and business_date='2026-11-10'
+  and origin='missing_clockin'),'transition: no missing mark when either mark exists');
+ raise notice 'PASS: transition week';
+end $$;
+
 -- Отметка станции, которую загрузка дня не передала, у сотрудника другого источника не учитывается.
 do $$declare row public.payroll_attendance;begin
  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason)
   values(pg_temp.id('a'),pg_temp.id('vw'),pg_temp.id('ew'),'quickresto','2026-11-20','QA обратно на кассу');
  update public.payroll_attendance set status='deviation',issue='Отметка удалена в Quick Resto'
-  where venue_id=pg_temp.id('vw') and employee_id=pg_temp.id('ew') and external_id>=9000000000000001 returning * into row;
+  where venue_id=pg_temp.id('vw') and employee_id=pg_temp.id('ew') and external_id>=9000000000000001 and business_date='2026-11-20' returning * into row;
  perform pg_temp.ok(row.status='ignored' and row.issue='Приход учитывается не по рабочей станции','station row of quickresto employee: '||to_jsonb(row)::text);
  raise notice 'PASS: station row of another source';
 end $$;

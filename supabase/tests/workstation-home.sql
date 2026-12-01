@@ -248,8 +248,8 @@ do $$declare c record;d date:=pg_temp.d();r jsonb;late uuid;eh uuid;ek uuid;pm u
   (pg_temp.id('vh'),ek,pm,'QA подменный вечер',(d::timestamp+interval '19 hours') at time zone c.tz,(d::timestamp+interval '23 hours') at time zone c.tz,true)
   returning id into kshift;
  -- Не считаются для вечерней смены подменного (19:00): отметка без смены прошлого рабочего дня,
- -- отметка, привязанная к его утренней смене, и отметка без смены в 10:30 — раньше окна
- -- «начало − 4 ч» (две смены в день: она — приход на утреннюю).
+ -- отметка, привязанная к его утренней смене, и отметка без смены в 10:30 — две смены в день,
+ -- утренняя (до 11:00) ещё идёт: она — приход на утреннюю.
  insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id)values
   (pg_temp.id('a'),pg_temp.id('vh'),d-1,ek,null,((d-1)::timestamp+interval '18 hours') at time zone c.tz,pg_temp.id('w')),
   (pg_temp.id('a'),pg_temp.id('vh'),d,ek,kearly,(d::timestamp+interval '8 hours 58 minutes') at time zone c.tz,pg_temp.id('w')),
@@ -270,24 +270,26 @@ do $$declare c record;d date:=pg_temp.d();r jsonb;late uuid;eh uuid;ek uuid;pm u
   =(d::timestamp+interval '18 hours 50 minutes') at time zone c.tz,'shiftless station mark by payroll_employee_id: '||r::text);
  perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
   =(d::timestamp+interval '22 hours 3 minutes') at time zone c.tz,'earliest of attendance and station mark: '||r::text);
- -- Отметка без смены хостес (по local_user_id) засчитывается её смене (22:00) только в окне
- -- [начало − 4 ч, конец): отметка станции и строка табеля «unplanned» в 12:00 — нет; привязанная
- -- к смене отметка прошлого рабочего дня (смену передвинули) — тоже нет.
+ -- Отметка без смены хостес (по local_user_id) засчитывается её смене (22:00), если пришла до
+ -- конца смены, как бы рано (решение 01.12.2026: нижней границы нет); привязанная к смене
+ -- отметка прошлого рабочего дня (смену передвинули) — нет.
  delete from public.payroll_station_marks where employee_id=eh;
  delete from public.payroll_attendance where shift_id=late;
  insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)values
-  (pg_temp.id('a'),pg_temp.id('vh'),d,eh,null,(d::timestamp+interval '12 hours') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh')),
   (pg_temp.id('a'),pg_temp.id('vh'),d-1,eh,late,((d-1)::timestamp+interval '22 hours') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh'));
+ r:=public.station_home_shift();
+ perform pg_temp.ok((select x->'arrivedAt' from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)='null'::jsonb,
+  'mark of another day counted: '||r::text);
  insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,ends_at,employee_id,shift_id,status)values
   (pg_temp.id('a'),pg_temp.id('vh'),d,990009,(d::timestamp+interval '12 hours 5 minutes') at time zone c.tz,null,eh,null,'unplanned');
  r:=public.station_home_shift();
- perform pg_temp.ok((select x->'arrivedAt' from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)='null'::jsonb,
-  'mark outside [start-4h, end) or of another day counted: '||r::text);
+ perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
+  =(d::timestamp+interval '12 hours 5 minutes') at time zone c.tz,'unlinked attendance row long before the shift: '||r::text);
  insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)values
-  (pg_temp.id('a'),pg_temp.id('vh'),d,eh,null,(d::timestamp+interval '21 hours 40 minutes') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh'));
+  (pg_temp.id('a'),pg_temp.id('vh'),d,eh,null,(d::timestamp+interval '12 hours') at time zone c.tz,pg_temp.id('w'),pg_temp.id('uh'));
  r:=public.station_home_shift();
  perform pg_temp.ok((select (x->>'arrivedAt')::timestamptz from jsonb_array_elements(r)x where (x->>'shiftId')::uuid=late)
-  =(d::timestamp+interval '21 hours 40 minutes') at time zone c.tz,'shiftless station mark by local_user_id: '||r::text);
+  =(d::timestamp+interval '12 hours') at time zone c.tz,'shiftless station mark 10 h before the shift: '||r::text);
  raise notice 'PASS: shift station marks';
 end $$;
 

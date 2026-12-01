@@ -176,29 +176,43 @@ do $$declare r jsonb;m public.payroll_station_marks;n bigint;begin
  raise notice 'PASS: staff mark';
 end $$;
 
--- Несколько смен в рабочий день: закончившаяся не берётся, идущая — да; повторный ввод через
--- минуту — «уже», а не приход на смену через 5 часов; следующая смена отмечается не раньше
--- чем за 4 часа до начала.
+-- Несколько смен в рабочий день (решения 01.12.2026): закончившаяся не берётся, идущая — да;
+-- повторный ввод, пока отмеченная смена идёт, — «уже», а не приход на следующую смену (через
+-- 5 часов); после конца первой смены ПИН отмечает вторую, как бы рано это ни было.
 do $$declare r jsonb;t timestamptz;begin
  r:=pg_temp.mark('5102');
  perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s1'),'current shift: '||r::text);
  -- Отметка была минуту назад.
  update public.payroll_station_marks set marked_at=marked_at-interval '1 minute' where employee_id=pg_temp.id('es') returning marked_at into t;
  r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='already' and (r->>'markedAt')::timestamptz=t and (r->>'shiftId')::uuid=pg_temp.id('s1'),'repeat after a minute: '||r::text);
- perform pg_temp.ok(pg_temp.marks(pg_temp.id('es'))=1,'repeat after a minute wrote a mark');
- -- Следующая смена начинается через 4 ч 1 мин — ещё рано; через 4 ч — уже можно.
- update public.schedule_shifts set starts_at=now()+interval '4 hours 1 minute' where id=pg_temp.id('s2');
+ perform pg_temp.ok(r->>'status'='already' and (r->>'markedAt')::timestamptz=t and (r->>'shiftId')::uuid=pg_temp.id('s1'),'repeat during an open shift: '||r::text);
+ perform pg_temp.ok(pg_temp.marks(pg_temp.id('es'))=1,'repeat during an open shift wrote a mark');
+ -- Первая смена закончилась: ПИН отмечает вторую (до её начала ещё 5 часов).
+ update public.schedule_shifts set ends_at=now()-interval '1 second' where id=pg_temp.id('s1');
  r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='already','next shift more than 4 h ahead: '||r::text);
- update public.schedule_shifts set starts_at=now()+interval '4 hours' where id=pg_temp.id('s2');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'second shift after the first ended: '||r::text);
  r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'next shift 4 h ahead: '||r::text);
- r:=pg_temp.mark('5102');
- perform pg_temp.ok(r->>'status'='already' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'all shifts marked: '||r::text);
+ perform pg_temp.ok(r->>'status'='already' and (r->>'shiftId')::uuid=pg_temp.id('s2'),'repeat during the second shift: '||r::text);
  perform pg_temp.ok(pg_temp.marks(pg_temp.id('es'))=2
   and not exists(select 1 from public.payroll_station_marks where shift_id=pg_temp.id('s0')),'ended shift marked / marks count');
  raise notice 'PASS: several shifts';
+end $$;
+
+-- Приход за 6 часов до смены (генеральная уборка) — отметка на эту смену.
+do $$declare r jsonb;u uuid:=gen_random_uuid();e uuid;s uuid;begin
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
+  values(u,'authenticated','authenticated','wsci-'||u||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,last_name,gender,active_venue_id)values(u,'Глеб','Уборка','male',pg_temp.id('vh'))
+  on conflict(id)do update set first_name=excluded.first_name,gender=excluded.gender;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(u,pg_temp.id('vh'),pg_temp.id('rs'),'active','5108');
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(pg_temp.id('a'),pg_temp.id('vh'),'Глеб Уборка','Официант',u)returning id into e;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),u,pg_temp.id('rs'),'QA после уборки',now()+interval '6 hours',now()+interval '11 hours',true)returning id into s;
+ r:=pg_temp.mark('5108');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=s and pg_temp.marks(e)=1,'6 h early mark: '||r::text);
+ r:=pg_temp.mark('5108');
+ perform pg_temp.ok(r->>'status'='already' and (r->>'shiftId')::uuid=s and pg_temp.marks(e)=1,'repeat before the shift: '||r::text);
+ raise notice 'PASS: 6 h early';
 end $$;
 
 -- Без смены (черновик и вчерашняя не в счёт): отметка без смены, повтор — «уже». Смену
@@ -228,8 +242,8 @@ do $$declare r jsonb;s uuid;first public.payroll_station_marks;begin
  raise notice 'PASS: no shift';
 end $$;
 
--- Утренняя отметка без смены (за 8 часов до вечерней смены) смене не достаётся: ПИН перед
--- сменой пишет новую отметку со сменой, утренняя остаётся без смены для управляющего.
+-- Утренняя отметка без смены (за 8 часов до вечерней смены, решение 01.12.2026): смену,
+-- поставленную позже, получает она — ПИН перед сменой новой отметки не пишет.
 do $$declare r jsonb;u uuid:=gen_random_uuid();e uuid;s uuid;early public.payroll_station_marks;begin
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
   values(u,'authenticated','authenticated','wsci-'||u||'@qa.invalid','{}','{}',now(),now());
@@ -242,8 +256,9 @@ do $$declare r jsonb;u uuid:=gen_random_uuid();e uuid;s uuid;early public.payrol
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
   (pg_temp.id('vh'),u,pg_temp.id('rs'),'QA вечер поздно',now()+interval '10 minutes',now()+interval '5 hours',true)returning id into s;
  r:=pg_temp.mark('5107');
- perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=s and pg_temp.marks(e)=2,'far shiftless mark is not attached: '||r::text);
- perform pg_temp.ok((select shift_id from public.payroll_station_marks where id=early.id) is null,'early mark stays shiftless');
+ perform pg_temp.ok(r->>'status'='already' and (r->>'shiftId')::uuid=s and (r->>'markedAt')::timestamptz=early.marked_at
+  and pg_temp.marks(e)=1,'early shiftless mark is attached: '||r::text);
+ perform pg_temp.ok((select shift_id from public.payroll_station_marks where id=early.id)=s,'early mark holds the shift');
  raise notice 'PASS: early shiftless mark';
 end $$;
 
@@ -282,12 +297,19 @@ do $$declare r jsonb;f int;begin
  raise notice 'PASS: refusals';
 end $$;
 
--- Отметка при входе по ПИНу: только смена сегодня и источник «рабочая станция».
+-- Отметка при входе по ПИНу: только смена сегодня и источник «рабочая станция» — или
+-- переходная неделя (дата перехода задана, приход пока по Quick Resto).
 do $$declare r jsonb;s3 uuid;tz text;begin
  select timezone into tz from public.venues where id=pg_temp.id('vh');
  delete from public.payroll_station_marks where employee_id=pg_temp.id('eh');
  r:=public.workstation_check_in_self(pg_temp.id('uh'),pg_temp.id('w'));
  perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('eh'))=0,'self mark with quickresto source: '||r::text);
+ update public.payroll_settings set station_marks_from=pg_temp.d()+6 where venue_id=pg_temp.id('vh');
+ r:=public.workstation_check_in_self(pg_temp.id('uh'),pg_temp.id('w'));
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('sh') and pg_temp.marks(pg_temp.id('eh'))=1,
+  'self mark in the transition week: '||r::text);
+ delete from public.payroll_station_marks where employee_id=pg_temp.id('eh');
+ update public.payroll_settings set station_marks_from=null where venue_id=pg_temp.id('vh');
  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,valid_from,source,reason)
   values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.id('eh'),pg_temp.d(),'workstation','QA переход')
        ,(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.id('en'),pg_temp.d(),'workstation','QA переход');

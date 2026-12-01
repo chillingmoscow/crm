@@ -154,7 +154,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
     const byUser = new Map((staff?.data ?? []).map((s) => [s.user_id, s]));
     // Приход — строка табеля или отметка станции, по одному правилу с
     // зарплатой (`markCountsForShift`): своя смена или отметка без смены того
-    // же сотрудника, в окне [начало − 4 ч, конец).
+    // же сотрудника, пришедшая до конца смены (самой ранней его смене дня, которая
+    // кончается после отметки). В переходную неделю — и Quick Resto, и станция.
     const arrivals: ArrivalMark[] = [
       ...(marks?.data ?? [])
         .filter((m) => ARRIVAL_STATUSES.has(m.status))
@@ -179,6 +180,12 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
     ]);
     const now = Date.now();
     const synced = !!source?.data?.synced_at;
+    const dayShifts = (team.data ?? []).filter((s) => {
+      const start = Date.parse(s.starts_at);
+      return start >= window.start && start < window.end;
+    }).map((s) => ({
+      id: s.id, startsAt: s.starts_at, endsAt: s.ends_at, userId: s.user_id, casualId: s.casual_id,
+    }));
     people = (team.data ?? [])
       // Смена этого рабочего дня — та, что в нём начинается. Смена без
       // сотрудника — не человек на смене: её видно в «Требует внимания».
@@ -194,7 +201,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           : (s.casual_name ?? "Сотрудник");
         const started = Date.parse(s.starts_at) <= now;
         const shift = { id: s.id, startsAt: s.starts_at, endsAt: s.ends_at, userId: s.user_id, casualId: s.casual_id };
-        const checked = arrivals.some((m) => markCountsForShift(m, shift, ctx.businessDay, (id) => userOf.get(id)));
+        const checked = arrivals.some((m) =>
+          markCountsForShift(m, shift, ctx.businessDay, (id) => userOf.get(id), dayShifts));
         return {
           shiftId: s.id,
           userId: s.user_id,

@@ -17,33 +17,39 @@ const mark = (patch: Partial<ArrivalMark>): ArrivalMark => ({
   endsAt: null,
   ...patch,
 });
-const counts = (m: ArrivalMark, s: ArrivalShift) => markCountsForShift(m, s, DAY, userOf);
+const counts = (m: ArrivalMark, s: ArrivalShift, day: ArrivalShift[] = [morning, evening]) =>
+  markCountsForShift(m, s, DAY, userOf, day);
 
-test("отметка без смены в 08:00 — не приход на смену в 19:00", () => {
-  assert.equal(counts(mark({ at: at("08:00") }), evening), false);
+test("отметка без смены в 08:00 — приход на смену в 19:00, если других смен нет (решение 01.12)", () => {
+  assert.equal(counts(mark({ at: at("08:00") }), evening, [evening]), true);
+  // Генеральная уборка за 6 часов до смены — тоже приход на неё.
+  assert.equal(counts(mark({ at: at("13:00") }), evening, [evening]), true);
 });
 
 test("отметка без смены в 17:30 — приход на смену в 19:00", () => {
   assert.equal(counts(mark({ at: at("17:30") }), evening), true);
 });
 
-test("граница окна: ровно за 4 часа — да, на конце смены — нет", () => {
-  assert.equal(counts(mark({ at: at("15:00") }), evening), true);
-  assert.equal(counts(mark({ at: at("14:59") }), evening), false);
+test("нижней границы нет; на конце смены и позже — нет", () => {
+  assert.equal(counts(mark({ at: at("10:00") }), evening, [evening]), true);
   assert.equal(counts(mark({ at: at("23:00") }), evening), false);
+  assert.equal(counts(mark({ at: at("23:30") }), evening), false);
 });
 
-test("две смены в день: утренняя отметка — только утренней", () => {
+test("две смены в день: утренняя отметка — только утренней, после её конца — вечерней", () => {
   const m = mark({ at: at("08:55") });
   assert.equal(counts(m, morning), true);
   assert.equal(counts(m, evening), false);
+  const after = mark({ at: at("13:00") });
+  assert.equal(counts(after, morning), false);
+  assert.equal(counts(after, evening), true);
 });
 
 test("привязанная — только к своей смене и в окне, того же дня", () => {
   assert.equal(counts(mark({ shiftId: "s-evening", at: at("19:05") }), evening), true);
   assert.equal(counts(mark({ shiftId: "s-morning", at: at("19:05") }), evening), false);
-  // Смену передвинули: отметка осталась далеко от неё.
-  assert.equal(counts(mark({ shiftId: "s-evening", at: at("09:00") }), evening), false);
+  // Смену передвинули раньше отметки: отметка после конца смены не засчитывается.
+  assert.equal(counts(mark({ shiftId: "s-morning", at: at("12:30") }), morning), false);
   assert.equal(counts(mark({ shiftId: "s-evening", at: at("19:05"), businessDate: "2026-11-29" }), evening), false);
 });
 
@@ -61,4 +67,11 @@ test("чей приход: по пользователю карточки или
 test("строка табеля, закончившаяся до начала смены, — приход на другую смену", () => {
   assert.equal(counts(mark({ at: at("16:00"), endsAt: at("18:30") }), evening), false);
   assert.equal(counts(mark({ at: at("16:00"), endsAt: at("20:30") }), evening), true);
+});
+
+test("переходная неделя: отметка Quick Resto в табеле или отметка станции — любая засчитывается", () => {
+  const qr = mark({ shiftId: "s-evening", at: at("19:10"), endsAt: at("23:05") });
+  const station = mark({ shiftId: "s-evening", at: at("19:03") });
+  assert.equal(counts(qr, evening), true);
+  assert.equal(counts(station, evening), true);
 });

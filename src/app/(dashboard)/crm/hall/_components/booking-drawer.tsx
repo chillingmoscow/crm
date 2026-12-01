@@ -122,7 +122,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const [created, setCreated] = useState<Created | null>(restored?.created ?? null);
   // Черновик прошлой версии мог быть без «Условий».
   const [details, setDetails] = useState<DetailsValue | null>(
-    restored?.details ? { ...restored.details, terms: restored.details.terms ?? EMPTY_TERMS } : null,
+    restored?.details
+      ? { ...restored.details, terms: restored.details.terms ?? EMPTY_TERMS, hookahMix: restored.details.hookahMix ?? "" }
+      : null,
   );
   const [request] = useState(() => restored?.request ?? randomUuid());
   const [pending, setPending] = useState(false);
@@ -259,7 +261,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       setCreated(made);
       setDetails({
         phone: "", rulesAck: false, cars: initialCars, newCars: [], carsToGuest: false,
-        hookah: false, channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "", terms: EMPTY_TERMS,
+        hookah: false, hookahMix: "", channel, wishes: "", depositMode: "calc", depositAmount: "", depositReason: "", terms: EMPTY_TERMS,
       });
       // Бронь на экране: если зал стола скрыт — добавить его к выбранным.
       const shownHalls = hall.hallIds;
@@ -300,7 +302,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     const input: Record<string, unknown> = {};
     if (details.channel !== created.channel) input.channel = details.channel;
     if (details.wishes.trim()) input.wishes = details.wishes.trim();
-    if (details.hookah) input.hookah = { prepare: true, mix: null };
+    if (details.hookah) input.hookah = { prepare: true, mix: details.hookahMix.trim() || null };
     if (!sameSet(details.cars, created.initialCars)) {
       input.cars = details.cars;
       // Новые номера — в карточку гостя, только если хостес включила «Запомнить».

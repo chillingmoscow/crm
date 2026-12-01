@@ -3,7 +3,9 @@
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
+import { parseHallAlerts, type HallAlertKind, type HallAlerts } from "@/lib/hall/alerts";
 import { payoutRow, type StationPayoutRow } from "@/lib/workstation/home-payouts";
+import { stationVenue } from "@/lib/workstation/station-day";
 import type { ReservationsBlockData } from "@/lib/workstation/home-reservations";
 
 import {
@@ -63,4 +65,31 @@ export async function markHandedOut(rowId: string, done: boolean): Promise<Actio
     if (!row) throw new Error("Не удалось отметить выдачу");
     return row;
   }, "Не удалось отметить выдачу");
+}
+
+/**
+ * Напоминания станции из «Резервов» (кальян к приходу; «это резерв?» — позже): когда
+ * пора, права и заведение решает база (`crm_hall_alerts`, миграция 484).
+ */
+export async function loadHallAlerts(): Promise<ActionResult<HallAlerts>> {
+  return actionResult(async () => {
+    const { venueId } = await stationVenue();
+    const { data, error } = await asLooseDb(await createClient()).rpc("crm_hall_alerts", { p_venue: venueId });
+    if (error) throw new Error(error.message);
+    return parseHallAlerts(data);
+  }, "Не удалось загрузить напоминания");
+}
+
+/** «Передал(а)»: напоминание уходит со всех вкладок станции (пульс раздела резервов). */
+export async function ackHallAlert(reservationId: string, kind: HallAlertKind, orderId?: number): Promise<ActionResult> {
+  return actionResult(async () => {
+    const { venueId } = await stationVenue();
+    const { error } = await asLooseDb(await createClient()).rpc("crm_hall_alert_ack", {
+      p_venue: venueId,
+      p_reservation: reservationId,
+      p_kind: kind,
+      p_order: orderId ?? null,
+    });
+    if (error) throw new Error(error.message);
+  }, "Не удалось отметить");
 }

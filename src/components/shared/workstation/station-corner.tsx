@@ -46,7 +46,7 @@ function devInterval(): number | null {
 }
 
 /**
- * Правый нижний угол станции (на широком экране; у телефона клавиатуры нет):
+ * Правый нижний угол станции под напоминаниями (на широком экране; у телефона клавиатуры нет):
  * - «А вы знали?» — карточка с подсказкой, закрывается крестиком; правило показа —
  *   `src/lib/workstation/tips.ts`;
  * - на главной и в «Резервах», пока подсказки нет, — неброское «Пришли на смену?
@@ -120,7 +120,7 @@ export function StationCorner({
   if (!shownTip && !pinHint) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-40 hidden max-w-[320px] lg:block">
+    <div className="hidden w-full lg:block">
       {shownTip ? (
         <section
           role="status"

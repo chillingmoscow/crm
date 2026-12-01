@@ -233,6 +233,11 @@ export default async function DashboardLayout({
   const workstationInfo = workstation
     ? {
         tipFeatures: stationTipFeatures(stationBlocks, userPermissions),
+        venueId: workstation.venueId,
+        hallAlerts: {
+          view: userPermissions.includes("crm.view_reservations"),
+          ack: userPermissions.includes("crm.manage_reservations"),
+        },
         stationName: workstation.stationName,
         venueName: workstation.venueName,
         userName: workstation.userName || userName,

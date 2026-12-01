@@ -30,6 +30,8 @@ export type DetailsValue = {
   /** Запомнить новые номера в карточке гостя (по умолчанию нет: мог приехать на чужой машине). */
   carsToGuest: boolean;
   hookah: boolean;
+  /** «Что приготовить» к кальяну; пусто — на выбор мастера. */
+  hookahMix: string;
   channel: BookingChannel;
   wishes: string;
   depositMode: DepositMode;
@@ -173,6 +175,17 @@ export function BookingStepDetails({
               <span className="inline-flex h-8 items-center rounded-full border border-brand bg-brand/10 px-3 text-[13px] text-brand">
                 На выбор мастера
               </span>
+            </div>
+            <div className="pt-2">
+              <label htmlFor={`${id}-hookah-mix`} className="mb-2 block text-sm font-medium">Что приготовить</label>
+              <Input
+                id={`${id}-hookah-mix`}
+                autoComplete="off"
+                placeholder="Например, вкус или крепость"
+                maxLength={200}
+                value={value.hookahMix}
+                onChange={(e) => onChange({ hookahMix: e.target.value })}
+              />
             </div>
           </ExpandPanel>
         </div>

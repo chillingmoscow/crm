@@ -9,9 +9,11 @@ import { assumeOffline, isNetworkOffline, onReconnect, startNetworkWatch, useNet
 import { claimOfflineData } from "@/lib/workstation/offline-store";
 import { forgetStationPages, pageCachedAt, registerStationWorker } from "@/lib/workstation/station-sw";
 import type { TipNeed } from "@/lib/workstation/tips";
+import { useVenuePulse, type VenuePulse } from "@/lib/workstation/use-venue-pulse";
 
 import { CheckInDialog } from "./check-in-dialog";
 import { StationCorner } from "./station-corner";
+import { StationHallAlerts } from "./station-hall-alerts";
 
 /** Открытый вход рабочей станции: где мы и кто вошёл. */
 export type WorkstationInfo = {
@@ -25,6 +27,10 @@ export type WorkstationInfo = {
   userId: string;
   /** Включённые блоки главной и права вошедшего — какие подсказки «А вы знали?» уместны. */
   tipFeatures: TipNeed[];
+  /** Заведение станции. */
+  venueId: string;
+  /** Напоминания «Резервов» (кальян к приходу): показ — `crm.view_reservations`, «Передал(а)» — `crm.manage_reservations`. */
+  hallAlerts: { view: boolean; ack: boolean };
 };
 
 const WorkstationModeContext = createContext<WorkstationInfo | null>(null);
@@ -83,6 +89,7 @@ function useStationOffline(userId: string | null): void {
   }, [userId]);
 }
 const CheckInContext = createContext<((firstDigit?: string) => void) | null>(null);
+const StationPulseContext = createContext<VenuePulse | null>(null);
 
 /**
  * Сессия рабочей станции для глубоких частей оболочки (меню, колокольчик,
@@ -92,7 +99,11 @@ const CheckInContext = createContext<((firstDigit?: string) => void) | null>(nul
  * - ПИН с клавиатуры: цифра, нажатая не в поле ввода и без открытого окна или
  *   меню, открывает «Отметить приход» с этой цифрой (ничего нажимать не нужно);
  * - звук отметки будится на первом нажатии (политика автозапуска браузера);
- * - угол экрана — подсказка «Наберите свой ПИН» и «А вы знали?» (`StationCorner`).
+ * - угол экрана — напоминания «Резервов» (`StationHallAlerts`), под ними подсказка
+ *   «Наберите свой ПИН» и «А вы знали?» (`StationCorner`);
+ * - одна подписка на пульс заведения на всю станцию (`useStationVenuePulse`): realtime-js
+ *   отдаёт на одну тему один канал, вторая подписка на ту же тему его бы делила и,
+ *   отписавшись, закрыла бы у первой.
  */
 export function WorkstationModeProvider({
   value,
@@ -119,6 +130,7 @@ export function WorkstationModeProvider({
   const onOpenChange = useCallback((open: boolean) => setCheckIn((c) => ({ ...c, open })), []);
   const station = value !== null;
   useStationOffline(value?.userId ?? null);
+  const pulse = useVenuePulse(value?.venueId ?? null);
 
   useEffect(() => {
     if (!station) return;
@@ -144,19 +156,27 @@ export function WorkstationModeProvider({
   return (
     <WorkstationModeContext.Provider value={value}>
       <CheckInContext.Provider value={value ? openCheckIn : null}>
-        {children}
-        {value && (
-          <>
-            <CheckInDialog
-              open={checkIn.open}
-              session={checkIn.session}
-              firstDigit={checkIn.firstDigit}
-              onOpenChange={onOpenChange}
-            />
-            {/* Вошёл другой человек — его подсказки и его счётчик с чистого листа. */}
-            <StationCorner key={value.userId} userId={value.userId} features={value.tipFeatures} checkInOpen={checkIn.open} />
-          </>
-        )}
+        <StationPulseContext.Provider value={value ? pulse : null}>
+          {children}
+          {value && (
+            <>
+              <CheckInDialog
+                open={checkIn.open}
+                session={checkIn.session}
+                firstDigit={checkIn.firstDigit}
+                onOpenChange={onOpenChange}
+              />
+              {/* Правый нижний угол: напоминания стопкой, под ними — подсказки. */}
+              <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex w-[320px] max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+                {value.hallAlerts.view && (
+                  <StationHallAlerts key={`alerts:${value.userId}`} canAck={value.hallAlerts.ack} hidden={checkIn.open} />
+                )}
+                {/* Вошёл другой человек — его подсказки и его счётчик с чистого листа. */}
+                <StationCorner key={value.userId} userId={value.userId} features={value.tipFeatures} checkInOpen={checkIn.open} />
+              </div>
+            </>
+          )}
+        </StationPulseContext.Provider>
       </CheckInContext.Provider>
     </WorkstationModeContext.Provider>
   );
@@ -165,6 +185,11 @@ export function WorkstationModeProvider({
 /** Станция без связи с сервером: данные — из сохранённого, действия выключены. Не станция — всегда `false`. */
 export function useStationNetworkOffline(): boolean {
   return useNetworkOffline(useContext(WorkstationModeContext) !== null);
+}
+
+/** Пульс заведения станции (одна подписка на всю станцию); `null` — обычный вход. */
+export function useStationVenuePulse(): VenuePulse | null {
+  return useContext(StationPulseContext);
 }
 
 /** `true` — открыт вход рабочей станции: только её разделы. */

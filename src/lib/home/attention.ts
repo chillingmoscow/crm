@@ -307,8 +307,8 @@ const SOURCES: Record<AttentionKind, Source> = {
   // цифр — то же, что нет ПИНа. Читает сервер: в пункт попадают только имена, без ПИНов.
   station_pins: async (ctx) => {
     const db = asLooseDb(createAdminClient());
-    const shiftsFrom = dayWindow(addDaysIso(ctx.businessDay, -PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).start;
-    const shiftsTo = dayWindow(addDaysIso(ctx.businessDay, PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).end;
+    const shiftsFrom = new Date(dayWindow(addDaysIso(ctx.businessDay, -PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).start).toISOString();
+    const shiftsTo = new Date(dayWindow(addDaysIso(ctx.businessDay, PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).end).toISOString();
     const [employees, staff, rules, settings, hidden, shifts] = await Promise.all([
       fetchAllRows<PinEmployee>(() =>
         db

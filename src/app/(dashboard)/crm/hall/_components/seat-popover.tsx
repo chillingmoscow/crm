@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, Minus, Plus, Search, Users, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, Search, Users, X } from "lucide-react";
+import { PartySizeInput } from "@/components/crm/party-size-input";
+import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
@@ -190,25 +192,7 @@ export function SeatPopover({
         <div>
           <div className="mb-2 text-[13px] font-medium">Сколько гостей</div>
           <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Меньше гостей"
-              disabled={party <= 1}
-              onClick={() => setParty((p) => Math.max(1, p - 1))}
-            >
-              <Minus />
-            </Button>
-            <span className="w-14 text-center text-xl font-semibold tabular-nums" aria-live="polite">{party}</span>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Больше гостей"
-              disabled={party >= 60}
-              onClick={() => setParty((p) => Math.min(60, p + 1))}
-            >
-              <Plus />
-            </Button>
+            <PartySizeInput value={party} max={MAX_PARTY_SINGLE} onChange={setParty} />
             {hint && (
               <span className={cn("ml-auto text-right text-xs text-muted-foreground", hint.warn && "text-amber-700 dark:text-amber-400")}>
                 {hint.text}

@@ -238,3 +238,12 @@ test("условия мероприятия: предоплата было → �
   });
   assert.deepEqual(cleared.lines, ["Предоплата: 5 000 ₽ → —", "Комментарий к условиям: Свой торт"]);
 });
+
+test("удаление резерва: гость, день, часы и столы — строкой под фразой", () => {
+  const p = reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8"] });
+  assert.equal(p.text, "удалил(а) резерв");
+  assert.deepEqual(p.lines, ["Анастасия · 1 декабря, 19:30–22:30 · стол 8"]);
+  assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.deleted"));
+  const sql = read("supabase/migrations/483_reservation_delete.sql");
+  assert.ok(sql.includes("'crm.reservation.deleted'"), "483 не пишет crm.reservation.deleted");
+});

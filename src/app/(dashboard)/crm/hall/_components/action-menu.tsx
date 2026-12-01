@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, UserX } from "lucide-react";
+import { Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, Trash2, UserX } from "lucide-react";
 import type { TableRowMenuAction } from "@/components/shared/table";
 import {
   DropdownMenu,
@@ -25,7 +25,7 @@ export function useReservationMenu({ arrive, finish }: {
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   finish: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
 }) {
-  const { day, isToday, isPast, nowMin, selectReservation } = useHall();
+  const { day, isToday, isPast, nowMin, selectReservation, canDelete, removeReservation } = useHall();
   return useCallback((r: HallDayReservation, tables: HallTable[]): TableRowMenuAction[] => {
     const open = (intent?: ReservationIntent) => () => selectReservation(r.id, intent);
     const items: TableRowMenuAction[] = [{ label: "Открыть", icon: <Eye />, onSelect: open() }];
@@ -45,8 +45,12 @@ export function useReservationMenu({ arrive, finish }: {
         { label: "Закрыть стол", icon: <DoorOpen />, onSelect: () => void finish(r, tables), separatorBefore: true },
       );
     }
+    // Удалить совсем (право удалять резервы, по умолчанию — владелец): в любом состоянии.
+    if (canDelete) {
+      items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: () => removeReservation(r, tables) });
+    }
     return items;
-  }, [day.canManage, day.canCancel, isToday, isPast, nowMin, selectReservation, arrive, finish]);
+  }, [day.canManage, day.canCancel, isToday, isPast, nowMin, selectReservation, arrive, finish, canDelete, removeReservation]);
 }
 
 /** Действия свободного стола: «Разместить» (сегодня) и «Резерв». */

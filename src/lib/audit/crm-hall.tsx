@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   LayoutPanelTop,
   Pencil,
+  Trash2,
   Undo2,
   UserCheck,
   UserX,
@@ -46,6 +47,7 @@ const RESERVATION_LOOK: Record<(typeof CRM_RESERVATION_VERBS)[number], [LucideIc
   reverted: [Undo2, MUTED],
   pass_ordered: [Car, SUCCESS],
   pass_cleared: [Car, MUTED],
+  deleted: [Trash2, DANGER],
 };
 
 function Lines({ lines }: { lines: string[] }) {

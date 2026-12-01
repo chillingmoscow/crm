@@ -72,6 +72,7 @@ export default async function HallPage({
       initialCalendarMode={parseHallCalendarMode(store.get(HALL_CALENDAR_COOKIE)?.value)}
       canEditTables={Boolean(can("org.manage_venues"))}
       canViewGuests={Boolean(can("crm.view_guests"))}
+      canDelete={Boolean(can("crm.delete_reservations"))}
       bookingGuest={bookingGuest}
     />
   );

@@ -17,6 +17,8 @@ export const CRM_RESERVATION_VERBS = [
   // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
   "pass_ordered",
   "pass_cleared",
+  // Удаление резерва владельцем (`crm_reservation_delete`, миграция 483).
+  "deleted",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
   "created",
@@ -96,6 +98,13 @@ function from(list: string[]): string {
 export function dayMonth(value: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return m ? `${m[3]}.${m[2]}` : value;
+}
+
+const MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+/** «1 декабря» из `2026-12-01`. */
+export function dayMonthLong(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${Number(m[3])} ${MONTHS_GEN[Number(m[2]) - 1]}` : value;
 }
 
 export function rub(value: unknown): string {
@@ -238,6 +247,14 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const line = [when(d), tablesText(tables)].filter(Boolean).join(" · ");
       if (line) lines.push(line);
       return { text: verb === "pass_ordered" ? "заказал(а) пропуск на парковку" : "снял(а) отметку о пропуске на парковку", lines };
+    }
+    case "deleted": {
+      // Резерва больше нет — что именно удалили, только из журнала: гость, день, часы, столы.
+      const date = str(d, "date"), start = str(d, "start"), end = str(d, "end");
+      const day = [date && dayMonthLong(date), start && end ? `${start}–${end}` : start].filter(Boolean).join(", ");
+      const line = [str(d, "guest"), day, tablesText(tables)].filter(Boolean).join(" · ");
+      if (line) lines.push(line);
+      return { text: "удалил(а) резерв", lines };
     }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);

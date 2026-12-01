@@ -83,7 +83,12 @@ import {
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
 import { shiftAnchor } from "@/lib/hall/calendar";
-import { actionGate } from "./hall-actions";
+import { actionGate, deleteReservation } from "./hall-actions";
+import { useConfirm } from "@/components/shared/confirm-dialog";
+import { errorText } from "@/lib/actions/error-text";
+import { formatClock } from "@/lib/hall/time";
+import type { HallDayReservation } from "@/lib/hall/map";
+import type { HallTable } from "@/lib/hall/types";
 import { CalendarView } from "./calendar-view";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
@@ -122,6 +127,7 @@ export function HallClient({
   initialCalendarMode,
   canEditTables,
   canViewGuests,
+  canDelete,
   bookingGuest,
 }: {
   initial: HallDay;
@@ -137,6 +143,7 @@ export function HallClient({
   initialCalendarMode: HallCalendarMode;
   canEditTables: boolean;
   canViewGuests: boolean;
+  canDelete: boolean;
   /**
    * Гость для `?create=reservation&guest=<id>`, найденный сервером: панель
    * брони открывается сразу на «Когда»; `"missing"` — по ссылке гостя нет.
@@ -413,15 +420,40 @@ export function HallClient({
     return new Map(scope.tables.map((t) => [t.id, fitsTable(t, occupancy, { ...finder, nowMin })]));
   }, [finderOpen, scope.tables, occupancy, finder, nowMin, day.businessDate, today]);
 
+  // «Удалить резерв» (право удалять резервы, по умолчанию — владелец): резерв уходит совсем,
+  // в истории и статистике гостя его нет; в журнале событий остаётся запись об удалении.
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const { apply } = live;
+  const removeReservation = useCallback((r: HallDayReservation, tables: HallTable[]) => {
+    void (async () => {
+      const codes = tables.map((t) => t.code);
+      const where = codes.length > 1 ? `столы ${codes.join(", ")}` : codes.length ? `стол ${codes[0]}` : "";
+      const what = [`${r.guest?.name ? `${r.guest.name} ` : ""}на ${formatClock(r.startMin)}`, where].filter(Boolean).join(" · ");
+      const ok = await confirm({
+        title: "Удалить резерв?",
+        description: `Резерв ${what} удалится совсем: его не будет в истории и статистике гостя. В журнале событий останется запись об удалении.`,
+        confirmLabel: "Удалить",
+        tone: "destructive",
+      });
+      if (!ok) return;
+      try {
+        await apply(await deleteReservation(r.id, r.revision));
+        toast.success("Резерв удалён");
+      } catch (e) {
+        toast.error(errorText(e, "Не удалось удалить резерв"));
+      }
+    })();
+  }, [confirm, apply]);
+
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, day, venueId, canEditTables, canViewGuests, manageBlockedOffline: offline && live.day.canManage,
+    ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);
@@ -604,6 +636,7 @@ export function HallClient({
           onClose={closeReservation}
         />
       )}
+      {confirmDialog}
     </HallContext.Provider>
   );
 }

@@ -8,7 +8,7 @@ import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { dayLabel, keepSelection, rankTables, selectionProblem, shiftDayMinutes, tablesLabel, type TablePair, type TableRanking } from "@/lib/hall/booking";
-import { eventTermsInput, isEvent, rebaseTerms, type EventTerms, type EventTermsDraft } from "@/lib/hall/event";
+import { eventTermsInput, isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE, rebaseTerms, type EventTerms, type EventTermsDraft } from "@/lib/hall/event";
 import { dayOccupancy, type HallDay, type HallDayReservation } from "@/lib/hall/map";
 import {
   EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
@@ -407,6 +407,7 @@ export function useReservationEdit({
             today={today}
             nowToday={nowToday}
             dayStartHour={day.dayStartHour}
+            maxParty={event ? MAX_PARTY_EVENT : MAX_PARTY_SINGLE}
           />
         )}
         {step === 1 && when && showCars && (

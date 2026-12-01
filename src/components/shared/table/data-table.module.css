@@ -12,6 +12,36 @@
 .scrollX {
   overflow-x: auto;
 }
+/* Закреплённый справа служебный столбец (DataTable `stickyControls`): «⋯» видно при
+   горизонтальной прокрутке. Фон непрозрачный — под ним проезжают ячейки; наведение и
+   выбор строки — тем же оттенком поверх фона карточки. Тень-разделитель — только когда
+   таблица шире контейнера. */
+.stickyControls .table th[data-control-cell]:last-child,
+.stickyControls .table td[data-control-cell]:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+}
+/* Выше ручек ширины соседних столбцов (z-10 в шапке): проезжающие под «⋯» ручки не видны. */
+.stickyControls .table th[data-control-cell]:last-child {
+  z-index: 11;
+}
+.stickyControls .table td[data-control-cell]:last-child {
+  background: hsl(var(--card));
+}
+.stickyControls .table tbody tr:hover td[data-control-cell]:last-child {
+  background: linear-gradient(hsl(var(--muted) / 0.3), hsl(var(--muted) / 0.3)), hsl(var(--card));
+}
+.stickyControls .table tbody tr[data-state="selected"] td[data-control-cell]:last-child {
+  background: linear-gradient(hsl(var(--brand) / 0.05), hsl(var(--brand) / 0.05)), hsl(var(--card));
+}
+.stickyControls .table tbody tr[data-state="selected"]:hover td[data-control-cell]:last-child {
+  background: linear-gradient(hsl(var(--brand) / 0.1), hsl(var(--brand) / 0.1)), hsl(var(--card));
+}
+.stickyControls.scrollX .table th[data-control-cell]:last-child,
+.stickyControls.scrollX .table td[data-control-cell]:last-child {
+  box-shadow: inset 1px 0 0 hsl(var(--border)), -8px 0 8px -8px rgb(0 0 0 / 0.12);
+}
 /* Без overflow контейнер больше не обрезает углы: скругляем крайние ячейки. */
 .table thead th:first-child {
   border-top-left-radius: calc(var(--radius) - 1px);

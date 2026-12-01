@@ -179,7 +179,7 @@ export function TableCard({
   // Пропуск важнее «скоро освободится» и следующего резерва: тот виден в мини-карточке
   // и в «Резервах».
   const passLine = pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null;
-  const info: ReactNode = fitLine ?? passLine ?? soonLine ?? (following ? <NextLine r={following} free={free} /> : null);
+  const info: ReactNode = fitLine ?? passLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);
   // Что сейчас в нижней строке — по смыслу: сменилось — строка мягко всплывает. Ключ пропуска
   // не зависит от отметки: «заказан» перетекает на месте (`PassLine`), а не всплывает заново.
   const infoKey = fitLine ? "fit" : passLine ? `pass:${pass?.r.id}` : soonLine ? "soon" : following ? `next:${following.id}` : "none";
@@ -576,14 +576,26 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
   );
 }
 
-/** Следующий резерв стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …». */
-function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
-  const line = (
+/**
+ * Следующий резерв стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …».
+ * Вся строка — кнопка: открывает этот резерв (а не резерв сидящих и не окно посадки).
+ */
+function NextLine({ r, free, onOpen }: { r: HallDayReservation; free: boolean; onOpen: ((r: HallDayReservation) => void) | null }) {
+  const text = (
     <FooterLine icon={<Clock />}>
       {free ? "Резерв в" : "Дальше"} <b className="font-semibold tabular-nums text-foreground">{formatClock(r.startMin)}</b> ·{" "}
       {firstName(r.guest)}, {guestCount(r.partySize)}
     </FooterLine>
   );
+  const line = onOpen ? (
+    <button
+      type="button"
+      onClick={stop(() => onOpen(r))}
+      className="flex min-w-0 rounded-sm text-left outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring [&_b]:transition-colors [&:hover_b]:text-brand"
+    >
+      {text}
+    </button>
+  ) : text;
   if (!isEvent(r)) return line;
   // Следующий резерв — мероприятие: пометка в той же строке (высота карточки та же).
   return (

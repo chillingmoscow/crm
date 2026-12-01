@@ -52,6 +52,10 @@ export type HallContextValue = HallDayState & {
   canEditTables: boolean;
   /** Право открыть базу гостей: кнопка «Карточка гостя» в мини-карточке резерва. */
   canViewGuests: boolean;
+  /** Право удалять резервы совсем (по умолчанию — только владелец): пункт «Удалить резерв» в «⋯». */
+  canDelete: boolean;
+  /** «Удалить резерв» (с `canDelete`): подтверждение, удаление и уведомление. */
+  removeReservation: (r: HallDayReservation, tables: HallTable[]) => void;
   /** Станция без связи, а резервы этому человеку менять можно: кнопки видны неактивными с подсказкой. */
   manageBlockedOffline: boolean;
   /** Дата из адреса; null — «сегодня». */

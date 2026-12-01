@@ -75,6 +75,7 @@ export function DataTable<T>({
   sortable,
   numeric = [],
   controlColumns = ["select", "actions"],
+  stickyControls = false,
   renderControlHeader,
   onRowClick,
   onRowContextMenu,
@@ -98,6 +99,11 @@ export function DataTable<T>({
   numeric?: readonly string[];
   /** Служебные столбцы без сортировки и ресайза. */
   controlColumns?: readonly string[];
+  /**
+   * Последний служебный столбец (обычно «⋯») закреплён справа: при широких столбцах и
+   * горизонтальной прокрутке меню строки остаётся видно, с тенью-разделителем.
+   */
+  stickyControls?: boolean;
   /** Шапка служебного столбца: обычно флажок «выбрать все». */
   renderControlHeader?: (header: Header<T, unknown>) => ReactNode;
   /** Кликается вся строка; первая ячейка должна сама содержать ссылку или кнопку. */
@@ -129,7 +135,7 @@ export function DataTable<T>({
     groups ? groups.header(group.rows.map((row) => row.original), group.key) : null;
   return (
     <>
-      <div className={cn(styles.scroll, overflowing && styles.scrollX)}>
+      <div className={cn(styles.scroll, overflowing && styles.scrollX, stickyControls && styles.stickyControls)}>
         <table
           ref={tableRef}
           className={styles.table}

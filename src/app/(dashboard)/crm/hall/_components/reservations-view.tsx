@@ -379,6 +379,8 @@ export function ReservationsView() {
         onSortingChange={setSorting}
         sortable={SORTABLE}
         controlColumns={["actions"]}
+        // Широкие столбцы и узкое окно — «⋯» остаётся у правого края.
+        stickyControls
         onRowContextMenu={canAct && wide ? (row, e) => pointer.open(e, menuFor(row.original)) : undefined}
         // И на телефоне: карточка брони там только для просмотра.
         onRowClick={(row) => selectReservation(row.original.id)}

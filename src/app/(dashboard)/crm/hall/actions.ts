@@ -273,3 +273,19 @@ export async function reservationPass(id: string, ordered: boolean): Promise<Act
     return z.object({ id: z.string(), ordered: z.boolean() }).parse(data);
   }, "Не удалось сохранить отметку пропуска");
 }
+
+/**
+ * «Удалить резерв» (право `crm.delete_reservations`, по умолчанию только у владельца):
+ * резерв удаляется совсем — его нет в истории и статистике гостя. Журнал (одна строка
+ * `crm.reservation.deleted`) пишет база (миграция 483).
+ */
+export async function deleteReservation(id: string, revision: number): Promise<ActionResult<{ id: string }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const rev = z.number().int().parse(revision);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete", { p_venue: venueId, p_id: rid, p_revision: rev });
+    if (error) throw new Error(error.message);
+    return z.object({ id: z.string() }).parse(data);
+  }, "Не удалось удалить резерв");
+}

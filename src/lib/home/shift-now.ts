@@ -155,14 +155,10 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           .maybeSingle()
       : null,
     // Дни рождения — признак из базы по рабочей дате заведения, без самих дат
-    // (у `profiles.birth_date` нет чтения пользователем); право база проверяет сама.
+    // (у `profiles.birth_date` нет чтения пользователем). День, окно смен и право
+    // база считает и проверяет сама.
     seeTeam
-      ? (db.rpc("home_shift_birthdays", {
-          p_venue: ctx.venueId,
-          p_day: ctx.businessDay,
-          p_from: from,
-          p_to: to,
-        }) as Promise<{
+      ? (db.rpc("home_shift_birthdays", { p_venue: ctx.venueId }) as Promise<{
           data: BirthdayRow[] | null;
           error: { message: string } | null;
         }>)

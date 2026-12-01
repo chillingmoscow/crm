@@ -13,6 +13,7 @@ import {
   sessionIdFromAccessToken,
   stationCookieOptions,
 } from "./key";
+import { birthdayNow } from "./birthday";
 import { clientIp } from "./ip";
 
 export { clientIp };
@@ -408,7 +409,11 @@ export type StationCheckIn = {
   roleName: string | null;
   /** Минуты опоздания по правилу зарплаты (0 — вовремя); `null` — отметка без смены. */
   lateMinutes: number | null;
-  /** Сегодня (рабочая дата заведения) день рождения (487) — только признак, без даты. */
+  /**
+   * Праздник сейчас (487): сегодня (рабочая дата заведения) день рождения и это первое
+   * поздравление за день — база отмечает его сама, второй раз (здесь или при входе) — `false`.
+   * Только признак, без даты.
+   */
   birthday: boolean;
 };
 
@@ -449,7 +454,7 @@ export async function checkInByPin(
       shiftEndsAt: typeof row.shiftEndsAt === "string" ? row.shiftEndsAt : null,
       roleName: typeof row.roleName === "string" && row.roleName.trim() ? row.roleName.trim() : null,
       lateMinutes: typeof row.lateMinutes === "number" && Number.isFinite(row.lateMinutes) ? Math.max(0, row.lateMinutes) : null,
-      birthday: row.birthday === true,
+      birthday: birthdayNow(row),
     },
   };
 }
@@ -459,8 +464,9 @@ export async function checkInByPin(
  * отмечает, только если у него сегодня есть неотмеченная смена и его приход
  * считается по станции. Вход от этого не зависит: исключений не бросает,
  * сбой только пишется в лог сервера.
- * Заодно (487) — сегодня ли у него день рождения (только признак) и включён ли в
- * заведении звук при отметке: приветствие входа поздравляет и играет фанфары.
+ * Заодно (487) — праздновать ли сейчас день рождения (сегодня день рождения и его ещё не
+ * поздравляли ни при входе, ни в «Отметить приход»; только признак) и включён ли в заведении
+ * звук при отметке: приветствие входа поздравляет и играет фанфары.
  */
 export async function checkInSelf(userId: string): Promise<{ birthday: boolean; sound: boolean }> {
   try {
@@ -475,7 +481,7 @@ export async function checkInSelf(userId: string): Promise<{ birthday: boolean; 
       return { birthday: false, sound: false };
     }
     const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
-    return { birthday: row.birthday === true, sound: row.sound !== false };
+    return { birthday: birthdayNow(row), sound: row.sound !== false };
   } catch (error) {
     console.error("workstation_check_in_self", error instanceof Error ? error.message : error);
     return { birthday: false, sound: false };

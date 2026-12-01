@@ -9,25 +9,35 @@
 -- невисокосный год празднуем 28-го.
 --
 --   private.ws_birthday_on(born, day)  — правило дня;
---   workstation_check_in               — birthday (праздничное приветствие «Отметить приход»);
---   workstation_check_in_self          — birthday и sound (настройка звука заведения, 478) для
---                                        приветствия при входе своим ПИНом;
+--   private.ws_birthday_greetings      — кого уже поздравили в этот рабочий день: праздник
+--                                        (заголовок «С днём рождения», конфетти, фанфары) — один раз
+--                                        на человека в день, кто бы ни поздравил первым — вход
+--                                        своим ПИНом или «Отметить приход»; повтор — обычное
+--                                        приветствие. Отметку ставит private.ws_birthday_claim;
+--   workstation_check_in               — birthday (сегодня) и birthdayFirst (праздник сейчас:
+--                                        первая отметка в день рождения и поздравления ещё не было);
+--   workstation_check_in_self          — birthday, birthdayFirst и sound (настройка звука
+--                                        заведения, 478) для приветствия при входе своим ПИНом;
 --   station_home_shift                 — birthday у строки («Смена сейчас» станции, значок торта);
---   public.home_shift_birthdays        — кто из сегодняшней смены именинник, для главной; только
---                                        с schedule.view_all, только рабочая дата заведения
---                                        (перебором дней даты не узнать).
+--   public.home_shift_birthdays(venue) — кто из смены рабочего дня заведения сейчас именинник,
+--                                        для главной; день и окно смен считает сама функция
+--                                        (перебором окон и дней даты не узнать); только с
+--                                        schedule.view_all.
 --
 -- Функции станции принадлежат supabase_admin: применять под ним (проверка в конце).
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 487_staff_birthday_today.sql
 
+-- Без «set search_path»: с ним SQL-функция не встраивается в запрос, а «Смена сейчас» зовёт её на
+-- каждую строку. Внутри только встроенные выражения и pg_catalog.make_date (имя схемы указано
+-- явно), чужой search_path на результат не влияет; функция в private, пользователям не видна.
 create function private.ws_birthday_on(p_born date,p_day date) returns boolean
- language sql immutable set search_path=public,pg_catalog as $$
+ language sql immutable as $$
  select p_born is not null and p_day is not null and (
   (extract(month from p_born)=extract(month from p_day) and extract(day from p_born)=extract(day from p_day))
   -- 29 февраля в невисокосный год — 28-го.
   or (extract(month from p_born)=2 and extract(day from p_born)=29
    and extract(month from p_day)=2 and extract(day from p_day)=28
-   and extract(day from make_date(extract(year from p_day)::int,3,1)-1)=28))
+   and extract(day from pg_catalog.make_date(extract(year from p_day)::int,3,1)-1)=28))
 $$;
 revoke all on function private.ws_birthday_on(date,date) from public,anon,authenticated,service_role;
 -- Владелец — тот же, что у функций станции (на проде supabase_admin, на локальном стенде после
@@ -37,10 +47,40 @@ do $$begin
   (select pg_get_userbyid(proowner) from pg_proc where oid='private.ws_check_in_mark(uuid,uuid,uuid,boolean)'::regprocedure));
 end $$;
 
--- 1. «Отметить приход» (тело 474) + birthday.
+-- Кого уже поздравили: одна строка на человека, заведение и рабочий день. Таблица служебная,
+-- пользователям недоступна; старые строки не нужны, но и не мешают (по строке на именинника в день).
+create table private.ws_birthday_greetings(
+ venue_id uuid not null references public.venues(id) on delete cascade,
+ user_id uuid not null references auth.users(id) on delete cascade,
+ business_date date not null,
+ greeted_at timestamptz not null default now(),
+ primary key(venue_id,user_id,business_date)
+);
+create index ws_birthday_greetings_user_idx on private.ws_birthday_greetings(user_id);
+alter table private.ws_birthday_greetings enable row level security;
+revoke all on private.ws_birthday_greetings from public,anon,authenticated,service_role;
+
+-- Первое поздравление за день: true — праздник сейчас (строка записана), false — уже поздравляли.
+-- Одновременные вызовы решает первичный ключ: праздник достанется одному.
+create function private.ws_birthday_claim(p_venue uuid,p_user uuid,p_day date) returns boolean
+ language plpgsql set search_path=public,pg_catalog as $$
+begin
+ if p_venue is null or p_user is null or p_day is null then return false;end if;
+ insert into private.ws_birthday_greetings(venue_id,user_id,business_date)values(p_venue,p_user,p_day)
+  on conflict do nothing;
+ return found;
+end $$;
+revoke all on function private.ws_birthday_claim(uuid,uuid,date) from public,anon,authenticated,service_role;
+do $$declare o name;begin
+ o:=(select pg_get_userbyid(proowner) from pg_proc where oid='private.ws_check_in_mark(uuid,uuid,uuid,boolean)'::regprocedure);
+ execute format('alter function private.ws_birthday_claim(uuid,uuid,date) owner to %I',o);
+ execute format('alter table private.ws_birthday_greetings owner to %I',o);
+end $$;
+
+-- 1. «Отметить приход» (тело 474) + birthday, birthdayFirst.
 create or replace function public.workstation_check_in(p_station uuid,p_key_hash text,p_pin text,p_ip text) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;begin
+declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;d date;bd boolean;begin
  t:=public.workstation_touch(p_station,p_key_hash,null,p_ip,null);
  if t->>'status'='blocked' then return jsonb_build_object('error','Станция заблокирована');end if;
  if t->>'status' not in('ok','rotate') then return jsonb_build_object('error','Станция не узнана');end if;
@@ -80,6 +120,9 @@ declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;begin
   left join public.schedule_shifts s on s.id=(r->>'shiftId')::uuid and s.venue_id=w.venue_id
   left join public.roles ro on ro.id=s.role_id
   where e.id=p.employee_id;
+ d:=private.crm_venue_today(w.venue_id);
+ -- Только признак: сама дата не отдаётся. У подменного без учётной записи — false.
+ bd:=coalesce(private.ws_birthday_on(x.born,d),false);
  return r||jsonb_build_object(
   'timezone',(select c.tz from private.crm_hall_clock(w.venue_id) c),
   'fullName',x.full_name,
@@ -89,29 +132,33 @@ declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;begin
   'roleName',case when x.starts_at is not null then x.role_name end,
   'lateMinutes',case when x.starts_at is not null and r->>'markedAt' is not null then
     greatest(0,round(extract(epoch from ((r->>'markedAt')::timestamptz-x.starts_at))/60))::int end,
-  -- Только признак: сама дата не отдаётся. У подменного без учётной записи — false.
-  'birthday',coalesce(private.ws_birthday_on(x.born,private.crm_venue_today(w.venue_id)),false));
+  'birthday',bd,
+  -- Праздник — при новой отметке, если сегодня ещё не поздравляли (ни здесь, ни при входе).
+  -- Повторный ПИН («уже отметились») поздравление не тратит.
+  'birthdayFirst',bd and r->>'status'='marked' and private.ws_birthday_claim(w.venue_id,p.user_id,d));
 end $$;
 revoke all on function public.workstation_check_in(uuid,text,text,text) from public,anon,authenticated;
 grant execute on function public.workstation_check_in(uuid,text,text,text) to service_role;
 
--- 2. Вход своим ПИНом (тело 469) + birthday и звук заведения: приветствие входа празднует день
--- рождения и играет фанфары, если в заведении включён «Звук при отметке прихода» (478). Признак —
--- при любом исходе отметки (вход уже открыт), кроме неузнанной станции.
+-- 2. Вход своим ПИНом (тело 469) + birthday, birthdayFirst и звук заведения: приветствие входа
+-- празднует день рождения (если сегодня ещё не поздравляли) и играет фанфары, если в заведении
+-- включён «Звук при отметке прихода» (478). Признак — при любом исходе отметки (вход уже открыт),
+-- кроме неузнанной станции. Отметка идёт первой: её исход праздник не меняет.
 create or replace function public.workstation_check_in_self(p_user uuid,p_station uuid) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
-declare w private.workstations;e uuid;extra jsonb;begin
+declare w private.workstations;e uuid;r jsonb;d date;bd boolean;begin
  select * into w from private.workstations where id=p_station;
  if not found or w.status<>'active' then return jsonb_build_object('status','skipped');end if;
- extra:=jsonb_build_object(
-  'birthday',coalesce((select private.ws_birthday_on(pr.birth_date,private.crm_venue_today(w.venue_id))
-    from public.profiles pr where pr.id=p_user),false),
-  'sound',coalesce((select h.check_in_sound from private.workstation_home h where h.venue_id=w.venue_id),true));
  select pe.id into e from public.payroll_employees pe
   join public.user_venue_roles uvr on uvr.user_id=pe.local_user_id and uvr.venue_id=pe.venue_id and uvr.status='active' and uvr.fired_at is null
   where pe.venue_id=w.venue_id and pe.local_user_id=p_user;
- if e is null then return jsonb_build_object('status','skipped')||extra;end if;
- return private.ws_check_in_mark(w.id,p_user,e,true)||extra;
+ r:=case when e is null then jsonb_build_object('status','skipped') else private.ws_check_in_mark(w.id,p_user,e,true) end;
+ d:=private.crm_venue_today(w.venue_id);
+ bd:=coalesce((select private.ws_birthday_on(pr.birth_date,d) from public.profiles pr where pr.id=p_user),false);
+ return r||jsonb_build_object(
+  'birthday',bd,
+  'birthdayFirst',bd and private.ws_birthday_claim(w.venue_id,p_user,d),
+  'sound',coalesce((select h.check_in_sound from private.workstation_home h where h.venue_id=w.venue_id),true));
 end $$;
 revoke all on function public.workstation_check_in_self(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.workstation_check_in_self(uuid,uuid) to service_role;
@@ -172,36 +219,34 @@ end $$;
 revoke all on function public.station_home_shift() from public,anon,service_role;
 grant execute on function public.station_home_shift() to authenticated;
 
--- 4. Главная: именинники сегодняшней смены — строка «Сегодня на смене день рождения у …».
--- Только тем, кто планирует график (schedule.view_all в заведении), и только за рабочую дату
--- заведения сейчас; окно смен — не шире двух суток. Иначе — пустой список, без ошибки.
-create function public.home_shift_birthdays(p_venue uuid,p_day date,p_from timestamptz,p_to timestamptz) returns jsonb
+-- 4. Главная: именинники смены рабочего дня заведения сейчас — строка «Сегодня на смене день
+-- рождения у …». Рабочий день и окно смен (как у «Смены сейчас», ws_day_bounds) считает сама
+-- функция: вызывающий не выбирает ни дня, ни окна. Только тем, кто планирует график
+-- (schedule.view_all в заведении); без права — пустой список, без ошибки.
+create function public.home_shift_birthdays(p_venue uuid) returns jsonb
  language plpgsql stable security definer set search_path=public,pg_catalog as $$
-begin
- if p_venue is null or p_day is null or p_from is null or p_to is null or p_to<=p_from or p_to-p_from>interval '2 days'
-   or not public.has_venue_permission(p_venue,'schedule.view_all')
-   or p_day<>private.crm_venue_today(p_venue) then
-  return '[]'::jsonb;
- end if;
+declare d date;begin
+ if p_venue is null or not public.has_venue_permission(p_venue,'schedule.view_all') then return '[]'::jsonb;end if;
+ d:=private.crm_venue_today(p_venue);
  return coalesce((select jsonb_agg(jsonb_build_object('userId',x.id,'firstName',x.first_name,'gender',x.gender)
    order by x.first_name,x.id) from(
   select distinct p.id,nullif(trim(p.first_name),'') as first_name,p.gender
-   from public.schedule_shifts s
+   from private.ws_day_bounds(p_venue,d) b
+   join public.schedule_shifts s on s.venue_id=p_venue and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
    join public.profiles p on p.id=s.user_id
-   where s.venue_id=p_venue and s.published and s.starts_at>=p_from and s.starts_at<p_to
-     and private.ws_birthday_on(p.birth_date,p_day)) x),'[]'::jsonb);
+   where private.ws_birthday_on(p.birth_date,d)) x),'[]'::jsonb);
 end $$;
-revoke all on function public.home_shift_birthdays(uuid,date,timestamptz,timestamptz) from public,anon,service_role;
-grant execute on function public.home_shift_birthdays(uuid,date,timestamptz,timestamptz) to authenticated;
+revoke all on function public.home_shift_birthdays(uuid) from public,anon,service_role;
+grant execute on function public.home_shift_birthdays(uuid) to authenticated;
 
 -- Проверка (как в 471/474). REVOKE/GRANT от не-владельца молча ничего не меняют; PL/pgSQL
 -- связывает вызовы поздно — применённая не тем пользователем миграция пройдёт, а функции упадут
 -- с «permission denied».
 do $$declare o name;f text;tb text;fn text;begin
  foreach fn in array array['public.workstation_check_in(uuid,text,text,text)','public.workstation_check_in_self(uuid,uuid)',
-  'public.station_home_shift()','public.home_shift_birthdays(uuid,date,timestamptz,timestamptz)'] loop
+  'public.station_home_shift()','public.home_shift_birthdays(uuid)'] loop
   select pg_get_userbyid(proowner) into o from pg_proc where oid=fn::regprocedure;
-  foreach f in array array['private.ws_birthday_on(date,date)','private.crm_venue_today(uuid)'] loop
+  foreach f in array array['private.ws_birthday_on(date,date)','private.crm_venue_today(uuid)','private.ws_birthday_claim(uuid,uuid,date)','private.ws_day_bounds(uuid,date)'] loop
    if not has_function_privilege(o,f,'execute') then
     raise exception 'Владелец % (%) не может вызвать %: применяйте 487 под supabase_admin',fn,o,f;end if;
   end loop;
@@ -229,7 +274,7 @@ do $$declare o name;f text;tb text;fn text;begin
   if not has_function_privilege(o,f,'execute') then
    raise exception 'Владелец station_home_shift (%) не может вызвать %: применяйте 487 под supabase_admin',o,f;end if;
  end loop;
- select pg_get_userbyid(proowner) into o from pg_proc where oid='public.home_shift_birthdays(uuid,date,timestamptz,timestamptz)'::regprocedure;
+ select pg_get_userbyid(proowner) into o from pg_proc where oid='public.home_shift_birthdays(uuid)'::regprocedure;
  if not has_function_privilege(o,'public.has_venue_permission(uuid,text)','execute')
    or not has_table_privilege(o,'public.schedule_shifts','select') then
   raise exception 'Владелец home_shift_birthdays (%) без прав на проверку права или смены: применяйте 487 под supabase_admin',o;end if;
@@ -246,11 +291,15 @@ do $$declare o name;f text;tb text;fn text;begin
    or has_function_privilege('service_role','public.station_home_shift()','execute')
    or not has_function_privilege('authenticated','public.station_home_shift()','execute') then
   raise exception 'station_home_shift: права не применились';end if;
- if has_function_privilege('anon','public.home_shift_birthdays(uuid,date,timestamptz,timestamptz)','execute')
-   or has_function_privilege('service_role','public.home_shift_birthdays(uuid,date,timestamptz,timestamptz)','execute')
-   or not has_function_privilege('authenticated','public.home_shift_birthdays(uuid,date,timestamptz,timestamptz)','execute') then
+ if has_function_privilege('anon','public.home_shift_birthdays(uuid)','execute')
+   or has_function_privilege('service_role','public.home_shift_birthdays(uuid)','execute')
+   or not has_function_privilege('authenticated','public.home_shift_birthdays(uuid)','execute') then
   raise exception 'home_shift_birthdays: права не применились';end if;
  if has_function_privilege('anon','private.ws_birthday_on(date,date)','execute')
    or has_function_privilege('authenticated','private.ws_birthday_on(date,date)','execute') then
   raise exception 'ws_birthday_on: права не применились';end if;
+ if has_function_privilege('authenticated','private.ws_birthday_claim(uuid,uuid,date)','execute')
+   or has_table_privilege('authenticated','private.ws_birthday_greetings','select')
+   or has_table_privilege('service_role','private.ws_birthday_greetings','select') then
+  raise exception 'ws_birthday_greetings: права не применились';end if;
 end $$;

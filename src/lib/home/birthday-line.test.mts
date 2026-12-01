@@ -14,6 +14,29 @@ test("родительный падеж имени: «у Никиты», «у А
   assert.equal(genitiveFirstName("Игорь", "male"), "Игоря");
   assert.equal(genitiveFirstName("Любовь", "female"), "Любови");
   assert.equal(genitiveFirstName(" Никита ", null), "Никиты");
+  assert.equal(genitiveFirstName("Дарья", "female"), "Дарьи");
+  assert.equal(genitiveFirstName("Наташа", "female"), "Наташи");
+  assert.equal(genitiveFirstName("Арсений", "male"), "Арсения");
+  assert.equal(genitiveFirstName("Артём", "male"), "Артёма");
+  assert.equal(genitiveFirstName("Нинель", "female"), "Нинели");
+});
+
+test("беглая гласная: Павел → Павла, Лев → Льва, Пётр → Петра", () => {
+  assert.equal(genitiveFirstName("Павел", "male"), "Павла");
+  assert.equal(genitiveFirstName("Лев", "male"), "Льва");
+  assert.equal(genitiveFirstName("Пётр", "male"), "Петра");
+  assert.equal(genitiveFirstName("Петр", "male"), "Петра");
+  // Незнакомые мужские имена на -ел / -ев / -ок / -ец — не угадываем.
+  assert.equal(genitiveFirstName("Савел", "male"), null);
+  assert.equal(genitiveFirstName("Марек", "male"), null);
+  assert.equal(birthdayLine([{ name: "Павел", gender: "male" }]), "Сегодня на смене день рождения у Павла");
+  assert.equal(
+    birthdayLine([
+      { name: "Савел", gender: "male" },
+      { name: "Лев", gender: "male" },
+    ]),
+    "Сегодня на смене день рождения: Савел, Лев",
+  );
 });
 
 test("имя, которое не склоняем уверенно, — null", () => {

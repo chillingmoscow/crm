@@ -9,7 +9,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -58,16 +58,20 @@ import {
 } from "@/components/crm/guest-card";
 import { cn } from "@/lib/utils";
 import { formatDateCell } from "@/lib/format/date";
+import { formatPhoneDisplay } from "@/lib/format/phone";
 import {
   defaultGuestRules,
   type GuestList,
-  type Guest,
+  type GuestListRow,
+  type GuestAbsent,
   type GuestFilters,
   type GuestConfiguration,
 } from "@/lib/guests/types";
+import { guestQrStatsLines, guestReadLive, guestReadPollDelay, guestReadProgress } from "@/lib/guests/read-progress";
 import {
   loadGuests as loadGuestsAction,
   guestConfiguration as guestConfigurationAction,
+  guestPhoneMatchCount as guestPhoneMatchCountAction,
   saveGuestRules as saveGuestRulesAction,
   readGuests as readGuestsAction,
 } from "./actions";
@@ -82,47 +86,65 @@ const saveGuestRules = async (...a: Parameters<typeof saveGuestRulesAction>) =>
   unwrapAction(await saveGuestRulesAction(...a));
 const readGuests = async (...a: Parameters<typeof readGuestsAction>) =>
   unwrapAction(await readGuestsAction(...a));
-const dateTime = (v: string) =>
-  new Date(v).toLocaleString("ru-RU", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+/** Дата и время в поясе заведения (как время задания «Обновить базу»); пояса нет — браузера. */
+const dateTime = (v: string, timeZone?: string | null) => {
+  const opts: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+  try {
+    return new Date(v).toLocaleString("ru-RU", timeZone ? { ...opts, timeZone } : opts);
+  } catch {
+    return new Date(v).toLocaleString("ru-RU", opts);
+  }
+};
 // ── Столбцы списка ───────────────────────────────────────────
 
-type ColKey = "photo" | "name" | "group" | "discount" | "birthday" | "since" | "updated";
+type ColKey =
+  | "photo"
+  | "name"
+  | "phone"
+  | "group"
+  | "discount"
+  | "checks"
+  | "lastVisit"
+  | "regular"
+  | "birthday"
+  | "since"
+  | "updated";
 type SortKey = GuestFilters["sort"];
 
 const labels: Record<ColKey, string> = {
   photo: "Фото",
   name: "Гость",
+  phone: "Телефон",
   group: "Группа",
   discount: "Скидка",
+  checks: "Чеков",
+  lastVisit: "Последний визит",
+  regular: "Постоянный",
   birthday: "День рождения",
   since: "С нами с",
   updated: "Обновлено",
 };
-const columnConfig = [
+/** Столбцы списка; «Телефон» — только с правом на подробности (без него номера нет в ответе). */
+const allColumns = [
   { id: "photo", defaultSize: 72 },
-  { id: "name", defaultSize: 300 },
-  { id: "group", defaultSize: 220 },
-  { id: "discount", defaultSize: 110 },
+  { id: "name", defaultSize: 260 },
+  { id: "phone", defaultSize: 180 },
+  { id: "group", defaultSize: 180 },
+  { id: "discount", defaultSize: 100 },
+  { id: "checks", defaultSize: 100 },
+  { id: "lastVisit", defaultSize: 160 },
+  { id: "regular", defaultSize: 130 },
   { id: "birthday", defaultSize: 170 },
   { id: "since", defaultSize: 130 },
   { id: "updated", defaultSize: 150, defaultVisible: false },
 ];
+const columnsWithoutPhone = allColumns.filter((c) => c.id !== "phone");
 /** Столбцы, по которым сортирует сервер (id столбца = ключ сортировки). */
-const sortFields: SortKey[] = ["name", "group", "birthday", "since", "updated"];
+const sortFields: SortKey[] = ["name", "group", "checks", "lastVisit", "birthday", "since", "updated"];
 const pageSizes = [25, 50, 100] as const;
-
-function guestSource(g: Guest) {
-  return g.data.sourceMissing
-    ? "Нет в Quick Resto"
-    : g.data.regular
-      ? "Постоянный гость"
-      : g.qrId
-        ? "Quick Resto"
-        : "Карточка заведения";
-}
+/** «Да / нет / все» фильтров-отметок: значение чипа ↔ параметр списка. */
+type YesNo = "" | "yes" | "no";
+const yesNo = (v: YesNo): boolean | null => (v === "yes" ? true : v === "no" ? false : null);
 /** Заглушка настроек гостей, пока они загружаются. */
 function SettingsSkeleton() {
   return (
@@ -136,10 +158,17 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList; phoneMatches?: number }) {
-  const st = useTableState({ tableId: "crm.guests", columns: columnConfig });
+export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }: { initial: GuestList; phoneMatches?: number }) {
+  // Право на подробности не меняется, пока открыт список: набор столбцов — постоянная ссылка.
+  const st = useTableState({
+    tableId: "crm.guests",
+    columns: initial.canDetails ? allColumns : columnsWithoutPhone,
+  });
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
+    [regularFilter, setRegularFilter] = useState<YesNo>(""),
+    [absentFilter, setAbsentFilter] = useState<GuestAbsent>(""),
+    [notesFilter, setNotesFilter] = useState<YesNo>(""),
     [archived, setArchived] = useState(false),
     [filtersOpen, setFiltersOpen] = useState(false),
     // Сколько гостей в разделе без условий: счётчик у заголовка «N из M».
@@ -160,17 +189,77 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
       size: pageSize,
       sort: (sort?.id as SortKey | undefined) ?? "name",
       desc: sort?.desc ?? false,
+      regular: yesNo(regularFilter),
+      absent: absentFilter,
+      // Без права на подробности фильтра нет (база его и не применит).
+      hasNotes: initial.canDetails ? yesNo(notesFilter) : null,
     }),
-    [st.search, group, birthdayFilter, archived, st.pagination.pageIndex, pageSize, sort?.id, sort?.desc],
+    [
+      st.search,
+      group,
+      birthdayFilter,
+      archived,
+      st.pagination.pageIndex,
+      pageSize,
+      sort?.id,
+      sort?.desc,
+      regularFilter,
+      absentFilter,
+      notesFilter,
+      initial.canDetails,
+    ],
   );
   const [data, setData] = useState(initial),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
     [config, setConfig] = useState<GuestConfiguration | null>(null),
+    // Задание чтения из Quick Resto, за которым следит список (отдельно от формы настроек:
+    // форма сбрасывается при открытии и может не загрузиться, а слежение — продолжается).
+    [watchJob, setWatchJob] = useState<GuestConfiguration["job"]>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
-    [rulesReason, setRulesReason] = useState("");
+    [rulesReason, setRulesReason] = useState(""),
+    // Пары «Совпадений телефона» появляются после чтения Quick Resto: число перечитывается
+    // вместе со списком, когда задание закончилось, и раз в 4 минуты (только владельцу).
+    [phoneMatches, setPhoneMatches] = useState(initialPhoneMatches);
+  const refreshPhoneMatches = useCallback(() => {
+    if (!initial.canConfigure) return;
+    void guestPhoneMatchCountAction(initial.venueId)
+      .then((r) => {
+        if (r.ok) setPhoneMatches(r.data);
+      })
+      .catch(() => {});
+  }, [initial.canConfigure, initial.venueId]);
+  /** Свежее состояние чтения из Quick Resto — в настройки, не трогая форму правил. */
+  const patchConfig = useCallback((next: GuestConfiguration) => {
+    setConfig((old) =>
+      old
+        ? {
+            ...old,
+            job: next.job,
+            checkedAt: next.checkedAt,
+            rows: next.rows,
+            groups: next.groups,
+            timezone: next.timezone,
+            qrStats: next.qrStats,
+          }
+        : old,
+    );
+  }, []);
+  /** То же и в слежение: состояние задания из опроса или после действия в настройках. */
+  const applyJob = useCallback(
+    (next: GuestConfiguration) => {
+      setWatchJob(next.job);
+      patchConfig(next);
+    },
+    [patchConfig],
+  );
+  /** Задание, замеченное мимоходом (открытие списка, перечитывание раз в 4 минуты): начать
+   * следить за ним, только если сейчас не следим за идущим — его состояние ведёт опрос. */
+  const noticeJob = useCallback((job: GuestConfiguration["job"]) => {
+    setWatchJob((old) => (guestReadLive(old) ? old : job));
+  }, []);
   const listSequence = useRef(0);
   const params = useSearchParams(),
     router = useRouter();
@@ -183,7 +272,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
         if (seq === listSequence.current) {
           setData(next);
           setError("");
-          if (!f.search.trim() && !f.group && !f.birthday)
+          if (!f.search.trim() && !f.group && !f.birthday && f.regular == null && !f.absent && f.hasNotes == null)
             setBaseTotal((old) => ({
               ...old,
               [f.archived ? "archive" : "active"]: next.total,
@@ -232,12 +321,24 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
   });
   const { startCreate } = card;
   // Раз в 4 минуты список перечитывается (открытую карточку перечитывает `useGuestCard`).
+  // Владельцу заодно перечитывается состояние «Обновить базу»: задание, запущенное с другого
+  // устройства уже после открытия списка, тоже начинает отслеживаться.
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh(filters);
+      if (document.visibilityState !== "visible") return;
+      void refresh(filters);
+      if (initial.canConfigure) {
+        refreshPhoneMatches();
+        void guestConfiguration(initial.venueId)
+          .then((next) => {
+            patchConfig(next);
+            noticeJob(next.job);
+          })
+          .catch(() => {});
+      }
     }, 240000);
     return () => clearInterval(timer);
-  }, [refresh, filters]);
+  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches]);
   const settingsDirty =
     !!config &&
     JSON.stringify(rules) !==
@@ -254,11 +355,14 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     st.setSorting(next.slice(-1));
     firstPage();
   };
-  const hasFilters = !!group || !!birthdayFilter;
+  const hasFilters = !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter;
   const isFiltered = hasFilters || !!st.search.trim();
   const resetConditions = () => {
     setGroup("");
     setBirthdayFilter("");
+    setRegularFilter("");
+    setAbsentFilter("");
+    setNotesFilter("");
     st.setSearch("");
     st.setSorting([]);
     firstPage();
@@ -276,10 +380,14 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     if (data.canManage) startCreate();
   }, [createRequested, data.canManage, router, startCreate]);
   async function settings() {
+    // Заготовка, прочитанная при открытии списка, — только для слежения за заданием: правила
+    // в форме — из свежего ответа, до него — заглушка.
+    setConfig(null);
     setSettingsOpen(true);
     try {
       const c = await guestConfiguration(initial.venueId);
       setConfig(c);
+      setWatchJob(c.job);
       setRules(c.versions[0]?.config ?? defaultGuestRules);
       setRulesReason("");
     } catch (e) {
@@ -289,35 +397,75 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
       setSettingsOpen(false);
     }
   }
+  // Владельцу: идёт ли уже «Обновить базу» (например, запущено до перезагрузки страницы) —
+  // чтобы обновить список, когда задание закончится. Форму настроек этот ответ не трогает:
+  // её заполняет только открытие панели (`settings`), иначе ответ, пришедший позже открытия,
+  // на миг показал бы правила по умолчанию и затёр бы правку.
   useEffect(() => {
-    if (
-      !settingsOpen ||
-      !config ||
-      !["pending", "running"].includes(config.job?.state ?? "")
-    )
-      return;
-    const timer = setInterval(() => {
-      void guestConfiguration(initial.venueId)
-        .then((next) => {
-          setConfig((old) =>
-            old
-              ? {
-                  ...old,
-                  job: next.job,
-                  checkedAt: next.checkedAt,
-                  rows: next.rows,
-                  groups: next.groups,
-                }
-              : old,
-          );
-          if (next.job?.state === "done") void refresh(filters);
-        })
-        .catch(() => {});
-    }, 4000);
-    return () => clearInterval(timer);
-  }, [settingsOpen, config, initial.venueId, refresh, filters]);
+    if (!initial.canConfigure) return;
+    let live = true;
+    guestConfiguration(initial.venueId)
+      .then((c) => {
+        if (!live) return;
+        noticeJob(c.job);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [initial.canConfigure, initial.venueId, noticeJob]);
+  // Пока задание идёт, раз в 10 с читаем его состояние — и при закрытой панели; задание ждёт
+  // повтора после сбоя — следующее чтение ко времени повтора. Закончилось — список
+  // перечитывается один раз; при закрытой панели — ещё и всплывающее сообщение. Запросы не
+  // накладываются: пока предыдущий не ответил, следующий не уходит.
+  const jobLive = guestReadLive(watchJob);
+  const settingsOpenRef = useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const watchJobRef = useRef(watchJob);
+  watchJobRef.current = watchJob;
+  const jobPolling = useRef(false);
+  useEffect(() => {
+    if (!jobLive) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (job: GuestConfiguration["job"]) => {
+      timer = setTimeout(() => void poll(), guestReadPollDelay(job));
+    };
+    const poll = async () => {
+      if (stopped) return;
+      if (document.visibilityState !== "visible" || jobPolling.current) return schedule(watchJobRef.current);
+      jobPolling.current = true;
+      try {
+        const next = await guestConfiguration(initial.venueId);
+        if (stopped) return;
+        if (guestReadLive(next.job)) {
+          applyJob(next);
+          return schedule(next.job);
+        }
+        void refresh(filtersRef.current);
+        refreshPhoneMatches();
+        if (!settingsOpenRef.current) {
+          if (next.job?.state === "done") toast.success("База гостей обновлена");
+          else if (next.job?.state === "error") toast.error(next.job.error ?? "Не удалось обновить базу гостей");
+        }
+        // Задание закончилось: слежение останавливается вместе с этим эффектом.
+        applyJob(next);
+      } catch {
+        if (!stopped) schedule(watchJobRef.current);
+      } finally {
+        jobPolling.current = false;
+      }
+    };
+    schedule(watchJobRef.current);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [jobLive, initial.venueId, refresh, applyJob, refreshPhoneMatches]);
+  const progress = guestReadProgress(config?.job, config?.timezone);
+  const qrLines = config?.checkedAt ? guestQrStatsLines(config.qrStats, config.rows, config.timezone) : [];
 
-  const columns: ColumnDef<Guest>[] = [
+  const columns: ColumnDef<GuestListRow>[] = [
     {
       id: "photo",
       header: labels.photo,
@@ -343,17 +491,31 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
             >
               {g.data.name}
             </Link>
-            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-              {guestSource(g)}
-            </span>
           </div>
         );
       },
     },
+    ...(initial.canDetails
+      ? [
+          {
+            id: "phone",
+            header: labels.phone,
+            size: 180,
+            // Номер целиком («+7 (985) 123-98-76»): уже не сжимаем, даже когда столбцов много.
+            minSize: 170,
+            cell: ({ row }) =>
+              row.original.phone ? (
+                <span className="whitespace-nowrap tabular-nums">{formatPhoneDisplay(row.original.phone)}</span>
+              ) : (
+                EMPTY
+              ),
+          } satisfies ColumnDef<GuestListRow>,
+        ]
+      : []),
     {
       id: "group",
       header: labels.group,
-      size: 220,
+      size: 180,
       minSize: 120,
       cell: ({ row }) => {
         const title = row.original.data.groupTitle;
@@ -375,6 +537,46 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
         row.original.data.discountPercent != null
           ? `${row.original.data.discountPercent}%`
           : EMPTY,
+    },
+    {
+      // Чеки с картой гостя у клиента Quick Resto этого заведения; пусто — связи нет или
+      // чеки ещё не прочитаны целиком.
+      id: "checks",
+      header: labels.checks,
+      size: 100,
+      minSize: 90,
+      cell: ({ row }) =>
+        row.original.checks != null ? row.original.checks.toLocaleString("ru-RU") : EMPTY,
+    },
+    {
+      // Самая поздняя из дат: визит по резерву, чек Quick Resto, «Последний визит» из Notion.
+      id: "lastVisit",
+      header: labels.lastVisit,
+      size: 160,
+      minSize: 150,
+      cell: ({ row }) => {
+        const value = formatDateCell(row.original.lastVisitAt);
+        return value ? <span className="tabular-nums">{value}</span> : EMPTY;
+      },
+    },
+    {
+      id: "regular",
+      header: labels.regular,
+      size: 130,
+      minSize: 110,
+      cell: ({ row }) =>
+        row.original.regular ? (
+          <span
+            role="img"
+            aria-label="Постоянный гость"
+            data-tip="Постоянный гость"
+            className="inline-flex text-violet-700 dark:text-violet-400 [&_svg]:size-4"
+          >
+            <Gem />
+          </span>
+        ) : (
+          EMPTY
+        ),
     },
     {
       id: "birthday",
@@ -582,6 +784,53 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
             ]}
           />
         )}
+        {(filtersOpen || !!regularFilter) && (
+          <TableFilterChip
+            label="Постоянный гость"
+            value={regularFilter}
+            onChange={(v) => {
+              setRegularFilter(v as YesNo);
+              firstPage();
+            }}
+            options={[
+              { value: "", label: "Все гости" },
+              { value: "yes", label: "Постоянные гости" },
+              { value: "no", label: "Не постоянные" },
+            ]}
+          />
+        )}
+        {(filtersOpen || !!absentFilter) && (
+          <TableFilterChip
+            label="Давно не был"
+            value={absentFilter}
+            onChange={(v) => {
+              setAbsentFilter(v as GuestAbsent);
+              firstPage();
+            }}
+            options={[
+              { value: "", label: "Все гости" },
+              { value: "30", label: "30 дней и дольше" },
+              { value: "60", label: "60 дней и дольше" },
+              { value: "90", label: "90 дней и дольше" },
+              { value: "never", label: "Не был ни разу" },
+            ]}
+          />
+        )}
+        {data.canDetails && (filtersOpen || !!notesFilter) && (
+          <TableFilterChip
+            label="Есть заметки"
+            value={notesFilter}
+            onChange={(v) => {
+              setNotesFilter(v as YesNo);
+              firstPage();
+            }}
+            options={[
+              { value: "", label: "Все гости" },
+              { value: "yes", label: "Есть заметки" },
+              { value: "no", label: "Без заметок" },
+            ]}
+          />
+        )}
       </TableConditions>
       {error && (
         <div
@@ -659,7 +908,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
               sorting={st.sorting}
               onSortingChange={changeSorting}
               sortable={sortFields}
-              numeric={["discount"]}
+              numeric={["discount", "checks"]}
               onRowClick={(row) => router.push(guestHref(row.original.id))}
               empty={null}
               mobile={{
@@ -722,7 +971,9 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
                       rules,
                       rulesReason,
                     );
-                    setConfig(await guestConfiguration(initial.venueId));
+                    const c = await guestConfiguration(initial.venueId);
+                    setConfig(c);
+                    setWatchJob(c.job);
                     setRulesReason("");
                     toast.success("Настройки сохранены");
                   } catch (e) {
@@ -746,34 +997,62 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
               <div className="text-sm">
                 <p className="text-muted-foreground">
                   {config.checkedAt
-                    ? `${config.rows.toLocaleString("ru-RU")} гостей · ${dateTime(config.checkedAt)}`
+                    ? `${config.rows.toLocaleString("ru-RU")} гостей · ${dateTime(config.checkedAt, config.timezone)}`
                     : "База ещё не загружена"}
                 </p>
-                <p className="mt-2 text-muted-foreground">
-                  {config.job?.state === "error"
-                    ? config.job.error
-                    : config.job?.state === "pending" ||
-                        config.job?.state === "running"
-                      ? `Обновление: ${config.job.phase === "verify" ? "проверка" : config.job.phase === "publish" ? "сохранение" : "чтение"}, ${config.job.cursor} гостей`
-                      : "Группа и скидка обновляются из Quick Resto."}
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={cn(
+                    "mt-2",
+                    progress?.tone === "error" ? "text-destructive" : "text-muted-foreground",
+                  )}
+                >
+                  {progress?.text ?? "Группа и скидка обновляются из Quick Resto."}
                 </p>
+                {qrLines.length > 0 && (
+                  <ul className="mt-2 space-y-0.5 text-muted-foreground">
+                    {qrLines.map((line) => (
+                      <li key={line}>{line}</li>
+                    ))}
+                  </ul>
+                )}
                 <Button
                   className="mt-3"
                   variant="outline"
-                  disabled={
-                    saving ||
-                    ["pending", "running"].includes(config.job?.state ?? "")
-                  }
+                  disabled={saving || guestReadLive(config.job)}
                   onClick={async () => {
                     setSaving(true);
                     try {
                       await readGuests(initial.venueId);
-                      setConfig(await guestConfiguration(initial.venueId));
-                      toast.success("Обновление запущено");
                     } catch (e) {
                       toast.error(
                         e instanceof Error ? e.message : "Не удалось запустить",
                       );
+                      setSaving(false);
+                      return;
+                    }
+                    // Задание уже в очереди: дальше — только его состояние. Не прочиталось —
+                    // это не сбой запуска: слежение начинается с «в очереди», опрос уточнит.
+                    toast.success("Обновление запущено");
+                    try {
+                      applyJob(await guestConfiguration(initial.venueId));
+                    } catch {
+                      const fallback: GuestConfiguration["job"] = {
+                        state: "pending",
+                        phase: "first",
+                        cursor: 0,
+                        error: null,
+                        queuedAt: new Date().toISOString(),
+                        started: false,
+                        read: null,
+                        total: null,
+                        saving: null,
+                        retryAt: null,
+                        finishedAt: null,
+                      };
+                      setWatchJob((old) => (guestReadLive(old) ? old : fallback));
+                      setConfig((old) => (old && !guestReadLive(old.job) ? { ...old, job: fallback } : old));
                     } finally {
                       setSaving(false);
                     }
@@ -788,17 +1067,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
                   onClick={() =>
                     void guestConfiguration(initial.venueId)
                       .then((next) => {
-                        setConfig((old) =>
-                          old
-                            ? {
-                                ...old,
-                                job: next.job,
-                                checkedAt: next.checkedAt,
-                                rows: next.rows,
-                                groups: next.groups,
-                              }
-                            : old,
-                        );
+                        applyJob(next);
                         void refresh(filters);
                       })
                       .catch(() => toast.error("Не удалось проверить обновление"))
@@ -807,25 +1076,32 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
                   Проверить
                 </Button>
               </div>
-              <div className="flex items-center justify-between">
-                <Label htmlFor="guest-auto">Обновлять автоматически</Label>
-                <Switch
-                  id="guest-auto"
-                  checked={rules.autoRead}
-                  onCheckedChange={(autoRead) =>
-                    setRules((r) => ({
-                      ...r,
-                      autoRead,
-                      ...(!autoRead
-                        ? {
-                            birthdayToday: false,
-                            birthdayUpcoming: false,
-                            groupTransitions: false,
-                          }
-                        : {}),
-                    }))
-                  }
-                />
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="guest-auto">Обновлять автоматически</Label>
+                  <Switch
+                    id="guest-auto"
+                    checked={rules.autoRead}
+                    onCheckedChange={(autoRead) =>
+                      setRules((r) => ({
+                        ...r,
+                        autoRead,
+                        ...(!autoRead
+                          ? {
+                              birthdayToday: false,
+                              birthdayUpcoming: false,
+                              groupTransitions: false,
+                            }
+                          : {}),
+                      }))
+                    }
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {rules.autoRead
+                    ? "Включено: база обновляется из Quick Resto с интервалом ниже, а в фоне читаются даты регистрации и чеки клиентов."
+                    : "Выключено: Quick Resto в фоне не опрашивается — база обновляется только кнопкой «Обновить базу», даты регистрации и чеки клиентов не читаются."}
+                </p>
               </div>
               <Field label="Интервал обновления, минут">
                 <Input
@@ -949,7 +1225,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
                       last={index === config.versions.length - 1}
                       avatar={<DrawerAvatar name={v.actor_name} />}
                       title={`Версия ${v.version}`}
-                      meta={`${v.actor_name} · ${dateTime(v.created_at)}`}
+                      meta={`${v.actor_name} · ${dateTime(v.created_at, config.timezone)}`}
                     >
                       <p>{v.reason}</p>
                     </DrawerTimelineItem>

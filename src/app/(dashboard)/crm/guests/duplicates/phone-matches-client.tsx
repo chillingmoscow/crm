@@ -290,7 +290,9 @@ function Side({ guest }: { guest: GuestPhoneMatchSide }) {
           {guest.data.groupTitle ?? (guest.qrId != null ? "Без группы" : EMPTY)}
         </Fact>
         <Fact label="С нами с">{since ?? EMPTY}</Fact>
-        <Fact label="Визиты">{guest.visits > 0 ? countRu(guest.visits, "визит", "визита", "визитов") : "не было"}</Fact>
+        {/* Считаются только резервы (seated/finished): чеки Quick Resto и визиты из Notion сюда не
+            входят — подпись «Визиты» вводила бы в заблуждение у гостя с чеками. */}
+        <Fact label="Резервы">{guest.visits > 0 ? countRu(guest.visits, "резерв", "резерва", "резервов") : "не было"}</Fact>
         <Fact label="День рождения">{birthday === "—" ? EMPTY : birthday}</Fact>
         <Fact label="Анкета">{profile.length ? profile.join(", ") : EMPTY}</Fact>
       </dl>

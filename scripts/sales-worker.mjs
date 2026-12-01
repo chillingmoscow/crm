@@ -37,6 +37,8 @@ while (!stopping) {
         (stats.cashMovementSlices && !stats.cashMovementErrors) ||
         (stats.nativeFinanceSlices && !stats.nativeFinanceErrors) ||
         (stats.guestSlices && !stats.guestErrors) ||
+        // Ручное «Обновить базу» гостей вне очереди — следующая часть сразу.
+        (stats.guestManualSlices && !stats.guestManualErrors) ||
         ((stats.supplySlices || stats.supplyPending) && !stats.supplyErrors) ||
         // Тик сверки номенклатуры пропускает очереди — следующий сразу.
         stats.nomenclatureRuns ||
@@ -91,6 +93,10 @@ while (!stopping) {
       if (stats.guestSlices || stats.guestErrors)
         console.log(
           `Гости: частей ${stats.guestSlices}, ошибок ${stats.guestErrors}`,
+        );
+      if (stats.guestManualSlices || stats.guestManualErrors)
+        console.log(
+          `Гости (вне очереди): частей ${stats.guestManualSlices}, ошибок ${stats.guestManualErrors}`,
         );
       if (stats.nativeFinanceSlices || stats.nativeFinanceErrors)
         console.log(

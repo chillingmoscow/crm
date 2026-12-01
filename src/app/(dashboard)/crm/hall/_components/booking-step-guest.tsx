@@ -9,9 +9,8 @@ import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatPhoneDisplay } from "@/lib/format/phone";
-import { countRu } from "@/lib/format/plural";
 import { contactValid, newGuestFromQuery, type BookingGuest, type ContactKind } from "@/lib/hall/booking";
-import type { GuestHit } from "@/lib/hall/map";
+import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { searchGuests } from "./hall-actions";
@@ -32,8 +31,6 @@ function favText(g: GuestHit, tables: HallTable[]): string | null {
   if (!codes.length) return null;
   return `${codes.length > 1 ? "любимые столы" : "любимый стол"} ${codes.join(", ")}`;
 }
-
-const visitsText = (g: GuestHit) => (g.stats.visits ? countRu(g.stats.visits, "визит", "визита", "визитов") : "новый гость");
 
 /**
  * Шаг «Гость»: поиск по имени, телефону или @логину; в подсказках всегда
@@ -236,7 +233,7 @@ function GuestCombobox({
                 <GuestMarks guest={g} />
               </span>
               <span className="block truncate text-xs text-muted-foreground">
-                {[g.phone && formatPhoneDisplay(g.phone), visitsText(g), favText(g, tables)].filter(Boolean).join(" · ")}
+                {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats), favText(g, tables)].filter(Boolean).join(" · ")}
               </span>
             </span>
             {g.flags.oftenLate && (
@@ -378,7 +375,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
         <div className="truncate text-xs text-muted-foreground">
           {[
             guest.phone ? formatPhoneDisplay(guest.phone) : guest.hasPhone ? null : "контакт не указан",
-            visitsText(guest),
+            guestVisitsText(guest.stats),
             guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group,
           ].filter(Boolean).join(" · ")}
         </div>

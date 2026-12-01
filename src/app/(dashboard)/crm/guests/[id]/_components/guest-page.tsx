@@ -44,6 +44,7 @@ import {
   guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
   loadGuestGameSuggestions as loadGuestGameSuggestionsAction,
+  loadGuestVisits as loadGuestVisitsAction,
   mergeGuests as mergeGuestsAction,
   removeGuestNotionPref as removeGuestNotionPrefAction,
   saveGuest as saveGuestAction,
@@ -89,8 +90,8 @@ function localToday() {
 export function GuestPage({
   initial,
   venueId,
-  visits,
-  visitsError,
+  visits: initialVisits,
+  visitsError: initialVisitsError,
   canBook,
   initialTab,
 }: {
@@ -106,6 +107,10 @@ export function GuestPage({
     history: initial.history.slice(0, HISTORY_PAGE),
   }));
   const [historyMore, setHistoryMore] = useState(initial.history.length > HISTORY_PAGE);
+  // Визиты — в состоянии: объединение меняет их состав, и страница перечитывает их
+  // действием сама (серверный рендер при открытии их больше не обновит).
+  const [visits, setVisits] = useState<GuestVisits | null>(initialVisits);
+  const [visitsError, setVisitsError] = useState<string | null>(initialVisitsError);
   const [loadingMore, setLoadingMore] = useState(false);
   const [draft, setDraft] = useState<GuestEditable>(() => draftOf(initial));
   // Форма держит имя и фамилию у себя: после «Отменить» и сохранения она собирается заново.
@@ -175,22 +180,35 @@ export function GuestPage({
   const sinceFull = formatDateCell(sinceDate);
   const bookHref = canBook && !guest.archived ? `/crm/hall?create=reservation&guest=${guest.id}` : null;
 
-  /** Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»). */
+  /**
+   * Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»).
+   * `withVisits` — перечитать и визиты: их состав меняет только объединение.
+   */
   const reload = useCallback(
-    async (resetForm: boolean) => {
+    async (resetForm: boolean, withVisits = false) => {
       // Гость изменился: карточки, предзагруженные «Резервами» при наведении, уже старые.
       forgetPrefetchedGuests();
       const seq = ++reloadSeq.current;
       if (resetForm) resetPending.current = true;
       let next: GuestDetail;
+      let nextVisits: ActionResult<GuestVisits> | null;
       try {
-        next = await unwrap(loadGuestAction(venueId, guest.id));
+        [next, nextVisits] = await Promise.all([
+          unwrap(loadGuestAction(venueId, guest.id)),
+          withVisits ? loadGuestVisitsAction(venueId, guest.id).catch(() => null) : Promise.resolve(null),
+        ]);
       } catch (e) {
         // Не перечитали — сброс формы не переносится на следующее перечитывание (там уже новые правки).
         if (seq === reloadSeq.current) resetPending.current = false;
         throw e;
       }
       if (seq !== reloadSeq.current) return next;
+      if (nextVisits) {
+        if (nextVisits.ok) {
+          setVisits(nextVisits.data);
+          setVisitsError(null);
+        } else setVisitsError(nextVisits.error);
+      }
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
       if (resetPending.current) {
@@ -351,9 +369,9 @@ export function GuestPage({
     try {
       await unwrap(mergeGuestsAction({ venue: venueId, ...input }));
     } catch (e) {
-      // Ответ мог потеряться, а объединение — пройти: карточка перечитывается при любой
-      // ошибке. Если эта карточка ушла в архив, на странице это будет видно сразу.
-      void reload(false).catch(() => {});
+      // Ответ мог потеряться, а объединение — пройти: карточка и визиты перечитываются при
+      // любой ошибке. Если эта карточка ушла в архив, на странице это будет видно сразу.
+      void reload(false, true).catch(() => {});
       throw e;
     }
     forgetPrefetchedGuests();
@@ -364,7 +382,8 @@ export function GuestPage({
       return;
     }
     try {
-      await reload(true);
+      // Резервы второй карточки теперь у этой: визиты, сводка и предпочтения — заново.
+      await reload(true, true);
     } catch {
       toast.error("Объединили, но не удалось обновить карточку. Обновите страницу");
     }

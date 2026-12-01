@@ -2,6 +2,8 @@
 import { z } from "zod";
 import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { quickRestoCustomerUrl } from "@/lib/guests/qr-link";
 import {
   guestDataSchema,
   guestRulesSchema,
@@ -18,7 +20,6 @@ import {
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { usualTimeText } from "@/lib/guests/usual-time";
-import { splitContacts } from "@/lib/guests/options";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
@@ -69,8 +70,11 @@ async function loadGuestsImpl(
         archived: z.boolean(),
         page: z.number().int().min(0).max(100000),
         size: z.union([z.literal(25), z.literal(50), z.literal(100)]),
-        sort: z.enum(["name", "group", "birthday", "updated", "since"]),
+        sort: z.enum(["name", "group", "birthday", "updated", "since", "lastVisit", "checks"]),
         desc: z.boolean(),
+        regular: z.boolean().nullable().optional(),
+        absent: z.enum(["", "30", "60", "90", "never"]).optional(),
+        hasNotes: z.boolean().nullable().optional(),
       })
       .strict(),
     filters,
@@ -85,6 +89,10 @@ async function loadGuestsImpl(
     p_size: f.size,
     p_sort: f.sort,
     p_desc: f.desc,
+    // Новые фильтры (475) — только заданные: без них вызов тот же, что до миграции.
+    ...(f.regular != null && { p_regular: f.regular }),
+    ...(f.absent && { p_absent: f.absent }),
+    ...(f.hasNotes != null && { p_has_notes: f.hasNotes }),
   });
   if (r.error) throw Error(r.error.message);
   const data = r.data as GuestList;
@@ -103,16 +111,27 @@ async function loadGuestImpl(
   // Карточка, «владелец ли», «последний визит» и частые часы, заметки и знакомые — одним
   // заходом, параллельно. Заметки и знакомые база отдаёт только с правом на подробности;
   // без него — ошибка, и карточка просто без этих блоков.
-  const [r, owner, perms, visits, notes, friends] = await Promise.all([
+  const [r, owner, perms, visits, notes, friends, qrLogin] = await Promise.all([
     s.db.rpc("crm_guest_detail", { p_venue: s.venueId, p_id: guestId, p_before: before ?? null }),
     s.db.rpc("is_account_owner", { p_account_id: s.account }),
     getCachedPermissions(),
     s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [guestId], p_before: null }),
     s.db.rpc("crm_guest_notes", { p_venue: s.venueId, p_guest: guestId }),
     s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: guestId }),
+    // Логин Quick Resto — для ссылки на карточку клиента в бэк-офисе (как у актов списания).
+    asLooseDb(createAdminClient())
+      .from<{ login: string }>("integration_connections")
+      .select("login")
+      .eq("account_id", s.account)
+      .eq("provider", "quickresto")
+      .eq("status", "active")
+      .maybeSingle(),
   ]);
   if (r.error) throw Error(r.error.message);
   const g = await photo(s, r.data as GuestDetail);
+  // Ссылка — только тем, кто видит подробности гостя (ID в Quick Resto показывается так же);
+  // логин читает сервер, наружу уходит лишь готовый адрес.
+  g.qrUrl = g.canDetails ? quickRestoCustomerUrl(qrLogin.error ? null : qrLogin.data?.login, g.qrId) : null;
   g.canBenefits = owner.data === true;
   g.canMerge = owner.data === true;
   g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));
@@ -238,8 +257,11 @@ async function readGuestsImpl(venue: string) {
 }
 async function uploadGuestPhotoImpl(venue: string, form: FormData) {
   const s = await scope(venue);
-  const access = await s.db.rpc("crm_guest_list", { p_venue: s.venueId });
-  if (access.error || !(access.data as GuestList)?.canManage)
+  // То же условие, что canManage списка и карточки: менять гостей и видеть подробности.
+  // Права активного заведения одним запросом на всё дерево (list_my_permissions), а не
+  // расчёт списка гостей ради одного признака.
+  const perms = await getCachedPermissions();
+  if (!perms.includes("crm.manage_guests") || !perms.includes("crm.view_guest_details"))
     throw Error("Нет доступа к изменению гостей");
   const f = form.get("photo");
   if (!(f instanceof File) || f.size === 0 || f.size > 5242880)
@@ -435,8 +457,9 @@ export async function findGuests(venue: string, query: string): Promise<ActionRe
       venue,
     );
     // Подсказка, чтобы различать двух «Анн»: телефон (с правом на подробности) или группа.
+    // Контакты список не отдаёт — телефон приходит отдельным полем строки (475).
     return list.rows.slice(0, 10).map((g) => {
-      const phone = list.canDetails ? splitContacts(g.data.contacts).phones[0] : undefined;
+      const phone = list.canDetails ? g.phone : null;
       return {
         id: g.id,
         name: g.data.name ?? "без имени",

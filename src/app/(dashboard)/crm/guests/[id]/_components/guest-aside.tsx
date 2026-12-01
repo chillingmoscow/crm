@@ -20,7 +20,7 @@ const originNames: Record<GuestOrigin["source"], string> = {
  * одна строка с числом страниц («… · 3 страницы»).
  * Источники приходят только с правом на подробности: без него показываем лишь то, что
  * известно и так (перенос из Glide, связь с Quick Resto), и не утверждаем «Заведён в CRM».
- * Даты источника — календарные даты заведения (`YYYY-MM-DD`), пояс их не сдвигает.
+ * Даты источника — рабочие даты заведения (`YYYY-MM-DD`), пояс их не сдвигает.
  */
 function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
   const row = (value: string) => ({ label: "Источник", value });
@@ -41,8 +41,9 @@ function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
 
 /**
  * Строки блока «Quick Resto»: регистрация клиента и его чеки в этом заведении — только
- * известные (статистика приходит с правом на подробности, число чеков и первый чек — когда
- * чеки прочитаны целиком). Даты — календарные даты заведения, пояс их не сдвигает.
+ * известные. Чеки — факты визитов, их видит каждый, кто видит гостя; регистрация — только
+ * с правом на подробности. Число чеков и первый чек — когда чеки прочитаны целиком.
+ * Даты — рабочие даты заведения, пояс их не сдвигает.
  */
 function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
   const s = guest.qrStats;
@@ -74,6 +75,10 @@ export function GuestAside({
   onOpenVisits: () => void;
   onOpenHistory: () => void;
 }) {
+  // «Последний» — то же значение, что «Последний визит» в списке гостей (база считает его
+  // одним правилом: резервы с сегодняшним, чеки Quick Resto, Notion).
+  const lastVisit = guest.lastVisitAt ?? null;
+  const qrUrl = guest.qrUrl ?? null;
   return (
     <>
       {visits === null ? (
@@ -94,13 +99,11 @@ export function GuestAside({
                 />
               </div>
               <dl className="flex flex-col gap-2 border-t pt-3">
-                <SummaryRow label="Последний">
-                  {summary.lastVisit ? shortDate(summary.lastVisit.businessDate) : "—"}
-                </SummaryRow>
+                <SummaryRow label="Последний">{lastVisit ? shortDate(lastVisit) : "—"}</SummaryRow>
                 <SummaryRow label="Ближайший резерв">
                   {summary.next ? `${shortDate(summary.next.businessDate)}, ${summary.next.time}` : "—"}
                 </SummaryRow>
-                {summary.firstVisit && summary.firstVisit !== summary.lastVisit && (
+                {summary.firstVisit && summary.firstVisit.businessDate !== lastVisit && (
                   <SummaryRow label="Первый">{shortDate(summary.firstVisit.businessDate)}</SummaryRow>
                 )}
                 <SummaryRow label="Не пришли">
@@ -116,9 +119,24 @@ export function GuestAside({
                 )}
               </dl>
             </>
+          ) : lastVisit ? (
+            // Резервов не было, но гость бывал: чек Quick Resto или визит из Notion.
+            <>
+              <dl className="flex flex-col gap-2">
+                <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
+              </dl>
+              <p className="text-[13px] text-muted-foreground">Резервов пока не было</p>
+            </>
           ) : (
             <p className="text-[13px] text-muted-foreground">Визитов пока не было</p>
           )}
+        </SummaryCard>
+      ) : lastVisit ? (
+        // Без доступа к «Резервам» — только дата последнего визита: её видно и в списке гостей.
+        <SummaryCard title="Визиты">
+          <dl className="flex flex-col gap-2">
+            <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
+          </dl>
         </SummaryCard>
       ) : null}
 
@@ -184,7 +202,7 @@ export function GuestAside({
         updatedByName={null}
         extraRows={[
           ...sourceRows(guest),
-          ...(guest.qrId != null ? [{ label: "ID в Quick Resto", value: String(guest.qrId) }] : []),
+          ...(guest.qrId != null ? [{ label: "ID в Quick Resto", value: String(guest.qrId), href: qrUrl }] : []),
         ]}
       />
     </>

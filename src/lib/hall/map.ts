@@ -1,3 +1,4 @@
+import { countRu } from "../format/plural.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
@@ -12,7 +13,11 @@ export type HallGuest = {
   name: string;
   phone: string | null;
   flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
-  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number };
+  /**
+   * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
+   * ни визита в Notion (миграция 475); `visits` — только наши визиты.
+   */
+  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean };
   /** Группа Quick Resto этого заведения и её скидка, %. */
   group: string | null;
   discount: number | null;
@@ -26,7 +31,7 @@ export type HallGuest = {
   favTableIds: string[];
   /** Фото гостя (постоянный адрес `/api/media`); только с правом на базу гостей (`withGuestExtras`). */
   photoUrl: string | null;
-  /** Последний визит раньше дня на экране, рабочая дата YYYY-MM-DD (`withGuestExtras`). */
+  /** Последний визит раньше дня на экране — резерв, чек Quick Resto или Notion (475), рабочая дата YYYY-MM-DD (`withGuestExtras`). */
   lastVisit: string | null;
   /** «обычно пт–сб, 21:00–23:00» по резервам за полгода (`withGuestExtras`). */
   usualTime: string | null;
@@ -114,6 +119,16 @@ export function isOftenLate(visits: number, late: number): boolean {
 }
 
 /**
+ * Подпись о визитах гостя в поиске и «Списке»: «3 визита» — по нашим резервам; «новый
+ * гость» — нигде не бывал (ни резервов, ни чеков Quick Resto, ни визита в Notion); «бывал
+ * у нас» — резервов нет, но есть чек Quick Resto или визит из Notion.
+ */
+export function guestVisitsText(stats: Pick<HallGuest["stats"], "visits" | "isNew">): string {
+  if (stats.visits > 0) return countRu(stats.visits, "визит", "визита", "визитов");
+  return stats.isNew ? "новый гость" : "бывал у нас";
+}
+
+/**
  * Занятость столов дня: брони дня и гости прошлых дней, которые по базе ещё сидят
  * (`carryOver`, есть только у сегодняшнего дня). Единственный вход для всего, что
  * решает «свободен ли стол» (карточка, подбор, «Разместить», шаг «Стол» новой брони
@@ -132,6 +147,8 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
   const stats = {
     visits: num(st.visits), late: num(st.late), avgLate: num(st.avgLate),
     noshow: num(st.noshow), cancel: num(st.cancel),
+    // До 475 признака не было — тогда «новый» значило «нет наших визитов».
+    isNew: typeof st.isNew === "boolean" ? st.isNew : num(st.visits) === 0,
   };
   return {
     id: String(g.id),

@@ -2,8 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   addMonths, channelForContact, contactValid, dayLabel, daysBetween, defaultSelection, durationOptions, guestInput,
-  keepSelection, monthCells, monthTitle, newGuestFromQuery, rankTables, shiftDayMinutes, startAllowed, startOptions,
-  tablePairs, tablesLabel, weekChips,
+  groupByHall, keepSelection, monthCells, monthTitle, newGuestFromQuery, rankTables, shiftDayMinutes, startAllowed, startOptions,
+  selectableIds, selectionProblem, tablePairs, tablesLabel, weekChips,
 } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -152,4 +152,52 @@ test("new guest from the search text", () => {
   assert.equal(channelForContact("phone"), "call");
   assert.equal(tablesLabel([{ code: "2" }, { code: "5" }]), "столы 2, 5");
   assert.equal(tablesLabel([{ code: "V1" }]), "стол V1");
+});
+
+test("several tables: any but busy can be picked; capacity is summed", () => {
+  const tables = [table("1", { maxGuests: 2 }), table("10", { maxGuests: 4 }), table("11", { maxGuests: 4 }), table("12", { maxGuests: 8 })];
+  const r = rankTables(tables, [res("x", ["t12"], 20 * 60, 60)], q({ partySize: 3 }));
+  const ids = selectableIds(r);
+  assert.equal(r.unfit.find((u) => u.table.id === "t1")?.reason, "small");
+  assert.ok(ids.has("t1"));
+  assert.ok(!ids.has("t12"));
+  // Занятый с тех пор стол снимается, «маленький» остаётся.
+  assert.deepEqual(keepSelection(["t1", "t12"], r), ["t1"]);
+  const by = (...codes: string[]) => tables.filter((t) => codes.includes(t.code));
+  assert.equal(selectionProblem([], r, 3), "Выберите стол");
+  assert.equal(selectionProblem(by("1"), r, 3), "Стол 1 не подходит — выберите другой или добавьте ещё столы");
+  assert.equal(selectionProblem(by("10"), r, 3), null);
+  // 9 гостей за 4+4 — мало мест.
+  const r9 = rankTables(tables, [], q({ partySize: 9 }));
+  assert.equal(selectionProblem(by("10", "11"), r9, 9), "За выбранными столами 8 мест — гостей больше");
+  assert.equal(selectionProblem(by("10", "11", "1"), r9, 9), null);
+  // Весь зал на 3 гостей: оба стола «большие» — можно.
+  const small = [table("10", { maxGuests: 4, comfortGuests: 2 }), table("11", { maxGuests: 4, comfortGuests: 2 })];
+  const r3 = rankTables(small, [], q({ partySize: 3 }));
+  assert.equal(selectionProblem(small, r3, 3), null);
+  // Занятый стол в выборе — не создаём.
+  assert.equal(selectionProblem(by("10", "12"), r, 3), "Стол 12 занят — снимите его или выберите другой");
+});
+
+test("one table that does not fit: by size and by wishes", () => {
+  const tables = [table("10", { maxGuests: 2 })];
+  const r = rankTables(tables, [], q({ partySize: 3 }));
+  assert.equal(r.unfit[0].reason, "small");
+  assert.equal(selectionProblem(tables, r, 3), "Стол 10 не подходит — выберите другой или добавьте ещё столы");
+});
+
+test("rows grouped by hall in hall order, empty halls dropped", () => {
+  const rows = [
+    { table: table("1", { hallId: "big" }) },
+    { table: table("10", { hallId: "small" }) },
+    { table: table("2", { hallId: "big" }) },
+  ];
+  const halls = [
+    { id: "small", name: "Малый зал", sortOrder: 2 },
+    { id: "big", name: "Большой зал", sortOrder: 1 },
+    { id: "empty", name: "Терраса", sortOrder: 0 },
+  ];
+  const g = groupByHall(rows, halls);
+  assert.deepEqual(g.map((x) => [x.hall.name, x.rows.map((r) => r.table.code)]), [["Большой зал", ["1", "2"]], ["Малый зал", ["10"]]]);
+  assert.deepEqual(groupByHall([], halls), []);
 });

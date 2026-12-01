@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner";
 import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import {
-  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
+  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, Quote, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
@@ -21,6 +21,7 @@ import { formatPhoneDisplay } from "@/lib/format/phone";
 import { pluralRu } from "@/lib/format/plural";
 import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
+import { isEvent, type EventTerms } from "@/lib/hall/event";
 import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
 import { friendLine, friendsInHall } from "@/lib/hall/friends";
@@ -172,6 +173,17 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
   );
 }
 
+/** «Депозит 30 000 ₽ · предоплата 10 000 ₽ · Банкет»; пустые «Условия» — null. */
+function termsText(t: EventTerms | null): string | null {
+  if (!t) return null;
+  const parts = [
+    t.deposit !== null ? `депозит ${formatRub(t.deposit)}` : null,
+    t.prepayment !== null ? `предоплата ${formatRub(t.prepayment)}` : null,
+    t.note,
+  ].filter(Boolean).join(" · ");
+  return parts ? parts.charAt(0).toUpperCase() + parts.slice(1) : null;
+}
+
 /**
  * Сводка резерва: время (у ждущих «22:30–01:30», у сидящих «пришли в 00:24 · до 03:49»),
  * продолжительность, стол и гости с пожеланиями к столу, депозит, откуда, автомобили,
@@ -194,6 +206,9 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
       r.state === "finished" && r.autoFinished ? "закрыт автоматически по закрытию заведения" : null,
     ].filter(Boolean).join(" · ")
     : null;
+  // Мероприятие — резерв на 2+ стола; у одного стола записанные «Условия» не показываются.
+  const event = isEvent(r);
+  const termsLine = termsText(r.eventTerms);
   return (
     <DrawerSummary label="Резерв">
       <DrawerSummaryItem icon={<Clock />} label="Время резерва">
@@ -210,7 +225,11 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
         {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
         {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
       </DrawerSummaryItem>
-      {r.deposit && (
+      {event && termsLine && (
+        <DrawerSummaryItem icon={<HandCoins />} label="Условия">{termsLine}</DrawerSummaryItem>
+      )}
+      {/* У мероприятия автодепозита VIP нет: депозит — в «Условиях». */}
+      {!event && r.deposit && (
         <DrawerSummaryItem icon={<Crown />} label="Депозит">
           {r.deposit.final === r.deposit.calculated ? (
             <span className="tabular-nums">{formatRub(r.deposit.final)}</span>

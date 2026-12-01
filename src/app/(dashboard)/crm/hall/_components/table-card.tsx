@@ -6,6 +6,7 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
+import { isEvent } from "@/lib/hall/event";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
@@ -365,7 +366,7 @@ function CardBody({ model, onOpen, reason }: {
       <div className="flex min-w-0 items-center gap-3">
         {avatar}
         <div className="min-w-0 flex-1">
-          <GuestName guest={guest} onOpen={onOpen} />
+          <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} />
           <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
         </div>
       </div>
@@ -577,11 +578,19 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
 
 /** Следующий резерв стола: у занятого — «Дальше 20:00 · …», у свободного — «Резерв в 20:00 · …». */
 function NextLine({ r, free }: { r: HallDayReservation; free: boolean }) {
-  return (
+  const line = (
     <FooterLine icon={<Clock />}>
       {free ? "Резерв в" : "Дальше"} <b className="font-semibold tabular-nums text-foreground">{formatClock(r.startMin)}</b> ·{" "}
       {firstName(r.guest)}, {guestCount(r.partySize)}
     </FooterLine>
+  );
+  if (!isEvent(r)) return line;
+  // Следующий резерв — мероприятие: пометка в той же строке (высота карточки та же).
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {line}
+      <EventMark />
+    </span>
   );
 }
 
@@ -601,7 +610,12 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
 }
 
 /** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
-function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() => void) | null }) {
+function GuestName({ guest, onOpen, event = false }: {
+  guest: HallGuest | null;
+  onOpen?: (() => void) | null;
+  /** Резерв на несколько столов — пометка «Мероприятие» в той же строке (высота карточки не меняется). */
+  event?: boolean;
+}) {
   const label = guest?.name ?? NO_GUEST;
   // Наведение на имя заранее грузит карточку гостя: нажатие откроет её без ожидания.
   const prefetch = useGuestPrefetch(onOpen ? guest?.id : null);
@@ -621,8 +635,14 @@ function GuestName({ guest, onOpen }: { guest: HallGuest | null; onOpen?: (() =>
         <span className="truncate text-sm font-semibold" data-tip={label}>{label}</span>
       )}
       {guest && <GuestMarks guest={guest} late />}
+      {event && <EventMark />}
     </div>
   );
+}
+
+/** Пометка «Мероприятие» у резерва на несколько столов: карточка стола, «Список», таймлайн. */
+export function EventMark({ className }: { className?: string }) {
+  return <StatusBadge tone="neutral" tip="Резерв на несколько столов" className={cn("shrink-0", className)}>Мероприятие</StatusBadge>;
 }
 
 export function GuestMarks({ guest, late = false }: { guest: HallGuest; /** Показать и «часто опаздывает». */ late?: boolean }) {

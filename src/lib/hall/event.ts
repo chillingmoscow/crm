@@ -21,3 +21,26 @@ export type EventTerms = {
   changedBy: string | null;
   changedAt: string | null;
 };
+
+/** Поля «Условий» в форме — как ввели. */
+export type EventTermsDraft = { deposit: string; prepayment: string; note: string };
+
+/** Верх суммы «Условий» — как в базе (миграция 481). */
+const TERMS_MAX = 100_000_000;
+
+/** «10 000» / «9000,50» → число; пусто — null; не сумма — undefined. */
+function termsAmount(text: string): number | null | undefined {
+  const s = text.replace(/[\s\u00a0₽]/g, "").replace(",", ".");
+  if (!s) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return undefined;
+  const n = Number(s);
+  return n <= TERMS_MAX ? n : undefined;
+}
+
+/** «Условия» для команды `terms`: пустые поля — null; null целиком — неверная сумма. */
+export function eventTermsInput(d: EventTermsDraft): { deposit: number | null; prepayment: number | null; note: string | null } | null {
+  const deposit = termsAmount(d.deposit);
+  const prepayment = termsAmount(d.prepayment);
+  if (deposit === undefined || prepayment === undefined) return null;
+  return { deposit, prepayment, note: d.note.trim() || null };
+}

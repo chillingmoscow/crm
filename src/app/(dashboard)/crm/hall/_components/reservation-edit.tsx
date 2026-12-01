@@ -7,7 +7,8 @@ import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
-import { dayLabel, keepSelection, rankTables, selectableIds, shiftDayMinutes, tablesLabel, type TablePair } from "@/lib/hall/booking";
+import { dayLabel, keepSelection, rankTables, selectionProblem, shiftDayMinutes, tablesLabel, type TablePair, type TableRanking } from "@/lib/hall/booking";
+import { eventTermsInput, isEvent, type EventTerms, type EventTermsDraft } from "@/lib/hall/event";
 import { dayOccupancy, type HallDay, type HallDayReservation } from "@/lib/hall/map";
 import {
   EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
@@ -15,8 +16,8 @@ import {
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { WizardSteps } from "./booking-drawer";
-import { CarsPicker } from "./booking-step-details";
-import { BookingStepTables } from "./booking-step-tables";
+import { CarsPicker, EMPTY_TERMS, EventTermsSection } from "./booking-step-details";
+import { BookingStepTables, SelectionSummary, TablesFooter } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
@@ -38,8 +39,44 @@ export type EditDraft = {
   cars: string[];
   addedCars: string[];
   carsToGuest: boolean;
+  /** «Условия» мероприятия: как в резерве при открытии и как введены (черновик прошлой версии — без них). */
+  termsBase?: EventTermsDraft;
+  terms?: EventTermsDraft;
   keys: Record<string, string>;
 };
+
+/** Сумма «Условий» в поле: 30000 → «30 000». */
+const amountText = (n: number | null) => (n === null ? "" : n.toLocaleString("ru-RU", { maximumFractionDigits: 2 }));
+
+/** «Условия» резерва — в поля формы. */
+function termsDraftOf(t: EventTerms | null): EventTermsDraft {
+  return t ? { deposit: amountText(t.deposit), prepayment: amountText(t.prepayment), note: t.note ?? "" } : EMPTY_TERMS;
+}
+
+/** Только изменённые поля «Условий» для команды `terms`; null — неверная сумма. */
+function termsChanges(base: EventTermsDraft, next: EventTermsDraft): Record<string, number | string | null> | null {
+  const a = eventTermsInput(base);
+  const b = eventTermsInput(next);
+  if (!b) return null;
+  const out: Record<string, number | string | null> = {};
+  for (const k of ["deposit", "prepayment", "note"] as const) if (!a || a[k] !== b[k]) out[k] = b[k];
+  return out;
+}
+
+/** Стол брони не годится под новое время или гостей: не среди подходящих и пар. */
+function missedTable(ranking: TableRanking, ids: readonly string[], tables: readonly HallTable[]) {
+  const ok = new Set([...ranking.fit.map((x) => x.table.id), ...ranking.pairs.flatMap((p) => p.tables.map((t) => t.id))]);
+  // Мероприятие на нескольких столах проверяется по сумме мест, а не по столу.
+  if (ids.length > 1) {
+    const busy = ranking.unfit.find((u) => u.reason === "busy" && ids.includes(u.table.id));
+    return busy ? { table: busy.table, row: busy } : null;
+  }
+  const id = ids.find((x) => !ok.has(x));
+  if (!id) return null;
+  const row = ranking.unfit.find((u) => u.table.id === id) ?? null;
+  const table = row?.table ?? tables.find((t) => t.id === id) ?? null;
+  return table ? { table, row } : null;
+}
 
 /**
  * Режимы мини-карточки брони, которые заменяют её содержимое в той же
@@ -136,6 +173,9 @@ export function useReservationEdit({
   const [cars, setCars] = useState<string[]>([]);
   const [addedCars, setAddedCars] = useState<string[]>([]);
   const [carsToGuest, setCarsToGuest] = useState(false);
+  // «Условия» мероприятия: как в резерве при открытии правки и как введены сейчас.
+  const [termsBase, setTermsBase] = useState<EventTermsDraft>(EMPTY_TERMS);
+  const [terms, setTerms] = useState<EventTermsDraft>(EMPTY_TERMS);
 
   const begin = useCallback(() => {
     // Страница перезагрузилась на новую версию посреди правки этой брони — открыть
@@ -150,6 +190,8 @@ export function useReservationEdit({
       setCars(d.cars);
       setAddedCars(d.addedCars);
       setCarsToGuest(d.carsToGuest);
+      setTermsBase(d.termsBase ?? termsDraftOf(r.eventTerms));
+      setTerms(d.terms ?? d.termsBase ?? termsDraftOf(r.eventTerms));
       setStep(d.step);
       setError(null);
       setNotice(RESTORED_TEXT);
@@ -162,6 +204,8 @@ export function useReservationEdit({
     setCars(r.cars);
     setAddedCars([]);
     setCarsToGuest(false);
+    setTermsBase(termsDraftOf(r.eventTerms));
+    setTerms(termsDraftOf(r.eventTerms));
     setStep(1);
     setError(null);
     setNotice(null);
@@ -239,15 +283,10 @@ export function useReservationEdit({
   }, [step, ranking]);
 
   // Стол брони не подходит под новое время или гостей — сказать почему.
-  const miss = useMemo(() => {
-    if (!ranking || !base) return null;
-    const ok = selectableIds(ranking);
-    const id = base.value.tableIds.find((x) => !ok.has(x));
-    if (!id) return null;
-    const row = ranking.unfit.find((u) => u.table.id === id) ?? null;
-    const table = row?.table ?? dayData?.tables.find((t) => t.id === id) ?? null;
-    return table ? { table, row } : null;
-  }, [ranking, base, dayData]);
+  const miss = useMemo(
+    () => (ranking && base ? missedTable(ranking, base.value.tableIds, dayData?.tables ?? []) : null),
+    [ranking, base, dayData],
+  );
 
   const selected = dayData ? tablesOf(dayData, tableIds) : [];
   const next: EditValue | null = when && when.startMin !== null
@@ -257,18 +296,24 @@ export function useReservationEdit({
   const input = base && next ? updateInput(base.value, next, day.timezone, consoleCode) : {};
   const changed = Object.keys(input).length > 0;
   const carsChanged = cars.length !== r.cars.length || cars.some((c) => !r.cars.includes(c));
-  const anyChange = changed || carsChanged;
+  // «Условия» — только у мероприятия (2+ стола после правки); у одного стола не показываются и не шлются.
+  const event = isEvent({ channel: r.channel, tableIds });
+  const termsInput = event ? termsChanges(termsBase, terms) : {};
+  const termsChanged = !!termsInput && Object.keys(termsInput).length > 0;
+  const anyChange = changed || carsChanged || termsChanged;
+  const problem = when && ranking ? selectionProblem(selected, ranking, when.partySize) : null;
   // Номера видно только с правом на подробности гостя (как в мини-карточке).
   const showCars = day.canSeeDetails;
   const carChips = [...new Set([...(r.guest?.cars ?? []), ...r.cars, ...addedCars])];
 
   // Черновик на время выкатки: пока правка открыта.
   useDeployDraft(EDIT_DRAFT_FORM, active && base !== null && when !== null, base && when ? {
-    reservationId: r.id, base, step, when, tableIds, cars, addedCars, carsToGuest, keys: snapshot(),
+    reservationId: r.id, base, step, when, tableIds, cars, addedCars, carsToGuest, termsBase, terms, keys: snapshot(),
   } satisfies EditDraft : null);
 
   const save = async () => {
-    if (pending || !base || !next || !anyChange || tableIds.length === 0) return;
+    if (pending || !base || !next || !anyChange || tableIds.length === 0 || !termsInput) return;
+    if (changed && problem) return;
     setPending(true);
     setError(null);
     try {
@@ -279,6 +324,14 @@ export function useReservationEdit({
         revision = res.revision;
         // Перенос уже записан: если автомобили не сохранятся, повтор не должен слать его снова.
         setBase({ value: next, revision });
+      }
+      if (termsChanged) {
+        const key = `terms:${r.id}:${revision}:${JSON.stringify(termsInput)}`;
+        const res = await hall.apply(await reservationCommand("terms", { id: r.id, revision, request: requestFor(key), input: termsInput }));
+        revision = res.revision;
+        // Условия записаны: повтор после ошибки с автомобилями их не шлёт.
+        setTermsBase(terms);
+        setBase((b) => (b ? { ...b, revision } : b));
       }
       // Автомобили — командой «details» (она же добавит новые номера в карточку гостя).
       if (carsChanged) {
@@ -352,10 +405,12 @@ export function useReservationEdit({
             />
           </DrawerSection>
         )}
+        {step === 1 && when && event && <EventTermsSection value={terms} onChange={setTerms} />}
         {step === 2 && when && when.startMin !== null && (
           <BookingStepTables
             ranking={ranking}
             reservations={dayData ? dayOccupancy(dayData) : []}
+            halls={dayData?.halls ?? day.halls}
             selected={tableIds}
             onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
             onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
@@ -371,24 +426,24 @@ export function useReservationEdit({
     footer: step === 1 ? (
       <>
         <Button variant="ghost" className="mr-auto" onClick={onBack}><ChevronLeft />Назад</Button>
-        {/* Поменяли только машины — сохранить сразу, без шага «Стол». */}
-        {carsChanged && !changed ? (
-          <Button status={pending ? "pending" : undefined} onClick={() => void save()}>
+        {/* Поменяли только машины или «Условия» — сохранить сразу, без шага «Стол». */}
+        {(carsChanged || termsChanged) && !changed ? (
+          <Button disabled={!termsInput} status={pending ? "pending" : undefined} onClick={() => void save()}>
             <Check />
             Сохранить
           </Button>
         ) : (
-          <Button disabled={!canTables} onClick={() => goStep(2)}>Продолжить</Button>
+          <Button disabled={!canTables || !termsInput} onClick={() => goStep(2)}>Продолжить</Button>
         )}
       </>
     ) : (
-      <>
+      <TablesFooter summary={ranking && <SelectionSummary tables={selected} problem={problem} event={r.channel !== "walk_in"} />}>
         <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(1)}><ChevronLeft />Назад</Button>
-        <Button disabled={!anyChange || tableIds.length === 0 || !ranking} status={pending ? "pending" : undefined} onClick={() => void save()}>
+        <Button disabled={!anyChange || !ranking || problem !== null || !termsInput} status={pending ? "pending" : undefined} onClick={() => void save()}>
           <Check />
           Сохранить
         </Button>
-      </>
+      </TablesFooter>
     ),
     dirty: anyChange,
     stepKey: step,
@@ -483,12 +538,13 @@ export function useReservationMove({
 
   const current = tablesOf(day, r.tableIds);
   const selected = tablesOf(day, tableIds);
+  const problem = selectionProblem(selected, ranking, r.partySize);
   const seated = r.state === "seated";
   // Новый стол база занимает не раньше «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
   const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
 
   const submit = async () => {
-    if (pending || selected.length === 0 || !base) return;
+    if (pending || problem || !base) return;
     const ids = [...tableIds].sort();
     const revision = base.revision;
     const key = `move:${r.id}:${revision}:${ids.join(",")}`;
@@ -520,6 +576,7 @@ export function useReservationMove({
           ranking={ranking}
           // Занятость с гостями прошлых дней: «Не подходят» называет и их.
           reservations={hall.occupancy}
+          halls={day.halls}
           selected={tableIds}
           onToggle={(id) => setTableIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))}
           onPickPair={(pair: TablePair) => setTableIds(pair.tables.map((t) => t.id))}
@@ -532,9 +589,9 @@ export function useReservationMove({
       </div>
     ),
     footer: (
-      <>
+      <TablesFooter summary={<SelectionSummary tables={selected} problem={selected.length ? problem : null} event={r.channel !== "walk_in"} />}>
         <Button variant="ghost" className="mr-auto" disabled={pending} onClick={onBack}><ChevronLeft />Назад</Button>
-        <Button disabled={selected.length === 0} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+        <Button disabled={problem !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           <ArrowRightLeft />
           {!selected.length
             ? seated ? "Пересадить" : "Перенести"
@@ -542,7 +599,7 @@ export function useReservationMove({
               ? `Пересадить ${selected.length > 1 ? "за столы" : "за стол"} ${selected.map((t) => t.code).join(", ")}`
               : `Перенести на ${tablesLabel(selected)}`}
         </Button>
-      </>
+      </TablesFooter>
     ),
     dirty: false,
   };

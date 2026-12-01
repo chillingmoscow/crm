@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
 import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
-import { GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
+import { EventMark, GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
+import { isEvent } from "@/lib/hall/event";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 
@@ -208,6 +209,8 @@ const COLUMN_DEFS: ColumnDef<HallDayReservation>[] = [
             <span className="flex min-w-0 items-center gap-1.5">
               <GuestNameCell r={r} />
               {g && <GuestMarks guest={g} />}
+              {/* В узкой колонке пометка ужимается вместе с именем, а не вытесняет его. */}
+              {isEvent(r) && <EventMark className="min-w-0 shrink" />}
             </span>
             <span className="block truncate text-xs tabular-nums text-muted-foreground">
               {g?.flags.oftenLate && (

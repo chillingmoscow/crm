@@ -14,7 +14,8 @@ import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { useHall, type TableFit } from "./hall-context";
-import { NO_GUEST, firstName, guestCount } from "./table-card";
+import { EventMark, NO_GUEST, firstName, guestCount } from "./table-card";
+import { isEvent } from "@/lib/hall/event";
 import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { LateArrivalDialog } from "./late-arrival-dialog";
@@ -430,6 +431,7 @@ function Bar({
 }) {
   const { r, kind, status } = bar;
   const box = barBox(bar, range);
+  const event = isEvent(r);
   const name = r.guest?.name ?? NO_GUEST;
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;
   const label = [
@@ -452,13 +454,15 @@ function Bar({
   };
   const content = (
     <>
-      <span className="relative z-[1] truncate">{label}</span>
+      <span className="relative z-[1] min-w-0 truncate">{label}</span>
+      {/* Мероприятие — на каждом его столе. */}
+      {event && <EventMark className="relative z-[1] ml-1.5" />}
       {box.over > 0 && <span aria-hidden className="absolute inset-y-0 right-0" style={{ ...OVER_STYLE, width: `${box.over}%` }} />}
       {bar.cut && <span aria-hidden className="absolute inset-y-0 right-0 w-0.5 bg-foreground/50" />}
     </>
   );
   const tip = `${name}, ${times}`;
-  const sub = `${guestCount(r.partySize)} · ${status}`;
+  const sub = `${event ? "Мероприятие · " : ""}${guestCount(r.partySize)} · ${status}`;
   if (!interactive) {
     return (
       <div data-bar data-reservation-id={r.id} className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>

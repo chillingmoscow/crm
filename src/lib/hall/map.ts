@@ -73,7 +73,8 @@ export type HallDay = {
   timezone: string;
   dayStartHour: number;
   nowMin: number;
-  halls: { id: string; name: string }[];
+  /** Залы по порядку (`sortOrder`). */
+  halls: { id: string; name: string; sortOrder: number }[];
   tables: HallTable[];
   reservations: HallDayReservation[];
   /**
@@ -341,7 +342,7 @@ export function mapHallDay(raw: unknown): HallDay {
     now, businessDate, timezone,
     dayStartHour: num(r.dayStartHour),
     nowMin: toDayMinutes(now, businessDate, timezone),
-    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name) })),
+    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name), sortOrder: num(obj(h).sortOrder) })),
     tables, reservations, carryOver,
     canManage: r.canManage === true,
     canCancel: r.canCancel === true,

@@ -69,9 +69,23 @@ test("строка табеля, закончившаяся до начала с
   assert.equal(counts(mark({ at: at("16:00"), endsAt: at("20:30") }), evening), true);
 });
 
-test("переходная неделя: отметка Quick Resto в табеле или отметка станции — любая засчитывается", () => {
-  const qr = mark({ shiftId: "s-evening", at: at("19:10"), endsAt: at("23:05") });
-  const station = mark({ shiftId: "s-evening", at: at("19:03") });
-  assert.equal(counts(qr, evening), true);
-  assert.equal(counts(station, evening), true);
+test("переходная неделя: строки табеля Quick Resto и отметки станции вместе — приход самый ранний", () => {
+  // Как в shift-now.ts / 471: в списке приходов и строки табеля (касса, станция после
+  // загрузки дня), и сырые отметки станции.
+  const arrivals: ArrivalMark[] = [
+    // Касса: 19:10, загрузка дня не связала со сменой (открыта).
+    mark({ shiftId: null, at: at("19:10"), endsAt: null }),
+    // Станция: 19:03, привязана к смене.
+    mark({ shiftId: "s-evening", at: at("19:03") }),
+    // Станция утром — привязана к утренней смене, вечерней не засчитывается.
+    mark({ shiftId: "s-morning", at: at("08:55") }),
+    // Касса вчера — другой рабочий день.
+    mark({ shiftId: "s-evening", at: at("19:00", "2026-11-29"), businessDate: "2026-11-29", endsAt: at("23:00", "2026-11-29") }),
+  ];
+  const counted = arrivals.filter((m) => counts(m, evening)).map((m) => m.at).sort();
+  assert.deepEqual(counted, [at("19:03"), at("19:10")]);
+  // Только касса (на станции не отметился) — приход есть.
+  assert.equal(counts(arrivals[0], evening), true);
+  // Утренняя смена: касса 19:10 к ней не относится (после её конца).
+  assert.deepEqual(arrivals.filter((m) => counts(m, morning)).map((m) => m.at), [at("08:55")]);
 });

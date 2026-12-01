@@ -85,9 +85,9 @@ $$;
 
 -- 3. Сама отметка: станция st, человек (учётная запись u — у подменного null, сотрудник
 -- зарплаты e). p_self — отметка при входе на станцию: только если сегодня есть неотмеченная
--- смена и приход сотрудника считается по станции (или заведение в переходной неделе: дата
--- перехода задана, а приход пока по Quick Resto — отмечаются и там, и здесь); иначе ничего
--- не делает.
+-- смена и приход сотрудника считается по станции (или переходная неделя: рабочий день раньше
+-- даты перехода заведения, а приход пока по Quick Resto — отмечаются и там, и здесь); иначе
+-- ничего не делает.
 --
 -- Рабочий день — станции (crm_venue_today): отметка в 00:30 относится к вчерашнему дню.
 -- Правило выбора смены (решения Павла 01.12.2026):
@@ -114,6 +114,7 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
  select x.* into m from public.payroll_station_marks x
   join public.schedule_shifts s on s.id=x.shift_id
   where x.employee_id=e.id and x.business_date=d and s.ends_at>now()
+    and s.published and s.starts_at>=b.lo and s.starts_at<b.hi
   order by x.marked_at desc,x.fact_id desc limit 1;
  -- 2. Самая ранняя неотмеченная смена дня, которая ещё не кончилась.
  if m.id is null then
@@ -126,8 +127,9 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
  end if;
  if p_self then
   src:=private.payroll_attendance_source(e.id,d);
+  -- Переходная неделя — только дни до даты перехода: правило «Quick Resto» после неё — только касса.
   if sh is null or not (src='workstation' or (src='quickresto' and exists(select 1 from public.payroll_settings ps
-    where ps.account_id=w.account_id and ps.venue_id=w.venue_id and ps.station_marks_from is not null))) then
+    where ps.account_id=w.account_id and ps.venue_id=w.venue_id and ps.station_marks_from>d))) then
    return jsonb_build_object('status','skipped');
   end if;
  end if;
@@ -141,10 +143,16 @@ declare w private.workstations;e public.payroll_employees;d date;b record;sh uui
   -- смена достаётся самой ранней такой отметке, если она до конца смены; новая не пишется —
   -- иначе опоздание считалось бы по повторному вводу ПИНа, а ранняя отметка висела бы без
   -- смены. Нижней границы нет (решение 01.12.2026): утренняя отметка при вечерней смене —
-  -- приход на неё.
+  -- приход на неё. Но только если раньше этой смены у человека нет своей смены дня, которая
+  -- кончается после отметки: такая отметка — приход на ту, раннюю смену (так же решает
+  -- загрузка дня, stationAttendance, и «Смена сейчас», 471), а сейчас пишется новая.
   select x.* into m from public.payroll_station_marks x
    join public.schedule_shifts s on s.id=sh
    where x.employee_id=e.id and x.business_date=d and x.shift_id is null and x.marked_at<s.ends_at
+     and not exists(select 1 from public.schedule_shifts o
+      where o.venue_id=w.venue_id and o.published and o.id<>s.id and o.starts_at>=b.lo and o.starts_at<b.hi
+        and o.starts_at<s.starts_at and o.ends_at>x.marked_at
+        and (o.payroll_employee_id=e.id or (coalesce(p_user,e.local_user_id) is not null and o.user_id=coalesce(p_user,e.local_user_id))))
    order by x.marked_at,x.fact_id limit 1;
   if m.id is not null then
    update public.payroll_station_marks set shift_id=sh where id=m.id returning * into m;

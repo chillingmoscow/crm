@@ -22,7 +22,7 @@ import type {
 } from "./types";
 import { readPayrollDay, legacyExtras } from "./source";
 import { departmentShares, extrasEligible, readyUpsellBonus, staleUpsellPayrollDays } from "./upsell-share";
-import { applyScheduleReviews, reconcileAttendance, reconcileBoundaryClocks, blocksPayrollAttendance, attendanceSourceAtDate, payrollFactRows, stationAttendance, isStationFact } from "./attendance";
+import { applyScheduleReviews, reconcileAttendance, reconcileBoundaryClocks, blocksPayrollAttendance, attendanceSourceAtDate, payrollFactRows, stationAttendance } from "./attendance";
 import {
   computeAccrual,
   hasShiftPay,
@@ -375,6 +375,7 @@ export async function processPayrollDay() {
       date,
       sales.timezone,
       sales.day_start_hour,
+      settings.station_marks_from ?? null,
     );
     const reconciled = reconcileAttendance(
       own,
@@ -391,7 +392,7 @@ export async function processPayrollDay() {
       scheduleReviews,
       date,
       day?.status === "complete" ? settings.schedule_fallback_from ?? null : null,
-      { prior, boundaryClocks: boundary.countable, confirmedOnAnotherDay: previousFacts.data ?? [] },
+      { prior, boundaryClocks: boundary.countable, confirmedOnAnotherDay: previousFacts.data ?? [], employees },
     );
     const primaryEmployees = employees.map(e => ({...e}));
     const positionIssues = new Map<string, string>();
@@ -564,9 +565,11 @@ export async function processPayrollDay() {
             ...(extraShare !== undefined && departmentId
               ? { extra_share: { department_id: departmentId, computed_at: upsellUsed[departmentId] ?? null, entitled: extraShare !== null, ...(extraShare ?? {}) } }
               : {}),
+            // Источник сотрудника на день: в переходную неделю у источника «Quick Resto»
+            // бывают и отметки станции, но расчёт — по кассе.
             source: employeeAttendance.some((a) => a.external_id < 0)
               ? "schedule"
-              : employeeAttendance.some((a) => isStationFact(a.external_id))
+              : e.attendance_source === "workstation"
                 ? "workstation"
                 : "quickresto",
             schedule_shifts: shifts

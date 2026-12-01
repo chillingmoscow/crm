@@ -247,13 +247,14 @@ test("the shift mark says where the arrival is counted: station marks are not la
 // Переходная неделя (до даты перехода 07.12.2026): приход по Quick Resto, сотрудники
 // отмечаются и там, и на станции.
 const qrStaff = { ...staff, attendance_source: "quickresto" as const };
+const CUTOVER = "2026-12-07";
 const ended = () => shift({ ends_at: "2026-11-25T20:00:00.000Z" });
 const clock = (start: string) => ({
   id: 1, owner: { id: 42 }, startTime: Date.parse(start), endTime: Date.parse("2026-11-25T20:05:00.000Z"),
 });
 
 test("transition: a linked station mark goes to the timesheet next to the Quick Resto mark", () => {
-  const station = stationAttendance([mark({ marked_at: "2026-11-25T16:03:00.000Z" })], [ended()], [qrStaff], date, tz, hour);
+  const station = stationAttendance([mark({ marked_at: "2026-11-25T16:03:00.000Z" })], [ended()], [qrStaff], date, tz, hour, CUTOVER);
   assert.deepEqual(station.map((r) => [r.shift_id, r.status, r.starts_at]), [["s", "confirmed", "2026-11-25T16:03:00.000Z"]]);
   const reconciled = reconcileAttendance([clock("2026-11-25T16:10:00.000Z")], [qrStaff], [ended()], date, tz, hour, station);
   assert.deepEqual(reconciled.items.map((i) => [i.external_id, i.shift_id, i.status]).sort(),
@@ -268,7 +269,7 @@ test("transition: a linked station mark goes to the timesheet next to the Quick 
 });
 
 test("transition: only a station mark — the shift counts, no missing mark", () => {
-  const station = stationAttendance([mark()], [ended()], [qrStaff], date, tz, hour);
+  const station = stationAttendance([mark()], [ended()], [qrStaff], date, tz, hour, CUTOVER);
   const { items, missing } = applyScheduleReviews(
     reconcileAttendance([], [qrStaff], [ended()], date, tz, hour, station), [ended()], [], date, null);
   assert.deepEqual(items.map((i) => [i.external_id, i.status]), [[STATION_FACT_MIN, "confirmed"]]);
@@ -284,27 +285,73 @@ test("transition: neither mark — the shift is missing a Quick Resto mark", () 
 });
 
 test("transition: a shiftless station mark does not enter the timesheet and does not hold the pay", () => {
-  assert.deepEqual(stationAttendance([mark({ shift_id: null })], [], [qrStaff], date, tz, hour), []);
+  assert.deepEqual(stationAttendance([mark({ shift_id: null })], [], [qrStaff], date, tz, hour, CUTOVER), []);
   // Отметка после конца смены — тоже без смены, тоже не в табель.
   assert.deepEqual(stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T21:00:00.000Z" })],
-    [ended()], [qrStaff], date, tz, hour), []);
+    [ended()], [qrStaff], date, tz, hour, CUTOVER), []);
   // Повторная (смена занята) — тоже нет.
   const rows = stationAttendance([
     mark(), mark({ fact_id: STATION_FACT_MIN + 1, shift_id: null, marked_at: "2026-11-25T17:00:00.000Z" }),
-  ], [shift()], [qrStaff], date, tz, hour);
+  ], [shift()], [qrStaff], date, tz, hour, CUTOVER);
   assert.deepEqual(rows.map((r) => r.external_id), [STATION_FACT_MIN]);
 });
 
 test("hours on screen: a station row next to a Quick Resto row of the same shift is not counted twice", () => {
+  const day = { business_date: date, ends_at: "2026-11-25T20:00:00.000Z" };
   const rows = [
-    { external_id: 1, employee_id: "e", shift_id: "s", status: "confirmed" },
-    { external_id: STATION_FACT_MIN, employee_id: "e", shift_id: "s", status: "confirmed" },
-    { external_id: STATION_FACT_MIN + 1, employee_id: "e", shift_id: "s2", status: "confirmed" },
-    { external_id: -5, employee_id: "e", shift_id: "s3", status: "confirmed" },
-    { external_id: STATION_FACT_MIN + 2, employee_id: "e", shift_id: "s3", status: "confirmed" },
+    { ...day, external_id: 1, employee_id: "e", shift_id: "s", status: "confirmed", starts_at: "2026-11-25T16:10:00.000Z", ends_at: "2026-11-25T20:05:00.000Z" },
+    { ...day, external_id: STATION_FACT_MIN, employee_id: "e", shift_id: "s", status: "confirmed", starts_at: "2026-11-25T16:03:00.000Z" },
+    { ...day, external_id: STATION_FACT_MIN + 1, employee_id: "e", shift_id: "s2", status: "confirmed", starts_at: "2026-11-25T16:00:00.000Z" },
+    { ...day, external_id: -5, employee_id: "e", shift_id: "s3", status: "confirmed", starts_at: "2026-11-25T16:00:00.000Z" },
+    { ...day, external_id: STATION_FACT_MIN + 2, employee_id: "e", shift_id: "s3", status: "confirmed", starts_at: "2026-11-25T16:00:00.000Z" },
   ];
-  assert.deepEqual(withoutDuplicateStationFacts(rows).map((r) => r.external_id),
-    [1, STATION_FACT_MIN + 1, -5, STATION_FACT_MIN + 2]);
+  const kept = withoutDuplicateStationFacts(rows);
+  assert.deepEqual(kept.map((r) => r.external_id), [1, STATION_FACT_MIN + 1, -5, STATION_FACT_MIN + 2]);
+  // Приход на экране — более ранний из двух (как у штрафа), уход — кассы.
+  assert.deepEqual([kept[0].starts_at, kept[0].ends_at], ["2026-11-25T16:03:00.000Z", "2026-11-25T20:05:00.000Z"]);
   // Исключённая отметка Quick Resto не прячет отметку станции.
   assert.equal(withoutDuplicateStationFacts([{ ...rows[0], status: "ignored" }, rows[1]]).length, 2);
+});
+
+test("hours on screen: a Quick Resto mark without a shift that overlaps the station row hides it too", () => {
+  const station = { external_id: STATION_FACT_MIN, employee_id: "e", shift_id: "s", status: "confirmed", business_date: date,
+    starts_at: "2026-11-25T16:03:00.000Z", ends_at: "2026-11-25T23:00:00.000Z" };
+  // «Несколько подходящих смен» / незакрытая: shift_id null.
+  const ambiguous = { ...station, external_id: 7, shift_id: null, status: "deviation", starts_at: "2026-11-25T16:20:00.000Z", ends_at: null };
+  assert.deepEqual(withoutDuplicateStationFacts([ambiguous, station]).map((r) => [r.external_id, r.starts_at]),
+    [[7, "2026-11-25T16:03:00.000Z"]]);
+  // Отметка Quick Resto другого времени (утром, закрыта до прихода на станции) — не пара.
+  const morning = { ...ambiguous, starts_at: "2026-11-25T06:00:00.000Z", ends_at: "2026-11-25T09:00:00.000Z" };
+  assert.equal(withoutDuplicateStationFacts([morning, station]).length, 2);
+  // Другой рабочий день — не пара.
+  assert.equal(withoutDuplicateStationFacts([{ ...ambiguous, business_date: "2026-11-24" }, station]).length, 2);
+});
+
+test("transition only before the cutover: an explicit Quick Resto rule after it means the cash register only", () => {
+  // В день перехода и позже — только касса.
+  assert.deepEqual(stationAttendance([mark()], [ended()], [qrStaff], CUTOVER, tz, hour, CUTOVER), []);
+  assert.deepEqual(stationAttendance([mark({ business_date: "2026-12-08" })], [ended()], [qrStaff], "2026-12-08", tz, hour, CUTOVER), []);
+  // Заведение без даты перехода — тоже.
+  assert.deepEqual(stationAttendance([mark()], [ended()], [qrStaff], date, tz, hour, null), []);
+  assert.equal(stationAttendance([mark()], [ended()], [qrStaff], date, tz, hour, CUTOVER).length, 1);
+});
+
+test("a mark belongs to the first own shift ending after it; if that one is taken, it is a repeat", () => {
+  const morning = shift({ id: "m1", starts_at: "2026-11-25T06:00:00.000Z", ends_at: "2026-11-25T10:00:00.000Z", payroll_fact_id: -8 } as Partial<Shift>);
+  const rows = stationAttendance([
+    mark({ shift_id: "m1", marked_at: "2026-11-25T05:50:00.000Z" }),
+    // 07:00, утренняя ещё идёт и занята — повтор, на вечернюю не переходит.
+    mark({ fact_id: STATION_FACT_MIN + 1, shift_id: null, marked_at: "2026-11-25T07:00:00.000Z" }),
+  ], [shift(), morning], [staff], date, tz, hour);
+  assert.deepEqual(rows.map((r) => [r.shift_id, r.status]), [["m1", "confirmed"], [null, "ignored"]]);
+});
+
+test("the payroll snapshot labels the shift by the employee's source, not by the mark found", () => {
+  const station = stationAttendance([mark()], [ended()], [qrStaff], date, tz, hour, CUTOVER);
+  const reviewed = applyScheduleReviews(
+    reconcileAttendance([], [qrStaff], [ended()], date, tz, hour, station), [ended()],
+    [{ shift_id: "s", employee_id: "e", decision: "include", reason: "QA", snapshot: {
+      user_id: "u", payroll_employee_id: null, starts_at: "2026-11-25T16:00:00.000Z", ends_at: "2026-11-25T20:00:00.000Z",
+    } } as never], date, null, { employees: [qrStaff] });
+  assert.equal(reviewed.marks.s.markSource, "quickresto");
 });

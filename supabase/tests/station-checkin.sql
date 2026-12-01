@@ -262,6 +262,34 @@ do $$declare r jsonb;u uuid:=gen_random_uuid();e uuid;s uuid;early public.payrol
  raise notice 'PASS: early shiftless mark';
 end $$;
 
+-- Отметка без смены в 08:00, смены 09–13 и 18–23 поставили позже, ПИН в 17:50: ранняя отметка —
+-- приход на 09–13 (так её посчитает и загрузка дня), поэтому 18–23 получает новую отметку.
+-- Отмеченная смена, снятая с публикации, «уже» не даёт: ПИН отмечает следующую.
+do $$declare r jsonb;u uuid:=gen_random_uuid();e uuid;a1 uuid;b1 uuid;c1 uuid;early public.payroll_station_marks;begin
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
+  values(u,'authenticated','authenticated','wsci-'||u||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,last_name,gender,active_venue_id)values(u,'Ольга','Двесмены','female',pg_temp.id('vh'))
+  on conflict(id)do update set first_name=excluded.first_name,gender=excluded.gender;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(u,pg_temp.id('vh'),pg_temp.id('rs'),'active','5109');
+ insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(pg_temp.id('a'),pg_temp.id('vh'),'Ольга Двесмены','Официант',u)returning id into e;
+ insert into public.payroll_station_marks(account_id,venue_id,business_date,employee_id,shift_id,marked_at,station_id,created_by)
+  values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.d(),e,null,now()-interval '10 hours',pg_temp.id('w'),u)returning * into early;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),u,pg_temp.id('rs'),'QA утро',now()-interval '9 hours',now()-interval '5 hours',true)returning id into a1;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),u,pg_temp.id('rs'),'QA вечер',now()+interval '10 minutes',now()+interval '5 hours',true)returning id into b1;
+ r:=pg_temp.mark('5109');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=b1 and pg_temp.marks(e)=2,'shiftless mark before an earlier shift is not attached: '||r::text);
+ perform pg_temp.ok((select shift_id from public.payroll_station_marks where id=early.id) is null,'early mark stays for the morning shift');
+ -- Вечернюю смену сняли с публикации: отметка на ней не «идёт», ПИН отмечает следующую смену.
+ update public.schedule_shifts set published=false where id=b1;
+ insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
+  (pg_temp.id('vh'),u,pg_temp.id('rs'),'QA ночь',now()+interval '1 hour',now()+interval '6 hours',true)returning id into c1;
+ r:=pg_temp.mark('5109');
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=c1,'unpublished marked shift does not block: '||r::text);
+ raise notice 'PASS: early mark and two later shifts';
+end $$;
+
 -- Подменный по ПИНу кассы — во время загрузки дня: отметка пишется, день остаётся loading
 -- и пересчитается после загрузки.
 do $$declare r jsonb;begin
@@ -309,6 +337,13 @@ do $$declare r jsonb;s3 uuid;tz text;begin
  perform pg_temp.ok(r->>'status'='marked' and (r->>'shiftId')::uuid=pg_temp.id('sh') and pg_temp.marks(pg_temp.id('eh'))=1,
   'self mark in the transition week: '||r::text);
  delete from public.payroll_station_marks where employee_id=pg_temp.id('eh');
+ -- Рабочий день — уже не раньше даты перехода, а правило «Quick Resto»: только касса.
+ update public.payroll_settings set station_marks_from=pg_temp.d() where venue_id=pg_temp.id('vh');
+ insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,valid_from,source,reason)
+  values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.id('eh'),pg_temp.d(),'quickresto','QA касса после перехода');
+ r:=public.workstation_check_in_self(pg_temp.id('uh'),pg_temp.id('w'));
+ perform pg_temp.ok(r->>'status'='skipped' and pg_temp.marks(pg_temp.id('eh'))=0,'self mark with quickresto rule after cutover: '||r::text);
+ delete from public.payroll_attendance_rules where employee_id=pg_temp.id('eh');
  update public.payroll_settings set station_marks_from=null where venue_id=pg_temp.id('vh');
  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,valid_from,source,reason)
   values(pg_temp.id('a'),pg_temp.id('vh'),pg_temp.id('eh'),pg_temp.d(),'workstation','QA переход')

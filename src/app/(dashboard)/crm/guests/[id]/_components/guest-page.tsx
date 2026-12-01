@@ -37,6 +37,7 @@ import { splitContacts } from "@/lib/guests/options";
 import { birthdayBadge, daysUntilBirthday, sinceLabel } from "@/lib/guests/card";
 import { guestFields, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { summarizeVisits, type GuestVisits } from "@/lib/guests/visits";
+import type { GuestPortrait } from "@/lib/guests/portrait";
 import { randomUuid } from "@/lib/hall/uuid";
 import {
   findGuests as findGuestsAction,
@@ -44,6 +45,7 @@ import {
   guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
   loadGuestGameSuggestions as loadGuestGameSuggestionsAction,
+  loadGuestPortrait as loadGuestPortraitAction,
   loadGuestVisits as loadGuestVisitsAction,
   mergeGuests as mergeGuestsAction,
   removeGuestNotionPref as removeGuestNotionPrefAction,
@@ -99,6 +101,8 @@ export function GuestPage({
   venueId,
   visits: initialVisits,
   visitsError: initialVisitsError,
+  portrait: initialPortrait,
+  portraitError: initialPortraitError,
   canBook,
   initialTab,
 }: {
@@ -106,6 +110,9 @@ export function GuestPage({
   venueId: string;
   visits: GuestVisits | null;
   visitsError: string | null;
+  /** Портрет по чекам и резервам; null с `portraitError` — не загрузился. */
+  portrait: GuestPortrait | null;
+  portraitError: string | null;
   canBook: boolean;
   initialTab: GuestTab;
 }) {
@@ -118,6 +125,9 @@ export function GuestPage({
   // действием сама (серверный рендер при открытии их больше не обновит).
   const [visits, setVisits] = useState<GuestVisits | null>(initialVisits);
   const [visitsError, setVisitsError] = useState<string | null>(initialVisitsError);
+  // Портрет — так же: объединение меняет чеки и резервы гостя.
+  const [portrait, setPortrait] = useState<GuestPortrait | null>(initialPortrait);
+  const [portraitError, setPortraitError] = useState<string | null>(initialPortraitError);
   const [loadingMore, setLoadingMore] = useState(false);
   const [draft, setDraft] = useState<GuestEditable>(() => draftOf(initial));
   // Форма держит имя и фамилию у себя: после «Отменить» и сохранения она собирается заново.
@@ -208,7 +218,10 @@ export function GuestPage({
   // «Гость с …» — та же дата, что «С нами с» в списке и сводке (карточка в CRM или раньше,
   // в Notion/Glide), если первый визит не раньше неё. Без «since» (сборка раньше миграции 459) —
   // дата создания карточки.
-  const firstVisit = summary?.firstVisit?.businessDate;
+  // Первый визит — самый ранний из резервов и метрик (чеки, Notion), как «Первый» в сводке.
+  const firstVisit = [summary?.firstVisit?.businessDate, portraitError ? null : portrait?.metrics?.firstVisit]
+    .filter((d): d is string => !!d)
+    .sort()[0];
   const sinceAt = guest.since || guest.createdAt;
   const sinceDate = firstVisit && firstVisit < sinceAt.slice(0, 10) ? firstVisit : sinceAt;
   const since = sinceLabel(sinceDate);
@@ -220,7 +233,7 @@ export function GuestPage({
 
   /**
    * Свежая карточка — серверным действием в состояние (CLAUDE.md, «Запись адреса…»).
-   * `withVisits` — перечитать и визиты: их состав меняет только объединение.
+   * `withVisits` — перечитать и визиты с портретом: их состав меняет только объединение.
    */
   const reload = useCallback(
     async (resetForm: boolean, withVisits = false) => {
@@ -230,10 +243,12 @@ export function GuestPage({
       if (resetForm) resetPending.current = true;
       let next: GuestDetail;
       let nextVisits: ActionResult<GuestVisits> | null;
+      let nextPortrait: ActionResult<GuestPortrait> | null;
       try {
-        [next, nextVisits] = await Promise.all([
+        [next, nextVisits, nextPortrait] = await Promise.all([
           unwrap(loadGuestAction(venueId, guest.id)),
           withVisits ? loadGuestVisitsAction(venueId, guest.id).catch(() => null) : Promise.resolve(null),
+          withVisits ? loadGuestPortraitAction(venueId, guest.id).catch(() => null) : Promise.resolve(null),
         ]);
       } catch (e) {
         // Не перечитали — сброс формы не переносится на следующее перечитывание (там уже новые правки).
@@ -246,6 +261,12 @@ export function GuestPage({
           setVisits(nextVisits.data);
           setVisitsError(null);
         } else setVisitsError(nextVisits.error);
+      }
+      if (nextPortrait) {
+        if (nextPortrait.ok) {
+          setPortrait(nextPortrait.data);
+          setPortraitError(null);
+        } else setPortraitError(nextPortrait.error);
       }
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
@@ -548,6 +569,7 @@ export function GuestPage({
             guest={guest}
             visits={visitsError ? { canView: false, visits: [], today: null } : visits}
             summary={summary}
+            portrait={portraitError ? null : portrait}
             onOpenVisits={() => setTab("visits")}
             onOpenHistory={() => setTab("history")}
           />
@@ -692,6 +714,9 @@ export function GuestPage({
               notionPrefs={guest.notionPrefs}
               visits={visitsError ? null : visits}
               summary={summary}
+              portrait={portrait}
+              portraitError={portraitError}
+              visits12m={guest.visits12m ?? null}
               gamesForm={canEditGames ? editForm(GAMES_SECTIONS, noop, gameSuggestions) : null}
               boardGames={guest.data.boardGames}
               consoleGames={guest.data.consoleGames}
@@ -706,6 +731,8 @@ export function GuestPage({
               activeVenueId={venueId}
               bookHref={bookHref}
               multiVenue={summary?.multiVenue ?? false}
+              portrait={portraitError ? null : portrait}
+              canDetails={guest.canDetails}
             />
           </TabsContent>
 

@@ -323,9 +323,12 @@ revoke all on function private.crm_guest_portrait_brief(jsonb) from public,anon,
 -- 5. Портрет гостя в карточке. Права — как у карточки (crm_guest_detail): видит гостя —
 -- видит портрет; суммы (avgCheck12m, total визита) — только с правом на подробности. Гость
 -- без визитов — пустой портрет; объединённая карточка — портрет оставшейся. dayStart —
--- час начала рабочего дня (для usualTimeText).
+-- час начала рабочего дня (для usualTimeText). metrics — {visitsTotal, firstVisit} из
+-- метрик 481 (все источники, и чеки накоплений Quick Resto, и «Последний визит» Notion —
+-- те же числа, от которых считается статус): «Приходили» и «Первый» в сводке карточки;
+-- null — гость ещё не посчитан.
 create or replace function public.crm_guest_portrait_get(p_venue uuid,p_guest uuid) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_permission('crm.view_guest_details');p jsonb;ds integer;live uuid;begin
+declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_permission('crm.view_guest_details');p jsonb;ds integer;live uuid;mt jsonb;begin
  -- Объединённая карточка — портрет оставшейся (визиты и чеки уже у неё).
  select coalesce(g.merged_into,g.id) into live from private.crm_guests g where g.account_id=a and g.id=p_guest;
  if live is null then raise exception 'Гость недоступен';end if;
@@ -336,7 +339,9 @@ declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_pe
   p:=(p-'avgCheck12m')||jsonb_build_object('lastVisits',coalesce((select jsonb_agg(e-'total' order by n) from jsonb_array_elements(p->'lastVisits') with ordinality x(e,n)),'[]'::jsonb));
  end if;
  select c.day_start into ds from private.crm_hall_clock(p_venue) c;
- return p||jsonb_build_object('dayStart',ds);
+ select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit) into mt
+  from private.crm_guest_metrics m where m.venue_id=p_venue and m.guest_id=live and m.account_id=a;
+ return p||jsonb_build_object('dayStart',ds,'metrics',mt);
 end $$;
 revoke all on function public.crm_guest_portrait_get(uuid,uuid) from public,anon,service_role;
 grant execute on function public.crm_guest_portrait_get(uuid,uuid) to authenticated;

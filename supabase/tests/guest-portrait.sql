@@ -260,7 +260,7 @@ declare g1 uuid;g2 uuid;g3 uuid;p jsonb;lv jsonb;begin
  perform pg_temp.eq(to_jsonb(jsonb_array_length(p->'lastVisits')),'4','g2 lastVisits');
 
  -- g3: без визитов — пустой портрет, без ошибок и без долей.
- perform pg_temp.eq(pg_temp.p(g3)-'dayStart','{"came":0,"items":[],"loves":[],"tables":[],"arrivals":[],"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
+ perform pg_temp.eq(pg_temp.p(g3)-'dayStart'-'metrics','{"came":0,"items":[],"loves":[],"tables":[],"arrivals":[],"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
  -- Объединённая карточка — портрет оставшейся (не пустой).
  g3:=pg_temp.mk('QA PG merged');
  update private.crm_guests set merged_into=g1 where id=g3;
@@ -323,7 +323,12 @@ declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.
  perform pg_temp.eq((select s.stats->'brief' from private.crm_guest_stats_many(a,array[current_setting('test.g3')::uuid]) s),'null','stats_many brief without visits');
  -- Карточка и список читают статус по-прежнему.
  if public.crm_guest_detail(vb,g1)->>'status' is null then raise exception 'FAIL: detail status';end if;
- raise notice 'PASS: brief in metrics and hall stats';
+ -- «Приходили» и «Первый» сводки — из метрик (все источники), не из портрета.
+ perform pg_temp.eq(pg_temp.p(g1)->'metrics',(select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit)
+  from private.crm_guest_metrics m where m.venue_id=vb and m.guest_id=g1),'portrait metrics');
+ if pg_temp.p(g1)->'metrics'->'visitsTotal' is null then raise exception 'FAIL: portrait metrics empty';end if;
+ perform pg_temp.eq(pg_temp.p(current_setting('test.g3')::uuid)->'metrics','null','portrait metrics without visits');
+ raise notice 'PASS: brief in metrics and hall stats, metrics in portrait';
 end $$;
 
 -- 6. Права.

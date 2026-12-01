@@ -20,6 +20,7 @@ import {
   NOTION_PREF_KEYS,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
+import { parseGuestPortrait, type GuestPortrait } from "@/lib/guests/portrait";
 import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
@@ -169,6 +170,19 @@ async function loadGuestVisitsImpl(venue: string, id: string): Promise<GuestVisi
     });
   if (r.error) throw Error(r.error.message);
   return parseGuestVisits(r.data);
+}
+/**
+ * Портрет гостя по чекам и резервам (миграция 482) — отдельно от карточки: его сбой не
+ * ломает страницу, блок портрета просто говорит, что не загрузился.
+ */
+async function loadGuestPortraitImpl(venue: string, id: string): Promise<GuestPortrait> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_portrait_get", {
+      p_venue: s.venueId,
+      p_guest: readValue(z.string().uuid(), id),
+    });
+  if (r.error) throw Error(r.error.message);
+  return parseGuestPortrait(r.data);
 }
 const visitSchema = z.object({
   today: z.string(),
@@ -497,6 +511,12 @@ export async function loadGuestVisits(
   id: string,
 ): Promise<ActionResult<GuestVisits>> {
   return actionResult(() => loadGuestVisitsImpl(venue, id), "Не удалось загрузить визиты гостя");
+}
+export async function loadGuestPortrait(
+  venue: string,
+  id: string,
+): Promise<ActionResult<GuestPortrait>> {
+  return actionResult(() => loadGuestPortraitImpl(venue, id), "Не удалось загрузить портрет гостя");
 }
 export async function saveGuest(
   input: Parameters<typeof saveGuestImpl>[0],

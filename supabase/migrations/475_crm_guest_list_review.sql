@@ -2,19 +2,23 @@ begin;
 -- Блокировку таблицы (add column ниже) не ждём дольше 5 с: иначе чтения списка и карточки
 -- встали бы в очередь за миграцией. Не дождались — миграция откатывается целиком, повторить.
 set local lock_timeout='5s';
--- Гости: правки по ревью владельца (01.12.2026), миграция 474.
+-- Гости: правки по ревью владельца (01.12.2026), миграция 475.
 --
 -- Накат на прод (SSH, см. memory self_hosted_supabase / prod_migration_drift_122):
 -- 1. От supabase_admin — владельца функций гостей (снято на проде 01.12.2026: crm_hall_day,
 --    crm_guest_search, crm_guest_visit_extras, crm_guest_detail, crm_guest_merge и остальные
 --    вызывающие — supabase_admin, суперпользователь; проверка в конце миграции это сверяет).
 --    У файла свои begin/commit — подавать через stdin БЕЗ psql -1:
---      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 474_crm_guest_list_review.sql
--- 2. Сначала пробный прогон: тот же файл с последней строкой commit, заменённой на rollback
---    (sed '$s/^commit;$/rollback;/'), — и в той же сессии до rollback вызвать crm_hall_day и
---    crm_guest_search от JWT владельца (set local role authenticated + request.jwt.claims).
+--      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 475_crm_guest_list_review.sql
+-- 2. Сначала пробный прогон: файл без последней строки commit, затем вызовы от JWT владельца
+--    и rollback, одним потоком в одной сессии:
+--      { sed '$d' 475_crm_guest_list_review.sql; cat dry-run-calls.sql; echo 'rollback;'; } \
+--        | docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1
+--    dry-run-calls.sql: set local role authenticated;
+--      select set_config('request.jwt.claims','{"sub":"<uuid владельца>","role":"authenticated"}',true);
+--      select public.crm_hall_day(…); select public.crm_guest_search(…);
 -- 3. Затем настоящий накат и строка в реестр:
---      insert into supabase_migrations.schema_migrations(version,name) values('474','crm_guest_list_review');
+--      insert into supabase_migrations.schema_migrations(version,name) values('475','crm_guest_list_review');
 -- 4. Порядок: сначала миграция, потом приложение. Прежнее приложение с новой базой работает:
 --    его вызовы crm_guest_list (9 параметров) и crm_guest_claim() попадают в новые функции —
 --    у новых параметров есть значения по умолчанию. Новое приложение со старой базой не
@@ -589,7 +593,7 @@ do $$declare f text;o oid;begin
  end if;
  -- Владельцы вызывающих функций. «Резервы» (crm_hall_day), поиск гостя (crm_guest_search),
  -- мини-карточка, карточка, список, очередь чтения и объединение теперь зовут новые
- -- внутренние функции и читают таблицы, закрытые от всех (467, 474). SECURITY DEFINER-функция
+ -- внутренние функции и читают таблицы, закрытые от всех (467, 475). SECURITY DEFINER-функция
  -- делает это с правами своего владельца: если он не суперпользователь и прав нет, экран
  -- упадёт с «permission denied» уже после наката (прецедент — 456). На проде все вызывающие —
  -- supabase_admin (снято 01.12.2026), проверка ничего не находит. Иначе — сначала
@@ -606,7 +610,12 @@ do $$declare f text;o oid;begin
    or not has_table_privilege(o,'private.crm_guest_qr_stats','select')
    or not has_table_privilege(o,'private.crm_guest_qr_checks','select')
    or not has_table_privilege(o,'private.crm_guest_origins','select')
-   or not has_table_privilege(o,'private.crm_guest_not_duplicates','select,insert,delete') then
+   or not has_table_privilege(o,'private.crm_guest_not_duplicates','select')
+   or not has_table_privilege(o,'private.crm_guest_not_duplicates','insert')
+   or not has_table_privilege(o,'private.crm_guest_not_duplicates','delete')
+   or not has_table_privilege(o,'public.sales_settings','select')
+   or not has_function_privilege(o,'private.crm_hall_clock(uuid)','execute')
+   or not has_function_privilege(o,'private.crm_business_date(timestamptz,text,integer)','execute') then
    raise exception 'Владелец % функций гостей не может вызвать правило последнего визита — сначала alter function … owner to supabase_admin',o::regrole;
   end if;
  end loop;

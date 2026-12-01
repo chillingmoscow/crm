@@ -1038,23 +1038,21 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                     try {
                       applyJob(await guestConfiguration(initial.venueId));
                     } catch {
-                      setWatchJob((old) =>
-                        guestReadLive(old)
-                          ? old
-                          : {
-                              state: "pending",
-                              phase: "first",
-                              cursor: 0,
-                              error: null,
-                              queuedAt: new Date().toISOString(),
-                              started: false,
-                              read: null,
-                              total: null,
-                              saving: null,
-                              retryAt: null,
-                              finishedAt: null,
-                            },
-                      );
+                      const fallback: GuestConfiguration["job"] = {
+                        state: "pending",
+                        phase: "first",
+                        cursor: 0,
+                        error: null,
+                        queuedAt: new Date().toISOString(),
+                        started: false,
+                        read: null,
+                        total: null,
+                        saving: null,
+                        retryAt: null,
+                        finishedAt: null,
+                      };
+                      setWatchJob((old) => (guestReadLive(old) ? old : fallback));
+                      setConfig((old) => (old && !guestReadLive(old.job) ? { ...old, job: fallback } : old));
                     } finally {
                       setSaving(false);
                     }

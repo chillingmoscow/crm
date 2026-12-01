@@ -44,11 +44,11 @@ async function publishParts(
   }
   return state.done;
 }
-/** Функции crm_guest_manual_pending ещё нет (приложение выкачено раньше миграции 474):
+/** Функции crm_guest_manual_pending ещё нет (приложение выкачено раньше миграции 475):
  * сказать об этом в журнал один раз, а не на каждом тике. */
 let manualPendingMissingLogged = false;
 /** Есть ли ручное задание чтения гостей («Обновить базу»), которое можно взять сейчас:
- * его обработчик выполняет вне ротации полос (миграция 474). */
+ * его обработчик выполняет вне ротации полос (миграция 475). */
 export async function hasManualGuestRead() {
   const result = await asLooseDb(createAdminClient()).rpc("crm_guest_manual_pending");
   if (result.error) {
@@ -58,7 +58,7 @@ export async function hasManualGuestRead() {
       if (!manualPendingMissingLogged) {
         manualPendingMissingLogged = true;
         console.error(
-          "[guest-read] нет crm_guest_manual_pending — примените миграцию 474; до этого ручное чтение идёт своей полосой",
+          "[guest-read] нет crm_guest_manual_pending — примените миграцию 475; до этого ручное чтение идёт своей полосой",
         );
       }
       return false;
@@ -72,7 +72,7 @@ export async function hasManualGuestRead() {
  * `manual` — взять только ручное задание (ход вне ротации полос); иначе ручные — первыми. */
 export async function processGuestRead(opts: { manual?: boolean } = {}) {
   const db = asLooseDb(createAdminClient()),
-    // Без параметра — тот же вызов, что до 474 (crm_guest_claim() без ограничения «только ручные»).
+    // Без параметра — тот же вызов, что до 475 (crm_guest_claim() без ограничения «только ручные»).
     claim = opts.manual
       ? await db.rpc("crm_guest_claim", { p_manual: true })
       : await db.rpc("crm_guest_claim");

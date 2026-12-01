@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465), перенос отметок «Разные люди» при слиянии (474). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465), перенос отметок «Разные люди» при слиянии (475). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -186,7 +186,7 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  raise notice 'PASS: merge friends';
 end $$;
 
--- merge «Разные люди» (474): отметки второго переходят к оставляемому — пара по порядку id,
+-- merge «Разные люди» (475): отметки второго переходят к оставляемому — пара по порядку id,
 -- без пары с самим собой; уже отмеченная у оставляемого пара не дублируется; у второго
 -- отметок не остаётся.
 do $$
@@ -305,7 +305,7 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if x->'origins' is distinct from jsonb_build_array(
    jsonb_build_object('source','notion','createdAt','2022-03-01','updatedAt','2023-05-06'),
    jsonb_build_object('source','glide','createdAt',null,'updatedAt',null)) then raise exception 'detail origins: %',x->'origins';end if;
- -- Рабочая дата заведения (474): страница Notion в 22:30 UTC — в Москве 01:30 следующего
+ -- Рабочая дата заведения (475): страница Notion в 22:30 UTC — в Москве 01:30 следующего
  -- дня, рабочий день (с 9:00) ещё прежний; в 06:30 UTC (9:30 по Москве) — уже новый.
  update private.crm_guest_origins set source_created_at='2022-02-28 22:30+00' where account_id=a and external_id='qa-since-page';
  x:=public.crm_guest_detail(va,n);

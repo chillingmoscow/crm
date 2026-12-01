@@ -20,7 +20,17 @@ declare u uuid;a uuid;v uuid;x uuid;r uuid;outcome jsonb;request uuid:=gen_rando
  perform set_config('test.crm_id',outcome->>'id',true);
  if public.crm_guest_command(v,'create',null,0,request,'{"name":"QA CRM guest","contacts":"QA private contact","note":"QA private note","day":29,"month":2,"year":2000}','QA create') is distinct from outcome then raise exception 'Guest retry changed result';end if;
  if(select count(*)from private.crm_guest_history where guest_id=(outcome->>'id')::uuid)<>1 then raise exception 'Guest retry duplicated history';end if;
- outcome:=public.crm_guest_command(v,'update',(outcome->>'id')::uuid,1,gen_random_uuid(),'{"name":"QA manual name"}','QA update');
+ -- 479: the same key with an edited card (form restored after an app update) returns the
+ -- created guest marked repeated — no second guest, no change to the first.
+ if (public.crm_guest_command(v,'create',null,0,request,'{"name":"QA CRM guest edited"}','QA create')->>'repeated')::boolean is not true then raise exception 'Edited guest repeat not marked repeated';end if;
+ if(select count(*)from private.crm_guests where account_id=a and local_data->>'name' like 'QA CRM guest%')<>1 then raise exception 'Edited guest repeat created a second guest';end if;
+ if(select local_data->>'name' from private.crm_guests where id=(outcome->>'id')::uuid)<>'QA CRM guest' then raise exception 'Edited guest repeat changed the guest';end if;
+ declare ureq uuid:=gen_random_uuid();begin
+  outcome:=public.crm_guest_command(v,'update',(outcome->>'id')::uuid,1,ureq,'{"name":"QA manual name"}','QA update');
+  -- 479: the same update key with an edited card — already saved, not applied twice.
+  begin perform public.crm_guest_command(v,'update',(outcome->>'id')::uuid,1,ureq,'{"name":"QA other name"}','QA update');raise exception 'Edited update repeat accepted';
+  exception when raise_exception then if sqlerrm not like 'Изменение уже сохранено — обновите карточку и проверьте%' then raise;end if;end;
+ end;
  begin perform public.crm_guest_command(v,'update',(outcome->>'id')::uuid,1,gen_random_uuid(),'{"name":"Lost edit"}','QA stale');raise exception 'Stale guest edit accepted';exception when raise_exception then if sqlerrm not like 'Карточка уже изменилась%' then raise;end if;end;
  begin perform public.crm_guest_command(v,'update',(outcome->>'id')::uuid,2,gen_random_uuid(),'{"day":31,"month":2}','QA impossible birthday');raise exception 'Invalid birthday accepted';exception when raise_exception then if sqlerrm not like 'Проверьте дату рождения%' then raise;end if;end;
  perform public.crm_guest_command(v,'archive',(outcome->>'id')::uuid,2,gen_random_uuid(),'{}','QA archive');

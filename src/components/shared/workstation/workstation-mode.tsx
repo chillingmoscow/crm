@@ -1,8 +1,17 @@
 "use client";
 
-import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
+
+import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
+import { unlockCheckInSound } from "@/lib/workstation/check-in-sound";
+import { assumeOffline, isNetworkOffline, onReconnect, startNetworkWatch, useNetworkOffline } from "@/lib/workstation/network";
+import { claimOfflineData } from "@/lib/workstation/offline-store";
+import { forgetStationPages, pageCachedAt, registerStationWorker } from "@/lib/workstation/station-sw";
+import type { TipNeed } from "@/lib/workstation/tips";
 
 import { CheckInDialog } from "./check-in-dialog";
+import { StationCorner } from "./station-corner";
 
 /** Открытый вход рабочей станции: где мы и кто вошёл. */
 export type WorkstationInfo = {
@@ -12,14 +21,78 @@ export type WorkstationInfo = {
   userName: string;
   /** `profiles.avatar_url` вошедшего; `null` — инициалы. */
   avatarUrl: string | null;
+  /** Кто вошёл: счётчик подсказок «А вы знали?» на этом компьютере — свой у каждого. */
+  userId: string;
+  /** Включённые блоки главной и права вошедшего — какие подсказки «А вы знали?» уместны. */
+  tipFeatures: TipNeed[];
 };
 
 const WorkstationModeContext = createContext<WorkstationInfo | null>(null);
-const CheckInContext = createContext<(() => void) | null>(null);
+
+/** Перезагрузка страницы из сохранённой копии, когда вернулась связь, — не чаще раза в минуту. */
+const RELOAD_GAP_MS = 60_000;
+const RELOAD_KEY = "station-offline-reload";
+
+/**
+ * Станция без интернета (только просмотр): наблюдение за связью, service worker
+ * (файлы сборки и последние страницы «Главной» и «Резервов»), снимки данных —
+ * только вошедшего. Страница открыта из сохранённой копии — сразу «нет связи»;
+ * связь вернулась — такая страница перезагружается с сервера (копия могла
+ * устареть вместе с версией приложения), обычная — перечитывает данные сама.
+ */
+function useStationOffline(userId: string | null): void {
+  const station = userId !== null;
+  useEffect(() => {
+    if (!station) {
+      forgetStationPages();
+      return;
+    }
+    const stop = startNetworkWatch();
+    let fromCache = false;
+    void pageCachedAt().then((at) => {
+      if (at === null) return;
+      fromCache = true;
+      assumeOffline();
+    });
+    const off = onReconnect(() => {
+      if (!fromCache) return;
+      let last = 0;
+      try {
+        last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0;
+      } catch {
+        // без sessionStorage — просто без защиты от частых перезагрузок
+      }
+      if (Date.now() - last < RELOAD_GAP_MS) return;
+      try {
+        sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+      } catch {
+        // см. выше
+      }
+      window.location.reload();
+    });
+    return () => {
+      off();
+      stop();
+    };
+  }, [station]);
+
+  useEffect(() => {
+    if (!userId) return;
+    void claimOfflineData(userId);
+    void registerStationWorker(userId);
+  }, [userId]);
+}
+const CheckInContext = createContext<((firstDigit?: string) => void) | null>(null);
 
 /**
  * Сессия рабочей станции для глубоких частей оболочки (меню, колокольчик,
  * верхняя панель), до которых проп из dashboard-layout не дотянуть.
+ *
+ * На станции здесь же:
+ * - ПИН с клавиатуры: цифра, нажатая не в поле ввода и без открытого окна или
+ *   меню, открывает «Отметить приход» с этой цифрой (ничего нажимать не нужно);
+ * - звук отметки будится на первом нажатии (политика автозапуска браузера);
+ * - угол экрана — подсказка «Наберите свой ПИН» и «А вы знали?» (`StationCorner`).
  */
 export function WorkstationModeProvider({
   value,
@@ -30,17 +103,68 @@ export function WorkstationModeProvider({
 }) {
   // Окно «Отметить приход» живёт здесь, над меню: на телефоне меню (выезжающая
   // панель) закрывается при открытии окна и не уносит его с собой.
-  const [checkIn, setCheckIn] = useState({ open: false, session: 0 });
-  const openCheckIn = useCallback(() => setCheckIn((c) => ({ open: true, session: c.session + 1 })), []);
+  const [checkIn, setCheckIn] = useState({ open: false, session: 0, firstDigit: "" });
+  // Без связи отметиться нельзя: окно не открываем, говорим почему (не чаще раза в 5 с).
+  const offlineToastAt = useRef(0);
+  const openCheckIn = useCallback((firstDigit?: string) => {
+    if (isNetworkOffline()) {
+      if (Date.now() - offlineToastAt.current > 5_000) {
+        offlineToastAt.current = Date.now();
+        toast.warning("Нет интернета — отметить приход сейчас нельзя");
+      }
+      return;
+    }
+    setCheckIn((c) => ({ open: true, session: c.session + 1, firstDigit: typeof firstDigit === "string" ? firstDigit : "" }));
+  }, []);
   const onOpenChange = useCallback((open: boolean) => setCheckIn((c) => ({ ...c, open })), []);
+  const station = value !== null;
+  useStationOffline(value?.userId ?? null);
+
+  useEffect(() => {
+    if (!station) return;
+    return unlockCheckInSound();
+  }, [station]);
+
+  // ПИН с клавиатуры. На document — раньше обработчиков на window (горячие клавиши
+  // «Резервов» видят defaultPrevented и цифру не берут). Окно отметки — role="dialog",
+  // поэтому, пока оно открыто, цифры ловит только оно само.
+  useEffect(() => {
+    if (!station) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!/^\d$/.test(e.key)) return;
+      if (isEditableTarget(e.target) || isEditableTarget(document.activeElement) || anyLayerOpen()) return;
+      e.preventDefault();
+      openCheckIn(e.key);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [station, openCheckIn]);
+
   return (
     <WorkstationModeContext.Provider value={value}>
       <CheckInContext.Provider value={value ? openCheckIn : null}>
         {children}
-        {value && <CheckInDialog open={checkIn.open} session={checkIn.session} onOpenChange={onOpenChange} />}
+        {value && (
+          <>
+            <CheckInDialog
+              open={checkIn.open}
+              session={checkIn.session}
+              firstDigit={checkIn.firstDigit}
+              onOpenChange={onOpenChange}
+            />
+            {/* Вошёл другой человек — его подсказки и его счётчик с чистого листа. */}
+            <StationCorner key={value.userId} userId={value.userId} features={value.tipFeatures} checkInOpen={checkIn.open} />
+          </>
+        )}
       </CheckInContext.Provider>
     </WorkstationModeContext.Provider>
   );
+}
+
+/** Станция без связи с сервером: данные — из сохранённого, действия выключены. Не станция — всегда `false`. */
+export function useStationNetworkOffline(): boolean {
+  return useNetworkOffline(useContext(WorkstationModeContext) !== null);
 }
 
 /** `true` — открыт вход рабочей станции: только её разделы. */
@@ -53,7 +177,7 @@ export function useWorkstationInfo(): WorkstationInfo | null {
   return useContext(WorkstationModeContext);
 }
 
-/** Открыть «Отметить приход»; `null` — не станция. */
-export function useOpenCheckIn(): (() => void) | null {
+/** Открыть «Отметить приход» (с первой цифрой ПИНа или пустым); `null` — не станция. */
+export function useOpenCheckIn(): ((firstDigit?: string) => void) | null {
   return useContext(CheckInContext);
 }

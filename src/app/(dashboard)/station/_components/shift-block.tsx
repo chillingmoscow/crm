@@ -8,12 +8,16 @@ import type { ActionResult } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
 import { CHECK_IN_EVENT } from "@/lib/workstation/check-in-text";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
-import { shiftSummaryParts } from "@/lib/workstation/home-shift";
+import { shiftSummaryParts, type ShiftRow } from "@/lib/workstation/home-shift";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { refreshShiftBlock } from "../actions";
 import type { ShiftBlockData } from "../data";
+import { AnimatedNumber } from "@/components/shared/animated-money";
+
 import { BlockFrame, useBlockData } from "./block-frame";
+import { useRowFlash } from "./use-row-flash";
 import { KpiStale, KpiTile } from "./kpi-tile";
 
 /**
@@ -35,13 +39,15 @@ export function ShiftBlock({
   className?: string;
   tileClassName?: string;
 }) {
-  const state = useBlockData(initial, refreshShiftBlock);
-  const { data, failed, updatedAt, retry, retrying } = state;
+  const state = useBlockData(initial, refreshShiftBlock, BLOCK_SECTIONS.shift, "shift");
+  const { data, failed, updatedAt, retry, retrying, refreshSoon } = state;
+  const flash = useRowFlash(data?.rows, shiftKey, shiftSignature);
+  // Отметка на этой станции: перечитать через общий шлюз — вместе с пульсом отметки
+  // это одно чтение, а не два.
   useEffect(() => {
-    const onCheckIn = () => void retry();
-    window.addEventListener(CHECK_IN_EVENT, onCheckIn);
-    return () => window.removeEventListener(CHECK_IN_EVENT, onCheckIn);
-  }, [retry]);
+    window.addEventListener(CHECK_IN_EVENT, refreshSoon);
+    return () => window.removeEventListener(CHECK_IN_EVENT, refreshSoon);
+  }, [refreshSoon]);
 
   const summary = data?.summary ?? null;
   const parts = summary ? shiftSummaryParts(summary) : [];
@@ -52,7 +58,15 @@ export function ShiftBlock({
       <KpiTile
         label="На смене"
         className={tileClassName}
-        value={summary && summary.total > 0 ? `${summary.arrived} из ${summary.total}` : "—"}
+        value={
+          summary && summary.total > 0 ? (
+            <>
+              <AnimatedNumber value={summary.arrived} /> из <AnimatedNumber value={summary.total} />
+            </>
+          ) : (
+            "—"
+          )
+        }
         hint={
           summary === null ? (
             "Не удалось загрузить"
@@ -102,7 +116,7 @@ export function ShiftBlock({
               {d.rows.map((p, i) => (
                 <li
                   key={p.key}
-                  className="table-row-in flex items-center gap-3 rounded-md px-2 py-2"
+                  className={cn("table-row-in flex items-center gap-3 rounded-md px-2 py-2", flash.has(p.key) && "row-flash")}
                   style={{ animationDelay: `${Math.min(i, 15) * 40}ms` }}
                 >
                   <PersonAvatar src={p.avatarUrl} name={p.name} />
@@ -122,3 +136,8 @@ export function ShiftBlock({
     </>
   );
 }
+
+// Подсветка изменённых строк: статус прихода (пришёл, опоздал на N мин, не отметился —
+// текст не тикает: минуты опоздания считаются от отметки) и строка смены.
+const shiftKey = (p: ShiftRow) => p.key;
+const shiftSignature = (p: ShiftRow) => [p.status.tone, p.status.text, p.sub].join("|");

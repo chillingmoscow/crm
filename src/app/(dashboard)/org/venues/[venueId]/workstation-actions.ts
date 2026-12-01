@@ -4,7 +4,7 @@ import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/server";
 import { HOME_BLOCKS, normalizeHomeBlocks, type HomeBlockSetting } from "@/lib/workstation/home-blocks";
-import { readStationHome, readWorkstations, type WorkstationRow } from "./workstation-read";
+import { readCheckInSound, readStationHome, readWorkstations, type WorkstationRow } from "./workstation-read";
 
 const idSchema = z.string().uuid("Заведение не найдено");
 const stationSchema = z.string().uuid("Станция не найдена");
@@ -105,4 +105,21 @@ export async function saveStationHome(
     if (error) throw new Error(error.message);
     return normalizeHomeBlocks(data);
   }, "Не удалось сохранить главный экран");
+}
+
+export async function loadCheckInSound(venueId: string): Promise<ActionResult<boolean>> {
+  return actionResult(() => readCheckInSound(venueId), "Не удалось загрузить настройку звука");
+}
+
+/** «Звук при отметке прихода» на станциях заведения. */
+export async function saveCheckInSound(venueId: string, on: boolean): Promise<ActionResult<boolean>> {
+  return actionResult(async () => {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("station_check_in_sound_set", {
+      p_venue: idSchema.parse(venueId),
+      p_on: z.boolean().parse(on),
+    });
+    if (error) throw new Error(error.message);
+    return data !== false;
+  }, "Не удалось сохранить настройку звука");
 }

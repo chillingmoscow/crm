@@ -66,20 +66,28 @@ export type LateAsk = {
 /**
  * Ключи запросов команд брони: один и тот же ключ на одно и то же действие
  * (`action:id:revision[:ввод]`) — повтор после ошибки сети база узнаёт. `forget`
- * — после успеха.
+ * — после успеха. `initial` и `snapshot` — для черновика формы на время выкатки:
+ * после перезагрузки повтор уходит с теми же ключами.
  */
-export function useRequestKeys() {
-  const requests = useRef(new Map<string, string>());
+export function useRequestKeys(initial?: Record<string, string>) {
+  const requests = useRef<Map<string, string> | null>(null);
+  if (requests.current === null) requests.current = new Map(Object.entries(initial ?? {}));
   const requestFor = useCallback((key: string) => {
-    let request = requests.current.get(key);
+    const map = requests.current!;
+    let request = map.get(key);
     if (!request) {
       request = randomUuid();
-      requests.current.set(key, request);
+      map.set(key, request);
     }
     return request;
   }, []);
-  const forget = useCallback((key: string) => void requests.current.delete(key), []);
-  return { requestFor, forget };
+  const forget = useCallback((key: string) => void requests.current!.delete(key), []);
+  const snapshot = useCallback(() => Object.fromEntries(requests.current!), []);
+  /** Ключи из черновика — после того как форма уже открыта (правка резерва). */
+  const adopt = useCallback((keys: Record<string, string>) => {
+    for (const [k, v] of Object.entries(keys)) requests.current!.set(k, v);
+  }, []);
+  return { requestFor, forget, snapshot, adopt };
 }
 
 /**

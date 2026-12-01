@@ -28,6 +28,14 @@ export const STATION_PATHS: readonly { path: string; exact?: boolean }[] = [
  */
 export const PATHNAME_HEADER = "x-app-pathname";
 
+/**
+ * Страницы станции, которые открываются без интернета (только просмотр): их
+ * ответ middleware помечает заголовком, и service worker (`public/sw.js`,
+ * там тот же список) сохраняет последнюю копию.
+ */
+export const STATION_OFFLINE_PAGES: readonly string[] = [STATION_HOME, "/crm/hall"];
+export const STATION_OFFLINE_HEADER = "x-station-offline";
+
 /** Кроме разделов: экран самой станции и `/api` (картинки, прокси). */
 const STATION_SERVICE_PATHS = ["/workstation", "/api"] as const;
 

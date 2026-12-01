@@ -16,7 +16,8 @@ import { errorText } from "@/lib/actions/error-text";
 import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
-import { SeatPopover, type SeatedResult } from "./seat-popover";
+import { SEAT_DRAFT_FORM, SeatPopover, type SeatDraft, type SeatedResult } from "./seat-popover";
+import { peekRestoredDraft } from "@/lib/deploy/client";
 import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
 import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
@@ -38,6 +39,14 @@ export function TablesView() {
   const wide = useWideScreen();
   const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);
+  // Окно посадки было открыто, когда страница перезагрузилась на новую версию, — открыть снова.
+  const seatRestoreChecked = useRef(false);
+  useEffect(() => {
+    if (seatRestoreChecked.current || !interactive) return;
+    seatRestoreChecked.current = true;
+    const d = peekRestoredDraft<SeatDraft>(SEAT_DRAFT_FORM);
+    if (d && hall.scope.tables.some((t) => t.id === d.tableId)) setSeatId(d.tableId);
+  }, [interactive, hall.scope.tables]);
 
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;

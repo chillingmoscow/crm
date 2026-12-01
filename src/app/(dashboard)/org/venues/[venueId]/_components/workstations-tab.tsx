@@ -32,7 +32,7 @@ import {
 } from "../workstation-actions";
 import type { WorkstationRow } from "../workstation-read";
 import type { HomeBlockSetting } from "@/lib/workstation/home-blocks";
-import { StationHomeSettings } from "./station-home-settings";
+import { StationHomeSettings, StationSoundSetting } from "./station-home-settings";
 
 const STATUS: Record<WorkstationRow["status"], { label: string; tone: StatusTone }> = {
   pending: { label: "Ждёт подключения", tone: "warning" },
@@ -83,6 +83,7 @@ export function WorkstationsTab({
   timezone,
   initialStations,
   initialHomeBlocks,
+  initialCheckInSound,
 }: {
   venueId: string;
   timezone: string;
@@ -90,6 +91,8 @@ export function WorkstationsTab({
   initialStations: WorkstationRow[] | null;
   /** Блоки главного экрана станций; null — настройка не загрузилась. */
   initialHomeBlocks: HomeBlockSetting[] | null;
+  /** «Звук при отметке прихода»; null — настройка не загрузилась. */
+  initialCheckInSound: boolean | null;
 }) {
   // Список перечитываем серверным действием: адрес карточки пишется вкладкой,
   // и обновление дерева после действия может потеряться.
@@ -204,6 +207,7 @@ export function WorkstationsTab({
   return (
     <div className="flex flex-col gap-5">
       <StationHomeSettings venueId={venueId} initialBlocks={initialHomeBlocks} />
+      <StationSoundSetting venueId={venueId} initial={initialCheckInSound} />
 
       <ProfileSection
         title="Рабочие станции"

@@ -22,6 +22,24 @@ import { loadHallDay, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { firstName, guestCount, NO_GUEST } from "./table-card";
 import { useRequestKeys } from "./use-reservation-actions";
+import { takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
+
+/** Имя черновика «Изменить» (безопасная выкатка, src/lib/deploy/client.ts). */
+export const EDIT_DRAFT_FORM = "hall.edit";
+
+/** Черновик правки резерва: от какой версии брони, что введено и ключи запросов. */
+export type EditDraft = {
+  reservationId: string;
+  base: { value: EditValue; revision: number };
+  step: 1 | 2;
+  when: WhenValue;
+  tableIds: string[];
+  cars: string[];
+  addedCars: string[];
+  carsToGuest: boolean;
+  keys: Record<string, string>;
+};
 
 /**
  * Режимы мини-карточки брони, которые заменяют её содержимое в той же
@@ -103,7 +121,7 @@ export function useReservationEdit({
   const { day, today } = hall;
   const screenDate = day.businessDate;
   const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
-  const { requestFor } = useRequestKeys();
+  const { requestFor, snapshot, adopt } = useRequestKeys();
 
   // Значения и ревизия брони на момент «Изменить»: правка идёт от них.
   const [base, setBase] = useState<{ value: EditValue; revision: number } | null>(null);
@@ -120,6 +138,23 @@ export function useReservationEdit({
   const [carsToGuest, setCarsToGuest] = useState(false);
 
   const begin = useCallback(() => {
+    // Страница перезагрузилась на новую версию посреди правки этой брони — открыть
+    // правку с введённым. Бронь уже изменилась (правка успела записаться) — правка
+    // переносится на живую бронь обычным путём (эффект ниже).
+    const d = takeRestoredDraft<EditDraft>(EDIT_DRAFT_FORM);
+    if (d && d.reservationId === r.id) {
+      adopt(d.keys);
+      setBase(d.base);
+      setWhen(d.when);
+      setTableIds(d.tableIds);
+      setCars(d.cars);
+      setAddedCars(d.addedCars);
+      setCarsToGuest(d.carsToGuest);
+      setStep(d.step);
+      setError(null);
+      setNotice(RESTORED_TEXT);
+      return;
+    }
     const value = editValueOf(r, screenDate);
     setBase({ value, revision: r.revision });
     setWhen({ date: value.date, startMin: value.startMin, durationMin: value.durationMin, partySize: value.partySize, console: value.console, vip: value.vip });
@@ -130,7 +165,7 @@ export function useReservationEdit({
     setStep(1);
     setError(null);
     setNotice(null);
-  }, [r, screenDate]);
+  }, [r, screenDate, adopt]);
 
   // Чужая правка брони, пока открыта эта: перенести введённое на живую бронь. Своё
   // сохранение (pending) не в счёт — после него правка закрывается.
@@ -226,6 +261,11 @@ export function useReservationEdit({
   // Номера видно только с правом на подробности гостя (как в мини-карточке).
   const showCars = day.canSeeDetails;
   const carChips = [...new Set([...(r.guest?.cars ?? []), ...r.cars, ...addedCars])];
+
+  // Черновик на время выкатки: пока правка открыта.
+  useDeployDraft(EDIT_DRAFT_FORM, active && base !== null && when !== null, base && when ? {
+    reservationId: r.id, base, step, when, tableIds, cars, addedCars, carsToGuest, keys: snapshot(),
+  } satisfies EditDraft : null);
 
   const save = async () => {
     if (pending || !base || !next || !anyChange || tableIds.length === 0) return;

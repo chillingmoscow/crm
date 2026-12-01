@@ -202,6 +202,8 @@ async function saveGuestImpl(input: {
 }): Promise<{
   id: string;
   revision: number;
+  /** Создание с этим ключом уже прошло (форма восстановлена после обновления): вернулся созданный гость (479). */
+  repeated?: boolean;
 }> {
   const s = await scope(input.venue);
   const patch =
@@ -224,6 +226,7 @@ async function saveGuestImpl(input: {
   return r.data as {
     id: string;
     revision: number;
+    repeated?: boolean;
   };
 }
 async function guestConfigurationImpl(
@@ -491,7 +494,7 @@ export async function loadGuestVisits(
 }
 export async function saveGuest(
   input: Parameters<typeof saveGuestImpl>[0],
-): Promise<ActionResult<{ id: string; revision: number }>> {
+): Promise<ActionResult<{ id: string; revision: number; repeated?: boolean }>> {
   return actionResult(() => saveGuestImpl(input), "Не удалось сохранить карточку гостя");
 }
 export async function guestConfiguration(

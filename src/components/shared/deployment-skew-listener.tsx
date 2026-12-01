@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { handleStaleBuild, startVersionWatch } from "@/lib/deploy/client";
 import { isDeploymentSkewResponse } from "@/lib/deployment-skew";
 import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
 
@@ -20,6 +21,12 @@ import { maybeReloadForDeploymentSkew } from "@/lib/deployment-skew-reload";
  * «action not found» и перезагружает страницу независимо от того,
  * как компонент обработал ошибку.
  *
+ * Перезагрузка сохраняет черновики открытых форм (`useDeployDraft`) и не
+ * начинается при несохранённом на странице (тогда плашка «Вышла новая
+ * версия»). Наблюдатель версии (`startVersionWatch`) раз в минуту сверяет
+ * сборку страницы с `/api/version`: станция обновляется сама, когда формы
+ * закрыты, обычный пользователь видит плашку (src/lib/deploy/client.ts).
+ *
  * Рендерит null; монтируется один раз в root-layout.
  */
 export function DeploymentSkewListener() {
@@ -33,8 +40,7 @@ export function DeploymentSkewListener() {
     const nativeFetch = window.fetch;
     const watchedFetch: typeof window.fetch = async (...args) => {
       const response = await nativeFetch.apply(window, args);
-      if (isDeploymentSkewResponse(response))
-        maybeReloadForDeploymentSkew("UnrecognizedActionError");
+      if (isDeploymentSkewResponse(response)) handleStaleBuild();
       return response;
     };
     window.fetch = watchedFetch;
@@ -46,6 +52,7 @@ export function DeploymentSkewListener() {
       window.removeEventListener("error", onError);
     };
   }, []);
+  useEffect(() => startVersionWatch(), []);
 
   return null;
 }

@@ -4535,6 +4535,22 @@ html.theme-transition *::after {
   animation: table-row-in 480ms var(--ease-soft) both;
 }
 
+/* Главная станции: строка, которая появилась или поменялась после обновления
+   (пришёл человек, новый резерв, принята задача), мягко подсвечивается brand
+   и гаснет (~1,5 с). Новая строка ещё и проявляется — обе анимации вместе; когда
+   подсветку снимают, table-row-in не перезапускается (то же имя в списке).
+   При «Уменьшить движение» глобальное правило сводит её к нулю — подсветки нет. */
+@keyframes row-flash {
+  0%, 20% { background-color: hsl(var(--brand) / 0.10); }
+  100%    { background-color: hsl(var(--brand) / 0); }
+}
+.row-flash {
+  animation: row-flash 1500ms var(--ease-soft) both;
+}
+.table-row-in.row-flash {
+  animation: table-row-in 480ms var(--ease-soft) both, row-flash 1500ms var(--ease-soft) both;
+}
+
 /* Строки больших таблиц: только проявление, без подъёма. Страница при
    переходе уже поднимается сама (PageTransition) — второй подъём у каждой
    строки выглядел как «вылет» таблицы снизу. */

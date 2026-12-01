@@ -28,7 +28,7 @@ import { Switch } from "@/components/ui/switch";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { HOME_BLOCK_META, type HomeBlock, type HomeBlockSetting } from "@/lib/workstation/home-blocks";
 import { cn } from "@/lib/utils";
-import { loadStationHome, saveStationHome } from "../workstation-actions";
+import { loadCheckInSound, loadStationHome, saveCheckInSound, saveStationHome } from "../workstation-actions";
 
 const SAVE_FAILED = "Не удалось сохранить главный экран";
 
@@ -208,5 +208,63 @@ function BlockRow({ setting, onToggle }: { setting: HomeBlockSetting; onToggle: 
       </label>
       <Switch id={switchId} checked={setting.enabled} onCheckedChange={onToggle} />
     </li>
+  );
+}
+
+/**
+ * «Звук при отметке прихода»: короткий звук на станциях заведения, когда сотрудник
+ * отметился ПИНом. Сохраняется сразу; пока сохранение в пути, переключатель ждёт,
+ * ошибка возвращает прежнее значение.
+ */
+export function StationSoundSetting({ venueId, initial }: { venueId: string; initial: boolean | null }) {
+  const [on, setOn] = useState<boolean | null>(initial);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  const reload = () => {
+    setLoadError(null);
+    startTransition(async () => {
+      try {
+        setOn(unwrapAction(await loadCheckInSound(venueId)));
+      } catch (e) {
+        setLoadError(e instanceof Error ? e.message : "Не удалось загрузить настройку звука");
+      }
+    });
+  };
+
+  const toggle = (next: boolean) => {
+    const prev = on;
+    setOn(next);
+    startTransition(async () => {
+      try {
+        setOn(unwrapAction(await saveCheckInSound(venueId, next)));
+      } catch (e) {
+        setOn(prev);
+        toast.error(e instanceof Error && /[а-яё]/i.test(e.message) ? e.message : "Не удалось сохранить настройку звука");
+      }
+    });
+  };
+
+  return (
+    <ProfileSection title="Отметка прихода" description="Одинаково на всех станциях заведения.">
+      {on === null ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <p className="text-[13px] text-destructive">{loadError ?? "Не удалось загрузить настройку звука"}</p>
+          <Button variant="outline" size="sm" disabled={pending} onClick={reload}>
+            {pending ? "Загружаем…" : "Повторить"}
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-3 rounded-[10px] border bg-card px-3 py-2.5">
+          <label htmlFor="station-check-in-sound" className="min-w-0 flex-1 cursor-pointer">
+            <span className="block text-sm font-medium">Звук при отметке прихода</span>
+            <span className="block text-[13px] text-muted-foreground">
+              Короткий сигнал, когда сотрудник набрал ПИН: вовремя — звонкий, с опозданием — мягкий, без смены — тихий
+            </span>
+          </label>
+          <Switch id="station-check-in-sound" checked={on} disabled={pending} onCheckedChange={toggle} />
+        </div>
+      )}
+    </ProfileSection>
   );
 }

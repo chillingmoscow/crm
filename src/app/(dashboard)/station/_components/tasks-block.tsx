@@ -7,16 +7,19 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { cn } from "@/lib/utils";
+import { OFFLINE_ACTION_TIP } from "@/lib/workstation/offline";
 import type { ActionResult } from "@/lib/actions/result";
 import { taskStatus } from "@/lib/schedule/tasks";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
 import { taskWhen } from "@/lib/workstation/home-tasks";
+import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { STATUS_TONE } from "../../schedule/_components/task-list-view";
 import { refreshTasksBlock } from "../actions";
 import type { TasksBlockData } from "../data";
 import { BlockFrame, useBlockData } from "./block-frame";
+import { useRowFlash } from "./use-row-flash";
 
 // Отчёт задачи тяжёлый (чек-лист, фото, инструкция) — грузится по первому нажатию.
 const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").then((m) => m.TaskReport), {
@@ -35,7 +38,8 @@ const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").the
  * «Принять» и «Вернуть» (право `schedule.review` в наборе станции).
  */
 export function TasksBlock({ initial, className }: { initial: ActionResult<TasksBlockData>; className?: string }) {
-  const state = useBlockData(initial, refreshTasksBlock);
+  const state = useBlockData(initial, refreshTasksBlock, BLOCK_SECTIONS.tasks, "tasks");
+  const flash = useRowFlash(state.data?.rows, taskKey, taskSignature);
   const [openId, setOpenId] = useState<string | null>(null);
   const shownId = useExitValue(openId);
   const shown = shownId ? (state.data?.rows.find((o) => o.id === shownId) ?? null) : null;
@@ -80,11 +84,21 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
                   const when = taskWhen(o, data.timezone);
                   const sub = [o.employee_name || "Без сотрудника", when].filter(Boolean).join(" · ");
                   return (
-                    <li key={o.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
+                    <li
+                      key={o.id}
+                      className={cn("table-row-in rounded-md", flash.has(o.id) && "row-flash")}
+                      style={{ animationDelay: `${Math.min(i, 15) * 40}ms` }}
+                    >
+                      {/* Без связи задачу не открыть: приёмка и отчёт меняют данные. */}
                       <button
                         type="button"
-                        onClick={() => setOpenId(o.id)}
-                        className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
+                        // Не disabled: подсказка должна всплывать (у disabled-кнопки нет событий мыши).
+                        aria-disabled={state.offline || undefined}
+                        data-tip={state.offline ? OFFLINE_ACTION_TIP : undefined}
+                        onClick={() => {
+                          if (!state.offline) setOpenId(o.id);
+                        }}
+                        className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
                       >
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
@@ -127,3 +141,8 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
     </>
   );
 }
+
+// Подсветка изменённых строк: статус (сдана, принята, возвращена), кто отвечает, название.
+type TaskRow = TasksBlockData["rows"][number];
+const taskKey = (o: TaskRow) => o.id;
+const taskSignature = (o: TaskRow) => [o.status, o.employee_name ?? "", o.snapshot?.name ?? ""].join("|");

@@ -44,3 +44,14 @@ export async function readStationHome(venueId: string): Promise<HomeBlockSetting
   if (error) throw new Error(error.message);
   return normalizeHomeBlocks(data);
 }
+
+/**
+ * «Звук при отметке прихода» на станциях заведения (миграция 478); не настроено —
+ * включён. Право проверяет функция базы.
+ */
+export async function readCheckInSound(venueId: string): Promise<boolean> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("station_check_in_sound", { p_venue: idSchema.parse(venueId) });
+  if (error) throw new Error(error.message);
+  return data !== false;
+}

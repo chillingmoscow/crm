@@ -2,6 +2,7 @@
 
 import { useTransition } from "react";
 import { endWork } from "@/app/workstation/actions";
+import { clearDeployDrafts } from "@/lib/deploy/client";
 
 /**
  * «Завершить работу» на станции: закрыть вход и уйти на экран станции.
@@ -14,6 +15,8 @@ import { endWork } from "@/app/workstation/actions";
 export function useEndWork(): { pending: boolean; end: () => void } {
   const [pending, startTransition] = useTransition();
   const end = () => {
+    // Черновики форм и ключи запросов этого входа следующему человеку не достаются.
+    clearDeployDrafts();
     startTransition(async () => {
       let next = "/workstation";
       try {

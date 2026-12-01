@@ -16,6 +16,7 @@ import { countRu } from "@/lib/format/plural";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
 import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
+import { OFFLINE_ACTION_TIP } from "@/lib/workstation/offline";
 import { cn } from "@/lib/utils";
 import { useHall } from "./hall-context";
 
@@ -96,6 +97,15 @@ export function HallHeader() {
               <Plus size={16} />
               Новый резерв
             </Button>
+          )}
+          {/* Станция без связи: команды закрыты, кнопка видна неактивной и говорит почему. */}
+          {hall.manageBlockedOffline && !noTables && (
+            <span data-tip={OFFLINE_ACTION_TIP} className="hidden md:inline-flex">
+              <Button size="sm" disabled>
+                <Plus size={16} />
+                Новый резерв
+              </Button>
+            </span>
           )}
         </>
       }

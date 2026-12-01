@@ -190,11 +190,16 @@ const commandSchema = z.object({
   input: z.unknown(),
 });
 
-/** `request` задаёт клиент: повтор с тем же значением не создаёт вторую бронь. */
+/**
+ * `request` задаёт клиент: повтор с тем же значением не создаёт вторую бронь.
+ * `repeated` — создание с этим ключом уже прошло (форма восстановлена после
+ * обновления приложения и поправлена): база вернула созданный резерв (479),
+ * а с ним — записанные число гостей и гостя (`partySize`, `guestId`).
+ */
 export async function reservationCommand(
   action: ReservationAction,
   command: ReservationCommandInput,
-): Promise<ActionResult<{ id: string; revision: number; carsDropped?: number; carsCapped?: boolean; lateMin?: number }>> {
+): Promise<ActionResult<{ id: string; revision: number; carsDropped?: number; carsCapped?: boolean; lateMin?: number; repeated?: boolean; partySize?: number; guestId?: string | null }>> {
   return actionResult(async () => {
     if (!Object.hasOwn(reservationInputSchema, action)) throw new Error("Неизвестное действие");
     const schema = reservationInputSchema[action];
@@ -212,7 +217,8 @@ export async function reservationCommand(
     if (error) throw new Error(error.message);
     const out = z.object({
       id: z.string(), revision: z.number(), carsDropped: z.number().int().optional(), carsCapped: z.boolean().optional(),
-      lateMin: z.number().int().optional(),
+      lateMin: z.number().int().optional(), repeated: z.boolean().optional(),
+      partySize: z.number().int().optional(), guestId: z.string().nullable().optional(),
     }).parse(data);
     // carsDropped — сколько новых номеров машин не вошло в карточку гостя (там до 20;
     // число — только с правом на подробности, без него — carsCapped);
@@ -222,6 +228,8 @@ export async function reservationCommand(
       ...(out.carsDropped ? { carsDropped: out.carsDropped } : {}),
       ...(out.carsCapped ? { carsCapped: true } : {}),
       ...(out.lateMin !== undefined ? { lateMin: out.lateMin } : {}),
+      // Повтор создания: что на самом деле записано (окно могли поправить после перезагрузки).
+      ...(out.repeated ? { repeated: true, partySize: out.partySize, guestId: out.guestId ?? null } : {}),
     };
   }, "Не удалось сохранить резерв");
 }

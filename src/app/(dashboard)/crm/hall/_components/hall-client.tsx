@@ -48,6 +48,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { LayoutGrid } from "lucide-react";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
+import { OfflineBanner } from "@/components/shared/workstation/offline-banner";
+import { useWorkstationMode } from "@/components/shared/workstation/workstation-mode";
 import { ExpandPanel, OverviewToggle, TabsRow, useOverviewOpen } from "@/components/shared/overview-toggle";
 import { PageFrame } from "@/components/shared/page-frame";
 import tabStyle from "@/components/shared/workspace-tabs.module.css";
@@ -56,12 +58,14 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dayOccupancy, type GuestHit, type HallDay } from "@/lib/hall/map";
 import { formatDayMonth } from "@/lib/format/date";
+import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { dayLabel, LAST_START_MIN } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
 import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
 import { soonFree, tableCard } from "@/lib/hall/card";
-import { useHallDay } from "@/lib/hall/use-hall-day";
+import { useHallDay, useHallUpdatedAt } from "@/lib/hall/use-hall-day";
+import type { ValueStore } from "@/lib/hall/value-store";
 import {
   HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
@@ -71,10 +75,12 @@ import { toast } from "sonner";
 import { addDays, validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
+import { peekRestoredDraft, useRestoredDraft } from "@/lib/deploy/client";
 import {
   HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type ReservationIntent, type TableFit,
 } from "./hall-context";
-import { BookingDrawer } from "./booking-drawer";
+import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
+import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
 import { actionGate } from "./hall-actions";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
@@ -197,12 +203,13 @@ export function HallClient({
   const writeParams = urlQueue.schedule;
 
   const { date } = nav;
-  const live = useHallDay(initial, date, venueId);
-  const { today, venueChanged } = live;
-  // Заведение сменили в другой вкладке: показываем прежний день, команды закрыты.
+  const live = useHallDay(initial, date, venueId, useWorkstationMode());
+  const { today, venueChanged, offline } = live;
+  // Заведение сменили в другой вкладке или у станции нет связи: показываем
+  // прежний день (без связи — из снимка), команды закрыты.
   const day = useMemo(
-    () => (venueChanged ? { ...live.day, canManage: false, canCancel: false } : live.day),
-    [venueChanged, live.day],
+    () => (venueChanged || offline ? { ...live.day, canManage: false, canCancel: false } : live.day),
+    [venueChanged, offline, live.day],
   );
 
   const view = nav.view;
@@ -338,6 +345,17 @@ export function HallClient({
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
   }, [createRequested, bookingGuest, canManage, noTablesForBooking, openBooking, writeParams]);
 
+  // Страница перезагрузилась на новую версию приложения с открытой формой (безопасная
+  // выкатка, src/lib/deploy/client.ts): «Новый резерв» и «Изменить» открываются с
+  // черновиком и плашкой «Приложение обновилось…». Сохраняет хостес — сама.
+  const [restoredBooking, dropRestoredBooking] = useRestoredDraft<BookingDraft>(BOOKING_DRAFT_FORM);
+  useEffect(() => {
+    if (!restoredBooking) return;
+    dropRestoredBooking();
+    if (canManage && isWideScreen()) openBooking({ draft: restoredBooking });
+  }, [restoredBooking, dropRestoredBooking, canManage, openBooking]);
+  const restoreEditChecked = useRef(false);
+
   // Резерв по ссылке с главной станции: /crm/hall?reservation=<id>&date=<день> —
   // открыть его мини-карточку, когда день загружен, и убрать параметр из адреса.
   // Резерва в дне нет (отменили, перенесли) — просто убрать параметр.
@@ -352,6 +370,15 @@ export function HallClient({
     if (dateParam === today) setDate(null);
     if (dayReservations.some((r) => r.id === reservationRequested)) selectReservation(reservationRequested);
   }, [reservationRequested, live.loading, dayReservations, dateParam, today, setDate, selectReservation, writeParams]);
+  // Правка резерва из черновика — когда день загружен; черновик забирает сама правка (`begin`).
+  useEffect(() => {
+    if (restoreEditChecked.current || live.loading) return;
+    restoreEditChecked.current = true;
+    const d = peekRestoredDraft<EditDraft>(EDIT_DRAFT_FORM);
+    if (d && canManage && isWideScreen() && dayReservations.some((r) => r.id === d.reservationId)) {
+      selectReservation(d.reservationId, "edit");
+    }
+  }, [live.loading, canManage, dayReservations, selectReservation]);
 
   const scope = useMemo(() => ({
     ...hallScope(day.tables, day.reservations, hallIds),
@@ -376,14 +403,14 @@ export function HallClient({
   }, [finderOpen, scope.tables, occupancy, finder, nowMin, day.businessDate, today]);
 
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, day, venueId, canEditTables, canViewGuests,
+    ...live, day, venueId, canEditTables, canViewGuests, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, scope, occupancy,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);
@@ -397,8 +424,7 @@ export function HallClient({
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       const t = e.target instanceof HTMLElement ? e.target : null;
-      if (t?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='combobox']")) return;
-      if (document.querySelector("[role='dialog'], [role='alertdialog'], [role='menu']")) return;
+      if (isEditableTarget(t) || anyLayerOpen()) return;
       const shown = date ?? today;
       switch (e.code) {
         case "KeyN":
@@ -436,7 +462,7 @@ export function HallClient({
     return () => window.removeEventListener("keydown", onKey);
   }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView]);
   // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
-  const unclosed = day.businessDate === today && wide && !venueChanged ? day.unclosed : null;
+  const unclosed = day.businessDate === today && wide && !venueChanged && !offline ? day.unclosed : null;
 
   return (
     <HallContext.Provider value={ctx}>
@@ -459,7 +485,14 @@ export function HallClient({
             </Button>
           </div>
         )}
-        {live.stale && !venueChanged && (
+        {offline && !venueChanged && (
+          <HallOfflineBanner store={live.updatedAt} timeZone={day.timezone}>
+            {day.businessDate !== (date ?? today)
+              ? `Этот день без связи не сохранён — на экране ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
+              : null}
+          </HallOfflineBanner>
+        )}
+        {live.stale && !venueChanged && !offline && (
           // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
           <div
             role="status"
@@ -468,7 +501,7 @@ export function HallClient({
             <span>
               {day.businessDate !== (date ?? today)
                 ? `Не удалось открыть этот день. На экране — ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
-                : `Не удалось обновить зал. Показано на ${new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: day.timezone })}.`}
+                : <>Не удалось обновить зал. Показано на <HallUpdatedAtTime store={live.updatedAt} timeZone={day.timezone} />.</>}
             </span>
             <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
               Повторить
@@ -566,4 +599,19 @@ function HallViewSlot({ view, children }: { view: HallView; children?: ReactNode
       {children}
     </section>
   );
+}
+
+/** Плашка «Нет интернета — данные на …»: время берёт сама, зал из-за него не перерисовывается. */
+function HallOfflineBanner({ store, timeZone, children }: { store: ValueStore<number>; timeZone: string; children?: ReactNode }) {
+  const at = useHallUpdatedAt(store);
+  return (
+    <OfflineBanner className="mt-4" at={at} timeZone={timeZone}>
+      {children}
+    </OfflineBanner>
+  );
+}
+
+function HallUpdatedAtTime({ store, timeZone }: { store: ValueStore<number>; timeZone: string }) {
+  const at = useHallUpdatedAt(store);
+  return <>{new Date(at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone })}</>;
 }

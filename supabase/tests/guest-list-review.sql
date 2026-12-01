@@ -88,6 +88,11 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,va,g_qr,990000101);
  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,first_check_at,last_check_at,ever_checked)
   values(a,va,990000101,3,now()-interval '200 days',(t-10+time '20:00') at time zone (select tz from private.crm_hall_clock(va)),true);
+ -- Операции накоплений этого клиента: последний чек t-10, отменённая операция t-15, чек t-30.
+ insert into private.crm_guest_qr_checks(account_id,venue_id,tran_id,order_id,qr_id,reg_time,total,approved)values
+  (a,va,'qa-lr-1',99001,990000101,(t-10+time '20:00') at time zone (select tz from private.crm_hall_clock(va)),100,true),
+  (a,va,'qa-lr-2',99002,990000101,(t-15+time '20:00') at time zone (select tz from private.crm_hall_clock(va)),100,false),
+  (a,va,'qa-lr-3',99003,990000101,(t-30+time '20:00') at time zone (select tz from private.crm_hall_clock(va)),100,true);
  g_can:=pg_temp.mk('QA LR Cancelled');
  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,va,g_can,990000102);
  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,ever_checked)values(a,va,990000102,0,true);
@@ -146,7 +151,9 @@ declare a uuid:=current_setting('test.a')::uuid;t date:=current_setting('test.to
  -- Статистика «Резервов»: строка на каждого гостя, isNew по трём источникам, visits — только наши.
  select jsonb_object_agg(g.local_data->>'name',jsonb_build_array(st.stats->'visits',st.stats->'isNew',st.stats->'noshow')) into x from private.crm_guest_stats_many(a,ids) st join private.crm_guests g on g.id=st.guest_id;
  if x is distinct from '{"QA LR Res":[1,false,0],"QA LR Qr":[0,false,0],"QA LR Cancelled":[0,false,0],"QA LR Notion":[0,false,0],"QA LR New":[0,true,0],"QA LR Other":[0,true,0],"QA LR Deleted":[0,false,0],"QA LR Silver":[0,true,1]}'::jsonb then raise exception 'stats_many: %',x;end if;
- if (select stats->>'lastVisit' from private.crm_guest_stats_many(a,array[ids[1]])) is distinct from (t-40)::text then raise exception 'stats lastVisit changed meaning';end if;
+ -- lastVisit статистики «Резервов» — то же правило (рабочая дата активного заведения).
+ select jsonb_object_agg(g.local_data->>'name',st.stats->'lastVisit') into x from private.crm_guest_stats_many(a,ids) st join private.crm_guests g on g.id=st.guest_id;
+ if x is distinct from jsonb_build_object('QA LR Res',t-40,'QA LR Qr',t-10,'QA LR Cancelled',null,'QA LR Notion',t-100,'QA LR New',null,'QA LR Other',null,'QA LR Deleted',t-5,'QA LR Silver',null) then raise exception 'stats lastVisit: %',x;end if;
  -- Последний визит — самая поздняя из трёх дат, рабочей датой заведения; без заведения — null.
  select jsonb_object_agg(g.local_data->>'name',s.last_visit) into x from private.crm_guest_seen(a,ids,current_setting('test.va')::uuid) s join private.crm_guests g on g.id=s.guest_id;
  if x is distinct from jsonb_build_object('QA LR Res',t-40,'QA LR Qr',t-10,'QA LR Cancelled',null,'QA LR Notion',t-100,'QA LR New',null,'QA LR Other',null,'QA LR Deleted',t-5,'QA LR Silver',null) then raise exception 'last_visit: %',x;end if;
@@ -211,10 +218,13 @@ declare x text;begin
  if x<>'Other' then raise exception 'regular: %',x;end if;
  x:=pg_temp.names(pg_temp.list('{"p_regular":"false"}'));
  if x<>'Cancelled,Deleted,New,Notion,Qr,Res,Silver' then raise exception 'not regular: %',x;end if;
+ -- Cancelled — был (чек отменён, даты нет): в любом «давно не был», не в «ни разу».
  x:=pg_temp.names(pg_temp.list('{"p_absent":"30"}'));
- if x<>'Notion,Res' then raise exception 'absent 30: %',x;end if;
+ if x<>'Cancelled,Notion,Res' then raise exception 'absent 30: %',x;end if;
  x:=pg_temp.names(pg_temp.list('{"p_absent":"60"}'));
- if x<>'Notion' then raise exception 'absent 60: %',x;end if;
+ if x<>'Cancelled,Notion' then raise exception 'absent 60: %',x;end if;
+ x:=pg_temp.names(pg_temp.list('{"p_absent":"90"}'));
+ if x<>'Cancelled,Notion' then raise exception 'absent 90: %',x;end if;
  x:=pg_temp.names(pg_temp.list('{"p_absent":"never"}'));
  if x<>'New,Other,Silver' then raise exception 'never: %',x;end if;
  x:=pg_temp.names(pg_temp.list('{"p_has_notes":"true"}'));
@@ -229,7 +239,7 @@ declare x text;begin
  -- Фильтры складываются; постраничность — по отфильтрованным.
  if pg_temp.names(pg_temp.list('{"p_absent":"never","p_regular":"false","p_sort":"name","p_desc":"true"}'))<>'Silver,New' then raise exception 'combined filters';end if;
  x:=pg_temp.names(public.crm_guest_list(p_venue=>current_setting('test.va')::uuid,p_search=>'QA LR',p_size=>25,p_page=>0,p_sort=>'lastVisit',p_desc=>true,p_absent=>'30'));
- if x<>'Res,Notion' then raise exception 'page with filter: %',x;end if;
+ if x<>'Res,Notion,Cancelled' then raise exception 'page with filter: %',x;end if;
  perform pg_temp.fails(format('select public.crm_guest_list(%L::uuid,p_absent=>%L)',current_setting('test.va'),'15'),'Проверьте фильтры гостей');
  perform pg_temp.fails(format('select public.crm_guest_list(%L::uuid,p_sort=>%L)',current_setting('test.va'),'phone'),'Проверьте фильтры гостей');
  -- Прежний вызов из 9 параметров (по именам и по порядку) попадает в новую функцию.
@@ -246,7 +256,8 @@ declare x jsonb;begin
  x:=pg_temp.list();
  if x->>'canDetails' is distinct from 'false' or exists(select 1 from jsonb_array_elements(x->'rows') r where r->'phone'<>'null' or r->'data'?'contacts') then raise exception 'phone leaked without details: %',x;end if;
  if pg_temp.row_of(x,'Qr')->>'checks' is distinct from '3' or pg_temp.row_of(x,'Qr')->'lastVisitAt'='null' then raise exception 'viewer lost checks or last visit';end if;
- perform pg_temp.fails(format('select public.crm_guest_list(%L::uuid,p_has_notes=>true)',current_setting('test.va')),'Фильтр по заметкам доступен с правом на подробности');
+ -- Фильтр по заметкам без права на подробности молча не применяется.
+ if pg_temp.list('{"p_has_notes":"true"}')->>'total' is distinct from '8' or pg_temp.list('{"p_has_notes":"false"}')->>'total' is distinct from '8' then raise exception 'viewer notes filter applied';end if;
  if pg_temp.names(pg_temp.list('{"p_absent":"never"}'))<>'New,Other,Silver' then raise exception 'viewer never filter';end if;
  raise notice 'PASS: list masking without details';
 end $$;
@@ -302,10 +313,46 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if (public.crm_guest_configuration(va)->'job'->>'manual')::boolean then raise exception 'auto job shown as manual';end if;
  if public.crm_guest_request(va)<>auto or not (public.crm_guest_configuration(va)->'job'->>'manual')::boolean then raise exception 'press did not make the waiting job manual';end if;
  if (select count(*) from private.crm_guest_jobs where venue_id=va and state in('pending','running'))<>1 then raise exception 'second live job';end if;
+ -- Нажатие во время идущего задания по расписанию — тоже ручное (оставшиеся части — вне очереди).
+ update private.crm_guest_jobs set state='done' where id=auto;
+ update private.crm_guest_jobs set created_at=now()-interval '3 minutes' where venue_id=va and state='done';
+ auto:=private.crm_guest_enqueue(a,va,null);
+ update private.crm_guest_jobs set state='running',lease=gen_random_uuid(),claimed_at=now(),attempts=1 where id=auto;
+ if public.crm_guest_request(va)<>auto then raise exception 'press during a running job created another job';end if;
+ if (select created_by from private.crm_guest_jobs where id=auto) is distinct from current_setting('test.u')::uuid then raise exception 'press did not make the running job manual';end if;
  -- Не владелец — отказ, как раньше.
  perform pg_temp.as_user(current_setting('test.m'));
  perform pg_temp.fails(format('select public.crm_guest_configuration(%L)',va),'Правила гостей изменяет владелец');
  raise notice 'PASS: guest read progress and manual priority';
+end $$;
+
+-- Карточка гостя и мини-карточка «Резервов» (crm_guest_visit_extras): прошлый визит — то же
+-- правило, раньше сегодняшнего рабочего дня или раньше p_before.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;t date:=current_setting('test.today')::date;x jsonb;l jsonb;
+ ids uuid[]:=array[current_setting('test.res'),current_setting('test.qr'),current_setting('test.can'),current_setting('test.not'),current_setting('test.new'),current_setting('test.oth'),current_setting('test.del'),current_setting('test.sil')]::uuid[];begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ x:=public.crm_guest_visit_extras(va,ids,null);
+ select jsonb_object_agg(g.local_data->>'name',e->'lastVisit') into l from jsonb_array_elements(x->'guests') e join private.crm_guests g on g.id=(e->>'id')::uuid;
+ if l is distinct from jsonb_build_object('QA LR Res',t-40,'QA LR Qr',t-10,'QA LR Cancelled',null,'QA LR Notion',t-100,'QA LR New',null,'QA LR Other',null,'QA LR Deleted',t-5,'QA LR Silver',null) then raise exception 'card last visit: %',l;end if;
+ -- Тот же «последний визит» в списке и карточке: только чек Quick Resto и только Notion.
+ if pg_temp.row_of(pg_temp.list(),'Qr')->>'lastVisitAt' is distinct from l->>'QA LR Qr' or pg_temp.row_of(pg_temp.list(),'Notion')->>'lastVisitAt' is distinct from l->>'QA LR Notion' then raise exception 'list and card differ';end if;
+ -- Раньше p_before: чек t-10 не раньше t-10 — берётся прежний одобренный (t-30), отменённый t-15 — нет;
+ -- Notion t-100 раньше; резерв t-40 раньше.
+ x:=public.crm_guest_visit_extras(va,ids,t-10);
+ select jsonb_object_agg(g.local_data->>'name',e->'lastVisit') into l from jsonb_array_elements(x->'guests') e join private.crm_guests g on g.id=(e->>'id')::uuid;
+ if l->>'QA LR Qr' is distinct from (t-30)::text or l->>'QA LR Notion' is distinct from (t-100)::text or l->>'QA LR Res' is distinct from (t-40)::text or l->'QA LR Deleted'<>'null' then raise exception 'card before: %',l;end if;
+ x:=public.crm_guest_visit_extras(va,ids,t-50);
+ select jsonb_object_agg(g.local_data->>'name',e->'lastVisit') into l from jsonb_array_elements(x->'guests') e join private.crm_guests g on g.id=(e->>'id')::uuid;
+ if l->'QA LR Qr'<>'null' or l->>'QA LR Notion' is distinct from (t-100)::text or l->'QA LR Res'<>'null' then raise exception 'card before t-50: %',l;end if;
+ -- Сегодняшняя посадка: в списке и статистике — сегодня, в карточке — прошлый визит.
+ insert into public.reservations(account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,channel)
+  values(a,va,ids[1],t,now(),120,2,'seated',now(),'call');
+ if (public.crm_guest_visit_extras(va,array[ids[1]],null)->'guests'->0->>'lastVisit') is distinct from (t-40)::text then raise exception 'card counted today';end if;
+ if pg_temp.row_of(pg_temp.list(),'Res')->>'lastVisitAt' is distinct from t::text then raise exception 'list missed today';end if;
+ -- Прочие поля ответа — как в 444.
+ if not (x ?& array['today','dayStart','guests']) or not (x->'guests'->0 ?& array['id','photoPath','lastVisit','arrivals','friends']) then raise exception 'extras shape: %',x;end if;
+ raise notice 'PASS: card and hall last visit — same rule';
 end $$;
 
 -- Права: публичные функции — как задумано, внутренние — закрыты.
@@ -315,7 +362,7 @@ do $$declare f text;begin
  foreach f in array array['public.crm_guest_claim(boolean)','public.crm_guest_manual_pending()'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'service function privileges: %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_seen(uuid,uuid[],uuid)','private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_claimable(private.crm_guest_jobs)'] loop
+ foreach f in array array['private.crm_guest_seen(uuid,uuid[],uuid,date)','private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_claimable(private.crm_guest_jobs)'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'private function open: %',f;end if;
  end loop;
  raise notice 'PASS: privileges';

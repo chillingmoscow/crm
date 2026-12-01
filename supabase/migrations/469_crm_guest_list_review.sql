@@ -30,7 +30,10 @@ declare r timestamptz;begin
  t:=trim(t);
  begin
   if t~'^\d{4}-\d{2}-\d{2}$' then
-   -- Дата без времени — полдень UTC: в любом поясе заведения это тот же календарный день.
+   -- Дата без времени — полдень UTC. Рабочая дата заведения (местное время минус начало
+   -- дня) остаётся той же, пока смещение пояса не меньше «начало дня − 12 ч»: для Москвы
+   -- (UTC+3, начало дня 9:00) — тот же день; западнее UTC−3 при начале дня 9:00 визит
+   -- уйдёт на день раньше. Наших заведений там нет; время в Notion для таких дат неизвестно.
    r:=(t::date+time '12:00') at time zone 'UTC';
   elsif t~'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}(:?\d{2})?)$' then
    r:=t::timestamptz;
@@ -63,42 +66,62 @@ revoke all on function private.crm_guest_origin_last_visit() from public,anon,au
 create trigger crm_guest_origin_last_visit before insert or update of data,source on private.crm_guest_origins
  for each row execute function private.crm_guest_origin_last_visit();
 
--- 2. Когда гость был у нас — по трём источникам, набором (список гостей, поиск, «Резервы»).
--- Строка на каждый id из p_guests (без повторов и null): visit_date — последний наш визит
--- (рабочая дата резерва seated/finished, кроме voided), check_at — последний чек Quick
--- Resto по всем связям гостя, notion_at — самый поздний «Последний визит» Notion.
--- last_visit — «Последний визит» гостя: самая поздняя из трёх, рабочей датой заведения
--- p_venue (пояс и начало дня — crm_hall_clock: чек в 01:30 относится к вечеру накануне, как
--- резерв); без заведения — null.
+-- 2. Когда гость был у нас — по трём источникам, набором. Единственное правило
+-- «последнего визита» и «нового гостя»: список гостей, карточка гостя и «Резервы»
+-- (crm_guest_visit_extras), статистика «Резервов» и поиска гостя (crm_guest_stats_many).
+-- Строка на каждый id из p_guests (без повторов и null):
+-- visit_date — последний наш визит (рабочая дата резерва seated/finished, кроме voided);
+-- check_at — последний чек Quick Resto по всем связям гостя (все заведения аккаунта);
+-- notion_at — самый поздний «Последний визит» Notion;
+-- last_visit — самая поздняя из трёх, рабочей датой заведения p_venue (пояс и начало дня —
+--  crm_hall_clock: чек в 01:30 относится к вечеру накануне, как резерв); без заведения — null;
 -- is_new — ничего из этого нет и ни у одной связи Quick Resto не было чека (ever_checked:
--- однажды сохранённая операция APPROVED, даже отменённая потом).
--- Одна функция на весь набор: правило в одном месте, а вызов на каждого гостя (SQL-функция
--- с search_path не встраивается) стоил бы ~20 мкс на строку.
--- Индексы: reservations_guest, crm_guest_links_guest + PK crm_guest_qr_stats,
+--  однажды сохранённая операция APPROVED, даже отменённая потом). Гость с ever_checked без
+--  даты чека — не новый, а last_visit у него null («был, когда — неизвестно»).
+-- p_before — только визиты строго раньше этой рабочей даты («прошлый визит» карточки и
+-- мини-карточки «Резервов», 443): если последний чек клиента не раньше границы, прежний
+-- ищется по операциям накоплений (crm_guest_qr_checks, только для таких гостей). is_new от
+-- p_before не зависит.
+-- Одна функция на весь набор: вызов на каждого гостя (SQL-функция с search_path не
+-- встраивается) стоил бы ~20 мкс на строку. Индексы: reservations_guest,
+-- crm_guest_links_guest + PK crm_guest_qr_stats / crm_guest_qr_checks_client,
 -- crm_guest_origins_guest — без подзапроса на каждого гостя.
-create function private.crm_guest_seen(p_account uuid,p_guests uuid[],p_venue uuid default null) returns table(guest_id uuid,visit_date date,check_at timestamptz,notion_at timestamptz,last_visit date,is_new boolean) language sql stable set search_path='' as $$
- select g.id,r.d,q.t,o.t,
-  case when c.tz is not null then greatest(r.d,private.crm_business_date(q.t,c.tz,c.day_start),private.crm_business_date(o.t,c.tz,c.day_start)) end,
-  r.d is null and q.t is null and not coalesce(q.checked,false) and o.t is null
- from(select distinct x.id from unnest(p_guests)x(id) where x.id is not null)g
- left join private.crm_hall_clock(p_venue) c on p_venue is not null
- left join(select r.guest_id,max(r.business_date)d from public.reservations r
-   where r.account_id=p_account and r.guest_id=any(p_guests) and r.state in('seated','finished') and not r.voided group by r.guest_id)r on r.guest_id=g.id
- left join(select l.guest_id,max(s.last_check_at)t,bool_or(s.ever_checked or s.checks>0)checked from private.crm_guest_links l
-   join private.crm_guest_qr_stats s on s.account_id=l.account_id and s.venue_id=l.venue_id and s.qr_id=l.qr_id
-   where l.account_id=p_account and l.guest_id=any(p_guests) group by l.guest_id)q on q.guest_id=g.id
- left join(select o.guest_id,max(o.last_visit_at)t from private.crm_guest_origins o
-   where o.account_id=p_account and o.guest_id=any(p_guests) and o.last_visit_at is not null group by o.guest_id)o on o.guest_id=g.id
+create function private.crm_guest_seen(p_account uuid,p_guests uuid[],p_venue uuid default null,p_before date default null) returns table(guest_id uuid,visit_date date,check_at timestamptz,notion_at timestamptz,last_visit date,is_new boolean) language sql stable set search_path='' as $$
+ select x.id,x.d,x.ct,x.nt,case when x.tz is not null then greatest(x.d,private.crm_business_date(x.ct,x.tz,x.day_start),private.crm_business_date(x.nt,x.tz,x.day_start)) end,x.is_new
+ from(
+  select g.id,r.d,c.tz,c.day_start,
+   -- Последний чек раньше границы: агрегат, если он сам раньше; иначе — по операциям.
+   case when p_before is null or q.t<b.ts then q.t else qb.t end ct,
+   case when p_before is null or o.t<b.ts then o.t end nt,
+   r.n is null and q.t is null and not coalesce(q.checked,false) and o.t is null is_new
+  from(select distinct x.id from unnest(p_guests)x(id) where x.id is not null)g
+  left join private.crm_hall_clock(p_venue) c on p_venue is not null
+  -- Начало рабочего дня p_before — граница для чеков и Notion.
+  left join lateral(select (p_before+make_interval(hours=>c.day_start)) at time zone c.tz ts)b on true
+  left join(select r.guest_id,max(r.business_date)filter(where p_before is null or r.business_date<p_before)d,count(*)n from public.reservations r
+    where r.account_id=p_account and r.guest_id=any(p_guests) and r.state in('seated','finished') and not r.voided group by r.guest_id)r on r.guest_id=g.id
+  left join(select l.guest_id,max(s.last_check_at)t,bool_or(s.ever_checked or s.checks>0)checked from private.crm_guest_links l
+    join private.crm_guest_qr_stats s on s.account_id=l.account_id and s.venue_id=l.venue_id and s.qr_id=l.qr_id
+    where l.account_id=p_account and l.guest_id=any(p_guests) group by l.guest_id)q on q.guest_id=g.id
+  left join lateral(select max(k.reg_time)t from private.crm_guest_links l
+    join private.crm_guest_qr_checks k on k.venue_id=l.venue_id and k.qr_id=l.qr_id and k.account_id=l.account_id
+    where p_before is not null and q.t>=b.ts and l.account_id=p_account and l.guest_id=g.id and k.approved and k.reg_time<b.ts)qb on true
+  left join(select o.guest_id,max(o.last_visit_at)t from private.crm_guest_origins o
+    where o.account_id=p_account and o.guest_id=any(p_guests) and o.last_visit_at is not null group by o.guest_id)o on o.guest_id=g.id
+ )x
 $$;
-revoke all on function private.crm_guest_seen(uuid,uuid[],uuid) from public,anon,authenticated,service_role;
+revoke all on function private.crm_guest_seen(uuid,uuid[],uuid,date) from public,anon,authenticated,service_role;
 
--- 3. Статистика гостя по резервам (тело — из 432) + isNew по правилу crm_guest_seen.
--- Строка теперь на каждого гостя из p_guests: гость без резервов, но с чеками Quick Resto —
--- не новый. visits / lastVisit — по-прежнему только наши резервы.
+-- 3. Статистика гостя по резервам (тело — из 432) + isNew и lastVisit по правилу
+-- crm_guest_seen. Строка теперь на каждого гостя из p_guests: гость без резервов, но с
+-- чеками Quick Resto — не новый. visits / late / noshow / cancel — только наши резервы.
+-- lastVisit — «Последний визит» по трём источникам (с сегодняшней посадкой, как раньше),
+-- рабочей датой активного заведения: оба вызывающих (crm_hall_day, crm_guest_search)
+-- работают только в нём; без активного заведения — последний наш визит.
 create or replace function private.crm_guest_stats_many(p_account uuid,p_guests uuid[]) returns table(guest_id uuid,stats jsonb) language sql stable set search_path='' as $$
  select g.id,jsonb_build_object(
   'visits',coalesce(r.visits,0),'late',coalesce(r.late,0),'avgLate',coalesce(r.avg_late,0),
-  'noshow',coalesce(r.noshow,0),'cancel',coalesce(r.cancel,0),'lastVisit',r.last_visit,
+  'noshow',coalesce(r.noshow,0),'cancel',coalesce(r.cancel,0),'lastVisit',coalesce(s.last_visit,r.last_visit),
   'isNew',coalesce(s.is_new,true))
  from(select distinct x.id from unnest(p_guests)x(id) where x.id is not null)g
  left join(select r.guest_id,
@@ -109,8 +132,44 @@ create or replace function private.crm_guest_stats_many(p_account uuid,p_guests 
    count(*)filter(where r.state='cancelled') cancel,
    max(r.business_date)filter(where r.state in('seated','finished')) last_visit
   from public.reservations r where r.account_id=p_account and r.guest_id=any(p_guests) and not r.voided group by r.guest_id)r on r.guest_id=g.id
- left join private.crm_guest_seen(p_account,p_guests)s on s.guest_id=g.id
+ left join private.crm_guest_seen(p_account,p_guests,public.get_active_venue_id())s on s.guest_id=g.id
 $$;
+
+-- 3а. Фото, прошлый визит, частые часы и знакомые гостей (тело — из 444): «lastVisit» —
+-- по правилу crm_guest_seen (резервы, чеки Quick Resto, Notion), строго раньше p_before,
+-- а без него — раньше сегодняшней рабочей даты, как было. Остальные поля — без изменений.
+create or replace function public.crm_guest_visit_extras(p_venue uuid,p_guests uuid[],p_before date default null) returns jsonb
+language plpgsql stable security definer set search_path=public,pg_catalog as $fn$
+declare a uuid:=public.get_active_account_id();photos boolean:=public.has_permission('crm.view_guests');
+ details boolean:=public.has_permission('crm.view_guest_details');tz text;dsh integer;today date;rows jsonb;begin
+ if auth.uid() is null or a is null then raise exception 'Нет доступа к гостям';end if;
+ if p_venue is distinct from public.get_active_venue_id() or not exists(select 1 from public.venues where id=p_venue and account_id=a and archived_at is null) then
+  raise exception 'Заведение изменилось. Обновите страницу';
+ end if;
+ if not(photos or public.has_permission('crm.view_reservations')) then raise exception 'Нет доступа к гостям';end if;
+ if coalesce(cardinality(p_guests),0)>2000 then raise exception 'Слишком много гостей в запросе';end if;
+ select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue)c;
+ today:=private.crm_business_date(now(),tz,dsh);
+ select coalesce(jsonb_agg(jsonb_build_object(
+   'id',g.id,
+   'photoPath',case when photos then nullif(trim(private.crm_guest_data(g,p_venue)->>'photoPath'),'') end,
+   'lastVisit',sn.last_visit,
+   -- Приходы за полгода в этом заведении: [день недели рабочей даты 1–7, минуты от начала рабочего дня].
+   -- Привычки и знакомые — подробности гостя: без права на них не отдаём.
+   'arrivals',case when details then(select coalesce(jsonb_agg(jsonb_build_array(x.dow,x.m)),'[]') from(
+     select extract(isodow from r.business_date)::integer dow,
+      greatest(0,floor(extract(epoch from coalesce(r.arrived_at,r.starts_at)-((r.business_date::timestamp+make_interval(hours=>dsh)) at time zone tz))/60))::integer m
+     from public.reservations r
+     where r.account_id=a and r.venue_id=p_venue and r.guest_id=g.id and not r.voided and r.state in('seated','finished')
+      and r.business_date>=today-183
+     order by r.business_date desc limit 60)x) else '[]' end,
+   'friends',case when details then(select coalesce(jsonb_agg(o.id),'[]')
+     from private.crm_guest_friends f join private.crm_guests o on o.account_id=f.account_id and o.id=case when f.guest_a=g.id then f.guest_b else f.guest_a end
+     where f.account_id=a and(f.guest_a=g.id or f.guest_b=g.id) and o.archived_at is null) else '[]' end)),'[]') into rows
+ from private.crm_guests g left join private.crm_guest_seen(a,p_guests,p_venue,coalesce(p_before,today)) sn on sn.guest_id=g.id
+ where g.account_id=a and g.id=any(coalesce(p_guests,'{}'));
+ return jsonb_build_object('today',today,'dayStart',dsh,'guests',rows);
+end $fn$;
 
 -- 4. Список гостей (тело — из 459). Новые параметры — с умолчанием: прежний вызов
 -- (9 параметров) попадает сюда же. Строка — прежняя проекция без контактов и анкеты и:
@@ -128,8 +187,9 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
  p_absent:=coalesce(p_absent,'');
  if length(p_search)>120 or length(p_group)>500 or p_birthday not in ('','today','upcoming') or p_page not between 0 and 100000 or p_size not in (25,50,100)
   or p_sort not in ('name','birthday','group','updated','since','lastVisit','checks') or p_absent not in ('','30','60','90','never') then raise exception 'Проверьте фильтры гостей';end if;
- -- Заметки сотрудников видны только с правом на подробности — и фильтр по ним тоже.
- if p_has_notes is not null and not can_details then raise exception 'Фильтр по заметкам доступен с правом на подробности гостей';end if;
+ -- Заметки сотрудников видны только с правом на подробности: без него фильтр по ним
+ -- молча не применяется (как поиск по контактам).
+ if not can_details then p_has_notes:=null;end if;
  absent_days:=case when p_absent in('30','60','90') then p_absent::integer end;
  need_seen:=p_sort='lastVisit' or p_absent<>'';
  -- «Сегодня» — рабочая дата заведения, как в «Зале».
@@ -161,7 +221,8 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
    where (p_search='' or position(lower(trim(p_search)) in lower(coalesce(c.data->>'name','')))>0 or (can_details and position(lower(trim(p_search)) in lower(coalesce(c.data->>'contacts','')))>0)) and (p_group='' or c.data->>'groupTitle'=p_group)
     and (p_regular is null or coalesce((c.data->>'regular')::boolean,false)=p_regular)
     and (p_has_notes is null or (exists(select 1 from noted where noted.guest_id=c.id) or coalesce(trim(c.data->>'note'),'')<>'')=p_has_notes)
-    and (p_absent='' or (p_absent='never' and se.is_new) or (absent_days is not null and se.last_visit<today-absent_days))
+    -- Был, но когда — неизвестно (чек без даты): не «ни разу» и попадает в любое «давно не был».
+    and (p_absent='' or (p_absent='never' and se.is_new) or (absent_days is not null and (se.last_visit<today-absent_days or(se.last_visit is null and not se.is_new))))
  ),selected as(select * from filtered where p_birthday='' or(p_birthday='today' and next_birthday=today) or(p_birthday='upcoming' and next_birthday between today and today+14)),ordered as(
   select id,count(*)over() n,row_number()over(order by
    case when not p_desc and p_sort='name' then lower(data->>'name') end asc nulls last,case when p_desc and p_sort='name' then lower(data->>'name') end desc nulls last,
@@ -193,13 +254,13 @@ grant execute on function public.crm_guest_list(uuid,text,text,text,boolean,inte
 
 -- 5. Очередь чтения гостей: ручное задание — вне очереди.
 -- Ручное — задание, у которого есть автор (created_by: владелец нажал «Обновить базу»).
--- Нажатие, пока ждёт задание по расписанию, делает ручным его: второе задание на
--- заведение не заводится (crm_guest_jobs_live). Тело — из 292.
+-- Нажатие, пока ждёт или идёт задание по расписанию, делает ручным его: второе задание на
+-- заведение не заводится (crm_guest_jobs_live), а оставшиеся части идут вне очереди. Тело — из 292.
 create or replace function public.crm_guest_request(p_venue uuid) returns uuid language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);j uuid;begin
  if not public.is_account_owner(a) then raise exception 'Обновление гостей запускает владелец';end if;
  j:=private.crm_guest_enqueue(a,p_venue,auth.uid());
- update private.crm_guest_jobs set created_by=auth.uid(),updated_at=now() where id=j and created_by is null and state='pending';
+ update private.crm_guest_jobs set created_by=auth.uid(),updated_at=now() where id=j and created_by is null and state in('pending','running');
  if not exists(select 1 from public.audit_logs where account_id=a and venue_id=p_venue and action_code='crm.guest.read_requested' and details->>'jobId'=j::text) then
   insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details) values(a,p_venue,auth.uid(),'crm.guest.read_requested','venue',p_venue,jsonb_build_object('jobId',j));
  end if;return j;
@@ -272,13 +333,13 @@ end $$;
 -- 7. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего; create or replace
 -- сохраняет прежние права — проверяем, что они такие, как задумано.
 do $$declare f text;begin
- foreach f in array array['public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','public.crm_guest_request(uuid)','public.crm_guest_configuration(uuid)'] loop
+ foreach f in array array['public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','public.crm_guest_request(uuid)','public.crm_guest_configuration(uuid)','public.crm_guest_visit_extras(uuid,uuid[],date)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
  foreach f in array array['public.crm_guest_claim(boolean)','public.crm_guest_manual_pending()'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
- foreach f in array array['private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_origin_last_visit()','private.crm_guest_seen(uuid,uuid[],uuid)',
+ foreach f in array array['private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_origin_last_visit()','private.crm_guest_seen(uuid,uuid[],uuid,date)',
  'private.crm_guest_stats_many(uuid,uuid[])','private.crm_guest_claimable(private.crm_guest_jobs)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;

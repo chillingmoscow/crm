@@ -30,7 +30,7 @@ export type HallGuest = {
   favTableIds: string[];
   /** Фото гостя (постоянный адрес `/api/media`); только с правом на базу гостей (`withGuestExtras`). */
   photoUrl: string | null;
-  /** Последний визит раньше дня на экране, рабочая дата YYYY-MM-DD (`withGuestExtras`). */
+  /** Последний визит раньше дня на экране — резерв, чек Quick Resto или Notion (469), рабочая дата YYYY-MM-DD (`withGuestExtras`). */
   lastVisit: string | null;
   /** «обычно пт–сб, 21:00–23:00» по резервам за полгода (`withGuestExtras`). */
   usualTime: string | null;

@@ -485,9 +485,8 @@ export async function runOneSlice() {
         job.payload.staff_ids as number[],
         s,
       );
-      const complete =
-        job.business_date <
-        businessDate(new Date(), s.timezone, s.day_start_hour);
+      const today = businessDate(new Date(), s.timezone, s.day_start_hour);
+      const complete = job.business_date < today;
       const reports = job.payload.z_reports as Record<string, unknown>[];
       if (complete && !reports.length && orders.length)
         throw new Error("Нет кассовых отчётов завершённого дня");
@@ -534,14 +533,19 @@ export async function runOneSlice() {
       try {
         const g = await q.rpc("crm_guest_checks_from_job", { p_job: job.id });
         if (g.error) throw new Error(g.error.message);
-        // Статусы гостей после нового дня чеков — заведение целиком (≈0,3 с).
-        try {
-          await refreshVenueGuestMetrics(job.venue_id);
-        } catch (e) {
-          console.error(
-            "[guest-metrics]",
-            e instanceof Error ? e.message : String(e),
-          );
+        // Статусы гостей после нового дня чеков — заведение целиком (≈0,3 с), но только
+        // для дней из окна штатной сверки (сегодня и 7 рабочих дней назад): поздние правки
+        // чеков приходят туда же. Догрузка истории продаж статус не меняет (он зависит от
+        // «сегодня»), её догоняет суточный шаг обработчика.
+        if (job.business_date >= addDays(today, -7)) {
+          try {
+            await refreshVenueGuestMetrics(job.venue_id);
+          } catch (e) {
+            console.error(
+              "[guest-metrics]",
+              e instanceof Error ? e.message : String(e),
+            );
+          }
         }
       } catch (e) {
         console.error(

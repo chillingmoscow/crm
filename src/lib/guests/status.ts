@@ -92,6 +92,20 @@ export function fullGuestStatusRules(raw: Partial<Record<string, unknown>> | nul
 }
 
 /**
+ * Несогласованные пороги — ошибка у второго поля пары (как проверяет база при сохранении,
+ * «Проверьте пороги статусов гостей»): «Новый» короче «Разового», у «Остывает» дни и
+ * множитель меньше, чем у «Пропал». Иначе «Не вернулся» или «Остывает» не наступают
+ * никогда. Пустое поле (NaN) не сравнивается — у него своя ошибка.
+ */
+export function guestStatusRuleConflicts(r: GuestStatusRules): Partial<Record<GuestStatusRuleKey, string>> {
+  const out: Partial<Record<GuestStatusRuleKey, string>> = {};
+  if (r.newDays >= r.oneTimeDays) out.oneTimeDays = "Больше, чем у «Новый»";
+  if (r.coolingMinDays >= r.lostMinDays) out.lostMinDays = "Больше, чем у «Остывает»";
+  if (r.coolingFactor >= r.lostFactor) out.lostFactor = "Больше, чем у «Остывает»";
+  return out;
+}
+
+/**
  * Пороги для сохранения: только отличающиеся от значений по умолчанию; все по умолчанию —
  * undefined (ключ `statuses` не нужен). Так в правилах не «застывают» значения по умолчанию.
  */

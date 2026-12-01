@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { GuestStatus } from "./status.ts";
+import { defaultGuestStatusRules, guestStatusRuleConflicts, type GuestStatus } from "./status.ts";
 /** Игр в списке гостя — не больше, длина названия — до (как проверяет база, миграция 462). */
 export const GAMES_MAX = 50;
 export const GAME_MAX_LENGTH = 100;
@@ -222,7 +222,7 @@ export type GuestList = {
 /**
  * Пороги статусов гостей заведения (ключ `statuses` правил, миграция 481). Ключи и границы —
  * те же, что проверяет база (`crm_guest_status_limits`); отсутствующий ключ — значение по
- * умолчанию.
+ * умолчанию; пары порогов согласованы (`guestStatusRuleConflicts`).
  */
 export const guestStatusRulesSchema = z
   .object({
@@ -238,7 +238,11 @@ export const guestStatusRulesSchema = z
     returnedDays: z.number().int().min(1).max(730),
   })
   .partial()
-  .strict();
+  .strict()
+  // Пороги согласованы между собой (с подстановкой значений по умолчанию) — как в базе.
+  .refine((v) => Object.keys(guestStatusRuleConflicts({ ...defaultGuestStatusRules, ...v })).length === 0, {
+    message: "Проверьте пороги статусов гостей",
+  });
 export const guestRulesSchema = z
   .object({
     autoRead: z.boolean(),

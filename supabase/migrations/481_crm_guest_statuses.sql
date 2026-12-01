@@ -4,6 +4,17 @@ set local lock_timeout='5s';
 -- Гости, этап 2, часть 2: метрики и статусы гостя по личному ритму визитов (миграция 481).
 --
 -- Накат на прод (SSH, см. memory self_hosted_supabase / prod_migration_drift_122):
+-- 0. Перед накатом:
+--    * 480 (crm_guest_checks, private.crm_guest_check_owner) должна быть уже применена — без
+--      неё 481 откатится на проверке прав.
+--    * Номер 481 перепроверить прямо перед мержем (ls supabase/migrations в origin/main и
+--      открытых PR): второй из одинаковых номеров перенумеровывается.
+--    * Владельцы функций, которые 481 пересоздаёт или которые читают статус, — должны быть
+--      supabase_admin (иначе проверка в конце откатит миграцию с «alter function … owner to
+--      supabase_admin»):
+--        select p.proname,p.proowner::regrole from pg_proc p where p.proname in('crm_guest_list',
+--         'crm_guest_detail','crm_guest_configuration','crm_guest_save_rules','crm_guest_stats_many',
+--         'crm_hall_day','crm_guest_search');
 -- 1. От supabase_admin — владельца функций гостей (функции пересчёта — SECURITY DEFINER,
 --    читают резервы, гостевые чеки, связи и источники гостей; проверка в конце миграции
 --    сверяет права владельца). У файла свои begin/commit — подавать через stdin БЕЗ psql -1:
@@ -12,7 +23,11 @@ set local lock_timeout='5s';
 --      insert into supabase_migrations.schema_migrations(version,name) values('481','crm_guest_statuses');
 -- 3. Метрики после наката пусты: первый полный пересчёт делает ход cron (заведения из
 --    crm_guest_metrics_due). Сразу, не дожидаясь хода, — от supabase_admin:
+--      \timing on
 --      select v.id,public.crm_guest_metrics_refresh(v.id) from public.venues v where v.id=any(public.crm_guest_metrics_due());
+--    Время пересчёта заведения записать: сохранение порогов в настройках гостей пересчитывает
+--    заведение синхронно под authenticated — если выйдет больше 2–3 с, сохранение рискует
+--    упереться в statement_timeout (тогда пересчёт при сохранении выносить в фон).
 --    Повторный накат безопасен: таблицы и индексы — if not exists, функции — create or replace.
 -- 4. Порядок: сначала миграция, потом приложение. Прежнее приложение с новой базой работает:
 --    его вызовы crm_guest_list (9 и 12 параметров) попадают в новую функцию — у p_status есть
@@ -88,15 +103,24 @@ comment on column private.crm_guest_metrics.avg_check_90d is 'Средний ч�
 -- Когда заведение пересчитано целиком (только полный пересчёт, не по гостям).
 -- first_refreshed_at — первый полный пересчёт заведения, больше не меняется: status_since
 -- не позже него — это дата выкатки статусов, а не смены статуса (чтение её не показывает).
+-- failed_at, last_error — последний сбой полного пересчёта (суточный шаг обработчика): такое
+-- заведение час не берётся в очередь (crm_guest_metrics_due), чтобы не держать остальные;
+-- успешный полный пересчёт их очищает. Заведение, у которого первый же пересчёт упал,
+-- имеет строку без refreshed_at и first_refreshed_at.
 create table if not exists private.crm_guest_metrics_runs(
  venue_id uuid primary key references public.venues(id) on delete cascade,
- refreshed_at timestamptz not null,
- first_refreshed_at timestamptz not null
+ refreshed_at timestamptz,
+ first_refreshed_at timestamptz,
+ failed_at timestamptz,
+ last_error text
 );
--- Повторный накат на базу с прежней версией 481 (без first_refreshed_at).
+-- Повторный накат на базу с прежней версией 481 (без first_refreshed_at, failed_at).
 alter table private.crm_guest_metrics_runs add column if not exists first_refreshed_at timestamptz;
-update private.crm_guest_metrics_runs set first_refreshed_at=refreshed_at where first_refreshed_at is null;
-alter table private.crm_guest_metrics_runs alter column first_refreshed_at set not null;
+alter table private.crm_guest_metrics_runs add column if not exists failed_at timestamptz;
+alter table private.crm_guest_metrics_runs add column if not exists last_error text;
+update private.crm_guest_metrics_runs set first_refreshed_at=refreshed_at where first_refreshed_at is null and refreshed_at is not null;
+alter table private.crm_guest_metrics_runs alter column refreshed_at drop not null;
+alter table private.crm_guest_metrics_runs alter column first_refreshed_at drop not null;
 alter table private.crm_guest_metrics_runs enable row level security;
 revoke all on private.crm_guest_metrics_runs from public,anon,authenticated,service_role;
 
@@ -160,12 +184,15 @@ revoke all on function private.crm_guest_status(integer,integer,numeric,integer,
 -- 4. Пересчёт заведения (p_guests = null) или набора гостей. Объединённая карточка в
 -- p_guests пересчитывает оставшуюся. Строки гостей, у которых визитов больше нет (и
 -- объединённых), удаляются. Возвращает число записанных строк.
+-- Кто зовёт: полный — суточный шаг обработчика, публикация дня продаж из окна сверки (7
+-- рабочих дней), сохранение порогов; по гостям — приложение после объединения гостей и
+-- после посадки, закрытия стола или их отмены в «Резервах» (сервер, service_role).
 create or replace function public.crm_guest_metrics_refresh(p_venue uuid,p_guests uuid[] default null) returns integer language plpgsql security definer set search_path='' as $$
 declare a uuid;tz text;ds integer;today date;rules jsonb;td integer;y1 date;ids uuid[];scope uuid[];t0 timestamptz;n integer;begin
  if p_venue is null then raise exception 'Укажите заведение';end if;
  select v.account_id into a from public.venues v where v.id=p_venue;
  if a is null then raise exception 'Заведение не найдено';end if;
- -- Пересчёты одного заведения — по очереди (ночной ход и пересчёт после события).
+ -- Пересчёты одного заведения — по очереди (суточный ход и пересчёт после события).
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-metrics:'||p_venue,0));
  select c.tz,c.day_start into tz,ds from private.crm_hall_clock(p_venue) c;
  today:=private.crm_business_date(now(),tz,ds);
@@ -275,8 +302,9 @@ declare a uuid;tz text;ds integer;today date;rules jsonb;td integer;y1 date;ids 
  delete from private.crm_guest_metrics m where m.venue_id=p_venue and m.computed_at is distinct from t0
   and (p_guests is null or m.guest_id=any(p_guests) or m.guest_id=any(scope));
  if p_guests is null then
-  insert into private.crm_guest_metrics_runs(venue_id,refreshed_at,first_refreshed_at) values(p_venue,now(),now())
-  on conflict(venue_id) do update set refreshed_at=excluded.refreshed_at;
+  insert into private.crm_guest_metrics_runs as x(venue_id,refreshed_at,first_refreshed_at) values(p_venue,now(),now())
+  on conflict(venue_id) do update set refreshed_at=excluded.refreshed_at,
+   first_refreshed_at=coalesce(x.first_refreshed_at,excluded.first_refreshed_at),failed_at=null,last_error=null;
  end if;
  return n;
 end $$;
@@ -284,17 +312,31 @@ revoke all on function public.crm_guest_metrics_refresh(uuid,uuid[]) from public
 grant execute on function public.crm_guest_metrics_refresh(uuid,uuid[]) to service_role;
 
 -- 5. Заведения к полному пересчёту: живые, с гостями (карточки, связи с картой или резервы
--- гостей), пересчитанные больше 20 часов назад или ни разу; давние — первыми.
+-- гостей), пересчитанные больше 20 часов назад или ни разу; давние — первыми. Заведение,
+-- чей полный пересчёт упал меньше часа назад (crm_guest_metrics_failed), пропускается:
+-- сбойное не держит очередь остальных.
 create or replace function public.crm_guest_metrics_due() returns uuid[] language sql stable security definer set search_path='' as $$
  select coalesce(array_agg(v.id order by r.refreshed_at nulls first,v.id),'{}')
  from public.venues v left join private.crm_guest_metrics_runs r on r.venue_id=v.id
  where v.archived_at is null and (r.refreshed_at is null or r.refreshed_at<now()-interval '20 hours')
+  and (r.failed_at is null or r.failed_at<now()-interval '1 hour')
   and (exists(select 1 from private.crm_guests g where g.account_id=v.account_id and g.venue_id=v.id)
    or exists(select 1 from private.crm_guest_links l where l.account_id=v.account_id and l.venue_id=v.id)
    or exists(select 1 from public.reservations x where x.account_id=v.account_id and x.venue_id=v.id and x.guest_id is not null))
 $$;
 revoke all on function public.crm_guest_metrics_due() from public,anon,authenticated;
 grant execute on function public.crm_guest_metrics_due() to service_role;
+
+-- 5а. Сбой полного пересчёта заведения (суточный шаг): запоминается время и текст, заведение
+-- час не берётся в очередь. Пересчёт откатился целиком, поэтому отметка — отдельным вызовом.
+create or replace function public.crm_guest_metrics_failed(p_venue uuid,p_error text) returns void language plpgsql security definer set search_path='' as $$
+begin
+ if p_venue is null or not exists(select 1 from public.venues v where v.id=p_venue) then return;end if;
+ insert into private.crm_guest_metrics_runs as x(venue_id,failed_at,last_error) values(p_venue,now(),left(coalesce(p_error,''),1000))
+ on conflict(venue_id) do update set failed_at=excluded.failed_at,last_error=excluded.last_error;
+end $$;
+revoke all on function public.crm_guest_metrics_failed(uuid,text) from public,anon,authenticated;
+grant execute on function public.crm_guest_metrics_failed(uuid,text) to service_role;
 
 -- 6. Статус гостей для чтения: список, карточка, «Резервы» и поиск гостя. Одно правило
 -- для всех: строка метрик заведения у живого гостя (объединённая карточка статуса не
@@ -492,12 +534,13 @@ end $$;
 
 -- 11. Сохранение правил гостей (тело — из 431) + необязательный ключ statuses — пороги
 -- статусов: объект, ключи и границы — crm_guest_status_limits (отсутствующий ключ —
--- значение по умолчанию); не объект, лишний ключ, не число, дробные дни или значение вне
--- границ — «Проверьте пороги статусов гостей». Если действующие пороги заведения
+-- значение по умолчанию); не объект, лишний ключ, не число, дробные дни, значение вне
+-- границ или несогласованные пороги («Новый» не меньше «Разового», «Остывает» не меньше
+-- «Пропал» по дням или множителю) — «Проверьте пороги статусов гостей». Если действующие пороги заведения
 -- изменились, заведение пересчитывается сразу (статусы меняются при сохранении, а не
--- ночным ходом). Прочие проверки и журнал — как прежде.
+-- следующим ходом обработчика). Прочие проверки и журнал — как прежде.
 create or replace function public.crm_guest_save_rules(p_venue uuid,p_version integer,p_config jsonb,p_reason text) returns uuid language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue);old private.crm_guest_rules;source private.crm_guest_sources;actor text;rid uuid;k text;status_rules jsonb;begin
+declare a uuid:=private.crm_guest_scope(p_venue);old private.crm_guest_rules;source private.crm_guest_sources;actor text;rid uuid;k text;status_rules jsonb;st jsonb;begin
  if not public.is_account_owner(a) then raise exception 'Правила гостей изменяет владелец';end if;
  if p_config is null or jsonb_typeof(p_config)<>'object' or not(p_config?&array['autoRead','intervalMinutes','birthdayToday','birthdayUpcoming','leadDays','groupTransitions','groupId','birthdayHour','birthdayMinute','groupHour','groupMinute']) or p_config-array['autoRead','intervalMinutes','birthdayToday','birthdayUpcoming','leadDays','groupTransitions','groupId','birthdayHour','birthdayMinute','groupHour','groupMinute','statuses']<>'{}' or p_reason is null or length(trim(p_reason))not between 1 and 1000 then raise exception 'Проверьте правила гостей и основание';end if;
  foreach k in array array['autoRead','birthdayToday','birthdayUpcoming','groupTransitions']loop if jsonb_typeof(p_config->k)is distinct from 'boolean'then raise exception 'Проверьте включение правил гостей';end if;end loop;
@@ -509,6 +552,13 @@ declare a uuid:=private.crm_guest_scope(p_venue);old private.crm_guest_rules;sou
    where case when d.k is null or jsonb_typeof(e.value)<>'number' then true
     else (e.value#>>'{}')::numeric not between d.lo and d.hi or (d.whole and (e.value#>>'{}')::numeric<>trunc((e.value#>>'{}')::numeric)) end) end)then
   raise exception 'Проверьте пороги статусов гостей';end if;
+ -- Пороги согласованы между собой (с подстановкой значений по умолчанию): иначе «Не
+ -- вернулся» или «Остывает» не наступают никогда.
+ if p_config?'statuses' then
+  select jsonb_object_agg(d.k,coalesce((p_config->'statuses'->>d.k)::numeric,d.def)) into st from private.crm_guest_status_limits() d;
+  if (st->>'newDays')::numeric>=(st->>'oneTimeDays')::numeric or (st->>'coolingMinDays')::numeric>=(st->>'lostMinDays')::numeric
+   or (st->>'coolingFactor')::numeric>=(st->>'lostFactor')::numeric then raise exception 'Проверьте пороги статусов гостей';end if;
+ end if;
  if not(p_config->>'autoRead')::boolean and((p_config->>'birthdayToday')::boolean or(p_config->>'birthdayUpcoming')::boolean or(p_config->>'groupTransitions')::boolean)then raise exception 'Для уведомлений включите обновление источника';end if;
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-rules:'||p_venue,0));
  select * into old from private.crm_guest_rules where venue_id=p_venue order by version desc limit 1;
@@ -533,7 +583,7 @@ end $$;
 -- 12. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего;
 -- create or replace сохраняет прежние права — проверяем, что они такие, как задумано.
 do $$declare f text;o oid;begin
- foreach f in array array['public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()'] loop
+ foreach f in array array['public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()','public.crm_guest_metrics_failed(uuid,text)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Функция статусов гостей доступна браузеру: %',f;end if;
   if not has_function_privilege('service_role',f,'execute') then raise exception 'Нет права service_role на %',f;end if;
  end loop;
@@ -555,7 +605,7 @@ do $$declare f text;o oid;begin
  end loop;
  -- Владелец SECURITY DEFINER-функций читает резервы, чеки, связи и источники гостей и пишет метрики.
  for o in select distinct p.proowner from pg_proc p join pg_namespace n on n.oid=p.pronamespace join pg_roles r on r.oid=p.proowner
-   where not r.rolsuper and n.nspname='public' and p.proname in('crm_guest_metrics_refresh','crm_guest_metrics_due') loop
+   where not r.rolsuper and n.nspname='public' and p.proname in('crm_guest_metrics_refresh','crm_guest_metrics_due','crm_guest_metrics_failed') loop
   if not has_table_privilege(o,'public.reservations','select') or not has_table_privilege(o,'public.venues','select')
    or not has_table_privilege(o,'private.crm_guest_checks','select') or not has_table_privilege(o,'private.crm_guest_qr_checks','select')
    or not has_table_privilege(o,'private.crm_guest_links','select') or not has_table_privilege(o,'private.crm_guest_origins','select')

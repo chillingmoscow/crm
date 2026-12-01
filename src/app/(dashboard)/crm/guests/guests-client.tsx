@@ -159,7 +159,7 @@ const formRules = (raw: GuestRules, statusRules?: Partial<Record<string, number>
   ...raw,
   statuses: fullGuestStatusRules(statusRules ?? raw.statuses),
 });
-/** Правила к сохранению и сравнению: в `statuses` — только отличия от значений по умолчанию. */
+/** Правила к сохранению: в `statuses` — только отличия от значений по умолчанию. */
 const savedRules = (rules: GuestRules): GuestRules => {
   const { statuses, ...rest } = rules;
   const compact = compactGuestStatusRules(fullGuestStatusRules(statuses));
@@ -363,10 +363,13 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     return () => clearInterval(timer);
   }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches]);
   const savedConfig = config ? config.versions[0]?.config ?? defaultGuestRules : null;
+  // Сравнение полной формы до нормализации: недопустимый ввод («1000» в поле со значением по
+  // умолчанию) тоже «изменение» — закрытие панели спросит, а не потеряет набранное молча.
+  // savedRules — только для отправки.
   const settingsDirty =
     !!config &&
-    JSON.stringify(savedRules(rules)) !==
-      JSON.stringify(savedRules(formRules(savedConfig ?? defaultGuestRules, config.statusRules)));
+    JSON.stringify(rules) !==
+      JSON.stringify(formRules(savedConfig ?? defaultGuestRules, config.statusRules));
   const rulesValid = guestRulesSchema.safeParse(rules).success;
   const settingsGuard = useDiscardGuard(settingsDirty);
   function settingsOpenChange(o: boolean) {

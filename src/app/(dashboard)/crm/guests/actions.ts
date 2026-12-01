@@ -21,6 +21,7 @@ import {
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
+import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
@@ -590,6 +591,9 @@ export async function mergeGuests(input: {
     });
     if (r.error) throw Error(r.error.message);
     const d = r.data as { id?: unknown; revision?: unknown };
+    // Статус оставшейся карточки — по визитам обеих сразу (объединённая статуса не имеет);
+    // сбой пересчёта только в лог, объединение уже прошло.
+    await refreshGuestMetricsQuietly(s.venueId, [f.keep, f.drop]);
     return { id: String(d?.id ?? f.keep), revision: typeof d?.revision === "number" ? d.revision : 0 };
   }, "Не удалось объединить карточки");
 }

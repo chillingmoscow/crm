@@ -80,7 +80,7 @@ while (!stopping) {
         );
       if (stats.guestMetricsVenues || stats.guestMetricsErrors)
         console.log(
-          `Статусы гостей: заведений ${stats.guestMetricsVenues}, ошибок ${stats.guestMetricsErrors}`,
+          `Статусы гостей: заведений ${stats.guestMetricsVenues}, гостей ${stats.guestMetricsGuests ?? 0}, ошибок ${stats.guestMetricsErrors}`,
         );
       if (stats.nomenclatureRuns || stats.nomenclatureErrors)
         console.log(

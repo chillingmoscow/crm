@@ -110,6 +110,7 @@ export async function POST(request: NextRequest) {
       supplyErrors = 0,
       supplyPending = 0,
       guestMetricsVenues = 0,
+      guestMetricsGuests = 0,
       guestMetricsErrors = 0,
       nomenclatureRuns = 0,
       nomenclatureErrors = 0,
@@ -179,6 +180,7 @@ export async function POST(request: NextRequest) {
     {
       const r = await refreshDueGuestMetrics();
       guestMetricsVenues += r.venues;
+      guestMetricsGuests += r.guests;
       if (r.error) guestMetricsErrors++;
     }
     // The full Quick Resto sync (nomenclature, stores, open inventory acts —
@@ -470,6 +472,7 @@ export async function POST(request: NextRequest) {
       supplyErrors,
       supplyPending,
       guestMetricsVenues,
+      guestMetricsGuests,
       guestMetricsErrors,
       nomenclatureRuns,
       nomenclatureErrors,

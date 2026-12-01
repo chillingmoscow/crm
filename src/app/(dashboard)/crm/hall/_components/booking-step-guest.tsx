@@ -389,4 +389,3 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
     </div>
   );
 }
-

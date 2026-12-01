@@ -22,6 +22,7 @@ import {
   defaultGuestStatusRules,
   fullGuestStatusRules,
   guestStatusExplanation,
+  guestStatusRuleConflicts,
   guestStatusRuleValid,
   type GuestStatus,
   type GuestStatusRuleKey,
@@ -178,7 +179,13 @@ function TimeField({
   );
 }
 
-/** Поля порогов у каждого статуса; у «Не вернулся» и «Активный» своих нет. */
+/**
+ * Поля порогов у каждого статуса; у «Не вернулся» и «Активный» своих нет.
+ * Известное ограничение: поле принимает только целые, поэтому дробный множитель (база
+ * допускает 1–10 с дробью) в форме не набрать, а доля «Ходит реже» в процентах
+ * округляется до целого — значение вроде 0,555, записанное в обход формы, при сохранении
+ * других полей станет 0,56. Сейчас пороги пишутся только этой формой.
+ */
 const STATUS_FIELDS: Partial<
   Record<GuestStatus, { key: GuestStatusRuleKey; label: string; unit: string; percent?: boolean }[]>
 > = {
@@ -191,11 +198,11 @@ const STATUS_FIELDS: Partial<
   ],
   cooling: [
     { key: "coolingFactor", label: "Во сколько раз дольше обычного", unit: "×" },
-    { key: "coolingMinDays", label: "И не меньше", unit: "дн." },
+    { key: "coolingMinDays", label: "Не меньше, дней", unit: "дн." },
   ],
   lost: [
     { key: "lostFactor", label: "Во сколько раз дольше обычного", unit: "×" },
-    { key: "lostMinDays", label: "И не меньше", unit: "дн." },
+    { key: "lostMinDays", label: "Не меньше, дней", unit: "дн." },
   ],
   returned: [{ key: "returnedDays", label: "Сколько дней держится", unit: "дн." }],
 };
@@ -204,10 +211,13 @@ const STATUS_FIELDS: Partial<
 function StatusRuleField({
   field,
   rules,
+  conflict,
   onChange,
 }: {
   field: { key: GuestStatusRuleKey; label: string; unit: string; percent?: boolean };
   rules: GuestStatusRules;
+  /** Порог не согласован с парным (например, «Разовый» не дольше «Нового»). */
+  conflict?: string;
   onChange: (key: GuestStatusRuleKey, value: number) => void;
 }) {
   const { key, percent } = field;
@@ -225,7 +235,7 @@ function StatusRuleField({
       unit={field.unit}
       value={shown}
       onChange={(n) => onChange(key, percent && Number.isFinite(n) ? n / 100 : n)}
-      error={error}
+      error={error ?? conflict ?? null}
     />
   );
 }
@@ -241,11 +251,12 @@ function GuestStatusRulesSection({
   // Поля — набранные значения (пустое поле — NaN, с ошибкой); пояснения — действующие.
   const values: GuestStatusRules = { ...defaultGuestStatusRules, ...statuses };
   const effective = fullGuestStatusRules(statuses);
+  const conflicts = guestStatusRuleConflicts(values);
   const set = (key: GuestStatusRuleKey, value: number) => onChange({ ...values, [key]: value });
   return (
     <DrawerSection
       title="Статусы гостей"
-      description="Статус считается по визитам гостя в этом заведении. «Остывает» и «Пропал» — личные: от обычного перерыва между визитами самого гостя. Статусы пересчитываются каждую ночь и сразу после сохранения порогов."
+      description="Статус считается по визитам гостя в этом заведении. «Остывает» и «Пропал» — личные: от обычного перерыва между визитами самого гостя. Статусы пересчитываются в течение дня по мере новых чеков (и не реже раза в сутки), а после сохранения порогов — сразу."
     >
       {GUEST_STATUS_CODES.map((code) => {
         const fields = STATUS_FIELDS[code] ?? [];
@@ -260,7 +271,13 @@ function GuestStatusRulesSection({
             {fields.length > 0 && (
               <div className="grid gap-4 sm:grid-cols-2">
                 {fields.map((f) => (
-                  <StatusRuleField key={f.key} field={f} rules={values} onChange={set} />
+                  <StatusRuleField
+                    key={f.key}
+                    field={f}
+                    rules={values}
+                    conflict={conflicts[f.key]}
+                    onChange={set}
+                  />
                 ))}
               </div>
             )}

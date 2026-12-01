@@ -11,8 +11,10 @@ import {
   guestIntervalText,
   guestStatus,
   guestStatusExplanation,
+  guestStatusRuleConflicts,
   guestStatusSinceText,
 } from "./status.ts";
+import { guestRulesSchema, guestStatusRulesSchema } from "./types.ts";
 
 test("у каждого статуса есть подпись, тон и пояснение", () => {
   assert.equal(GUEST_STATUS_CODES.length, 8);
@@ -99,4 +101,26 @@ test("«с 12.11»: дата смены статуса, другой год — 
   assert.equal(guestStatusSinceText("2026-11-12", "2026-12-01"), "с 12.11");
   assert.equal(guestStatusSinceText("2025-11-12", "2026-12-01"), "с 12.11.2025");
   assert.equal(guestStatusSinceText(null), null);
+});
+
+test("несогласованные пороги — ошибка у второго поля пары, как в базе", () => {
+  assert.deepEqual(guestStatusRuleConflicts(defaultGuestStatusRules), {});
+  const r = { ...defaultGuestStatusRules, newDays: 180, coolingMinDays: 90, coolingFactor: 4 };
+  assert.deepEqual(Object.keys(guestStatusRuleConflicts(r)).sort(), ["lostFactor", "lostMinDays", "oneTimeDays"]);
+  assert.deepEqual(guestStatusRuleConflicts({ ...defaultGuestStatusRules, newDays: 179, coolingMinDays: 89, coolingFactor: 3.9 }), {});
+  // Пустое поле (NaN) не сравнивается.
+  assert.deepEqual(guestStatusRuleConflicts({ ...defaultGuestStatusRules, newDays: NaN }), {});
+  // Схема сохранения: отсутствующий ключ — значение по умолчанию.
+  assert.equal(guestStatusRulesSchema.safeParse({ newDays: 180 }).success, false);
+  assert.equal(guestStatusRulesSchema.safeParse({ newDays: 60, oneTimeDays: 50 }).success, false);
+  assert.equal(guestStatusRulesSchema.safeParse({ lostMinDays: 14 }).success, false);
+  assert.equal(guestStatusRulesSchema.safeParse({ coolingFactor: 3, lostFactor: 2.5 }).success, false);
+  assert.equal(guestStatusRulesSchema.safeParse({ coolingFactor: 1.5, lostMinDays: 730 }).success, true);
+  assert.equal(guestStatusRulesSchema.safeParse({}).success, true);
+  const base = {
+    autoRead: false, intervalMinutes: 60, birthdayToday: false, birthdayUpcoming: false, leadDays: 14,
+    groupTransitions: false, groupId: 4, birthdayHour: 13, birthdayMinute: 12, groupHour: 13, groupMinute: 15,
+  };
+  assert.equal(guestRulesSchema.safeParse(base).success, true);
+  assert.equal(guestRulesSchema.safeParse({ ...base, statuses: { newDays: 200 } }).success, false);
 });

@@ -1,7 +1,7 @@
 -- Статусы гостей (миграция 481): чистая функция статуса по таблице статусов и порогам,
 -- пороги заведения с подстановкой значений по умолчанию, пересчёт метрик (визит — рабочий
 -- день: чек, чек накоплений Quick Resto, резерв; «Последний визит» Notion), status_since,
--- заведения к ночному пересчёту; статус в списке (фильтр), карточке и «Резервах», пороги
+-- заведения к суточному пересчёту (сбойное — час в стороне); статус в списке (фильтр), карточке и «Резервах», пороги
 -- в правилах гостей (сохранение пересчитывает сразу), права.
 -- Всё откатывается.
 -- Запуск из корня репозитория:
@@ -253,6 +253,39 @@ declare vb uuid:=current_setting('test.vb')::uuid;x private.crm_guest_metrics_ru
  raise notice 'PASS: first_refreshed_at set once';
 end $$;
 
+-- 5б. Сбой полного пересчёта: заведение час не берётся в очередь; успешный пересчёт снимает
+-- отметку; первое же упавшее заведение — строка без refreshed_at, статус без statusSince.
+do $$
+declare vb uuid:=current_setting('test.vb')::uuid;x private.crm_guest_metrics_runs;begin
+ update private.crm_guest_metrics_runs set refreshed_at=now()-interval '1 day' where venue_id=vb;
+ if not vb=any(public.crm_guest_metrics_due()) then raise exception 'FAIL: due без свежего пересчёта не отдаёт заведение';end if;
+ perform public.crm_guest_metrics_failed(vb,'QA failure');
+ select * into x from private.crm_guest_metrics_runs where venue_id=vb;
+ if x.failed_at is distinct from now() or x.last_error is distinct from 'QA failure' or x.first_refreshed_at is null then raise exception 'FAIL: failed run %',row_to_json(x);end if;
+ if vb=any(public.crm_guest_metrics_due()) then raise exception 'FAIL: due отдаёт заведение со свежим сбоем';end if;
+ update private.crm_guest_metrics_runs set failed_at=now()-interval '61 minutes' where venue_id=vb;
+ if not vb=any(public.crm_guest_metrics_due()) then raise exception 'FAIL: due не отдаёт заведение через час после сбоя';end if;
+ perform public.crm_guest_metrics_refresh(vb);
+ select * into x from private.crm_guest_metrics_runs where venue_id=vb;
+ if x.failed_at is not null or x.last_error is not null or x.refreshed_at is distinct from now() then raise exception 'FAIL: refresh не снял сбой %',row_to_json(x);end if;
+ -- Первый пересчёт упал: строка без дат пересчёта, после успеха first_refreshed_at ставится.
+ delete from private.crm_guest_metrics_runs where venue_id=vb;
+ perform public.crm_guest_metrics_failed(vb,'QA first');
+ select * into x from private.crm_guest_metrics_runs where venue_id=vb;
+ if x.refreshed_at is not null or x.first_refreshed_at is not null then raise exception 'FAIL: failed first run %',row_to_json(x);end if;
+ if exists(select 1 from private.crm_guest_status_read(vb,array(select m.guest_id from private.crm_guest_metrics m where m.venue_id=vb)) s where s.status_since is not null) then
+  raise exception 'FAIL: statusSince без полного пересчёта';end if;
+ perform public.crm_guest_metrics_refresh(vb);
+ select * into x from private.crm_guest_metrics_runs where venue_id=vb;
+ if x.first_refreshed_at is distinct from now() or x.failed_at is not null then raise exception 'FAIL: first refresh after failure %',row_to_json(x);end if;
+ -- Неизвестное заведение — молча ничего.
+ perform public.crm_guest_metrics_failed(gen_random_uuid(),'QA');
+ perform public.crm_guest_metrics_failed(null,'QA');
+ -- Дальше блоки ждут прежний первый пересчёт (из 5а).
+ update private.crm_guest_metrics_runs set first_refreshed_at='2020-01-01T00:00:00Z' where venue_id=vb;
+ raise notice 'PASS: failed refresh skipped for an hour, cleared by success';
+end $$;
+
 -- 7. Статус в чтении: фильтр и строка списка, карточка, «Резервы» (статистика гостя по
 -- активному заведению), пороги в правилах гостей — сохранение пересчитывает статусы сразу.
 create function pg_temp.fails(sql text,prefix text) returns void language plpgsql as $f$
@@ -373,6 +406,13 @@ declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.
  perform pg_temp.fails($q$select pg_temp.save('{"bogus":1}')$q$,'Проверьте пороги статусов гостей');
  perform pg_temp.fails($q$select pg_temp.save('[]')$q$,'Проверьте пороги статусов гостей');
  perform pg_temp.fails($q$select pg_temp.save('5')$q$,'Проверьте пороги статусов гостей');
+ -- Несогласованные пороги (с подстановкой значений по умолчанию).
+ perform pg_temp.fails($q$select pg_temp.save('{"newDays":180}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"newDays":60,"oneTimeDays":50}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"coolingMinDays":90}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"lostMinDays":14}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"coolingFactor":4}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"coolingFactor":3,"lostFactor":2.5}')$q$,'Проверьте пороги статусов гостей');
  -- Прежние проверки правил на месте.
  perform pg_temp.fails($q$select public.crm_guest_save_rules(current_setting('test.vb')::uuid,pg_temp.ver(),pg_temp.rules()||'{"extra":1}','QA')$q$,'Проверьте правила гостей и основание');
  perform pg_temp.fails($q$select public.crm_guest_save_rules(current_setting('test.vb')::uuid,pg_temp.ver(),pg_temp.rules()-'groupId','QA')$q$,'Проверьте правила гостей и основание');
@@ -385,10 +425,10 @@ do $$
 declare f text;begin
  foreach f in array array['private.crm_guest_status(integer,integer,numeric,integer,integer,integer,jsonb)','private.crm_guest_status_rules(uuid)',
   'private.crm_guest_status_limits()','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])',
-  'public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()'] loop
+  'public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()','public.crm_guest_metrics_failed(uuid,text)'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') then raise exception 'FAIL: % доступна браузеру',f;end if;
  end loop;
- foreach f in array array['public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()'] loop
+ foreach f in array array['public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()','public.crm_guest_metrics_failed(uuid,text)'] loop
   if not has_function_privilege('service_role',f,'execute') then raise exception 'FAIL: у service_role нет %',f;end if;
  end loop;
  foreach f in array array['private.crm_guest_status(integer,integer,numeric,integer,integer,integer,jsonb)','private.crm_guest_status_rules(uuid)',

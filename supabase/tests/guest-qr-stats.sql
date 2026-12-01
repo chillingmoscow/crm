@@ -419,14 +419,14 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.vw
 end $$;
 
 -- Карточка гостя: qrStats — клиент связи в текущем заведении (та же, что qrId), даты —
--- календарные даты заведения; число чеков и первый чек — только после полного прохода
+-- рабочие даты заведения (474: чек в 01:30 — вечер накануне); число чеков и первый чек — только после полного прохода
 -- накоплений; без связи — null; без права на подробности ключа нет.
 do $$
-declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;tz text;g uuid;plain uuid;nostats uuid;r uuid;m uuid;x jsonb;
+declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;tz text;dsh integer;g uuid;plain uuid;nostats uuid;r uuid;m uuid;x jsonb;
  reg timestamptz:='2019-05-06T22:30:00Z';first_at timestamptz:='2024-01-01T10:00:00Z';last_at timestamptz:='2026-11-29T21:30:00Z';begin
  perform set_config('request.jwt.claim.sub',u::text,true);perform set_config('app.ctx_ready','0',true);
  va:=public.get_active_venue_id();
- select c.tz into tz from private.crm_hall_clock(va) c;
+ select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(va) c;
  insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail stats"}')returning id into g;
  insert into private.crm_guests(account_id,venue_id,local_data)values(a,va,'{"name":"QA detail plain"}')returning id into plain;
  -- Связь с клиентом, у которого нет строки статистики (не читали ни даты, ни чеков).
@@ -440,19 +440,20 @@ declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a'
  -- Полный проход ещё не закончен: только регистрация и последний чек.
  delete from private.crm_guest_qr_accrual_reads where venue_id=va;
  x:=public.crm_guest_detail(va,g);
- if (x->>'qrId')::bigint<>990 or x->'qrStats' is distinct from jsonb_build_object('createdAt',(reg at time zone tz)::date,'checks',null,'firstCheckAt',null,'lastCheckAt',(last_at at time zone tz)::date) then
+ if (x->>'qrId')::bigint<>990 or x->'qrStats' is distinct from jsonb_build_object('createdAt',private.crm_business_date(reg,tz,dsh),'checks',null,'firstCheckAt',null,'lastCheckAt',private.crm_business_date(last_at,tz,dsh)) then
   raise exception 'qrStats before full pass: %',x->'qrStats';end if;
  -- Ни статистики, ни полного прохода — null.
  if public.crm_guest_detail(va,nostats)->'qrStats' is distinct from 'null'::jsonb then raise exception 'qrStats without stats before full pass';end if;
  -- Полный проход закончен: число чеков и первый чек; оборота нет.
  insert into private.crm_guest_qr_accrual_reads(venue_id,account_id,phase,full_read_at,full_pass_rows)values(va,a,'incremental',now(),1);
  x:=public.crm_guest_detail(va,g);
- if x->'qrStats' is distinct from jsonb_build_object('createdAt',(reg at time zone tz)::date,'checks',3,'firstCheckAt',(first_at at time zone tz)::date,'lastCheckAt',(last_at at time zone tz)::date) then
+ if x->'qrStats' is distinct from jsonb_build_object('createdAt',private.crm_business_date(reg,tz,dsh),'checks',3,'firstCheckAt',private.crm_business_date(first_at,tz,dsh),'lastCheckAt',private.crm_business_date(last_at,tz,dsh)) then
   raise exception 'qrStats after full pass: %',x->'qrStats';end if;
+ -- Регистрация в 01:30 по Москве (22:30Z) — рабочий день накануне, не календарный 7 мая.
+ if tz='Europe/Moscow' and dsh=9 and x->'qrStats'->>'createdAt' is distinct from '2019-05-06' then raise exception 'qrStats date not venue business date: %',x->'qrStats';end if;
  -- Полный проход закончен, а строки статистики нет — чеков 0.
  x:=public.crm_guest_detail(va,nostats);
  if x->'qrStats' is distinct from '{"createdAt":null,"checks":0,"firstCheckAt":null,"lastCheckAt":null}'::jsonb then raise exception 'qrStats without stats after full pass: %',x->'qrStats';end if;
- if x->'qrStats'->>'createdAt'<>'2019-05-07' and tz='Europe/Moscow' then raise exception 'qrStats date not venue-local: %',x->'qrStats';end if;
  -- Без связи — null.
  x:=public.crm_guest_detail(va,plain);
  if x->'qrStats' is distinct from 'null'::jsonb then raise exception 'qrStats without link: %',x->'qrStats';end if;

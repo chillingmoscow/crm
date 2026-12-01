@@ -1,4 +1,4 @@
--- Гости: правки по ревью владельца (миграция 469): «Последний визит» и «новый гость» по
+-- Гости: правки по ревью владельца (миграция 474): «Последний визит» и «новый гость» по
 -- трём источникам (наши визиты, чеки Quick Resto, Notion), новые столбцы, фильтры и
 -- сортировки списка, статистика «Резервов» и поиск гостя, состояние чтения гостей и
 -- ручное задание вне очереди. Всё откатывается.
@@ -370,6 +370,38 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  raise notice 'PASS: card and hall last visit — same rule';
 end $$;
 
+-- Даты гостя — рабочей датой заведения (474): чек в 01:00 по Москве (2026-10-21 22:00Z)
+-- относится к вечеру 21-го — в списке, в сводке карточки (qrStats, «С нами с», «Последний»).
+do $$
+declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;g uuid;d jsonb;r jsonb;
+ night timestamptz:='2026-10-21T22:00:00Z';begin
+ update public.sales_settings set timezone='Europe/Moscow',day_start_hour=9 where venue_id=va;
+ g:=pg_temp.mk('QA LR Night');
+ update private.crm_guests set created_at='2026-11-20T12:00:00Z' where id=g;
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,va,g,990000106);
+ insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,created_at_qr,first_check_at,last_check_at,ever_checked)
+  values(a,va,990000106,1,night,night,night,true);
+ insert into private.crm_guest_origins(account_id,guest_id,source,external_id,source_created_at,source_updated_at,data)
+  values(a,g,'glide','qa-lr-night',night,night,'{}');
+ perform pg_temp.as_user(current_setting('test.u'));
+ r:=pg_temp.row_of(pg_temp.list(),'Night');
+ if r->>'lastVisitAt' is distinct from '2026-10-21' or r->>'since' is distinct from '2026-10-21' then raise exception 'night list row: %',r;end if;
+ d:=public.crm_guest_detail(va,g);
+ if d->'qrStats'->>'lastCheckAt' is distinct from '2026-10-21' or d->'qrStats'->>'firstCheckAt' is distinct from '2026-10-21'
+  or d->'qrStats'->>'createdAt' is distinct from '2026-10-21' or d->>'since' is distinct from '2026-10-21'
+  or d->'origins'->0->>'createdAt' is distinct from '2026-10-21' or d->'origins'->0->>'updatedAt' is distinct from '2026-10-21' then raise exception 'night detail: %',d-'history'-'data';end if;
+ -- «Последний» сводки — то же значение, что в строке списка.
+ if d->>'lastVisitAt' is distinct from r->>'lastVisitAt' then raise exception 'detail lastVisitAt: %',d->'lastVisitAt';end if;
+ -- Сегодняшняя посадка без резерва-визита в прошлом: в списке и в сводке — сегодня.
+ d:=public.crm_guest_detail(va,current_setting('test.res')::uuid);
+ if d->>'lastVisitAt' is distinct from current_setting('test.today') or d->>'lastVisitAt' is distinct from pg_temp.row_of(pg_temp.list(),'Res')->>'lastVisitAt' then raise exception 'detail lastVisitAt today: %',d->'lastVisitAt';end if;
+ -- Без права на подробности lastVisitAt есть, подробностей (qrStats, origins) — нет.
+ perform pg_temp.as_user(current_setting('test.m'));
+ d:=public.crm_guest_detail(va,g);
+ if d->>'lastVisitAt' is distinct from '2026-10-21' or d?'qrStats' or d?'origins' or d->'data'?'contacts' then raise exception 'night detail without details: %',d-'history';end if;
+ raise notice 'PASS: guest dates are venue business dates';
+end $$;
+
 -- Права: публичные функции — как задумано, внутренние — закрыты.
 do $$declare f text;begin
  if not has_function_privilege('authenticated','public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','execute')
@@ -377,7 +409,10 @@ do $$declare f text;begin
  foreach f in array array['public.crm_guest_claim(boolean)','public.crm_guest_manual_pending()'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'service function privileges: %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_seen(uuid,uuid[],uuid,date)','private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_claimable(private.crm_guest_jobs)'] loop
+ if not has_function_privilege('authenticated','public.crm_guest_detail(uuid,uuid,bigint)','execute')
+  or has_function_privilege('anon','public.crm_guest_detail(uuid,uuid,bigint)','execute') then raise exception 'detail privileges';end if;
+ foreach f in array array['private.crm_guest_seen(uuid,uuid[],uuid,date)','private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_claimable(private.crm_guest_jobs)',
+  'private.crm_guest_projection(private.crm_guests,uuid,boolean)'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'private function open: %',f;end if;
  end loop;
  raise notice 'PASS: privileges';

@@ -87,7 +87,7 @@ async function loadGuestsImpl(
     p_size: f.size,
     p_sort: f.sort,
     p_desc: f.desc,
-    // Новые фильтры (469) — только заданные: без них вызов тот же, что до миграции.
+    // Новые фильтры (474) — только заданные: без них вызов тот же, что до миграции.
     ...(f.regular != null && { p_regular: f.regular }),
     ...(f.absent && { p_absent: f.absent }),
     ...(f.hasNotes != null && { p_has_notes: f.hasNotes }),
@@ -441,7 +441,7 @@ export async function findGuests(venue: string, query: string): Promise<ActionRe
       venue,
     );
     // Подсказка, чтобы различать двух «Анн»: телефон (с правом на подробности) или группа.
-    // Контакты список не отдаёт — телефон приходит отдельным полем строки (469).
+    // Контакты список не отдаёт — телефон приходит отдельным полем строки (474).
     return list.rows.slice(0, 10).map((g) => {
       const phone = list.canDetails ? g.phone : null;
       return {

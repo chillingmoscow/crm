@@ -278,20 +278,24 @@ do $$
 declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;n uuid;plain uuid;x jsonb;l jsonb;begin
  n:=pg_temp.mk('{"name":"QA Since Notion"}');plain:=pg_temp.mk('{"name":"QA Since Plain"}');
  insert into private.crm_guest_origins(account_id,guest_id,source,external_id,source_created_at,source_updated_at)values
-  (a,n,'notion','qa-since-page','2022-03-01','2023-05-06'),(a,n,'glide','qa-since-glide',null,null);
+  (a,n,'notion','qa-since-page','2022-03-01 12:00+00','2023-05-06 12:00+00'),(a,n,'glide','qa-since-glide',null,null);
  perform pg_temp.as_owner();
  x:=public.crm_guest_detail(va,n);
  if coalesce(x->>'since','') not like '2022-03-01%' then raise exception 'since from origin: %',x->>'since';end if;
  if x->'origins' is distinct from jsonb_build_array(
    jsonb_build_object('source','notion','createdAt','2022-03-01','updatedAt','2023-05-06'),
    jsonb_build_object('source','glide','createdAt',null,'updatedAt',null)) then raise exception 'detail origins: %',x->'origins';end if;
- -- Календарная дата заведения: страница Notion в 22:30 UTC — в Москве уже следующий день.
+ -- Рабочая дата заведения (474): страница Notion в 22:30 UTC — в Москве 01:30 следующего
+ -- дня, рабочий день (с 9:00) ещё прежний; в 06:30 UTC (9:30 по Москве) — уже новый.
  update private.crm_guest_origins set source_created_at='2022-02-28 22:30+00' where account_id=a and external_id='qa-since-page';
  x:=public.crm_guest_detail(va,n);
- if x->>'since' is distinct from '2022-03-01' or x->'origins'->0->>'createdAt' is distinct from '2022-03-01' then raise exception 'since in venue timezone: % %',x->>'since',x->'origins'->0;end if;
- -- Без источников — дата создания карточки (в поясе заведения).
+ if x->>'since' is distinct from '2022-02-28' or x->'origins'->0->>'createdAt' is distinct from '2022-02-28' then raise exception 'since as venue business date: % %',x->>'since',x->'origins'->0;end if;
+ update private.crm_guest_origins set source_created_at='2022-03-01 06:30+00' where account_id=a and external_id='qa-since-page';
+ x:=public.crm_guest_detail(va,n);
+ if x->>'since' is distinct from '2022-03-01' or x->'origins'->0->>'createdAt' is distinct from '2022-03-01' then raise exception 'since after day start: % %',x->>'since',x->'origins'->0;end if;
+ -- Без источников — дата создания карточки (рабочая дата заведения).
  x:=public.crm_guest_detail(va,plain);
- if x->>'since' is distinct from (select ((g.created_at at time zone c.tz)::date)::text from private.crm_guests g,private.crm_hall_clock(va) c where g.id=plain) or x->'origins' is distinct from '[]'::jsonb then raise exception 'since without origins: % %',x->>'since',x->'origins';end if;
+ if x->>'since' is distinct from (select private.crm_business_date(g.created_at,c.tz,c.day_start)::text from private.crm_guests g,private.crm_hall_clock(va) c where g.id=plain) or x->'origins' is distinct from '[]'::jsonb then raise exception 'since without origins: % %',x->>'since',x->'origins';end if;
  -- Список: сортировка «С нами с» ставит гостя из Notion первым, по убыванию — не первым.
  l:=public.crm_guest_list(va,p_sort=>'since');
  if l->'rows'->0->>'id' is distinct from n::text or coalesce(l->'rows'->0->>'since','') not like '2022-03-01%' then raise exception 'list since asc: %',l->'rows'->0;end if;

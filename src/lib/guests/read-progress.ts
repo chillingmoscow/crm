@@ -69,7 +69,7 @@ export function guestReadProgress(
 
 /**
  * Строки о статистике клиентов Quick Resto в настройках гостей: даты регистрации и чеки.
- * `clients` — клиентов в последнем сохранённом чтении базы. Пусто — сборка базы раньше 469.
+ * `clients` — клиентов в последнем сохранённом чтении базы. Пусто — сборка базы раньше 474.
  */
 export function guestQrStatsLines(stats: QrStats | undefined, clients: number, timeZone?: string | null): string[] {
   if (!stats) return [];

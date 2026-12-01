@@ -15,7 +15,7 @@ export type HallGuest = {
   flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
   /**
    * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
-   * ни визита в Notion (миграция 469); `visits` — только наши визиты.
+   * ни визита в Notion (миграция 474); `visits` — только наши визиты.
    */
   stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean };
   /** Группа Quick Resto этого заведения и её скидка, %. */
@@ -31,7 +31,7 @@ export type HallGuest = {
   favTableIds: string[];
   /** Фото гостя (постоянный адрес `/api/media`); только с правом на базу гостей (`withGuestExtras`). */
   photoUrl: string | null;
-  /** Последний визит раньше дня на экране — резерв, чек Quick Resto или Notion (469), рабочая дата YYYY-MM-DD (`withGuestExtras`). */
+  /** Последний визит раньше дня на экране — резерв, чек Quick Resto или Notion (474), рабочая дата YYYY-MM-DD (`withGuestExtras`). */
   lastVisit: string | null;
   /** «обычно пт–сб, 21:00–23:00» по резервам за полгода (`withGuestExtras`). */
   usualTime: string | null;
@@ -147,7 +147,7 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
   const stats = {
     visits: num(st.visits), late: num(st.late), avgLate: num(st.avgLate),
     noshow: num(st.noshow), cancel: num(st.cancel),
-    // До 469 признака не было — тогда «новый» значило «нет наших визитов».
+    // До 474 признака не было — тогда «новый» значило «нет наших визитов».
     isNew: typeof st.isNew === "boolean" ? st.isNew : num(st.visits) === 0,
   };
   return {

@@ -34,7 +34,7 @@
 
 ## Global Constraints
 
-- Миграция `469_crm_guest_list_review.sql` (main заканчивается на 468; открытый #732 — 457;
+- Миграция `474_crm_guest_list_review.sql` (469–473 в main заняты станцией и зарплатой; открытый #732 — 457;
   перепроверить перед PR). `create or replace` — тело из последней версии: `crm_guest_list`
   — 459, `crm_guest_projection` — 462, `crm_guest_stats_many` / поиск гостя — найти последнюю
   версию (`git grep -l "function public.<имя>" -- supabase/migrations`), функции очереди чтения
@@ -51,7 +51,7 @@
   Справка — `docs/handbook/crm/guests.md` + `guests-help.tsx`.
 - Локальная база общая: без `pnpm db:reset`.
 
-### Task 1: SQL (469) и серверные действия
+### Task 1: SQL (474) и серверные действия
 - `crm_guest_list`: новые поля в строке (`phone` с правом на подробности, `checks`,
   `lastVisitAt`, `regular`), фильтры `p_regular boolean`, `p_absent text` ('', '30', '60', '90',
   'never'), `p_has_notes boolean`, сортировка `lastVisit`. Совместимость сигнатуры — новые

@@ -61,7 +61,7 @@ export type Guest = {
   updatedAt: string;
   /**
    * «С нами с»: самая ранняя из дат — создание карточки или карточка в источнике (Notion, Glide).
-   * Календарная дата в поясе заведения, `YYYY-MM-DD`.
+   * Рабочая дата заведения (миграция 474), `YYYY-MM-DD`.
    */
   since: string;
   data: GuestData;
@@ -80,7 +80,7 @@ export type GuestPhoneMatch = { a: GuestPhoneMatchSide; b: GuestPhoneMatchSide }
  * `canReview: false` — не владелец: пар не читали, экран объясняет, что разбор — у владельца.
  */
 export type GuestPhoneMatchList = { venueId: string; canReview: boolean; open: number; rows: GuestPhoneMatch[] };
-/** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, календарные в поясе заведения (`YYYY-MM-DD`). */
+/** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, рабочие даты заведения (`YYYY-MM-DD`, миграция 474: до начала дня — ещё вчера). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";
   createdAt: string | null;
@@ -114,10 +114,16 @@ export type GuestDetail = Guest & {
   usualTime?: string | null;
   /**
    * Прошлый визит (раньше сегодняшнего рабочего дня): самая поздняя из дат — резерв, чек Quick Resto,
-   * «Последний визит» Notion (то же правило, что в списке, миграция 469); рабочая дата YYYY-MM-DD;
+   * «Последний визит» Notion (то же правило, что в списке, миграция 474); рабочая дата YYYY-MM-DD;
    * null — визитов нет, дата неизвестна или не прочитан.
    */
   lastVisit?: string | null;
+  /**
+   * «Последний визит» — то же значение, что в строке списка гостей (`GuestRow.lastVisitAt`):
+   * с сегодняшним визитом, рабочая дата YYYY-MM-DD; null — визитов нет или дата неизвестна.
+   * «Последний» в сводке страницы гостя (миграция 474).
+   */
+  lastVisitAt?: string | null;
   /** Рабочая дата заведения сейчас — от неё «9 дней назад». */
   today?: string | null;
   /** Источники гостя, ранние сверху. Только с правом на подробности: без него — `undefined`, а не «источников нет». */
@@ -135,7 +141,7 @@ export type GuestDetail = Guest & {
   qrStats?: GuestQrStats | null;
 };
 /**
- * Регистрация и чеки клиента Quick Resto. Даты — календарные даты заведения (`YYYY-MM-DD`).
+ * Регистрация и чеки клиента Quick Resto. Даты — рабочие даты заведения (`YYYY-MM-DD`, миграция 474: чек в 01:00 — вечер накануне).
  * `null` — не известно: дата не прочитана, а число чеков и первый чек — пока чеки не
  * прочитаны целиком.
  */
@@ -230,7 +236,7 @@ export type GuestConfiguration = {
   venueId: string;
   checkedAt: string | null;
   rows: number;
-  /** Последнее задание чтения гостей из Quick Resto (миграция 469). */
+  /** Последнее задание чтения гостей из Quick Resto (миграция 474). */
   job: {
     state: "pending" | "running" | "done" | "error";
     /** first — чтение, verify — проверочное чтение, publish — сохранение. */
@@ -258,7 +264,7 @@ export type GuestConfiguration = {
   timezone?: string | null;
   /**
    * Статистика клиентов Quick Resto (читается в фоне, только при автообновлении); нет — сборка
-   * базы раньше миграции 469.
+   * базы раньше миграции 474.
    */
   qrStats?: {
     /** У скольких клиентов прочитана дата регистрации. */

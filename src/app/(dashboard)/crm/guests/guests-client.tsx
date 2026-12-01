@@ -213,9 +213,41 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
     [config, setConfig] = useState<GuestConfiguration | null>(null),
+    // Задание чтения из Quick Resto, за которым следит список (отдельно от формы настроек:
+    // форма сбрасывается при открытии и может не загрузиться, а слежение — продолжается).
+    [watchJob, setWatchJob] = useState<GuestConfiguration["job"]>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
     [rulesReason, setRulesReason] = useState("");
+  /** Свежее состояние чтения из Quick Resto — в настройки, не трогая форму правил. */
+  const patchConfig = useCallback((next: GuestConfiguration) => {
+    setConfig((old) =>
+      old
+        ? {
+            ...old,
+            job: next.job,
+            checkedAt: next.checkedAt,
+            rows: next.rows,
+            groups: next.groups,
+            timezone: next.timezone,
+            qrStats: next.qrStats,
+          }
+        : old,
+    );
+  }, []);
+  /** То же и в слежение: состояние задания из опроса или после действия в настройках. */
+  const applyJob = useCallback(
+    (next: GuestConfiguration) => {
+      setWatchJob(next.job);
+      patchConfig(next);
+    },
+    [patchConfig],
+  );
+  /** Задание, замеченное мимоходом (открытие списка, перечитывание раз в 4 минуты): начать
+   * следить за ним, только если сейчас не следим за идущим — его состояние ведёт опрос. */
+  const noticeJob = useCallback((job: GuestConfiguration["job"]) => {
+    setWatchJob((old) => (guestReadLive(old) ? old : job));
+  }, []);
   const listSequence = useRef(0);
   const params = useSearchParams(),
     router = useRouter();
@@ -277,12 +309,22 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
   });
   const { startCreate } = card;
   // Раз в 4 минуты список перечитывается (открытую карточку перечитывает `useGuestCard`).
+  // Владельцу заодно перечитывается состояние «Обновить базу»: задание, запущенное с другого
+  // устройства уже после открытия списка, тоже начинает отслеживаться.
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh(filters);
+      if (document.visibilityState !== "visible") return;
+      void refresh(filters);
+      if (initial.canConfigure)
+        void guestConfiguration(initial.venueId)
+          .then((next) => {
+            patchConfig(next);
+            noticeJob(next.job);
+          })
+          .catch(() => {});
     }, 240000);
     return () => clearInterval(timer);
-  }, [refresh, filters]);
+  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob]);
   const settingsDirty =
     !!config &&
     JSON.stringify(rules) !==
@@ -331,6 +373,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     try {
       const c = await guestConfiguration(initial.venueId);
       setConfig(c);
+      setWatchJob(c.job);
       setRules(c.versions[0]?.config ?? defaultGuestRules);
       setRulesReason("");
     } catch (e) {
@@ -340,22 +383,6 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
       setSettingsOpen(false);
     }
   }
-  /** Свежее состояние чтения из Quick Resto — в настройки, не трогая форму правил. */
-  const applyJob = useCallback((next: GuestConfiguration) => {
-    setConfig((old) =>
-      old
-        ? {
-            ...old,
-            job: next.job,
-            checkedAt: next.checkedAt,
-            rows: next.rows,
-            groups: next.groups,
-            timezone: next.timezone,
-            qrStats: next.qrStats,
-          }
-        : old,
-    );
-  }, []);
   // Владельцу: идёт ли уже «Обновить базу» (например, запущено до перезагрузки страницы) —
   // чтобы обновить список, когда задание закончится.
   useEffect(() => {
@@ -363,34 +390,62 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     let live = true;
     guestConfiguration(initial.venueId)
       .then((c) => {
-        if (live) setConfig((old) => old ?? c);
+        if (!live) return;
+        setConfig((old) => old ?? c);
+        noticeJob(c.job);
       })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [initial.canConfigure, initial.venueId]);
-  // Пока задание идёт, раз в 10 с читаем его состояние — и при закрытой панели. Закончилось —
-  // список перечитывается один раз; при закрытой панели — ещё и всплывающее сообщение.
-  const jobLive = guestReadLive(config?.job);
+  }, [initial.canConfigure, initial.venueId, noticeJob]);
+  // Пока задание идёт, раз в 10 с читаем его состояние — и при закрытой панели; задание ждёт
+  // повтора после сбоя — следующее чтение ко времени повтора. Закончилось — список
+  // перечитывается один раз; при закрытой панели — ещё и всплывающее сообщение. Запросы не
+  // накладываются: пока предыдущий не ответил, следующий не уходит.
+  const jobLive = guestReadLive(watchJob);
   const settingsOpenRef = useRef(settingsOpen);
   settingsOpenRef.current = settingsOpen;
+  const watchJobRef = useRef(watchJob);
+  watchJobRef.current = watchJob;
+  const jobPolling = useRef(false);
   useEffect(() => {
     if (!jobLive) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      void guestConfiguration(initial.venueId)
-        .then((next) => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (job: GuestConfiguration["job"]) => {
+      const retryIn = job?.retryAt ? Date.parse(job.retryAt) - Date.now() + 1000 : 0;
+      timer = setTimeout(() => void poll(), Math.max(10000, retryIn));
+    };
+    const poll = async () => {
+      if (stopped) return;
+      if (document.visibilityState !== "visible" || jobPolling.current) return schedule(watchJobRef.current);
+      jobPolling.current = true;
+      try {
+        const next = await guestConfiguration(initial.venueId);
+        if (stopped) return;
+        if (guestReadLive(next.job)) {
           applyJob(next);
-          if (guestReadLive(next.job)) return;
-          void refresh(filtersRef.current);
-          if (settingsOpenRef.current) return;
+          return schedule(next.job);
+        }
+        void refresh(filtersRef.current);
+        if (!settingsOpenRef.current) {
           if (next.job?.state === "done") toast.success("База гостей обновлена");
           else if (next.job?.state === "error") toast.error(next.job.error ?? "Не удалось обновить базу гостей");
-        })
-        .catch(() => {});
-    }, 10000);
-    return () => clearInterval(timer);
+        }
+        // Задание закончилось: слежение останавливается вместе с этим эффектом.
+        applyJob(next);
+      } catch {
+        if (!stopped) schedule(watchJobRef.current);
+      } finally {
+        jobPolling.current = false;
+      }
+    };
+    schedule(watchJobRef.current);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [jobLive, initial.venueId, refresh, applyJob]);
   const progress = guestReadProgress(config?.job, config?.timezone);
   const qrLines = config?.checkedAt ? guestQrStatsLines(config.qrStats, config.rows, config.timezone) : [];
@@ -504,7 +559,9 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
           >
             <Gem />
           </span>
-        ) : null,
+        ) : (
+          EMPTY
+        ),
     },
     {
       id: "birthday",
@@ -899,7 +956,9 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
                       rules,
                       rulesReason,
                     );
-                    setConfig(await guestConfiguration(initial.venueId));
+                    const c = await guestConfiguration(initial.venueId);
+                    setConfig(c);
+                    setWatchJob(c.job);
                     setRulesReason("");
                     toast.success("Настройки сохранены");
                   } catch (e) {

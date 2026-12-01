@@ -6,7 +6,7 @@ import { formatDateCell } from "@/lib/format/date";
 import { originGroups, plural } from "@/lib/guests/card";
 import { quickRestoCustomerUrl } from "@/lib/guests/qr-link";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
-import { latestVisitDate, type GuestVisitSummary, type GuestVisits } from "@/lib/guests/visits";
+import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
 
 const originNames: Record<GuestOrigin["source"], string> = {
@@ -21,7 +21,7 @@ const originNames: Record<GuestOrigin["source"], string> = {
  * одна строка с числом страниц («… · 3 страницы»).
  * Источники приходят только с правом на подробности: без него показываем лишь то, что
  * известно и так (перенос из Glide, связь с Quick Resto), и не утверждаем «Заведён в CRM».
- * Даты источника — календарные даты заведения (`YYYY-MM-DD`), пояс их не сдвигает.
+ * Даты источника — рабочие даты заведения (`YYYY-MM-DD`), пояс их не сдвигает.
  */
 function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
   const row = (value: string) => ({ label: "Источник", value });
@@ -43,7 +43,7 @@ function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
 /**
  * Строки блока «Quick Resto»: регистрация клиента и его чеки в этом заведении — только
  * известные (статистика приходит с правом на подробности, число чеков и первый чек — когда
- * чеки прочитаны целиком). Даты — календарные даты заведения, пояс их не сдвигает.
+ * чеки прочитаны целиком). Даты — рабочие даты заведения, пояс их не сдвигает.
  */
 function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
   const s = guest.qrStats;
@@ -75,7 +75,9 @@ export function GuestAside({
   onOpenVisits: () => void;
   onOpenHistory: () => void;
 }) {
-  const lastVisit = latestVisitDate(guest.lastVisit, summary);
+  // «Последний» — то же значение, что «Последний визит» в списке гостей (база считает его
+  // одним правилом: резервы с сегодняшним, чеки Quick Resto, Notion).
+  const lastVisit = guest.lastVisitAt ?? null;
   const qrUrl = guest.qrId != null ? quickRestoCustomerUrl(guest.qrId) : null;
   return (
     <>

@@ -1,9 +1,11 @@
 begin;
--- Гости: правки по ревью владельца (01.12.2026).
+-- Гости: правки по ревью владельца (01.12.2026), миграция 474.
 -- Накат на прод: от supabase_admin (владелец пересоздаваемых функций гостей), подачей
--- через stdin без psql -1 — у миграции свои begin/commit. Порядок с приложением любой:
--- прежние вызовы crm_guest_list (9 параметров) и crm_guest_claim() попадают в новые
--- функции — у новых параметров есть значения по умолчанию.
+-- через stdin без psql -1 — у миграции свои begin/commit. Порядок: сначала миграция, потом
+-- приложение. Прежнее приложение с новой базой работает: его вызовы crm_guest_list
+-- (9 параметров) и crm_guest_claim() попадают в новые функции — у новых параметров есть
+-- значения по умолчанию. Новое приложение со старой базой не получит новых столбцов списка,
+-- фильтров и хода «вне очереди».
 --
 -- Решения владельца:
 -- * «Новый гость» — только если у гостя нет ни наших визитов (резервов seated/finished),
@@ -19,6 +21,9 @@ begin;
 -- * «Обновить базу»: в настройках — состояние задания чтения (в очереди с, прочитано N,
 --   сохраняю N из M, готово в), признак «ручное»; ручное задание обработчик берёт вне
 --   очереди (crm_guest_manual_pending + crm_guest_claim(p_manual)).
+-- * Все даты гостя — рабочей датой заведения: чек в 01:00 относится к вечеру накануне
+--   (карточка: «С нами с», даты источников и статистики Quick Resto; «Последний» в сводке —
+--   то же значение, что в списке).
 
 -- 1. «Последний визит» из Notion. Свойство страницы — строка ISO с поясом
 -- («2025-11-25T23:14:00.000+00:00») или дата без времени («2024-02-20»). Считается при
@@ -343,17 +348,60 @@ declare a uuid:=private.crm_guest_scope(p_venue);versions jsonb;src_groups jsonb
    'finishedAt',case when j_state in('done','error') then j_updated end) end);
 end $$;
 
+-- 6а. Все даты гостя — рабочей датой заведения (решение владельца 01.12.2026: чек в 01:00
+-- относится к вечеру накануне), как «Последний визит» списка и резервы.
+-- Проекция карточки (тело — из 462): «С нами с» — рабочая дата заведения. Сортировка списка
+-- по «С нами с» по-прежнему идёт по моменту (crm_guest_since).
+create or replace function private.crm_guest_projection(g private.crm_guests,v uuid,detailed boolean) returns jsonb language sql stable set search_path='' as $$
+ select jsonb_build_object('id',g.id,'revision',g.revision,'qrId',(select l.qr_id from private.crm_guest_links l where l.account_id=g.account_id and l.guest_id=g.id and l.venue_id=v order by l.missing,l.updated_at desc,l.qr_id limit 1),'legacyId',g.legacy_id,'archived',g.archived_at is not null,'createdAt',g.created_at,'updatedAt',g.updated_at,
+  'since',(select private.crm_business_date(private.crm_guest_since(g),c.tz,c.day_start) from private.crm_hall_clock(v) c),
+  'data',case when detailed then d else d-array['contacts','instagram','gender','sociability','personality','hobbies','work','alcohol','channels','benefits','mobility','note','logins','cars','boardGames','consoleGames'] end)
+ from(select private.crm_guest_data(g,v)d)x
+$$;
+
+-- Карточка гостя (тело — из 467): даты источников и статистики Quick Resto — рабочей датой
+-- заведения; lastVisitAt — «Последний визит» по правилу crm_guest_seen (то же значение, что
+-- в строке списка: с сегодняшним визитом). lastVisitAt — не подробность: список его
+-- показывает всем, кто видит гостей.
+create or replace function public.crm_guest_detail(p_venue uuid,p_id uuid,p_before bigint default null) returns jsonb language plpgsql security definer set search_path='' as $$
+declare a uuid:=private.crm_guest_scope(p_venue);g private.crm_guests;rows jsonb;origins jsonb;qr jsonb;tz text;dsh integer;last_visit date;detailed boolean:=public.has_permission('crm.view_guest_details');begin
+ select * into g from private.crm_guests where account_id=a and id=p_id;
+ if not found then raise exception 'Гость недоступен';end if;
+ if p_before is not null and p_before<=0 then raise exception 'Некорректная страница истории';end if;
+ -- История гостя — по всем заведениям аккаунта.
+ select coalesce(jsonb_agg(case when detailed then to_jsonb(h) else to_jsonb(h)-array['before_data','after_data','reason'] end order by h.id desc),'[]') into rows from(select id,action,revision,before_data,after_data,actor_name,reason,created_at from private.crm_guest_history where guest_id=g.id and account_id=a and(p_before is null or id<p_before) order by id desc limit 21)h;
+ select s.last_visit into last_visit from private.crm_guest_seen(a,array[g.id],p_venue) s;
+ -- Источники гостя (Notion, Glide, бот) с датами в источнике и статистика клиента Quick Resto — только с правом на подробности.
+ if detailed then
+  select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue) c;
+  select coalesce(jsonb_agg(jsonb_build_object('source',o.source,'createdAt',private.crm_business_date(o.source_created_at,tz,dsh),'updatedAt',private.crm_business_date(o.source_updated_at,tz,dsh)) order by o.source_created_at nulls last,o.source,o.external_id),'[]') into origins
+   from private.crm_guest_origins o where o.account_id=a and o.guest_id=g.id;
+  -- Строки статистики нет, а полный проход закончен — чеков 0 (как в
+  -- crm_guest_qr_no_checks: накопления читаются по всем клиентам сразу).
+  select case when s.qr_id is not null or r.full_read_at is not null then jsonb_build_object('createdAt',private.crm_business_date(s.created_at_qr,tz,dsh),
+    'checks',case when r.full_read_at is not null then coalesce(s.checks,0) end,
+    'firstCheckAt',case when r.full_read_at is not null then private.crm_business_date(s.first_check_at,tz,dsh) end,
+    'lastCheckAt',private.crm_business_date(s.last_check_at,tz,dsh)) end into qr
+   from(select l.qr_id from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and l.venue_id=p_venue order by l.missing,l.updated_at desc,l.qr_id limit 1)l
+   left join private.crm_guest_qr_stats s on s.account_id=a and s.venue_id=p_venue and s.qr_id=l.qr_id
+   left join private.crm_guest_qr_accrual_reads r on r.venue_id=p_venue and r.account_id=a;
+ end if;
+ return private.crm_guest_projection(g,p_venue,detailed)||jsonb_build_object('history',rows,'canManage',public.has_permission('crm.manage_guests') and detailed,'canDetails',detailed,'lastVisitAt',last_visit)
+  ||case when detailed then jsonb_build_object('origins',origins,'notionPrefs',private.crm_guest_notion_prefs(a,g.id),'qrStats',qr) else '{}'::jsonb end;
+end $$;
+
 -- 7. Проверка прав: REVOKE/GRANT от не-владельца молча не меняют ничего; create or replace
 -- сохраняет прежние права — проверяем, что они такие, как задумано.
 do $$declare f text;begin
- foreach f in array array['public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','public.crm_guest_request(uuid)','public.crm_guest_configuration(uuid)','public.crm_guest_visit_extras(uuid,uuid[],date)'] loop
+ foreach f in array array['public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)','public.crm_guest_request(uuid)','public.crm_guest_configuration(uuid)','public.crm_guest_visit_extras(uuid,uuid[],date)',
+  'public.crm_guest_detail(uuid,uuid,bigint)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
  foreach f in array array['public.crm_guest_claim(boolean)','public.crm_guest_manual_pending()'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or not has_function_privilege('service_role',f,'execute') then raise exception 'Права на функцию гостей не применились: %',f;end if;
  end loop;
  foreach f in array array['private.crm_notion_ts(text)','private.crm_notion_last_visit(jsonb)','private.crm_guest_origin_last_visit()','private.crm_guest_seen(uuid,uuid[],uuid,date)',
- 'private.crm_guest_stats_many(uuid,uuid[])','private.crm_guest_claimable(private.crm_guest_jobs)'] loop
+ 'private.crm_guest_stats_many(uuid,uuid[])','private.crm_guest_claimable(private.crm_guest_jobs)','private.crm_guest_projection(private.crm_guests,uuid,boolean)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'Внутренняя функция гостей доступна снаружи: %',f;end if;
  end loop;
  if to_regprocedure('public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean)') is not null or to_regprocedure('public.crm_guest_claim()') is not null then

@@ -18,6 +18,7 @@ import { BlockEmpty } from "../../dashboard/_components/section";
 import { markHandedOut, refreshPayoutsBlock } from "../actions";
 import type { PayoutsBlockData } from "../data";
 import { BlockFrame, useBlockData } from "./block-frame";
+import { useRowFlash } from "./use-row-flash";
 
 /** Сколько висит уведомление с «Отменить» — как в «Резервах». */
 const UNDO_TOAST_MS = 15_000;
@@ -34,6 +35,7 @@ const FAILED = "Не удалось отметить выдачу";
 export function PayoutsBlock({ initial, className }: { initial: ActionResult<PayoutsBlockData>; className?: string }) {
   const state = useBlockData(initial, refreshPayoutsBlock, BLOCK_SECTIONS.payouts);
   const { update } = state;
+  const flash = useRowFlash(state.data?.rows, payoutKey, payoutSignature);
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
 
   const mark = useCallback(
@@ -105,7 +107,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
 
               if (view.kind === "done")
                 return (
-                  <li key={row.rowId} className="table-row-in" style={style}>
+                  <li key={row.rowId} className={cn("table-row-in rounded-md", flash.has(row.rowId) && "row-flash")} style={style}>
                     <button
                       type="button"
                       disabled={busy}
@@ -123,7 +125,11 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
                 );
 
               return (
-                <li key={row.rowId} className="table-row-in flex items-center gap-3 rounded-md px-2 py-2" style={style}>
+                <li
+                  key={row.rowId}
+                  className={cn("table-row-in flex items-center gap-3 rounded-md px-2 py-2", flash.has(row.rowId) && "row-flash")}
+                  style={style}
+                >
                   {body}
                   {view.kind === "ready" ? (
                     <Button
@@ -145,3 +151,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
     </BlockFrame>
   );
 }
+
+// Подсветка изменённых строк: выдано системой, отмечено «Выдал(а)», сумма.
+const payoutKey = (r: StationPayoutRow) => r.rowId;
+const payoutSignature = (r: StationPayoutRow) => [r.state, r.issued, r.amount, r.handedOutAt ?? ""].join("|");

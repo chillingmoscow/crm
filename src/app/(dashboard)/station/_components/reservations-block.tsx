@@ -6,12 +6,21 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import type { ActionResult } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
 import { HOME_BLOCK_META } from "@/lib/workstation/home-blocks";
-import { reservationsEmptyText, reservationsFooter, staleText, type ReservationsBlockData } from "@/lib/workstation/home-reservations";
+import {
+  reservationsEmptyText,
+  reservationsFooter,
+  staleText,
+  type ReservationsBlockData,
+  type ReservationsBlockRow,
+} from "@/lib/workstation/home-reservations";
 import { BLOCK_SECTIONS } from "@/lib/workstation/pulse";
 
 import { BlockEmpty } from "../../dashboard/_components/section";
 import { refreshReservationsBlock } from "../actions";
+import { AnimatedNumber } from "@/components/shared/animated-money";
+
 import { BlockFrame, useBlockData } from "./block-frame";
+import { useRowFlash } from "./use-row-flash";
 
 /**
  * «Резервы сегодня»: сверху цифры дня — «ждём / сидят / за день», ниже
@@ -26,6 +35,7 @@ export function ReservationsBlock({
   className?: string;
 }) {
   const state = useBlockData(initial, refreshReservationsBlock, BLOCK_SECTIONS.reservations);
+  const flash = useRowFlash(state.data?.rows, reservationKey, reservationSignature);
   return (
     <BlockFrame
       title={HOME_BLOCK_META.reservations.title}
@@ -50,7 +60,9 @@ export function ReservationsBlock({
               ).map(([label, n]) => (
                 <div key={label} className="flex flex-col-reverse">
                   <dt className="text-xs text-muted-foreground">{label}</dt>
-                  <dd className="text-xl font-semibold tabular-nums">{n.toLocaleString("ru-RU")}</dd>
+                  <dd className="text-xl font-semibold tabular-nums">
+                    <AnimatedNumber value={n} />
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -59,7 +71,11 @@ export function ReservationsBlock({
             ) : (
               <ul className="-mx-2 -mb-1.5 max-h-64 min-h-0 overflow-y-auto pb-1.5">
                 {data.rows.map((r, i) => (
-                  <li key={r.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
+                  <li
+                    key={r.id}
+                    className={cn("table-row-in rounded-md", flash.has(r.id) && "row-flash")}
+                    style={{ animationDelay: `${Math.min(i, 15) * 40}ms` }}
+                  >
                     <Link
                       href={`/crm/hall?reservation=${encodeURIComponent(r.id)}&date=${data.businessDate}`}
                       className="flex items-center gap-3 rounded-md px-2 py-2 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring"
@@ -96,3 +112,8 @@ export function ReservationsBlock({
     </BlockFrame>
   );
 }
+
+// Подсветка изменённых строк: время, гость, столы и вид статуса — не его текст
+// («опаздывают 12 → 13 мин» каждую минуту не мигает).
+const reservationKey = (r: ReservationsBlockRow) => r.id;
+const reservationSignature = (r: ReservationsBlockRow) => [r.time, r.title, r.detail, r.badge.tone].join("|");

@@ -18,6 +18,7 @@ import { STATUS_TONE } from "../../schedule/_components/task-list-view";
 import { refreshTasksBlock } from "../actions";
 import type { TasksBlockData } from "../data";
 import { BlockFrame, useBlockData } from "./block-frame";
+import { useRowFlash } from "./use-row-flash";
 
 // Отчёт задачи тяжёлый (чек-лист, фото, инструкция) — грузится по первому нажатию.
 const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").then((m) => m.TaskReport), {
@@ -37,6 +38,7 @@ const TaskReport = dynamic(() => import("../../schedule/tasks/tasks-client").the
  */
 export function TasksBlock({ initial, className }: { initial: ActionResult<TasksBlockData>; className?: string }) {
   const state = useBlockData(initial, refreshTasksBlock, BLOCK_SECTIONS.tasks);
+  const flash = useRowFlash(state.data?.rows, taskKey, taskSignature);
   const [openId, setOpenId] = useState<string | null>(null);
   const shownId = useExitValue(openId);
   const shown = shownId ? (state.data?.rows.find((o) => o.id === shownId) ?? null) : null;
@@ -81,7 +83,11 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
                   const when = taskWhen(o, data.timezone);
                   const sub = [o.employee_name || "Без сотрудника", when].filter(Boolean).join(" · ");
                   return (
-                    <li key={o.id} className="table-row-in" style={{ animationDelay: `${i * 40}ms` }}>
+                    <li
+                      key={o.id}
+                      className={cn("table-row-in rounded-md", flash.has(o.id) && "row-flash")}
+                      style={{ animationDelay: `${Math.min(i, 15) * 40}ms` }}
+                    >
                       <button
                         type="button"
                         onClick={() => setOpenId(o.id)}
@@ -128,3 +134,8 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
     </>
   );
 }
+
+// Подсветка изменённых строк: статус (сдана, принята, возвращена), кто отвечает, название.
+type TaskRow = TasksBlockData["rows"][number];
+const taskKey = (o: TaskRow) => o.id;
+const taskSignature = (o: TaskRow) => [o.status, o.employee_name ?? "", o.snapshot?.name ?? ""].join("|");

@@ -412,9 +412,16 @@ declare d date:=current_setting('test.d')::date;req uuid:=gen_random_uuid();inpu
  a:=pg_temp.cmd('create',null,input,req);b:=pg_temp.cmd('create',null,input,req);
  if a is distinct from b then raise exception 'Retry changed result: % %',a,b;end if;
  if (select count(*) from public.reservations where starts_at=pg_temp.at(d,'12:00') and venue_id=current_setting('test.va')::uuid)<>1 then raise exception 'Retry created a second booking';end if;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L,%L)','create',input||'{"partySize":3}',req),'Запрос уже использован');
+ -- 478: the same key with edited input (form restored after an app update) returns the
+ -- booking already made, marked repeated: no second booking, the first unchanged.
+ b:=pg_temp.cmd('create',null,input||'{"partySize":3}',req);
+ if b->>'id' is distinct from a->>'id' or (b->>'repeated')::boolean is not true then raise exception 'Edited create repeat: %',b;end if;
+ if (select party_size from public.reservations where id=(a->>'id')::uuid)<>2 then raise exception 'Edited create repeat changed the booking';end if;
+ if (select count(*) from public.reservations where venue_id=current_setting('test.va')::uuid and business_date=d and party_size in(2,3) and starts_at=pg_temp.at(d,'12:00'))<>1 then raise exception 'Edited create repeat created a second booking';end if;
+ -- A create key is still not a key for another command.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L,%L)','extend',a->>'id','{"durationMin":90}',req),'Запрос уже использован');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','extend',a->>'id','{"durationMin":20}'),'Проверьте');
- perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,%s,%L,%L)',current_setting('test.va'),'extend',a->>'id',99,gen_random_uuid(),'{"durationMin":90}'),'Бронь уже изменилась');
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,%s,%L,%L)',current_setting('test.va'),'extend',a->>'id',99,gen_random_uuid(),'{"durationMin":90}'),'Резерв уже изменился');
  raise notice 'PASS: request key retry returns same result';
 end $$;
 

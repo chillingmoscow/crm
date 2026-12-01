@@ -1,3 +1,4 @@
+import { deploySafe } from "@/lib/deploy/client";
 import { createActionGate } from "@/lib/hall/action-gate";
 import { forgetPrefetchedGuests, prefetchGuest, type GuestCardActions } from "@/components/crm/guest-card";
 import * as guests from "../../guests/actions";
@@ -12,6 +13,10 @@ import * as server from "../actions";
  * ссылке ищется в `page.tsx`, точки календаря — только при раскрытом
  * календаре): открытие по ссылке совпадает с чисткой адреса. Компоненты
  * «Зала» берут действия отсюда, не из `../actions`.
+ *
+ * Пишущие действия — ещё и `deploySafe` (src/lib/deploy/client.ts): сбой из-за
+ * выкатки (страница прошлой сборки, обрыв при перезапуске) перезагружает
+ * страницу на новую версию, а открытая форма возвращается с черновиком.
  */
 export const actionGate = createActionGate();
 
@@ -30,20 +35,20 @@ export const loadHallDay = track(server.loadHallDay);
 export const loadHallMonth = track(server.loadHallMonth);
 export const searchGuests = track(server.searchGuests);
 /** Команда резерва может поменять гостя (посадка, привязка, номер в карточку): предзагруженные карточки — забыть. */
-export const reservationCommand = track(async (...args: Parameters<typeof server.reservationCommand>) => {
+export const reservationCommand = track(deploySafe(async (...args: Parameters<typeof server.reservationCommand>) => {
   const result = await server.reservationCommand(...args);
   forgetPrefetchedGuests();
   return result;
-});
-export const setTableClosedToday = track(server.setTableClosedToday);
+}));
+export const setTableClosedToday = track(deploySafe(server.setTableClosedToday));
 export const loadReservationHistory = track(server.loadReservationHistory);
 /** Карточка гостя в мини-карточке резерва (`useGuestCard`): действия базы гостей, учтённые в шлюзе. */
 export const guestCardActions: GuestCardActions = {
   loadGuest: track(guests.loadGuest),
-  saveGuest: track(guests.saveGuest),
+  saveGuest: track(deploySafe(guests.saveGuest)),
   uploadGuestPhoto: track(guests.uploadGuestPhoto),
-  guestNoteCommand: track(guests.guestNoteCommand),
-  guestFriendCommand: track(guests.guestFriendCommand),
+  guestNoteCommand: track(deploySafe(guests.guestNoteCommand)),
+  guestFriendCommand: track(deploySafe(guests.guestFriendCommand)),
   findGuests: track(guests.findGuests),
 };
 /** Заметки гостя для карточки резерва. */
@@ -53,4 +58,4 @@ export const loadGuestNotes = track(guests.loadGuestNotes);
 export function prefetchHallGuest(venueId: string, guestId: string) {
   prefetchGuest(guestCardActions, venueId, guestId);
 }
-export const reservationPass = track(server.reservationPass);
+export const reservationPass = track(deploySafe(server.reservationPass));

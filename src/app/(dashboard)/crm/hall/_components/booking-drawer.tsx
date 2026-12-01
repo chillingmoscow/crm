@@ -19,6 +19,9 @@ import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
+import { useDeployDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
+import { randomUuid } from "@/lib/hall/uuid";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { BookingStepDetails, depositAmountValue, needsPhone, type BookingChannel, type DetailsValue } from "./booking-step-details";
 import { BookingStepGuest } from "./booking-step-guest";
@@ -45,6 +48,22 @@ type Created = {
   initialCars: string[];
 };
 
+/** Имя черновика «Нового резерва» (безопасная выкатка, src/lib/deploy/client.ts). */
+export const BOOKING_DRAFT_FORM = "hall.booking";
+
+/** Черновик формы: всё введённое и ключи запросов — повтор после перезагрузки не создаст второй резерв. */
+export type BookingDraft = {
+  step: Step;
+  guest: BookingGuest | null;
+  when: WhenValue;
+  tableIds: string[];
+  request: string;
+  created: Created | null;
+  details: DetailsValue | null;
+  sentDetails: string | null;
+  keys: Record<string, string>;
+};
+
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.name : g?.name.trim() ?? "");
@@ -56,8 +75,12 @@ const guestName = (g: BookingGuest | null) => (g?.kind === "existing" ? g.guest.
  * «Стол» (`reservationCommand("create")`) и сразу видна на экране; «Детали»
  * дописывают её (`details`, `deposit`) или пропускаются.
  *
- * Ключ запроса — один на попытку пользователя: повтор после ошибки сети с
- * теми же данными уходит с тем же ключом, и база не создаст вторую бронь.
+ * Ключ запроса создания — один на открытую панель: повтор после ошибки сети
+ * уходит с тем же ключом, и база не создаст вторую бронь; правка после отказа
+ * базы (стол заняли) — тоже с ним (отказ ключ не занимает). Ключ живёт и в
+ * черновике (`BookingDraft`): после перезагрузки на новую версию панель
+ * открывается с введённым и плашкой, а если резерв уже создан — база вернёт
+ * его (`repeated`).
  * Ошибка базы (стол заняли из другой вкладки) показывается в шаге, введённое
  * не теряется.
  */
@@ -71,10 +94,16 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   // «Сейчас» в минутах сегодняшнего рабочего дня (на экране может быть другой день).
   const nowToday = shiftDayMinutes(hall.nowMin, screenDate, today);
 
+  // Черновик после обновления приложения: всё введённое — как было.
+  const restored = prefill.draft as BookingDraft | undefined;
+  const [restoredBanner, setRestoredBanner] = useState(!!restored);
   // Гость из карточки гостя (или найденный сервером по ссылке) — сразу «Когда».
-  const [step, setStep] = useState<Step>(prefill.guest ? 2 : 1);
-  const [guest, setGuest] = useState<BookingGuest | null>(prefill.guest ? { kind: "existing", guest: prefill.guest } : null);
+  const [step, setStep] = useState<Step>(restored?.step ?? (prefill.guest ? 2 : 1));
+  const [guest, setGuest] = useState<BookingGuest | null>(
+    restored ? restored.guest : prefill.guest ? { kind: "existing", guest: prefill.guest } : null,
+  );
   const [when, setWhen] = useState<WhenValue>(() => {
+    if (restored) return restored.when;
     const date = hall.isPast ? today : screenDate;
     const start = prefill.startMin;
     const ok = start !== undefined && !hall.isPast && startAllowed(start, date === today ? nowToday : null);
@@ -84,9 +113,10 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       console: prefill.console ?? false, vip: prefill.vip ?? false,
     };
   });
-  const [tableIds, setTableIds] = useState<string[]>(prefill.tableIds ?? []);
-  const [created, setCreated] = useState<Created | null>(null);
-  const [details, setDetails] = useState<DetailsValue | null>(null);
+  const [tableIds, setTableIds] = useState<string[]>(restored?.tableIds ?? prefill.tableIds ?? []);
+  const [created, setCreated] = useState<Created | null>(restored?.created ?? null);
+  const [details, setDetails] = useState<DetailsValue | null>(restored?.details ?? null);
+  const [request] = useState(() => restored?.request ?? randomUuid());
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -128,7 +158,8 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   }, [dayData, when, sameDay, hall.nowMin, favIds]);
 
   // Выбор столов: занятые с тех пор снимаются; при первом показе шага — лучший стол.
-  const autoPicked = useRef(false);
+  // Восстановленный черновик: столы уже выбраны хостес — не подбирать заново.
+  const autoPicked = useRef(!!restored);
   const prefilledTables = (prefill.tableIds?.length ?? 0) > 0;
   useEffect(() => {
     if (step !== 3 || !ranking || created) return;
@@ -175,8 +206,8 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   const tablesById = useMemo(() => new Map((dayData?.tables ?? day.tables).map((t) => [t.id, t])), [dayData, day.tables]);
   const selectedTables = tableIds.map((id) => tablesById.get(id)).filter((t): t is HallTable => !!t);
 
-  // Ключи запросов: по действию и введённым данным. Повтор тех же данных — тот же ключ.
-  const { requestFor, forget } = useRequestKeys();
+  // Ключи запросов «Деталей» и депозита: по действию и введённым данным. Повтор тех же данных — тот же ключ.
+  const { requestFor, snapshot } = useRequestKeys(restored?.keys);
 
   const create = async () => {
     if (pending || !guest || when.startMin === null || selectedTables.length === 0) return;
@@ -195,12 +226,19 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       guest: guestInput(guest),
       wants,
     };
-    const key = `create:${JSON.stringify(input)}`;
     setPending(true);
     setError(null);
     try {
-      const res = await hall.apply(await reservationCommand("create", { request: requestFor(key), input }));
-      forget(key);
+      const res = await hall.apply(await reservationCommand("create", { request, input }));
+      setRestoredBanner(false);
+      if (res.repeated) {
+        // Резерв создан ещё до обновления приложения, а форму после него поправили:
+        // второго резерва нет — показываем созданный, правку хостес сделает в нём.
+        toast.info("Этот резерв уже был сохранён до обновления приложения — проверьте его");
+        onClose();
+        if (when.date === screenDate) hall.selectReservation(res.id);
+        return;
+      }
       const initialCars = guest.kind === "existing" ? guest.guest.cars.slice(0, 1) : [];
       const made: Created = {
         id: res.id, revision: res.revision, tables: selectedTables, date: when.date,
@@ -237,7 +275,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   };
 
   // Детали, уже записанные в бронь: повтор «Готово» после ошибки депозита их не шлёт.
-  const sentDetails = useRef<string | null>(null);
+  const sentDetails = useRef<string | null>(restored?.sentDetails ?? null);
   const finish = async () => {
     if (!created || !details || !guest || pending || depositInvalid) return;
     // Только то, что отличается от начальных значений шага (отмеченная заранее машина — не правка).
@@ -292,6 +330,10 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   };
 
   const [done, setDone] = useState(false);
+  // Черновик на время выкатки: пока панель открыта и не закрывается «Готово».
+  useDeployDraft(BOOKING_DRAFT_FORM, open && !done, {
+    step, guest, when, tableIds, request, created, details, sentDetails: sentDetails.current, keys: snapshot(),
+  } satisfies BookingDraft);
   // Задержка закрытия после «Готово»: панель закрыли раньше — не звать onClose второй раз.
   const doneTimer = useRef<number | null>(null);
   useEffect(() => () => {
@@ -400,6 +442,11 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         footer={footer}
       >
         <div key={step} ref={top} className="motion-step-in flex scroll-mt-6 flex-col gap-5">
+          {restoredBanner && (
+            <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+              {RESTORED_TEXT}
+            </p>
+          )}
           {step === 1 && (
             <BookingStepGuest
               value={guest}

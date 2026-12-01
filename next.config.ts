@@ -1,5 +1,47 @@
+import fs from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
+
+// Версия сборки — git sha коммита (безопасная выкатка, src/lib/deploy/client.ts):
+// `generateBuildId` и `NEXT_PUBLIC_BUILD_ID` в коде страницы и `/api/version`.
+// Открытая страница сверяет свою версию с сервером и после выкатки
+// перезагружается, не теряя черновиков форм. Источник: APP_BUILD_ID (ручная
+// сборка, стенд) → SOURCE_COMMIT (Coolify, build-arg) → .git в контексте
+// сборки → время сборки. Значение кладём в process.env: воркеры сборки
+// перечитывают этот файл и должны получить ту же версию, а не новое время.
+function gitHeadSha(): string | null {
+  try {
+    let gitDir = path.join(process.cwd(), ".git");
+    // Рабочая копия git worktree: .git — файл «gitdir: …».
+    if (fs.statSync(gitDir).isFile()) {
+      gitDir = path.resolve(process.cwd(), fs.readFileSync(gitDir, "utf8").replace(/^gitdir:\s*/, "").trim());
+    }
+    const commonFile = path.join(gitDir, "commondir");
+    const commonDir = fs.existsSync(commonFile)
+      ? path.resolve(gitDir, fs.readFileSync(commonFile, "utf8").trim())
+      : gitDir;
+    let head = fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
+    if (head.startsWith("ref: ")) {
+      const ref = head.slice(5).trim();
+      const loose = [gitDir, commonDir].map((d) => path.join(d, ref)).find((f) => fs.existsSync(f));
+      if (loose) head = fs.readFileSync(loose, "utf8").trim();
+      else {
+        const packed = fs.readFileSync(path.join(commonDir, "packed-refs"), "utf8");
+        head = packed.split("\n").find((line) => line.endsWith(` ${ref}`))?.split(" ")[0] ?? "";
+      }
+    }
+    return /^[0-9a-f]{40}$/.test(head) ? head : null;
+  } catch {
+    return null;
+  }
+}
+const BUILD_ID = (
+  process.env.APP_BUILD_ID?.trim() ||
+  process.env.SOURCE_COMMIT?.trim() ||
+  gitHeadSha() ||
+  `t${Date.now()}`
+).replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
+process.env.APP_BUILD_ID = BUILD_ID;
 
 // Значки BlockNote: редактор базы знаний импортирует их из react-icons
 // (заливной набор Remix и др.), а всё приложение — линейный Lucide.
@@ -19,6 +61,8 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://localhost:54
 const supabaseHostname = new URL(supabaseUrl).hostname;
 
 const nextConfig: NextConfig = {
+  generateBuildId: async () => BUILD_ID,
+  env: { NEXT_PUBLIC_BUILD_ID: BUILD_ID },
   // Keep the development indicator clear of the sidebar profile control.
   devIndicators: { position: "bottom-right" },
   // Standalone output: self-contained build в `.next/standalone`

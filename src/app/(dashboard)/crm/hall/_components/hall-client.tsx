@@ -74,10 +74,12 @@ import { toast } from "sonner";
 import { addDays, validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
+import { peekRestoredDraft, useRestoredDraft } from "@/lib/deploy/client";
 import {
   HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type ReservationIntent, type TableFit,
 } from "./hall-context";
-import { BookingDrawer } from "./booking-drawer";
+import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
+import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
 import { actionGate } from "./hall-actions";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
@@ -342,6 +344,17 @@ export function HallClient({
     else openBooking(bookingGuest ? { guest: bookingGuest } : {});
   }, [createRequested, bookingGuest, canManage, noTablesForBooking, openBooking, writeParams]);
 
+  // Страница перезагрузилась на новую версию приложения с открытой формой (безопасная
+  // выкатка, src/lib/deploy/client.ts): «Новый резерв» и «Изменить» открываются с
+  // черновиком и плашкой «Приложение обновилось…». Сохраняет хостес — сама.
+  const [restoredBooking, dropRestoredBooking] = useRestoredDraft<BookingDraft>(BOOKING_DRAFT_FORM);
+  useEffect(() => {
+    if (!restoredBooking) return;
+    dropRestoredBooking();
+    if (canManage && isWideScreen()) openBooking({ draft: restoredBooking });
+  }, [restoredBooking, dropRestoredBooking, canManage, openBooking]);
+  const restoreEditChecked = useRef(false);
+
   // Резерв по ссылке с главной станции: /crm/hall?reservation=<id>&date=<день> —
   // открыть его мини-карточку, когда день загружен, и убрать параметр из адреса.
   // Резерва в дне нет (отменили, перенесли) — просто убрать параметр.
@@ -356,6 +369,15 @@ export function HallClient({
     if (dateParam === today) setDate(null);
     if (dayReservations.some((r) => r.id === reservationRequested)) selectReservation(reservationRequested);
   }, [reservationRequested, live.loading, dayReservations, dateParam, today, setDate, selectReservation, writeParams]);
+  // Правка резерва из черновика — когда день загружен; черновик забирает сама правка (`begin`).
+  useEffect(() => {
+    if (restoreEditChecked.current || live.loading) return;
+    restoreEditChecked.current = true;
+    const d = peekRestoredDraft<EditDraft>(EDIT_DRAFT_FORM);
+    if (d && canManage && isWideScreen() && dayReservations.some((r) => r.id === d.reservationId)) {
+      selectReservation(d.reservationId, "edit");
+    }
+  }, [live.loading, canManage, dayReservations, selectReservation]);
 
   const scope = useMemo(() => ({
     ...hallScope(day.tables, day.reservations, hallIds),

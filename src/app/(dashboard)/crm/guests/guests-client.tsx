@@ -308,6 +308,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       return refresh(filtersRef.current);
     },
     canBenefitsNew: initial.canConfigure,
+    draftForm: "guest.create",
   });
   const { startCreate } = card;
   // Раз в 4 минуты список перечитывается (открытую карточку перечитывает `useGuestCard`).

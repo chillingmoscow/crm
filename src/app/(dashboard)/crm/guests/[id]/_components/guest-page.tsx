@@ -47,9 +47,11 @@ import {
   loadGuestVisits as loadGuestVisitsAction,
   mergeGuests as mergeGuestsAction,
   removeGuestNotionPref as removeGuestNotionPrefAction,
-  saveGuest as saveGuestAction,
+  saveGuest as saveGuestActionRaw,
   uploadGuestPhoto as uploadGuestPhotoAction,
 } from "../../actions";
+import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
 import { GuestMergeDialog } from "./guest-merge-dialog";
@@ -57,6 +59,8 @@ import { GuestPreferencesTab } from "./guest-preferences-tab";
 import { GuestVisitsTab } from "./guest-visits-tab";
 
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
+// Сбой из-за выкатки — перезагрузка с черновиком правки (src/lib/deploy/client.ts).
+const saveGuestAction = deploySafe(saveGuestActionRaw);
 
 export type GuestTab = "main" | "about" | "preferences" | "visits" | "history" | "danger";
 
@@ -163,6 +167,25 @@ export function GuestPage({
     [base, draft],
   );
   const dirty = canEdit && Object.keys(patch).length > 0;
+
+  // Черновик правки на время выкатки: несохранённое переживает перезагрузку на новую
+  // версию, ключ запроса — с ним. Сохранять заново — человеку (плашка над формой).
+  type PageDraft = { draft: GuestEditable; photoUrl: string | null; request: string };
+  useDeployDraft("guest.page", dirty, { draft, photoUrl, request: request.current } satisfies PageDraft);
+  const [restoredDraft, dropRestored] = useRestoredDraft<PageDraft>("guest.page");
+  const [restoredBanner, setRestoredBanner] = useState(false);
+  useEffect(() => {
+    if (!restoredDraft) return;
+    dropRestored();
+    setDraft(restoredDraft.draft);
+    setPhotoUrl(restoredDraft.photoUrl);
+    request.current = restoredDraft.request;
+    setFormKey((k) => k + 1);
+    setRestoredBanner(true);
+  }, [restoredDraft, dropRestored]);
+  useEffect(() => {
+    if (!dirty) setRestoredBanner(false);
+  }, [dirty]);
 
   const summary = useMemo(
     () => (visits?.canView ? summarizeVisits(visits.visits, visits.today) : null),
@@ -479,6 +502,11 @@ export function GuestPage({
       {/* Enter в поле сохраняет; видимая кнопка — в полосе. */}
       <button type="submit" tabIndex={-1} aria-hidden className="sr-only" />
       <fieldset disabled={saving} className="flex flex-col gap-5">
+        {restoredBanner && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {RESTORED_TEXT}
+          </p>
+        )}
         <GuestForm
           key={formKey}
           draft={draft}

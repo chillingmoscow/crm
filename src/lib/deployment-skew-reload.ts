@@ -1,4 +1,5 @@
 import { isDeploymentSkewError } from "./deployment-skew";
+import { markOpenDrafts } from "./deploy/client";
 
 /** Не перезагружаемся чаще этого окна — иначе детерминированная
  *  «skew-подобная» ошибка зациклила бы reload. */
@@ -31,6 +32,9 @@ export function maybeReloadForDeploymentSkew(error: unknown): boolean {
 
   try {
     sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    // Открытые формы держат черновик в sessionStorage — после перезагрузки
+    // они откроются с ним (src/lib/deploy/client.ts).
+    markOpenDrafts();
   } catch {
     /* ignore */
   }

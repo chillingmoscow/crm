@@ -19,6 +19,8 @@ import { personInitials } from "@/lib/format/initials";
 import { formatGuestBirthday } from "@/lib/guests/source";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable, type GuestNote } from "@/lib/guests/types";
 import { randomUuid } from "@/lib/hall/uuid";
+import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { cn } from "@/lib/utils";
 import {
   findGuests as findGuestsAction,
@@ -50,12 +52,14 @@ export type GuestCardActions = {
   findGuests: typeof findGuestsAction;
 };
 
+// Пишущие действия — `deploySafe`: сбой из-за выкатки перезагружает страницу, карточка
+// в правке возвращается с черновиком (src/lib/deploy/client.ts).
 const defaultActions: GuestCardActions = {
   loadGuest: loadGuestAction,
-  saveGuest: saveGuestAction,
+  saveGuest: deploySafe(saveGuestAction),
   uploadGuestPhoto: uploadGuestPhotoAction,
-  guestNoteCommand: guestNoteCommandAction,
-  guestFriendCommand: guestFriendCommandAction,
+  guestNoteCommand: deploySafe(guestNoteCommandAction),
+  guestFriendCommand: deploySafe(guestFriendCommandAction),
   findGuests: findGuestsAction,
 };
 
@@ -296,6 +300,7 @@ export function useGuestCard({
   onBack,
   allowArchive = true,
   canBenefitsNew = false,
+  draftForm,
 }: {
   venueId: string;
   actions?: GuestCardActions;
@@ -309,6 +314,12 @@ export function useGuestCard({
   allowArchive?: boolean;
   /** Новый гость: можно ли задать «Исключения из правил» (только владелец). */
   canBenefitsNew?: boolean;
+  /**
+   * Имя черновика правки (безопасная выкатка): пока карточка в правке, введённое
+   * лежит в sessionStorage; если страница перезагрузилась на новую версию,
+   * правка откроется снова с плашкой «Приложение обновилось…». Без имени — нет.
+   */
+  draftForm?: string;
 }): GuestCard {
   const { loadGuest, saveGuest, uploadGuestPhoto, guestNoteCommand, guestFriendCommand, findGuests } = actions;
   const [detail, setDetail] = useState<GuestDetail | null>(null),
@@ -331,6 +342,42 @@ export function useGuestCard({
   // Свежие колбэки без пересоздания функций карточки.
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
+
+  // Черновик правки на время выкатки: ключ запроса — с ним, повтор не создаст второго гостя.
+  type CardDraft = { id: string | null; draft: GuestEditable; request: string; photoUrl: string | null };
+  useDeployDraft(draftForm ?? "", !!draftForm && open && editing, {
+    id: detail?.id ?? null, draft, request: request.current, photoUrl,
+  } satisfies CardDraft);
+  const [restoredDraft, dropRestored] = useRestoredDraft<CardDraft>(draftForm ?? "");
+  const [restoredBanner, setRestoredBanner] = useState(false);
+  useEffect(() => {
+    if (!draftForm || !restoredDraft) return;
+    const d = restoredDraft;
+    dropRestored();
+    const reopen = (g: GuestDetail | null) => {
+      if (g) present(g);
+      else setDetail(null);
+      setDraft(d.draft);
+      setPhotoUrl(d.photoUrl);
+      request.current = d.request;
+      setReason("");
+      setTab("details");
+      setEditing(true);
+      setOpen(true);
+      setRestoredBanner(true);
+    };
+    if (!d.id) {
+      detailSequence.current++;
+      reopen(null);
+      return;
+    }
+    const seq = ++detailSequence.current;
+    void unwrap(loadGuest(venueId, d.id))
+      .then((g) => {
+        if (seq === detailSequence.current) reopen(g);
+      })
+      .catch(() => toast.error("Не удалось открыть гостя после обновления приложения"));
+  }, [draftForm, restoredDraft, dropRestored, venueId, loadGuest]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = Object.fromEntries(
     Object.entries(draft).filter(
@@ -398,6 +445,7 @@ export function useGuestCard({
     detailSequence.current++;
     setOpen(false);
     setEditing(false);
+    setRestoredBanner(false);
     setConfirm(null);
     onClosedRef.current?.();
   }, []);
@@ -413,6 +461,7 @@ export function useGuestCard({
     setPhotoUrl(null);
     setReason("");
     request.current = randomUuid();
+    setRestoredBanner(false);
     setEditing(true);
     setTab("details");
     setOpen(true);
@@ -437,12 +486,15 @@ export function useGuestCard({
       request.current = randomUuid();
       forgetPrefetchedGuests();
       setEditing(false);
+      setRestoredBanner(false);
       setReason("");
       const next = await unwrap(loadGuest(venueId, result.id));
       setHistoryMore(next.history.length > 20);
       setDetail({ ...next, history: next.history.slice(0, 20) });
       await onChanged?.(change, result.id);
-      toast.success("Карточка сохранена");
+      // Гость уже был создан до обновления приложения (повтор с тем же ключом): второго нет.
+      if (result.repeated) toast.info("Гость уже был сохранён до обновления приложения — проверьте карточку");
+      else toast.success("Карточка сохранена");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Не удалось сохранить");
     } finally {
@@ -553,6 +605,7 @@ export function useGuestCard({
     setPhotoUrl(g.photoUrl ?? null);
     request.current = randomUuid();
     setReason("");
+    setRestoredBanner(false);
     setEditing(true);
   }
 
@@ -675,6 +728,11 @@ export function useGuestCard({
   );
   const body = editing ? (
     <fieldset disabled={saving} className="flex flex-col gap-5">
+      {restoredBanner && (
+        <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+          {RESTORED_TEXT}
+        </p>
+      )}
       <GuestForm
         draft={draft}
         setDraft={setDraft}

@@ -22,6 +22,20 @@ import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { cn } from "@/lib/utils";
 import { reservationCommand, searchGuests } from "./hall-actions";
+import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
+
+/** Имя черновика окна посадки (безопасная выкатка, src/lib/deploy/client.ts). */
+export const SEAT_DRAFT_FORM = "hall.seat";
+/** Черновик окна «Разместить»: стол, гости, причина «Не используется сегодня» и ключ запроса. */
+export type SeatDraft = {
+  tableId: string;
+  party: number;
+  guest: GuestHit | null;
+  closeOpen: boolean;
+  reason: string;
+  request: string;
+};
 import { useHall } from "./hall-context";
 import { firstName, GuestMarks, guestCount } from "./table-card";
 
@@ -55,18 +69,28 @@ export function SeatPopover({
   onCloseToday: (reason: string) => Promise<void>;
 }) {
   const hall = useHall();
+  // Окно открылось после обновления приложения — с введённым до него.
+  const [restored] = useState(() => {
+    const d = peekRestoredDraft<SeatDraft>(SEAT_DRAFT_FORM);
+    return d && d.tableId === table.id ? d : null;
+  });
+  useEffect(() => {
+    if (restored) takeRestoredDraft(SEAT_DRAFT_FORM);
+  }, [restored]);
   // «Не используется сегодня»: переключатель раскрывает причину — без неё стол не закрыть.
-  const [closeOpen, setCloseOpen] = useState(false);
-  const [reason, setReason] = useState("");
+  const [closeOpen, setCloseOpen] = useState(restored?.closeOpen ?? false);
+  const [reason, setReason] = useState(restored?.reason ?? "");
   const [closing, setClosing] = useState(false);
-  const [party, setParty] = useState(defaultParty);
-  const [guest, setGuest] = useState<GuestHit | null>(null);
+  const [party, setParty] = useState(restored?.party ?? defaultParty);
+  const [guest, setGuest] = useState<GuestHit | null>(restored?.guest ?? null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   // «Подсадить к знакомому» — своя команда; блокировка с «Разместить» общая.
   const [joining, setJoining] = useState<string | null>(null);
-  // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды.
-  const [request] = useState(() => randomUuid());
+  // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды
+  // (и после перезагрузки на новую версию — ключ в черновике).
+  const [request] = useState(() => restored?.request ?? randomUuid());
+  useDeployDraft(SEAT_DRAFT_FORM, true, { tableId: table.id, party, guest, closeOpen, reason, request } satisfies SeatDraft);
 
   // Следующая бронь стола — от «сейчас», а не от момента открытия окна.
   const state = tableState(table, hall.occupancy, hall.nowMin);
@@ -123,6 +147,9 @@ export function SeatPopover({
         request,
         input: { partySize: party, tableIds: [table.id], guest: guest ? { id: guest.id } : null },
       }));
+      // Гостей уже посадили этим окном (ответ потерялся), а потом поправили окно — второй
+      // посадки нет; число гостей и гость остались прежними.
+      if (result.repeated) toast.info("Гости уже были размещены до обновления приложения — проверьте число гостей");
       onSeated(result, party, guest);
     } catch (e) {
       setError(errorText(e, "Не удалось разместить гостей. Проверьте соединение и повторите"));
@@ -262,6 +289,11 @@ export function SeatPopover({
           </div>
         )}
 
+        {restored && !error && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {RESTORED_TEXT}
+          </p>
+        )}
         {error && (
           <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
             {error}

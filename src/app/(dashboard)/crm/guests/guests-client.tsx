@@ -28,11 +28,6 @@ import {
 } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
-import { TimePicker } from "@/components/ui/time-picker";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -41,26 +36,20 @@ import {
   DrawerTimeline,
   DrawerTimelineItem,
 } from "@/components/ui/drawer-blocks";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import {
   EMPTY,
   GuestAvatar,
-  GuestField as Field,
   guestBirthday as birthday,
   useGuestCard,
 } from "@/components/crm/guest-card";
 import { cn } from "@/lib/utils";
+import { countRu } from "@/lib/format/plural";
 import { formatDateCell } from "@/lib/format/date";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import {
   defaultGuestRules,
+  guestRulesSchema,
   type GuestList,
   type GuestListRow,
   type GuestAbsent,
@@ -76,6 +65,8 @@ import {
   readGuests as readGuestsAction,
 } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
+import { describeGuestRulesChange } from "@/lib/guests/rules-text";
+import { GuestRulesForm } from "./_components/guest-rules-form";
 // Действия возвращают ошибку текстом (см. actions.ts); здесь она снова
 // становится исключением с русским текстом для прежних try/catch.
 const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
@@ -219,7 +210,6 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     [watchJob, setWatchJob] = useState<GuestConfiguration["job"]>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
-    [rulesReason, setRulesReason] = useState(""),
     // Пары «Совпадений телефона» появляются после чтения Quick Resto: число перечитывается
     // вместе со списком, когда задание закончилось, и раз в 4 минуты (только владельцу).
     [phoneMatches, setPhoneMatches] = useState(initialPhoneMatches);
@@ -343,6 +333,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     !!config &&
     JSON.stringify(rules) !==
       JSON.stringify(config.versions[0]?.config ?? defaultGuestRules);
+  const rulesValid = guestRulesSchema.safeParse(rules).success;
   const settingsGuard = useDiscardGuard(settingsDirty);
   function settingsOpenChange(o: boolean) {
     if (saving) return;
@@ -389,7 +380,6 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       setConfig(c);
       setWatchJob(c.job);
       setRules(c.versions[0]?.config ?? defaultGuestRules);
-      setRulesReason("");
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "Не удалось загрузить настройки",
@@ -961,20 +951,28 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                 Отмена
               </Button>
               <Button
-                disabled={saving || !rulesReason.trim()}
+                disabled={saving || !settingsDirty || !rulesValid}
                 onClick={async () => {
                   setSaving(true);
                   try {
+                    const before = config.versions[0]?.config ?? defaultGuestRules;
+                    // «Историю настроек» пишет база с основанием версии: основание — что поменялось.
+                    const reason =
+                      describeGuestRulesChange(
+                        before,
+                        rules,
+                        (id) => config.groups.find((g) => g.id === id)?.title ?? `группа ${id}`,
+                      ).slice(0, 1000) || "Настройки гостей";
                     await saveGuestRules(
                       initial.venueId,
                       config.versions[0]?.version ?? 0,
                       rules,
-                      rulesReason,
+                      reason,
                     );
                     const c = await guestConfiguration(initial.venueId);
                     setConfig(c);
+                    setRules(c.versions[0]?.config ?? defaultGuestRules);
                     setWatchJob(c.job);
-                    setRulesReason("");
                     toast.success("Настройки сохранены");
                   } catch (e) {
                     toast.error(
@@ -985,7 +983,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                   }
                 }}
               >
-                Сохранить настройки
+                Сохранить
               </Button>
             </>
           ) : undefined
@@ -993,32 +991,37 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       >
         {config ? (
           <>
-            <DrawerSection title="Quick Resto">
-              <div className="text-sm">
-                <p className="text-muted-foreground">
-                  {config.checkedAt
-                    ? `${config.rows.toLocaleString("ru-RU")} гостей · ${dateTime(config.checkedAt, config.timezone)}`
-                    : "База ещё не загружена"}
-                </p>
-                <p
-                  role="status"
-                  aria-live="polite"
-                  className={cn(
-                    "mt-2",
-                    progress?.tone === "error" ? "text-destructive" : "text-muted-foreground",
-                  )}
-                >
-                  {progress?.text ?? "Группа и скидка обновляются из Quick Resto."}
-                </p>
+            <DrawerSection
+              title="База Quick Resto"
+              description="Имя, телефон, день рождения, группа и скидка гостей приходят из Quick Resto."
+            >
+              <div className="space-y-3 rounded-lg border bg-card p-4 text-sm">
+                <div className="space-y-1">
+                  <p className="font-medium">
+                    {config.checkedAt
+                      ? `${countRu(config.rows, "клиент", "клиента", "клиентов")} в базе`
+                      : "База ещё не загружена"}
+                  </p>
+                  <p
+                    role="status"
+                    aria-live="polite"
+                    className={progress?.tone === "error" ? "text-destructive" : "text-muted-foreground"}
+                  >
+                    {progress?.text ??
+                      (config.checkedAt
+                        ? `Обновлено ${dateTime(config.checkedAt, config.timezone)}`
+                        : "Нажмите «Обновить базу», чтобы загрузить клиентов.")}
+                  </p>
+                </div>
                 {qrLines.length > 0 && (
-                  <ul className="mt-2 space-y-0.5 text-muted-foreground">
+                  <ul className="space-y-0.5 text-muted-foreground">
                     {qrLines.map((line) => (
                       <li key={line}>{line}</li>
                     ))}
                   </ul>
                 )}
+                <div className="flex flex-wrap items-center gap-2">
                 <Button
-                  className="mt-3"
                   variant="outline"
                   disabled={saving || guestReadLive(config.job)}
                   onClick={async () => {
@@ -1062,7 +1065,6 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                   Обновить базу
                 </Button>
                 <Button
-                  className="mt-3 ml-2"
                   variant="ghost"
                   onClick={() =>
                     void guestConfiguration(initial.venueId)
@@ -1075,147 +1077,10 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                 >
                   Проверить
                 </Button>
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="guest-auto">Обновлять автоматически</Label>
-                  <Switch
-                    id="guest-auto"
-                    checked={rules.autoRead}
-                    onCheckedChange={(autoRead) =>
-                      setRules((r) => ({
-                        ...r,
-                        autoRead,
-                        ...(!autoRead
-                          ? {
-                              birthdayToday: false,
-                              birthdayUpcoming: false,
-                              groupTransitions: false,
-                            }
-                          : {}),
-                      }))
-                    }
-                  />
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {rules.autoRead
-                    ? "Включено: база обновляется из Quick Resto с интервалом ниже, а в фоне читаются даты регистрации и чеки клиентов."
-                    : "Выключено: Quick Resto в фоне не опрашивается — база обновляется только кнопкой «Обновить базу», даты регистрации и чеки клиентов не читаются."}
-                </p>
               </div>
-              <Field label="Интервал обновления, минут">
-                <Input
-                  type="number"
-                  min={15}
-                  max={1440}
-                  value={rules.intervalMinutes}
-                  onChange={(e) =>
-                    setRules((r) => ({
-                      ...r,
-                      intervalMinutes: Number(e.target.value),
-                    }))
-                  }
-                />
-              </Field>
             </DrawerSection>
-            <DrawerSection title="Дни рождения">
-              {(["birthdayToday", "birthdayUpcoming"] as const).map((k, i) => (
-                <div key={k} className="flex items-center justify-between">
-                  <Label htmlFor={k}>
-                    {i === 0
-                      ? "Напомнить в день рождения"
-                      : "Напомнить заранее"}
-                  </Label>
-                  <Switch
-                    id={k}
-                    disabled={!rules.autoRead}
-                    checked={rules[k]}
-                    onCheckedChange={(v) => setRules((r) => ({ ...r, [k]: v }))}
-                  />
-                </div>
-              ))}
-              {rules.birthdayUpcoming && (
-                <Field label="За сколько дней">
-                  <Input
-                    type="number"
-                    min={1}
-                    max={60}
-                    value={rules.leadDays}
-                    onChange={(e) =>
-                      setRules((r) => ({
-                        ...r,
-                        leadDays: Number(e.target.value),
-                      }))
-                    }
-                  />
-                </Field>
-              )}
-              <TimeField
-                label="Время уведомления"
-                hour={rules.birthdayHour}
-                minute={rules.birthdayMinute}
-                onChange={(h, m) =>
-                  setRules((r) => ({
-                    ...r,
-                    birthdayHour: h,
-                    birthdayMinute: m,
-                  }))
-                }
-              />
-            </DrawerSection>
-            <DrawerSection
-              title="Новые гости в группе"
-              actions={
-                <Switch
-                  id="guest-group"
-                  aria-label="Новые гости в группе"
-                  disabled={!rules.autoRead}
-                  checked={rules.groupTransitions}
-                  onCheckedChange={(groupTransitions) =>
-                    setRules((r) => ({ ...r, groupTransitions }))
-                  }
-                />
-              }
-            >
-              <Select
-                value={String(rules.groupId)}
-                onValueChange={(v) =>
-                  setRules((r) => ({ ...r, groupId: Number(v) }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Группа Quick Resto" />
-                </SelectTrigger>
-                <SelectContent>
-                  {config.groups.map((g) => (
-                    <SelectItem key={g.id} value={String(g.id)}>
-                      {g.title} · {g.discountPercent}%
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <TimeField
-                label="Время уведомления"
-                hour={rules.groupHour}
-                minute={rules.groupMinute}
-                onChange={(h, m) =>
-                  setRules((r) => ({ ...r, groupHour: h, groupMinute: m }))
-                }
-              />
-              <p className="text-xs text-muted-foreground">
-                Уведомляем о новых гостях после включения правила. Текущее время
-                заведения. Получатели — владелец и пользователи с доступом к
-                гостям.
-              </p>
-            </DrawerSection>
-            <DrawerSection title="Основание изменения">
-              <Textarea
-                aria-label="Основание изменения"
-                value={rulesReason}
-                onChange={(e) => setRulesReason(e.target.value)}
-                maxLength={1000}
-              />
-            </DrawerSection>
+            <GuestRulesForm rules={rules} onChange={setRules} groups={config.groups} />
             {config.versions.length > 0 && (
               <DrawerSection title="История настроек">
                 <DrawerTimeline>
@@ -1239,29 +1104,5 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
         )}
       </EditDrawer>
     </PageFrame>
-  );
-}
-function TimeField({
-  label,
-  hour,
-  minute,
-  onChange,
-}: {
-  label: string;
-  hour: number;
-  minute: number;
-  onChange: (h: number, m: number) => void;
-}) {
-  return (
-    <Field label={label}>
-      <TimePicker
-        value={`${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`}
-        clearable={false}
-        onChange={(value) => {
-          const [h, m] = value.split(":").map(Number);
-          if (Number.isInteger(h) && Number.isInteger(m)) onChange(h, m);
-        }}
-      />
-    </Field>
   );
 }

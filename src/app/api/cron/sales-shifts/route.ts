@@ -42,18 +42,18 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 /** Бюджет полосы тика: полосы с циклом и бюджетом (4–11) не начинают новую часть после
- * него. Время ручного хода гостей входит в него — полоса получает остаток. */
+ * него. Тик ручного чтения гостей полосу не запускает (см. MANUAL_GUEST_BUDGET_MS). */
 const LANE_BUDGET_MS = 25000;
-/** Меньше этого остатка полоса не начинается. Полосы 1–3 (месячный отчёт, допродажи,
- * списания) — одиночные вызовы Quick Resto без проверки остатка, до 20 с на запрос
- * (`AbortSignal.timeout(20000)`): с меньшим остатком тик вышел бы за maxDuration. */
-const LANE_MIN_MS = 15000;
-/** Ручное «Обновить базу» гостей вне ротации: ход дольше этого — полоса в этом тике не
- * запускается и ротация не сдвигается (как после синка номенклатуры), ни одна очередь не
- * теряет свой ход; короче — полоса получает остаток LANE_BUDGET_MS, не меньше LANE_MIN_MS.
- * Сам ручной ход (одна часть чтения или сохранения) не прерывается: обычно 2–5 с, а запрос
- * Quick Resto в нём ограничен 20 с. */
-const MANUAL_GUEST_BUDGET_MS = LANE_BUDGET_MS - LANE_MIN_MS;
+/** Ручное «Обновить базу» гостей вне ротации: пока ручное задание живо, тик целиком отдан
+ * ему — части чтения и сохранения идут подряд, новая не начинается после этого бюджета.
+ * Полоса в таком тике не запускается и ротация не сдвигается (как после синка
+ * номенклатуры), ни одна очередь не теряет свой ход — только ждёт тик-другой. На проде
+ * тик раз в минуту (cron хоста), поэтому одна часть за тик растягивала чтение 2,5 тыс.
+ * клиентов (≈13 частей) на четверть часа; так — 1–3 минуты. Последняя часть не
+ * прерывается: обычно 2–5 с, запрос Quick Resto в ней ограничен 20 с, сохранение — 15 с;
+ * 20 с бюджета + 20 с последней части + начало тика укладываются в 55 с, после которых
+ * cron хоста (`crm-module-workers`) бросает запрос. */
+const MANUAL_GUEST_BUDGET_MS = 20000;
 export async function POST(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret)
@@ -188,20 +188,25 @@ export async function POST(request: NextRequest) {
         error instanceof Error ? error.message : error,
       );
     }
-    // «Обновить базу» гостей, нажатое владельцем, — вне ротации полос: одна часть чтения
-    // (или сохранения) в этом тике, не дожидаясь полосы 8 (до 12 тиков). Потом — полоса
-    // по очереди, если хватает времени тика: другие очереди не голодают, пока идёт ручное
-    // чтение. Пока синк номенклатуры занимает тик, ручное чтение ждёт следующего.
+    // «Обновить базу» гостей, нажатое владельцем, — вне ротации полос: пока ручное задание
+    // живо, тик отдан ему (части подряд до MANUAL_GUEST_BUDGET_MS), полоса ждёт следующего
+    // тика, ротация не сдвигается. Пока синк номенклатуры занимает тик, ручное чтение ждёт.
     let manualBusy = false;
-    let manualElapsed = 0;
     if (!nomenclatureBusy) {
       const manualStarted = Date.now();
       try {
         if (await hasManualGuestRead()) {
-          const r = await processGuestRead({ manual: true });
-          if (!r.idle) {
+          while (
+            Date.now() - manualStarted < MANUAL_GUEST_BUDGET_MS &&
+            guestManualSlices < 100
+          ) {
+            const r = await processGuestRead({ manual: true });
+            if (r.idle) break;
             guestManualSlices++;
-            if (r.error) guestManualErrors++;
+            if (r.error) {
+              guestManualErrors++;
+              break;
+            }
           }
         }
       } catch (error) {
@@ -211,8 +216,7 @@ export async function POST(request: NextRequest) {
           error instanceof Error ? error.message : error,
         );
       }
-      manualElapsed = Date.now() - manualStarted;
-      manualBusy = manualElapsed > MANUAL_GUEST_BUDGET_MS;
+      manualBusy = guestManualSlices > 0 || guestManualErrors > 0;
     }
     // Give each queue its scheduled turn, with at most one active provider
     // workload per tick. Shifts can use a turn whose assigned queue is idle.
@@ -230,14 +234,12 @@ export async function POST(request: NextRequest) {
         throw new Error("Не удалось выбрать очередь");
       lane = Number(rotation.data);
     }
-    // Ручной ход гостей уже потратил часть бюджета тика: полоса получает остаток.
-    const started = Date.now() - manualElapsed;
-    const laneBudgetMs = Math.max(0, LANE_BUDGET_MS - manualElapsed);
+    const started = Date.now();
     if (lane === 11) {
       // Статистика клиентов Quick Resto: накопления (чеки) и даты регистрации,
-      // один ход на остаток бюджета после ручного хода гостей (src/lib/guests/qr-stats.ts).
+      // один ход на бюджет тика (src/lib/guests/qr-stats.ts).
       try {
-        const r = await processGuestQrStats({ budgetMs: laneBudgetMs });
+        const r = await processGuestQrStats({ budgetMs: LANE_BUDGET_MS });
         if (!r.idle) {
           guestQrRuns++;
           guestQrPages += r.pages;
@@ -253,9 +255,9 @@ export async function POST(request: NextRequest) {
         );
       }
     } else if (lane === 10) {
-      // Фото блюд из Quick Resto: один ход на остаток бюджета после ручного хода гостей (dish-photo-sync.ts).
+      // Фото блюд из Quick Resto: один ход на бюджет тика (dish-photo-sync.ts).
       try {
-        const r = await processDishPhotos({ deadlineMs: laneBudgetMs });
+        const r = await processDishPhotos({ deadlineMs: LANE_BUDGET_MS });
         if (!r.idle) {
           dishPhotoRuns++;
           dishPhotosDownloaded += r.downloaded;

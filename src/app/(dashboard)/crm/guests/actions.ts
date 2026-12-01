@@ -129,7 +129,9 @@ async function loadGuestImpl(
   ]);
   if (r.error) throw Error(r.error.message);
   const g = await photo(s, r.data as GuestDetail);
-  g.qrUrl = quickRestoCustomerUrl(qrLogin.error ? null : qrLogin.data?.login, g.qrId);
+  // Ссылка — только тем, кто видит подробности гостя (ID в Quick Resto показывается так же);
+  // логин читает сервер, наружу уходит лишь готовый адрес.
+  g.qrUrl = g.canDetails ? quickRestoCustomerUrl(qrLogin.error ? null : qrLogin.data?.login, g.qrId) : null;
   g.canBenefits = owner.data === true;
   g.canMerge = owner.data === true;
   g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));

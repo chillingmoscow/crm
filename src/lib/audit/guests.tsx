@@ -9,6 +9,7 @@ const labels: Record<string, string> = {
   restored: "восстановил(а) гостя",
   source_updated: "обновил(а) базу гостей из Quick Resto",
   rules_saved: "изменил(а) настройки гостей",
+  taste_saved: "изменил(а) вкусовые категории гостей",
   read_requested: "запросил(а) обновление гостей",
   notification_sent: "отправил(а) уведомление о госте",
   legacy_imported: "перенёс(ла) сведения гостей из Glide",

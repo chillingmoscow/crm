@@ -519,6 +519,16 @@ export async function runOneSlice() {
         p_complete: complete,
       });
       if (r.error) throw new Error(r.error.message);
+      // Гостевые чеки дня: сбой записи не должен ломать задачу продаж.
+      try {
+        const g = await q.rpc("crm_guest_checks_from_job", { p_job: job.id });
+        if (g.error) throw new Error(g.error.message);
+      } catch (e) {
+        console.error(
+          "[guest-checks]",
+          e instanceof Error ? e.message : String(e),
+        );
+      }
     }
     return { id: job.id, phase: job.phase };
   } catch (e) {

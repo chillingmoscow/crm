@@ -12,6 +12,12 @@ export type OrderDetail = {
   returned: boolean;
   deleted: boolean;
   service: number;
+  /** Стол чека (id и название в Quick Resto); null, если стола нет. */
+  table_id?: number | null;
+  table_title?: string | null;
+  /** Открытие и закрытие чека, ISO с зоной; null, если время не разобрать. */
+  opened_at?: string | null;
+  closed_at?: string | null;
   lines: {
     product_id: number;
     amount: number;
@@ -65,6 +71,21 @@ export function normalizeOrder(row: Record<string, unknown>): Order {
     status: String(o.status ?? o.state ?? ""),
   };
 }
+/** Время Quick Resto (мс или ISO с зоной) в ISO; иначе null. */
+export function qrTime(value: unknown): string | null {
+  let ms: number;
+  if (typeof value === "number") ms = value;
+  else if (typeof value === "string" && value.trim() !== "") {
+    const t = value.trim();
+    if (/^\d+$/.test(t)) ms = Number(t);
+    else if (/(Z|[+-]\d{2}(:?\d{2})?)$/i.test(t) && /\d{4}-\d{2}-\d{2}/.test(t))
+      ms = new Date(t).getTime();
+    else return null;
+  } else return null;
+  if (!Number.isFinite(ms)) return null;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 export function normalizeDetail(
   raw: Record<string, unknown>,
   id: number,
@@ -74,11 +95,17 @@ export function normalizeDetail(
     throw new Error(`Нет позиций чека ${id}`);
   if (d.id != null && Number(d.id) !== id)
     throw new Error("Детали относятся к другому чеку");
+  const table = d.table as { id?: unknown; title?: unknown } | null | undefined;
+  const tableId = table?.id == null || table.id === "" ? NaN : Number(table.id);
   return {
     id,
     returned: d.returned === true,
     deleted: d.deleted === true,
     service: number(d.frontTotalAbsoluteCharge ?? 0, "сервисный сбор"),
+    table_id: Number.isFinite(tableId) ? tableId : null,
+    table_title: table?.title == null ? null : String(table.title),
+    opened_at: qrTime(d.tableOrderCreateTime),
+    closed_at: qrTime(d.createDate),
     lines: d.orderItemList.map((l: Record<string, unknown>) => {
       const kind = lineKind(l.product);
       return {

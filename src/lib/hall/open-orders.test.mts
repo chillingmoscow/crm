@@ -230,6 +230,18 @@ test("open orders tick: ticks every half second (local worker) poll at most once
   assert.equal(n, Math.ceil(60_000 / OPEN_ORDERS_MIN_GAP_MS));
 });
 
+test("open orders tick: the process stops during the pause — no second poll", async () => {
+  const c = fakeClock(0);
+  const gate = createOpenOrdersGate();
+  let n = 0;
+  let stopped = false;
+  const o = { tickStarted: 0, deadline: 50_000, gate, now: c.now, poll: async () => { n++; return okPoll; } };
+  await runFirstOpenOrdersPoll(o);
+  const r = await runSecondOpenOrdersPoll({ ...o, stopped: () => stopped, sleep: async () => { c.advance(1_000); stopped = true; } });
+  assert.deepEqual(r, { polls: 0, changed: 0, errors: 0 });
+  assert.equal(n, 1);
+});
+
 test("open orders tick: tick already too late — nothing; a failing poll is counted, not thrown", async () => {
   const c = fakeClock(45_000);
   let n = 0;

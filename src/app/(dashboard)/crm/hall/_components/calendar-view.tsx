@@ -21,37 +21,22 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * «Неделя / Месяц»: сетка дней периода (`calendarRange`), в дне — число резервов и
  * гостей и первые три резерва («19:30 Анастасия», у мероприятия — значок и
  * «Мероприятие»), «ещё N». Клик по дню — этот день в «Столах». Данные
- * (`loadHallRange`) перечитываются при открытии, смене периода и когда у дня на экране
- * (`useHallDay`: живой канал, опрос, свои команды) поменялись резервы или столы —
- * серверным действием в состояние, а не через `revalidatePath`. Заказы кассы (до двух
- * пульсов в минуту) и переход на другой день стрелками период не перечитывают: в нём
- * заказов нет, а новый период и так грузится по смене `from`/`to`. На телефоне — список дней:
+ * (`loadHallRange`) перечитываются при открытии, смене периода и когда резервы заведения
+ * поменялись на любую дату (`rangeRevision` из `useHallDay`: канал и пульс резервов, свои
+ * команды, переподключение) — серверным действием в состояние, а не через `revalidatePath`.
+ * Заказы кассы (до двух пульсов в минуту) и переход на другой день стрелками период не
+ * перечитывают: в нём заказов нет, а новый период и так грузится по смене `from`/`to`. На телефоне — список дней:
  * у месяца только дни с резервами.
  */
 export function CalendarView() {
   const hall = useHall();
-  const { today, calendarMode: mode, setCalendarMode, setDate, setView, day } = hall;
+  const { today, calendarMode: mode, setCalendarMode, setDate, setView, rangeRevision } = hall;
   const anchor = hall.date ?? today;
   const { from, to } = calendarRange(mode, anchor);
   const [data, setData] = useState<{ from: string; to: string; days: HallRangeDay[] } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const seq = useRef(0);
-  // Номер изменения резервов дня на экране: растёт, только когда тот же день пришёл с другими
-  // резервами или столами; «сейчас», заказы кассы и смена дня его не трогают.
-  const dayKey = useMemo(
-    () => JSON.stringify({ ...day, now: null, nowMin: null, openOrders: null, ordersDownSince: null }),
-    [day],
-  );
-  const [seen, setSeen] = useState({ date: day.businessDate, key: dayKey, revision: 0 });
-  if (seen.date !== day.businessDate || seen.key !== dayKey) {
-    setSeen({
-      date: day.businessDate,
-      key: dayKey,
-      revision: seen.date === day.businessDate ? seen.revision + 1 : seen.revision,
-    });
-  }
-  const revision = seen.revision;
 
   useEffect(() => {
     const n = ++seq.current;
@@ -65,8 +50,8 @@ export function CalendarView() {
         if (n !== seq.current) return;
         setFailed(e instanceof Error ? e.message : "Не удалось загрузить резервы за период");
       });
-    // `revision` — резервы дня на экране поменялись: могли поменяться и в других днях периода.
-  }, [from, to, revision, attempt]);
+    // `rangeRevision` — резервы заведения поменялись (на любую дату): событие, своя команда, переподключение.
+  }, [from, to, rangeRevision, attempt]);
 
   const shown = data && data.from === from && data.to === to ? data : null;
   const byDate = useMemo(() => rangeByDate(shown?.days ?? data?.days ?? []), [shown, data]);

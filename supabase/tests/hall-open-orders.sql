@@ -19,9 +19,9 @@ create function pg_temp.orders() returns bigint language sql as $f$
  select count(*) from public.venue_table_orders where venue_id=current_setting('test.va')::uuid $f$;
 -- Пульс заведения в этой транзакции: сколько ушло и «новая транзакция» (сброс отметки отправки).
 create function pg_temp.sent() returns bigint language sql as $f$
- select count(*) from realtime.messages where topic='station:pulse:'||current_setting('test.va') and event='pulse' and payload->>'s'='reservations' $f$;
+ select count(*) from realtime.messages where topic='station:pulse:'||current_setting('test.va') and event='pulse' and payload->>'s'='orders' $f$;
 create function pg_temp.new_tx() returns void language sql as $f$
- select set_config('app.pulse_reservations_v'||replace(current_setting('test.va'),'-',''),'',true) $f$;
+ select set_config('app.pulse_orders_v'||replace(current_setting('test.va'),'-',''),'',true) $f$;
 
 -- Заведение владельца из seed, свой зал, столы OO1…OO4 (OO1–OO3 связаны с Quick Resto, OO4 —
 -- нет), архивный OO9 со связью. Подключение Quick Resto. Сотрудник без «Резервов».
@@ -151,6 +151,18 @@ do $$declare t0 timestamptz:=date_trunc('minute',now())-interval '20 minutes';n 
   or (select guests from public.venue_table_orders where venue_id=pg_temp.id('va'))<>3 then
   raise exception 'Same-second orders not summed';end if;
  raise notice 'PASS: same-second orders on one table are summed';
+end $$;
+
+-- Заказы кассы шлют свой раздел пульса orders, не reservations: «Неделя / Месяц» по ним
+-- период не перечитывает.
+do $$declare r0 bigint;begin
+ select count(*) into r0 from realtime.messages where topic='station:pulse:'||current_setting('test.va') and event='pulse' and payload->>'s'='reservations';
+ perform pg_temp.new_tx();
+ perform pg_temp.save(jsonb_build_array(pg_temp.row('OO2',41,date_trunc('minute',now())-interval '5 minutes',700,2)),true);
+ if pg_temp.sent()<1 then raise exception 'Order change sent no orders pulse';end if;
+ if (select count(*) from realtime.messages where topic='station:pulse:'||current_setting('test.va') and event='pulse' and payload->>'s'='reservations')<>r0 then
+  raise exception 'Order change sent a reservations pulse';end if;
+ raise notice 'PASS: order changes pulse the orders section only';
 end $$;
 
 -- Заведение выбыло из опроса: пауза после 429 строки не трогает, выключенное подключение —

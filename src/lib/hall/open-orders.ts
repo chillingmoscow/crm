@@ -268,6 +268,8 @@ export async function runFirstOpenOrdersPoll(o: {
  * (задержка новости ~30 с вместо минуты). Не идёт, если не успеет до `deadline` (проверка до и
  * после паузы), если за паузу начался новый тик или опрос был меньше 20 с назад. `deadline`
  * (50 с от начала тика) не даёт ему наложиться на первый опрос следующего минутного тика.
+ * `stopped` — процесс останавливается (SIGTERM): пауза прерывается, опроса нет, чтобы
+ * остановка контейнера не ждала паузу до SIGKILL.
  */
 export async function runSecondOpenOrdersPoll(o: {
   tickStarted: number;
@@ -277,6 +279,7 @@ export async function runSecondOpenOrdersPoll(o: {
   secondAfterMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  stopped?: () => boolean;
 }): Promise<OpenOrdersTotal> {
   const now = o.now ?? Date.now;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -285,7 +288,7 @@ export async function runSecondOpenOrdersPoll(o: {
   if (!openOrdersReadAllowed(Math.max(now(), second), o.deadline)) return none;
   const wait = second - now();
   if (wait > 0) await sleep(wait);
-  if (!o.gate.isLatest(o.tickStarted)) return none;
+  if (o.stopped?.() || !o.gate.isLatest(o.tickStarted)) return none;
   if (!openOrdersReadAllowed(now(), o.deadline) || !o.gate.claimPoll(now())) return none;
   return pollOnce(o.poll, o.deadline);
 }

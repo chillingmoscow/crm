@@ -19,8 +19,10 @@
 -- строк, ни живых событий.
 --
 -- Живое обновление: таблица в публикации supabase_realtime (экран «Резервов» подписан на
--- свои строки, RLS режет чужие) и пульс раздела reservations (477) — удаление строки Realtime
--- по фильтру не присылает, его доносит пульс. Начало и конец сбоя — тоже пульсом.
+-- свои строки, RLS режет чужие) и пульс своего раздела orders (раздел добавлен к 477 здесь) —
+-- удаление строки Realtime по фильтру не присылает, его доносит пульс. Начало и конец сбоя —
+-- тоже пульсом. Раздел отдельный, а не reservations: «Неделя / Месяц» перечитывает период по
+-- пульсу резервов, и пульсы кассы (до двух в минуту) не должны его дёргать.
 --
 -- Прод: под supabase_admin (владелец crm_hall_day и private.station_pulse_send):
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 485_hall_open_orders.sql
@@ -64,16 +66,32 @@ create table private.crm_open_orders_state (
 alter table private.crm_open_orders_state enable row level security;
 revoke all on table private.crm_open_orders_state from public,anon,authenticated;
 
--- Пульс раздела reservations при любой правке заказов (функция и раздел — из 477).
+-- Раздел пульса orders: тело private.station_pulse_send из 477 (+ 'orders'). Другие
+-- миграции функцию не пересоздают.
+create or replace function private.station_pulse_send(p_venue uuid, p_section text) returns void
+ language plpgsql security definer set search_path = public, pg_catalog as $$
+declare k text;begin
+ if p_section not in ('reservations','tasks','marks','attendance','shifts','payouts','sales','orders') then
+  raise exception 'Неизвестный раздел пульса: %', p_section;
+ end if;
+ if p_venue is null then return;end if;
+ k := 'app.pulse_' || p_section || '_v' || replace(p_venue::text, '-', '');
+ if current_setting(k, true) = '1' then return;end if;
+ perform set_config(k, '1', true);
+ perform realtime.send(jsonb_build_object('s', p_section), 'pulse', 'station:pulse:' || p_venue, true);
+end $$;
+revoke all on function private.station_pulse_send(uuid, text) from public, anon, authenticated, service_role;
+
+-- Пульс раздела orders при любой правке заказов (функция триггера — из 477).
 drop trigger if exists station_pulse_ins on public.venue_table_orders;
 drop trigger if exists station_pulse_upd on public.venue_table_orders;
 drop trigger if exists station_pulse_del on public.venue_table_orders;
 create trigger station_pulse_ins after insert on public.venue_table_orders referencing new table as pulse_new
- for each statement execute function private.station_pulse_bump('reservations');
+ for each statement execute function private.station_pulse_bump('orders');
 create trigger station_pulse_upd after update on public.venue_table_orders referencing old table as pulse_old new table as pulse_new
- for each statement execute function private.station_pulse_bump('reservations');
+ for each statement execute function private.station_pulse_bump('orders');
 create trigger station_pulse_del after delete on public.venue_table_orders referencing old table as pulse_old
- for each statement execute function private.station_pulse_bump('reservations');
+ for each statement execute function private.station_pulse_bump('orders');
 
 -- Живое обновление «Резервов»: экран подписан на заказы своего заведения.
 do $$begin
@@ -135,7 +153,7 @@ declare vs uuid[];n integer:=0;v uuid;begin
   -- Начало сбоя — пульс: экран узнаёт о нём без опроса.
   for v in select u from unnest(vs)u where not exists(
     select 1 from private.crm_open_orders_state s where s.venue_id=u and s.down_since is not null) loop
-   perform private.station_pulse_send(v,'reservations');
+   perform private.station_pulse_send(v,'orders');
   end loop;
   insert into private.crm_open_orders_state(venue_id,account_id,ok_at,down_since)
    select u,p_account,null,now() from unnest(vs)u
@@ -169,7 +187,7 @@ declare vs uuid[];n integer:=0;v uuid;begin
  select(select count(*) from del)+(select count(*) from ins) into n;
  -- Конец сбоя — пульс (пометка «касса не отвечает» уходит с экрана).
  for v in select s.venue_id from private.crm_open_orders_state s where s.venue_id=any(vs) and s.down_since is not null loop
-  perform private.station_pulse_send(v,'reservations');
+  perform private.station_pulse_send(v,'orders');
  end loop;
  insert into private.crm_open_orders_state(venue_id,account_id,ok_at,down_since)
   select u,p_account,now(),null from unnest(vs)u
@@ -326,6 +344,9 @@ do $$declare f text;o name;begin
  if exists(select 1 from pg_publication where pubname='supabase_realtime')
    and not exists(select 1 from pg_publication_tables where pubname='supabase_realtime' and schemaname='public' and tablename='venue_table_orders') then
   raise exception 'Заказы не попали в публикацию живых изменений';end if;
+ if has_function_privilege('authenticated','private.station_pulse_send(uuid,text)','execute')
+   or has_function_privilege('anon','private.station_pulse_send(uuid,text)','execute') then
+  raise exception 'Функция пульса доступна пользователям';end if;
  if (select count(*) from pg_trigger where tgrelid='public.venue_table_orders'::regclass and tgname in('station_pulse_ins','station_pulse_upd','station_pulse_del'))<>3 then
   raise exception 'Триггеры пульса на venue_table_orders не созданы';end if;
  if exists(select 1 from pg_proc where oid in('public.crm_hall_day(uuid,date)'::regprocedure,'public.crm_open_orders_targets()'::regprocedure,

@@ -100,7 +100,7 @@ export function StationHallAlerts({
   useEffect(
     () =>
       pulse?.listen((section) => {
-        if (section === null || section === "reservations") void reload();
+        if (section === null || section === "reservations" || section === "orders") void reload();
       }),
     [pulse, reload],
   );

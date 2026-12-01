@@ -59,6 +59,11 @@ end $$;
 revoke all on function public.station_pulse_topic_readable(text) from public, anon;
 grant execute on function public.station_pulse_topic_readable(text) to authenticated;
 
+-- На self-hosted проде у authenticated нет права читать realtime.messages (локальный стек его
+-- выдаёт): без него приватный канал не авторизуется. RLS на realtime.messages включена, строки
+-- отдаёт только политика ниже. anon не даём.
+grant select on realtime.messages to authenticated;
+
 drop policy if exists station_pulse_receive on realtime.messages;
 create policy station_pulse_receive on realtime.messages
   for select to authenticated

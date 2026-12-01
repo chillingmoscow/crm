@@ -17,6 +17,7 @@ import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { financeSource } from "@/lib/sales/finance-source";
 import { addDays, businessDate } from "@/lib/sales/time";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
+import { pauseProvider } from "@/lib/sales/provider-pause";
 import { QuickRestoRateLimitError } from "@/lib/integrations/quickresto/client";
 import {
   accrualDue,
@@ -85,29 +86,6 @@ async function rpc<T>(db: LooseDb, fn: string, args: Record<string, unknown>) {
 
 const isRateLimit = (e: unknown) =>
   e instanceof SalesRateLimitError || e instanceof QuickRestoRateLimitError;
-
-/** Общая пауза подключения после 429: другие полосы её тоже соблюдают. Прежнюю, более
- * длинную паузу не сокращаем. Две записи вместо `or`: прод-PostgREST 12.2 ломается на
- * PATCH с `or`. */
-async function pauseProvider(db: LooseDb, accountId: string, ms: number) {
-  const until = new Date(Date.now() + ms).toISOString();
-  for (const query of [
-    db
-      .from("sales_settings")
-      .update({ provider_retry_at: until })
-      .eq("account_id", accountId)
-      .is("provider_retry_at", null),
-    db
-      .from("sales_settings")
-      .update({ provider_retry_at: until })
-      .eq("account_id", accountId)
-      .lt("provider_retry_at", until),
-  ]) {
-    const { error } = await query;
-    if (error)
-      console.error("[guest-qr-stats] не удалось записать паузу Quick Resto:", error.message);
-  }
-}
 
 /** Накопления: страницы, пока проход не закрыт или не вышло время хода. */
 async function readAccruals(
@@ -261,7 +239,7 @@ export async function processGuestQrStats(
   } catch (e) {
     fail(e, "Не удалось привязать чеки к резервам");
   }
-  if (pauseMs !== null) await pauseProvider(db, venue.accountId, pauseMs);
+  if (pauseMs !== null) await pauseProvider(db, venue.accountId, pauseMs, "[guest-qr-stats]");
   const error = errors.length ? errors.join("; ") : undefined;
   if (error)
     console.error(`[guest-qr-stats] заведение ${venue.venueId}${pauseMs !== null ? " (пауза)" : ""}:`, error);

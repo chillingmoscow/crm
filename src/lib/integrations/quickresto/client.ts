@@ -362,14 +362,16 @@ function fetchQuickRestoData(url: string, init: RequestInit) {
 // KC login and public API reads may retry network failures. Creates must pass
 // retryNetwork: false and reconcile their result before another write. Data API
 // requests use callQuickRestoBackOfficeData with method-specific retry rules.
+// timeoutMs — ожидание ответа (заголовков) на одну попытку; по умолчанию 20 с.
 export async function quickRestoFetch(
   url: string,
   init: RequestInit,
-  options: { retryNetwork?: boolean } = {},
+  options: { retryNetwork?: boolean; timeoutMs?: number } = {},
 ): Promise<Response> {
+  const timeoutMs = options.timeoutMs ?? QUICK_RESTO_REQUEST_TIMEOUT_MS;
   for (let attempt = 0; ; attempt += 1) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), QUICK_RESTO_REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await fetch(url, {
         ...init,
@@ -380,7 +382,7 @@ export async function quickRestoFetch(
     } catch (error) {
       if (controller.signal.aborted) {
         throw new Error(
-          `Quick Resto back-office request timed out after ${QUICK_RESTO_REQUEST_TIMEOUT_MS / 1000}s`,
+          `Quick Resto back-office request timed out after ${timeoutMs / 1000}s`,
         );
       }
       const delay = QUICK_RESTO_FETCH_RETRY_DELAYS_MS[attempt];

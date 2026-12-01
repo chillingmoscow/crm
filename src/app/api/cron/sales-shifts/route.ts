@@ -38,12 +38,20 @@ import { scheduleSupplies, processSupplyRead } from "@/lib/supplies/sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
+import { runOpenOrdersTick } from "@/lib/hall/open-orders-sync";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 /** Бюджет полосы тика: полосы с циклом и бюджетом (4–11) не начинают новую часть после
  * него. Тик ручного чтения гостей полосу не запускает (см. MANUAL_GUEST_BUDGET_MS). */
 const LANE_BUDGET_MS = 25000;
+/**
+ * Открытые заказы Quick Resto для «Резервов» — шаг каждого тика, не полоса: идёт параллельно
+ * остальной работе, второй опрос — через 30 с от начала тика, если он (с 12 с ожидания ответа)
+ * кончится до этого срока. 50 с от начала тика — с запасом до 55 с, после которых cron хоста
+ * (`crm-module-workers`) бросает запрос.
+ */
+const OPEN_ORDERS_DEADLINE_MS = 50000;
 /** Ручное «Обновить базу» гостей вне ротации: пока ручное задание живо, тик целиком отдан
  * ему — части чтения и сохранения идут подряд, новая не начинается после этого бюджета.
  * Полоса в таком тике не запускается и ротация не сдвигается (как после синка
@@ -65,6 +73,12 @@ export async function POST(request: NextRequest) {
     actual = Buffer.from(request.headers.get("x-cron-secret") ?? "");
   if (expected.length !== actual.length || !timingSafeEqual(expected, actual))
     return NextResponse.json({ error: "Нет доступа" }, { status: 401 });
+  const tickStarted = Date.now();
+  // Опрос открытых заказов не ждёт очередь смен и сам не бросает; ответ тика — после него.
+  const openOrders = runOpenOrdersTick({ deadline: tickStarted + OPEN_ORDERS_DEADLINE_MS }).catch((error) => {
+    console.error("[hall-open-orders] опрос открытых заказов:", error instanceof Error ? error.message : error);
+    return { polls: 0, changed: 0, errors: 1 };
+  });
   try {
     const queued = await scheduleDueDays();
     // История продаж для прогноза плана: по дню, только когда очередь пуста.
@@ -432,9 +446,13 @@ export async function POST(request: NextRequest) {
         }
       }
     }
+    const orders = await openOrders;
     return NextResponse.json({
       queued,
       hallAutoclosed,
+      openOrdersPolls: orders.polls,
+      openOrdersChanged: orders.changed,
+      openOrdersErrors: orders.errors,
       hallAutocloseErrors,
       slices,
       failed,
@@ -474,6 +492,8 @@ export async function POST(request: NextRequest) {
       guestQrCheckLinks,
     });
   } catch {
+    // Опрос заказов дорабатывает и при сбое очереди: процесс не бросает его на полпути.
+    await openOrders;
     return NextResponse.json(
       { error: "Не удалось обработать очередь смен" },
       { status: 500 },

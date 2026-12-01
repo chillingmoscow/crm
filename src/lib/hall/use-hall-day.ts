@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
 import { addDays } from "@/lib/sales/time";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
+import { useStationVenuePulse } from "@/components/shared/workstation/workstation-mode";
 import { createClient } from "@/lib/supabase/client";
+import { useVenuePulse } from "@/lib/workstation/use-venue-pulse";
 import { isNetworkOffline, onReconnect, reportNetworkFailure, useNetworkOffline } from "@/lib/workstation/network";
 import { inSnapshotWindow, preferSnapshot, SNAPSHOT_WINDOW_REFRESH_MS, snapshotWindow } from "@/lib/workstation/offline";
 import { pruneHallSnapshots, readHallSnapshot, saveHallSnapshot } from "@/lib/workstation/offline-store";
@@ -119,6 +121,12 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const [failedDate, setFailedDate] = useState<string | null>(null);
   const staleRef = useRef(false);
   staleRef.current = stale;
+  // Пульс заведения (477): на станции — общая подписка станции, иначе своя. Несёт и то, что
+  // канал таблиц не присылает: удаление открытого заказа Quick Resto и начало / конец сбоя
+  // опроса кассы (485).
+  const stationPulse = useStationVenuePulse();
+  const ownPulse = useVenuePulse(stationPulse ? null : venueId);
+  const pulseListen = (stationPulse ?? ownPulse).listen;
   // Когда получены данные на экране: плашки «не удалось обновить» и «нет интернета».
   const [updatedAt] = useState(() => createValueStore(Date.parse(initial.now)));
   const offline = useNetworkOffline(station);
@@ -388,6 +396,13 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       // их не присылает — слушаем без фильтра. Удаления редкие, лишний перечёт другого
       // заведения дешевле минуты устаревшего зала.
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "reservations" }, schedule)
+      // Открытые заказы Quick Resto («Занят по кассе», 485): новые и изменённые — здесь,
+      // закрытые (удаление строки) — пульсом ниже.
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "venue_table_orders", filter: `venue_id=eq.${venueId}` },
+        schedule,
+      )
       .subscribe((status) => {
         if (disposed) return;
         if (status === "SUBSCRIBED") {
@@ -408,15 +423,20 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       if (document.visibilityState === "visible") schedule();
     };
     document.addEventListener("visibilitychange", onVisible);
+    // Пульс раздела «Резервы» (и «перечитать всё» после переподключения) — тот же перечёт.
+    const unlisten = pulseListen((section) => {
+      if (section === null || section === "reservations") schedule();
+    });
     return () => {
       disposed = true;
+      unlisten();
       if (timer) clearTimeout(timer);
       window.clearInterval(poll);
       window.clearInterval(slowPoll);
       document.removeEventListener("visibilitychange", onVisible);
       void supabase.removeChannel(channel);
     };
-  }, [supabase, venueId, refresh]);
+  }, [supabase, venueId, refresh, pulseListen]);
 
   const loading = wanted !== day.businessDate && failedDate !== wanted;
   return useMemo(

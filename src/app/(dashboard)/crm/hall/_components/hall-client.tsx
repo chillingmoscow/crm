@@ -61,6 +61,7 @@ import { formatDayMonth } from "@/lib/format/date";
 import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { dayLabel, LAST_START_MIN } from "@/lib/hall/booking";
 import { hallScope } from "@/lib/hall/overview";
+import { tableOrders } from "@/lib/hall/open-orders";
 import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
 import { soonFree, tableCard } from "@/lib/hall/card";
@@ -402,6 +403,8 @@ export function HallClient({
   }), [day.tables, day.reservations, day.carryOver, hallIds]);
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
   const occupancy = useMemo(() => dayOccupancy(day), [day]);
+  // «Занят по кассе»: открытые заказы Quick Resto по столам (их отдаёт только сегодняшний день).
+  const cashier = useMemo(() => tableOrders(day.openOrders), [day.openOrders]);
 
   // «Подобрать стол»: итог по столам зала для всех видов; закрытая панель — null.
   const fits = useMemo<ReadonlyMap<string, TableFit> | null>(() => {
@@ -426,12 +429,12 @@ export function HallClient({
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy,
+    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy,
+    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);

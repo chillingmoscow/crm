@@ -16,6 +16,96 @@ import type { SalesSettings } from "./types";
 import { salesRead, SalesRateLimitError } from "./rate-limit";
 
 export { getConnection };
+
+/**
+ * Запрос к публичному API Quick Resto (Basic) через общую очередь аккаунта (`salesRead`).
+ * 429 — `SalesRateLimitError` с паузой из `Retry-After` (30 с … 15 мин). `startedAt` — начало
+ * самого запроса, без ожидания в очереди аккаунта.
+ */
+async function publicRequest(
+  connection: QuickRestoConnection,
+  accountId: string,
+  url: string,
+  options: { filters?: unknown[]; timeoutMs: number; retryNetwork?: boolean },
+): Promise<{ response: Response; startedAt: number }> {
+  const password = decryptSecret({
+    encrypted: connection.password_encrypted,
+    iv: connection.password_iv,
+    tag: connection.password_tag,
+  });
+  const { filters } = options;
+  let startedAt = Date.now();
+  const response = await salesRead(accountId, () => {
+    startedAt = Date.now();
+    return quickRestoFetch(
+      url,
+      {
+        method: filters ? "POST" : "GET",
+        cache: "no-store",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${connection.login}:${password}`).toString("base64")}`,
+          "Content-Type": "application/json",
+        },
+        body: filters ? JSON.stringify({ filters }) : undefined,
+      },
+      { timeoutMs: options.timeoutMs, retryNetwork: options.retryNetwork },
+    );
+  });
+  if (response.status === 429) {
+    await response.body?.cancel();
+    const raw = response.headers.get("retry-after");
+    const delay =
+      raw && /^\d+$/.test(raw)
+        ? Number(raw) * 1000
+        : raw
+          ? Date.parse(raw) - Date.now()
+          : 60000;
+    throw new SalesRateLimitError(
+      Number.isFinite(delay)
+        ? Math.max(30000, Math.min(delay, 15 * 60000))
+        : 60000,
+    );
+  }
+  return { response, startedAt };
+}
+
+/** Ожидание ответа на опрос открытых заказов, мс: дольше — сбой, состояние столов не меняем. */
+export const OPEN_ORDERS_TIMEOUT_MS = 12_000;
+
+/**
+ * Открытые заказы Quick Resto (`front.openorders`) — для «Занят по кассе» в «Резервах».
+ * Без повторов при сбое сети: следующий опрос — через 30 с. `elapsedMs` — время запроса и
+ * чтения ответа (без очереди аккаунта): по нему решают, верить ли ответу (`trustOpenOrders`).
+ */
+export async function readOpenOrders(
+  connection: QuickRestoConnection,
+  accountId: string,
+): Promise<{ raw: unknown; elapsedMs: number }> {
+  const { response, startedAt } = await publicRequest(
+    connection,
+    accountId,
+    `https://${connection.login}.quickresto.ru/platform/online/api/list?moduleName=front.openorders`,
+    { timeoutMs: OPEN_ORDERS_TIMEOUT_MS, retryNetwork: false },
+  );
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Quick Resto: ошибка чтения открытых заказов (${response.status})`);
+  }
+  // Заголовки пришли — тело ждём не дольше остатка того же срока.
+  const left = Math.max(0, OPEN_ORDERS_TIMEOUT_MS - (Date.now() - startedAt));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw = await Promise.race([
+      response.json() as Promise<unknown>,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Quick Resto: ответ об открытых заказах не дочитан")), left);
+      }),
+    ]);
+    return { raw, elapsedMs: Date.now() - startedAt };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 export function salesSource(
   connection: QuickRestoConnection,
   settings: SalesSettings,
@@ -41,42 +131,14 @@ export function salesSource(
     filters?: unknown[],
     options: { missingOk?: boolean } = {},
   ) => {
-    const password = decryptSecret({
-      encrypted: connection.password_encrypted,
-      iv: connection.password_iv,
-      tag: connection.password_tag,
-    });
     const q = new URLSearchParams({ moduleName: module });
     if (id !== undefined) q.set("objectId", String(id));
-    const response = await salesRead(settings.account_id, () =>
-      quickRestoFetch(
-        `https://${connection.login}.quickresto.ru/platform/online/api/${id === undefined ? "list" : "read"}?${q}`,
-        {
-          method: filters ? "POST" : "GET",
-          cache: "no-store",
-          signal: AbortSignal.timeout(20000),
-          headers: {
-            Authorization: `Basic ${Buffer.from(`${connection.login}:${password}`).toString("base64")}`,
-            "Content-Type": "application/json",
-          },
-          body: filters ? JSON.stringify({ filters }) : undefined,
-        },
-      ),
+    const { response } = await publicRequest(
+      connection,
+      settings.account_id,
+      `https://${connection.login}.quickresto.ru/platform/online/api/${id === undefined ? "list" : "read"}?${q}`,
+      { filters, timeoutMs: 20000 },
     );
-    if (response.status === 429) {
-      const raw = response.headers.get("retry-after");
-      const delay =
-        raw && /^\d+$/.test(raw)
-          ? Number(raw) * 1000
-          : raw
-            ? Date.parse(raw) - Date.now()
-            : 60000;
-      throw new SalesRateLimitError(
-        Number.isFinite(delay)
-          ? Math.max(30000, Math.min(delay, 15 * 60000))
-          : 60000,
-      );
-    }
     // Карточки, которой нет, Quick Resto отвечает страницей ошибки Tomcat с кодом 500
     // (проверено 30.11.2026 на клиенте). Вызывающий отличает это от сбоя сам.
     if (options.missingOk && response.status === 500) {

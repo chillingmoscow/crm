@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, Search, Users, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, ReceiptText, Search, Users, X } from "lucide-react";
 import { PartySizeInput } from "@/components/crm/party-size-input";
 import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
+import { cashierText } from "@/lib/hall/open-orders";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
@@ -105,6 +106,7 @@ export function SeatPopover({
   const closed = state.status === "closed";
   const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
+  const order = hall.cashier.get(table.id) ?? null;
 
   // Свойства стола — чипами со значками, а не строкой через точки.
   const facts: { key: string; icon: ReactNode; text: string; tip?: string }[] = [
@@ -238,6 +240,12 @@ export function SeatPopover({
             </Note>
           )
         ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
+        {/* Открыт заказ на кассе: посадку уже подтвердили (вопрос перед окном) — здесь только сведения. */}
+        {!occupied && !closed && order && (
+          <Note warn icon={<ReceiptText />}>
+            {cashierText(order, hall.day.timezone)}
+          </Note>
+        )}
 
         {!closed && (
           <div className="flex flex-col gap-2">

@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { lateNeedsChoice } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
@@ -101,7 +103,8 @@ export function useRequestKeys(initial?: Record<string, string>) {
  * вернёт прежний результат, а не «бронь изменилась». После успеха ключ
  * забывается. `onDone(tableId)` — подсветить стол после действия. Отказ
  * базы — уведомлением; `onError` (мини-карточка) показывает его на месте.
- * Действие возвращает true, если прошло.
+ * Действие возвращает true, если прошло. «Пришли» за стол, где открыт заказ на кассе
+ * Quick Resto, сначала спрашивает («Всё равно посадить?») — отрисуйте `cashierDialog`.
  */
 export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
   const hall = useHall();
@@ -177,15 +180,30 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
    * больше 15 минут — вопрос хостес, ответ одним нажатием (`LateArrivalDialog`);
    * промис ждёт её ответа (закрыли окно — false).
    */
+  const { confirm, dialog: cashierDialog } = useConfirm();
+  const cashierAsking = useRef(false);
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
-    if (inFlight.current.has(r.id) || settle.current) return false;
+    if (inFlight.current.has(r.id) || settle.current || cashierAsking.current) return false;
+    // На столе открыт заказ на кассе — посадка только после «Посадить».
+    const question = cashierSeatQuestion(tables.map((t) => ({ code: t.code, order: hall.cashier.get(t.id) })), hall.day.timezone);
+    if (question) {
+      cashierAsking.current = true;
+      const ok = await confirm({
+        tone: "warning",
+        title: tables.length > 1 ? "Столы заняты по кассе" : `Стол ${tables[0]?.code ?? ""} занят по кассе`,
+        description: question,
+        confirmLabel: "Посадить",
+      });
+      cashierAsking.current = false;
+      if (!ok) return false;
+    }
     const lateMin = Math.max(0, hall.nowMin - r.startMin);
     if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
     return new Promise<boolean>((resolve) => {
       settle.current = resolve;
       setAsking({ r, tables, onError, lateMin });
     });
-  }, [hall.nowMin, seat]);
+  }, [hall.nowMin, hall.cashier, hall.day.timezone, confirm, seat]);
 
   const finishAsk = useCallback((ok: boolean) => {
     settle.current?.(ok);
@@ -259,5 +277,5 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [track, hall, onDone, undo, requestFor, forget]);
 
-  return { arriving, arrive, lateAsk, finish, undo, requestFor, forget };
+  return { arriving, arrive, lateAsk, finish, undo, requestFor, forget, cashierDialog };
 }

@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { calendarTitle, shiftAnchor } from "@/lib/hall/calendar";
+import { ordersDownText } from "@/lib/hall/open-orders";
 import { hallOccupancy, hallScope } from "@/lib/hall/overview";
 import { HALL_CARD_VARIANTS, HALL_COLUMN_OPTIONS, toggleHallId, type HallColumns } from "@/lib/hall/view-prefs";
 import { addDays } from "@/lib/sales/time";
@@ -38,6 +39,10 @@ export function HallHeader() {
   const step = (dir: 1 | -1) => hall.setDate(calendar ? shiftAnchor(mode, shown, dir) : addDays(shown, dir));
   const [pickerOpen, setPickerOpen] = useState(false);
   const noTables = hall.day.tables.length === 0;
+  // Опрос кассы не удаётся дольше 3 минут: тихая пометка — столы «Занят по кассе» на экране
+  // по последнему ответу, которому поверили. «Сейчас» — по часам экрана (сервер + прошедшие минуты).
+  const now = new Date(Date.parse(hall.day.now) + (hall.nowMin - hall.day.nowMin) * 60_000);
+  const ordersDown = hall.isToday && !calendar ? ordersDownText(hall.day.ordersDownSince, now, hall.day.timezone) : null;
 
   return (
     <TablePageHeader
@@ -79,6 +84,11 @@ export function HallHeader() {
           <Button variant="ghost" size="sm" onClick={() => hall.setDate(null)}>
             Сегодня
           </Button>
+          {ordersDown && (
+            <span className="hidden whitespace-nowrap text-xs text-muted-foreground xl:inline" data-tip="«Занят по кассе» — по последнему ответу кассы">
+              {ordersDown}
+            </span>
+          )}
         </>
       }
       actions={
@@ -138,7 +148,7 @@ function ViewMenu() {
     const scope = hallScope(tables, reservations, ids);
     if (hall.isToday) {
       // Занято — по общей занятости зала (`hall.occupancy`: и гости прошлых дней, чей стол не закрыли).
-      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, ids).reservations);
+      const { busy, total } = hallOccupancy(scope.tables, hallScope(tables, hall.occupancy, ids).reservations, hall.cashier);
       return `занято ${busy} из ${total}`;
     }
     // Не сегодня «занято сейчас» не имеет смысла — у зала число броней дня.

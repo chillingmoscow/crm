@@ -2,6 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
+import type { HallOpenOrder } from "@/lib/hall/open-orders";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
@@ -95,6 +96,12 @@ export type HallContextValue = HallDayState & {
    * «Разместить», таймлайн, пересадка), берёт брони отсюда, а не из `day.reservations`.
    */
   occupancy: HallDayReservation[];
+  /**
+   * Открытые заказы Quick Resto по столам (`tableOrders`, только сегодня): «Занят по кассе».
+   * Только сведения: стол не свободен сейчас, резерв на другое время ставится, посадка —
+   * с предупреждением.
+   */
+  cashier: ReadonlyMap<string, HallOpenOrder>;
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;

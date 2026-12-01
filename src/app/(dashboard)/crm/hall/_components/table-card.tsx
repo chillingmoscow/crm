@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, PartyPopper, ScanFace, Timer, UserRound } from "lucide-react";
+import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, PartyPopper, ReceiptText, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
+import { cashierText } from "@/lib/hall/open-orders";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
@@ -69,7 +70,11 @@ export type CardDrag = {
  *   правая кнопка — меню «Разместить» / «Резерв». С клавиатуры свободная
  *   карточка сама кнопка: Tab, Enter или пробел.
  * - За 10 минут до резерва с машинами нижняя строка вместо «Дальше …» напоминает
- *   «☐ Заказать пропуск · А123ВС77» (`pass`). Пока пропуск не заказан, карточка
+ *   «☐ Заказать пропуск · А123ВС77» (`pass`).
+ * - Открыт заказ на кассе Quick Resto (`model.cashier`): нижняя строка — «Занят по кассе ·
+ *   3 690 ₽ · 1 гость · с 17:42» (у сидящих — тоже, вместо «Дальше …»). Стол без гостей
+ *   резерва с заказом — статус «Занят по кассе», нажимается как свободный (посадка — с
+ *   предупреждением, его задаёт вид «Столы»). Пока пропуск не заказан, карточка
  *   подсвечена: янтарный ореол с пульсацией, в «Классике» — ещё рамка и фон. Рамка
  *   опоздания и «время вышло» главнее — тогда пропуск остаётся только строкой.
  *
@@ -99,6 +104,7 @@ export function TableCard({
   onReopen,
   reopening = false,
   pass = null,
+  timezone,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -131,9 +137,12 @@ export function TableCard({
   reopening?: boolean;
   /** Пора заказать пропуск гостям этого стола; null — не нужно. */
   pass?: CardPass | null;
+  /** Пояс заведения — время открытия заказа на кассе. */
+  timezone: string;
 }) {
   const { kind, main, following } = model;
-  const free = kind === "free";
+  // «Занят по кассе» по резервам свободен: нажимается и сажает так же (с предупреждением).
+  const free = kind === "free" || kind === "cashier";
   const canSeat = canAct && free && isToday;
   const clickable = interactive && free;
   const activate = canSeat ? onSeat : onBook;
@@ -179,10 +188,16 @@ export function TableCard({
   // Пропуск важнее «скоро освободится» и следующего резерва: тот виден в мини-карточке
   // и в «Резервах».
   const passLine = pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null;
-  const info: ReactNode = fitLine ?? passLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);
+  // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
+  const cashierLine = model.cashier ? (
+    <FooterLine icon={<ReceiptText />} className="text-foreground/80">
+      <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>{cashierText(model.cashier, timezone)}</span>
+    </FooterLine>
+  ) : null;
+  const info: ReactNode = fitLine ?? passLine ?? cashierLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);
   // Что сейчас в нижней строке — по смыслу: сменилось — строка мягко всплывает. Ключ пропуска
   // не зависит от отметки: «заказан» перетекает на месте (`PassLine`), а не всплывает заново.
-  const infoKey = fitLine ? "fit" : passLine ? `pass:${pass?.r.id}` : soonLine ? "soon" : following ? `next:${following.id}` : "none";
+  const infoKey = fitLine ? "fit" : passLine ? `pass:${pass?.r.id}` : cashierLine ? "cashier" : soonLine ? "soon" : following ? `next:${following.id}` : "none";
   let action: ReactNode = null;
 
   if (kind === "closed" && canAct && isToday && onReopen) {
@@ -336,7 +351,7 @@ function CardBody({ model, onOpen, reason }: {
       </div>
     );
   }
-  if (kind === "free") return null;
+  if (kind === "free" || kind === "cashier") return null;
   if (!main) return null;
   const guest = main.guest;
 

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatTimer, seatedTimer, tableCard, walkInMinutes } from "./card.ts";
+import type { HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
@@ -154,4 +155,45 @@ test("soon free: seated with 30 minutes or less left, not over", async () => {
   assert.equal(soonFree({ kind: "seated", timer: timer(31) }), false);
   assert.equal(soonFree({ kind: "seated", timer: timer(-5) }), false);
   assert.equal(soonFree({ kind: "free", timer: null }), false);
+});
+
+const order = (extra: Partial<HallOpenOrder> = {}): HallOpenOrder => ({
+  tableId: "t1", orderId: 7, openedAt: "2026-12-01T14:42:00Z", openedMin: 1062, total: 3690, guests: 1, waiter: "Лена", ...extra,
+});
+
+test("free table with an open cashier order — «Занят по кассе», still seatable", () => {
+  const c = tableCard(table(), [], 1215, true, false, order());
+  assert.equal(c.kind, "cashier");
+  assert.equal(c.label, "Занят по кассе");
+  assert.equal(c.tone, "neutral");
+  assert.equal(c.cashier?.orderId, 7);
+  assert.equal(c.gapMin, null);
+});
+
+test("free table with a booking in an hour and an open order — cashier, booking in the footer", () => {
+  const later = res({ id: "b", startMin: 1275 });
+  const c = tableCard(table(), [later], 1215, true, false, order());
+  assert.equal(c.kind, "cashier");
+  assert.equal(c.following?.id, "b");
+  assert.equal(c.gapMin, 60);
+});
+
+test("seated guests and an open order — seated, the order is only a caption", () => {
+  const seated = res({ id: "a", state: "seated", arrivedMin: 1200 });
+  const c = tableCard(table(), [seated], 1215, true, false, order());
+  assert.equal(c.kind, "seated");
+  assert.equal(c.cashier?.orderId, 7);
+});
+
+test("no order, or another day — no cashier", () => {
+  assert.equal(tableCard(table(), [], 1215, true).cashier, null);
+  assert.equal(tableCard(table(), [], 1215, true).kind, "free");
+  const c = tableCard(table(), [], 1215, false, false, order());
+  assert.equal(c.kind, "free");
+  assert.equal(c.cashier, null);
+});
+
+test("closed table ignores an order", () => {
+  const c = tableCard(table("t1", { closedToday: true }), [], 1215, true, false, order());
+  assert.equal(c.kind, "closed");
 });

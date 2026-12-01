@@ -3,6 +3,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatTimer } from "@/lib/hall/card";
+import { cashierText } from "@/lib/hall/open-orders";
 import { hallGroups } from "@/lib/hall/overview";
 import { reservationBadge } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
@@ -44,6 +45,11 @@ const CLOSED_STYLE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, hsl(var(--muted) / 0.7) 0 6px, transparent 6px 12px)",
 };
 
+/** «Занят по кассе»: штриховка цветом текста — от открытия заказа до «сейчас», под плашками. */
+const CASHIER_STYLE: CSSProperties = {
+  backgroundImage: "repeating-linear-gradient(135deg, hsl(var(--foreground) / 0.12) 0 4px, transparent 4px 8px)",
+};
+
 const HALL_ROW_STYLE: CSSProperties = {
   background: "linear-gradient(hsl(var(--muted) / 0.4), hsl(var(--muted) / 0.4)), hsl(var(--card))",
 };
@@ -79,7 +85,7 @@ export function TimelineView() {
   // В режиме подбора бронирует только подходящий отрезок подбора.
   const pointerBooking = canBook && fits === null;
   const [hover, setHover] = useState<Hover | null>(null);
-  const { arrive, finish, lateAsk } = useReservationActions();
+  const { arrive, finish, lateAsk, cashierDialog } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   // Правая кнопка по плашке — те же действия, что в «Списке» и на карточке стола.
@@ -253,6 +259,8 @@ export function TimelineView() {
                   interactive={wide}
                   selectedId={selectedReservationId}
                   nowMin={nowMin}
+                  cashierFrom={isToday ? hall.cashier.get(t.id)?.openedMin ?? null : null}
+                  cashierLabel={isToday && hall.cashier.has(t.id) ? cashierText(hall.cashier.get(t.id)!, day.timezone) : null}
                   onMove={track}
                   onLeave={leave}
                   onBook={book}
@@ -265,6 +273,7 @@ export function TimelineView() {
         </div>
       </div>
       <LateArrivalDialog ask={lateAsk} />
+      {cashierDialog}
       {pointer.element}
     </div>
   );
@@ -285,6 +294,8 @@ const TimelineRow = memo(function TimelineRow({
   interactive,
   selectedId,
   nowMin,
+  cashierFrom,
+  cashierLabel,
   onMove,
   onLeave,
   onBook,
@@ -309,6 +320,10 @@ const TimelineRow = memo(function TimelineRow({
   interactive: boolean;
   selectedId: string | null;
   nowMin: number;
+  /** Открыт заказ на кассе (сегодня): с какой минуты дня — штриховая полоса до «сейчас». */
+  cashierFrom: number | null;
+  /** «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» — подпись и подсказка полосы. */
+  cashierLabel: string | null;
   onMove: (t: HallTable, e: MouseEvent<HTMLDivElement>) => void;
   onLeave: (t: HallTable) => void;
   onBook: (t: HallTable, e: MouseEvent<HTMLDivElement>) => void;
@@ -356,6 +371,14 @@ const TimelineRow = memo(function TimelineRow({
         {closed && bars.length === 0 && (
           <span className="pointer-events-none absolute inset-y-0 left-3 right-3 flex items-center truncate text-[13px] text-muted-foreground">
             {table.closedReason ? `Не используется · ${table.closedReason}` : "Не используется"}
+          </span>
+        )}
+        {cashierFrom !== null && cashierLabel && nowMin > cashierFrom && (
+          <span
+            className="pointer-events-none absolute inset-y-2 z-0 flex items-center overflow-hidden whitespace-nowrap rounded-md border border-dashed border-foreground/25 px-2 text-xs text-muted-foreground"
+            style={{ ...CASHIER_STYLE, left: `${pct(cashierFrom, range)}%`, width: `${pct(nowMin, range) - pct(cashierFrom, range)}%` }}
+          >
+            <span className="truncate">{cashierLabel}</span>
           </span>
         )}
         {bars.map((bar, i) => (

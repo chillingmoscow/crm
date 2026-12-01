@@ -262,6 +262,7 @@ Wrappers `listBackOfficeInventoryItemsWithSession` и
 | Бонусные операции зарплаты | `crm.accounting.account` (`accountDebit` / `accountCredit`) | `src/lib/payroll/bonus-worker.ts`, `bonus-executor.ts` |
 | Кандидаты и сотрудники: заведение, увольнение, восстановление | `personnel.employee`, `warehouse.store.employee`, `crm.customer`, `crm.customer.contacts`, `crm.accounting.account` | `src/lib/candidates/provision.ts`, `src/lib/people/termination-remote.ts`, `restore-remote.ts`, `src/lib/payroll/casual-quickresto.ts` |
 | Списания | `warehouse.documents.discard` | `src/lib/stock/writeoff-sync.ts` |
+| «Резервы»: «Занят по кассе» | `front.openorders` (list, раз в ~30 с; `table.id` = `venue_tables.quickresto_table_id`; `id` заказа у других API другой — заказ узнаём по столу и `openTime`; ответу дольше 10 с или пустому после 3 с не верим — прод 01.12.2026 однажды ответил ~15 с пустым списком при открытых заказах) | `src/lib/sales/quickresto.ts` (`readOpenOrders`), `src/lib/hall/open-orders.ts`, `open-orders-sync.ts` |
 | Фото блюд | `warehouse.nomenclature.dish` | `src/lib/integrations/quickresto/dish-photo.ts`, `src/lib/inventory/dish-photo-sync.ts` |
 
 Переход n8n с cookie-сессии на Keycloak не доказывает отключение отдельного

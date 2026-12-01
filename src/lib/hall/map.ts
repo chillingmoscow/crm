@@ -1,5 +1,6 @@
 import { countRu } from "../format/plural.ts";
 import type { EventTerms } from "./event.ts";
+import type { HallOpenOrder } from "./open-orders.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
@@ -92,6 +93,13 @@ export type HallDay = {
    * сегодняшнего дня; `firstDate` — самый ранний такой день. null — нет.
    */
   unclosed: { count: number; firstDate: string } | null;
+  /**
+   * Открытые заказы Quick Resto на столах (миграция 485): только у сегодняшнего дня. По столу
+   * — `tableOrders`.
+   */
+  openOrders: HallOpenOrder[];
+  /** С какого момента опрос кассы не удаётся (null — касса отвечает); подпись — `ordersDownText`. */
+  ordersDownSince: string | null;
 };
 
 type Obj = Record<string, unknown>;
@@ -335,6 +343,13 @@ export function mapHallDay(raw: unknown): HallDay {
     };
   };
   const reservations = (Array.isArray(r.reservations) ? r.reservations : []).map(mapReservation);
+  const openOrders: HallOpenOrder[] = (Array.isArray(r.openOrders) ? r.openOrders : []).flatMap((x) => {
+    const o = obj(x);
+    const openedMin = min(o.openedAt);
+    return typeof o.tableId === "string" && typeof o.openedAt === "string" && openedMin !== null
+      ? [{ tableId: o.tableId, orderId: num(o.orderId), openedAt: o.openedAt, openedMin, total: num(o.total), guests: num(o.guests), waiter: str(o.waiter) }]
+      : [];
+  });
   const carryOver = (Array.isArray(r.carryOver) ? r.carryOver : []).map(mapReservation);
 
   return {
@@ -348,5 +363,7 @@ export function mapHallDay(raw: unknown): HallDay {
     canCancel: r.canCancel === true,
     canSeeDetails,
     unclosed: mapUnclosed(r.unclosed),
+    openOrders,
+    ordersDownSince: str(r.ordersDownSince),
   };
 }

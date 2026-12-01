@@ -164,3 +164,18 @@ test("«В зале сейчас» counts guests carried over from a past day; w
   assert.equal(o.dayTotal.count, 1);
   assert.equal(hallOccupancy([table("t1"), table("t2")], [booked, carried]).busy, 1);
 });
+
+test("a table busy by the cashier is not «free now»: counted busy, its guests are in the hall", () => {
+  const ts = [table("t1"), table("t2"), table("t3")];
+  const seated = res("s", { state: "seated", arrivedMin: 1200, partySize: 2 });
+  const booked = res("b", { tableIds: ["t2"], startMin: 1290 });
+  // t2: резерв позже, сейчас — открытый заказ; t1: сидят и тоже заказ (не считаем дважды).
+  const cashier = new Map([["t2", { guests: 3 }], ["t1", { guests: 2 }]]);
+  const o = hallOverview(ts, [seated, booked], 1215, 9, [seated, booked], [], cashier);
+  assert.equal(o.busyTables, 2);
+  assert.equal(o.loadNow, 2 / 3);
+  assert.equal(o.guestsNow, 5);
+  assert.deepEqual(hallOccupancy(ts, [seated, booked], cashier), { busy: 2, total: 3 });
+  // Закрытый на сегодня стол с заказом в загрузку не входит.
+  assert.equal(hallOccupancy([table("t1", { closedToday: true })], [], new Map([["t1", { guests: 1 }]])).busy, 0);
+});

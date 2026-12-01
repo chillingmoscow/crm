@@ -1,3 +1,4 @@
+import type { HallOpenOrder } from "./open-orders.ts";
 import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
@@ -10,8 +11,13 @@ import type { DisplayStatus, HallReservation, HallTable, StatusTone } from "./ty
  * Нижняя строка — следующая бронь («Дальше 22:00 · Марина, 2 гостя»).
  */
 
-/** `unclosed` — прошедший день: за столом осталась бронь «сидят» или «ждём». */
-export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free" | "unclosed";
+/**
+ * `unclosed` — прошедший день: за столом осталась бронь «сидят» или «ждём».
+ * `cashier` — по резервам стол свободен, а на кассе Quick Resto открыт заказ («Занят по
+ * кассе», миграция 485): сейчас не свободен, но резерв на другое время ставится, посадка —
+ * с предупреждением.
+ */
+export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free" | "unclosed" | "cashier";
 
 /** Ждём гостей: время брони наступило (и опаздывают). */
 const WAITING: ReadonlySet<DisplayStatus> = new Set(["due", "late", "late_red", "noshow_prompt"]);
@@ -57,7 +63,12 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
    * null — броней дальше нет (или на экране не сегодня).
    */
   gapMin: number | null;
+  /** Открытый заказ Quick Resto на столе (сегодня); у сидящих и ждущих — только подпись. */
+  cashier: HallOpenOrder | null;
 };
+
+/** Статус стола с открытым заказом на кассе и без гостей резерва. */
+export const CASHIER_LABEL = "Занят по кассе";
 
 /** «Скоро освободится»: до конца резерва сидящих гостей столько минут или меньше. */
 export const SOON_FREE_MIN = 30;
@@ -103,9 +114,11 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
  * (`unclosed`): гость брони и её статус, без таймера. Так же и сегодня стол, за
  * которым по базе ещё сидят гости прошлого дня (`carriedFrom`, `carryOver`):
  * «Сидят — стол не закрыт · с 28.11, 22:05»; закрывают его в том дне.
+ * `cashier` — открытый заказ Quick Resto на столе (`tableOrders`): только у сегодняшнего
+ * дня; свободный по резервам стол с заказом — «Занят по кассе» (`kind: "cashier"`).
  */
 export function tableCard<R extends HallReservation>(
-  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false,
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false, cashier: HallOpenOrder | null = null,
 ): TableCardModel<R> {
   const state = tableState(t, rs, nowMin);
   const mine = rs
@@ -126,10 +139,11 @@ export function tableCard<R extends HallReservation>(
     waitText: null,
     free: null,
     gapMin: null,
+    cashier: isToday && !isPast ? cashier : null,
   } satisfies Omit<TableCardModel<R>, "kind">;
 
   if (state.status === "closed") {
-    return { ...base, kind: "closed", label: statusLabel("closed", 0) };
+    return { ...base, kind: "closed", label: statusLabel("closed", 0), cashier: null };
   }
 
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
@@ -195,10 +209,11 @@ export function tableCard<R extends HallReservation>(
   ).length;
   return {
     ...base,
-    kind: "free",
+    // Занят по кассе: по резервам свободен (посадка и резерв возможны), но сейчас не свободен.
+    kind: base.cashier ? "cashier" : "free",
     status: "free",
-    tone: statusTone("free"),
-    label: statusLabel("free", 0),
+    tone: base.cashier ? "neutral" : statusTone("free"),
+    label: base.cashier ? CASHIER_LABEL : statusLabel("free", 0),
     following: first,
     free: {
       title: first ? `До ${formatClock(first.startMin)}` : "Весь вечер",

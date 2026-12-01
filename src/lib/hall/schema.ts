@@ -2,16 +2,19 @@ import { z } from "zod";
 
 export type ReservationAction =
   | "create" | "walk_in" | "update" | "details" | "deposit" | "seat" | "move"
-  | "extend" | "finish" | "cancel" | "no_show" | "revert";
+  | "extend" | "finish" | "cancel" | "no_show" | "revert" | "terms";
 
 const uuid = z.string().uuid("Проверьте выбранный стол или гостя");
-const tableIds = z.array(uuid).min(1, "Выберите стол").max(8, "Выберите стол");
+/** Столов — сколько угодно (мероприятие на весь зал); верх — живые столы заведения, проверяет база. */
+const tableIds = z.array(uuid).min(1, "Выберите стол");
 const channel = z.enum(["call", "telegram", "whatsapp", "instagram"], { message: "Укажите, откуда резерв" });
-const partySize = z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(60, "Проверьте число гостей");
+/** До 500 — верх мероприятия; одному столу база разрешает до 60 (`MAX_PARTY_SINGLE`, event.ts). */
+const partySize = z.number({ message: "Проверьте число гостей" }).int().min(1, "Проверьте число гостей").max(500, "Проверьте число гостей");
 const durationMin = z.number({ message: "Проверьте продолжительность резерва" }).int()
   .min(30, "Проверьте продолжительность резерва").max(900, "Проверьте продолжительность резерва");
 const wishes = z.string().max(2000, "Пожелания слишком длинные").nullable();
 const reason = z.string().max(500, "Причина слишком длинная").nullable();
+const money = z.number({ message: "Проверьте сумму" }).min(0, "Проверьте сумму").max(100000000, "Проверьте сумму");
 const wants = z.object({
   console: z.enum(["ps4", "ps5"]).nullable().optional(),
   vip: z.boolean().optional(),
@@ -66,6 +69,12 @@ export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
   cancel: z.object({ reason: reason.optional() }).strict(),
   no_show: z.object({ reason: reason.optional() }).strict(),
   revert: z.object({}).strict(),
+  /** «Условия» мероприятия: переданные поля заменяют записанные, null очищает. */
+  terms: z.object({
+    deposit: money.nullable().optional(),
+    prepayment: money.nullable().optional(),
+    note: z.string().max(500, "Комментарий слишком длинный").nullable().optional(),
+  }).strict(),
 };
 
 export type ReservationCommandInput = { id?: string; revision?: number; request: string; input: unknown };

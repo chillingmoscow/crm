@@ -42,6 +42,7 @@ const RESERVATION_FIELDS: Record<string, string> = {
   cars: "машины",
   hookah: "кальян к приходу",
   rules_ack: "правила заведения",
+  event_terms: "условия мероприятия",
 };
 /** Поля стола в справочнике. */
 const TABLE_FIELDS: Record<string, string> = {
@@ -121,6 +122,25 @@ function deposit(d: Details): Deposit | null {
     calculated: rub(dep.calculated),
     reason: typeof dep.reason === "string" ? dep.reason : "",
   };
+}
+
+/** «Условия» мероприятия (миграция 481): что поменялось — строками «было → стало».
+ *  Стрелка — только когда поле было записано раньше. */
+function termsLines(d: Details): string[] {
+  const after = obj(d.after);
+  if (!("event_terms" in after)) return [];
+  const b = obj(obj(d.before).event_terms), a = obj(after.event_terms);
+  const money = (v: unknown) => (v == null ? "—" : rub(v) || "—");
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : "—");
+  const rows: [string, string, (v: unknown) => string][] = [
+    ["deposit", "Депозит мероприятия", money],
+    ["prepayment", "Предоплата", money],
+    ["note", "Комментарий к условиям", text],
+  ];
+  return rows.flatMap(([key, label, fmt]) => {
+    if (!(key in a) || (key in b && b[key] === a[key])) return [];
+    return [`${label}: ${key in b ? `${fmt(b[key])} → ` : ""}${fmt(a[key])}`];
+  });
 }
 
 function guestsWord(n: number): string {
@@ -251,6 +271,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         if (!dep || "removed" in dep) return { text: "изменил(а) депозит резерва", lines };
         lines.push(`Расчёт ${dep.calculated}${dep.reason ? ` · ${dep.reason}` : ""}`);
         return { text: `изменил(а) депозит резерва: ${dep.amount}`, lines };
+      }
+      if (action === "terms") {
+        lines.push(...termsLines(d));
+        return { text: "изменил(а) условия мероприятия", lines };
       }
       if (action === "details") {
         const parts = [

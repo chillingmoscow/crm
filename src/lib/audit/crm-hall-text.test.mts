@@ -214,3 +214,23 @@ test("залы: заведение и аккаунт известны до за�
     assert.ok(fn.indexOf("writeAuditEvent") > writeAt, `${name}: журнал после записи`);
   }
 });
+
+test("условия мероприятия: предоплата было → стало, депозит мероприятия", () => {
+  const p = reservationPhrase("crm.reservation.updated", {
+    action: "terms", fields: ["event_terms"],
+    before: { event_terms: { prepayment: 0 } },
+    after: { event_terms: { prepayment: 10000, deposit: 30000 } },
+  });
+  assert.ok(p.lines.includes("Предоплата: 0 ₽ → 10 000 ₽"), p.lines.join(" | "));
+  assert.ok(p.lines.includes("Депозит мероприятия: 30 000 ₽"), p.lines.join(" | "));
+  assert.equal(p.text, "изменил(а) условия мероприятия");
+  const note = reservationPhrase("crm.reservation.updated", {
+    action: "terms", fields: ["event_terms"],
+    before: { event_terms: { note: "Банкет", deposit: 30000 } },
+    after: { event_terms: { note: null, deposit: 30000 } },
+  });
+  assert.deepEqual(note.lines, ["Комментарий к условиям: Банкет → —"]);
+  // Правка резерва, задевшая условия (например, пересадка), — подпись поля.
+  const upd = reservationPhrase("crm.reservation.updated", { action: "update", fields: ["event_terms", "wishes"], after: {} });
+  assert.ok(upd.lines.includes("Изменено: пожелания, условия мероприятия"), upd.lines.join(" | "));
+});

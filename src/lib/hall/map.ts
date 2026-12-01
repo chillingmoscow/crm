@@ -1,4 +1,5 @@
 import { countRu } from "../format/plural.ts";
+import type { EventTerms } from "./event.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
@@ -52,6 +53,8 @@ export type HallDayReservation = HallReservation & {
   wishes: string | null;
   cars: string[];
   deposit: Deposit | null;
+  /** «Условия» мероприятия (резерв на 2+ стола); null — не заполнялись. */
+  eventTerms: EventTerms | null;
   hookah: Hookah | null;
   rulesAck: boolean;
   /** В резерве записан автомобиль — нужен пропуск (и без права видеть сами номера). */
@@ -220,6 +223,16 @@ function mapDeposit(raw: unknown): Deposit | null {
   };
 }
 
+function mapEventTerms(raw: unknown): EventTerms | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const t = obj(raw);
+  const money = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    deposit: money(t.deposit), prepayment: money(t.prepayment), note: str(t.note),
+    changedBy: str(t.changedBy), changedAt: str(t.changedAt),
+  };
+}
+
 function mapHookah(raw: unknown): Hookah | null {
   if (!raw || typeof raw !== "object") return null;
   const h = obj(raw);
@@ -308,6 +321,7 @@ export function mapHallDay(raw: unknown): HallDay {
       wishes: str(v.wishes),
       cars: strs(v.cars),
       deposit: mapDeposit(v.deposit),
+      eventTerms: mapEventTerms(v.eventTerms),
       hookah: mapHookah(v.hookah),
       rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
       needsPass: v.needsPass === true,

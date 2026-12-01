@@ -79,6 +79,10 @@ create table if not exists private.crm_guest_checks(
  foreign key(account_id,venue_id) references public.venues(account_id,id) on delete cascade,
  foreign key(account_id,reservation_id) references public.reservations(account_id,id) on delete set null(reservation_id)
 );
+-- Повторный накат на базу со старой версией 480 (до счётчика попыток): колонка и индекс
+-- очереди пустых — по новой схеме.
+alter table private.crm_guest_checks add column if not exists times_attempts smallint not null default 0;
+drop index if exists private.crm_guest_checks_times_empty;
 create index if not exists crm_guest_checks_day on private.crm_guest_checks(account_id,venue_id,business_date);
 create index if not exists crm_guest_checks_card on private.crm_guest_checks(venue_id,qr_id) where qr_id is not null;
 -- Композитный FK на резерв: индекс в порядке ключа (CLAUDE.md «Композитный FK требует композитного индекса»).

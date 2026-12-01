@@ -29,6 +29,10 @@ $f$;
 create function pg_temp.owner(id bigint) returns text language sql as $f$
  select guest_id||'/'||link from private.crm_guest_check_owner(current_setting('test.a')::uuid,current_setting('test.vb')::uuid) where order_id=id
 $f$;
+create function pg_temp.owned(g uuid) returns text language sql as $f$
+ select coalesce(string_agg(order_id||'/'||guest_id||'/'||link,',' order by order_id),'')
+ from private.crm_guest_check_owner(current_setting('test.a')::uuid,current_setting('test.vb')::uuid,array[g])
+$f$;
 create function pg_temp.cnt() returns integer language sql as $f$
  select count(*)::integer from private.crm_guest_checks where venue_id=current_setting('test.vb')::uuid
 $f$;
@@ -113,7 +117,13 @@ declare x jsonb;begin
  perform set_config('request.jwt.claim.sub',current_setting('test.u'),true);perform set_config('app.ctx_ready','0',true);
  x:=public.crm_guest_merge(current_setting('test.va')::uuid,current_setting('test.g_keep')::uuid,current_setting('test.g_card')::uuid,gen_random_uuid());
  if pg_temp.owner(1001) is distinct from current_setting('test.g_keep')||'/card' then raise exception 'FAIL: owner after merge %',pg_temp.owner(1001);end if;
- raise notice 'PASS: card owner, merged guest resolves to kept';
+ -- Выборка по гостю: только его чеки; связь, оставшаяся у объединённой карточки, тоже его.
+ if pg_temp.owned(current_setting('test.g_keep')::uuid)<>'1001/'||current_setting('test.g_keep')||'/card' then raise exception 'FAIL: owner by guest %',pg_temp.owned(current_setting('test.g_keep')::uuid);end if;
+ update private.crm_guest_links set guest_id=current_setting('test.g_card')::uuid where venue_id=current_setting('test.vb')::uuid and qr_id=501;
+ if pg_temp.owned(current_setting('test.g_keep')::uuid)<>'1001/'||current_setting('test.g_keep')||'/card' then raise exception 'FAIL: owner by guest via merged card %',pg_temp.owned(current_setting('test.g_keep')::uuid);end if;
+ update private.crm_guest_links set guest_id=current_setting('test.g_keep')::uuid where venue_id=current_setting('test.vb')::uuid and qr_id=501;
+ if pg_temp.owned(current_setting('test.g_table')::uuid)<>'' then raise exception 'FAIL: owner by other guest';end if;
+ raise notice 'PASS: card owner, merged guest resolves to kept; owner by guest list';
 end $$;
 
 -- Очередь стола и времени: сначала чек с картой, затем чеки дня с резервом; чек без карты
@@ -149,8 +159,12 @@ declare vb uuid:=current_setting('test.vb')::uuid;n integer;c private.crm_guest_
   jsonb_build_object('orderId',1002,'openedAt','2025-06-10T20:30:00Z','closedAt',extract(epoch from '2025-06-10T21:30:00Z'::timestamptz)*1000,'tableId',7,'tableTitle','7'),
   jsonb_build_object('orderId',1006,'openedAt','2025-06-10T21:30:00Z','closedAt','2025-06-10T22:30:00Z','tableId','7','tableTitle','7'),
   jsonb_build_object('orderId',1001,'openedAt',null,'closedAt',null,'tableId',null,'tableTitle',null),
+  jsonb_build_object('orderId',1005,'tableTitle','5'),
+  jsonb_build_object('orderId',1004,'tableTitle','4'),
   jsonb_build_object('orderId',999999)));
- if n<>3 then raise exception 'FAIL: times_save count %',n;end if;
+ if n<>5 then raise exception 'FAIL: times_save count %',n;end if;
+ -- Сотрудник пересчитывается: стол больше не «Staff» — не сотрудник; клиент из staff_ids — сотрудник.
+ if (pg_temp.chk(1005)).staff or not (pg_temp.chk(1004)).staff then raise exception 'FAIL: staff recompute % %',(pg_temp.chk(1005)).staff,(pg_temp.chk(1004)).staff;end if;
  c:=pg_temp.chk(1002);
  if c.opened_at is distinct from '2025-06-10T20:30:00Z'::timestamptz or c.closed_at is distinct from '2025-06-10T21:30:00Z'::timestamptz
   or c.qr_table_id is distinct from 7 or c.times_read_at is null or c.staff then raise exception 'FAIL: times saved %',row_to_json(c);end if;
@@ -164,7 +178,8 @@ declare vb uuid:=current_setting('test.vb')::uuid;n integer;c private.crm_guest_
  perform public.crm_guest_checks_from_job(current_setting('test.j4')::uuid);
  c:=pg_temp.chk(1002);
  if c.qr_table_id is distinct from 7 or c.opened_at is null or c.reservation_id is distinct from current_setting('test.r1')::uuid then raise exception 'FAIL: repeat kept times %',row_to_json(c);end if;
- raise notice 'PASS: times_save (ISO, ms, empty row), table link single reservation, ambiguous not linked';
+ if pg_temp.owned(current_setting('test.g_table')::uuid)<>'1002/'||current_setting('test.g_table')||'/table' then raise exception 'FAIL: table owner by guest %',pg_temp.owned(current_setting('test.g_table')::uuid);end if;
+ raise notice 'PASS: times_save (ISO, ms, empty row, staff recompute), table link single reservation, ambiguous not linked';
 end $$;
 
 -- crm_guest_checks_link: привязка за период, когда соседний резерв сдвинулся позже.
@@ -196,7 +211,10 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  perform public.crm_guest_checks_from_job(j);
  if pg_temp.owner(4001) is distinct from current_setting('test.g_next')||'/table' or pg_temp.owner(4002) is distinct from current_setting('test.g_table')||'/table' then
   raise exception 'FAIL: transfer owners % %',pg_temp.owner(4001),pg_temp.owner(4002);end if;
- raise notice 'PASS: table transfer — check goes to the reservation holding the table at that time';
+ -- Резерв, ставший voided, гостю чек не отдаёт.
+ update public.reservations set voided=true where id=r4;
+ if pg_temp.owner(4001) is not null or pg_temp.owned(current_setting('test.g_next')::uuid)<>'' then raise exception 'FAIL: voided reservation owner %',pg_temp.owner(4001);end if;
+ raise notice 'PASS: table transfer — check goes to the reservation holding the table at that time; voided reservation drops owner';
 end $$;
 
 -- Перенос истории: последняя опубликованная задача, без возвратов, staff по staff_ids
@@ -223,10 +241,13 @@ do $$begin
  if private.crm_guest_check_ts('1749587400000'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
   or private.crm_guest_check_ts('"1749587400000"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
   or private.crm_guest_check_ts('"2025-06-10T23:30:00+03:00"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
+  or private.crm_guest_check_ts('"2025-06-10T20:30:00Z"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
+  or private.crm_guest_check_ts('"2025-06-10 23:30:00+0300"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
+  or private.crm_guest_check_ts('"2025-06-10T20:30:00"'::jsonb) is not null or private.crm_guest_check_ts('"2025-06-10"'::jsonb) is not null
   or private.crm_guest_check_ts('"вчера"'::jsonb) is not null or private.crm_guest_check_ts('""'::jsonb) is not null
   or private.crm_guest_check_ts('0'::jsonb) is not null or private.crm_guest_check_ts('null'::jsonb) is not null or private.crm_guest_check_ts('{}'::jsonb) is not null then
   raise exception 'FAIL: ts parsing';end if;
- raise notice 'PASS: time parsing';
+ raise notice 'PASS: time parsing (ISO without zone rejected)';
 end $$;
 
 -- Права: браузер не вызывает ничего; service_role — только public-функции.
@@ -236,12 +257,14 @@ do $$declare f text;begin
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or not has_function_privilege('service_role',f,'execute') then
    raise exception 'FAIL: privileges %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_check_owner(uuid,uuid)','private.crm_guest_checks_link_core(uuid,date,date,bigint[])',
-  'private.crm_guest_check_rows(uuid)','private.crm_guest_checks_backfill()','private.crm_guest_check_ts(jsonb)','private.crm_guest_check_id(jsonb)'] loop
+ foreach f in array array['private.crm_guest_check_owner(uuid,uuid,uuid[])','private.crm_guest_checks_link_core(uuid,date,date,bigint[])',
+  'private.crm_guest_check_rows(uuid)','private.crm_guest_checks_backfill()','private.crm_guest_check_ts(jsonb)','private.crm_guest_check_id(jsonb)',
+  'private.crm_guest_check_is_staff(jsonb,bigint,text)','private.crm_guest_check_staff_ids(uuid,date)','private.crm_guest_checks_lock(uuid,date[])'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'FAIL: private privileges %',f;end if;
  end loop;
  if has_table_privilege('service_role','private.crm_guest_checks','select') or has_table_privilege('authenticated','private.crm_guest_checks','select') then
   raise exception 'FAIL: table privileges';end if;
+ if to_regprocedure('private.crm_guest_check_owner(uuid,uuid)') is not null then raise exception 'FAIL: old owner signature left';end if;
  raise notice 'PASS: privileges';
 end $$;
 

@@ -27,8 +27,12 @@ set local lock_timeout='5s';
 --   (без учёта регистра). Чек сотрудника хранится, но гостю не принадлежит.
 -- * Не визит: удалённые, возвраты и отменённые (deleted/returned в чеке или деталях, статус
 --   отмены — как validOrder в src/lib/sales/calculate.ts) не хранятся.
--- * Повтор дня: чеки берутся из последней опубликованной (status='success') задачи дня,
---   в которой они есть; стол и время, прочитанные раньше, новой версией без них не стираются.
+-- * Повтор дня: чеки берутся из последней опубликованной (status='success') задачи дня
+--   заведения; стол и время, прочитанные раньше, новой версией без них не стираются.
+-- * Писатели одного дня заведения (запись задачи, запись стола и времени, привязка за
+--   период) идут по очереди: advisory-lock на (заведение, рабочий день), дни — по порядку.
+-- * Время из Quick Resto — миллисекунды или ISO-строка с поясом (Z или ±чч[:мм]); строка
+--   без пояса не разбирается (null), чтобы не угадывать пояс сессии.
 -- * Привязка по столу: чек без карты, не сотрудника, со столом и временем; ровно один резерв
 --   seated/finished (не voided) заведения, чей стол с этим quickresto_table_id занят
 --   ([since или начало периода, released_at или конец периода)) в момент, пересекающийся с
@@ -66,12 +70,15 @@ create index if not exists crm_guest_checks_card on private.crm_guest_checks(ven
 -- Композитный FK на резерв: индекс в порядке ключа (CLAUDE.md «Композитный FK требует композитного индекса»).
 create index if not exists crm_guest_checks_reservation on private.crm_guest_checks(account_id,reservation_id) where reservation_id is not null;
 create index if not exists crm_guest_checks_times on private.crm_guest_checks(venue_id,times_read_at) where times_read_at is null;
+-- Привязка по столу и очередь дочитывания фильтруют по заведению и рабочему дню.
+create index if not exists crm_guest_checks_venue_day on private.crm_guest_checks(venue_id,business_date);
 alter table private.crm_guest_checks enable row level security;
 revoke all on private.crm_guest_checks from public,anon,authenticated,service_role;
 
 -- 2. Разбор значений Quick Resto.
--- Время: ISO-строка или число миллисекунд (числом или строкой цифр). Непонятное или вне
--- разумных пределов — null (чек хранится без времени, разбор не падает).
+-- Время: ISO-строка с поясом (Z или ±чч[:мм]) или число миллисекунд (числом или строкой
+-- цифр). Строка без пояса, непонятное или вне разумных пределов — null (чек хранится без
+-- времени, разбор не падает).
 create or replace function private.crm_guest_check_ts(v jsonb) returns timestamptz language plpgsql stable set search_path='' as $$
 declare t text;r timestamptz;begin
  if v is null then return null;end if;
@@ -79,7 +86,9 @@ declare t text;r timestamptz;begin
  elsif jsonb_typeof(v)='string' then
   t:=btrim(v#>>'{}');
   if t='' then return null;end if;
-  if t~'^[0-9]{10,16}$' then r:=to_timestamp(t::numeric/1000);else r:=t::timestamptz;end if;
+  if t~'^[0-9]{10,16}$' then r:=to_timestamp(t::numeric/1000);
+  elsif t~'([Zz]|[+-][0-9]{2}(:?[0-9]{2})?)$' and t~'^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' then r:=t::timestamptz;
+  else return null;end if;
  else return null;end if;
  if r<'2010-01-01'::timestamptz or r>now()+interval '2 days' then return null;end if;
  return r;
@@ -93,25 +102,59 @@ create or replace function private.crm_guest_check_id(v jsonb) returns bigint la
 $$;
 revoke all on function private.crm_guest_check_id(jsonb) from public,anon,authenticated,service_role;
 
+-- Сотрудник: клиент чека — в staff_ids задачи дня или стол «Staff» (без учёта регистра).
+create or replace function private.crm_guest_check_is_staff(p_staff_ids jsonb,p_qr bigint,p_title text) returns boolean language sql immutable set search_path='' as $$
+ select (p_qr is not null and jsonb_typeof(p_staff_ids)='array'
+   and exists(select 1 from jsonb_array_elements(p_staff_ids) s where private.crm_guest_check_id(s)=p_qr))
+  or coalesce(lower(btrim(p_title))='staff',false)
+$$;
+revoke all on function private.crm_guest_check_is_staff(jsonb,bigint,text) from public,anon,authenticated,service_role;
+
+-- staff_ids последней опубликованной задачи продаж дня заведения (null — задачи нет).
+create or replace function private.crm_guest_check_staff_ids(p_venue uuid,p_day date) returns jsonb language sql stable set search_path='' as $$
+ select j.payload->'staff_ids' from public.sales_sync_jobs j
+ where j.venue_id=p_venue and j.business_date=p_day and j.status='success'
+ order by j.created_at desc,j.id desc limit 1
+$$;
+revoke all on function private.crm_guest_check_staff_ids(uuid,date) from public,anon,authenticated,service_role;
+
+-- Очередь писателей дня заведения: advisory-lock на каждый день, по возрастанию дат
+-- (одинаковый порядок у всех писателей — без взаимных блокировок).
+create or replace function private.crm_guest_checks_lock(p_venue uuid,p_days date[]) returns void language plpgsql set search_path='' as $$
+declare d date;begin
+ for d in select distinct x from unnest(p_days) x where x is not null order by x loop
+  perform pg_advisory_xact_lock(hashtextextended('crm-guest-checks:'||p_venue||':'||d,0));
+ end loop;
+end $$;
+revoke all on function private.crm_guest_checks_lock(uuid,date[]) from public,anon,authenticated,service_role;
+
 -- 3. Чеки опубликованных задач продаж в виде строк таблицы.
--- p_job = null — вся история: по каждому чеку заведения — из последней опубликованной задачи,
--- где он есть. p_job задан — чеки этой задачи, для которых она последняя опубликованная
--- задача того же дня. valid=false — чек удалён, возвращён или отменён (не визит).
+-- Задача дня — последняя опубликованная задача (venue_id, business_date); чеки берутся только
+-- из её строк. p_job = null — вся история (по задаче дня на каждый день заведения). p_job
+-- задан — его чеки, если он и есть задача своего дня, иначе ничего. valid=false — чек удалён,
+-- возвращён или отменён (не визит).
 create or replace function private.crm_guest_check_rows(p_job uuid)
 returns table(account_id uuid,venue_id uuid,order_id bigint,business_date date,valid boolean,qr_id bigint,total numeric,lines jsonb,
  staff boolean,qr_table_id bigint,table_title text,opened_at timestamptz,closed_at timestamptz,has_times boolean)
 language sql stable set search_path='' as $$
  with day as (select j.venue_id,j.business_date from public.sales_sync_jobs j where j.id=p_job),
  latest as (
-  select distinct on (j.venue_id,r.order_id) j.id job_id,j.account_id,j.venue_id,j.business_date,j.payload,r.order_id,r.order_data o,r.detail_data d
-  from public.sales_sync_jobs j join public.sales_sync_receipts r on r.job_id=j.id
+  -- Сортируются только ключи задач, без payload и строк чеков.
+  select distinct on (j.venue_id,j.business_date) j.id job_id,j.account_id,j.venue_id,j.business_date
+  from public.sales_sync_jobs j
   where j.status='success' and (p_job is null or (j.venue_id,j.business_date)=(select x.venue_id,x.business_date from day x))
-  order by j.venue_id,r.order_id,j.created_at desc,j.id desc
+  order by j.venue_id,j.business_date,j.created_at desc,j.id desc
  ),
  parsed as (
-  select l.*,private.crm_guest_check_id(l.o->'payer_id') payer,nullif(btrim(l.d->>'table_title'),'') title,
-   private.crm_guest_check_id(l.d->'table_id') tid,private.crm_guest_check_ts(l.d->'opened_at') opened,private.crm_guest_check_ts(l.d->'closed_at') closed
-  from latest l where p_job is null or l.job_id=p_job
+  select l.*,s.staff_ids,r.order_id,r.order_data o,r.detail_data d,
+   private.crm_guest_check_id(r.order_data->'payer_id') payer,nullif(btrim(r.detail_data->>'table_title'),'') title,
+   private.crm_guest_check_id(r.detail_data->'table_id') tid,private.crm_guest_check_ts(r.detail_data->'opened_at') opened,
+   private.crm_guest_check_ts(r.detail_data->'closed_at') closed
+  from latest l
+  -- staff_ids — по id задачи дня.
+  cross join lateral (select j.payload->'staff_ids' staff_ids from public.sales_sync_jobs j where j.id=l.job_id) s
+  join public.sales_sync_receipts r on r.job_id=l.job_id
+  where p_job is null or l.job_id=p_job
  )
  select p.account_id,p.venue_id,p.order_id,p.business_date,
   p.d is not null and jsonb_typeof(p.d->'lines')='array' and jsonb_typeof(p.o->'gross')='number'
@@ -126,9 +169,7 @@ language sql stable set search_path='' as $$
      'amount',case when jsonb_typeof(e->'amount')='number' then (e->>'amount')::numeric end,
      'kind',case when e->>'kind' in('dish','modifier','other') then e->>'kind' end) order by n),'[]'::jsonb)
    from jsonb_array_elements(p.d->'lines') with ordinality x(e,n)) else '[]'::jsonb end,
-  (p.payer is not null and jsonb_typeof(p.payload->'staff_ids')='array'
-    and exists(select 1 from jsonb_array_elements(p.payload->'staff_ids') s where private.crm_guest_check_id(s)=p.payer))
-   or coalesce(lower(p.title)='staff',false),
+  private.crm_guest_check_is_staff(p.staff_ids,p.payer,p.title),
   p.tid,p.title,p.opened,p.closed,
   p.d ?| array['table_id','table_title','opened_at','closed_at']
  from parsed p
@@ -141,7 +182,7 @@ create or replace function private.crm_guest_checks_link_core(p_venue uuid,p_fro
 returns integer language plpgsql set search_path='' as $$
 declare n integer;begin
  with cand as (
-  select c.account_id,c.venue_id,c.order_id,c.qr_table_id,
+  select c.account_id,c.venue_id,c.order_id,c.business_date,c.qr_table_id,
    tstzrange(least(coalesce(c.opened_at,c.closed_at),coalesce(c.closed_at,c.opened_at)),
     greatest(coalesce(c.opened_at,c.closed_at),coalesce(c.closed_at,c.opened_at)),'[]') span
   from private.crm_guest_checks c
@@ -152,10 +193,12 @@ declare n integer;begin
  hit as (
   select c.order_id,(array_agg(distinct r.id))[1] reservation_id
   from cand c
-  join public.venue_tables t on t.account_id=c.account_id and t.venue_id=c.venue_id and t.quickresto_table_id=c.qr_table_id
-  join public.reservation_tables rt on rt.account_id=t.account_id and rt.table_id=t.id
-  join public.reservations r on r.account_id=rt.account_id and r.id=rt.reservation_id and r.venue_id=c.venue_id
+  -- Резервы соседних рабочих дней (индекс reservations_day), а не вся история стола.
+  join public.reservations r on r.account_id=c.account_id and r.venue_id=c.venue_id
+   and r.business_date between c.business_date-1 and c.business_date+1
    and r.state in('seated','finished') and not r.voided
+  join public.reservation_tables rt on rt.account_id=r.account_id and rt.reservation_id=r.id
+  join public.venue_tables t on t.account_id=rt.account_id and t.id=rt.table_id and t.venue_id=c.venue_id and t.quickresto_table_id=c.qr_table_id
   where tstzrange(least(coalesce(rt.since,lower(rt.period)),coalesce(rt.released_at,upper(rt.period))),
     greatest(coalesce(rt.since,lower(rt.period)),coalesce(rt.released_at,upper(rt.period))),'[)')&&c.span
   group by c.order_id
@@ -179,8 +222,8 @@ declare j public.sales_sync_jobs;n integer;begin
  select * into j from public.sales_sync_jobs where id=p_job;
  if not found then raise exception 'Задача продаж не найдена';end if;
  if j.status<>'success' then raise exception 'Задача продаж ещё не опубликована';end if;
- -- Повтор дня одновременно с дочитыванием времени: по одному писателю на день заведения.
- perform pg_advisory_xact_lock(hashtextextended('crm-guest-checks:'||j.venue_id||':'||j.business_date,0));
+ -- Та же очередь дня, что у записи стола и времени и привязки за период.
+ perform private.crm_guest_checks_lock(j.venue_id,array[j.business_date]);
  with x as (select * from private.crm_guest_check_rows(p_job)),
  gone as (
   delete from private.crm_guest_checks c using x where not x.valid and c.venue_id=x.venue_id and c.order_id=x.order_id
@@ -213,6 +256,9 @@ create or replace function public.crm_guest_checks_link(p_venue uuid,p_from date
 begin
  if p_venue is null or p_from is null or p_to is null then raise exception 'Укажите заведение и период';end if;
  if p_from>p_to then raise exception 'Начало периода позже конца';end if;
+ -- Очередь — по дням периода, где есть чеки (чек нового дня этот запрос и так не увидит).
+ perform private.crm_guest_checks_lock(p_venue,array(select distinct c.business_date from private.crm_guest_checks c
+  where c.venue_id=p_venue and c.business_date between p_from and p_to));
  return private.crm_guest_checks_link_core(p_venue,p_from,p_to,null);
 end $$;
 revoke all on function public.crm_guest_checks_link(uuid,date,date) from public,anon,authenticated;
@@ -242,6 +288,9 @@ declare ids bigint[];n integer;begin
  if p_venue is null then raise exception 'Укажите заведение';end if;
  if jsonb_typeof(p_rows) is distinct from 'array' then raise exception 'Нет строк чеков';end if;
  if jsonb_array_length(p_rows)>1000 then raise exception 'Слишком много чеков за один раз';end if;
+ -- Очередь дней этих чеков — та же, что у записи задачи продаж.
+ perform private.crm_guest_checks_lock(p_venue,array(select distinct c.business_date from private.crm_guest_checks c
+  where c.venue_id=p_venue and c.order_id=any(array(select private.crm_guest_check_id(e->'orderId') from jsonb_array_elements(p_rows) e where jsonb_typeof(e)='object'))));
  with x as (
   select distinct on (private.crm_guest_check_id(e->'orderId')) private.crm_guest_check_id(e->'orderId') oid,
    private.crm_guest_check_ts(e->'openedAt') opened,private.crm_guest_check_ts(e->'closedAt') closed,
@@ -250,11 +299,17 @@ declare ids bigint[];n integer;begin
   where jsonb_typeof(e)='object' and private.crm_guest_check_id(e->'orderId') is not null
   order by private.crm_guest_check_id(e->'orderId'),k desc
  ),
+ -- staff_ids задачи дня — один раз на день, не на каждый чек.
+ days as (
+  select d.business_date,private.crm_guest_check_staff_ids(p_venue,d.business_date) staff_ids
+  from (select distinct c.business_date from private.crm_guest_checks c join x on c.venue_id=p_venue and c.order_id=x.oid) d
+ ),
  up as (
   update private.crm_guest_checks c set opened_at=coalesce(x.opened,c.opened_at),closed_at=coalesce(x.closed,c.closed_at),
    qr_table_id=coalesce(x.tid,c.qr_table_id),table_title=coalesce(x.title,c.table_title),times_read_at=now(),
-   staff=c.staff or coalesce(lower(x.title)='staff',false),reservation_id=null,updated_at=now()
-  from x where c.venue_id=p_venue and c.order_id=x.oid
+   staff=private.crm_guest_check_is_staff(d.staff_ids,c.qr_id,coalesce(x.title,c.table_title)),reservation_id=null,updated_at=now()
+  from x join days d on true
+  where c.venue_id=p_venue and c.order_id=x.oid and d.business_date=c.business_date
   returning c.order_id
  )
  select array_agg(order_id) into ids from up;
@@ -266,25 +321,56 @@ revoke all on function public.crm_guest_check_times_save(uuid,jsonb) from public
 grant execute on function public.crm_guest_check_times_save(uuid,jsonb) to service_role;
 
 -- 9. Гость каждого не служебного чека заведения: по карте (crm_guest_links по
--- (venue_id, qr_id)), иначе по столу (гость привязанного резерва). Объединённый гость —
--- оставшаяся карточка. Чеки без гостя не возвращаются. Части 2–4 читают чеки гостя только
--- через эту функцию.
-create or replace function private.crm_guest_check_owner(p_account uuid,p_venue uuid) returns table(order_id bigint,guest_id uuid,link text)
-language sql stable set search_path='' as $$
- select c.order_id,coalesce(g.merged_into,g.id),'card'
- from private.crm_guest_checks c
- join private.crm_guest_links l on l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id
+-- (venue_id, qr_id)), иначе по столу (гость привязанного резерва seated/finished, не voided).
+-- Объединённый гость — оставшаяся карточка. Чеки без гостя не возвращаются. p_guests задан —
+-- только чеки этих гостей (вместе с объединёнными в них карточками), выборка по индексам
+-- связей и резервов гостя, без прохода по всем чекам заведения. Части 2–4 читают чеки гостя
+-- только через эту функцию.
+drop function if exists private.crm_guest_check_owner(uuid,uuid);
+create or replace function private.crm_guest_check_owner(p_account uuid,p_venue uuid,p_guests uuid[] default null)
+returns table(order_id bigint,guest_id uuid,link text) language plpgsql stable set search_path='' as $$
+#variable_conflict use_column
+declare ids uuid[];begin
+ if p_guests is null then
+  return query
+  select c.order_id,coalesce(g.merged_into,g.id),'card'::text
+  from private.crm_guest_checks c
+  join private.crm_guest_links l on l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id
+  join private.crm_guests g on g.account_id=l.account_id and g.id=l.guest_id
+  where c.account_id=p_account and c.venue_id=p_venue and not c.staff and c.qr_id is not null
+  union all
+  select c.order_id,coalesce(g.merged_into,g.id),'table'::text
+  from private.crm_guest_checks c
+  join public.reservations r on r.account_id=c.account_id and r.id=c.reservation_id and r.state in('seated','finished') and not r.voided
+  join private.crm_guests g on g.account_id=r.account_id and g.id=r.guest_id
+  where c.account_id=p_account and c.venue_id=p_venue and not c.staff and c.reservation_id is not null
+   and not exists(select 1 from private.crm_guest_links l where l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id);
+  return;
+ end if;
+ -- Гости и карточки, объединённые в них (связи и резервы объединение переносит, но
+ -- карточка могла остаться ссылкой).
+ select array_agg(distinct x) into ids from (
+  select unnest(p_guests) x
+  union all
+  select g.id from private.crm_guests g where g.account_id=p_account and g.merged_into=any(p_guests)
+ ) t where x is not null;
+ if ids is null then return;end if;
+ return query
+ select c.order_id,coalesce(g.merged_into,g.id),'card'::text
+ from private.crm_guest_links l
  join private.crm_guests g on g.account_id=l.account_id and g.id=l.guest_id
- where c.account_id=p_account and c.venue_id=p_venue and not c.staff and c.qr_id is not null
+ join private.crm_guest_checks c on c.venue_id=l.venue_id and c.qr_id=l.qr_id and c.account_id=l.account_id
+ where l.account_id=p_account and l.guest_id=any(ids) and l.venue_id=p_venue and not c.staff
  union all
- select c.order_id,coalesce(g.merged_into,g.id),'table'
- from private.crm_guest_checks c
- join public.reservations r on r.account_id=c.account_id and r.id=c.reservation_id
+ select c.order_id,coalesce(g.merged_into,g.id),'table'::text
+ from public.reservations r
  join private.crm_guests g on g.account_id=r.account_id and g.id=r.guest_id
- where c.account_id=p_account and c.venue_id=p_venue and not c.staff and c.reservation_id is not null
-  and not exists(select 1 from private.crm_guest_links l where l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id)
-$$;
-revoke all on function private.crm_guest_check_owner(uuid,uuid) from public,anon,authenticated,service_role;
+ join private.crm_guest_checks c on c.account_id=r.account_id and c.reservation_id=r.id
+ where r.account_id=p_account and r.guest_id=any(ids) and r.venue_id=p_venue and r.state in('seated','finished') and not r.voided
+  and c.venue_id=p_venue and not c.staff
+  and not exists(select 1 from private.crm_guest_links l where l.venue_id=c.venue_id and l.qr_id=c.qr_id and l.account_id=c.account_id);
+end $$;
+revoke all on function private.crm_guest_check_owner(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
 
 -- 10. Перенос истории: позиции и суммы из опубликованных задач продаж; стол и время — null
 -- (дочитываются отдельным шагом). Привязки по столу у истории нет — нет времени.
@@ -306,13 +392,15 @@ end $$;
 
 -- 11. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего.
 do $$declare f text;o oid;begin
+ if to_regprocedure('private.crm_guest_check_owner(uuid,uuid)') is not null then raise exception 'Прежняя версия crm_guest_check_owner осталась';end if;
  foreach f in array array['public.crm_guest_checks_from_job(uuid)','public.crm_guest_checks_link(uuid,date,date)',
   'public.crm_guest_check_times_next(uuid,integer)','public.crm_guest_check_times_save(uuid,jsonb)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') then raise exception 'Функция гостевых чеков доступна браузеру: %',f;end if;
   if not has_function_privilege('service_role',f,'execute') then raise exception 'Нет права service_role на %',f;end if;
  end loop;
  foreach f in array array['private.crm_guest_check_ts(jsonb)','private.crm_guest_check_id(jsonb)','private.crm_guest_check_rows(uuid)',
-  'private.crm_guest_checks_link_core(uuid,date,date,bigint[])','private.crm_guest_check_owner(uuid,uuid)','private.crm_guest_checks_backfill()'] loop
+  'private.crm_guest_checks_link_core(uuid,date,date,bigint[])','private.crm_guest_check_owner(uuid,uuid,uuid[])','private.crm_guest_checks_backfill()',
+  'private.crm_guest_check_is_staff(jsonb,bigint,text)','private.crm_guest_check_staff_ids(uuid,date)','private.crm_guest_checks_lock(uuid,date[])'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'Внутренняя функция гостевых чеков доступна снаружи: %',f;end if;
  end loop;

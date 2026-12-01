@@ -182,7 +182,8 @@ function ByHall<T extends { table: HallTable }>({
     <div className="flex flex-col gap-4">
       {groups.map((g) => (
         <div key={g.hall.id} role={titled ? "group" : undefined} aria-label={titled ? g.hall.name : undefined} className="flex flex-col gap-2">
-          {titled && <h4 className="text-[13px] font-medium text-muted-foreground">{g.hall.name}</h4>}
+          {/* Подпись группы внутри раздела — как подпись поля (DS «Боковая панель»): мельче заголовка раздела. */}
+          {titled && <h4 className="text-sm font-medium">{g.hall.name}</h4>}
           {g.rows.map(children)}
         </div>
       ))}
@@ -192,19 +193,21 @@ function ByHall<T extends { table: HallTable }>({
 
 /**
  * Над кнопкой резерва: у нескольких столов — «Мероприятие» и «3 стола · 12 мест»,
- * и почему выбор не годится (`selectionProblem`). Один подходящий стол — ничего.
+ * и почему выбор не годится (`selectionProblem`). Область всегда в разметке и
+ * объявляется скринридером (`aria-live`): текст появляется в уже существующей
+ * области. `id` — для `aria-describedby` недоступной кнопки.
  */
-export function SelectionSummary({ tables, problem, event }: {
+export function SelectionSummary({ id, tables, problem, event }: {
+  id: string;
   tables: readonly HallTable[];
   problem: string | null;
   /** Резерв (не посадка без резерва): на нескольких столах это мероприятие. */
   event: boolean;
 }) {
   const many = tables.length > 1;
-  if (!many && !problem) return null;
   const seats = tables.reduce((sum, t) => sum + t.maxGuests, 0);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+    <FooterNote id={id}>
       {many && event && <StatusBadge tone="neutral">Мероприятие</StatusBadge>}
       {many && (
         <span className="tabular-nums text-muted-foreground">
@@ -212,19 +215,28 @@ export function SelectionSummary({ tables, problem, event }: {
         </span>
       )}
       {problem && (
-        <span role="status" className={cn(tables.length ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
-          {problem}
-        </span>
+        <span className={cn(tables.length ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>{problem}</span>
       )}
+    </FooterNote>
+  );
+}
+
+/**
+ * Строка подвала над кнопками — почему кнопка недоступна и что выбрано. Пустая
+ * строка места не занимает, но остаётся в разметке живой областью.
+ */
+export function FooterNote({ id, children }: { id: string; children?: ReactNode }) {
+  return (
+    <div id={id} aria-live="polite" className="mb-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] empty:mb-0">
+      {children}
     </div>
   );
 }
 
-/** Подвал шага «Стол»: строка выбора над кнопками, если она есть. */
+/** Подвал шага: строка `FooterNote` над кнопками. */
 export function TablesFooter({ summary, children }: { summary: ReactNode; children: ReactNode }) {
-  if (!summary) return <>{children}</>;
   return (
-    <div className="flex w-full min-w-0 flex-col gap-3">
+    <div className="flex w-full min-w-0 flex-col">
       {summary}
       <div className="flex items-center justify-end gap-2">{children}</div>
     </div>

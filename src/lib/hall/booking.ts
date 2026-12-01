@@ -367,6 +367,19 @@ export function groupByHall<T extends { table: HallTable }>(
   return groups.filter((g) => g.rows.length > 0);
 }
 
+/**
+ * Выбор при возврате на шаг «Стол» (сменили время или гостей): один стол, который
+ * больше не подходит, заменяется лучшим, как раньше; несколько столов (мероприятие)
+ * хостес выбрала сама — снимаются только занятые (оставшийся стол не подменяется);
+ * пусто — лучший стол.
+ */
+export function reentrySelection(ids: readonly string[], r: TableRanking): string[] {
+  const kept = keepSelection(ids, r);
+  if (kept.length === 0) return defaultSelection(r);
+  if (ids.length === 1 && !r.fit.some((x) => x.table.id === kept[0])) return defaultSelection(r);
+  return kept;
+}
+
 /** Выбор при первом показе шага: первый подходящий стол или первая пара. */
 export function defaultSelection(r: TableRanking): string[] {
   if (r.fit[0]) return [r.fit[0].table.id];

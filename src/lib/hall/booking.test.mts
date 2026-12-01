@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   addMonths, channelForContact, contactValid, dayLabel, daysBetween, defaultSelection, durationOptions, guestInput,
-  groupByHall, keepSelection, monthCells, monthTitle, newGuestFromQuery, rankTables, shiftDayMinutes, startAllowed, startOptions,
+  groupByHall, keepSelection, reentrySelection, monthCells, monthTitle, newGuestFromQuery, rankTables, shiftDayMinutes, startAllowed, startOptions,
   selectableIds, selectionProblem, tablePairs, tablesLabel, weekChips,
 } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -200,4 +200,18 @@ test("rows grouped by hall in hall order, empty halls dropped", () => {
   const g = groupByHall(rows, halls);
   assert.deepEqual(g.map((x) => [x.hall.name, x.rows.map((r) => r.table.code)]), [["Большой зал", ["1", "2"]], ["Малый зал", ["10"]]]);
   assert.deepEqual(groupByHall([], halls), []);
+});
+
+test("re-entering step «Стол»: one table that no longer fits is replaced by the best one", () => {
+  const tables = [table("1", { maxGuests: 4, comfortGuests: 4 }), table("2", { maxGuests: 8, comfortGuests: 6 }), table("3", { maxGuests: 8, comfortGuests: 6 })];
+  const r6 = rankTables(tables, [], q({ partySize: 6 }));
+  // Стол 1 стал мал — берём лучший подходящий, как раньше.
+  assert.deepEqual(reentrySelection(["t1"], r6), ["t2"]);
+  // Подходящий стол остаётся.
+  assert.deepEqual(reentrySelection(["t2"], r6), ["t2"]);
+  // Несколько столов (мероприятие) — выбор хостес не трогаем, снимаются только занятые.
+  assert.deepEqual(reentrySelection(["t1", "t3"], r6), ["t1", "t3"]);
+  const busy = rankTables(tables, [res("x", ["t3"], 20 * 60, 60)], q({ partySize: 6 }));
+  assert.deepEqual(reentrySelection(["t1", "t3"], busy), ["t1"]);
+  assert.deepEqual(reentrySelection([], r6), ["t2"]);
 });

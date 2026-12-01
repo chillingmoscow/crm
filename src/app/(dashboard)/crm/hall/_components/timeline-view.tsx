@@ -456,7 +456,9 @@ function Bar({
     <>
       <span className="relative z-[1] min-w-0 truncate">{label}</span>
       {/* Мероприятие — на каждом его столе. */}
-      {event && <EventMark className="relative z-[1] ml-1.5" />}
+      {/* Без своей подсказки (у плашки — своя, там и «Мероприятие»); ужимается первой — имя гостя
+          остаётся читаемым, на короткой плашке от пометки остаётся значок. */}
+      {event && <EventMark tip={false} icon className="relative z-[1] ml-1.5 min-w-0 [flex-shrink:999]" />}
       {box.over > 0 && <span aria-hidden className="absolute inset-y-0 right-0" style={{ ...OVER_STYLE, width: `${box.over}%` }} />}
       {bar.cut && <span aria-hidden className="absolute inset-y-0 right-0 w-0.5 bg-foreground/50" />}
     </>

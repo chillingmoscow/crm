@@ -173,11 +173,12 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
   );
 }
 
-/** «Депозит 30 000 ₽ · предоплата 10 000 ₽ · Банкет»; пустые «Условия» — null. */
+/** «Депозит 30 000 ₽ · предоплата 10 000 ₽ · Банкет» («Без депозита» при 0); пустые «Условия» — null. */
 function termsText(t: EventTerms | null): string | null {
   if (!t) return null;
   const parts = [
-    t.deposit !== null ? `депозит ${formatRub(t.deposit)}` : null,
+    // 0 — без депозита (как у депозита VIP), а не «депозит 0 ₽».
+    t.deposit === null ? null : t.deposit === 0 ? "без депозита" : `депозит ${formatRub(t.deposit)}`,
     t.prepayment !== null ? `предоплата ${formatRub(t.prepayment)}` : null,
     t.note,
   ].filter(Boolean).join(" · ");

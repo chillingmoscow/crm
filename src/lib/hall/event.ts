@@ -44,3 +44,14 @@ export function eventTermsInput(d: EventTermsDraft): { deposit: number | null; p
   if (deposit === undefined || prepayment === undefined) return null;
   return { deposit, prepayment, note: d.note.trim() || null };
 }
+
+/**
+ * «Условия» изменили с другого устройства, пока открыта правка: новая база —
+ * живые значения; поля, которые хостес не трогала, берутся из них, введённое — её.
+ */
+export function rebaseTerms(
+  base: EventTermsDraft, mine: EventTermsDraft, live: EventTermsDraft,
+): { base: EventTermsDraft; mine: EventTermsDraft } {
+  const pick = (k: keyof EventTermsDraft) => (mine[k] === base[k] ? live[k] : mine[k]);
+  return { base: live, mine: { deposit: pick("deposit"), prepayment: pick("prepayment"), note: pick("note") } };
+}

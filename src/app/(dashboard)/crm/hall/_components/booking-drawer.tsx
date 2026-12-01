@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
@@ -10,7 +10,7 @@ import { EditDrawer } from "@/components/ui/edit-drawer";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import {
-  channelForContact, contactValid, dayLabel, DEFAULT_DURATION_MIN, defaultSelection, guestInput, keepSelection,
+  channelForContact, contactValid, dayLabel, DEFAULT_DURATION_MIN, guestInput, keepSelection, reentrySelection,
   rankTables, selectionProblem, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
 } from "@/lib/hall/booking";
 import { eventTermsInput, isEvent } from "@/lib/hall/event";
@@ -29,7 +29,7 @@ import {
 } from "./booking-step-details";
 import { BookingStepGuest } from "./booking-step-guest";
 import { friendsInHall } from "@/lib/hall/friends";
-import { BookingStepTables, SelectionSummary, TablesFooter } from "./booking-step-tables";
+import { BookingStepTables, FooterNote, SelectionSummary, TablesFooter } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { useHall, type BookingPrefill } from "./hall-context";
 import { firstName, guestCount } from "./table-card";
@@ -179,7 +179,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       // Стол с карточки или таймлайна, который не подходит, другим не подменяем:
       // шаг скажет «Стол N не подходит: …», выбирает хостес.
       if (first && prefilledTables) return kept.length ? kept : keepSelection(prefill.tableIds ?? [], ranking);
-      if (first) return kept.length ? kept : defaultSelection(ranking);
+      // Возврат на шаг (сменили время или гостей): один стол, который больше не подходит, —
+      // лучший стол, как раньше; несколько столов (мероприятие) — снимаются только занятые.
+      if (first) return reentrySelection(ids, ranking);
       return kept.length === ids.length ? ids : kept;
     });
   }, [step, ranking, created, prefilledTables, prefill.tableIds]);
@@ -326,10 +328,12 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         // Новая ревизия — сразу в бронь панели: депозит и повтор идут от неё.
         setCreated((c) => (c ? { ...c, revision } : c));
       }
-      // «Условия» мероприятия — после деталей, если что-то заполнено.
-      if (terms && (terms.deposit !== null || terms.prepayment !== null || terms.note !== null)) {
+      // «Условия» мероприятия — после деталей: если что-то заполнено или уже записанное
+      // очистили (тогда уходят пустые значения и стирают записанное).
+      if (terms) {
         const termsJson = JSON.stringify(terms);
-        if (sentTerms.current !== termsJson) {
+        const filled = terms.deposit !== null || terms.prepayment !== null || terms.note !== null;
+        if ((filled || sentTerms.current !== null) && sentTerms.current !== termsJson) {
           const key = `terms:${created.id}:${revision}:${termsJson}`;
           const res = await hall.apply(await reservationCommand("terms", { id: created.id, revision, request: requestFor(key), input: terms }));
           revision = res.revision;
@@ -394,6 +398,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     return pre ? `Стол ${pre.code} · ${pre.name}` : "Как при приёме звонка: гость, время, стол";
   })();
 
+  const noteId = useId();
   const footer = (() => {
     if (step === 1) {
       return (
@@ -413,10 +418,11 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     }
     if (step === 3) {
       return (
-        <TablesFooter summary={ranking && <SelectionSummary tables={selectedTables} problem={problem} event />}>
+        <TablesFooter summary={<SelectionSummary id={noteId} tables={selectedTables} problem={ranking ? problem : null} event />}>
           <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(2)}><ChevronLeft />Назад</Button>
           <Button
             disabled={!ranking || problem !== null}
+            aria-describedby={problem ? noteId : undefined}
             status={pending ? "pending" : undefined}
             onClick={() => void create()}
           >
@@ -430,11 +436,20 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
         </TablesFooter>
       );
     }
+    // Неверная сумма в «Условиях»: «Готово» недоступно — строка над кнопками говорит почему.
+    const termsHint = event && depositInvalid ? "Проверьте сумму в «Условиях»" : null;
     return (
-      <>
+      <TablesFooter summary={<FooterNote id={noteId}>{termsHint && <span className="text-amber-700 dark:text-amber-400">{termsHint}</span>}</FooterNote>}>
         <Button variant="outline" disabled={pending} onClick={skip}>Пропустить</Button>
-        <Button disabled={depositInvalid} status={done ? "success" : pending ? "pending" : undefined} onClick={() => void finish()}>Готово</Button>
-      </>
+        <Button
+          disabled={depositInvalid}
+          aria-describedby={termsHint ? noteId : undefined}
+          status={done ? "success" : pending ? "pending" : undefined}
+          onClick={() => void finish()}
+        >
+          Готово
+        </Button>
+      </TablesFooter>
     );
   })();
 

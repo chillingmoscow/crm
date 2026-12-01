@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRightLeft, Check, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,7 @@ import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { dayLabel, keepSelection, rankTables, selectionProblem, shiftDayMinutes, tablesLabel, type TablePair, type TableRanking } from "@/lib/hall/booking";
-import { eventTermsInput, isEvent, type EventTerms, type EventTermsDraft } from "@/lib/hall/event";
+import { eventTermsInput, isEvent, rebaseTerms, type EventTerms, type EventTermsDraft } from "@/lib/hall/event";
 import { dayOccupancy, type HallDay, type HallDayReservation } from "@/lib/hall/map";
 import {
   EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
@@ -17,7 +17,7 @@ import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { WizardSteps } from "./booking-drawer";
 import { CarsPicker, EMPTY_TERMS, EventTermsSection } from "./booking-step-details";
-import { BookingStepTables, SelectionSummary, TablesFooter } from "./booking-step-tables";
+import { BookingStepTables, FooterNote, SelectionSummary, TablesFooter } from "./booking-step-tables";
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
@@ -176,6 +176,8 @@ export function useReservationEdit({
   // «Условия» мероприятия: как в резерве при открытии правки и как введены сейчас.
   const [termsBase, setTermsBase] = useState<EventTermsDraft>(EMPTY_TERMS);
   const [terms, setTerms] = useState<EventTermsDraft>(EMPTY_TERMS);
+  // «Условия» резерва, которые форма уже видела: изменились с другого устройства — переносим.
+  const seenTerms = useRef<string | null>(null);
 
   const begin = useCallback(() => {
     // Страница перезагрузилась на новую версию посреди правки этой брони — открыть
@@ -191,6 +193,7 @@ export function useReservationEdit({
       setAddedCars(d.addedCars);
       setCarsToGuest(d.carsToGuest);
       setTermsBase(d.termsBase ?? termsDraftOf(r.eventTerms));
+      seenTerms.current = JSON.stringify(d.termsBase ?? termsDraftOf(r.eventTerms));
       setTerms(d.terms ?? d.termsBase ?? termsDraftOf(r.eventTerms));
       setStep(d.step);
       setError(null);
@@ -206,6 +209,7 @@ export function useReservationEdit({
     setCarsToGuest(false);
     setTermsBase(termsDraftOf(r.eventTerms));
     setTerms(termsDraftOf(r.eventTerms));
+    seenTerms.current = JSON.stringify(termsDraftOf(r.eventTerms));
     setStep(1);
     setError(null);
     setNotice(null);
@@ -236,6 +240,19 @@ export function useReservationEdit({
     setError(null);
     setNotice(theirsText(taken, kept));
   }, [active, gone, pending, base, when, tableIds, r, screenDate, onClosed]);
+
+  // «Условия» изменили с другого устройства, пока открыта правка: нетронутые поля —
+  // новые значения, введённое хостес остаётся её; сравнение и отправка — от новых.
+  const liveTerms = useMemo(() => termsDraftOf(r.eventTerms), [r.eventTerms]);
+  useEffect(() => {
+    if (!active || !base) return;
+    const key = JSON.stringify(liveTerms);
+    if (seenTerms.current === key) return;
+    seenTerms.current = key;
+    const next = rebaseTerms(termsBase, terms, liveTerms);
+    setTermsBase(next.base);
+    setTerms(next.mine);
+  }, [active, base, liveTerms, termsBase, terms]);
 
   // Другой день: его столы и брони читаем при входе на шаг «Стол».
   const [other, setOther] = useState<{ date: string; day: HallDay } | null>(null);
@@ -302,6 +319,9 @@ export function useReservationEdit({
   const termsChanged = !!termsInput && Object.keys(termsInput).length > 0;
   const anyChange = changed || carsChanged || termsChanged;
   const problem = when && ranking ? selectionProblem(selected, ranking, when.partySize) : null;
+  // Почему «Сохранить»/«Продолжить» недоступны: неверная сумма в «Условиях».
+  const termsHint = termsInput ? null : "Проверьте сумму в «Условиях»";
+  const noteId = useId();
   // Номера видно только с правом на подробности гостя (как в мини-карточке).
   const showCars = day.canSeeDetails;
   const carChips = [...new Set([...(r.guest?.cars ?? []), ...r.cars, ...addedCars])];
@@ -421,25 +441,32 @@ export function useReservationEdit({
             prefillMiss={miss}
           />
         )}
+        {/* Резерв стал мероприятием в этой же правке (выбрали 2+ стола) — «Условия» сразу здесь. */}
+        {step === 2 && when && event && <EventTermsSection value={terms} onChange={setTerms} />}
       </div>
     ),
     footer: step === 1 ? (
-      <>
+      <TablesFooter summary={<FooterNote id={noteId}>{termsHint && <span className="text-amber-700 dark:text-amber-400">{termsHint}</span>}</FooterNote>}>
         <Button variant="ghost" className="mr-auto" onClick={onBack}><ChevronLeft />Назад</Button>
         {/* Поменяли только машины или «Условия» — сохранить сразу, без шага «Стол». */}
         {(carsChanged || termsChanged) && !changed ? (
-          <Button disabled={!termsInput} status={pending ? "pending" : undefined} onClick={() => void save()}>
+          <Button disabled={!termsInput} aria-describedby={termsHint ? noteId : undefined} status={pending ? "pending" : undefined} onClick={() => void save()}>
             <Check />
             Сохранить
           </Button>
         ) : (
-          <Button disabled={!canTables || !termsInput} onClick={() => goStep(2)}>Продолжить</Button>
+          <Button disabled={!canTables || !termsInput} aria-describedby={termsHint ? noteId : undefined} onClick={() => goStep(2)}>Продолжить</Button>
         )}
-      </>
+      </TablesFooter>
     ) : (
-      <TablesFooter summary={ranking && <SelectionSummary tables={selected} problem={problem} event={r.channel !== "walk_in"} />}>
+      <TablesFooter summary={<SelectionSummary id={noteId} tables={selected} problem={(ranking ? problem : null) ?? termsHint} event={r.channel !== "walk_in"} />}>
         <Button variant="ghost" className="mr-auto" disabled={pending} onClick={() => goStep(1)}><ChevronLeft />Назад</Button>
-        <Button disabled={!anyChange || !ranking || problem !== null || !termsInput} status={pending ? "pending" : undefined} onClick={() => void save()}>
+        <Button
+          disabled={!anyChange || !ranking || problem !== null || !termsInput}
+          aria-describedby={problem || termsHint ? noteId : undefined}
+          status={pending ? "pending" : undefined}
+          onClick={() => void save()}
+        >
           <Check />
           Сохранить
         </Button>
@@ -539,6 +566,7 @@ export function useReservationMove({
   const current = tablesOf(day, r.tableIds);
   const selected = tablesOf(day, tableIds);
   const problem = selectionProblem(selected, ranking, r.partySize);
+  const noteId = useId();
   const seated = r.state === "seated";
   // Новый стол база занимает не раньше «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
   const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
@@ -589,9 +617,9 @@ export function useReservationMove({
       </div>
     ),
     footer: (
-      <TablesFooter summary={<SelectionSummary tables={selected} problem={selected.length ? problem : null} event={r.channel !== "walk_in"} />}>
+      <TablesFooter summary={<SelectionSummary id={noteId} tables={selected} problem={selected.length ? problem : null} event={r.channel !== "walk_in"} />}>
         <Button variant="ghost" className="mr-auto" disabled={pending} onClick={onBack}><ChevronLeft />Назад</Button>
-        <Button disabled={problem !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+        <Button disabled={problem !== null} aria-describedby={problem && selected.length ? noteId : undefined} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           <ArrowRightLeft />
           {!selected.length
             ? seated ? "Пересадить" : "Перенести"

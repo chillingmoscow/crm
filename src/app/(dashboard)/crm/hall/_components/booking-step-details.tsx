@@ -286,9 +286,10 @@ function DepositSection({
  */
 export function EventTermsSection({ value, onChange }: { value: EventTermsDraft; onChange: (next: EventTermsDraft) => void }) {
   const id = useId();
-  // Неверная сумма подсвечивается у своего поля.
-  const bad = (field: "deposit" | "prepayment") =>
-    eventTermsInput({ ...EMPTY_TERMS, [field]: value[field] }) === null || undefined;
+  // Неверная сумма — у своего поля: подсветка и текст «Проверьте сумму».
+  const bad = (field: "deposit" | "prepayment") => eventTermsInput({ ...EMPTY_TERMS, [field]: value[field] }) === null;
+  const badDeposit = bad("deposit");
+  const badPrepayment = bad("prepayment");
   return (
     <DrawerSection title="Условия">
       <div className="space-y-4">
@@ -300,9 +301,11 @@ export function EventTermsSection({ value, onChange }: { value: EventTermsDraft;
               inputMode="decimal"
               autoComplete="off"
               value={value.deposit}
-              aria-invalid={bad("deposit")}
+              aria-invalid={badDeposit ? true : undefined}
+              aria-describedby={badDeposit ? `${id}-deposit-error` : undefined}
               onChange={(e) => onChange({ ...value, deposit: e.target.value })}
             />
+            {badDeposit && <FieldError id={`${id}-deposit-error`} />}
           </div>
           <div>
             <label htmlFor={`${id}-prepayment`} className="mb-2 block text-sm font-medium">Предоплата, ₽</label>
@@ -311,10 +314,11 @@ export function EventTermsSection({ value, onChange }: { value: EventTermsDraft;
               inputMode="decimal"
               autoComplete="off"
               value={value.prepayment}
-              aria-invalid={bad("prepayment")}
-              aria-describedby={`${id}-prepayment-note`}
+              aria-invalid={badPrepayment ? true : undefined}
+              aria-describedby={badPrepayment ? `${id}-prepayment-error ${id}-prepayment-note` : `${id}-prepayment-note`}
               onChange={(e) => onChange({ ...value, prepayment: e.target.value })}
             />
+            {badPrepayment && <FieldError id={`${id}-prepayment-error`} />}
             <p id={`${id}-prepayment-note`} className="mt-2 text-xs text-muted-foreground">Только пометка — в счёт не уходит</p>
           </div>
         </div>
@@ -331,6 +335,11 @@ export function EventTermsSection({ value, onChange }: { value: EventTermsDraft;
       </div>
     </DrawerSection>
   );
+}
+
+/** Неверная сумма под полем «Условий» — те же слова, что у базы. */
+function FieldError({ id }: { id: string }) {
+  return <p id={id} className="mt-2 text-xs text-destructive">Проверьте сумму</p>;
 }
 
 /** «9 000» / «9000» → 9000; пусто или не число — null. */

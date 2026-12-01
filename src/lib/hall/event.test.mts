@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { eventTermsInput, isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE } from "./event.ts";
+import { eventTermsInput, rebaseTerms, isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE } from "./event.ts";
 
 test("мероприятие — резерв на 2+ стола, не посадка без резерва", () => {
   assert.equal(isEvent({ channel: "call", tableIds: ["a", "b"] }), true);
@@ -20,4 +20,11 @@ test("«Условия» из формы: пусто — null, суммы с п�
   assert.equal(eventTermsInput({ deposit: "абв", prepayment: "", note: "" }), null);
   assert.equal(eventTermsInput({ deposit: "", prepayment: "1000000000", note: "" }), null);
   assert.equal(eventTermsInput({ deposit: "", prepayment: "1.234", note: "" }), null);
+});
+
+test("«Условия» изменили с другого устройства: нетронутые поля — новые, введённое — своё", () => {
+  const base = { deposit: "", prepayment: "10 000", note: "Банкет" };
+  const mine = { deposit: "30 000", prepayment: "10 000", note: "Банкет" };
+  const live = { deposit: "", prepayment: "15 000", note: "Банкет" };
+  assert.deepEqual(rebaseTerms(base, mine, live), { base: live, mine: { deposit: "30 000", prepayment: "15 000", note: "Банкет" } });
 });

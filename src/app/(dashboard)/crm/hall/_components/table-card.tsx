@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, ScanFace, Timer, UserRound } from "lucide-react";
+import { Cake, Check, Clock, Gem, Hourglass, MessageSquare, PartyPopper, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -640,9 +640,23 @@ function GuestName({ guest, onOpen, event = false }: {
   );
 }
 
-/** Пометка «Мероприятие» у резерва на несколько столов: карточка стола, «Список», таймлайн. */
-export function EventMark({ className }: { className?: string }) {
-  return <StatusBadge tone="neutral" tip="Резерв на несколько столов" className={cn("shrink-0", className)}>Мероприятие</StatusBadge>;
+/**
+ * Пометка «Мероприятие» у резерва на несколько столов: карточка стола, «Список», таймлайн.
+ * `tip: false` — внутри элемента со своей подсказкой (плашка таймлайна): вложенная
+ * подсказка перехватила бы внешнюю. `icon` — значок перед словом: на короткой плашке
+ * слово ужимается, значок остаётся.
+ */
+export function EventMark({ className, tip = true, icon = false }: { className?: string; tip?: boolean; icon?: boolean }) {
+  return (
+    <StatusBadge
+      tone="neutral"
+      tip={tip ? "Резерв на несколько столов" : undefined}
+      icon={icon ? <PartyPopper aria-hidden /> : undefined}
+      className={cn("shrink-0", className)}
+    >
+      Мероприятие
+    </StatusBadge>
+  );
 }
 
 export function GuestMarks({ guest, late = false }: { guest: HallGuest; /** Показать и «часто опаздывает». */ late?: boolean }) {

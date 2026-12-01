@@ -41,13 +41,19 @@ import { processGuestQrStats } from "@/lib/guests/qr-stats";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-/** Ручное «Обновить базу» гостей вне ротации: если его ход занял дольше, полоса тика не
- * запускается и ротация не сдвигается (как после синка номенклатуры) — тик укладывается
- * в maxDuration, ни одна очередь не теряет свой ход. Время ручного хода входит в бюджет
- * полосы (LANE_BUDGET_MS): ручной ход и полоса вместе — не дольше ~25 секунд. */
-const MANUAL_GUEST_BUDGET_MS = 15000;
-/** Бюджет полосы тика (вместе с ручным ходом гостей). */
+/** Бюджет полосы тика: полосы с циклом и бюджетом (4–11) не начинают новую часть после
+ * него. Время ручного хода гостей входит в него — полоса получает остаток. */
 const LANE_BUDGET_MS = 25000;
+/** Меньше этого остатка полоса не начинается. Полосы 1–3 (месячный отчёт, допродажи,
+ * списания) — одиночные вызовы Quick Resto без проверки остатка, до 20 с на запрос
+ * (`AbortSignal.timeout(20000)`): с меньшим остатком тик вышел бы за maxDuration. */
+const LANE_MIN_MS = 15000;
+/** Ручное «Обновить базу» гостей вне ротации: ход дольше этого — полоса в этом тике не
+ * запускается и ротация не сдвигается (как после синка номенклатуры), ни одна очередь не
+ * теряет свой ход; короче — полоса получает остаток LANE_BUDGET_MS, не меньше LANE_MIN_MS.
+ * Сам ручной ход (одна часть чтения или сохранения) не прерывается: обычно 2–5 с, а запрос
+ * Quick Resto в нём ограничен 20 с. */
+const MANUAL_GUEST_BUDGET_MS = LANE_BUDGET_MS - LANE_MIN_MS;
 export async function POST(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret)
@@ -229,7 +235,7 @@ export async function POST(request: NextRequest) {
     const laneBudgetMs = Math.max(0, LANE_BUDGET_MS - manualElapsed);
     if (lane === 11) {
       // Статистика клиентов Quick Resto: накопления (чеки) и даты регистрации,
-      // один ход до ~25 секунд вместе с ручным ходом гостей (src/lib/guests/qr-stats.ts).
+      // один ход на остаток бюджета после ручного хода гостей (src/lib/guests/qr-stats.ts).
       try {
         const r = await processGuestQrStats({ budgetMs: laneBudgetMs });
         if (!r.idle) {
@@ -247,7 +253,7 @@ export async function POST(request: NextRequest) {
         );
       }
     } else if (lane === 10) {
-      // Фото блюд из Quick Resto: один ход до ~25 секунд вместе с ручным ходом гостей (dish-photo-sync.ts).
+      // Фото блюд из Quick Resto: один ход на остаток бюджета после ручного хода гостей (dish-photo-sync.ts).
       try {
         const r = await processDishPhotos({ deadlineMs: laneBudgetMs });
         if (!r.idle) {

@@ -9,6 +9,18 @@ export function guestReadLive(job: GuestConfiguration["job"] | undefined): boole
 
 const n = (v: number) => v.toLocaleString("ru-RU");
 
+/**
+ * Когда снова спросить о задании, мс от `now`: не чаще раза в 10 с, а если задание ждёт
+ * повтора после сбоя или паузы Quick Resto — к её концу (плюс секунда).
+ */
+export function guestReadPollDelay(job: GuestConfiguration["job"] | undefined, now: number = Date.now()): number {
+  const until = Math.max(
+    job?.retryAt ? Date.parse(job.retryAt) : 0,
+    job?.pausedUntil ? Date.parse(job.pausedUntil) : 0,
+  );
+  return Math.max(10000, Number.isFinite(until) && until > 0 ? until - now + 1000 : 0);
+}
+
 function format(d: Date, opts: Intl.DateTimeFormatOptions, timeZone?: string | null) {
   try {
     return new Intl.DateTimeFormat("ru-RU", { ...opts, ...(timeZone ? { timeZone } : {}) }).format(d);
@@ -36,7 +48,9 @@ export function venueTime(iso: string, timeZone?: string | null, now: Date = new
 /**
  * Строка состояния «Обновить базу»: «В очереди с 21:46» → «Читаю клиентов Quick Resto: 1 200 ·
  * проход 1/2» → «Сохраняю 2 000 из 5 753» → «Готово 21:56». `tone: "error"` — задание
- * закончилось ошибкой или ждёт повтора после сбоя. null — заданий ещё не было.
+ * закончилось ошибкой или ждёт повтора после сбоя. Quick Resto попросил подождать (429 в любой
+ * полосе подключения) — «Quick Resto просил подождать до 21:58»: задание ждёт, это не сбой.
+ * null — заданий ещё не было.
  */
 export function guestReadProgress(
   job: GuestConfiguration["job"] | undefined,
@@ -56,6 +70,7 @@ export function guestReadProgress(
       text: `Повтор в ${at(job.retryAt)}${job.error ? `: ${job.error}` : ""}`,
       tone: "error",
     };
+  if (job.pausedUntil) return { text: `Quick Resto просил подождать до ${at(job.pausedUntil)}`, tone: "muted" };
   if (!job.started) return { text: `В очереди с ${at(job.queuedAt)}`, tone: "muted" };
   if (job.phase === "publish") {
     const saving = n(job.saving ?? job.cursor);

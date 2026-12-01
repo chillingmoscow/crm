@@ -67,10 +67,11 @@ import {
   type GuestFilters,
   type GuestConfiguration,
 } from "@/lib/guests/types";
-import { guestQrStatsLines, guestReadLive, guestReadProgress } from "@/lib/guests/read-progress";
+import { guestQrStatsLines, guestReadLive, guestReadPollDelay, guestReadProgress } from "@/lib/guests/read-progress";
 import {
   loadGuests as loadGuestsAction,
   guestConfiguration as guestConfigurationAction,
+  guestPhoneMatchCount as guestPhoneMatchCountAction,
   saveGuestRules as saveGuestRulesAction,
   readGuests as readGuestsAction,
 } from "./actions";
@@ -157,7 +158,7 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList; phoneMatches?: number }) {
+export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }: { initial: GuestList; phoneMatches?: number }) {
   // Право на подробности не меняется, пока открыт список: набор столбцов — постоянная ссылка.
   const st = useTableState({
     tableId: "crm.guests",
@@ -218,7 +219,18 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     [watchJob, setWatchJob] = useState<GuestConfiguration["job"]>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
-    [rulesReason, setRulesReason] = useState("");
+    [rulesReason, setRulesReason] = useState(""),
+    // Пары «Совпадений телефона» появляются после чтения Quick Resto: число перечитывается
+    // вместе со списком, когда задание закончилось, и раз в 4 минуты (только владельцу).
+    [phoneMatches, setPhoneMatches] = useState(initialPhoneMatches);
+  const refreshPhoneMatches = useCallback(() => {
+    if (!initial.canConfigure) return;
+    void guestPhoneMatchCountAction(initial.venueId)
+      .then((r) => {
+        if (r.ok) setPhoneMatches(r.data);
+      })
+      .catch(() => {});
+  }, [initial.canConfigure, initial.venueId]);
   /** Свежее состояние чтения из Quick Resto — в настройки, не трогая форму правил. */
   const patchConfig = useCallback((next: GuestConfiguration) => {
     setConfig((old) =>
@@ -315,16 +327,18 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refresh(filters);
-      if (initial.canConfigure)
+      if (initial.canConfigure) {
+        refreshPhoneMatches();
         void guestConfiguration(initial.venueId)
           .then((next) => {
             patchConfig(next);
             noticeJob(next.job);
           })
           .catch(() => {});
+      }
     }, 240000);
     return () => clearInterval(timer);
-  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob]);
+  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches]);
   const settingsDirty =
     !!config &&
     JSON.stringify(rules) !==
@@ -384,14 +398,15 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     }
   }
   // Владельцу: идёт ли уже «Обновить базу» (например, запущено до перезагрузки страницы) —
-  // чтобы обновить список, когда задание закончится.
+  // чтобы обновить список, когда задание закончится. Форму настроек этот ответ не трогает:
+  // её заполняет только открытие панели (`settings`), иначе ответ, пришедший позже открытия,
+  // на миг показал бы правила по умолчанию и затёр бы правку.
   useEffect(() => {
     if (!initial.canConfigure) return;
     let live = true;
     guestConfiguration(initial.venueId)
       .then((c) => {
         if (!live) return;
-        setConfig((old) => old ?? c);
         noticeJob(c.job);
       })
       .catch(() => {});
@@ -414,8 +429,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const schedule = (job: GuestConfiguration["job"]) => {
-      const retryIn = job?.retryAt ? Date.parse(job.retryAt) - Date.now() + 1000 : 0;
-      timer = setTimeout(() => void poll(), Math.max(10000, retryIn));
+      timer = setTimeout(() => void poll(), guestReadPollDelay(job));
     };
     const poll = async () => {
       if (stopped) return;
@@ -429,6 +443,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
           return schedule(next.job);
         }
         void refresh(filtersRef.current);
+        refreshPhoneMatches();
         if (!settingsOpenRef.current) {
           if (next.job?.state === "done") toast.success("База гостей обновлена");
           else if (next.job?.state === "error") toast.error(next.job.error ?? "Не удалось обновить базу гостей");
@@ -446,7 +461,7 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
       stopped = true;
       clearTimeout(timer);
     };
-  }, [jobLive, initial.venueId, refresh, applyJob]);
+  }, [jobLive, initial.venueId, refresh, applyJob, refreshPhoneMatches]);
   const progress = guestReadProgress(config?.job, config?.timezone);
   const qrLines = config?.checkedAt ? guestQrStatsLines(config.qrStats, config.rows, config.timezone) : [];
 
@@ -794,9 +809,9 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
             }}
             options={[
               { value: "", label: "Все гости" },
-              { value: "30", label: "Не был больше 30 дней" },
-              { value: "60", label: "Не был больше 60 дней" },
-              { value: "90", label: "Не был больше 90 дней" },
+              { value: "30", label: "30 дней и дольше" },
+              { value: "60", label: "60 дней и дольше" },
+              { value: "90", label: "90 дней и дольше" },
               { value: "never", label: "Не был ни разу" },
             ]}
           />
@@ -1010,11 +1025,35 @@ export function GuestsClient({ initial, phoneMatches = 0 }: { initial: GuestList
                     setSaving(true);
                     try {
                       await readGuests(initial.venueId);
-                      applyJob(await guestConfiguration(initial.venueId));
-                      toast.success("Обновление запущено");
                     } catch (e) {
                       toast.error(
                         e instanceof Error ? e.message : "Не удалось запустить",
+                      );
+                      setSaving(false);
+                      return;
+                    }
+                    // Задание уже в очереди: дальше — только его состояние. Не прочиталось —
+                    // это не сбой запуска: слежение начинается с «в очереди», опрос уточнит.
+                    toast.success("Обновление запущено");
+                    try {
+                      applyJob(await guestConfiguration(initial.venueId));
+                    } catch {
+                      setWatchJob((old) =>
+                        guestReadLive(old)
+                          ? old
+                          : {
+                              state: "pending",
+                              phase: "first",
+                              cursor: 0,
+                              error: null,
+                              queuedAt: new Date().toISOString(),
+                              started: false,
+                              read: null,
+                              total: null,
+                              saving: null,
+                              retryAt: null,
+                              finishedAt: null,
+                            },
                       );
                     } finally {
                       setSaving(false);

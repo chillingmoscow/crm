@@ -1,7 +1,9 @@
 -- Гости: правки по ревью владельца (миграция 474): «Последний визит» и «новый гость» по
 -- трём источникам (наши визиты, чеки Quick Resto, Notion), новые столбцы, фильтры и
 -- сортировки списка, статистика «Резервов» и поиск гостя, состояние чтения гостей и
--- ручное задание вне очереди. Всё откатывается.
+-- ручное задание вне очереди; правки комплексного ревью: разбор дат Notion, граница
+-- «давно не был», «Постоянный» неверного вида, прошлый визит по чекам, пауза Quick Resto.
+-- Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-list-review.sql
 begin;
@@ -54,9 +56,14 @@ declare u uuid;a uuid;va uuid;vb uuid;r uuid;m uuid;begin
  perform set_config('test.today',private.crm_venue_today(va)::text,true);
 end $$;
 
--- Дата Notion: ISO с поясом, дата без времени (полдень UTC), мусор, невозможная и будущая дата.
+-- Дата Notion: ISO с поясом, без пояса (московское время), дата без времени (полдень UTC)
+-- и «дд.мм.гггг», мусор, невозможная и будущая дата.
 do $$begin
- if private.crm_notion_ts('2025-11-25T23:14:00.000+00:00') is distinct from '2025-11-25T23:14:00Z'::timestamptz
+ if private.crm_notion_ts('2025-11-25T23:14:00.000') is distinct from '2025-11-25T20:14:00Z'::timestamptz
+  or private.crm_notion_ts('2025-11-25 23:14') is distinct from '2025-11-25T20:14:00Z'::timestamptz
+  or private.crm_notion_ts('20.02.2024') is distinct from '2024-02-20T12:00:00Z'::timestamptz
+  or private.crm_notion_ts('31.02.2024') is not null
+  or private.crm_notion_ts('2025-11-25T23:14:00.000+00:00') is distinct from '2025-11-25T23:14:00Z'::timestamptz
   or private.crm_notion_ts('2024-02-20T08:31:00.000-08:00') is distinct from '2024-02-20T16:31:00Z'::timestamptz
   or private.crm_notion_ts('2024-02-20') is distinct from '2024-02-20T12:00:00Z'::timestamptz
   or private.crm_notion_ts('вчера') is not null or private.crm_notion_ts('2024-13-45') is not null or private.crm_notion_ts('2024-02-30T10:00Z') is not null
@@ -133,6 +140,14 @@ declare a uuid:=current_setting('test.a')::uuid;g uuid:=current_setting('test.no
  update private.crm_guest_origins set data=jsonb_build_object('fields',jsonb_build_object('Последний визит','не помню'),
    'duplicates',jsonb_build_array(jsonb_build_object('fields',jsonb_build_object('Последний визит',to_char((now()-interval '100 days') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS".000+00:00"')))))
   where account_id=a and guest_id=g;
+ -- Сводка (rollup) списком — самая поздняя строка массива; нестроки массива пропускаются.
+ begin
+  update private.crm_guest_origins set data='{"fields":{"Последний визит":["2024-02-20","2024-05-01T10:00:00.000",7,null]}}' where account_id=a and guest_id=g;
+  if (select last_visit_at from private.crm_guest_origins where account_id=a and guest_id=g) is distinct from '2024-05-01T07:00:00Z'::timestamptz then raise exception 'notion rollup array';end if;
+  raise exception 'qa-notion-array-rollback';
+ exception when raise_exception then
+  if sqlerrm<>'qa-notion-array-rollback' then raise;end if;
+ end;
  -- Источник не Notion — без даты визита.
  insert into private.crm_guest_origins(account_id,guest_id,source,external_id,data)values(a,g,'glide','qa-lr-glide','{"fields":{"Последний визит":"2026-01-01"}}');
  if (select last_visit_at from private.crm_guest_origins where account_id=a and source='glide' and external_id='qa-lr-glide') is not null then raise exception 'glide got a visit date';end if;
@@ -190,16 +205,16 @@ declare x jsonb;r jsonb;t date:=current_setting('test.today')::date;begin
  x:=pg_temp.list();
  if x->>'total' is distinct from '8' then raise exception 'list total: %',x->'total';end if;
  r:=pg_temp.row_of(x,'Qr');
- if r->>'phone' is distinct from '+79160001122' or r->>'checks' is distinct from '3' or r->>'lastVisitAt' is distinct from (t-10)::text or (r->>'isNew')::boolean or (r->>'regular')::boolean then raise exception 'row Qr: %',r;end if;
+ if r->>'phone' is distinct from '+79160001122' or r->>'checks' is distinct from '3' or r->>'lastVisitAt' is distinct from (t-10)::text or (r->>'regular')::boolean or r?'isNew' then raise exception 'row Qr: %',r;end if;
  if r->'data'?'contacts' then raise exception 'list leaked contacts';end if;
  r:=pg_temp.row_of(x,'Notion');
  if r->>'phone' is distinct from '+79035557766' or r->'checks'<>'null' or r->>'lastVisitAt' is distinct from (t-100)::text then raise exception 'row Notion: %',r;end if;
  r:=pg_temp.row_of(x,'Res');
  if r->'phone'<>'null' or r->>'lastVisitAt' is distinct from (t-40)::text or r->'checks'<>'null' then raise exception 'row Res: %',r;end if;
  r:=pg_temp.row_of(x,'New');
- if r->>'checks' is distinct from '0' or r->'lastVisitAt'<>'null' or not (r->>'isNew')::boolean then raise exception 'row New: %',r;end if;
+ if r->>'checks' is distinct from '0' or r->'lastVisitAt'<>'null' then raise exception 'row New: %',r;end if;
  r:=pg_temp.row_of(x,'Cancelled');
- if r->>'checks' is distinct from '0' or r->'lastVisitAt'<>'null' or (r->>'isNew')::boolean then raise exception 'row Cancelled: %',r;end if;
+ if r->>'checks' is distinct from '0' or r->'lastVisitAt'<>'null' then raise exception 'row Cancelled: %',r;end if;
  r:=pg_temp.row_of(x,'Deleted');
  if r->'checks'<>'null' or r->>'lastVisitAt' is distinct from (t-5)::text then raise exception 'row Deleted (check in another venue): %',r;end if;
  if not (pg_temp.row_of(x,'Other')->>'regular')::boolean then raise exception 'row Other regular';end if;
@@ -229,6 +244,10 @@ declare x text;begin
  if x<>'New,Other,Silver' then raise exception 'never: %',x;end if;
  x:=pg_temp.names(pg_temp.list('{"p_has_notes":"true"}'));
  if x<>'Other' then raise exception 'has notes: %',x;end if;
+ -- Прежнее поле «Заметки» (не видно на странице гостя) — не заметка сотрудника.
+ update private.crm_guests set local_data=local_data||'{"note":"QA старая заметка"}' where id=current_setting('test.new')::uuid;
+ if pg_temp.names(pg_temp.list('{"p_has_notes":"true"}'))<>'Other' then raise exception 'old note counted as staff note';end if;
+ update private.crm_guests set local_data=local_data-'note' where id=current_setting('test.new')::uuid;
  if pg_temp.list('{"p_has_notes":"false"}')->>'total' is distinct from '7' then raise exception 'no notes';end if;
  x:=pg_temp.names(pg_temp.list('{"p_sort":"lastVisit","p_desc":"true"}'));
  if x<>'Deleted,Qr,Res,Notion,Cancelled,New,Other,Silver' then raise exception 'sort lastVisit desc: %',x;end if;
@@ -246,6 +265,27 @@ declare x text;begin
  if public.crm_guest_list(p_venue=>current_setting('test.va')::uuid,p_search=>'QA LR',p_group=>'',p_birthday=>'',p_archived=>false,p_page=>0,p_size=>25,p_sort=>'name',p_desc=>false)->>'total' is distinct from '8'
   or public.crm_guest_list(current_setting('test.va')::uuid,'QA LR','','',false,0,25,'name',false)->>'total' is distinct from '8' then raise exception 'old call';end if;
  raise notice 'PASS: list filters and sorts';
+end $$;
+
+-- «Давно не был 30 дней» — включительно: визит ровно 30 дней назад попадает, 29 — нет.
+-- «Постоянный» не булева вида (старый перенос) — «нет», список не падает.
+do $$
+declare x text;g uuid:=current_setting('test.res')::uuid;t date:=current_setting('test.today')::date;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ update public.reservations set business_date=t-30 where guest_id=g and state='finished' and not voided;
+ x:=pg_temp.names(pg_temp.list('{"p_absent":"30"}'));
+ if x<>'Cancelled,Notion,Res' then raise exception 'absent 30 boundary: %',x;end if;
+ update public.reservations set business_date=t-29 where guest_id=g and state='finished' and not voided;
+ x:=pg_temp.names(pg_temp.list('{"p_absent":"30"}'));
+ if x<>'Cancelled,Notion' then raise exception 'absent 30 after 29 days: %',x;end if;
+ update public.reservations set business_date=t-40 where guest_id=g and state='finished' and not voided;
+ update private.crm_guests set local_data=local_data||'{"regular":"да"}' where id=current_setting('test.oth')::uuid;
+ if pg_temp.list()->>'total' is distinct from '8' then raise exception 'list with string regular';end if;
+ if (pg_temp.row_of(pg_temp.list(),'Other')->>'regular')::boolean then raise exception 'string regular counted';end if;
+ if pg_temp.names(pg_temp.list('{"p_regular":"true"}'))<>'' then raise exception 'string regular in filter';end if;
+ if pg_temp.list('{"p_regular":"false"}')->>'total' is distinct from '8' then raise exception 'string regular not in «не постоянный»';end if;
+ update private.crm_guests set local_data=local_data||'{"regular":true}' where id=current_setting('test.oth')::uuid;
+ raise notice 'PASS: absent boundary and defensive regular';
 end $$;
 
 -- Без права на подробности: телефона нет, фильтр по заметкам — отказ, остальное — есть.
@@ -277,7 +317,7 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  perform pg_temp.as_user(current_setting('test.u'));
  j:=public.crm_guest_request(va);
  c:=public.crm_guest_configuration(va)->'job';
- if c->>'state' is distinct from 'pending' or not (c->>'manual')::boolean or c->>'queuedAt' is null or (c->>'started')::boolean
+ if c->>'state' is distinct from 'pending' or c?'manual' or (select created_by from private.crm_guest_jobs where id=j) is null or c->>'queuedAt' is null or (c->>'started')::boolean
   or c->>'read' is distinct from '0' or c->>'total' is distinct from '4' or c->'saving'<>'null' or c->'finishedAt'<>'null' then raise exception 'queued job: %',c;end if;
  if not public.crm_guest_manual_pending() then raise exception 'manual job not pending';end if;
  -- Пояс заведения и статистика клиентов Quick Resto: даты регистрации и проход чеков.
@@ -317,6 +357,15 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  c:=public.crm_guest_configuration(va)->'job';
  if c->>'retryAt' is null or c->>'error' is distinct from 'QA сбой' then raise exception 'retry job: %',c;end if;
  if public.crm_guest_manual_pending() then raise exception 'manual job waiting for retry is pending';end if;
+ -- Общая пауза Quick Resto (429 в другой полосе): задание не берётся, в настройках — до когда.
+ update private.crm_guest_jobs set next_retry_at=now() where id=j;
+ c:=public.crm_guest_configuration(va)->'job';
+ if c->'pausedUntil'<>'null' or not public.crm_guest_manual_pending() then raise exception 'paused without provider pause: %',c;end if;
+ update public.sales_settings set provider_retry_at=now()+interval '5 minutes' where venue_id=va;
+ c:=public.crm_guest_configuration(va)->'job';
+ if c->>'pausedUntil' is null or c->'retryAt'<>'null' or public.crm_guest_manual_pending() then raise exception 'provider pause: %',c;end if;
+ update public.sales_settings set provider_retry_at=null where venue_id=va;
+ if public.crm_guest_configuration(va)->'job'->'pausedUntil'<>'null' then raise exception 'pause cleared';end if;
  -- Готово.
  update private.crm_guest_jobs set state='done',cursor=0,payload='{}',last_error=null,updated_at=now() where id=j;
  c:=public.crm_guest_configuration(va)->'job';
@@ -325,8 +374,9 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  update private.crm_guest_jobs set state='done' where id=auto;
  update private.crm_guest_jobs set created_at=now()-interval '2 minutes' where id=j;
  auto:=private.crm_guest_enqueue(a,va,null);
- if (public.crm_guest_configuration(va)->'job'->>'manual')::boolean then raise exception 'auto job shown as manual';end if;
- if public.crm_guest_request(va)<>auto or not (public.crm_guest_configuration(va)->'job'->>'manual')::boolean then raise exception 'press did not make the waiting job manual';end if;
+ if (select created_by from private.crm_guest_jobs where id=auto) is not null then raise exception 'auto job has an author';end if;
+ if public.crm_guest_request(va)<>auto then raise exception 'press created another job';end if;
+ if (select created_by from private.crm_guest_jobs where id=auto) is distinct from current_setting('test.u')::uuid then raise exception 'press did not make the waiting job manual';end if;
  if (select count(*) from private.crm_guest_jobs where venue_id=va and state in('pending','running'))<>1 then raise exception 'second live job';end if;
  -- Нажатие во время идущего задания по расписанию — тоже ручное (оставшиеся части — вне очереди).
  update private.crm_guest_jobs set state='done' where id=auto;
@@ -353,7 +403,10 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  -- Тот же «последний визит» в списке и карточке: только чек Quick Resto и только Notion.
  if pg_temp.row_of(pg_temp.list(),'Qr')->>'lastVisitAt' is distinct from l->>'QA LR Qr' or pg_temp.row_of(pg_temp.list(),'Notion')->>'lastVisitAt' is distinct from l->>'QA LR Notion' then raise exception 'list and card differ';end if;
  -- Раньше p_before: чек t-10 не раньше t-10 — берётся прежний одобренный (t-30), отменённый t-15 — нет;
- -- Notion t-100 раньше; резерв t-40 раньше.
+ -- Notion t-100 раньше; резерв t-40 раньше. Поздняя операция того же чека t-30 (списание
+ -- бонусов t-12) время чека не сдвигает: чек — по самой ранней его APPROVED-операции.
+ insert into private.crm_guest_qr_checks(account_id,venue_id,tran_id,order_id,qr_id,reg_time,total,approved)values
+  (a,va,'qa-lr-4',99003,990000101,(t-12+time '20:00') at time zone (select tz from private.crm_hall_clock(va)),0,true);
  x:=public.crm_guest_visit_extras(va,ids,t-10);
  select jsonb_object_agg(g.local_data->>'name',e->'lastVisit') into l from jsonb_array_elements(x->'guests') e join private.crm_guests g on g.id=(e->>'id')::uuid;
  if l->>'QA LR Qr' is distinct from (t-30)::text or l->>'QA LR Notion' is distinct from (t-100)::text or l->>'QA LR Res' is distinct from (t-40)::text or l->'QA LR Deleted'<>'null' then raise exception 'card before: %',l;end if;
@@ -395,10 +448,13 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  -- Сегодняшняя посадка без резерва-визита в прошлом: в списке и в сводке — сегодня.
  d:=public.crm_guest_detail(va,current_setting('test.res')::uuid);
  if d->>'lastVisitAt' is distinct from current_setting('test.today') or d->>'lastVisitAt' is distinct from pg_temp.row_of(pg_temp.list(),'Res')->>'lastVisitAt' then raise exception 'detail lastVisitAt today: %',d->'lastVisitAt';end if;
- -- Без права на подробности lastVisitAt есть, подробностей (qrStats, origins) — нет.
+ -- Без права на подробности lastVisitAt и чеки (число, первый и последний — рабочими датами)
+ -- есть, как в строке списка; регистрации в Quick Resto и источников — нет.
  perform pg_temp.as_user(current_setting('test.m'));
  d:=public.crm_guest_detail(va,g);
- if d->>'lastVisitAt' is distinct from '2026-10-21' or d?'qrStats' or d?'origins' or d->'data'?'contacts' then raise exception 'night detail without details: %',d-'history';end if;
+ if d->>'lastVisitAt' is distinct from '2026-10-21' or d?'origins' or d->'data'?'contacts'
+  or d->'qrStats'->>'lastCheckAt' is distinct from '2026-10-21' or d->'qrStats'->>'checks' is distinct from '1' or d->'qrStats'->'createdAt'<>'null'::jsonb then
+  raise exception 'night detail without details: %',d-'history';end if;
  raise notice 'PASS: guest dates are venue business dates';
 end $$;
 

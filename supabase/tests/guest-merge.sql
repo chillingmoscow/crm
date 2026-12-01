@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465), перенос отметок «Разные люди» при слиянии (474). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -184,6 +184,26 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if exists(select 1 from private.crm_guest_friends where account_id=a and(guest_a=d or guest_b=d)) then raise exception 'merge friends: drop still has friends';end if;
  if exists(select 1 from private.crm_guest_friends where account_id=a and guest_a=guest_b) then raise exception 'merge friends: self pair';end if;
  raise notice 'PASS: merge friends';
+end $$;
+
+-- merge «Разные люди» (474): отметки второго переходят к оставляемому — пара по порядку id,
+-- без пары с самим собой; уже отмеченная у оставляемого пара не дублируется; у второго
+-- отметок не остаётся.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;k uuid;d uuid;x uuid;y uuid;begin
+ k:=pg_temp.mk('{"name":"QA ND keep"}');d:=pg_temp.mk('{"name":"QA ND drop"}');x:=pg_temp.mk('{"name":"QA ND X"}');y:=pg_temp.mk('{"name":"QA ND Y"}');
+ insert into private.crm_guest_not_duplicates(account_id,guest_a,guest_b,decided_by,decided_at)values
+  (a,least(k,x),greatest(k,x),null,now()-interval '3 days'),(a,least(d,x),greatest(d,x),null,now()-interval '2 days'),
+  (a,least(k,d),greatest(k,d),null,now()-interval '1 day'),(a,least(d,y),greatest(d,y),current_setting('test.u')::uuid,'2026-11-01T10:00:00Z');
+ perform pg_temp.as_owner();
+ perform public.crm_guest_merge(va,k,d,gen_random_uuid());
+ if (select count(*) from private.crm_guest_not_duplicates where account_id=a and guest_a=least(k,x) and guest_b=greatest(k,x))<>1 then raise exception 'not dup: keep–X not once';end if;
+ if (select decided_at from private.crm_guest_not_duplicates where account_id=a and guest_a=least(k,x) and guest_b=greatest(k,x))>now()-interval '3 days' then raise exception 'not dup: keep–X decision replaced';end if;
+ if not exists(select 1 from private.crm_guest_not_duplicates where account_id=a and guest_a=least(k,y) and guest_b=greatest(k,y)
+   and decided_by=current_setting('test.u')::uuid and decided_at='2026-11-01T10:00:00Z') then raise exception 'not dup: drop–Y not moved with its decision';end if;
+ if exists(select 1 from private.crm_guest_not_duplicates where account_id=a and(guest_a=d or guest_b=d)) then raise exception 'not dup: drop still has pairs';end if;
+ if exists(select 1 from private.crm_guest_not_duplicates where account_id=a and guest_a=guest_b) then raise exception 'not dup: self pair';end if;
+ raise notice 'PASS: merge moves «Разные люди»';
 end $$;
 
 -- merge qr same venue: обе карточки связаны с Quick Resto в одном заведении — отказ, ничего не меняется.

@@ -320,6 +320,15 @@ declare a uuid:=current_setting('test.a')::uuid;v uuid;x jsonb;f1 jsonb;f2 jsonb
  x:=pg_temp.publish(v,jsonb_build_array(f1,f2));
  if x->>'skipped' is distinct from '1' or exists(select 1 from private.crm_guest_links where venue_id=v and qr_id=832) then raise exception 'after full pass: %',x;end if;
  if not private.crm_guest_qr_no_checks(v,832) then raise exception 'fresh pass: no checks expected';end if;
+ -- Чек был, но его отменили (ever_checked, чеков 0) — клиент наш гость: не «без чеков» (474).
+ begin
+  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,ever_checked)values((select account_id from public.venues where id=v),v,832,0,true)
+   on conflict(venue_id,qr_id) do update set checks=0,ever_checked=true;
+  if private.crm_guest_qr_no_checks(v,832) then raise exception 'ever checked client counted as without checks';end if;
+  raise exception 'qa-ever-checked-rollback';
+ exception when raise_exception then
+  if sqlerrm<>'qa-ever-checked-rollback' then raise;end if;
+ end;
  -- Неясная базовая группа: клиент с группой не пропускается, без группы — пропускается.
  if private.crm_guest_qr_skippable(v,832,7,private.crm_guest_qr_base_group('[{"id":7,"title":"A","discountPercent":0,"promotable":true,"threshold":0},{"id":9,"title":"B","discountPercent":0,"promotable":true,"threshold":0}]'))
   or not private.crm_guest_qr_skippable(v,832,null,null) then raise exception 'ambiguous base group';end if;
@@ -466,7 +475,9 @@ declare u uuid:=current_setting('test.u')::uuid;a uuid:=current_setting('test.a'
  insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(m,va,r,'active');
  perform set_config('request.jwt.claim.sub',m::text,true);perform set_config('app.ctx_ready','0',true);
  x:=public.crm_guest_detail(va,g);
- if x?'qrStats' or x->>'canDetails'<>'false' then raise exception 'qrStats without details permission: %',x;end if;
+ -- Чеки — факты визитов (474): видны и без права на подробности; регистрация в Quick Resto — нет.
+ if x->'qrStats'->>'checks'<>'3' or x->'qrStats'->>'lastCheckAt' is null or x->'qrStats'->'createdAt'<>'null'::jsonb or x->>'canDetails'<>'false' then
+  raise exception 'qrStats without details permission: %',x;end if;
  perform set_config('request.jwt.claim.sub','',true);
  raise notice 'PASS: guest detail shows Quick Resto registration and checks';
 end $$;

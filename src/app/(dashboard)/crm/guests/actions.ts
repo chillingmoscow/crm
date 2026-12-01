@@ -244,8 +244,11 @@ async function readGuestsImpl(venue: string) {
 }
 async function uploadGuestPhotoImpl(venue: string, form: FormData) {
   const s = await scope(venue);
-  const access = await s.db.rpc("crm_guest_list", { p_venue: s.venueId });
-  if (access.error || !(access.data as GuestList)?.canManage)
+  // То же условие, что canManage списка и карточки: менять гостей и видеть подробности.
+  // Права активного заведения одним запросом на всё дерево (list_my_permissions), а не
+  // расчёт списка гостей ради одного признака.
+  const perms = await getCachedPermissions();
+  if (!perms.includes("crm.manage_guests") || !perms.includes("crm.view_guest_details"))
     throw Error("Нет доступа к изменению гостей");
   const f = form.get("photo");
   if (!(f instanceof File) || f.size === 0 || f.size > 5242880)

@@ -42,8 +42,9 @@ function sourceRows(guest: GuestDetail): { label: string; value: string }[] {
 
 /**
  * Строки блока «Quick Resto»: регистрация клиента и его чеки в этом заведении — только
- * известные (статистика приходит с правом на подробности, число чеков и первый чек — когда
- * чеки прочитаны целиком). Даты — рабочие даты заведения, пояс их не сдвигает.
+ * известные. Чеки — факты визитов, их видит каждый, кто видит гостя; регистрация — только
+ * с правом на подробности. Число чеков и первый чек — когда чеки прочитаны целиком.
+ * Даты — рабочие даты заведения, пояс их не сдвигает.
  */
 function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
   const s = guest.qrStats;
@@ -103,7 +104,7 @@ export function GuestAside({
                 <SummaryRow label="Ближайший резерв">
                   {summary.next ? `${shortDate(summary.next.businessDate)}, ${summary.next.time}` : "—"}
                 </SummaryRow>
-                {summary.firstVisit && summary.firstVisit !== summary.lastVisit && (
+                {summary.firstVisit && summary.firstVisit.businessDate !== lastVisit && (
                   <SummaryRow label="Первый">{shortDate(summary.firstVisit.businessDate)}</SummaryRow>
                 )}
                 <SummaryRow label="Не пришли">
@@ -130,6 +131,13 @@ export function GuestAside({
           ) : (
             <p className="text-[13px] text-muted-foreground">Визитов пока не было</p>
           )}
+        </SummaryCard>
+      ) : lastVisit ? (
+        // Без доступа к «Резервам» — только дата последнего визита: её видно и в списке гостей.
+        <SummaryCard title="Визиты">
+          <dl className="flex flex-col gap-2">
+            <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
+          </dl>
         </SummaryCard>
       ) : null}
 

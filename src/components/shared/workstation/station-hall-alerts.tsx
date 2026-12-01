@@ -11,14 +11,17 @@ import { unwrapAction } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
 import { deploySafe } from "@/lib/deploy/client";
 import {
+  alertLateMinutes,
   hallAlertKey,
   hideAcked,
   hookahAlertText,
   orderMatchText,
+  serverClockOffset,
+  stationSeatErrorText,
   type HallAlerts,
   type OrderMatchAlert,
 } from "@/lib/hall/alerts";
-import { firstName } from "@/lib/hall/map";
+import { firstWord } from "@/lib/hall/guest-name";
 import { lateNeedsChoice } from "@/lib/hall/status";
 import { isNetworkOffline } from "@/lib/workstation/network";
 
@@ -40,19 +43,13 @@ const seatMatch = deploySafe(async (m: OrderMatchAlert, late: boolean | undefine
 
 const matchKey = (m: OrderMatchAlert) => hallAlertKey("order_match", m.reservationId, m.orderId);
 
-/** Опоздание по часам экрана — только для вопроса; записывает своё база. */
-function lateMinutes(startsAt: string): number {
-  const start = Date.parse(startsAt);
-  return Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 60_000)) : 0;
-}
-
 /** «HH:MM» → минуты дня (для текста окна опоздания). */
 function clockMin(time: string): number {
   const [h, m] = time.split(":").map(Number);
   return (h || 0) * 60 + (m || 0);
 }
 
-const EMPTY: HallAlerts = { hookah: [], matches: [] };
+const EMPTY: HallAlerts = { hookah: [], matches: [], now: null };
 
 /**
  * Напоминания станции из «Резервов» — карточки стопкой в правом нижнем углу, над
@@ -79,6 +76,8 @@ export function StationHallAlerts({
   // Отмеченные здесь, пока запись идёт: ответ, прочитанный до записи, их не вернёт.
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const seq = useRef(0);
+  // Насколько часы базы впереди часов устройства: опоздание — по времени базы.
+  const clockOffset = useRef(0);
   // Подсказки «это резерв?», по которым идёт посадка (кнопки заняты).
   const [seating, setSeating] = useState<ReadonlySet<string>>(() => new Set());
   // Открытый вопрос об опоздании; флаг в ref — двойное нажатие приходит раньше перерисовки.
@@ -91,7 +90,10 @@ export function StationHallAlerts({
     const my = ++seq.current;
     const res = await loadHallAlerts();
     // Сбой чтения — оставляем, что было: следующий опрос или пульс перечитает.
-    if (my === seq.current && res.ok) setAlerts(res.data);
+    if (my === seq.current && res.ok) {
+      clockOffset.current = serverClockOffset(res.data.now, Date.now());
+      setAlerts(res.data);
+    }
   }, []);
 
   const pulse = useStationVenuePulse();
@@ -172,7 +174,6 @@ export function StationHallAlerts({
   const seat = async (m: OrderMatchAlert, late: boolean | undefined): Promise<boolean> => {
     const key = matchKey(m);
     setFlag(setSeating, key, true);
-    clearError(key);
     try {
       const res = await seatMatch(m, late);
       setAlerts((a) => ({ ...a, matches: a.matches.filter((x) => x.reservationId !== m.reservationId) }));
@@ -180,12 +181,14 @@ export function StationHallAlerts({
       // Опоздание — то, что записала база; не записано — ни слова о нём.
       const lateMin = res.lateMin ?? 0;
       toast.success(
-        `${firstName(m.guest ? { name: m.guest } : null)} за ${where}${lateMin > 0 ? ` · опоздание ${lateMin} мин записано в историю` : ""}`,
+        `${firstWord(m.guest) ?? "Гости"} за ${where}${lateMin > 0 ? ` · опоздание ${lateMin} мин записано в историю` : ""}`,
       );
       void reload();
       return true;
     } catch (e) {
-      setErrors((prev) => ({ ...prev, [key]: errorText(e, "Не удалось посадить гостей") }));
+      // Карточка могла устареть (резерв изменили) — перечитать; текст — уведомлением, карточка может уйти.
+      toast.error(stationSeatErrorText(errorText(e, "Не удалось посадить гостей")));
+      void reload();
       return false;
     } finally {
       setFlag(setSeating, key, false);
@@ -195,7 +198,7 @@ export function StationHallAlerts({
   /** «Да, посадить»: опоздание больше 15 минут — сначала вопрос, как «Пришли» в «Резервах». */
   const confirmMatch = (m: OrderMatchAlert) => {
     if (seating.has(matchKey(m)) || lateFor) return;
-    const lateMin = lateMinutes(m.startsAt);
+    const lateMin = alertLateMinutes(m.startsAt, Date.now(), clockOffset.current);
     if (lateNeedsChoice(lateMin)) setLateFor({ m, lateMin });
     else void seat(m, undefined);
   };

@@ -13,6 +13,7 @@
 -- начало ближе ко времени открытия (среди резервов, где по этому заказу не ответили «Нет»).
 -- У резерва — одна подсказка за раз: по самому раннему заказу; «Нет» — покажется следующий.
 -- Пол гостя — из карточки («Мужской»/«Женский»), только для согласования «пришёл/пришла».
+-- В ответе и «now» базы: опоздание для вопроса при «Да, посадить» — по часам базы.
 --
 -- Прод: под supabase_admin (владелец функций «Резервов» и private.station_pulse_send):
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 486_hall_order_match.sql
@@ -68,7 +69,8 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
  from by_res m
  left join lateral(select private.crm_guest_data(g,p_venue) gd from private.crm_guests g where g.id=m.guest_id) g on true;
 
- return jsonb_build_object('hookah',hookah,'matches',matches);
+ -- now — «сейчас» базы: вопрос об опоздании на станции считается по нему, не по часам устройства.
+ return jsonb_build_object('hookah',hookah,'matches',matches,'now',now());
 end $$;
 revoke all on function public.crm_hall_alerts(uuid) from public,anon,service_role;
 grant execute on function public.crm_hall_alerts(uuid) to authenticated;

@@ -41,8 +41,7 @@ export type HallGuest = {
   friendIds: string[];
 };
 
-/** Имя гостя для уведомлений и окон — первое слово; без гостя — «гость». */
-export const firstName = (g: Pick<HallGuest, "name"> | null) => g?.name.split(" ")[0] || "гость";
+export { firstName } from "./guest-name.ts";
 export type GuestHit = HallGuest & {
   /** Телефон записан (сам номер — только с правом на подробности). */
   hasPhone: boolean;

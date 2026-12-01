@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hideAcked, hookahAlertText, orderMatchText, parseHallAlerts, type HallAlerts, type OrderMatchAlert } from "./alerts.ts";
+import {
+  alertLateMinutes,
+  hideAcked,
+  hookahAlertText,
+  orderMatchText,
+  parseHallAlerts,
+  serverClockOffset,
+  stationSeatErrorText,
+  type HallAlerts,
+  type OrderMatchAlert,
+} from "./alerts.ts";
 
 const base = { reservationId: "r1", time: "19:30", guest: "Анастасия Петрова", tables: ["8"], mix: "двойное яблоко" };
 
@@ -27,8 +37,8 @@ test("без столов — только гость", () => {
 });
 
 test("разбор ответа базы: лишнее и битое отбрасывается", () => {
-  assert.deepEqual(parseHallAlerts(null), { hookah: [], matches: [] });
-  assert.deepEqual(parseHallAlerts({ hookah: "x" }), { hookah: [], matches: [] });
+  assert.deepEqual(parseHallAlerts(null), { hookah: [], matches: [], now: null });
+  assert.deepEqual(parseHallAlerts({ hookah: "x" }), { hookah: [], matches: [], now: null });
   const raw = {
     hookah: [
       { reservationId: "r1", time: "19:30", guest: "Анастасия", tables: ["8", 9, null], mix: null, extra: 1 },
@@ -36,10 +46,12 @@ test("разбор ответа базы: лишнее и битое отбра�
       { reservationId: "r2", time: null },
     ],
     matches: [],
+    now: "2026-12-01T19:30:00+00:00",
   };
   assert.deepEqual(parseHallAlerts(raw), {
     hookah: [{ reservationId: "r1", time: "19:30", guest: "Анастасия", tables: ["8"], mix: null }],
     matches: [],
+    now: "2026-12-01T19:30:00+00:00",
   });
 });
 
@@ -47,6 +59,7 @@ test("отмеченные «Передал(а)» не возвращаются 
   const alerts: HallAlerts = {
     hookah: [base, { ...base, reservationId: "r2" }],
     matches: [],
+    now: null,
   };
   assert.deepEqual(hideAcked(alerts, new Set(["hookah:r1"])).hookah.map((a) => a.reservationId), ["r2"]);
   assert.equal(hideAcked(alerts, new Set()), alerts);
@@ -96,6 +109,29 @@ test("разбор «это резерв?»: поля совпадения, по
 });
 
 test("«Нет» на одном заказе не скрывает другой заказ того же резерва", () => {
-  const alerts: HallAlerts = { hookah: [], matches: [match, { ...match, orderId: 502 }] };
+  const alerts: HallAlerts = { hookah: [], matches: [match, { ...match, orderId: 502 }], now: null };
   assert.deepEqual(hideAcked(alerts, new Set(["order_match:r1:501"])).matches.map((m) => m.orderId), [502]);
+});
+
+test("опоздание для вопроса — по часам базы, целыми минутами между началами минут", () => {
+  const start = "2026-12-01T12:00:30.000Z";
+  const at = (iso: string) => Date.parse(iso);
+  // 12:16:05 по базе: 16 минут (как у посадки), а не floor(15:35) = 15.
+  assert.equal(alertLateMinutes(start, at("2026-12-01T12:16:05Z")), 16);
+  assert.equal(alertLateMinutes(start, at("2026-12-01T11:50:00Z")), 0);
+  // Часы устройства отстают на 2 минуты — считаем по базе.
+  const offset = serverClockOffset("2026-12-01T12:16:05Z", at("2026-12-01T12:14:05Z"));
+  assert.equal(offset, 120_000);
+  assert.equal(alertLateMinutes(start, at("2026-12-01T12:14:05Z"), offset), 16);
+  assert.equal(serverClockOffset(null, 1), 0);
+  assert.equal(alertLateMinutes("bad", 0), 0);
+});
+
+test("отказ базы на станции: вместо «Обновите зал» — «проверьте карточку ещё раз»", () => {
+  assert.equal(stationSeatErrorText("Резерв уже изменился. Обновите зал"), "Резерв уже изменился — проверьте карточку ещё раз");
+  assert.equal(
+    stationSeatErrorText("Резерв уже в другом состоянии. Обновите зал"),
+    "Резерв уже в другом состоянии — проверьте карточку ещё раз",
+  );
+  assert.equal(stationSeatErrorText("Нет права менять брони"), "Нет права менять брони");
 });

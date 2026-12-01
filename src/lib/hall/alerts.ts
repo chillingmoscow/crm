@@ -7,6 +7,8 @@
  * Когда пора, решает база; здесь — разбор ответа и текст плашки.
  */
 
+import { firstWord } from "./guest-name.ts";
+
 export type HookahAlert = {
   reservationId: string;
   /** Начало резерва по времени заведения, `HH:MM`. */
@@ -39,11 +41,16 @@ export type OrderMatchAlert = {
   tableCode: string;
 };
 
-export type HallAlerts = { hookah: HookahAlert[]; matches: OrderMatchAlert[] };
+export type HallAlerts = {
+  hookah: HookahAlert[];
+  matches: OrderMatchAlert[];
+  /** «Сейчас» базы на момент ответа (ISO) — опоздание считается по нему, не по часам устройства. */
+  now: string | null;
+};
 
 export type HallAlertKind = "hookah" | "order_match";
 
-const EMPTY: HallAlerts = { hookah: [], matches: [] };
+const EMPTY: HallAlerts = { hookah: [], matches: [], now: null };
 
 function obj(x: unknown): Record<string, unknown> | null {
   return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
@@ -83,13 +90,9 @@ export function parseHallAlerts(raw: unknown): HallAlerts {
       reservationId, revision, orderId, guest: str(a.guest), gender, time, startsAt, tables: strings(a.tables), tableCode,
     });
   }
-  return { hookah, matches };
+  return { hookah, matches, now: str(o.now) };
 }
 
-/** Имя для плашки — первое слово полного имени. */
-function firstName(guest: string | null): string {
-  return guest?.trim().split(/\s+/)[0] || "без имени";
-}
 
 /** «стол 8» / «столы 8, 9»; без столов — пусто. */
 function tablesText(tables: readonly string[]): string {
@@ -99,7 +102,7 @@ function tablesText(tables: readonly string[]): string {
 
 /** «Приготовить кальян к 19:30 — Анастасия, стол 8 · двойное яблоко». */
 export function hookahAlertText(a: Pick<HookahAlert, "time" | "guest" | "tables" | "mix">): string {
-  const who = [firstName(a.guest), tablesText(a.tables)].filter(Boolean).join(", ");
+  const who = [firstWord(a.guest) ?? "без имени", tablesText(a.tables)].filter(Boolean).join(", ");
   const mix = a.mix?.trim();
   return `Приготовить кальян к ${a.time} — ${who}${mix ? ` · ${mix}` : ""}`;
 }
@@ -109,7 +112,7 @@ export function hookahAlertText(a: Pick<HookahAlert, "time" | "guest" | "tables"
  * «пришёл(а)»; без имени — «пришли гости».
  */
 export function orderMatchText(m: Pick<OrderMatchAlert, "guest" | "gender" | "time" | "tableCode">): string {
-  const name = m.guest?.trim().split(/\s+/)[0];
+  const name = firstWord(m.guest);
   const who = !name ? "пришли гости" : `${m.gender === "female" ? "пришла" : m.gender === "male" ? "пришёл" : "пришёл(а)"} ${name}`;
   return `Похоже, ${who} (резерв на ${m.time}, стол ${m.tableCode})?`;
 }
@@ -126,7 +129,35 @@ export function hallAlertKey(kind: HallAlertKind, reservationId: string, orderId
 export function hideAcked(alerts: HallAlerts, hidden: ReadonlySet<string>): HallAlerts {
   if (hidden.size === 0) return alerts;
   return {
+    ...alerts,
     hookah: alerts.hookah.filter((a) => !hidden.has(hallAlertKey("hookah", a.reservationId))),
     matches: alerts.matches.filter((a) => !hidden.has(hallAlertKey("order_match", a.reservationId, a.orderId))),
   };
+}
+
+/**
+ * Опоздание к резерву для вопроса «Гости опоздали?» по часам базы — то же правило, что у
+ * посадки (`crm_reservation_command`, 479): целые минуты между началами минут, раньше — 0.
+ * `offsetMs` — насколько часы базы впереди часов устройства (из `now` ответа).
+ */
+export function alertLateMinutes(startsAt: string, deviceNowMs: number, offsetMs = 0): number {
+  const start = Date.parse(startsAt);
+  if (!Number.isFinite(start)) return 0;
+  const minute = (ms: number) => Math.floor(ms / 60_000);
+  return Math.max(0, minute(deviceNowMs + offsetMs) - minute(start));
+}
+
+/** Насколько часы базы впереди часов устройства; ответ без `now` — 0. */
+export function serverClockOffset(now: string | null, receivedAtMs: number): number {
+  const server = now ? Date.parse(now) : NaN;
+  return Number.isFinite(server) ? server - receivedAtMs : 0;
+}
+
+/**
+ * Отказ базы для станции: у «Резервов» он кончается на «Обновите зал», а на станции зала
+ * нет — «… — проверьте карточку ещё раз». Остальные тексты — как есть.
+ */
+export function stationSeatErrorText(text: string): string {
+  const m = /^(.*?)\.?\s*Обновите зал\.?$/.exec(text.trim());
+  return m && m[1] ? `${m[1]} — проверьте карточку ещё раз` : text;
 }

@@ -1,11 +1,11 @@
 "use server";
 
-import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient, getCachedUser } from "@/lib/supabase/server";
+import { seatAlertRequest } from "@/lib/hall/request-key";
 import { parseHallAlerts, type HallAlertKind, type HallAlerts, type OrderMatchAlert } from "@/lib/hall/alerts";
 import { payoutRow, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { stationVenue } from "@/lib/workstation/station-day";
@@ -95,17 +95,6 @@ export async function ackHallAlert(reservationId: string, kind: HallAlertKind, o
     });
     if (error) throw new Error(error.message);
   }, "Не удалось отметить");
-}
-
-/**
- * Ключ запроса посадки из подсказки: `seat-alert:<резерв>:<ревизия>` и тот, кто вошёл.
- * Один и тот же на повтор (обрыв сети, перезагрузка при выкатке) — база вернёт прежний
- * ответ, а не «резерв изменился»; у другого сотрудника — свой.
- */
-function seatAlertRequest(reservationId: string, revision: number, userId: string): string {
-  const h = createHash("sha256").update(`seat-alert:${reservationId}:${revision}:${userId}`).digest("hex");
-  // Вид UUID v5 (версия и вариант), чтобы ключ проходил любые проверки формата.
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
 const seatAlertSchema = z.object({ reservationId: z.string().uuid(), revision: z.number().int().min(1) });

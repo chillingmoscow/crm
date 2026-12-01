@@ -188,6 +188,7 @@ declare va uuid:=current_setting('test.va')::uuid;r20 uuid;r40 uuid;rp uuid;rs u
   or (x->>'startsAt')::timestamptz<>t0+interval '20 minutes'
   or x->>'time'<>to_char((t0+interval '20 minutes') at time zone 'Europe/Moscow','HH24:MI') then
   raise exception 'Match fields wrong: %',x;end if;
+ if (public.crm_hall_alerts(va)->>'now')::timestamptz is distinct from now() then raise exception 'Alerts must carry the database now';end if;
  if pg_temp.match(r40) is not null then raise exception 'Order 40 min before start matched';end if;
  if pg_temp.match(rp) is not null then raise exception 'Order after reservation end matched';end if;
  if pg_temp.match(rs) is not null then raise exception 'Seated reservation matched';end if;

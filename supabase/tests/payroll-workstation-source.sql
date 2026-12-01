@@ -1,4 +1,4 @@
--- Отметки рабочей станции в табеле и переход с Quick Resto (миграция 468). Всё откатывается.
+-- Отметки рабочей станции в табеле и переход с Quick Resto (миграция 470). Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/payroll-workstation-source.sql
 begin;
 create function pg_temp.fails(q text,pat text) returns void language plpgsql as $f$

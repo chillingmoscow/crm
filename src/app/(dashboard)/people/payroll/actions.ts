@@ -165,7 +165,7 @@ async function loadPayrollData(
   const single = employeeUserId !== undefined;
   const employeesRequest = (async () => {
     // ПИН подменного (и журнал заведения в Quick Resto, где он тоже есть) пользователю не
-    // читается (470): строки — его клиентом под RLS, ПИН — сервером, и в браузер он уходит
+    // читается (472): строки — его клиентом под RLS, ПИН — сервером, и в браузер он уходит
     // только тому, кто меняет данные сотрудников (как в списке сотрудников).
     let query = s.db
       .from<PayrollData["employees"]>("payroll_employees")
@@ -750,7 +750,7 @@ async function queueDecidedDays(
   if (dates.length) await queuePayroll(s.accountId, s.venueId, dates);
 }
 /**
- * Колонки payroll_employees, открытые пользователю (470): все, кроме ПИНа подменного и журнала Quick Resto.
+ * Колонки payroll_employees, открытые пользователю (472): все, кроме ПИНа подменного и журнала Quick Resto.
  * Список ручной: новую колонку payroll_employees добавить и сюда, и в её миграции —
  * `grant select (<колонка>) on public.payroll_employees to anon, authenticated` (иначе «Зарплата»
  * её не увидит, а `select("*")` пользовательским клиентом падает с permission denied).

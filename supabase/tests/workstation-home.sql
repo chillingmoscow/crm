@@ -231,7 +231,7 @@ do $$declare c record;d date:=pg_temp.d();late uuid;prev uuid;draft uuid;other u
  raise notice 'PASS: shift';
 end $$;
 
--- Смена сейчас: отметки «Отметить приход» (469) видны сразу, без загрузки дня в табель.
+-- Смена сейчас: отметки «Отметить приход» (471) видны сразу, без загрузки дня в табель.
 do $$declare c record;d date:=pg_temp.d();r jsonb;late uuid;eh uuid;ek uuid;pm uuid;kshift uuid;kearly uuid;begin
  select * into c from private.crm_hall_clock(pg_temp.id('vh'));
  select id into late from public.schedule_shifts where venue_id=pg_temp.id('vh') and title='QA вечер';

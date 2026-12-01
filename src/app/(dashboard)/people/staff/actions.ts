@@ -295,7 +295,7 @@ export async function changeStaffDocument(input: {
 }
 
 // ПИН кассы и рабочей станции — venue-specific, лежит на UVR. Не из 4 цифр или занятый в
-// заведении база не примет (467): её текст («Этот ПИН уже занят в заведении») — как есть.
+// заведении база не примет (469): её текст («Этот ПИН уже занят в заведении») — как есть.
 export async function updateStaffTerminalPin(
   uvrId: string,
   pin: string | null,
@@ -1083,7 +1083,7 @@ export async function restoreStaff(
   uvrId: string
 ): Promise<{ error: string | null; warning?: string | null }> {
   const supabase = await createClient();
-  // ПИН до возврата: если его за это время выдали другому, база (467) сбросит его при
+  // ПИН до возврата: если его за это время выдали другому, база (469) сбросит его при
   // возврате — тогда предупреждаем. Читаем ключом сервиса: ПИН не в пользовательском доступе.
   const admin = asLooseDb(createAdminClient());
   const pinOf = async () =>

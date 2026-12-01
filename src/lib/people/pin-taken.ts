@@ -14,7 +14,7 @@ import { freePins } from "./pin";
 
 /**
  * ПИНы, занятые в заведении: действующие сотрудники (ПИН кассы в заведении) и действующие
- * подменные (ПИН, выданный для Quick Resto). Тот же круг, что проверяют триггеры 467.
+ * подменные (ПИН, выданный для Quick Resto). Тот же круг, что проверяют триггеры 469.
  */
 export async function venueTakenPins(venueId: string, db: LooseDb = asLooseDb(createAdminClient())) {
   const [staff, casual] = await Promise.all([

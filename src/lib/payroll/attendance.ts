@@ -56,7 +56,7 @@ export function attendanceRuleAtDate(rules:AttendanceRule[],employeeId:string,da
 export function attendanceSourceAtDate(rules:AttendanceRule[],employeeId:string,date:string,stationMarksFrom:string|null|undefined):AttendanceSource {
  return attendanceRuleAtDate(rules,employeeId,date)?.source??(stationMarksFrom&&date>=stationMarksFrom?"workstation":"quickresto");
 }
-/** Номера строк табеля из отметок рабочей станции начинаются отсюда (миграция 467). */
+/** Номера строк табеля из отметок рабочей станции начинаются отсюда (миграция 469). */
 export const STATION_FACT_MIN = 9_000_000_000_000_001;
 export const isStationFact = (externalId: number) => externalId >= STATION_FACT_MIN;
 // A casual worker with a personal Quick Resto code clocks in like staff: the
@@ -250,8 +250,8 @@ export function stationAttendance(
     const e = employees.find((person) => person.id === m.employee_id)!;
     const sameDay = ownShifts(e, shifts).filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date);
     const at = Date.parse(m.marked_at);
-    // Окно отметки станции — [начало − 4 ч, конец), как при самой отметке (467), в «Смене
-    // сейчас» (469) и shift-arrival.ts. Отметка в конце смены или позже к ней не относится:
+    // Окно отметки станции — [начало − 4 ч, конец), как при самой отметке (469), в «Смене
+    // сейчас» (471) и shift-arrival.ts. Отметка в конце смены или позже к ней не относится:
     // это «Отметка без смены» на решение управляющего. Иначе строка табеля получила бы
     // приход позже ухода и загрузка дня упала бы на CHECK (ends_at >= starts_at).
     const near = (s: Shift) =>

@@ -1,6 +1,6 @@
 // ПИН кассы и рабочей станции: один на человека (сотрудник — user_venue_roles.terminal_pin,
 // подменный — payroll_employees.quickresto_pin). Ровно 4 цифры, уникален в заведении
-// (триггеры миграции 467). Чистые функции — без базы, их проверяет `node --test`.
+// (триггеры миграции 469). Чистые функции — без базы, их проверяет `node --test`.
 
 /** ПИН, которым можно войти на станцию и отметить приход: ровно 4 цифры. */
 export function isStationPin(pin: string | null | undefined): pin is string {
@@ -65,7 +65,7 @@ export function peopleWithoutPin(input: {
 
 /**
  * Предупреждение после возврата уволенного: его старый ПИН за это время выдали другому, и база
- * (467) сбросила ПИН при возврате. `null` — ПИН на месте или его не было.
+ * (469) сбросила ПИН при возврате. `null` — ПИН на месте или его не было.
  */
 export function restoredPinWarning(before: string | null | undefined, after: string | null | undefined): string | null {
   return before && !after

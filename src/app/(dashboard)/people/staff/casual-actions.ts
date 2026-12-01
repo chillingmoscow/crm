@@ -165,7 +165,7 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
   const venue = await supabase.rpc("get_active_venue_id");
   const venueId = venue.data as string | null;
   if (!venueId) return { userId: null, issuedPin: null, notice: null, error: "Не выбрано заведение" };
-  // ПИН и журнал заведения в Quick Resto пользователю не читаются (470) — сервером, за
+  // ПИН и журнал заведения в Quick Resto пользователю не читаются (472) — сервером, за
   // проверкой прав выше и в пределах активного заведения.
   const [employee] = await Promise.all([
     asLooseDb(createAdminClient())
@@ -352,7 +352,7 @@ export async function dismissCasualEmployee(input: {
 
 // ПИН подменного — тот, что выдан ему для Quick Resto: им же он входит в кассу и отмечается на
 // рабочей станции. Меняют те, кто меняет данные сотрудников (как ПИН штатного); в кассе его
-// меняют вручную. Занятый в заведении или не из 4 цифр отклоняет база (467) — её текст
+// меняют вручную. Занятый в заведении или не из 4 цифр отклоняет база (469) — её текст
 // показывается как есть. Значение ПИНа в журнал не пишется.
 //
 // Журнал заведения в Quick Resto хранит ПИН (шаг employee.pin): пока заведение не доведено,
@@ -370,7 +370,7 @@ export async function updateCasualPin(input: {
     const pin = input.pin?.trim() ?? "";
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — 4 цифры");
     // Право, заведение, аренда и журнал заведения в Quick Resto, «ПИН не изменился» и запись
-    // ПИНа вместе с шагом employee журнала — одной функцией под блокировкой строки (471).
+    // ПИНа вместе с шагом employee журнала — одной функцией под блокировкой строки (473).
     const supabase = await createClient();
     const { error } = await asLooseDb(supabase).rpc("payroll_casual_set_pin", {
       p_employee: employeeId,

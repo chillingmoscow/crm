@@ -60,7 +60,7 @@ type AttendanceRow = {
   ends_at: string | null;
 };
 type StationMarkRow = { shift_id: string | null; employee_id: string; business_date: string; marked_at: string };
-/** Строки табеля, которые означают приход (как в 469 `station_home_shift`). */
+/** Строки табеля, которые означают приход (как в 471 `station_home_shift`). */
 const ARRIVAL_STATUSES = new Set(["confirmed", "deviation", "open", "unplanned"]);
 type StaffRow = {
   user_id: string;

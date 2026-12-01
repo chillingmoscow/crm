@@ -15,12 +15,12 @@ const like = (pattern: string, code: string) =>
   ).test(code);
 const inCat = (cat: string, code: string) => categoriesToLikePatterns([cat]).some((p) => like(p, code));
 
-const SQL_467 = readFileSync(new URL("../../../supabase/migrations/467_station_checkin_marks.sql", import.meta.url), "utf8");
+const SQL_469 = readFileSync(new URL("../../../supabase/migrations/469_station_checkin_marks.sql", import.meta.url), "utf8");
 const FORMAT = readFileSync(new URL("./format.tsx", import.meta.url), "utf8");
 
-test("отметка прихода из 467: код и ключи details — те, что читает фраза", () => {
-  assert.ok(SQL_467.includes(`'${CHECK_IN_AUDIT_CODE}'`));
-  const details = /'payroll\.attendance\.checked_in'[\s\S]*?jsonb_build_object\(([^;]*?)\)\s*\n/.exec(SQL_467)?.[1] ?? "";
+test("отметка прихода из 469: код и ключи details — те, что читает фраза", () => {
+  assert.ok(SQL_469.includes(`'${CHECK_IN_AUDIT_CODE}'`));
+  const details = /'payroll\.attendance\.checked_in'[\s\S]*?jsonb_build_object\(([^;]*?)\)\s*\n/.exec(SQL_469)?.[1] ?? "";
   const keys = [...details.matchAll(/'([a-zA-Z]+)',/g)].map((m) => m[1]);
   assert.deepEqual(keys, ["markId", "shiftId", "stationId", "name"]);
   // Значение ПИНа в журнал не пишется.

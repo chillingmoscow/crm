@@ -224,7 +224,7 @@ export async function processPayrollDay() {
     const attendanceRules=await admin.from<import("./types").AttendanceRule[]>("payroll_attendance_rules").select("*").eq("account_id",accountId).eq("venue_id",venueId);
     if(attendanceRules.error) throw new Error(attendanceRules.error.message);
     for(const employee of employees) employee.attendance_source=attendanceSourceAtDate(attendanceRules.data??[],employee.id,date,settings.station_marks_from);
-    // Отметки прихода на рабочей станции за день (миграция 467). Пишутся мимо
+    // Отметки прихода на рабочей станции за день (миграция 469). Пишутся мимо
     // загрузки дня, поэтому читаются здесь и уходят в табель вместе с ней.
     const stationMarks=await admin.from<import("./types").StationMark[]>("payroll_station_marks")
       .select("fact_id,employee_id,business_date,shift_id,marked_at")

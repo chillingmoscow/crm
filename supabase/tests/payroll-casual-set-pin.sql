@@ -1,4 +1,4 @@
--- ПИН подменного: public.payroll_casual_set_pin (миграция 471). Всё откатывается.
+-- ПИН подменного: public.payroll_casual_set_pin (миграция 473). Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/payroll-casual-set-pin.sql
 begin;
 create function pg_temp.fails(q text,pat text) returns void language plpgsql as $f$

@@ -1,6 +1,6 @@
 -- Зарплата: отметки рабочей станции — источник прихода вместо Quick Resto.
 -- Дизайн — docs/superpowers/specs/2026-11-30-station-checkin-design.md (§2–§4, §6), план —
--- docs/superpowers/plans/2026-11-30-station-checkin.md (задача 2). Отметки — миграция 467.
+-- docs/superpowers/plans/2026-11-30-station-checkin.md (задача 2). Отметки — миграция 469.
 --
 -- Что меняется:
 --   * источник прихода 'workstation' (правила payroll_attendance_rules, сохранение источника);
@@ -28,7 +28,7 @@
 -- подаётся потоком, а настройка — первой строкой того же потока (одна сессия; `-c` вместе с
 -- `-f` здесь не годится: файл лежит не в контейнере, а `-c … -f -` psql выполняет по-разному
 -- в разных версиях):
---   { echo "set app.station_marks_from = '2026-12-02';"; cat supabase/migrations/468_payroll_workstation_source.sql; } \
+--   { echo "set app.station_marks_from = '2026-12-02';"; cat supabase/migrations/470_payroll_workstation_source.sql; } \
 --     | docker exec -i <контейнер БД> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1
 -- Пробный прогон — тем же потоком с `sed 's/^commit;$/rollback;/'` вместо `cat`.
 -- Без даты миграция падает, если есть хоть одна действующая станция (на чистой базе
@@ -53,7 +53,7 @@ alter table public.payroll_attendance_rules drop constraint payroll_attendance_r
  add constraint payroll_attendance_rules_source_check check(source in ('quickresto','schedule','excluded','workstation'));
 alter table public.payroll_settings add column station_marks_from date;
 comment on column public.payroll_settings.station_marks_from is
- 'С какого рабочего дня приход по умолчанию — отметки рабочей станции (миграция 468). null — Quick Resto.';
+ 'С какого рабочего дня приход по умолчанию — отметки рабочей станции (миграция 470). null — Quick Resto.';
 
 -- Генерируемый источник строки табеля. Выражение генерируемой колонки в PostgreSQL 15
 -- (прод) не меняется на месте — колонку пересоздаём; от неё ничего не зависит.
@@ -376,7 +376,7 @@ declare
 begin
   if raw is null then
     if exists(select 1 from private.workstations where status<>'revoked') then
-      raise exception 'Миграция 468: укажите дату перехода на отметки рабочей станции (первый полный рабочий день после выкатки) первой строкой потока: set app.station_marks_from = ''ГГГГ-ММ-ДД''; — см. шапку миграции';
+      raise exception 'Миграция 470: укажите дату перехода на отметки рабочей станции (первый полный рабочий день после выкатки) первой строкой потока: set app.station_marks_from = ''ГГГГ-ММ-ДД''; — см. шапку миграции';
     end if;
     raise notice 'Действующих рабочих станций нет — переход на отметки станции не нужен';
     return;

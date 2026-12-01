@@ -2,10 +2,10 @@
 -- по поясу заведения. План — docs/superpowers/plans/2026-11-30-station-checkin.md (задача 3).
 --
 -- 1. station_home_shift (тело из 463 — последняя версия в main и открытых PR на 30.11.2026).
--- Отметка станции (public.payroll_station_marks, 467) попадает в табель только при загрузке
--- рабочего дня (468). Пока день не перезагружен, «Смена сейчас» станции не видела бы прихода,
+-- Отметка станции (public.payroll_station_marks, 469) попадает в табель только при загрузке
+-- рабочего дня (470). Пока день не перезагружен, «Смена сейчас» станции не видела бы прихода,
 -- поэтому приход берётся и из табеля, и из самих отметок станции — самый ранний.
--- Правило одно для обоих источников и то же, что у зарплаты (467 ws_check_in_mark, 468,
+-- Правило одно для обоих источников и то же, что у зарплаты (469 ws_check_in_mark, 470,
 -- src/lib/payroll/attendance.ts) и у «Смены сейчас» главной (src/lib/home/shift-arrival.ts):
 -- отметка засчитывается смене, если она того же рабочего дня, время прихода в окне
 -- [начало смены − 4 ч, конец смены) и она либо привязана к этой смене, либо не привязана ни к
@@ -14,7 +14,7 @@
 -- другую смену (как в 463). Отметка без смены в 08:00 не делает «пришедшим» на смену в 19:00,
 -- а смену, передвинутую от отметки дальше чем на 4 часа, — тоже.
 --
--- 2. workstation_check_in (тело из 467) отдаёт ещё пояс заведения (timezone) — время отметки
+-- 2. workstation_check_in (тело из 469) отдаёт ещё пояс заведения (timezone) — время отметки
 -- на экране станции показывается по нему, а не по поясу по умолчанию.
 --
 -- Функции принадлежат supabase_admin: применять под ним (проверка в конце).
@@ -63,7 +63,7 @@ end $$;
 revoke all on function public.station_home_shift() from public,anon,service_role;
 grant execute on function public.station_home_shift() to authenticated;
 
--- «Отметить приход»: тело из 467, к ответу об отметке добавлен пояс заведения.
+-- «Отметить приход»: тело из 469, к ответу об отметке добавлен пояс заведения.
 create or replace function public.workstation_check_in(p_station uuid,p_key_hash text,p_pin text,p_ip text) returns jsonb
  language plpgsql security definer set search_path=public,pg_catalog as $$
 declare t jsonb;w private.workstations;n integer;p record;begin
@@ -106,16 +106,16 @@ grant execute on function public.workstation_check_in(uuid,text,text,text) to se
 do $$declare o name;f text;begin
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.station_home_shift()'::regprocedure;
  if not has_table_privilege(o,'public.payroll_station_marks','select') then
-  raise exception 'Владелец station_home_shift (%) не читает отметки станции: применяйте 469 под supabase_admin',o;end if;
+  raise exception 'Владелец station_home_shift (%) не читает отметки станции: применяйте 471 под supabase_admin',o;end if;
  foreach f in array array['private.ws_home_venue()','private.ws_day_bounds(uuid,date)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец station_home_shift (%) не может вызвать %: применяйте 469 под supabase_admin',o,f;end if;
+   raise exception 'Владелец station_home_shift (%) не может вызвать %: применяйте 471 под supabase_admin',o,f;end if;
  end loop;
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.workstation_check_in(uuid,text,text,text)'::regprocedure;
  foreach f in array array['public.workstation_touch(uuid,text,text,text,uuid)','private.ws_pin_people(uuid,text)',
   'private.ws_pin_fail(uuid,text)','private.ws_check_in_mark(uuid,uuid,uuid,boolean)','private.crm_hall_clock(uuid)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 469 под supabase_admin',o,f;end if;
+   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 471 под supabase_admin',o,f;end if;
  end loop;
  if has_function_privilege('anon','public.station_home_shift()','execute')
    or has_function_privilege('service_role','public.station_home_shift()','execute')

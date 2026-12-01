@@ -1,4 +1,4 @@
-// Отказ базы в ПИНе кассы (триггеры ПИНа, миграция 467): причина для пользователя или null,
+// Отказ базы в ПИНе кассы (триггеры ПИНа, миграция 469): причина для пользователя или null,
 // если ошибка о другом.
 export function pinRejectionReason(error: { message?: string } | null | undefined): string | null {
   const message = error?.message ?? "";

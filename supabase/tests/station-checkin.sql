@@ -1,4 +1,4 @@
--- Отметка прихода на рабочей станции и уникальность ПИНа (миграция 467). Всё откатывается.
+-- Отметка прихода на рабочей станции и уникальность ПИНа (миграция 469). Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/station-checkin.sql
 begin;
 create function pg_temp.fails(q text,pat text) returns void language plpgsql as $f$
@@ -152,7 +152,7 @@ do $$declare r jsonb;m public.payroll_station_marks;n bigint;begin
  r:=pg_temp.mark('5101');
  perform pg_temp.ok(r->>'status'='marked' and r->>'name'='Анна' and r->>'gender'='female' and (r->>'shiftId')::uuid=pg_temp.id('sh')
   and (r->>'markedAt')::timestamptz=date_trunc('milliseconds',now()),'staff mark: '||r::text);
- -- Пояс заведения (469): время отметки на экране — по нему.
+ -- Пояс заведения (471): время отметки на экране — по нему.
  perform pg_temp.ok(r->>'timezone'=(select tz from private.crm_hall_clock(pg_temp.id('vh'))),'staff mark timezone: '||r::text);
  select * into m from public.payroll_station_marks where employee_id=pg_temp.id('eh');
  perform pg_temp.ok(m.shift_id=pg_temp.id('sh') and m.station_id=pg_temp.id('w') and m.venue_id=pg_temp.id('vh') and m.account_id=pg_temp.id('a')

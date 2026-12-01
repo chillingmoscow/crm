@@ -33,7 +33,7 @@ create table public.payroll_station_marks(
  -- Смена, к которой относится приход; null — отметка без смены в графике. Удалили смену —
  -- отметка остаётся без смены.
  shift_id uuid references public.schedule_shifts(id) on delete set null,
- -- До миллисекунд: время прихода проходит через JS Date при загрузке дня (468).
+ -- До миллисекунд: время прихода проходит через JS Date при загрузке дня (470).
  marked_at timestamptz not null default date_trunc('milliseconds',now()),
  station_id uuid not null,
  -- Кто отметился (учётная запись); у подменного — null.
@@ -301,8 +301,8 @@ do $$declare f text;o name;begin
  foreach f in array array['public.workstation_touch(uuid,text,text,text,uuid)','private.ws_pin_fail(uuid,text)',
   'private.crm_venue_today(uuid)','private.ws_day_bounds(uuid,date)','private.payroll_attendance_source(uuid,date)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец функций отметки (%) не может вызвать %: применяйте 467 под supabase_admin',o,f;end if;
+   raise exception 'Владелец функций отметки (%) не может вызвать %: применяйте 469 под supabase_admin',o,f;end if;
  end loop;
  if not has_table_privilege(o,'auth.users','SELECT') then
-  raise exception 'У роли % нет SELECT на auth.users: применяйте 467 под supabase_admin',o;end if;
+  raise exception 'У роли % нет SELECT на auth.users: применяйте 469 под supabase_admin',o;end if;
 end $$;

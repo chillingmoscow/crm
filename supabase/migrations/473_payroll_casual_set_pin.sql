@@ -13,7 +13,7 @@
 --   * отказ, если подменного сейчас заводят (аренда), журнал заведения не доведён или ПИН уже
 --     не тот, что видел пользователь (p_expected_pin);
 --   * пишет quickresto_pin и, если в журнале есть шаг employee, его pin (jsonb_set) — чтобы
---     повтор заведения не вернул старый ПИН. Уникальность и формат проверяет триггер 467.
+--     повтор заведения не вернул старый ПИН. Уникальность и формат проверяет триггер 469.
 -- Значение ПИНа в журнал событий и в ошибки не пишется.
 -- Функцию создаёт supabase_admin: на проде применять под ним (`psql -1`, своих begin/commit нет).
 
@@ -33,7 +33,7 @@ begin
     and coalesce((e.quickresto_provisioning->>'complete')::boolean,false) is not true then
   raise exception 'Заведение подменного в Quick Resto не доведено — сначала завершите его, потом меняйте ПИН';
  end if;
- if e.quickresto_pin is distinct from nullif(p_expected_pin,'') then
+ if nullif(e.quickresto_pin,'') is distinct from nullif(p_expected_pin,'') then
   raise exception 'Подменного только что изменили (ПИН или заведение в Quick Resto) — обновите страницу и повторите';
  end if;
  if e.quickresto_pin is not distinct from p_pin then return;end if;
@@ -55,7 +55,7 @@ do $$declare o name;f text;begin
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.payroll_casual_set_pin(uuid,text,text)'::regprocedure;
  foreach f in array array['public.get_active_venue_id()','public.has_venue_permission(uuid,text)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец payroll_casual_set_pin (%) не может вызвать %: применяйте 471 под supabase_admin',o,f;end if;
+   raise exception 'Владелец payroll_casual_set_pin (%) не может вызвать %: применяйте 473 под supabase_admin',o,f;end if;
  end loop;
  if not has_table_privilege(o,'public.payroll_employees','select,update') then
   raise exception 'Владелец payroll_casual_set_pin (%) не меняет payroll_employees',o;end if;

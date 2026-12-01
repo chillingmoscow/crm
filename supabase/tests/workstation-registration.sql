@@ -51,7 +51,7 @@ declare o uuid;a uuid;va uuid;ha uuid;hk uuid;dr uuid;uh uuid:=gen_random_uuid()
   on conflict(id)do update set active_venue_id=excluded.active_venue_id,first_name=excluded.first_name,last_name=excluded.last_name;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(uh,va,ha,'active','8801'),
   (uk,va,hk,'active','8802'),(ud,va,dr,'active','8804'),(ub,va,ha,'active','8806');
- -- Совпавший ПИН — старые данные: триггер ПИНа (467) такое не пропустит, вставка в обход триггеров.
+ -- Совпавший ПИН — старые данные: триггер ПИНа (469) такое не пропустит, вставка в обход триггеров.
  set local session_replication_role=replica;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(uh2,va,ha,'active','8804');
  set local session_replication_role=origin;
@@ -475,7 +475,7 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  -- Любой неуспех идёт в счётчик: общий ПИН и «станция не нужна» тоже (иначе ответы
  -- подсказывают, чей ПИН).
  update auth.users set banned_until=null where id=pg_temp.id('ub');
- set local session_replication_role=replica; -- совпавший ПИН в обход триггера 467
+ set local session_replication_role=replica; -- совпавший ПИН в обход триггера 469
  update public.user_venue_roles set terminal_pin='8804' where user_id=pg_temp.id('ub');
  set local session_replication_role=origin;
  update public.user_venue_roles set fired_at=null,role_id=pg_temp.id('hk') where user_id=pg_temp.id('uh2');

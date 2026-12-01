@@ -146,7 +146,8 @@ const SOURCES: Record<AttentionKind, Source> = {
     const month = ctx.businessDay.slice(0, 7);
     // В начале месяца прошлый ещё может быть не закрыт — смотрим и его.
     const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
-    const result = await loadAttendanceAttention([previous, month]);
+    // Отметки станции без смены — отдельный пункт «Отметка без смены», здесь их не считаем.
+    const result = await loadAttendanceAttention([previous, month], { home: true });
     if (!result.ok) throw new Error(result.error);
     const due = result.data.filter((m) => m.count > 0);
     const count = due.reduce((sum, m) => sum + m.count, 0);

@@ -187,3 +187,43 @@ test("the default source switches to the station from the venue's transition dat
   }];
   assert.equal(attendanceSourceAtDate(explicit, "e", "2026-12-05", "2026-12-02"), "schedule");
 });
+
+test("a mark after the end of the only shift stays shiftless and never ends before it starts", () => {
+  // Смена 19:00–02:00; забыл отметиться и ввёл ПИН в 02:30 (тот же рабочий день).
+  const [late] = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T23:30:00.000Z" })],
+    [shift()], [staff], date, tz, hour);
+  assert.deepEqual([late.shift_id, late.status, late.ends_at, late.issue], [null, "unplanned", null, "Отметка без смены"]);
+  // Отметка ровно в конец смены — тоже без смены: окно [начало − 4 ч, конец).
+  const [atEnd] = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T23:00:00.000Z" })],
+    [shift()], [staff], date, tz, hour);
+  assert.equal(atEnd.status, "unplanned");
+});
+
+test("a shift moved earlier than its linked mark does not produce a confirmed row ending before it starts", () => {
+  // Отметка 19:07 привязана к смене, смену потом передвинули на 12:00–18:00.
+  const moved = shift({ starts_at: "2026-11-25T09:00:00.000Z", ends_at: "2026-11-25T15:00:00.000Z" });
+  const rows = stationAttendance([mark()], [moved], [staff], date, tz, hour);
+  for (const row of rows) {
+    assert.ok(!(row.status === "confirmed" && row.ends_at && Date.parse(row.ends_at) < Date.parse(row.starts_at)));
+  }
+  assert.deepEqual(rows.map((r) => [r.shift_id, r.status]), [[null, "unplanned"]]);
+});
+
+test("the shift mark says where the arrival is counted: station marks are not labelled Quick Resto", () => {
+  const ended = shift({ ends_at: "2026-11-25T20:00:00.000Z" });
+  // Нет отметки у того, кто отмечается на станции.
+  const none = applyScheduleReviews(reconcileAttendance([], [staff], [ended], date, tz, hour, []), [ended], [], date, null);
+  assert.equal(none.marks.s.markSource, "workstation");
+  assert.equal(none.marks.s.hasQuickResto, false);
+  // Отметка станции на другую смену дня: смена не связана, но отметка — со станции.
+  const other = shift({ id: "s2", starts_at: "2026-11-25T05:00:00.000Z", ends_at: "2026-11-25T08:00:00.000Z" });
+  const station = stationAttendance([mark({ shift_id: null, marked_at: "2026-11-25T05:10:00.000Z" })], [ended, other], [staff], date, tz, hour);
+  const linked = applyScheduleReviews(reconcileAttendance([], [staff], [ended, other], date, tz, hour, station), [ended, other], [], date, null);
+  assert.equal(linked.marks.s.state, "missing");
+  assert.equal(linked.marks.s.hasQuickResto, true);
+  assert.equal(linked.marks.s.markSource, "workstation");
+  // Тот, кто отмечается в Quick Resto, — по-прежнему «Quick Resto».
+  const qr = { ...staff, attendance_source: "quickresto" as const };
+  const qrNone = applyScheduleReviews(reconcileAttendance([], [qr], [ended], date, tz, hour, []), [ended], [], date, null);
+  assert.equal(qrNone.marks.s.markSource, "quickresto");
+});

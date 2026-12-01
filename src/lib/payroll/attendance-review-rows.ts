@@ -164,6 +164,20 @@ export function needsAttendanceReview(row: AttendanceReviewRow) {
   return !row.awaitingSource && !["confirmed", "ignored"].includes(row.status);
 }
 
+/**
+ * Отметка станции без смены, по которой ещё нет решения. На главной она — отдельный пункт
+ * «Отметка без смены» (shiftless-marks.ts), поэтому в «N выходов ждут проверки» не входит.
+ */
+export function isStationShiftlessMark(row: AttendanceReviewRow) {
+  return row.source === "workstation" && row.status === "unplanned" &&
+    !!row.attendance && !row.attendance.shift_id && !row.attendance.reviewed_by;
+}
+
+/** Счётчик главной «N выходов ждут проверки»: всё, что ждёт решения, кроме отметок без смены. */
+export function countsInAttendanceAttention(row: AttendanceReviewRow) {
+  return needsAttendanceReview(row) && !isStationShiftlessMark(row);
+}
+
 export type AttendanceDecision = "confirm" | "ignore";
 
 /**

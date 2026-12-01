@@ -55,6 +55,7 @@ export function StaffRestoreStatus({
           start(async () => {
             const result = await restoreStaff(uvrId);
             if (result.error) toast.error(result.error);
+            else if (result.warning) toast.warning(result.warning);
             else toast.success("Сотрудник восстановлен");
             router.refresh();
           })

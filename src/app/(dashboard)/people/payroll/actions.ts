@@ -4,7 +4,7 @@ import { payrollMonthRange } from "@/lib/payroll/month-range";
 import { slimOverviewAccrual } from "@/lib/payroll/accrual-slim";
 import { queuePayroll } from "@/lib/payroll/sync";
 import { normalizeOfficialExpected, type OfficialExpectedRow } from "@/lib/payroll/official-expected";
-import { attendanceReviewRows, needsAttendanceReview } from "@/lib/payroll/attendance-review-rows";
+import { attendanceReviewRows, countsInAttendanceAttention, needsAttendanceReview } from "@/lib/payroll/attendance-review-rows";
 import { validateRates, tipBatch, tipMatch } from "@/lib/payroll/calculate";
 import { validDate, addDays, businessDate } from "@/lib/sales/time";
 import type {
@@ -36,6 +36,7 @@ async function loadEmployeePayrollImpl(userId: string): Promise<PayrollData> {
  */
 async function loadAttendanceAttentionImpl(
   months: string[],
+  { home = false }: { home?: boolean } = {},
 ): Promise<{ month: string; count: number }[]> {
   const list = z.array(z.string().regex(/^\d{4}-\d{2}$/)).min(1).max(3).parse([...new Set(months)]).sort();
   const s = await scope();
@@ -80,7 +81,10 @@ async function loadAttendanceAttentionImpl(
   const closed = new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7)));
   return list.map((month) => ({
     month,
-    count: closed.has(month) ? 0 : attendanceReviewRows(input, month).filter(needsAttendanceReview).length,
+    count: closed.has(month) ? 0 : attendanceReviewRows(input, month)
+      // Главная показывает отметки станции без смены отдельным пунктом — там их не считаем
+      // второй раз; уведомления «Расписания» и «Зарплаты» совпадают со списком «На проверке».
+      .filter(home ? countsInAttendanceAttention : needsAttendanceReview).length,
   }));
 }
 
@@ -745,7 +749,12 @@ async function queueDecidedDays(
     );
   if (dates.length) await queuePayroll(s.accountId, s.venueId, dates);
 }
-/** Колонки payroll_employees, открытые пользователю (470): все, кроме ПИНа подменного и журнала Quick Resto. */
+/**
+ * Колонки payroll_employees, открытые пользователю (470): все, кроме ПИНа подменного и журнала Quick Resto.
+ * Список ручной: новую колонку payroll_employees добавить и сюда, и в её миграции —
+ * `grant select (<колонка>) on public.payroll_employees to anon, authenticated` (иначе «Зарплата»
+ * её не увидит, а `select("*")` пользовательским клиентом падает с permission denied).
+ */
 const PAYROLL_EMPLOYEE_COLUMNS =
   "id,account_id,venue_id,quickresto_id,name,local_user_id,role_name,model_id,hired_on,experience_offset_months,active,opening_balance,opening_confirmed,role_id,quickresto_guest_id,quickresto_bonus_account_id,casual,quickresto_lease_until,payout_schedule";
 
@@ -1247,8 +1256,8 @@ export async function loadPayrollOverview(month?: string) {
 export async function loadEmployeePayroll(userId: string) {
   return actionResult(() => loadEmployeePayrollImpl(userId), "Не удалось загрузить зарплату сотрудника");
 }
-export async function loadAttendanceAttention(months: string[]) {
-  return actionResult(() => loadAttendanceAttentionImpl(months), "Не удалось загрузить отметки на проверке");
+export async function loadAttendanceAttention(months: string[], options: { home?: boolean } = {}) {
+  return actionResult(() => loadAttendanceAttentionImpl(months, { home: options.home === true }), "Не удалось загрузить отметки на проверке");
 }
 export async function loadStatementExportData(month: string) {
   return actionResult(() => loadStatementExportDataImpl(month), "Не удалось подготовить выгрузку ведомости");

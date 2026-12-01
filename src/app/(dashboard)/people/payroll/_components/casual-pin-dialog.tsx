@@ -71,7 +71,7 @@ export function CasualPinDialog({
     setSaving(true);
     setError(null);
     try {
-      unwrapAction(await updateCasualPin({ employeeId, pin: trimmed }));
+      unwrapAction(await updateCasualPin({ employeeId, pin: trimmed, expectedPin: pin }));
       toast.success("ПИН сохранён. Поменяйте его и в кассе Quick Resto");
       onOpenChange(false);
       await onSaved();

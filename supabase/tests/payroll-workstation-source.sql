@@ -79,7 +79,13 @@ end $$;
 do $$declare n int;today date:=private.crm_venue_today(pg_temp.id('vw'));f date:=today+1;begin
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),f)='quickresto','before transition: quickresto');
  perform pg_temp.fails(format('select private.payroll_switch_to_station_marks(%L)',today),'Нужен первый полный рабочий день');
+ -- Правило «Quick Resto», заранее поставленное на дату после перехода, не возвращает кассу.
+ insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_at)
+  values(pg_temp.id('a'),pg_temp.id('vw'),pg_temp.id('ew'),'quickresto',f+10,'Будущее правило',now()-interval '1 day');
  n:=private.payroll_switch_to_station_marks(f);
+ perform pg_temp.ok(n=5,'transition rules: 4 from the date + 1 over the future quickresto rule, got '||n);
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),f+10)='workstation','future quickresto rule is overridden');
+ delete from public.payroll_attendance_rules where employee_id=pg_temp.id('ew') and valid_from=f+10;
  perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vw'))=f,'vw transition date');
  perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vn')) is null,'vn has no station');
  perform pg_temp.ok((select station_marks_from from public.payroll_settings where venue_id=pg_temp.id('vr')) is null,'vr station revoked');
@@ -104,6 +110,11 @@ end $$;
 
 -- Приём из кандидатов (private.payroll_hire_attendance_rules, его зовёт candidate_finish_hire).
 do $$declare h1 uuid;h2 uuid;h3 uuid;h4 uuid;begin
+ -- Владелец candidate_finish_hire (на проде может быть postgres) вызывает функцию приёма.
+ perform pg_temp.ok(has_function_privilege('postgres','private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid)','execute'),
+  'postgres can execute payroll_hire_attendance_rules');
+ perform pg_temp.ok(has_function_privilege((select pg_get_userbyid(proowner) from pg_proc where oid='public.candidate_finish_hire(uuid)'::regprocedure),
+  'private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid)','execute'),'owner of candidate_finish_hire can execute the hire helper');
  perform pg_temp.ok(strpos(pg_get_functiondef('public.candidate_finish_hire(uuid)'::regprocedure),
   'perform private.payroll_hire_attendance_rules(h.account_id,v,emp,h.input->>''attendance_source'',d,h.actor_id);')>0,
   'candidate_finish_hire uses the hire rule helper');

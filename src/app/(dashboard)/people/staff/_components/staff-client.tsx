@@ -467,7 +467,8 @@ export function StaffClient({
         ]);
       }
       setFired((prev) => prev.filter((m) => m.uvr_id !== uvrId));
-      toast.success("Сотрудник восстановлен");
+      if (result.warning) toast.warning(result.warning);
+      else toast.success("Сотрудник восстановлен");
     });
   };
 

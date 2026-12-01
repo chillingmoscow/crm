@@ -5,6 +5,7 @@ import {
   attendanceExplanation,
   attendanceReviewRows,
   attendanceStatusLabel,
+  countsInAttendanceAttention,
   needsAttendanceReview,
   type AttendanceReviewInput,
 } from "./attendance-review-rows.ts";
@@ -200,4 +201,21 @@ test("смена без отметки после перехода на стан
     attendanceRules: [{ id: "r1", employee_id: "e1", source: "quickresto", valid_from: "2026-11-17", reason: "", created_by: null, created_at: "2026-11-17T00:00:00Z" }],
   }, "2026-11", undefined, NOW)[0];
   assert.equal(own.issue, "В Quick Resto нет отметки выхода");
+});
+
+test("главная: отметка станции без смены — отдельный пункт, в «N выходов ждут проверки» не входит", () => {
+  const qr = {
+    id: "q1", business_date: "2026-11-12", external_id: 1, employee_id: null, starts_at: "2026-11-12T10:00:00Z",
+    ends_at: "2026-11-12T18:00:00Z", shift_id: null, role_name: "Бармен", status: "unplanned", issue: null,
+    reviewed_by: null, review_reason: null, version: 1,
+  } as unknown as AttendanceReviewInput["attendance"][number];
+  const rows = attendanceReviewRows(base({ attendance: [stationMark(), qr] }), "2026-11", undefined, NOW);
+  // На экране «Сверки» обе ждут решения…
+  assert.deepEqual(rows.filter(needsAttendanceReview).map((r) => r.id).sort(), ["m1", "q1"]);
+  // …а счётчик главной не считает отметку станции второй раз.
+  assert.deepEqual(rows.filter(countsInAttendanceAttention).map((r) => r.id), ["q1"]);
+  // Отметка станции со «спорной» сменой (несколько подходящих) — в общем счётчике.
+  const deviation = attendanceReviewRows(base({ attendance: [stationMark({ status: "deviation", issue: "Несколько подходящих смен в графике" })] }),
+    "2026-11", undefined, NOW);
+  assert.equal(deviation.filter(countsInAttendanceAttention).length, 1);
 });

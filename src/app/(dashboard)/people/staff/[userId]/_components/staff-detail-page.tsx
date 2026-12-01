@@ -952,7 +952,8 @@ export function StaffDetailPage({
         router.refresh();
         return;
       }
-      toast.success("Сотрудник восстановлен");
+      if (result.warning) toast.warning(result.warning);
+      else toast.success("Сотрудник восстановлен");
       router.refresh();
     });
   };

@@ -16,7 +16,8 @@
 --   * public.workstation_check_in — «Отметить приход» (только service_role, как вход по ПИНу);
 --   * public.workstation_check_in_self — отметка того, кто вошёл на станцию своим ПИНом;
 --   * триггеры ПИНа: новое или изменённое значение — ровно 4 цифры и не занято другим
---     действующим сотрудником или подменным заведения. Уже сохранённые значения не проверяются.
+--     действующим сотрудником или подменным заведения. Уже сохранённые значения не проверяются,
+--     кроме ПИНа сотрудника, которого возвращают в заведение: занятый — сбрасывается.
 --
 -- Значение ПИНа в журнал и в уведомления не пишется.
 -- Функции станции принадлежат supabase_admin: на проде применять под ним (проверка в конце).
@@ -214,11 +215,28 @@ end $$;
 -- значение. INSERT … ON CONFLICT (импорт Quick Resto при подключении) вызывает триггер
 -- вставки до проверки конфликта: ПИН, уже сохранённый у этой же строки, не проверяется. Занят — у другого действующего сотрудника или подменного (тот же отбор, что у
 -- входа и отметки). Блокировка заведения — чтобы два одновременных сохранения не заняли один ПИН.
+--
+-- Возврат уволенного (staff_apply_restore, 315; повторный приём) — строка снова действует со
+-- старым ПИНом, а его за это время могли выдать другому: такой ПИН проверяется тоже и, если
+-- занят, сбрасывается (не отказ — возврат не должен падать из-за ПИНа). Сотрудник попадает в
+-- «Нет ПИНа для рабочей станции», экран возврата предупреждает (restoreStaff).
 create function private.ws_pin_guard_staff() returns trigger
  language plpgsql security definer set search_path=public,pg_catalog as $$
+declare back boolean:=tg_op='UPDATE' and new.status='active' and new.fired_at is null
+  and not (old.status='active' and old.fired_at is null);
 begin
  if new.terminal_pin is null or new.terminal_pin='' then return new;end if;
- if tg_op='UPDATE' and new.terminal_pin is not distinct from old.terminal_pin then return new;end if;
+ if tg_op='UPDATE' and new.terminal_pin is not distinct from old.terminal_pin then
+  if not back then return new;end if;
+  perform pg_advisory_xact_lock(hashtextextended('ws_pin:'||new.venue_id::text,0));
+  if exists(select 1 from private.ws_pin_people(new.venue_id,new.terminal_pin) p
+    where p.user_id is distinct from new.user_id
+      and not (p.user_id is null and exists(select 1 from public.payroll_employees x where x.id=p.employee_id and x.local_user_id=new.user_id))) then
+   raise notice 'ПИН возвращённого сотрудника уже занят в заведении — ПИН сброшен';
+   new.terminal_pin:=null;
+  end if;
+  return new;
+ end if;
  if tg_op='INSERT' and exists(select 1 from public.user_venue_roles x
    where x.user_id=new.user_id and x.venue_id=new.venue_id and x.terminal_pin=new.terminal_pin) then return new;end if;
  if new.terminal_pin!~'^[0-9]{4}$' then raise exception 'ПИН — 4 цифры';end if;
@@ -249,7 +267,7 @@ begin
  return new;
 end $$;
 
-create trigger ws_pin_guard before insert or update of terminal_pin on public.user_venue_roles
+create trigger ws_pin_guard before insert or update of terminal_pin,status,fired_at on public.user_venue_roles
  for each row execute function private.ws_pin_guard_staff();
 create trigger ws_pin_guard before insert or update of quickresto_pin on public.payroll_employees
  for each row execute function private.ws_pin_guard_casual();

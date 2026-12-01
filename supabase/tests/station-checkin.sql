@@ -366,4 +366,29 @@ do $$declare ro uuid;begin
  raise notice 'PASS: pin triggers';
 end $$;
 
+-- Возврат уволенного: старый ПИН, выданный за это время другому, сбрасывается (возврат не падает);
+-- свободный старый ПИН остаётся.
+do $$begin
+ -- ux уволен (выше), его ПИН 5104 выдан un. Возвращаем ux.
+ update public.user_venue_roles set fired_at=null where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh');
+ perform pg_temp.ok((select terminal_pin is null from public.user_venue_roles where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh')),
+  'restored employee: taken PIN is cleared');
+ perform pg_temp.ok((select terminal_pin='5104' from public.user_venue_roles where user_id=pg_temp.id('un') and venue_id=pg_temp.id('vh')),
+  'restored employee: the PIN holder keeps it');
+ -- Тот же путь, что staff_apply_restore (status fired → active): занятый ПИН сбрасывается.
+ set local session_replication_role=replica;
+ update public.user_venue_roles set status='fired',fired_at=now(),terminal_pin='5101'
+  where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh');
+ set local session_replication_role=origin;
+ update public.user_venue_roles set status='active',fired_at=null where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh');
+ perform pg_temp.ok((select terminal_pin is null from public.user_venue_roles where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh')),
+  'restore by status: taken PIN is cleared');
+ -- Свободный ПИН при возврате остаётся.
+ update public.user_venue_roles set fired_at=now(),terminal_pin='5190' where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh');
+ update public.user_venue_roles set fired_at=null where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh');
+ perform pg_temp.ok((select terminal_pin='5190' from public.user_venue_roles where user_id=pg_temp.id('ux') and venue_id=pg_temp.id('vh')),
+  'restore with a free PIN keeps it');
+ raise notice 'PASS: restore re-checks PIN';
+end $$;
+
 rollback;

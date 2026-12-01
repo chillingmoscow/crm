@@ -295,8 +295,11 @@ export type ShiftAttendanceSnapshot = {
   state: ShiftAttendanceState;
   shiftVersion?: number;
   reason?: string;
+  /** Есть отметка прихода за день — Quick Resto или станции (имя историческое). */
   hasQuickResto?: boolean;
   crossBoundary?: boolean;
+  /** Откуда отметка (или где её нет): подпись «Нет отметки в Quick Resto / на рабочей станции». */
+  markSource?: "quickresto" | "workstation";
 };
 export type ShiftAttendanceMark = ShiftAttendanceSnapshot & {
   date: string;

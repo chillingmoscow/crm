@@ -225,10 +225,10 @@ export function reconcileAttendance(
  * отметку), уход — конец смены по графику.
  *
  * Смена — та, что записана в отметке, если это своя опубликованная смена того
- * же рабочего дня; иначе (отметились без смены, смену поставили позже или
- * перенесли на другой день) — по правилу отметок Quick Resto: смена, в которую
- * попала отметка, или единственная смена человека в этот день не дальше
- * SAME_DAY_GAP. Отметки идут по времени, и смена достаётся самой ранней
+ * же рабочего дня и отметка в окне [начало − 4 ч, конец); иначе (отметились без
+ * смены, смену поставили позже, перенесли или отметились после конца) — смена,
+ * в которую попала отметка, или единственная смена человека в этот день, в окно
+ * которой попала отметка. Отметки идут по времени, и смена достаётся самой ранней
  * подходящей отметке человека; повтор на уже отмеченную смену не учитывается
  * и день не держит. Без смены — «Отметка без смены» без ухода: день не
  * оплачивается, пока управляющий не решит.
@@ -250,18 +250,23 @@ export function stationAttendance(
     const e = employees.find((person) => person.id === m.employee_id)!;
     const sameDay = ownShifts(e, shifts).filter((s) => businessDate(new Date(s.starts_at), timezone, hour) === date);
     const at = Date.parse(m.marked_at);
+    // Окно отметки станции — [начало − 4 ч, конец), как при самой отметке (467), в «Смене
+    // сейчас» (469) и shift-arrival.ts. Отметка в конце смены или позже к ней не относится:
+    // это «Отметка без смены» на решение управляющего. Иначе строка табеля получила бы
+    // приход позже ухода и загрузка дня упала бы на CHECK (ends_at >= starts_at).
     const near = (s: Shift) =>
-      at >= Date.parse(s.starts_at) - SAME_DAY_GAP && at <= Date.parse(s.ends_at) + SAME_DAY_GAP;
+      at >= Date.parse(s.starts_at) - SAME_DAY_GAP && at < Date.parse(s.ends_at);
     const byRule = (pool: Shift[]) => {
       const inside = pool.filter((s) => Date.parse(s.starts_at) <= at && Date.parse(s.ends_at) > at);
       return inside.length ? inside : pool.length === 1 && near(pool[0]) ? pool : [];
     };
-    // Смена из отметки — только своя смена этого дня и не дальше SAME_DAY_GAP, как у
-    // отметок Quick Resto.
+    // Смена из отметки — только своя смена этого дня и в том же окне (смену могли
+    // перенести раньше времени отметки).
     const recorded = sameDay.find((s) => s.id === m.shift_id && near(s));
     const free = (s: Shift) => !taken.has(`${e.id}:${s.id}`);
     const candidates = recorded && free(recorded) ? [recorded] : byRule(sameDay.filter(free));
-    const shift = candidates.length === 1 ? candidates[0] : null;
+    // Пояс безопасности: строка «подтверждена» только с уходом не раньше прихода.
+    const shift = candidates.length === 1 && Date.parse(candidates[0].ends_at) > at ? candidates[0] : null;
     const repeat = !shift && !candidates.length &&
       (recorded ? !free(recorded) : byRule(sameDay).some((s) => !free(s)));
     if (shift) taken.add(`${e.id}:${shift.id}`);
@@ -320,6 +325,7 @@ export function applyScheduleReviews(
       shiftVersion: entry.shiftVersion,
       reason: review.reason,
       hasQuickResto: item.external_id > 0,
+      markSource: isStationFact(item.external_id) ? "workstation" : "quickresto",
     };
     return review.decision === "exclude"
       ? { ...item, status: "ignored" as const, issue: review.reason, schedule_review_override: true }
@@ -328,6 +334,9 @@ export function applyScheduleReviews(
   const missing = [];
   const qrEmployees = new Set(items.filter((item) =>
     item.external_id > 0 && item.status !== "ignored",
+  ).map((item) => item.employee_id));
+  const stationEmployees = new Set(items.filter((item) =>
+    isStationFact(item.external_id) && item.status !== "ignored",
   ).map((item) => item.employee_id));
   for (const entry of reconciled.missing) {
     const { shift, employee } = entry;
@@ -339,8 +348,13 @@ export function applyScheduleReviews(
       clock.owner.id === employee.quickresto_id && clock.startTime < end &&
       (clock.endTime ?? clock.startTime + 86400000) > start,
     );
+    // hasQuickResto — «у человека есть отметка за день» (имя поля историческое, оно лежит в
+    // сохранённых снимках); откуда отметка или где её нет — markSource, по нему подпись.
     const hasQuickResto = crossBoundary || (!!employee && qrEmployees.has(employee.id));
-    const details = { shiftVersion: shift.version, hasQuickResto, crossBoundary };
+    const markSource: ShiftAttendanceSnapshot["markSource"] = !crossBoundary && employee &&
+      (stationEmployees.has(employee.id) || (!qrEmployees.has(employee.id) && employee.attendance_source === "workstation"))
+      ? "workstation" : "quickresto";
+    const details = { shiftVersion: shift.version, hasQuickResto, crossBoundary, markSource };
     if (review && (!review.decision || review.decision === "exclude")) {
       marks[shift.id] = { ...details, state: "excluded", reason: review.reason };
       continue;

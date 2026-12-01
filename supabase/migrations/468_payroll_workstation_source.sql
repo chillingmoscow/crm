@@ -17,15 +17,20 @@
 --   * переход: private.payroll_switch_to_station_marks(дата) — заведениям с действующей
 --     (не отозванной) станцией ставит дату перехода, а их сотрудникам, у которых на эту дату
 --     приход по Quick Resto (своё правило или по умолчанию), добавляет правило 'workstation'
---     с этой даты (автор — система, причина «Переход на отметки рабочей станции»).
+--     с этой даты (автор — система, причина «Переход на отметки рабочей станции»); правило
+--     'quickresto', уже стоящее на дату после перехода, перекрывает правилом 'workstation' на
+--     ту же дату — иначе с неё приход снова считался бы по Quick Resto.
 --     Прошлые дни не пересчитываются.
 --
 -- Дата перехода — первый полный рабочий день после выкатки — передаётся настройкой сессии
 -- app.station_marks_from (переменная psql -v тут не годится: локальный `supabase db reset`
--- применяет миграции без psql и не знает её синтаксиса). На проде, под supabase_admin:
---   psql -U supabase_admin -v ON_ERROR_STOP=1 \
---     -c "set app.station_marks_from = '2026-12-02'" \
---     -f supabase/migrations/468_payroll_workstation_source.sql
+-- применяет миграции без psql и не знает её синтаксиса). На проде, под supabase_admin, файл
+-- подаётся потоком, а настройка — первой строкой того же потока (одна сессия; `-c` вместе с
+-- `-f` здесь не годится: файл лежит не в контейнере, а `-c … -f -` psql выполняет по-разному
+-- в разных версиях):
+--   { echo "set app.station_marks_from = '2026-12-02';"; cat supabase/migrations/468_payroll_workstation_source.sql; } \
+--     | docker exec -i <контейнер БД> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1
+-- Пробный прогон — тем же потоком с `sed 's/^commit;$/rollback;/'` вместо `cat`.
 -- Без даты миграция падает, если есть хоть одна действующая станция (на чистой базе
 -- `db reset` станций нет — переход не нужен). Дата должна быть позже текущего рабочего дня
 -- каждого переводимого заведения (первый полный день). Повторный запуск перехода ничего не
@@ -33,7 +38,8 @@
 --
 -- Станция появилась в заведении позже (после этой миграции) — перевести его вручную, под
 -- supabase_admin, тем же переходом (он берёт только заведения с действующей станцией и без
--- даты перехода, ставит дату и правила 'workstation' сотрудникам на Quick Resto):
+-- даты перехода, ставит дату и правила 'workstation' сотрудникам на Quick Resto; правила
+-- 'quickresto' на даты после перехода перекрывает правилом 'workstation' на ту же дату):
 --   psql -U supabase_admin -v ON_ERROR_STOP=1 -c "
 --     select private.crm_venue_today(venue_id) as business_day, venue_id
 --       from private.workstations where status <> 'revoked';          -- дата — позже business_day
@@ -309,6 +315,10 @@ begin
  end if;
 end $$;
 revoke all on function private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid) from public,anon,authenticated,service_role;
+-- Зовёт её candidate_finish_hire (SECURITY DEFINER), чей владелец не меняется от create or
+-- replace ниже: на проде это может быть postgres, а функцию создаёт supabase_admin — без
+-- явного права приём упал бы «permission denied» (как ws_context в 455). Проверка — в п. 8.
+grant execute on function private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid) to postgres;
 
 -- Тело candidate_finish_hire (351) большое — меняется одна вставка, с проверкой, что она на месте.
 do $$
@@ -337,13 +347,24 @@ begin
   update public.payroll_settings ps set station_marks_from=p_from
    where ps.station_marks_from is null
      and exists(select 1 from private.workstations w where w.account_id=ps.account_id and w.venue_id=ps.venue_id and w.status<>'revoked')
-  returning ps.account_id,ps.venue_id)
- insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_by)
- select e.account_id,e.venue_id,e.id,'workstation',p_from,'Переход на отметки рабочей станции',null
- from switched x join public.payroll_employees e on e.account_id=x.account_id and e.venue_id=x.venue_id
- where coalesce((select r.source from public.payroll_attendance_rules r where r.employee_id=e.id and r.valid_from<=p_from
-   order by r.valid_from desc,r.created_at desc,r.id desc limit 1),'quickresto')='quickresto';
- get diagnostics n=row_count;
+  returning ps.account_id,ps.venue_id),
+ from_date as (
+  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_by)
+  select e.account_id,e.venue_id,e.id,'workstation',p_from,'Переход на отметки рабочей станции',null
+  from switched x join public.payroll_employees e on e.account_id=x.account_id and e.venue_id=x.venue_id
+  where coalesce((select r.source from public.payroll_attendance_rules r where r.employee_id=e.id and r.valid_from<=p_from
+    order by r.valid_from desc,r.created_at desc,r.id desc limit 1),'quickresto')='quickresto'
+  returning 1),
+ -- Правило «Quick Resto», уже поставленное на дату после перехода, вернуло бы кассу с этой
+ -- даты: перекрываем его правилом станции на ту же дату (из правил одной даты действует
+ -- более позднее). Само правило остаётся в истории.
+ future as (
+  insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason,created_by)
+  select r.account_id,r.venue_id,r.employee_id,'workstation',r.valid_from,'Переход на отметки рабочей станции',null
+  from switched x join public.payroll_attendance_rules r on r.account_id=x.account_id and r.venue_id=x.venue_id
+  where r.source='quickresto' and r.valid_from>p_from
+  returning 1)
+ select (select count(*) from from_date)+(select count(*) from future) into n;
  return n;
 end $$;
 revoke all on function private.payroll_switch_to_station_marks(date) from public,anon,authenticated,service_role;
@@ -355,7 +376,7 @@ declare
 begin
   if raw is null then
     if exists(select 1 from private.workstations where status<>'revoked') then
-      raise exception 'Миграция 468: укажите дату перехода на отметки рабочей станции (первый полный рабочий день после выкатки): psql -U supabase_admin -v ON_ERROR_STOP=1 -c "set app.station_marks_from = ''ГГГГ-ММ-ДД''" -f 468_payroll_workstation_source.sql';
+      raise exception 'Миграция 468: укажите дату перехода на отметки рабочей станции (первый полный рабочий день после выкатки) первой строкой потока: set app.station_marks_from = ''ГГГГ-ММ-ДД''; — см. шапку миграции';
     end if;
     raise notice 'Действующих рабочих станций нет — переход на отметки станции не нужен';
     return;
@@ -368,7 +389,7 @@ end $$;
 
 -- 8. Самопроверки.
 do $$
-declare f text;
+declare f text; o name;
 begin
   foreach f in array array['private.payroll_attendance_source(uuid,date)','private.payroll_schedule_fact_guard()',
     'private.payroll_generate_discipline()','private.payroll_switch_to_station_marks(date)',
@@ -391,6 +412,22 @@ begin
   end if;
   if strpos(pg_get_functiondef('public.candidate_finish_hire(uuid)'::regprocedure), 'private.payroll_hire_attendance_rules(') = 0 then
     raise exception 'Приём из кандидатов не учитывает переход на отметки станции';
+  end if;
+  -- Владельцы вызывающих функций могут вызвать то, что зовут, и читать отметки станции:
+  -- REVOKE/GRANT и поздняя привязка PL/pgSQL иначе сломали бы приём и загрузку дня только на проде.
+  select pg_get_userbyid(proowner) into o from pg_proc where oid = 'public.candidate_finish_hire(uuid)'::regprocedure;
+  if not has_function_privilege(o, 'private.payroll_hire_attendance_rules(uuid,uuid,uuid,text,date,uuid)', 'execute') then
+    raise exception 'Владелец candidate_finish_hire (%) не может вызвать payroll_hire_attendance_rules: нужен grant execute', o;
+  end if;
+  foreach f in array array['private.payroll_schedule_fact_guard()', 'private.payroll_generate_discipline()'] loop
+    select pg_get_userbyid(proowner) into o from pg_proc where oid = f::regprocedure;
+    if not has_function_privilege(o, 'private.payroll_attendance_source(uuid,date)', 'execute') then
+      raise exception 'Владелец % (%) не может вызвать payroll_attendance_source', f, o;
+    end if;
+  end loop;
+  select pg_get_userbyid(proowner) into o from pg_proc where oid = 'private.payroll_schedule_fact_guard()'::regprocedure;
+  if not has_table_privilege(o, 'public.payroll_station_marks', 'select') then
+    raise exception 'Владелец payroll_schedule_fact_guard (%) не читает payroll_station_marks', o;
   end if;
 end $$;
 

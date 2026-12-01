@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { freePins, isStationPin, peopleWithoutPin, pickFreePin } from "./pin.ts";
+import { freePins, isStationPin, peopleWithoutPin, pickFreePin, restoredPinWarning } from "./pin.ts";
 
 // Все ПИНы, которые выдаёт подбор: 1000–9999.
 const allPins = () => {
@@ -81,4 +81,11 @@ test("peopleWithoutPin: сотрудники и подменные без ПИН
   ]);
   const names = peopleWithoutPin({ employees, staffPins, marks: (id) => id !== "e7" });
   assert.deepEqual(names, ["Борис", "Вера", "Дина", "Зоя"]);
+});
+
+test("возврат уволенного: сброшенный базой занятый ПИН — предупреждение, остальное — без него", () => {
+  assert.match(restoredPinWarning("5104", null) ?? "", /без ПИНа/);
+  assert.equal(restoredPinWarning("5104", "5104"), null);
+  assert.equal(restoredPinWarning(null, null), null);
+  assert.equal(restoredPinWarning("", null), null);
 });

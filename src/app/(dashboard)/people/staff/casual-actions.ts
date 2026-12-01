@@ -359,62 +359,25 @@ export async function dismissCasualEmployee(input: {
 // ПИН не меняем — довод записал бы поверх свой; после — новый ПИН пишется и в журнал, чтобы
 // повторный проход не вернул старый. Очистить ПИН нельзя: без ПИНа повторное заведение
 // подобрало бы подменному новый ПИН в кассе.
-export async function updateCasualPin(input: { employeeId: string; pin: string | null }): Promise<ActionResult> {
+export async function updateCasualPin(input: {
+  employeeId: string;
+  pin: string | null;
+  /** ПИН, который видел пользователь: изменился с тех пор — отказ «обновите страницу». */
+  expectedPin: string | null;
+}): Promise<ActionResult> {
   return actionResult(async () => {
     const employeeId = z.string().uuid("Сотрудник не найден").parse(input.employeeId);
     const pin = input.pin?.trim() ?? "";
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — 4 цифры");
+    // Право, заведение, аренда и журнал заведения в Quick Resto, «ПИН не изменился» и запись
+    // ПИНа вместе с шагом employee журнала — одной функцией под блокировкой строки (471).
     const supabase = await createClient();
-    const [can, venue] = await Promise.all([getCachedPermissionChecker(), supabase.rpc("get_active_venue_id")]);
-    if (!can("people.edit_staff")) throw new Error("Нет права редактировать сотрудников");
-    const venueId = venue.data as string | null;
-    if (!venueId) throw new Error("Выберите заведение");
-    // Запись подменного читается и пишется сервером: право проверено выше, заведение — в условии.
-    const db = asLooseDb(createAdminClient());
-    type Ledger = { complete?: boolean; steps?: Record<string, { state?: string; pin?: string } | undefined> };
-    const current = await db
-      .from<{ id: string; quickresto_pin: string | null; quickresto_lease_until: string | null; quickresto_provisioning: Ledger | null }>(
-        "payroll_employees",
-      )
-      .select("id,quickresto_pin,quickresto_lease_until,quickresto_provisioning")
-      .eq("id", employeeId)
-      .eq("venue_id", venueId)
-      .eq("casual", true)
-      .eq("active", true)
-      .maybeSingle();
-    if (current.error) throw new Error(current.error.message);
-    if (!current.data) throw new Error("Подменный не найден в заведении");
-    if (current.data.quickresto_lease_until && Date.parse(current.data.quickresto_lease_until) > Date.now())
-      throw new Error("Подменного сейчас заводят в Quick Resto — повторите через минуту");
-    const ledger = current.data.quickresto_provisioning;
-    if (ledger?.steps && Object.keys(ledger.steps).length > 0 && !ledger.complete)
-      throw new Error("Заведение подменного в Quick Resto не доведено — сначала завершите его, потом меняйте ПИН");
-    if (pin === current.data.quickresto_pin) return;
-    const employeeStep = ledger?.steps?.employee;
-    const provisioning = employeeStep
-      ? { ...ledger, steps: { ...ledger!.steps, employee: { ...employeeStep, pin } } }
-      : undefined;
-    // Сравнение с прочитанным (compare-and-swap): если между чтением и записью подменного начали
-    // заводить в Quick Resto (аренда, журнал) или сменили ПИН — ничего не пишем. Условия —
-    // is/eq, без or(): PostgREST на проде падает на update().or().select().
-    const { quickresto_lease_until: lease, quickresto_pin: oldPin } = current.data;
-    let update = db
-      .from<{ id: string }[]>("payroll_employees")
-      .update({ quickresto_pin: pin, ...(provisioning ? { quickresto_provisioning: provisioning } : {}) })
-      .eq("id", employeeId)
-      .eq("venue_id", venueId)
-      .eq("casual", true)
-      .eq("active", true);
-    update = lease === null ? update.is("quickresto_lease_until", null) : update.eq("quickresto_lease_until", lease);
-    update = oldPin === null ? update.is("quickresto_pin", null) : update.eq("quickresto_pin", oldPin);
-    update =
-      ledger === null
-        ? update.is("quickresto_provisioning", null)
-        : update.eq("quickresto_provisioning", JSON.stringify(ledger));
-    const updated = await update.select("id");
-    if (updated.error) throw new Error(errorText(updated.error, "Не удалось сохранить ПИН"));
-    if (!updated.data?.length)
-      throw new Error("Подменного только что изменили (ПИН или заведение в Quick Resto) — обновите страницу и повторите");
+    const { error } = await asLooseDb(supabase).rpc("payroll_casual_set_pin", {
+      p_employee: employeeId,
+      p_pin: pin,
+      p_expected_pin: input.expectedPin ?? null,
+    });
+    if (error) throw new Error(errorText(error, "Не удалось сохранить ПИН"));
     revalidatePath("/people/staff");
     revalidatePath("/people/payroll", "layout");
   }, "Не удалось сохранить ПИН");

@@ -13,6 +13,7 @@ import {
 } from "@/lib/supabase/server";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { pickFreePinSecure, quickRestoTakenPins, venueTakenPins } from "@/lib/people/pin-taken";
+import { restoredPinWarning } from "@/lib/people/pin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hasCustomMailerConfig, sendInvitationEmail } from "@/lib/people/invitations/mailer";
 import { revalidatePath } from "next/cache";
@@ -1080,13 +1081,20 @@ export async function retryStaffTermination(uvrId:string) {
  */
 export async function restoreStaff(
   uvrId: string
-): Promise<{ error: string | null }> {
+): Promise<{ error: string | null; warning?: string | null }> {
   const supabase = await createClient();
+  // ПИН до возврата: если его за это время выдали другому, база (467) сбросит его при
+  // возврате — тогда предупреждаем. Читаем ключом сервиса: ПИН не в пользовательском доступе.
+  const admin = asLooseDb(createAdminClient());
+  const pinOf = async () =>
+    (await admin.from<{ terminal_pin: string | null }>("user_venue_roles").select("terminal_pin").eq("id", uvrId).maybeSingle())
+      .data?.terminal_pin ?? null;
+  const pinBefore = await pinOf();
   const { data, error } = await asLooseDb(supabase).rpc("staff_begin_restore", { p_uvr: uvrId });
   if (error) return { error: errorText(error, "Не удалось вернуть сотрудника") };
   try {
     await processStaffRestore(String(data));
-    const status = await asLooseDb(createAdminClient()).from<{ state: string; error: string | null }>("staff_restorations")
+    const status = await admin.from<{ state: string; error: string | null }>("staff_restorations")
       .select("state,error").eq("id", data).single();
     if (status.error || status.data?.state !== "complete")
       throw new Error(status.data?.error ?? "Возврат ещё выполняется. Состояние доступно в карточке сотрудника");
@@ -1095,7 +1103,7 @@ export async function restoreStaff(
     return { error: errorText(e, "Сотрудник не возвращён. Проверьте карточку сотрудника") };
   }
   revalidatePath("/people/staff");
-  return { error: null };
+  return { error: null, warning: restoredPinWarning(pinBefore, await pinOf()) };
 }
 
 export async function getFiredStaff(venueId: string): Promise<FiredStaffMember[]> {

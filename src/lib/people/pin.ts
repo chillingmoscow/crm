@@ -62,3 +62,13 @@ export function peopleWithoutPin(input: {
   }
   return names.sort((a, b) => a.localeCompare(b, "ru"));
 }
+
+/**
+ * Предупреждение после возврата уволенного: его старый ПИН за это время выдали другому, и база
+ * (467) сбросила ПИН при возврате. `null` — ПИН на месте или его не было.
+ */
+export function restoredPinWarning(before: string | null | undefined, after: string | null | undefined): string | null {
+  return before && !after
+    ? "Сотрудник возвращён без ПИНа: его прежний ПИН уже у другого в заведении. Выдайте новый в карточке сотрудника"
+    : null;
+}

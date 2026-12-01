@@ -57,3 +57,9 @@ test("гости: удаление гостей без чеков Quick Resto �
   assert.ok(matches("deleted", "crm.guest.deleted"));
   assert.ok(!matches("deleted", "crm.guest.note_added"));
 });
+
+test("сохранённые настройки разделов — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.taste_saved"));
+  assert.ok(matches("changed", "crm.guest.rules_saved"));
+  assert.ok(matches("changed", "finance.settlement.settings_saved"));
+});

@@ -39,7 +39,9 @@ set local lock_timeout='5s';
 --   Resto (481 считает их визитом) портрет не читает: ни позиций, ни стола, ни времени у них
 --   нет. Поэтому came/visits12m портрета могут быть меньше visits_total/visits_12m метрик
 --   (там ещё и «Последний визит» Notion).
--- * Позиция — продукт чека (productId) независимо от вида строки (в старых чеках вид пуст).
+-- * Позиция — название из номенклатуры (без учёта регистра), а не productId: продукт в старых
+--   чеках без вида строки и с видом dish — одна строка; пересозданная позиция с тем же
+--   названием (новый productId) — тоже одна. Визиты позиции — дни с любым из её продуктов.
 --   Не считаются: модификаторы (вид строки или вид номенклатуры — modifier), строки, где и
 --   количество, и сумма — 0, позиции групп «не считать заказом», позиции без названия в
 --   номенклатуре аккаунта. Название — public.ingredients по external_id (при нескольких
@@ -224,10 +226,10 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  items as (
   select t.guest_id,jsonb_agg(jsonb_build_object('name',t.name,'visits',t.n,'share',round(100.0*t.n/t.den)::integer) order by t.rn) j
   from(
-   select i.guest_id,i.pid,min(i.name) name,count(distinct i.d)::integer n,min(w.den) den,
-    row_number() over(partition by i.guest_id order by count(distinct i.d) desc,min(i.name),i.pid) rn
+   select i.guest_id,lower(i.name) k,min(i.name) name,count(distinct i.d)::integer n,min(w.den) den,
+    row_number() over(partition by i.guest_id order by count(distinct i.d) desc,min(i.name),lower(i.name)) rn
    from item i join tw w on w.guest_id=i.guest_id and i.d>w.f
-   group by i.guest_id,i.pid
+   group by i.guest_id,lower(i.name)
   ) t where t.rn<=5 group by t.guest_id
  ),
  loves as (
@@ -288,7 +290,7 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  ),
  litem as (
   select x.guest_id,x.d,jsonb_agg(jsonb_build_object('name',x.name,'quantity',x.q) order by x.q desc nulls last,x.name) j
-  from(select i.guest_id,i.d,i.pid,min(i.name) name,sum(i.q) q from item i join lastd l on l.guest_id=i.guest_id and l.d=i.d group by i.guest_id,i.d,i.pid) x
+  from(select i.guest_id,i.d,min(i.name) name,sum(i.q) q from item i join lastd l on l.guest_id=i.guest_id and l.d=i.d group by i.guest_id,i.d,lower(i.name)) x
   group by x.guest_id,x.d
  ),
  lv as (
@@ -320,11 +322,14 @@ revoke all on function private.crm_guest_portrait_brief(jsonb) from public,anon,
 
 -- 5. Портрет гостя в карточке. Права — как у карточки (crm_guest_detail): видит гостя —
 -- видит портрет; суммы (avgCheck12m, total визита) — только с правом на подробности. Гость
--- без визитов — пустой портрет. dayStart — час начала рабочего дня (для usualTimeText).
+-- без визитов — пустой портрет; объединённая карточка — портрет оставшейся. dayStart —
+-- час начала рабочего дня (для usualTimeText).
 create or replace function public.crm_guest_portrait_get(p_venue uuid,p_guest uuid) returns jsonb language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_permission('crm.view_guest_details');p jsonb;ds integer;begin
- if p_guest is null or not exists(select 1 from private.crm_guests g where g.account_id=a and g.id=p_guest) then raise exception 'Гость недоступен';end if;
- select x.portrait into p from private.crm_guest_portrait(a,p_venue,array[p_guest]) x where x.guest_id=p_guest;
+declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_permission('crm.view_guest_details');p jsonb;ds integer;live uuid;begin
+ -- Объединённая карточка — портрет оставшейся (визиты и чеки уже у неё).
+ select coalesce(g.merged_into,g.id) into live from private.crm_guests g where g.account_id=a and g.id=p_guest;
+ if live is null then raise exception 'Гость недоступен';end if;
+ select x.portrait into p from private.crm_guest_portrait(a,p_venue,array[live]) x where x.guest_id=live;
  p:=coalesce(p,jsonb_build_object('visits12m',0,'avgCheck12m',null,'items','[]'::jsonb,'loves','[]'::jsonb,'arrivals','[]'::jsonb,
   'tables','[]'::jsonb,'lastVisits','[]'::jsonb,'firstVisit',null,'came',0));
  if not detailed then
@@ -389,7 +394,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);cats jsonb;grps jsonb;ver integ
   raise exception 'Проверьте вкусовые категории';end if;
  if exists(select 1 from jsonb_array_elements(grps) e where case when jsonb_typeof(e)<>'object' or e-array['id','categoryId','ignored']<>'{}'::jsonb
    or jsonb_typeof(e->'id') is distinct from 'string' or jsonb_typeof(e->'ignored') is distinct from 'boolean'
-   or jsonb_typeof(e->'categoryId') not in('string','null') then true
+   or coalesce(jsonb_typeof(e->'categoryId'),'missing') not in('string','null') then true
    else (e->>'id')!~*'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' end) then
   raise exception 'Проверьте вкусовые категории';end if;
  if (select count(distinct (e->>'id')::uuid) from jsonb_array_elements(grps) e)<>jsonb_array_length(grps) then

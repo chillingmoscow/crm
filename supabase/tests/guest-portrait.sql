@@ -50,7 +50,9 @@ declare u uuid;a uuid;vb uuid;r uuid;m uuid;h uuid;tz text;ds integer;begin
   select a,x.e,x.n,x.k::public.nomenclature_kind_enum,g.id from(values
    ('990001','QA Кальян Классика','dish','qa-pg-hook'),('990002','QA Молочный улун','dish','qa-pg-tea'),
    ('990003','QA Депозит 5000','dish','qa-pg-dep'),('990004','QA Сгущенка','modifier','qa-pg-mod'),
-   ('990006','QA Лимонад','dish','qa-pg-lem'),('990007','QA Кальян Мята','dish','qa-pg-classic'),('990008','QA Чипсы','dish','qa-pg-misc')
+   ('990006','QA Лимонад','dish','qa-pg-lem'),('990007','QA Кальян Мята','dish','qa-pg-classic'),('990008','QA Чипсы','dish','qa-pg-misc'),
+   -- Пересозданная позиция: другой продукт с тем же названием.
+   ('990009','QA Кальян Классика','dish','qa-pg-hook')
   ) x(e,n,k,grp) join public.ingredient_groups g on g.account_id=a and g.external_id=x.grp;
  perform set_config('test.a',a::text,true);perform set_config('test.vb',vb::text,true);
  perform set_config('test.u',u::text,true);perform set_config('test.m',m::text,true);
@@ -154,7 +156,7 @@ declare vb uuid:=current_setting('test.vb')::uuid;c jsonb;v integer;v2 integer;g
  c:=public.crm_guest_taste_config(vb);
  if (select string_agg(e->>'name',',' order by (e->>'sort')::integer) from jsonb_array_elements(c->'categories') e)<>'QA Кальян,QA Чай,QA Лимонады' then raise exception 'FAIL: categories %',c->'categories';end if;
  select e into g from jsonb_array_elements(c->'groups') e where e->>'id'=pg_temp.gid('qa-pg-hook')::text;
- if g->>'categoryId'<>'11111111-1111-4111-8111-111111111111' or g->'ignored'<>'false' or g->'dishes'<>'1' or g->>'name'<>'QA Кальяны' then raise exception 'FAIL: group %',g;end if;
+ if g->>'categoryId'<>'11111111-1111-4111-8111-111111111111' or g->'ignored'<>'false' or g->'dishes'<>'2' or g->>'name'<>'QA Кальяны' then raise exception 'FAIL: group %',g;end if;
  select e into g from jsonb_array_elements(c->'groups') e where e->>'id'=pg_temp.gid('qa-pg-dep')::text;
  if g->'ignored'<>'true' or g->'categoryId'<>'null' then raise exception 'FAIL: ignored group %',g;end if;
  select e into g from jsonb_array_elements(c->'groups') e where e->>'id'=pg_temp.gid('qa-pg-classic')::text;
@@ -176,6 +178,7 @@ declare vb uuid:=current_setting('test.vb')::uuid;c jsonb;v integer;v2 integer;g
  perform pg_temp.fails(format('select public.crm_guest_taste_save(%L,%L,%s)',vb,jsonb_set(pg_temp.cfg(),'{groups,0,categoryId}','"44444444-4444-4444-8444-444444444444"'),v2),'Проверьте вкусовые категории');
  perform pg_temp.fails(format('select public.crm_guest_taste_save(%L,%L,%s)',vb,jsonb_set(pg_temp.cfg(),'{groups,0,id}',to_jsonb(gen_random_uuid())),v2),'Группа меню не найдена');
  perform pg_temp.fails(format('select public.crm_guest_taste_save(%L,%L,%s)',vb,jsonb_set(pg_temp.cfg(),'{groups,0,ignored}','"нет"'),v2),'Проверьте вкусовые категории');
+ perform pg_temp.fails(format('select public.crm_guest_taste_save(%L,%L,%s)',vb,jsonb_set(pg_temp.cfg(),'{groups,0}',(pg_temp.cfg()->'groups'->0)-'categoryId'),v2),'Проверьте вкусовые категории');
  if pg_temp.ver()<>v2 then raise exception 'FAIL: rejected config saved';end if;
  -- Не владелец: ни настройки, ни сохранения.
  perform pg_temp.as_user(current_setting('test.m'));
@@ -258,9 +261,30 @@ declare g1 uuid;g2 uuid;g3 uuid;p jsonb;lv jsonb;begin
 
  -- g3: без визитов — пустой портрет, без ошибок и без долей.
  perform pg_temp.eq(pg_temp.p(g3)-'dayStart','{"came":0,"items":[],"loves":[],"tables":[],"arrivals":[],"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
+ -- Объединённая карточка — портрет оставшейся (не пустой).
+ g3:=pg_temp.mk('QA PG merged');
+ update private.crm_guests set merged_into=g1 where id=g3;
+ perform pg_temp.eq(pg_temp.p(g3),pg_temp.p(g1),'merged card shows kept guest portrait');
  -- Чужой или несуществующий гость.
  perform pg_temp.fails(format('select public.crm_guest_portrait_get(%L,%L)',current_setting('test.vb'),gen_random_uuid()),'Гость недоступен');
  raise notice 'PASS: portrait windows, items, loves, tables, arrivals, last visits, empty';
+end $$;
+
+-- 3а. Позиция — по названию: два продукта с одним названием (пересозданная позиция) — одна
+-- строка; визиты — дни с любым из них; в один день оба — одна строка с суммой количества.
+do $$
+declare g uuid;p jsonb;begin
+ g:=pg_temp.mk('QA PG renamed');perform pg_temp.link(g,8705);
+ perform pg_temp.chk(88021,8705,7,1000,jsonb_build_array(pg_temp.ln(990001,1,1000)));
+ perform pg_temp.chk(88022,8705,8,2000,jsonb_build_array(pg_temp.ln(990009,2,2000)));
+ perform pg_temp.chk(88023,8705,9,2000,jsonb_build_array(pg_temp.ln(990001,1,1000),pg_temp.ln(990009,1,1000)));
+ perform pg_temp.chk(88024,8705,12,500,jsonb_build_array(pg_temp.ln(990002,1,500)));
+ p:=pg_temp.p(g);
+ perform pg_temp.eq(p->'items','[{"name":"QA Кальян Классика","share":75,"visits":3},{"name":"QA Молочный улун","share":25,"visits":1}]','items by name');
+ perform pg_temp.eq(p->'lastVisits'->1->'items','[{"name":"QA Кальян Классика","quantity":2}]','last visit: two products of one name summed');
+ perform pg_temp.eq(p->'lastVisits'->2->'items','[{"name":"QA Кальян Классика","quantity":2}]','last visit: renamed product');
+ perform pg_temp.eq(p->'loves','[{"name":"QA Кальян","share":75}]','loves by name group');
+ raise notice 'PASS: positions grouped by name';
 end $$;
 
 -- 4. Без права на подробности: позиции, категории, столы, время и визиты — есть; сумм нет.

@@ -82,6 +82,15 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
                 {e.details.skipped.toLocaleString("ru-RU")}
               </p>
             )}
+            {e.action_code === "crm.guest.taste_saved" &&
+              typeof e.details.categories === "number" &&
+              typeof e.details.groups === "number" &&
+              typeof e.details.ignored === "number" && (
+              <p>
+                Категорий: {e.details.categories}, групп: {e.details.groups}, не считать заказом:{" "}
+                {e.details.ignored}
+              </p>
+            )}
             {e.action_code === "crm.guest.deleted" && typeof e.details.count === "number" && (
               <p>Удалено карточек: {e.details.count.toLocaleString("ru-RU")}</p>
             )}

@@ -1,5 +1,7 @@
--- Пульс заведения для живого обновления станции (миграция 476): RLS, одно событие на оператор,
--- права, публикация. Всё откатывается.
+-- Пульс заведения — broadcast базы (миграция 476): одно сообщение на транзакцию на
+-- (раздел, заведение), приватный канал (кто получает), права, никаких общих строк.
+-- Всё откатывается. Тест идёт одной транзакцией: «новую транзакцию» изображает
+-- pg_temp.new_tx() — сбрасывает локальные отметки отправки.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/station-live-pulse.sql
 begin;
 create function pg_temp.as_(u uuid,session uuid) returns void language sql as $f$
@@ -10,35 +12,46 @@ $f$;
 create function pg_temp.ok(ok boolean,what text) returns void language plpgsql as $f$
 begin if ok is distinct from true then raise exception 'FAIL: %',what;end if;end $f$;
 create function pg_temp.id(k text) returns uuid language sql as $f$ select current_setting('test.'||k)::uuid $f$;
-create function pg_temp.pulse(v uuid,sec text) returns bigint language sql as $f$
- select coalesce((select (to_jsonb(p)->>sec)::bigint from public.venue_pulse p where venue_id=v),0)
+-- Сколько сообщений пульса раздела ушло заведению в этой транзакции.
+create function pg_temp.sent(v uuid,sec text) returns bigint language sql as $f$
+ select count(*) from realtime.messages where topic='station:pulse:'||v and event='pulse' and extension='broadcast'
+  and private and payload->>'s'=sec
 $f$;
-
--- Права и публикация.
-do $$declare f text;begin
- perform pg_temp.ok((select count(*) from pg_publication_tables where pubname='supabase_realtime' and schemaname='public'
-  and tablename='venue_pulse')=1,'venue_pulse not in supabase_realtime');
- perform pg_temp.ok(not has_table_privilege('anon','public.venue_pulse','select'),'anon reads venue_pulse');
- perform pg_temp.ok(has_table_privilege('authenticated','public.venue_pulse','select'),'authenticated cannot read venue_pulse');
- foreach f in array array['insert','update','delete','truncate'] loop
-  perform pg_temp.ok(not has_table_privilege('authenticated','public.venue_pulse',f),'authenticated can '||f||' venue_pulse');
-  perform pg_temp.ok(not has_table_privilege('anon','public.venue_pulse',f),'anon can '||f||' venue_pulse');
+create function pg_temp.new_tx() returns void language plpgsql as $f$
+declare v uuid;s text;begin
+ foreach v in array array[pg_temp.id('vh'),pg_temp.id('vo')] loop
+  foreach s in array array['reservations','tasks','marks','attendance','shifts','payouts','sales'] loop
+   perform set_config('app.pulse_'||s||'_v'||replace(v::text,'-',''),'',true);
+  end loop;
  end loop;
- perform pg_temp.ok((select relrowsecurity from pg_class where oid='public.venue_pulse'::regclass),'RLS off on venue_pulse');
- foreach f in array array['private.venue_pulse_touch(uuid[],text)','private.venue_pulse_bump()'] loop
+end $f$;
+
+-- Права, политика, триггеры.
+do $$declare f text;begin
+ perform pg_temp.ok(to_regclass('public.venue_pulse') is null,'venue_pulse table must not exist');
+ foreach f in array array['private.station_pulse_send(uuid,text)','private.station_pulse_bump()'] loop
   perform pg_temp.ok(not has_function_privilege('anon',f,'execute'),'anon executes '||f);
   perform pg_temp.ok(not has_function_privilege('authenticated',f,'execute'),'authenticated executes '||f);
   perform pg_temp.ok(not has_function_privilege('service_role',f,'execute'),'service_role executes '||f);
   perform pg_temp.ok((select prosecdef and proconfig::text like '%search_path=public, pg_catalog%' from pg_proc where oid=f::regprocedure),
    f||' not security definer with search_path');
  end loop;
- perform pg_temp.ok(not has_function_privilege('anon','public.venue_pulse_readable(uuid)','execute'),'anon executes venue_pulse_readable');
+ foreach f in array array['public.venue_pulse_readable(uuid)','public.station_pulse_topic_readable(text)'] loop
+  perform pg_temp.ok(not has_function_privilege('anon',f,'execute'),'anon executes '||f);
+  perform pg_temp.ok(has_function_privilege('authenticated',f,'execute'),'authenticated cannot execute '||f);
+ end loop;
+ perform pg_temp.ok(exists(select 1 from pg_policies where schemaname='realtime' and tablename='messages'
+  and policyname='station_pulse_receive' and cmd='SELECT' and roles=array['authenticated']::name[]),'receive policy');
+ -- Слать в канал пульса из браузера нельзя.
+ perform pg_temp.ok(not exists(select 1 from pg_policies where schemaname='realtime' and tablename='messages'
+  and cmd in('INSERT','ALL') and coalesce(qual,'')||coalesce(with_check,'') like '%station_pulse%'),'insert policy on pulse');
  perform pg_temp.ok((select count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid
-   where t.tgname in('venue_pulse_ins','venue_pulse_upd','venue_pulse_del') and not t.tgisinternal
-    and c.relname in('reservations','reservation_tables','schedule_task_occurrences','payroll_station_marks',
-     'payroll_attendance','payroll_payout_rows','sales_days'))=21,'pulse triggers missing');
- -- Только на уровне оператора (tgtype бит 0 = ROW).
- perform pg_temp.ok(not exists(select 1 from pg_trigger where tgname like 'venue_pulse_%' and (tgtype & 1)=1),'row-level pulse trigger');
+   where t.tgname in('station_pulse_ins','station_pulse_upd','station_pulse_del') and not t.tgisinternal
+    and c.relname in('reservations','reservation_tables','venue_tables','venue_halls','schedule_task_occurrences',
+     'payroll_station_marks','payroll_attendance','schedule_shifts','payroll_payout_rows','sales_days'))=30,'pulse triggers missing');
+ perform pg_temp.ok(not exists(select 1 from pg_trigger where tgname like 'station_pulse_%' and (tgtype & 1)=1),'row-level pulse trigger');
+ perform pg_temp.ok(not public.station_pulse_topic_readable('station:pulse:not-a-uuid'),'bad topic');
+ perform pg_temp.ok(not public.station_pulse_topic_readable(null),'null topic');
  raise notice 'PASS: privileges';
 end $$;
 
@@ -64,86 +77,110 @@ declare o uuid;a uuid;vh uuid;vo uuid;r uuid;ro uuid;uh uuid:=gen_random_uuid();
  perform set_config('test.'||k,v::text,true)from(values('a',a),('vh',vh),('vo',vo),('uh',uh),('uo',uo),('uf',uf),('s',s))x(k,v);
 end $$;
 
--- Одно событие на оператор: 100 строк табеля вставкой, правкой и удалением — по +1.
-do $$declare vh uuid:=pg_temp.id('vh');vo uuid:=pg_temp.id('vo');a uuid:=pg_temp.id('a');n bigint;begin
- perform pg_temp.ok(not exists(select 1 from public.venue_pulse where venue_id in(vh,vo)),'pulse rows before changes');
+-- Одно сообщение на транзакцию: 100 строк табеля, правка тех же строк и цикл по одной строке.
+create function pg_temp.written() returns name[] language sql as $f$
+ select coalesce(array_agg(distinct c.relname order by c.relname),'{}') from pg_locks l join pg_class c on c.oid=l.relation
+  where l.pid=pg_backend_pid() and l.mode='RowExclusiveLock' and c.relnamespace='public'::regnamespace and c.relkind in('r','p')
+$f$;
+do $$declare vh uuid:=pg_temp.id('vh');vo uuid:=pg_temp.id('vo');a uuid:=pg_temp.id('a');i int;before name[]:=pg_temp.written();begin
+ perform pg_temp.new_tx();
  insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,status)
   select a,vh,current_date,g,now(),'open' from generate_series(1,100)g;
- perform pg_temp.ok(pg_temp.pulse(vh,'attendance')=1,'insert of 100 rows: '||pg_temp.pulse(vh,'attendance'));
+ perform pg_temp.ok(pg_temp.sent(vh,'attendance')=1,'insert of 100 rows: '||pg_temp.sent(vh,'attendance'));
  update public.payroll_attendance set status='confirmed' where venue_id=vh;
- perform pg_temp.ok(pg_temp.pulse(vh,'attendance')=2,'update of 100 rows: '||pg_temp.pulse(vh,'attendance'));
- -- Оператор без строк — тоже одно событие (ничего не поменялось, но и шквала нет).
- n:=pg_temp.pulse(vh,'attendance');
- update public.payroll_attendance set status='open' where venue_id=vh and false;
- perform pg_temp.ok(pg_temp.pulse(vh,'attendance')=n,'empty update bumped');
+ perform pg_temp.ok(pg_temp.sent(vh,'attendance')=1,'same transaction sent again');
+ -- Построчный цикл PL/pgSQL — тоже одно сообщение.
+ perform pg_temp.new_tx();
+ for i in 101..110 loop
+  insert into public.payroll_attendance(account_id,venue_id,business_date,external_id,starts_at,status)values(a,vh,current_date,i,now(),'open');
+ end loop;
+ perform pg_temp.ok(pg_temp.sent(vh,'attendance')=2,'loop of 10 inserts: '||pg_temp.sent(vh,'attendance'));
  -- Другие разделы и другое заведение не тронуты.
- perform pg_temp.ok(pg_temp.pulse(vh,'reservations')=0 and pg_temp.pulse(vh,'sales')=0,'other sections bumped');
- perform pg_temp.ok(not exists(select 1 from public.venue_pulse where venue_id=vo),'other venue bumped');
- -- Перенос строк в другое заведение — оба заведения по +1.
+ perform pg_temp.ok(pg_temp.sent(vh,'marks')=0 and pg_temp.sent(vh,'reservations')=0,'other sections sent');
+ perform pg_temp.ok(pg_temp.sent(vo,'attendance')=0,'other venue sent');
+ -- Перенос строк в другое заведение — обоим.
+ perform pg_temp.new_tx();
  update public.payroll_attendance set venue_id=vo where venue_id=vh and external_id<=10;
- perform pg_temp.ok(pg_temp.pulse(vh,'attendance')=n+1 and pg_temp.pulse(vo,'attendance')=1,'move between venues');
+ perform pg_temp.ok(pg_temp.sent(vh,'attendance')=3 and pg_temp.sent(vo,'attendance')=1,'move between venues');
+ perform pg_temp.new_tx();
  delete from public.payroll_attendance where venue_id in(vh,vo);
- perform pg_temp.ok(pg_temp.pulse(vh,'attendance')=n+2 and pg_temp.pulse(vo,'attendance')=2,'delete');
- raise notice 'PASS: one bump per statement';
+ perform pg_temp.ok(pg_temp.sent(vh,'attendance')=4 and pg_temp.sent(vo,'attendance')=2,'delete');
+ -- Общей строки нет: правки табеля не пишут ни в одну другую таблицу public.
+ perform pg_temp.ok((select coalesce(array_agg(x order by x),'{}') from unnest(pg_temp.written()) x where x<>all(before))='{payroll_attendance}'::name[],
+  'pulse wrote to a shared public table: '||(select string_agg(x,',') from unnest(pg_temp.written()) x where x<>all(before)));
+ raise notice 'PASS: one message per transaction';
 end $$;
 
--- Резервы: резерв и его стол (у reservation_tables заведение — через стол), по +1 на оператор.
+-- Резервы: зал, стол, резерв, стол резерва; удаление стола каскадом снимает стол резерва.
 do $$declare vh uuid:=pg_temp.id('vh');a uuid:=pg_temp.id('a');h uuid;t uuid;r uuid;n bigint;begin
- n:=pg_temp.pulse(vh,'reservations');
+ perform pg_temp.new_tx();
  insert into public.venue_halls(venue_id,name)values(vh,'QA pulse hall')returning id into h;
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=1,'hall insert');
+ perform pg_temp.new_tx();
  insert into public.venue_tables(account_id,venue_id,hall_id,code,name,max_guests)values(a,vh,h,'P1','P1',4)returning id into t;
- perform pg_temp.ok(pg_temp.pulse(vh,'reservations')=n,'venue_tables bumped reservations');
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=2,'table insert');
+ perform pg_temp.new_tx();
  insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel)
   values(a,vh,current_date,now()+interval '1 hour',120,2,'call')returning id into r;
- perform pg_temp.ok(pg_temp.pulse(vh,'reservations')=n+1,'reservation insert: '||pg_temp.pulse(vh,'reservations'));
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=3,'reservation insert');
+ perform pg_temp.new_tx();
  insert into public.reservation_tables(account_id,reservation_id,table_id,period)
   values(a,r,t,tstzrange(now()+interval '1 hour',now()+interval '3 hours'));
- perform pg_temp.ok(pg_temp.pulse(vh,'reservations')=n+2,'reservation_tables insert: '||pg_temp.pulse(vh,'reservations'));
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=4,'reservation_tables insert');
+ perform pg_temp.new_tx();
  update public.reservation_tables set active=false where reservation_id=r;
- perform pg_temp.ok(pg_temp.pulse(vh,'reservations')=n+3,'reservation_tables update');
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=5,'reservation_tables update');
+ -- Только стол резерва (без самого резерва) по резерву тоже находит заведение.
+ perform pg_temp.new_tx();
+ delete from public.reservation_tables where reservation_id=r;
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=6,'reservation_tables delete');
+ perform pg_temp.new_tx();
  delete from public.reservations where id=r;
- perform pg_temp.ok(pg_temp.pulse(vh,'reservations')>=n+4,'reservation delete');
- perform pg_temp.ok(pg_temp.pulse(vh,'attendance')>0 and pg_temp.pulse(vh,'tasks')=0,'sections mixed up');
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=7,'reservation delete');
+ -- Каскад: удаление резерва снимает его стол резерва — пульс одним сообщением на транзакцию.
+ perform pg_temp.new_tx();
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel)
+  values(a,vh,current_date,now()+interval '1 hour',120,2,'call')returning id into r;
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period)
+  values(a,r,t,tstzrange(now()+interval '1 hour',now()+interval '3 hours'));
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=8,'create in one transaction');
+ perform pg_temp.new_tx();
+ delete from public.reservations where id=r;
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=9,'cascade delete: '||pg_temp.sent(vh,'reservations'));
+ perform pg_temp.new_tx();
+ delete from public.venue_tables where id=t;
+ perform pg_temp.ok(pg_temp.sent(vh,'reservations')=10,'table delete');
+ perform pg_temp.ok(pg_temp.sent(vh,'tasks')=0,'sections mixed up');
  raise notice 'PASS: reservations';
 end $$;
 
--- RLS: сотрудник видит пульс своего заведения, чужое и уволенный — нет; станция — только своё.
-do $$declare vh uuid:=pg_temp.id('vh');vo uuid:=pg_temp.id('vo');c bigint;begin
+-- Получатели: сотрудник видит сообщения своего заведения, чужое и уволенный — нет; станция —
+-- только своё и только действующий вход. Тему ставит realtime (realtime.topic()).
+create function pg_temp.visible(v uuid) returns bigint language plpgsql as $f$
+declare c bigint;begin
+ perform set_config('realtime.topic','station:pulse:'||v,true);
+ set local role authenticated;
+ select count(*) into c from realtime.messages where topic='station:pulse:'||v;
+ reset role;
+ return c;
+end $f$;
+do $$declare vh uuid:=pg_temp.id('vh');vo uuid:=pg_temp.id('vo');begin
+ perform pg_temp.ok(pg_temp.sent(vh,'attendance')>0 and pg_temp.sent(vo,'attendance')>0,'fixture: messages exist');
  perform pg_temp.as_(pg_temp.id('uh'),gen_random_uuid());
- set local role authenticated;
- select count(*) into c from public.venue_pulse where venue_id=vh;
- perform pg_temp.ok(c=1,'member does not see own venue pulse');
- select count(*) into c from public.venue_pulse where venue_id=vo;
- perform pg_temp.ok(c=0,'member sees other venue pulse');
- reset role;
+ perform pg_temp.ok(pg_temp.visible(vh)>0,'member does not receive own venue pulse');
+ perform pg_temp.ok(pg_temp.visible(vo)=0,'member receives other venue pulse');
  perform pg_temp.as_(pg_temp.id('uo'),gen_random_uuid());
- set local role authenticated;
- select count(*) into c from public.venue_pulse where venue_id=vh;
- perform pg_temp.ok(c=0,'other venue member sees pulse');
- select count(*) into c from public.venue_pulse where venue_id=vo;
- perform pg_temp.ok(c=1,'other venue member does not see own pulse');
- reset role;
+ perform pg_temp.ok(pg_temp.visible(vh)=0,'other venue member receives pulse');
+ perform pg_temp.ok(pg_temp.visible(vo)>0,'other venue member does not receive own pulse');
  perform pg_temp.as_(pg_temp.id('uf'),gen_random_uuid());
- set local role authenticated;
- select count(*) into c from public.venue_pulse;
- perform pg_temp.ok(c=0,'fired employee sees pulse');
- reset role;
+ perform pg_temp.ok(pg_temp.visible(vh)=0,'fired employee receives pulse');
  -- Вход станции uh: своё заведение — да.
  perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
- set local role authenticated;
- select count(*) into c from public.venue_pulse where venue_id=vh;
- perform pg_temp.ok(c=1,'station does not see own venue pulse');
- reset role;
+ perform pg_temp.ok(pg_temp.visible(vh)>0,'station does not receive own venue pulse');
  -- Закрытый вход станции — нет.
  update private.workstation_sessions set closed_at=now() where session_id=pg_temp.id('s');
- perform pg_temp.as_(pg_temp.id('uh'),pg_temp.id('s'));
- set local role authenticated;
- select count(*) into c from public.venue_pulse;
- perform pg_temp.ok(c=0,'closed station session sees pulse');
- reset role;
- -- Аноним — нет права на таблицу вовсе.
- perform pg_temp.ok(not has_table_privilege('anon','public.venue_pulse','select'),'anon');
- raise notice 'PASS: RLS';
+ perform pg_temp.ok(pg_temp.visible(vh)=0,'closed station session receives pulse');
+ raise notice 'PASS: receivers';
 end $$;
 
 rollback;

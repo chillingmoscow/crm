@@ -1,69 +1,80 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { randomUuid } from "@/lib/hall/uuid";
 import { createClient } from "@/lib/supabase/client";
-import { asLooseDb } from "@/lib/supabase/loose";
 
-import { mergePulse, parsePulse, ZERO_PULSE, type PulseVersions } from "./pulse";
+import { PULSE_EVENT, pulseSection, pulseTopic, type PulseSection } from "./pulse";
+
+/** null — «перечитать всё»: подписка (пере)подключилась. */
+export type PulseListener = (section: PulseSection | null) => void;
 
 export type VenuePulse = {
-  /** null — строку пульса ещё не прочитали. */
-  versions: PulseVersions | null;
-  /** Подписка живая: события приходят, опрос можно реже. */
+  /** Подписка живая: события приходят. */
   live: boolean;
+  /** Слушать пульс; возвращает отписку. */
+  listen: (fn: PulseListener) => () => void;
 };
 
+// Тема broadcast-канала задана базой и одна на заведение, а realtime-js на ту же тему
+// отдаёт уже существующий канал. Новая подписка ждёт, пока прежняя (размонтирование,
+// StrictMode) уйдёт, — иначе получила бы уходящий канал.
+const leaving = new Map<string, Promise<unknown>>();
+
 /**
- * Подписка на пульс заведения (`public.venue_pulse`, миграция 476): версии разделов.
- * На каждое (пере)подключение строка перечитывается — события, пропущенные без связи,
- * видны по выросшим версиям. Обработчик ничего не пишет в базу.
+ * Подписка на пульс заведения — приватный broadcast-канал базы (миграция 476).
+ * На каждое SUBSCRIBED (первое и после переподключения) слушатели получают null —
+ * перечитать всё: правки, сделанные до подписки или без связи, могли пройти мимо.
+ * Обработчик ничего не пишет в базу.
  */
 export function useVenuePulse(venueId: string | null): VenuePulse {
   const supabase = useMemo(() => createClient(), []);
-  const [versions, setVersions] = useState<PulseVersions | null>(null);
   const [live, setLive] = useState(false);
+  const listeners = useRef(new Set<PulseListener>());
+  const emit = useCallback((section: PulseSection | null) => {
+    for (const fn of listeners.current) fn(section);
+  }, []);
 
   useEffect(() => {
     if (!venueId) return;
+    const topic = pulseTopic(venueId);
     let disposed = false;
-    const apply = (row: unknown) => {
-      const next = parsePulse(row);
-      if (next && !disposed) setVersions((prev) => mergePulse(prev, next));
-    };
-    const readRow = async () => {
-      const { data, error } = await asLooseDb(supabase)
-        .from<Record<string, unknown>>("venue_pulse")
-        .select("reservations,tasks,attendance,payouts,sales")
-        .eq("venue_id", venueId)
-        .maybeSingle();
-      // Строки нет — в разделах заведения ещё ничего не меняли.
-      if (!error) apply(data ?? ZERO_PULSE);
-    };
-    // Своя тема на каждую подписку (как в use-hall-day): realtime-js на ту же тему отдаёт
-    // уже существующий канал, а removeChannel прежнего мог ещё не закончиться.
-    const channel = supabase
-      .channel(`pulse:${venueId}:${randomUuid()}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "venue_pulse", filter: `venue_id=eq.${venueId}` },
-        (payload) => apply(payload.new),
-      )
-      .subscribe((status) => {
-        if (disposed) return;
-        if (status === "SUBSCRIBED") {
-          setLive(true);
-          void readRow().catch(() => {});
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          setLive(false);
-        }
-      });
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    void (leaving.get(topic) ?? Promise.resolve()).then(() => {
+      if (disposed) return;
+      channel = supabase
+        .channel(topic, { config: { private: true } })
+        .on("broadcast", { event: PULSE_EVENT }, (message) => {
+          const section = pulseSection(message);
+          if (section && !disposed) emit(section);
+        })
+        .subscribe((status) => {
+          if (disposed) return;
+          if (status === "SUBSCRIBED") {
+            setLive(true);
+            emit(null);
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            setLive(false);
+          }
+        });
+    });
     return () => {
       disposed = true;
-      void supabase.removeChannel(channel);
+      if (channel) {
+        const done = supabase.removeChannel(channel).finally(() => {
+          if (leaving.get(topic) === done) leaving.delete(topic);
+        });
+        leaving.set(topic, done);
+      }
     };
-  }, [supabase, venueId]);
+  }, [supabase, venueId, emit]);
 
-  return useMemo(() => ({ versions, live }), [versions, live]);
+  const listen = useCallback((fn: PulseListener) => {
+    listeners.current.add(fn);
+    return () => {
+      listeners.current.delete(fn);
+    };
+  }, []);
+
+  return useMemo(() => ({ live, listen }), [live, listen]);
 }

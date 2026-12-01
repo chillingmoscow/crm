@@ -1,28 +1,33 @@
 /**
- * «Пульс» заведения (миграция 476): номера версий разделов в `public.venue_pulse`.
- * Станция подписана на строку своего заведения; блок главной перечитывает себя,
- * когда меняется версия раздела, от которого он зависит. Данных пульс не несёт.
+ * «Пульс» заведения (миграция 476): база шлёт в приватный канал заведения
+ * `station:pulse:<venue>` событие `pulse` с разделом `{ s: "<раздел>" }` — одно на
+ * транзакцию. Станция подписана на канал своего заведения; блок главной перечитывает
+ * себя, когда пришёл пульс раздела, от которого он зависит. Данных пульс не несёт.
  * Чистый модуль без React и Next.
  */
 
 import type { HomeBlock } from "./home-blocks.ts";
 
-export const PULSE_SECTIONS = ["reservations", "tasks", "attendance", "payouts", "sales"] as const;
+export const PULSE_SECTIONS = ["reservations", "tasks", "marks", "attendance", "shifts", "payouts", "sales"] as const;
 export type PulseSection = (typeof PULSE_SECTIONS)[number];
-export type PulseVersions = Record<PulseSection, number>;
+
+export const PULSE_EVENT = "pulse";
+export function pulseTopic(venueId: string): string {
+  return `station:pulse:${venueId}`;
+}
 
 /** От каких разделов зависит блок главной станции. */
 export const BLOCK_SECTIONS: Record<HomeBlock, readonly PulseSection[]> = {
   // Оборот, чаевые, депозиты — из продаж дня (sales_days).
   metrics: ["sales"],
-  // «Смена сейчас»: отметки станции и табель.
-  shift: ["attendance"],
+  // «Смена сейчас» и плитка «На смене»: отметки станции, табель и опубликованный график.
+  shift: ["marks", "attendance", "shifts"],
   reservations: ["reservations"],
   tasks: ["tasks"],
   payouts: ["payouts"],
 };
 
-/** Блоки, которые надо перечитать, когда поменялись эти разделы. */
+/** Блоки, которые надо перечитать после пульса этих разделов. */
 export function blocksForSections(sections: Iterable<PulseSection>): HomeBlock[] {
   const changed = new Set(sections);
   return (Object.keys(BLOCK_SECTIONS) as HomeBlock[]).filter((block) =>
@@ -30,105 +35,99 @@ export function blocksForSections(sections: Iterable<PulseSection>): HomeBlock[]
   );
 }
 
-/** Строка пульса из базы или события realtime → версии; не строка пульса — null. */
-export function parsePulse(row: unknown): PulseVersions | null {
-  if (!row || typeof row !== "object") return null;
-  const r = row as Record<string, unknown>;
-  const out = {} as PulseVersions;
-  for (const s of PULSE_SECTIONS) {
-    const n = typeof r[s] === "string" ? Number(r[s]) : r[s];
-    if (typeof n !== "number" || !Number.isFinite(n)) return null;
-    out[s] = n;
-  }
-  return out;
-}
-
-/** Ни одной правки ещё не было — строки пульса нет, все версии нулевые. */
-export const ZERO_PULSE: PulseVersions = { reservations: 0, tasks: 0, attendance: 0, payouts: 0, sales: 0 };
-
 /**
- * Свести известные версии с пришедшими: версии только растут, поэтому берём большую
- * по каждому разделу — запоздавшее чтение строки не откатит более свежее событие.
- * Ничего не выросло — прежний объект (без лишней перерисовки).
+ * Раздел из сообщения broadcast (`payload` события; realtime-js может отдать и
+ * обёртку `{ payload: {...} }`). Не пульс — null.
  */
-export function mergePulse(prev: PulseVersions | null, next: PulseVersions): PulseVersions {
-  if (!prev) return next;
-  let grown = false;
-  const out = { ...prev };
-  for (const s of PULSE_SECTIONS) {
-    if (next[s] > prev[s]) {
-      out[s] = next[s];
-      grown = true;
-    }
-  }
-  return grown ? out : prev;
+export function pulseSection(message: unknown): PulseSection | null {
+  if (!message || typeof message !== "object") return null;
+  const m = message as Record<string, unknown>;
+  const s = typeof m.s === "string" ? m.s : pulseSection(m.payload);
+  return (PULSE_SECTIONS as readonly unknown[]).includes(s) ? (s as PulseSection) : null;
 }
 
 /**
- * Ключ версий нужных разделов: блок перечитывается, когда ключ меняется.
- * null — пульса пока нет (подписка не прочитала строку).
+ * Касается ли пульс блока. null — «перечитать всё» (подписка только что
+ * (пере)подключилась: правки, сделанные без неё, могли пройти мимо).
  */
-export function pulseKey(versions: PulseVersions | null, sections: readonly PulseSection[]): string | null {
-  if (!versions || sections.length === 0) return null;
-  return sections.map((s) => versions[s]).join(":");
+export function pulseConcerns(section: PulseSection | null, sections: readonly PulseSection[]): boolean {
+  return section === null ? sections.length > 0 : sections.includes(section);
 }
 
-/** Опрос блока: при живой подписке — запасной и редкий. */
+/** Запасной опрос блока — раз в минуту и при живой подписке. */
 export const POLL_MS = 60_000;
-export const LIVE_POLL_MS = 180_000;
-export function pollInterval(live: boolean): number {
-  return live ? LIVE_POLL_MS : POLL_MS;
-}
 
-/** Пауза перед перечитыванием: несколько событий подряд — одно чтение. */
+/** Пауза перед перечитыванием по событию: несколько событий подряд — одно чтение. */
 export const PULSE_DEBOUNCE_MS = 300;
 
 type Timers = {
   setTimeout: (fn: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
 };
+const realTimers: Timers = {
+  setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimeout: (h) => globalThis.clearTimeout(h as ReturnType<typeof setTimeout>),
+};
 
 /**
- * Перечитывание по событиям: `trigger()` откладывает запуск на `delayMs` (новое
- * событие откладывает снова); пока чтение идёт, новые события копятся в одно
- * повторное чтение после него — параллельно два чтения не идут.
+ * Один «шлюз» чтения блока для всех поводов — пульса, события станции, опроса и
+ * «Повторить»: параллельно два чтения не идут.
+ * - `trigger()` — по событию: запуск через `delayMs`, новое событие откладывает снова;
+ * - `now()` — сразу (опрос, повтор); идёт чтение — ждёт одно повторное после него.
+ * Всё, что пришло во время чтения, сливается в одно повторное чтение.
  */
-export function createCoalescer(
-  run: () => Promise<unknown>,
-  delayMs: number,
-  timers: Timers = { setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms), clearTimeout: (h) => globalThis.clearTimeout(h as never) },
-) {
+export function createCoalescer(run: () => Promise<unknown>, delayMs: number, timers: Timers = realTimers) {
   let timer: unknown = null;
   let running = false;
-  let pending = false;
+  let queued: { promise: Promise<void>; resolve: () => void; reject: (e: unknown) => void } | null = null;
   let disposed = false;
 
-  const start = () => {
-    timer = null;
-    if (disposed) return;
-    if (running) {
-      pending = true;
-      return;
-    }
+  const launch = (): Promise<void> => {
     running = true;
-    void Promise.resolve()
-      .then(run)
-      .catch(() => {})
-      .finally(() => {
-        running = false;
-        if (pending && !disposed) {
-          pending = false;
-          start();
-        }
+    const p = (async () => {
+      await run();
+    })();
+    p.catch(() => {}).finally(() => {
+      running = false;
+      const q = queued;
+      queued = null;
+      if (q) {
+        if (disposed) q.resolve();
+        else launch().then(q.resolve, q.reject);
+      }
+    });
+    return p;
+  };
+
+  const request = (): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    if (timer !== null) {
+      timers.clearTimeout(timer);
+      timer = null;
+    }
+    if (!running) return launch();
+    if (!queued) {
+      let resolve!: () => void;
+      let reject!: (e: unknown) => void;
+      const promise = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
       });
+      queued = { promise, resolve, reject };
+    }
+    return queued.promise;
   };
 
   return {
     trigger() {
       if (disposed) return;
       if (timer !== null) timers.clearTimeout(timer);
-      timer = timers.setTimeout(start, delayMs);
+      timer = timers.setTimeout(() => {
+        timer = null;
+        void request().catch(() => {});
+      }, delayMs);
     },
+    now: request,
     dispose() {
       disposed = true;
       if (timer !== null) timers.clearTimeout(timer);

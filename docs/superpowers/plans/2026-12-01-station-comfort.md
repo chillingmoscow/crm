@@ -4,7 +4,7 @@
 
 **Goal:** живая главная станции, ПИН с клавиатуры, подсказки, звук при отметке, анимации изменений, просмотр «Резервов» без интернета.
 
-**Architecture:** «пульс» заведения — маленькая таблица-счётчики в публикации realtime, которую двигают статемент-триггеры разделов; станция подписана на неё и перечитывает нужный блок. Клиентские доработки станции — в `src/components/shared/workstation/` и `src/app/(dashboard)/station/`. Офлайн — расширение `public/sw.js` (кэш статики и страниц станции) + IndexedDB-снимки дней «Резервов».
+**Architecture:** «пульс» заведения — broadcast базы: статемент-триггеры разделов шлют `realtime.send` в приватный канал заведения (без общей строки и блокировок); станция подписана на канал и перечитывает нужный блок. Клиентские доработки станции — в `src/components/shared/workstation/` и `src/app/(dashboard)/station/`. Офлайн — расширение `public/sw.js` (кэш статики и страниц станции) + IndexedDB-снимки дней «Резервов».
 
 **Spec:** [docs/superpowers/specs/2026-12-01-station-comfort-design.md](../specs/2026-12-01-station-comfort-design.md)
 
@@ -15,7 +15,7 @@
 - Обработчик realtime ничего не пишет в базу (инцидент kb_threads). Пульс не несёт данных — только номер версии раздела.
 - Пульс читают только активные участники заведения (RLS); заводить его в публикацию `supabase_realtime` с проверкой.
 - Станционная логика включается только в сессии станции (`useWorkstationMode`/состояние станции); обычные пользователи без изменений.
-- Минутный опрос блоков остаётся запасным (при живой подписке — раз в 3 минуты).
+- Минутный опрос блоков остаётся запасным (60 с и при живой подписке — решение ревью 01.12).
 - ПИН не логируется; глобальный ввод цифр — только вне полей ввода и при закрытых окнах/меню (охранная проверка как в hotkeys «Резервов»).
 - Офлайн: только в браузере станции; без связи — плашка «Нет интернета — данные на HH:MM», действия недоступны; обрыв связи не закрывает вход и не блокирует станцию.
 
@@ -30,8 +30,8 @@
 ---
 
 ### Task 1: Живое обновление главной станции
-- Migration `476_station_live_pulse.sql`: `public.venue_pulse(venue_id pk, account_id, reservations int, tasks int, attendance int, payouts int, sales int, updated_at)`; RLS select — активный участник заведения (через SECURITY DEFINER-хелпер, без рекурсии `user_venue_roles`/`venues`); статемент-триггеры `after insert/update/delete ... for each statement` на `reservations`, `reservation_tables`, `schedule_task_occurrences`, `payroll_station_marks`, `payroll_attendance`, `payroll_payout_rows`, `sales_days` — инкремент своего счётчика по затронутым заведениям (transition tables); `alter publication supabase_realtime add table public.venue_pulse` с проверкой; SQL-тест (RLS, одна строка на статемент, права).
-- Client: хук `useVenuePulse(venueId)` (подписка `postgres_changes` на строку `venue_id=eq.`, уникальный topic как в `use-hall-day.ts`, `randomUuid`), отдаёт версии разделов + `live`; `useBlockData` получает зависимость «раздел» и перечитывает при смене версии (debounce 300 мс, коалесинг), опрос 60 с → 180 с при `live`.
+- Migration `476_station_live_pulse.sql` (переписана после ревью: вместо таблицы `venue_pulse` — broadcast базы): статемент-триггеры (transition tables) на `reservations`, `reservation_tables`, `venue_tables`, `venue_halls` (reservations), `schedule_task_occurrences` (tasks), `payroll_station_marks` (marks), `payroll_attendance` (attendance), `schedule_shifts` (shifts), `payroll_payout_rows` (payouts), `sales_days` (sales) шлют `realtime.send({s}, 'pulse', 'station:pulse:<venue>', private)` — одно сообщение на транзакцию на (раздел, заведение) через локальную настройку транзакции; политика SELECT на `realtime.messages` — `realtime.topic()` + `venue_pulse_readable` (действующий сотрудник; станция — только своё заведение); SQL-тест (одно сообщение на транзакцию, получатели, права, никаких общих строк).
+- Client: хук `useVenuePulse(venueId)` — приватный broadcast-канал `station:pulse:<venue>`, событие `pulse`; на каждое SUBSCRIBED — перечитать все блоки; `useBlockData(initial, refresh, sections)` — один шлюз на пульс, событие отметки, опрос (60 с) и «Повторить» (debounce 300 мс, одно чтение в полёте). Зависимости: shift ← marks+attendance+shifts, reservations, tasks, payouts, metrics ← sales.
 - Tests: pure — сопоставление «раздел → блоки», коалесинг; SQL-тест; стенд: отметка ПИНом → «Смена сейчас» обновилась < 2 с.
 
 ### Task 2: ПИН с клавиатуры и звук

@@ -37,8 +37,7 @@ export function useAutoRefresh(reload: () => Promise<unknown>, intervalMs: numbe
     await refresh();
     setRetrying(false);
   }, [refresh]);
-  // refresh — обновить сейчас без отметки «повторяю» (перечитывание по событию).
-  return { failed, updatedAt, retry, retrying, refresh };
+  return { failed, updatedAt, retry, retrying };
 }
 
 export function RefreshFailedNotice({

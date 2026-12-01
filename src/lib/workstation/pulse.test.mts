@@ -4,60 +4,42 @@ import { HOME_BLOCKS } from "./home-blocks.ts";
 import {
   BLOCK_SECTIONS,
   PULSE_SECTIONS,
-  ZERO_PULSE,
   blocksForSections,
   createCoalescer,
-  mergePulse,
-  parsePulse,
-  pollInterval,
-  pulseKey,
+  pulseConcerns,
+  pulseSection,
+  pulseTopic,
 } from "./pulse.ts";
 
-test("каждый блок главной зависит хотя бы от одного раздела пульса", () => {
+test("каждый блок зависит от раздела, каждый раздел кого-то обновляет", () => {
   for (const block of HOME_BLOCKS) assert.ok(BLOCK_SECTIONS[block].length > 0, block);
   for (const s of PULSE_SECTIONS) assert.ok(blocksForSections([s]).length > 0, `раздел ${s} никого не обновляет`);
 });
 
 test("раздел → блоки", () => {
+  assert.deepEqual(blocksForSections(["marks"]), ["shift"]);
   assert.deepEqual(blocksForSections(["attendance"]), ["shift"]);
+  assert.deepEqual(blocksForSections(["shifts"]), ["shift"]);
   assert.deepEqual(blocksForSections(["sales"]), ["metrics"]);
+  assert.deepEqual(blocksForSections(["tasks"]), ["tasks"]);
   assert.deepEqual(blocksForSections(["reservations", "payouts"]), ["reservations", "payouts"]);
   assert.deepEqual(blocksForSections([]), []);
 });
 
-test("строка пульса: числа и строки int8, мусор — null", () => {
-  assert.deepEqual(parsePulse({ venue_id: "v", reservations: 3, tasks: "7", attendance: 0, payouts: 1, sales: 2 }), {
-    reservations: 3,
-    tasks: 7,
-    attendance: 0,
-    payouts: 1,
-    sales: 2,
-  });
-  assert.equal(parsePulse(null), null);
-  assert.equal(parsePulse({ reservations: 1 }), null);
-  assert.equal(parsePulse({ ...ZERO_PULSE, sales: "x" }), null);
+test("сообщение broadcast → раздел; чужое — null", () => {
+  assert.equal(pulseSection({ s: "marks", id: "x" }), "marks");
+  assert.equal(pulseSection({ type: "broadcast", event: "pulse", payload: { s: "sales" } }), "sales");
+  assert.equal(pulseSection({ s: "venue_pulse" }), null);
+  assert.equal(pulseSection(null), null);
+  assert.equal(pulseSection("marks"), null);
+  assert.equal(pulseTopic("v1"), "station:pulse:v1");
 });
 
-test("версии только растут: запоздавшее чтение не откатывает событие", () => {
-  const a = { ...ZERO_PULSE, attendance: 5, sales: 2 };
-  assert.equal(mergePulse(null, a), a);
-  assert.equal(mergePulse(a, { ...ZERO_PULSE, attendance: 4 }), a, "старше — прежний объект");
-  assert.equal(mergePulse(a, { ...a }), a, "то же — прежний объект");
-  assert.deepEqual(mergePulse(a, { ...ZERO_PULSE, attendance: 6, sales: 1 }), { ...a, attendance: 6 });
-});
-
-test("ключ версий меняется только от своих разделов", () => {
-  const a = { ...ZERO_PULSE, attendance: 5 };
-  assert.equal(pulseKey(null, ["attendance"]), null);
-  assert.equal(pulseKey(a, []), null);
-  assert.equal(pulseKey(a, ["attendance"]), "5");
-  assert.equal(pulseKey({ ...a, sales: 9 }, ["attendance"]), pulseKey(a, ["attendance"]));
-  assert.notEqual(pulseKey({ ...a, attendance: 6 }, ["attendance"]), pulseKey(a, ["attendance"]));
-});
-
-test("опрос: 60 с без подписки, 180 с при живой", () => {
-  assert.equal(pollInterval(false), 60_000);
-  assert.equal(pollInterval(true), 180_000);
+test("касается ли пульс блока; null — перечитать всех", () => {
+  assert.equal(pulseConcerns("marks", BLOCK_SECTIONS.shift), true);
+  assert.equal(pulseConcerns("sales", BLOCK_SECTIONS.shift), false);
+  assert.equal(pulseConcerns(null, BLOCK_SECTIONS.tasks), true);
+  assert.equal(pulseConcerns(null, []), false);
 });
 
 /** Ручные таймеры: время двигаем сами. */
@@ -85,7 +67,25 @@ function manualTimers() {
     },
   };
 }
-const flush = () => new Promise((r) => setImmediate(r));
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+};
+
+/** Чтение, которое заканчиваем сами. */
+function gatedRun() {
+  const state = { runs: 0, active: 0, maxActive: 0, release: () => {} };
+  const run = () =>
+    new Promise<void>((resolve) => {
+      state.runs += 1;
+      state.active += 1;
+      state.maxActive = Math.max(state.maxActive, state.active);
+      state.release = () => {
+        state.active -= 1;
+        resolve();
+      };
+    });
+  return { state, run };
+}
 
 test("шквал событий — одно чтение после паузы", async () => {
   const clock = manualTimers();
@@ -103,38 +103,66 @@ test("шквал событий — одно чтение после паузы"
 
 test("события во время чтения — одно повторное чтение после него", async () => {
   const clock = manualTimers();
-  let runs = 0;
-  let release: () => void = () => {};
-  const c = createCoalescer(
-    () =>
-      new Promise<void>((resolve) => {
-        runs += 1;
-        release = resolve;
-      }),
-    300,
-    clock.timers,
-  );
+  const { state, run } = gatedRun();
+  const c = createCoalescer(run, 300, clock.timers);
   c.trigger();
   clock.advance(300);
   await flush();
-  assert.equal(runs, 1);
-  // Три события, пока первое чтение не закончилось.
+  assert.equal(state.runs, 1);
   for (let i = 0; i < 3; i++) {
     c.trigger();
     clock.advance(300);
   }
   await flush();
-  assert.equal(runs, 1, "параллельного чтения нет");
-  release();
+  assert.equal(state.runs, 1, "параллельного чтения нет");
+  state.release();
   await flush();
+  assert.equal(state.runs, 2, "одно повторное чтение");
+  state.release();
   await flush();
-  assert.equal(runs, 2, "одно повторное чтение");
-  release();
-  await flush();
-  assert.equal(runs, 2);
+  assert.equal(state.runs, 2);
+  assert.equal(state.maxActive, 1);
 });
 
-test("ошибка чтения не ломает следующие события; после dispose — тишина", async () => {
+test("опрос, повтор и пульс делят одно чтение в полёте", async () => {
+  const clock = manualTimers();
+  const { state, run } = gatedRun();
+  const c = createCoalescer(run, 300, clock.timers);
+  const first = c.now(); // опрос
+  await flush();
+  assert.equal(state.runs, 1);
+  // Во время чтения: «Повторить», ещё опрос и пульс.
+  const retry = c.now();
+  const poll = c.now();
+  c.trigger();
+  clock.advance(300);
+  await flush();
+  assert.equal(state.runs, 1, "второе чтение не началось параллельно");
+  let retryDone = false;
+  void retry.then(() => (retryDone = true));
+  state.release();
+  await first;
+  await flush();
+  assert.equal(state.runs, 2, "всё накопленное — одно повторное чтение");
+  assert.equal(retryDone, false, "повтор ждёт своё (повторное) чтение");
+  state.release();
+  await Promise.all([retry, poll]);
+  assert.equal(state.runs, 2);
+  assert.equal(state.maxActive, 1);
+});
+
+test("now() снимает отложенный пульс: чтение одно", async () => {
+  const clock = manualTimers();
+  let runs = 0;
+  const c = createCoalescer(async () => void (runs += 1), 300, clock.timers);
+  c.trigger();
+  await c.now();
+  clock.advance(300);
+  await flush();
+  assert.equal(runs, 1);
+});
+
+test("ошибка чтения не ломает следующие; после dispose — тишина", async () => {
   const clock = manualTimers();
   let runs = 0;
   const c = createCoalescer(
@@ -145,9 +173,7 @@ test("ошибка чтения не ломает следующие событ�
     300,
     clock.timers,
   );
-  c.trigger();
-  clock.advance(300);
-  await flush();
+  await assert.rejects(c.now());
   c.trigger();
   clock.advance(300);
   await flush();
@@ -156,5 +182,6 @@ test("ошибка чтения не ломает следующие событ�
   c.dispose();
   clock.advance(300);
   await flush();
+  await c.now();
   assert.equal(runs, 2);
 });

@@ -37,12 +37,13 @@ export function ShiftBlock({
   tileClassName?: string;
 }) {
   const state = useBlockData(initial, refreshShiftBlock, BLOCK_SECTIONS.shift);
-  const { data, failed, updatedAt, retry, retrying } = state;
+  const { data, failed, updatedAt, retry, retrying, refreshSoon } = state;
+  // Отметка на этой станции: перечитать через общий шлюз — вместе с пульсом отметки
+  // это одно чтение, а не два.
   useEffect(() => {
-    const onCheckIn = () => void retry();
-    window.addEventListener(CHECK_IN_EVENT, onCheckIn);
-    return () => window.removeEventListener(CHECK_IN_EVENT, onCheckIn);
-  }, [retry]);
+    window.addEventListener(CHECK_IN_EVENT, refreshSoon);
+    return () => window.removeEventListener(CHECK_IN_EVENT, refreshSoon);
+  }, [refreshSoon]);
 
   const summary = data?.summary ?? null;
   const parts = summary ? shiftSummaryParts(summary) : [];

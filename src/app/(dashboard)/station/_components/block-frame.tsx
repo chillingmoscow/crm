@@ -3,23 +3,27 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
-import { createCoalescer, pollInterval, PULSE_DEBOUNCE_MS, pulseKey, type PulseSection } from "@/lib/workstation/pulse";
+import { createCoalescer, POLL_MS, PULSE_DEBOUNCE_MS, pulseConcerns, type PulseSection } from "@/lib/workstation/pulse";
 
 import { BlockError, HomeSection, SectionLink } from "../../dashboard/_components/section";
-import { RefreshFailedNotice, useAutoRefresh } from "../../people/payroll/_components/auto-refresh";
+import { RefreshFailedNotice } from "../../people/payroll/_components/auto-refresh";
 import { useStationPulse } from "./station-pulse";
 
 /**
  * Данные блока главной станции: первая загрузка — с сервера (`initial`), дальше
- * блок перечитывает себя своим действием — когда растёт версия его разделов в пульсе
- * заведения (`sections`, пауза 300 мс, несколько событий — одно чтение), по `reload()`
- * после действия в блоке и запасным опросом: раз в минуту, при живой подписке — раз
- * в 3 минуты. Ошибка остаётся внутри блока: соседи работают.
+ * блок перечитывает себя своим действием — по пульсу заведения для своих разделов
+ * (`sections`) и на каждое (пере)подключение пульса, по `refreshSoon()` (событие
+ * станции), по `reload()`/«Повторить» и запасным опросом раз в минуту, пока вкладка
+ * видна. Все поводы идут через один шлюз: параллельно два чтения не идут, события
+ * подряд сливаются в одно (пауза 300 мс). Ошибка остаётся внутри блока: соседи работают.
  */
 export type BlockState<T> = {
   /** null — первая загрузка не удалась и повтор пока тоже. */
   data: T | null;
+  /** Перечитать сейчас (через общий шлюз). */
   reload: () => Promise<void>;
+  /** Перечитать вскоре: события подряд — одно чтение. */
+  refreshSoon: () => void;
   /** Правка из ответа действия блока — без перечитывания (`revalidatePath` не ждём). */
   update: (fn: (data: T) => T) => void;
   failed: boolean;
@@ -34,60 +38,79 @@ export function useBlockData<T>(
   sections: readonly PulseSection[] = [],
 ): BlockState<T> {
   const [data, setData] = useState<T | null>(initial.ok ? initial.data : null);
+  const [updatedAt, setUpdatedAt] = useState(() => new Date());
+  const [failed, setFailed] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   // Версия правок из действий: перечитывание, начатое до правки, своё
   // (уже устаревшее) чтение отбрасывает и не затирает ответ действия.
   const version = useRef(0);
-  const reload = useCallback(async () => {
+  const readOnce = useCallback(async () => {
     const started = version.current;
-    const next = unwrapAction(await refresh());
-    if (version.current === started) setData(next);
+    try {
+      const next = unwrapAction(await refresh());
+      if (version.current === started) setData(next);
+      setUpdatedAt(new Date());
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
   }, [refresh]);
-  const update = useCallback((fn: (data: T) => T) => {
-    version.current += 1;
-    setData((d) => (d === null ? d : fn(d)));
-  }, []);
-  const pulse = useStationPulse();
-  const { refresh: refreshNow, ...auto } = useAutoRefresh(reload, pollInterval(pulse?.live ?? false));
-  usePulseReload(pulseKey(pulse?.versions ?? null, sections), refreshNow);
-  return { data, reload, update, ...auto };
-}
-
-/**
- * Перечитать блок, когда меняется ключ версий его разделов. Первая версия — точка
- * отсчёта (данные пришли с сервера). Вкладка скрыта — чтение откладывается до показа.
- */
-function usePulseReload(key: string | null, refresh: () => Promise<void>) {
-  const refreshRef = useRef(refresh);
+  const readRef = useRef(readOnce);
   useEffect(() => {
-    refreshRef.current = refresh;
-  }, [refresh]);
-  const coalescer = useRef<ReturnType<typeof createCoalescer> | null>(null);
+    readRef.current = readOnce;
+  }, [readOnce]);
+
+  // Один шлюз на все поводы. Вкладка скрыта — событие откладывается до показа.
+  const gate = useRef<ReturnType<typeof createCoalescer> | null>(null);
   const hiddenPending = useRef(false);
   useEffect(() => {
-    const c = createCoalescer(() => refreshRef.current(), PULSE_DEBOUNCE_MS);
-    coalescer.current = c;
+    const g = createCoalescer(() => readRef.current(), PULSE_DEBOUNCE_MS);
+    gate.current = g;
+    const visible = () => document.visibilityState === "visible";
+    const poll = window.setInterval(() => {
+      if (visible()) void g.now();
+    }, POLL_MS);
     const onVisible = () => {
-      if (document.visibilityState === "visible" && hiddenPending.current) {
+      if (visible() && hiddenPending.current) {
         hiddenPending.current = false;
-        c.trigger();
+        g.trigger();
       }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
+      window.clearInterval(poll);
       document.removeEventListener("visibilitychange", onVisible);
-      c.dispose();
-      coalescer.current = null;
+      g.dispose();
+      gate.current = null;
     };
   }, []);
-  const seen = useRef<string | null>(null);
-  useEffect(() => {
-    if (key === null) return;
-    const prev = seen.current;
-    seen.current = key;
-    if (prev === null || prev === key) return;
-    if (document.visibilityState === "visible") coalescer.current?.trigger();
+
+  const refreshSoon = useCallback(() => {
+    if (document.visibilityState === "visible") gate.current?.trigger();
     else hiddenPending.current = true;
-  }, [key]);
+  }, []);
+  const reload = useCallback(() => gate.current?.now() ?? Promise.resolve(), []);
+  const retry = useCallback(async () => {
+    setRetrying(true);
+    await reload();
+    setRetrying(false);
+  }, [reload]);
+  const update = useCallback((fn: (data: T) => T) => {
+    version.current += 1;
+    setData((d) => (d === null ? d : fn(d)));
+  }, []);
+
+  const pulse = useStationPulse();
+  const sectionsKey = sections.join(",");
+  useEffect(() => {
+    if (!pulse) return;
+    const deps = sectionsKey ? (sectionsKey.split(",") as PulseSection[]) : [];
+    return pulse.listen((section) => {
+      if (pulseConcerns(section, deps)) refreshSoon();
+    });
+  }, [pulse, sectionsKey, refreshSoon]);
+
+  return { data, reload, refreshSoon, update, failed, updatedAt, retry, retrying };
 }
 
 /**

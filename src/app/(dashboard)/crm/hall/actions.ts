@@ -1,5 +1,6 @@
 "use server";
 
+import { after } from "next/server";
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { listAuditEvents } from "@/lib/audit/list";
@@ -16,6 +17,7 @@ import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
 import { usualTimeText } from "@/lib/guests/usual-time";
+import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { mediaUrl } from "@/lib/storage/media";
 import { createClient, getCachedActiveAccountId, getCachedPermissions, getCachedUser } from "@/lib/supabase/server";
 import type { Json } from "@/types/database";
@@ -183,6 +185,23 @@ export async function setTableClosedToday(tableId: string, closed: boolean, reas
   }, closed ? "Не удалось закрыть стол на сегодня" : "Не удалось вернуть стол");
 }
 
+/**
+ * Действия, после которых у гостя может появиться или пропасть визит (резерв seated/finished):
+ * посадка без резерва, посадка, закрытие стола, отмена своего последнего действия; правка —
+ * если у сидящего или ушедшего резерва сменили гостя.
+ */
+const VISIT_ACTIONS: ReadonlySet<ReservationAction> = new Set(["walk_in", "seat", "finish", "revert", "update"]);
+
+/** Гость и состояние резерва (для пересчёта статуса гостя); не прочиталось — null. */
+async function reservationGuest(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  venueId: string,
+  id: string,
+): Promise<{ guestId: string | null; state: string } | null> {
+  const { data } = await supabase.from("reservations").select("guest_id,state").eq("venue_id", venueId).eq("id", id).maybeSingle();
+  return data ? { guestId: data.guest_id, state: data.state } : null;
+}
+
 const commandSchema = z.object({
   id: z.string().uuid().optional(),
   revision: z.number().int().min(1).optional(),
@@ -206,6 +225,9 @@ export async function reservationCommand(
     const cmd = commandSchema.parse(command);
     const input = schema.parse(cmd.input ?? {});
     const { supabase, venueId } = await activeVenue();
+    // Смена гостя у резерва: прежний гость тоже теряет визит — запомнить его до правки.
+    const guestChange = action === "update" && !!cmd.id && (input as { guest?: unknown })?.guest !== undefined;
+    const before = guestChange && cmd.id ? await reservationGuest(supabase, venueId, cmd.id) : null;
     const { data, error } = await supabase.rpc("crm_reservation_command", {
       p_venue: venueId,
       p_action: action,
@@ -220,6 +242,16 @@ export async function reservationCommand(
       lateMin: z.number().int().optional(), repeated: z.boolean().optional(),
       partySize: z.number().int().optional(), guestId: z.string().nullable().optional(),
     }).parse(data);
+    // Статус гостя (визит — резерв seated/finished) — сразу, а не со следующим полным
+    // пересчётом. Только после успешного действия и уже после ответа (after): хостес не
+    // ждёт пересчёта, который может стоять в очереди за полным пересчётом заведения;
+    // сбой пересчёта только в лог.
+    if (VISIT_ACTIONS.has(action) && (action !== "update" || guestChange)) {
+      const now = await reservationGuest(supabase, venueId, out.id);
+      const visit = (r: { state: string } | null) => r?.state === "seated" || r?.state === "finished";
+      if (action !== "update" || visit(before) || visit(now))
+        after(() => refreshGuestMetricsQuietly(venueId, [before?.guestId, now?.guestId]));
+    }
     // carsDropped — сколько новых номеров машин не вошло в карточку гостя (там до 20;
     // число — только с правом на подробности, без него — carsCapped);
     // lateMin — опоздание, записанное при посадке.

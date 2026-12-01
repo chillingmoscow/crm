@@ -6,7 +6,8 @@ import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
-import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -647,6 +648,31 @@ export function GuestMarks({ guest, late = false }: { guest: HallGuest; /** По
       ))}
     </span>
   );
+}
+
+/**
+ * Справа в строке найденного гостя (поиск гостя, окно посадки): статус и «Опаздывает».
+ * Статус — без «Активного», «Разового» и «Нового» (рядом подпись о визитах).
+ */
+export function GuestHitBadges({ guest, lateTip }: { guest: HallGuest; lateTip?: string }) {
+  const status = hallGuestStatus(guest.stats, true);
+  if (!status && !guest.flags.oftenLate) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {status && <GuestStatusBadge status={status} />}
+      {guest.flags.oftenLate && (
+        <StatusBadge tone="warning" icon={<Clock />} tip={lateTip}>
+          Опаздывает
+        </StatusBadge>
+      )}
+    </span>
+  );
+}
+
+/** Статус выбранного гостя рядом с именем — те же правила, что в строке поиска. */
+export function GuestHitStatus({ guest }: { guest: HallGuest }) {
+  const status = hallGuestStatus(guest.stats, true);
+  return status ? <GuestStatusBadge status={status} className="ml-1 shrink-0" /> : null;
 }
 
 /** Кольцо времени резерва вокруг аватара: обычное → жёлтое за 15 мин до конца → красное после. */

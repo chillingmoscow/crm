@@ -24,7 +24,8 @@ import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
 import { friendLine, friendsInHall } from "@/lib/hall/friends";
-import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
@@ -509,9 +510,11 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
 
 const hasHistory = (g: HallGuest) => g.stats.visits + g.stats.noshow + g.stats.cancel > 0;
 
-/** Метки гостя: постоянный, Face ID, часто опаздывает, день рождения. */
+/** Метки гостя: статус (кроме «Активного» и «Разового»), постоянный, Face ID, часто опаздывает, день рождения. */
 function GuestChips({ guest }: { guest: HallGuest }) {
   const chips: ReactNode[] = [];
+  const status = hallGuestStatus(guest.stats);
+  if (status) chips.push(<GuestStatusBadge key="status" status={status} />);
   if (guest.flags.regular) chips.push(<StatusBadge key="regular" tone="accent" icon={<Gem />}>Постоянный</StatusBadge>);
   if (guest.flags.faceId) chips.push(<StatusBadge key="face" tone="success" icon={<ScanFace />}>Face ID</StatusBadge>);
   if (guest.flags.oftenLate) chips.push(<StatusBadge key="late" tone="warning" icon={<Clock />}>Часто опаздывает</StatusBadge>);

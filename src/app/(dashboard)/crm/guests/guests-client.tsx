@@ -55,6 +55,7 @@ import {
   type GuestAbsent,
   type GuestFilters,
   type GuestConfiguration,
+  type GuestRules,
 } from "@/lib/guests/types";
 import { guestQrStatsLines, guestReadLive, guestReadPollDelay, guestReadProgress } from "@/lib/guests/read-progress";
 import {
@@ -67,6 +68,16 @@ import {
 import { unwrapAction } from "@/lib/actions/result";
 import { describeGuestRulesChange } from "@/lib/guests/rules-text";
 import { GuestRulesForm } from "./_components/guest-rules-form";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
+import {
+  GUEST_STATUS_CODES,
+  GUEST_STATUSES,
+  compactGuestStatusRules,
+  fullGuestStatusRules,
+  guestStatus,
+  guestStatusSinceText,
+  type GuestStatus,
+} from "@/lib/guests/status";
 // Действия возвращают ошибку текстом (см. actions.ts); здесь она снова
 // становится исключением с русским текстом для прежних try/catch.
 const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
@@ -91,6 +102,7 @@ const dateTime = (v: string, timeZone?: string | null) => {
 type ColKey =
   | "photo"
   | "name"
+  | "status"
   | "phone"
   | "group"
   | "discount"
@@ -105,6 +117,7 @@ type SortKey = GuestFilters["sort"];
 const labels: Record<ColKey, string> = {
   photo: "Фото",
   name: "Гость",
+  status: "Статус",
   phone: "Телефон",
   group: "Группа",
   discount: "Скидка",
@@ -119,6 +132,7 @@ const labels: Record<ColKey, string> = {
 const allColumns = [
   { id: "photo", defaultSize: 72 },
   { id: "name", defaultSize: 260 },
+  { id: "status", defaultSize: 140 },
   { id: "phone", defaultSize: 180 },
   { id: "group", defaultSize: 180 },
   { id: "discount", defaultSize: 100 },
@@ -136,6 +150,21 @@ const pageSizes = [25, 50, 100] as const;
 /** «Да / нет / все» фильтров-отметок: значение чипа ↔ параметр списка. */
 type YesNo = "" | "yes" | "no";
 const yesNo = (v: YesNo): boolean | null => (v === "yes" ? true : v === "no" ? false : null);
+const statusOptions = GUEST_STATUS_CODES.map((c) => ({ value: c, label: GUEST_STATUSES[c].label }));
+/**
+ * Правила в форме настроек: пороги статусов — целиком (действующие, с подставленными
+ * значениями по умолчанию), чтобы поля показывали числа.
+ */
+const formRules = (raw: GuestRules, statusRules?: Partial<Record<string, number>>): GuestRules => ({
+  ...raw,
+  statuses: fullGuestStatusRules(statusRules ?? raw.statuses),
+});
+/** Правила к сохранению: в `statuses` — только отличия от значений по умолчанию. */
+const savedRules = (rules: GuestRules): GuestRules => {
+  const { statuses, ...rest } = rules;
+  const compact = compactGuestStatusRules(fullGuestStatusRules(statuses));
+  return compact ? { ...rest, statuses: compact } : rest;
+};
 /** Заглушка настроек гостей, пока они загружаются. */
 function SettingsSkeleton() {
   return (
@@ -160,6 +189,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     [regularFilter, setRegularFilter] = useState<YesNo>(""),
     [absentFilter, setAbsentFilter] = useState<GuestAbsent>(""),
     [notesFilter, setNotesFilter] = useState<YesNo>(""),
+    [statusFilter, setStatusFilter] = useState<GuestStatus[]>([]),
     [archived, setArchived] = useState(false),
     [filtersOpen, setFiltersOpen] = useState(false),
     // Сколько гостей в разделе без условий: счётчик у заголовка «N из M».
@@ -184,6 +214,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       absent: absentFilter,
       // Без права на подробности фильтра нет (база его и не применит).
       hasNotes: initial.canDetails ? yesNo(notesFilter) : null,
+      status: statusFilter,
     }),
     [
       st.search,
@@ -197,6 +228,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       regularFilter,
       absentFilter,
       notesFilter,
+      statusFilter,
       initial.canDetails,
     ],
   );
@@ -262,7 +294,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
         if (seq === listSequence.current) {
           setData(next);
           setError("");
-          if (!f.search.trim() && !f.group && !f.birthday && f.regular == null && !f.absent && f.hasNotes == null)
+          if (!f.search.trim() && !f.group && !f.birthday && f.regular == null && !f.absent && f.hasNotes == null && !f.status?.length)
             setBaseTotal((old) => ({
               ...old,
               [f.archived ? "archive" : "active"]: next.total,
@@ -330,10 +362,14 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     }, 240000);
     return () => clearInterval(timer);
   }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches]);
+  const savedConfig = config ? config.versions[0]?.config ?? defaultGuestRules : null;
+  // Сравнение полной формы до нормализации: недопустимый ввод («1000» в поле со значением по
+  // умолчанию) тоже «изменение» — закрытие панели спросит, а не потеряет набранное молча.
+  // savedRules — только для отправки.
   const settingsDirty =
     !!config &&
     JSON.stringify(rules) !==
-      JSON.stringify(config.versions[0]?.config ?? defaultGuestRules);
+      JSON.stringify(formRules(savedConfig ?? defaultGuestRules, config.statusRules));
   const rulesValid = guestRulesSchema.safeParse(rules).success;
   const settingsGuard = useDiscardGuard(settingsDirty);
   function settingsOpenChange(o: boolean) {
@@ -347,7 +383,8 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     st.setSorting(next.slice(-1));
     firstPage();
   };
-  const hasFilters = !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter;
+  const hasFilters =
+    !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter || statusFilter.length > 0;
   const isFiltered = hasFilters || !!st.search.trim();
   const resetConditions = () => {
     setGroup("");
@@ -355,6 +392,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     setRegularFilter("");
     setAbsentFilter("");
     setNotesFilter("");
+    setStatusFilter([]);
     st.setSearch("");
     st.setSorting([]);
     firstPage();
@@ -380,7 +418,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       const c = await guestConfiguration(initial.venueId);
       setConfig(c);
       setWatchJob(c.job);
-      setRules(c.versions[0]?.config ?? defaultGuestRules);
+      setRules(formRules(c.versions[0]?.config ?? defaultGuestRules, c.statusRules));
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "Не удалось загрузить настройки",
@@ -483,6 +521,24 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
               {g.data.name}
             </Link>
           </div>
+        );
+      },
+    },
+    {
+      // Статус по визитам в этом заведении; пусто — визитов нет или ещё не посчитан.
+      id: "status",
+      header: labels.status,
+      size: 140,
+      minSize: 120,
+      cell: ({ row }) => {
+        const s = guestStatus(row.original.status);
+        if (!s) return EMPTY;
+        const since = guestStatusSinceText(row.original.statusSince, data.today);
+        return (
+          <GuestStatusBadge
+            status={s}
+            tip={since ? `${GUEST_STATUSES[s].hint} · ${since}` : undefined}
+          />
         );
       },
     },
@@ -743,6 +799,18 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
         }}
         onReset={resetConditions}
       >
+        {(filtersOpen || statusFilter.length > 0) && (
+          <TableFilterChip
+            label="Статус"
+            multiple
+            value={statusFilter}
+            onChange={(v) => {
+              setStatusFilter(v as GuestStatus[]);
+              firstPage();
+            }}
+            options={statusOptions}
+          />
+        )}
         {(filtersOpen || !!group) && (
           <TableFilterChip
             label="Группа"
@@ -967,12 +1035,14 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                     await saveGuestRules(
                       initial.venueId,
                       config.versions[0]?.version ?? 0,
-                      rules,
+                      savedRules(rules),
                       reason,
                     );
                     const c = await guestConfiguration(initial.venueId);
                     setConfig(c);
-                    setRules(c.versions[0]?.config ?? defaultGuestRules);
+                    setRules(formRules(c.versions[0]?.config ?? defaultGuestRules, c.statusRules));
+                    // Новые пороги пересчитали статусы сразу — список с ними.
+                    void refresh(filtersRef.current);
                     setWatchJob(c.job);
                     toast.success("Настройки сохранены");
                   } catch (e) {

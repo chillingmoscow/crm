@@ -1,4 +1,5 @@
 "use server";
+import { after } from "next/server";
 import { z } from "zod";
 import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -19,7 +20,9 @@ import {
   NOTION_PREF_KEYS,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
+import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
+import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
@@ -75,6 +78,7 @@ async function loadGuestsImpl(
         regular: z.boolean().nullable().optional(),
         absent: z.enum(["", "30", "60", "90", "never"]).optional(),
         hasNotes: z.boolean().nullable().optional(),
+        status: z.array(z.enum(GUEST_STATUS_CODES)).max(GUEST_STATUS_CODES.length).optional(),
       })
       .strict(),
     filters,
@@ -93,6 +97,8 @@ async function loadGuestsImpl(
     ...(f.regular != null && { p_regular: f.regular }),
     ...(f.absent && { p_absent: f.absent }),
     ...(f.hasNotes != null && { p_has_notes: f.hasNotes }),
+    // Фильтр по статусу (481) — тоже только заданный.
+    ...(f.status && f.status.length > 0 && { p_status: f.status }),
   });
   if (r.error) throw Error(r.error.message);
   const data = r.data as GuestList;
@@ -586,6 +592,10 @@ export async function mergeGuests(input: {
     });
     if (r.error) throw Error(r.error.message);
     const d = r.data as { id?: unknown; revision?: unknown };
+    // Статус оставшейся карточки — по визитам обеих сразу (объединённая статуса не имеет).
+    // После ответа (after): объединение уже прошло, ждать пересчёта незачем; сбой — в лог.
+    const venueId = s.venueId;
+    after(() => refreshGuestMetricsQuietly(venueId, [f.keep, f.drop]));
     return { id: String(d?.id ?? f.keep), revision: typeof d?.revision === "number" ? d.revision : 0 };
   }, "Не удалось объединить карточки");
 }

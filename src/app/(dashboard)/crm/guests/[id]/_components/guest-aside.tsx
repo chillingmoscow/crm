@@ -4,6 +4,7 @@ import { SummaryAction, SummaryCard, SummaryRow, SummaryStat } from "@/component
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateCell } from "@/lib/format/date";
 import { originGroups, plural } from "@/lib/guests/card";
+import { guestIntervalText } from "@/lib/guests/status";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
@@ -79,6 +80,10 @@ export function GuestAside({
   // одним правилом: резервы с сегодняшним, чеки Quick Resto, Notion).
   const lastVisit = guest.lastVisitAt ?? null;
   const qrUrl = guest.qrUrl ?? null;
+  // «Обычно раз в 7 дней» — обычный перерыв между визитами (медиана), тот же, от которого
+  // считаются «Остывает» и «Пропал»; меньше дня или не посчитан — строки нет.
+  const interval = guestIntervalText(guest.intervalDays);
+  const intervalLine = interval ? <p className="text-[13px] text-muted-foreground">{interval}</p> : null;
   return (
     <>
       {visits === null ? (
@@ -118,6 +123,7 @@ export function GuestAside({
                   <SummaryRow label="Обычно бывает">{guest.usualTime.replace(/^обычно /, "")}</SummaryRow>
                 )}
               </dl>
+              {intervalLine}
             </>
           ) : lastVisit ? (
             // Резервов не было, но гость бывал: чек Quick Resto или визит из Notion.
@@ -125,6 +131,7 @@ export function GuestAside({
               <dl className="flex flex-col gap-2">
                 <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
               </dl>
+              {intervalLine}
               <p className="text-[13px] text-muted-foreground">Резервов пока не было</p>
             </>
           ) : (
@@ -137,6 +144,7 @@ export function GuestAside({
           <dl className="flex flex-col gap-2">
             <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
           </dl>
+          {intervalLine}
         </SummaryCard>
       ) : null}
 

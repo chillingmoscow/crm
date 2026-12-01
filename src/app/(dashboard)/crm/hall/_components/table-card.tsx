@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
-import { cashierText } from "@/lib/hall/open-orders";
+import { cashierCaption } from "@/lib/hall/open-orders";
 import { firstName, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
@@ -72,7 +72,8 @@ export type CardDrag = {
  * - За 10 минут до резерва с машинами нижняя строка вместо «Дальше …» напоминает
  *   «☐ Заказать пропуск · А123ВС77» (`pass`).
  * - Открыт заказ на кассе Quick Resto (`model.cashier`): нижняя строка — «Занят по кассе ·
- *   3 690 ₽ · 1 гость · с 17:42» (у сидящих — тоже, вместо «Дальше …»). Стол без гостей
+ *   3 690 ₽ · 1 гость · с 17:42» (у сидящих — тоже, вместо «Дальше …»; резерв стола в
+ *   ближайшие 2 часа дописывается: «· резерв 19:30»). Стол без гостей
  *   резерва с заказом — статус «Занят по кассе», нажимается как свободный (посадка — с
  *   предупреждением, его задаёт вид «Столы»). Пока пропуск не заказан, карточка
  *   подсвечена: янтарный ореол с пульсацией, в «Классике» — ещё рамка и фон. Рамка
@@ -105,6 +106,7 @@ export function TableCard({
   reopening = false,
   pass = null,
   timezone,
+  nowMin,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -139,6 +141,8 @@ export function TableCard({
   pass?: CardPass | null;
   /** Пояс заведения — время открытия заказа на кассе. */
   timezone: string;
+  /** «Сейчас» экрана, минуты дня: строка кассы называет резерв стола в ближайшие 2 часа. */
+  nowMin: number;
 }) {
   const { kind, main, following } = model;
   // «Занят по кассе» по резервам свободен: нажимается и сажает так же (с предупреждением).
@@ -191,7 +195,7 @@ export function TableCard({
   // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
   const cashierLine = model.cashier ? (
     <FooterLine icon={<ReceiptText />} className="text-foreground/80">
-      <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>{cashierText(model.cashier, timezone)}</span>
+      <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>{cashierCaption(model.cashier, following, nowMin, timezone)}</span>
     </FooterLine>
   ) : null;
   const info: ReactNode = fitLine ?? passLine ?? cashierLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);

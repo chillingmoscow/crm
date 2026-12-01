@@ -9,7 +9,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
-import { getConnection, readOpenOrders } from "@/lib/sales/quickresto";
+import { getConnection, OpenOrdersReadError, readOpenOrders } from "@/lib/sales/quickresto";
 import { pauseProvider } from "@/lib/sales/provider-pause";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
 import {
@@ -33,17 +33,29 @@ async function save(db: LooseDb, target: OpenOrdersTarget, rows: OpenOrderRow[],
   return Number((data as { changed?: number } | null)?.changed ?? 0);
 }
 
-/** Один аккаунт: запрос, решение «верим ли», запись. */
-async function pollAccount(db: LooseDb, target: OpenOrdersTarget): Promise<{ changed: number; distrusted: boolean; error: boolean }> {
-  const connection = await getConnection(target.accountId);
-  // Подключение отключили между списком и запросом — пропускаем до следующего тика.
-  if (!connection) return { changed: 0, distrusted: false, error: false };
+/** Вид сбоя для лога — без данных ответа. */
+function failureKind(e: unknown): string {
+  if (e instanceof SalesRateLimitError) return "429";
+  if (e instanceof OpenOrdersReadError) return e.status ? `${e.kind} ${e.status}` : e.kind;
+  return "ошибка";
+}
+
+/** Один аккаунт: подключение, запрос, решение «верим ли», запись. */
+async function pollAccount(
+  db: LooseDb, target: OpenOrdersTarget, deadline: number | undefined,
+): Promise<{ changed: number; distrusted: boolean; error: boolean }> {
   let read: { raw: unknown; elapsedMs: number };
   try {
-    read = await readOpenOrders(connection, target.accountId);
+    const connection = await getConnection(target.accountId);
+    // Подключение выключили между списком и запросом: в следующем тике заведение выбудет
+    // из опроса, а его заказы снимет crm_open_orders_targets.
+    if (!connection) return { changed: 0, distrusted: false, error: false };
+    read = await readOpenOrders(connection, target.accountId, deadline);
   } catch (e) {
+    // Очередь отпустила запрос слишком поздно для тика — это не сбой кассы: ничего не пишем.
+    if (e instanceof OpenOrdersReadError && e.kind === "skipped") return { changed: 0, distrusted: false, error: false };
     if (e instanceof SalesRateLimitError) await pauseProvider(db, target.accountId, e.retryAfterMs, TAG);
-    else console.error(`${TAG} аккаунт ${target.accountId}: Quick Resto не ответил`);
+    console.error(`${TAG} аккаунт ${target.accountId}: открытые заказы не прочитаны (${failureKind(e)})`);
     await save(db, target, [], false);
     return { changed: 0, distrusted: false, error: true };
   }
@@ -53,16 +65,18 @@ async function pollAccount(db: LooseDb, target: OpenOrdersTarget): Promise<{ cha
     await save(db, target, [], false);
     return { changed: 0, distrusted: true, error: false };
   }
+  if (out.ambiguous > 0)
+    console.warn(`${TAG} аккаунт ${target.accountId}: столов Quick Resto, связанных в нескольких заведениях, — ${out.ambiguous}; их заказы пропущены`);
   return { changed: await save(db, target, out.rows, true), distrusted: false, error: false };
 }
 
 /** Один опрос всех аккаунтов (параллельно: у каждого своя очередь запросов Quick Resto). */
-export async function pollOpenOrders(): Promise<{ accounts: number; changed: number; distrusted: number; errors: number }> {
+export async function pollOpenOrders(deadline?: number): Promise<{ accounts: number; changed: number; distrusted: number; errors: number }> {
   const db = asLooseDb(createAdminClient());
   const { data, error } = await db.rpc("crm_open_orders_targets");
   if (error) throw new Error(error.message);
   const targets = parseOpenOrdersTargets(data).filter((t) => t.venues.length > 0);
-  const results = await Promise.allSettled(targets.map((t) => pollAccount(db, t)));
+  const results = await Promise.allSettled(targets.map((t) => pollAccount(db, t, deadline)));
   const total = { accounts: targets.length, changed: 0, distrusted: 0, errors: 0 };
   for (const r of results) {
     if (r.status === "rejected") {
@@ -85,8 +99,8 @@ export async function runOpenOrdersTick(o: { deadline: number; secondAfterMs?: n
   return runOpenOrdersTicks({
     deadline: o.deadline,
     secondAfterMs: o.secondAfterMs,
-    poll: async () => {
-      const r = await pollOpenOrders();
+    poll: async (deadline) => {
+      const r = await pollOpenOrders(deadline);
       return { changed: r.changed, errors: r.errors };
     },
   });

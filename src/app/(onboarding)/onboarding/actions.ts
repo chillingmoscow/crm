@@ -12,6 +12,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { genderSchema } from "@/lib/people/gender";
 import { resolveDefaultVenueId } from "@/lib/inventory/default-venue";
 import { storeVenueBindingPatch } from "@/lib/inventory/store-venue-binding";
+import { isQuickRestoLogin, QUICK_RESTO_LOGIN_ERROR } from "@/lib/integrations/quickresto/login";
 import { storeDepartmentBindingPatch } from "@/lib/inventory/store-department-binding";
 import {
   asObject,
@@ -1086,6 +1087,8 @@ export async function saveQuickRestoCredentials(data: {
   } = await supabase.auth.getUser();
 
   if (!user) return { connectionId: null, error: "Не авторизован" };
+  // Логин — имя слоя в адресе запросов Quick Resto: проверяем до записи.
+  if (!isQuickRestoLogin(data.login.trim())) return { connectionId: null, error: QUICK_RESTO_LOGIN_ERROR };
 
   let encrypted: ReturnType<typeof encryptSecret>;
   try {

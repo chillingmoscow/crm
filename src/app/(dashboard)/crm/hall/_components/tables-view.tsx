@@ -224,6 +224,7 @@ export function TablesView() {
                   reopening={reopening.has(t.id)}
                   pass={pass}
                   timezone={hall.day.timezone}
+                  nowMin={nowMin}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).

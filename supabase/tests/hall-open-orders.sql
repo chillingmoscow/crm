@@ -141,6 +141,36 @@ do $$declare n integer;d0 text;s0 bigint;begin
  raise notice 'PASS: failed save keeps rows and marks the outage';
 end $$;
 
+
+-- Два заказа на одном столе с одним временем открытия — суммы и гости складываются.
+do $$declare t0 timestamptz:=date_trunc('minute',now())-interval '20 minutes';n integer;begin
+ perform pg_temp.save('[]',true);
+ n:=pg_temp.save(jsonb_build_array(pg_temp.row('OO1',31,t0,1000,2),pg_temp.row('OO1',32,t0,500,1)),true);
+ if n<>1 or pg_temp.orders()<>1 then raise exception 'Same-second orders: changed=%, rows=%',n,pg_temp.orders();end if;
+ if (select total from public.venue_table_orders where venue_id=pg_temp.id('va'))<>1500
+  or (select guests from public.venue_table_orders where venue_id=pg_temp.id('va'))<>3 then
+  raise exception 'Same-second orders not summed';end if;
+ raise notice 'PASS: same-second orders on one table are summed';
+end $$;
+
+-- Заведение выбыло из опроса: пауза после 429 строки не трогает, выключенное подключение —
+-- снимает заказы и состояние (иначе «Занят по кассе» навсегда).
+do $$declare x jsonb;begin
+ perform pg_temp.save('[]',false);
+ update public.sales_settings set provider_retry_at=now()+interval '5 minutes' where account_id=pg_temp.id('a');
+ perform public.crm_open_orders_targets();
+ if pg_temp.orders()<>1 then raise exception 'Paused account lost its orders';end if;
+ update public.integration_connections set status='disabled' where account_id=pg_temp.id('a') and provider='quickresto';
+ perform pg_temp.new_tx();
+ perform public.crm_open_orders_targets();
+ if pg_temp.orders()<>0 then raise exception 'Venue out of the poll kept % orders',pg_temp.orders();end if;
+ if pg_temp.down() is not null then raise exception 'Venue out of the poll kept its outage mark';end if;
+ if pg_temp.sent()<1 then raise exception 'Clearing orders sent no pulse';end if;
+ update public.integration_connections set status='active' where account_id=pg_temp.id('a') and provider='quickresto';
+ update public.sales_settings set provider_retry_at=null where account_id=pg_temp.id('a');
+ raise notice 'PASS: a venue out of the poll loses its orders, a paused one keeps them';
+end $$;
+
 -- Видимость и crm_hall_day.
 do $$declare t0 timestamptz:=date_trunc('minute',now())-interval '30 minutes';x jsonb;c bigint;today date;begin
  perform pg_temp.save(jsonb_build_array(pg_temp.row('OO1',21,t0,3690,1)),true);

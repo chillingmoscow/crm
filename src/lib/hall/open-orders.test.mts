@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  cashierCaption,
   cashierSeatQuestion,
+  openOrdersReadAllowed,
   cashierText,
   openOrdersOutcome,
   parseOpenOrdersTargets,
@@ -122,7 +124,7 @@ test("openOrdersOutcome: trusted answer — rows by linked tables of each venue,
     { ...sample, id: 904, table: null },
   ];
   const out = openOrdersOutcome(target, { raw, elapsedMs: 400 });
-  assert.equal(out.ok, true);
+  assert.equal(out.ok && out.ambiguous, 0);
   assert.deepEqual(out.ok && out.rows, [
     { venueId: "v1", tableId: "t-8", orderId: 901, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 1, waiter: "Лена" },
     { venueId: "v2", tableId: "t-40", orderId: 902, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 3, waiter: "Лена" },
@@ -130,7 +132,7 @@ test("openOrdersOutcome: trusted answer — rows by linked tables of each venue,
 });
 
 test("openOrdersOutcome: trusted empty answer frees the tables", () => {
-  assert.deepEqual(openOrdersOutcome(target, { raw: [], elapsedMs: 300 }), { ok: true, rows: [] });
+  assert.deepEqual(openOrdersOutcome(target, { raw: [], elapsedMs: 300 }), { ok: true, rows: [], ambiguous: 0 });
 });
 
 test("openOrdersOutcome: slow, empty after a wait, not understood or failed — not trusted", () => {
@@ -139,7 +141,7 @@ test("openOrdersOutcome: slow, empty after a wait, not understood or failed — 
   assert.deepEqual(openOrdersOutcome(target, { raw: [], elapsedMs: 4_000 }), { ok: false, reason: "distrusted" });
   assert.deepEqual(openOrdersOutcome(target, { raw: { error: "x" }, elapsedMs: 200 }), { ok: false, reason: "unparsed" });
   // Только заказы «с собой» после долгого ожидания — пустой для столов, но список не пуст: верим.
-  assert.deepEqual(openOrdersOutcome(target, { raw: [{ ...sample, table: null }], elapsedMs: 4_000 }), { ok: true, rows: [] });
+  assert.deepEqual(openOrdersOutcome(target, { raw: [{ ...sample, table: null }], elapsedMs: 4_000 }), { ok: true, rows: [], ambiguous: 0 });
 });
 
 function fakeClock(start = 0) {
@@ -151,26 +153,68 @@ function fakeClock(start = 0) {
   };
 }
 
-test("runOpenOrdersTicks: two polls when the tick has room — now and 30 s after the start", async () => {
+test("runOpenOrdersTicks: real 50 s deadline, quick first poll — now and 30 s after the start", async () => {
   const c = fakeClock(1000);
   const at: number[] = [];
-  const r = await runOpenOrdersTicks({ deadline: 1000 + 50_000, now: c.now, sleep: c.sleep, poll: async () => { at.push(c.now()); c.advance(800); return { changed: 1, errors: 0 }; } });
+  const deadlines: number[] = [];
+  const r = await runOpenOrdersTicks({ deadline: 1000 + 50_000, now: c.now, sleep: c.sleep, poll: async (d) => { at.push(c.now()); deadlines.push(d); c.advance(800); return { changed: 1, errors: 0 }; } });
   assert.deepEqual(at, [1000, 31_000]);
+  assert.deepEqual(deadlines, [51_000, 51_000]);
   assert.deepEqual(r, { polls: 2, changed: 2, errors: 0 });
 });
 
-test("runOpenOrdersTicks: no second poll when it would not finish before the deadline", async () => {
+test("runOpenOrdersTicks: 50 s deadline, the first poll ran long (queue + slow answer) — no second poll", async () => {
   const c = fakeClock(0);
   let n = 0;
-  const r = await runOpenOrdersTicks({ deadline: 40_000, now: c.now, sleep: c.sleep, poll: async () => { n++; return { changed: 0, errors: 1 }; } });
+  const r = await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { n++; c.advance(39_000); return { changed: 0, errors: 0 }; } });
   assert.equal(n, 1);
-  assert.deepEqual(r, { polls: 1, changed: 0, errors: 1 });
+  assert.deepEqual(r, { polls: 1, changed: 0, errors: 0 });
 });
 
-test("runOpenOrdersTicks: a failing poll is counted, not thrown", async () => {
+test("runOpenOrdersTicks: 50 s deadline, the first poll took 20 s — second at 30 s still fits", async () => {
   const c = fakeClock(0);
-  const r = await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { throw new Error("boom"); } });
-  assert.deepEqual(r, { polls: 2, changed: 0, errors: 2 });
+  const at: number[] = [];
+  await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { at.push(c.now()); c.advance(20_000); return { changed: 0, errors: 0 }; } });
+  assert.deepEqual(at, [0, 30_000]);
+});
+
+test("runOpenOrdersTicks: the pause overslept past the budget — no second poll", async () => {
+  const c = fakeClock(0);
+  let n = 0;
+  await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: async (ms) => { c.advance(ms + 10_000); }, poll: async () => { n++; return { changed: 0, errors: 0 }; } });
+  assert.equal(n, 1);
+});
+
+test("runOpenOrdersTicks: tick already too late — nothing; a failing poll is counted, not thrown", async () => {
+  const c = fakeClock(45_000);
+  let n = 0;
+  assert.deepEqual(await runOpenOrdersTicks({ deadline: 50_000, now: c.now, sleep: c.sleep, poll: async () => { n++; return { changed: 0, errors: 0 }; } }), { polls: 0, changed: 0, errors: 0 });
+  assert.equal(n, 0);
+  const c2 = fakeClock(0);
+  assert.deepEqual(await runOpenOrdersTicks({ deadline: 50_000, now: c2.now, sleep: c2.sleep, poll: async () => { throw new Error("boom"); } }), { polls: 2, changed: 0, errors: 2 });
+});
+
+test("openOrdersReadAllowed: a read released by the queue later than deadline − 12 s does not start", () => {
+  assert.equal(openOrdersReadAllowed(38_000, 50_000), true);
+  assert.equal(openOrdersReadAllowed(38_001, 50_000), false);
+});
+
+test("openOrdersOutcome: one Quick Resto table linked in two venues — skipped, not fanned out", () => {
+  const twin = { accountId: "acc", venues: [{ venueId: "v1", tables: { "12": "t-8" } }, { venueId: "v2", tables: { "12": "t-x", "40": "t-40" } }] };
+  const out = openOrdersOutcome(twin, { raw: [sample, { ...sample, id: 902, table: { id: 40 } }], elapsedMs: 300 });
+  assert.equal(out.ok, true);
+  assert.equal(out.ok && out.ambiguous, 1);
+  assert.deepEqual(out.ok && out.rows.map((r) => r.tableId), ["t-40"]);
+});
+
+test("cashierCaption: appends the next reservation within 2 hours", () => {
+  const o = { total: 3690, guests: 1, openedAt: "2026-12-01T14:42:00Z" };
+  const plain = "Занят по кассе · 3 690 ₽ · 1 гость · с 17:42";
+  const norm = (x: string) => x.replace(/\u00a0/g, " ");
+  assert.equal(norm(cashierCaption(o, { startMin: 1170 }, 1080, "Europe/Moscow")), `${plain} · резерв 19:30`);
+  assert.equal(norm(cashierCaption(o, { startMin: 1200 }, 1080, "Europe/Moscow")), `${plain} · резерв 20:00`);
+  assert.equal(norm(cashierCaption(o, { startMin: 1201 }, 1080, "Europe/Moscow")), plain);
+  assert.equal(norm(cashierCaption(o, null, 1080, "Europe/Moscow")), plain);
 });
 
 test("cashierSeatQuestion: asked only for tables with an open order", () => {
@@ -181,4 +225,5 @@ test("cashierSeatQuestion: asked only for tables with an open order", () => {
     "На столах 8, 10 открыт заказ на кассе с 17:42. Всё равно посадить?",
   );
   assert.equal(cashierSeatQuestion([{ code: "8", order: null }], "Europe/Moscow"), null);
+  assert.equal(cashierSeatQuestion([{ code: "8", order: o }], "Europe/Moscow", "пересадить"), "На столе 8 открыт заказ на кассе с 17:42. Всё равно пересадить?");
 });

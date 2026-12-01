@@ -52,6 +52,11 @@ const LANE_BUDGET_MS = 25000;
  * (`crm-module-workers`) бросает запрос.
  */
 const OPEN_ORDERS_DEADLINE_MS = 50000;
+/**
+ * Дольше этого (от начала тика) ответ тика опрос заказов не ждёт: запись после ответа Quick
+ * Resto и чтение тела укладываются в срок опроса, но ответ тика не должен зависнуть на шаге.
+ */
+const OPEN_ORDERS_WAIT_MS = 53000;
 /** Ручное «Обновить базу» гостей вне ротации: пока ручное задание живо, тик целиком отдан
  * ему — части чтения и сохранения идут подряд, новая не начинается после этого бюджета.
  * Полоса в таком тике не запускается и ротация не сдвигается (как после синка
@@ -75,10 +80,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Нет доступа" }, { status: 401 });
   const tickStarted = Date.now();
   // Опрос открытых заказов не ждёт очередь смен и сам не бросает; ответ тика — после него.
-  const openOrders = runOpenOrdersTick({ deadline: tickStarted + OPEN_ORDERS_DEADLINE_MS }).catch((error) => {
+  const openOrdersRun = runOpenOrdersTick({ deadline: tickStarted + OPEN_ORDERS_DEADLINE_MS }).catch((error) => {
     console.error("[hall-open-orders] опрос открытых заказов:", error instanceof Error ? error.message : error);
     return { polls: 0, changed: 0, errors: 1 };
   });
+  // Ответ тика ждёт опрос не дольше 53 с от начала: cron хоста бросает запрос на 55-й секунде.
+  let openOrdersTimer: ReturnType<typeof setTimeout> | undefined;
+  const openOrders = Promise.race([
+    openOrdersRun,
+    new Promise<{ polls: number; changed: number; errors: number }>((resolve) => {
+      openOrdersTimer = setTimeout(() => {
+        console.error("[hall-open-orders] опрос открытых заказов не уложился в тик");
+        resolve({ polls: 0, changed: 0, errors: 1 });
+      }, Math.max(0, tickStarted + OPEN_ORDERS_WAIT_MS - Date.now()));
+    }),
+  ]).finally(() => clearTimeout(openOrdersTimer));
   try {
     const queued = await scheduleDueDays();
     // История продаж для прогноза плана: по дню, только когда очередь пуста.

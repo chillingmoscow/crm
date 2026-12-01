@@ -1,4 +1,5 @@
 import { countRu } from "../format/plural.ts";
+import { formatClock } from "./time.ts";
 
 /**
  * Открытые заказы Quick Resto на столах «Резервов» (миграция 485): «Занят по кассе ·
@@ -163,35 +164,54 @@ export function parseOpenOrdersTargets(raw: unknown): OpenOrdersTarget[] {
 export function openOrdersOutcome(
   target: OpenOrdersTarget,
   read: { raw: unknown; elapsedMs: number },
-): { ok: true; rows: OpenOrderRow[] } | { ok: false; reason: "unparsed" | "distrusted" } {
+): { ok: true; rows: OpenOrderRow[]; ambiguous: number } | { ok: false; reason: "unparsed" | "distrusted" } {
   const orders = parseOpenOrders(read.raw);
   if (orders === null) return { ok: false, reason: "unparsed" };
   if (!trustOpenOrders({ elapsedMs: read.elapsedMs, count: (read.raw as unknown[]).length })) return { ok: false, reason: "distrusted" };
-  const rows: OpenOrderRow[] = [];
+  // Стол Quick Resto → стол заведения. Один id связан со столами нескольких заведений аккаунта —
+  // неясно, где заказ: такой стол пропускаем (`ambiguous`), а не размножаем заказ.
+  const where = new Map<string, { venueId: string; tableId: string }[]>();
   for (const v of target.venues) {
-    for (const o of orders) {
-      const tableId = v.tables[String(o.qrTableId)];
-      if (!tableId) continue;
-      rows.push({ venueId: v.venueId, tableId, orderId: o.orderId, openedAt: o.openedAt, total: o.total, guests: o.guests, waiter: o.waiter });
-    }
+    for (const [qr, tableId] of Object.entries(v.tables)) where.set(qr, [...(where.get(qr) ?? []), { venueId: v.venueId, tableId }]);
   }
-  return { ok: true, rows };
+  const rows: OpenOrderRow[] = [];
+  const ambiguous = new Set<string>();
+  for (const o of orders) {
+    const hits = where.get(String(o.qrTableId)) ?? [];
+    if (hits.length > 1) {
+      ambiguous.add(String(o.qrTableId));
+      continue;
+    }
+    const [hit] = hits;
+    if (!hit) continue;
+    rows.push({ venueId: hit.venueId, tableId: hit.tableId, orderId: o.orderId, openedAt: o.openedAt, total: o.total, guests: o.guests, waiter: o.waiter });
+  }
+  return { ok: true, rows, ambiguous: ambiguous.size };
 }
 
 /** Второй опрос тика — через столько от его начала. */
 export const OPEN_ORDERS_SECOND_AFTER_MS = 30_000;
-/** Сколько оставить на второй опрос: его ожидание ответа (12 с, `OPEN_ORDERS_TIMEOUT_MS`). */
-const OPEN_ORDERS_POLL_BUDGET_MS = 12_000;
+/** Сколько нужно опросу: ожидание ответа Quick Resto (`OPEN_ORDERS_TIMEOUT_MS`, 12 с). */
+export const OPEN_ORDERS_POLL_BUDGET_MS = 12_000;
+
+/**
+ * Можно ли ещё начинать запрос: до срока тика осталось не меньше ожидания ответа. Запрос
+ * ждёт своей очереди к Quick Resto (`salesRead`) — проверяют, когда очередь его отпустила.
+ */
+export function openOrdersReadAllowed(now: number, deadline: number): boolean {
+  return now + OPEN_ORDERS_POLL_BUDGET_MS <= deadline;
+}
 
 /**
  * Опросы одного минутного тика: сразу и, если второй успеет до `deadline`, — через
- * `secondAfterMs` от начала (задержка новости ~30 с вместо минуты). Сбой опроса считается
- * ошибкой и не бросается. `now`/`sleep` — для тестов.
+ * `secondAfterMs` от начала (задержка новости ~30 с вместо минуты). Успеет ли — проверяется
+ * после первого опроса и ещё раз после паузы. Сбой опроса считается ошибкой и не бросается.
+ * `poll` получает срок — запрос, отпущенный очередью позже, не идёт. `now`/`sleep` — для тестов.
  */
 export async function runOpenOrdersTicks(o: {
   deadline: number;
   secondAfterMs?: number;
-  poll: () => Promise<{ changed: number; errors: number }>;
+  poll: (deadline: number) => Promise<{ changed: number; errors: number }>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<{ polls: number; changed: number; errors: number }> {
@@ -202,19 +222,19 @@ export async function runOpenOrdersTicks(o: {
   const once = async () => {
     total.polls++;
     try {
-      const r = await o.poll();
+      const r = await o.poll(o.deadline);
       total.changed += r.changed;
       total.errors += r.errors;
     } catch {
       total.errors++;
     }
   };
+  if (!openOrdersReadAllowed(now(), o.deadline)) return total;
   await once();
-  if (second + OPEN_ORDERS_POLL_BUDGET_MS <= o.deadline) {
-    const wait = second - now();
-    if (wait > 0) await sleep(wait);
-    await once();
-  }
+  if (!openOrdersReadAllowed(Math.max(now(), second), o.deadline)) return total;
+  const wait = second - now();
+  if (wait > 0) await sleep(wait);
+  if (openOrdersReadAllowed(now(), o.deadline)) await once();
   return total;
 }
 
@@ -226,10 +246,29 @@ export async function runOpenOrdersTicks(o: {
 export function cashierSeatQuestion(
   tables: readonly { code: string; order: Pick<HallOpenOrder, "openedAt"> | null | undefined }[],
   tz: string,
+  verb = "посадить",
 ): string | null {
   const busy = tables.filter((t): t is { code: string; order: Pick<HallOpenOrder, "openedAt"> } => !!t.order);
   if (busy.length === 0) return null;
   const first = Math.min(...busy.map((t) => Date.parse(t.order.openedAt)));
   const where = busy.length === 1 ? `На столе ${busy[0].code}` : `На столах ${busy.map((t) => t.code).join(", ")}`;
-  return `${where} открыт заказ на кассе с ${clockIn(new Date(first), tz)}. Всё равно посадить?`;
+  return `${where} открыт заказ на кассе с ${clockIn(new Date(first), tz)}. Всё равно ${verb}?`;
+}
+
+/** Резерв на столе ближе этого — к строке кассы добавляется «· резерв 19:30». */
+export const CASHIER_NEXT_WITHIN_MIN = 120;
+
+/**
+ * Строка кассы на карточке стола: `cashierText` и, если следующий резерв стола начнётся в
+ * ближайшие 2 часа, «· резерв 19:30» — строка кассы заменяет «Дальше …», а гости по кассе и
+ * скорый резерв — тот самый конфликт, который хостес должна видеть.
+ */
+export function cashierCaption(
+  o: { total: number; guests: number; openedAt: string },
+  next: { startMin: number } | null,
+  nowMin: number,
+  tz: string,
+): string {
+  const base = cashierText(o, tz);
+  return next && next.startMin - nowMin <= CASHIER_NEXT_WITHIN_MIN ? `${base} · резерв ${formatClock(next.startMin)}` : base;
 }

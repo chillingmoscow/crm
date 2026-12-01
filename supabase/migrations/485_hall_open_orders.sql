@@ -83,23 +83,39 @@ do $$begin
  end if;
 end $$;
 
+-- Заведение в опросе (без учёта паузы после 429): живое, подключение Quick Resto действует,
+-- есть живой стол со связью.
+create or replace function private.crm_open_orders_polled(p_venue uuid) returns boolean
+language sql stable security definer set search_path=public,pg_catalog as $$
+ select exists(select 1 from public.venues v where v.id=p_venue and v.archived_at is null
+  and exists(select 1 from public.integration_connections c where c.account_id=v.account_id and c.provider='quickresto' and c.status='active')
+  and exists(select 1 from public.venue_tables t where t.account_id=v.account_id and t.venue_id=v.id and t.archived_at is null and t.quickresto_table_id is not null))
+$$;
+revoke all on function private.crm_open_orders_polled(uuid) from public,anon,authenticated,service_role;
+
 -- Кого опрашивать: аккаунты с действующим подключением Quick Resto без паузы после 429
 -- (sales_settings.provider_retry_at), их живые заведения со связанными живыми столами.
 -- [{accountId, venues: [{venueId, tables: {"<id стола Quick Resto>": "<id стола>"}}]}]
+-- Заведение, которое выбыло из опроса насовсем (подключение выключено, заведение в архиве,
+-- ни одного связанного стола), теряет свои заказы и состояние опроса — иначе его столы
+-- навсегда остались бы «Занят по кассе». Пауза после 429 заведение не выбывшим не делает.
 create or replace function public.crm_open_orders_targets() returns jsonb
-language sql stable security definer set search_path=public,pg_catalog as $$
- select coalesce(jsonb_agg(jsonb_build_object('accountId',x.account_id,'venues',x.venues) order by x.account_id),'[]')
+language plpgsql security definer set search_path=public,pg_catalog as $$
+declare r jsonb;begin
+ delete from public.venue_table_orders o where not private.crm_open_orders_polled(o.venue_id);
+ delete from private.crm_open_orders_state s where not private.crm_open_orders_polled(s.venue_id);
+ select coalesce(jsonb_agg(jsonb_build_object('accountId',x.account_id,'venues',x.venues) order by x.account_id),'[]') into r
  from(
   select v.account_id,jsonb_agg(jsonb_build_object('venueId',v.id,'tables',tb.tables) order by v.id) venues
   from public.venues v
   cross join lateral(
    select jsonb_object_agg(t.quickresto_table_id::text,t.id) tables from public.venue_tables t
    where t.account_id=v.account_id and t.venue_id=v.id and t.archived_at is null and t.quickresto_table_id is not null) tb
-  where v.archived_at is null and tb.tables is not null
-   and exists(select 1 from public.integration_connections c where c.account_id=v.account_id and c.provider='quickresto' and c.status='active')
+  where tb.tables is not null and private.crm_open_orders_polled(v.id)
    and not exists(select 1 from public.sales_settings s where s.account_id=v.account_id and s.provider_retry_at>now())
-  group by v.account_id) x
-$$;
+  group by v.account_id) x;
+ return r;
+end $$;
 
 -- Итог опроса аккаунта. p_ok — ответу верим: заказы этих заведений становятся ровно p_rows
 -- ([{venueId, tableId, orderId, openedAt, total, guests, waiter}]; пишутся только новые и
@@ -128,14 +144,16 @@ declare vs uuid[];n integer:=0;v uuid;begin
  end if;
  if p_rows is null or jsonb_typeof(p_rows)<>'array' then raise exception 'Заказы — массив';end if;
  with src as(
-  select distinct on(t.venue_id,t.id,r."openedAt") t.account_id,t.venue_id,t.id table_id,r."orderId" order_id,r."openedAt" opened_at,
-   round(greatest(least(coalesce(r.total,0),9999999999),-9999999999),2) total,
-   greatest(0,least(coalesce(r.guests,0),500)) guests,
-   left(nullif(trim(r.waiter),''),120) waiter
+  -- Два заказа на одном столе с одним временем открытия — один заказ экрана: суммы и гости
+  -- складываются, а не теряются.
+  select t.account_id,t.venue_id,t.id table_id,max(r."orderId") order_id,r."openedAt" opened_at,
+   round(greatest(least(sum(coalesce(r.total,0)),9999999999),-9999999999),2) total,
+   greatest(0,least(sum(coalesce(r.guests,0)),500))::integer guests,
+   left(min(nullif(trim(r.waiter),'')),120) waiter
   from jsonb_to_recordset(p_rows) r("venueId" uuid,"tableId" uuid,"orderId" bigint,"openedAt" timestamptz,total numeric,guests integer,waiter text)
   join public.venue_tables t on t.id=r."tableId" and t.venue_id=r."venueId" and t.account_id=p_account and t.archived_at is null
   where r."venueId"=any(vs) and r."orderId" is not null and r."openedAt" is not null
-  order by t.venue_id,t.id,r."openedAt",r."orderId" desc
+  group by t.account_id,t.venue_id,t.id,r."openedAt"
  ),del as(
   delete from public.venue_table_orders o where o.account_id=p_account and o.venue_id=any(vs)
    and not exists(select 1 from src s where s.venue_id=o.venue_id and s.table_id=o.table_id and s.opened_at=o.opened_at)
@@ -188,7 +206,10 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
   select coalesce(jsonb_agg(jsonb_build_object('tableId',o.table_id,'orderId',o.order_id,'openedAt',o.opened_at,
     'total',trim_scale(o.total),'guests',o.guests,'waiter',o.waiter) order by o.opened_at,o.table_id),'[]') into orders
   from public.venue_table_orders o where o.account_id=a and o.venue_id=p_venue;
-  select s.down_since into down from private.crm_open_orders_state s where s.venue_id=p_venue;
+  -- Опрос давно не приходил (обработчик стоит, пауза после 429) — тоже сбой: с последнего
+  -- ответа, которому поверили.
+  select coalesce(s.down_since,case when s.ok_at<now()-interval '5 minutes' then s.ok_at end) into down
+  from private.crm_open_orders_state s where s.venue_id=p_venue;
  end if;
  -- Брони дня (carry=false) и, на сегодняшнем экране, гости прошлых дней, которые ещё
  -- сидят (carry=true, crm_hall_open_seats, без ограничения давности): их стол занят и
@@ -293,6 +314,9 @@ do $$declare f text;o name;begin
    or has_table_privilege('authenticated','public.venue_table_orders','delete')
    or has_table_privilege('anon','public.venue_table_orders','select') then
   raise exception 'Права на venue_table_orders не применились';end if;
+ if has_function_privilege('authenticated','private.crm_open_orders_polled(uuid)','execute')
+   or has_function_privilege('anon','private.crm_open_orders_polled(uuid)','execute') then
+  raise exception 'Внутренняя функция опроса касс доступна пользователям';end if;
  if has_table_privilege('authenticated','private.crm_open_orders_state','select') then
   raise exception 'Состояние опроса касс доступно пользователям';end if;
  -- Сохранение шлёт пульс от имени своего владельца (у ролей права на функцию пульса сняты).
@@ -305,6 +329,6 @@ do $$declare f text;o name;begin
  if (select count(*) from pg_trigger where tgrelid='public.venue_table_orders'::regclass and tgname in('station_pulse_ins','station_pulse_upd','station_pulse_del'))<>3 then
   raise exception 'Триггеры пульса на venue_table_orders не созданы';end if;
  if exists(select 1 from pg_proc where oid in('public.crm_hall_day(uuid,date)'::regprocedure,'public.crm_open_orders_targets()'::regprocedure,
-   'public.crm_open_orders_save(uuid,uuid[],jsonb,boolean)'::regprocedure)
+   'public.crm_open_orders_save(uuid,uuid[],jsonb,boolean)'::regprocedure,'private.crm_open_orders_polled(uuid)'::regprocedure)
    and not coalesce(proconfig @> array['search_path=public, pg_catalog'],false)) then raise exception 'Функции открытых заказов без search_path';end if;
 end $$;

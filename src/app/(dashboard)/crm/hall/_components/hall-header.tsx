@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { CalendarDays, ChevronDown, LayoutGrid, Loader2, Plus, Wand2 } from "lucide-react";
+import { CalendarDays, ChevronDown, LayoutGrid, Loader2, Plus, ReceiptText, Wand2 } from "lucide-react";
 import { PeriodStepper, periodTriggerClass } from "@/components/shared/period-stepper";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { TableIconButton, TablePageHeader, TablePopoverButton } from "@/components/shared/table";
@@ -85,9 +85,20 @@ export function HallHeader() {
             Сегодня
           </Button>
           {ordersDown && (
-            <span className="hidden whitespace-nowrap text-xs text-muted-foreground xl:inline" data-tip="«Занят по кассе» — по последнему ответу кассы">
-              {ordersDown}
-            </span>
+            <>
+              <span className="hidden whitespace-nowrap text-xs text-muted-foreground xl:inline" data-tip="«Занят по кассе» — по последнему ответу кассы">
+                {ordersDown}
+              </span>
+              {/* Уже 1280px шапке тесно: та же пометка значком с подсказкой. */}
+              <span
+                role="img"
+                aria-label={ordersDown}
+                data-tip={`${ordersDown.charAt(0).toUpperCase()}${ordersDown.slice(1)} — «Занят по кассе» по последнему ответу`}
+                className="inline-flex text-muted-foreground xl:hidden [&_svg]:size-4"
+              >
+                <ReceiptText />
+              </span>
+            </>
           )}
         </>
       }

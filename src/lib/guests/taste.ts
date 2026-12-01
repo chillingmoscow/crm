@@ -167,3 +167,24 @@ export function tasteDirty(saved: TasteConfig | null, draft: TasteConfig | null)
   if (!saved || !draft) return false;
   return JSON.stringify(tasteSavePayload(saved)) !== JSON.stringify(tasteSavePayload(draft));
 }
+
+/**
+ * Сохранение отклонено: настройку уже сохранили в другом окне (версия устарела). Текст —
+ * `raise exception` в `crm_guest_taste_save`; экран предлагает «Загрузить актуальное».
+ */
+export function tasteConflict(message: string): boolean {
+  return message.startsWith("Настройки изменились");
+}
+
+/**
+ * Сохранено, но свежую настройку перечитать не удалось: черновик — то, что записано (имена
+ * без пробелов по краям), версия — из ответа сохранения. Без этого форма осталась бы
+ * «изменённой» со старой версией и следующее сохранение упёрлось бы в конфликт.
+ */
+export function tasteAfterSave(draft: TasteConfig, version: number): TasteConfig {
+  return {
+    ...draft,
+    version,
+    categories: draft.categories.map((c) => ({ ...c, name: c.name.trim() })),
+  };
+}

@@ -15,7 +15,9 @@ set local lock_timeout='5s';
 --        select p.proname,p.proowner::regrole from pg_proc p where p.proname in('crm_guest_list',
 --         'crm_guest_detail','crm_guest_stats_many','crm_guest_metrics_refresh','crm_guest_save_rules',
 --         'crm_hall_day','crm_guest_search');
--- 1. От supabase_admin. У файла свои begin/commit — подавать через stdin БЕЗ psql -1:
+-- 1. От supabase_admin, не в момент хода cron гостей (alter table crm_guest_metrics ждёт
+--    блокировку за идущим пересчётом не дольше 5 с и откатывает всю миграцию; упало на
+--    lock_timeout — просто повторить). У файла свои begin/commit — подавать через stdin БЕЗ psql -1:
 --      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 489_crm_guest_portrait.sql
 -- 2. Затем строка в реестр:
 --      insert into supabase_migrations.schema_migrations(version,name) values('489','crm_guest_portrait');
@@ -25,7 +27,10 @@ set local lock_timeout='5s';
 --      select v.id,public.crm_guest_metrics_refresh(v.id) from public.venues v where v.archived_at is null
 --       and exists(select 1 from private.crm_guest_metrics m where m.venue_id=v.id);
 --    Время записать: сохранение вкусовых категорий и порогов статусов пересчитывает заведение
---    синхронно под authenticated.
+--    синхронно под authenticated (statement_timeout 8 с). Замер на проде 01.12.2026 (накат и
+--    пересчёт в откатываемой транзакции, 3 603 гостя, до сужения входа портрета окном):
+--    2,6 с холодный, 1,7 с тёплый. Больше 4 с — сохранение категорий не пересчитывает
+--    синхронно (см. финальное ревью, I1).
 --    Повторный накат безопасен: таблицы — if not exists, функции — create or replace, засев —
 --    только аккаунтам без категорий.
 -- 4. Порядок: сначала миграция, потом приложение. Прежнее приложение с новой базой работает:
@@ -56,13 +61,19 @@ set local lock_timeout='5s';
 --   временем (со столом), иначе 12 месяцев. Время прихода дня — самое раннее из opened_at
 --   чеков и arrived_at (иначе starts_at) резервов.
 -- * Стол чека — venue_tables заведения по quickresto_table_id (не архивный первым); нет
---   такого — название стола из Quick Resto. Стол резерва — его reservation_tables. name —
+--   такого — название стола из Quick Resto. Стол резерва — его reservation_tables без
+--   освобождённых пересадкой (released_at is null): пересаженный с 5 на 8 сидел за 8. name —
 --   код стола (как «стол 12» в «Резервах»), title — его название, hall — зал.
 -- * visits12m, avgCheck12m — 12 месяцев (как в метриках); средний чек — по дням с чеками
 --   (сумма чеков дня). Суммы (avgCheck12m, total визита) — только с правом на подробности.
 -- * lastVisits — 5 последних визитов (чеки и резервы) с кодами столов, суммой и позициями.
+-- * Строки чеков и столы читаются только за 12 месяцев и за дни пяти последних визитов
+--   (окна портрета — не длиннее года); came, firstVisit, checks12m — по всем дням, они
+--   дешёвые (без разбора строк).
 -- * Выжимка brief в метриках — {items: 3 названия, loves: 3 категории, table: код самого
---   частого стола} из той же функции; пишется пересчётом метрик заведения.
+--   частого стола} из той же функции (p_brief = true: без прихода и последних визитов);
+--   пишется пересчётом метрик заведения. Стол — от 2 визитов за ним, позиции и категории —
+--   от 2 дней с чеками за год: после одного визита «обычно» и «любимый» не пишем.
 
 -- 1. Таблицы вкусовых категорий (на аккаунт).
 create table if not exists private.crm_guest_taste_categories(
@@ -158,7 +169,11 @@ revoke all on function private.crm_guest_taste_seed(uuid) from public,anon,authe
 -- 4. Портрет гостей заведения: p_guests = null — все гости с визитами в заведении (пересчёт
 -- метрик), иначе — эти гости (вместе с объединёнными в них карточками). Гость без визитов
 -- строки не имеет. Суммы — в ответе всегда: прячет их вызывающий (crm_guest_portrait_get).
-create or replace function private.crm_guest_portrait(p_account uuid,p_venue uuid,p_guests uuid[]) returns table(guest_id uuid,portrait jsonb)
+-- p_brief — только то, что нужно выжимке (позиции, категории, столы): arrivals и lastVisits
+-- пустые, их CTE не выполняются (условие без колонок — разовый фильтр плана).
+-- Прежняя сигнатура (без p_brief) — из первой версии этой миграции на локальных стендах.
+drop function if exists private.crm_guest_portrait(uuid,uuid,uuid[]);
+create or replace function private.crm_guest_portrait(p_account uuid,p_venue uuid,p_guests uuid[],p_brief boolean) returns table(guest_id uuid,portrait jsonb)
 language plpgsql stable set search_path='' as $$
 #variable_conflict use_column
 declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
@@ -193,15 +208,23 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  base as (
   select v.guest_id,count(*)::integer came,min(v.d) first_visit,count(*) filter(where v.d>y1)::integer v12 from vday v group by v.guest_id
  ),
+ -- Пять последних визитов — для lastVisits; выжимке не нужны.
+ lastd as (
+  select x.guest_id,x.d from(select v.guest_id,v.d,row_number() over(partition by v.guest_id order by v.d desc) rn from vday v where not p_brief) x where x.rn<=5
+ ),
+ -- Вход тяжёлой части (строки чеков, столы): окна портрета — не длиннее 12 месяцев, старше —
+ -- только дни пяти последних визитов.
+ chkw as (select c.* from chk c where c.d>y1 or exists(select 1 from lastd l where l.guest_id=c.guest_id and l.d=c.d)),
+ resw as (select r.* from res r where r.d>y1 or exists(select 1 from lastd l where l.guest_id=r.guest_id and l.d=r.d)),
  -- Сумма чеков дня.
- dtot as (select c.guest_id,c.d,sum(c.total) tot from chk c group by c.guest_id,c.d),
+ dtot as (select c.guest_id,c.d,sum(c.total) tot from chkw c group by c.guest_id,c.d),
  ac as (select x.guest_id,round(avg(x.tot),2) a from dtot x where x.d>y1 group by x.guest_id),
  -- Строки чеков: без модификаторов и пустых строк.
  ln as (
   select c.guest_id,c.d,(e->>'productId')::bigint pid,
    case when jsonb_typeof(e->'quantity')='number' then (e->>'quantity')::numeric end q,
    case when jsonb_typeof(e->'amount')='number' then (e->>'amount')::numeric end amt
-  from chk c cross join lateral jsonb_array_elements(c.lines) e
+  from chkw c cross join lateral jsonb_array_elements(c.lines) e
   where jsonb_typeof(e)='object' and jsonb_typeof(e->'productId')='number' and e->>'kind' is distinct from 'modifier'
  ),
  pr as (
@@ -254,11 +277,12 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  ),
  tday as (
   select c.guest_id,c.d,coalesce(q.id::text,'qr:'||lower(c.table_title)) k,coalesce(q.code,c.table_title) name,q.name title,q.hall
-  from chk c left join qt q on q.qid=c.qr_table_id
+  from chkw c left join qt q on q.qid=c.qr_table_id
   where q.id is not null or c.table_title is not null
   union
+  -- Стол, освобождённый пересадкой, — не стол визита.
   select r.guest_id,r.d,t.id::text,t.code,t.name,h.name
-  from res r join public.reservation_tables rt on rt.account_id=p_account and rt.reservation_id=r.id
+  from resw r join public.reservation_tables rt on rt.account_id=p_account and rt.reservation_id=r.id and rt.released_at is null
   join public.venue_tables t on t.account_id=rt.account_id and t.id=rt.table_id
   left join public.venue_halls h on h.id=t.hall_id
  ),
@@ -279,11 +303,8 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
   from vday v join(
    select y.guest_id,case when count(*) filter(where y.d>m6)>=3 then m6 else y1 end f from vday y where y.t is not null group by y.guest_id
   ) w on w.guest_id=v.guest_id and v.d>w.f
-  where v.t is not null
+  where v.t is not null and not p_brief
   group by v.guest_id
- ),
- lastd as (
-  select x.guest_id,x.d from(select v.guest_id,v.d,row_number() over(partition by v.guest_id order by v.d desc) rn from vday v) x where x.rn<=5
  ),
  ltab as (
   select x.guest_id,x.d,jsonb_agg(x.name order by x.name) j
@@ -311,14 +332,18 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  left join arrivals ar on ar.guest_id=b.guest_id left join tables tb on tb.guest_id=b.guest_id left join lv on lv.guest_id=b.guest_id
  where p_guests is null or b.guest_id=any(p_guests);
 end $$;
-revoke all on function private.crm_guest_portrait(uuid,uuid,uuid[]) from public,anon,authenticated,service_role;
+revoke all on function private.crm_guest_portrait(uuid,uuid,uuid[],boolean) from public,anon,authenticated,service_role;
 
--- Выжимка портрета для метрик: 3 позиции, 3 категории, самый частый стол.
+-- Выжимка портрета для метрик: 3 позиции, 3 категории, самый частый стол. После одного
+-- визита «Любимый стол» и «Обычно: …» не пишем: стол — от 2 визитов за ним, позиции и
+-- категории — от 2 дней с чеками за год (окно 90 дней берётся только от 3).
 create or replace function private.crm_guest_portrait_brief(p jsonb) returns jsonb language sql immutable set search_path='' as $$
  select case when p is not null then jsonb_build_object(
-  'items',coalesce((select jsonb_agg(e->'name' order by n) from jsonb_array_elements(p->'items') with ordinality x(e,n) where n<=3),'[]'::jsonb),
-  'loves',coalesce((select jsonb_agg(e->'name' order by n) from jsonb_array_elements(p->'loves') with ordinality x(e,n) where n<=3),'[]'::jsonb),
-  'table',p->'tables'->0->'name') end
+  'items',case when coalesce((p->>'checks12m')::integer,0)>=2 then
+   coalesce((select jsonb_agg(e->'name' order by n) from jsonb_array_elements(p->'items') with ordinality x(e,n) where n<=3),'[]'::jsonb) else '[]'::jsonb end,
+  'loves',case when coalesce((p->>'checks12m')::integer,0)>=2 then
+   coalesce((select jsonb_agg(e->'name' order by n) from jsonb_array_elements(p->'loves') with ordinality x(e,n) where n<=3),'[]'::jsonb) else '[]'::jsonb end,
+  'table',case when coalesce((p->'tables'->0->>'visits')::integer,0)>=2 then p->'tables'->0->'name' end) end
 $$;
 revoke all on function private.crm_guest_portrait_brief(jsonb) from public,anon,authenticated,service_role;
 
@@ -338,7 +363,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_pe
  -- Объединённая карточка — портрет оставшейся (визиты и чеки уже у неё).
  select coalesce(g.merged_into,g.id) into live from private.crm_guests g where g.account_id=a and g.id=p_guest;
  if live is null then raise exception 'Гость недоступен';end if;
- select x.portrait into p from private.crm_guest_portrait(a,p_venue,array[live]) x where x.guest_id=live;
+ select x.portrait into p from private.crm_guest_portrait(a,p_venue,array[live],false) x where x.guest_id=live;
  p:=coalesce(p,jsonb_build_object('visits12m',0,'avgCheck12m',null,'items','[]'::jsonb,'loves','[]'::jsonb,'arrivals','[]'::jsonb,
   'tables','[]'::jsonb,'lastVisits','[]'::jsonb,'firstVisit',null,'came',0,'checks12m',0));
  if not detailed then
@@ -552,8 +577,9 @@ declare a uuid;tz text;ds integer;today date;rules jsonb;td integer;y1 date;ids 
    b.lg last_gap,round(b.a12,2) a12,round(b.a90,2) a90
   from base b
  ),
- -- Выжимка портрета: та же функция, что у карточки; весь набор гостей — одним проходом.
- pt as (select p.guest_id,private.crm_guest_portrait_brief(p.portrait) brief from private.crm_guest_portrait(a,p_venue,ids) p),
+ -- Выжимка портрета: та же функция, что у карточки (без прихода и последних визитов);
+ -- весь набор гостей — одним проходом.
+ pt as (select p.guest_id,private.crm_guest_portrait_brief(p.portrait) brief from private.crm_guest_portrait(a,p_venue,ids,true) p),
  ins as (
   insert into private.crm_guest_metrics as m(account_id,venue_id,guest_id,visits_total,visits_12m,visits_90d,visits_prev_90d,
    first_visit,last_visit,interval_days,last_gap_days,avg_check_12m,avg_check_90d,status,status_since,brief,computed_at)
@@ -636,7 +662,7 @@ do $$declare f text;o oid;begin
  if has_function_privilege('anon','public.crm_guest_metrics_refresh(uuid,uuid[])','execute') or has_function_privilege('authenticated','public.crm_guest_metrics_refresh(uuid,uuid[])','execute')
   or not has_function_privilege('service_role','public.crm_guest_metrics_refresh(uuid,uuid[])','execute') then
   raise exception 'Права на пересчёт метрик гостей не применились';end if;
- foreach f in array array['private.crm_guest_portrait(uuid,uuid,uuid[])','private.crm_guest_portrait_brief(jsonb)','private.crm_guest_taste_seed(uuid)',
+ foreach f in array array['private.crm_guest_portrait(uuid,uuid,uuid[],boolean)','private.crm_guest_portrait_brief(jsonb)','private.crm_guest_taste_seed(uuid)',
   'private.crm_guest_taste_menu_groups(uuid)','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('authenticated',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'Внутренняя функция портрета гостя доступна снаружи: %',f;end if;
@@ -656,7 +682,7 @@ do $$declare f text;o oid;begin
    or not has_table_privilege(o,'private.crm_guest_checks','select') or not has_table_privilege(o,'private.crm_guest_taste_categories','insert')
    or not has_table_privilege(o,'private.crm_guest_taste_groups','delete') or not has_table_privilege(o,'private.crm_guest_taste_state','update')
    or not has_table_privilege(o,'private.crm_guest_metrics','update')
-   or not has_function_privilege(o,'private.crm_guest_portrait(uuid,uuid,uuid[])','execute')
+   or not has_function_privilege(o,'private.crm_guest_portrait(uuid,uuid,uuid[],boolean)','execute')
    or not has_function_privilege(o,'private.crm_guest_portrait_brief(jsonb)','execute')
    or not has_function_privilege(o,'private.crm_guest_check_owner(uuid,uuid,uuid[])','execute')
    or not has_function_privilege(o,'public.crm_guest_metrics_refresh(uuid,uuid[])','execute')

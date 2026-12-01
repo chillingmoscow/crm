@@ -1,7 +1,8 @@
 -- Портрет гостя и вкусовые категории (миграция 489): позиция — продукт независимо от вида
 -- строки; модификаторы, пустые строки, позиции без названия и группы «не считать заказом»
 -- не считаются; окна 90 дней / 12 месяцев (вкусы) и 6 / 12 месяцев (приход, столы);
--- «любит» ≥ 50%; последние визиты; гость без визитов — пустой портрет; без права на
+-- «любит» ≥ 50%; последние визиты (и старше года); пересадка; режим выжимки и её пороги;
+-- гость без визитов — пустой портрет; без права на
 -- подробности — без сумм; стартовый набор категорий; настройка и сохранение (версия,
 -- проверки, журнал, пересчёт выжимки brief в метриках и в статистике «Резервов»); права.
 -- Всё откатывается.
@@ -86,12 +87,14 @@ create function pg_temp.chk(id bigint,qr bigint,days int,total numeric,lines jso
  values(current_setting('test.a')::uuid,current_setting('test.vb')::uuid,id,pg_temp.today()-days,qr,total,lines,qt,
   case when minute is not null then pg_temp.at(days,minute) end,staff)
 $f$;
+-- Завершённый резерв: строка его стола открыта (released_at — только у стола, освобождённого
+-- пересадкой); active=false — чтобы не пересечься по времени с данными стенда.
 create function pg_temp.res(g uuid,days int,minute int,tbl text) returns uuid language plpgsql as $f$
 declare r uuid;t timestamptz:=pg_temp.at(days,minute);begin
  insert into public.reservations(account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,state,arrived_at,finished_at,channel)
  values(current_setting('test.a')::uuid,current_setting('test.vb')::uuid,g,pg_temp.today()-days,t,120,2,'finished',t,t+interval '2 hours','call') returning id into r;
  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active,since,released_at)
- values(current_setting('test.a')::uuid,r,pg_temp.tid(tbl),tstzrange(t,t+interval '2 hours'),false,t,t+interval '2 hours');
+ values(current_setting('test.a')::uuid,r,pg_temp.tid(tbl),tstzrange(t,t+interval '2 hours'),false,t,null);
  return r;
 end $f$;
 -- Настройка категорий для теста: Кальян (группа кальянов), Чай, Лимонады; депозит — «не считать заказом».
@@ -289,6 +292,34 @@ declare g uuid;p jsonb;begin
  raise notice 'PASS: positions grouped by name';
 end $$;
 
+-- 3б. Вход портрета — год и дни пяти последних визитов: визит старше года в «Последних
+-- визитах» — с позициями, столом и суммой. Пересадка: стол, освобождённый пересадкой, — не
+-- стол визита. Режим выжимки — без прихода и последних визитов, остальное как у карточки.
+-- Выжимка: стол — от 2 визитов за ним, позиции и категории — от 2 дней с чеками за год.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;g1 uuid:=current_setting('test.g1')::uuid;
+ g2 uuid:=current_setting('test.g2')::uuid;g uuid;r uuid;p jsonb;q jsonb;begin
+ perform pg_temp.eq(pg_temp.p(g2)->'lastVisits'->3,jsonb_build_object('date',pg_temp.today()-400,'tables','["P1"]'::jsonb,'total',3000,
+  'items','[{"name":"QA Кальян Классика","quantity":1}]'::jsonb),'visit older than a year in lastVisits');
+ g:=pg_temp.mk('QA PG reseated');perform pg_temp.link(g,8706);
+ r:=pg_temp.res(g,3,700,'P1');
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active,since,released_at)
+ values(a,r,pg_temp.tid('P2'),tstzrange(pg_temp.at(3,640),pg_temp.at(3,700)),false,pg_temp.at(3,640),pg_temp.at(3,700));
+ perform pg_temp.chk(88031,8706,3,900,jsonb_build_array(pg_temp.ln(990002,1,900)));
+ p:=pg_temp.p(g);
+ perform pg_temp.eq(p->'tables','[{"hall":"QA Веранда","name":"P1","title":"QA Камин","visits":1}]','reseated: released table is not a visit table');
+ perform pg_temp.eq(p->'lastVisits'->0->'tables','["P1"]','reseated: last visit tables');
+ perform pg_temp.eq(private.crm_guest_portrait_brief(p),'{"items":[],"loves":[],"table":null}','brief after one visit is empty');
+ perform pg_temp.eq(private.crm_guest_portrait_brief(pg_temp.p(g2)),
+  '{"items":["QA Кальян Классика","QA Молочный улун"],"loves":["QA Кальян","QA Чай"],"table":"P1"}','brief of rare guest (2 checks, P1 twice)');
+ select x.portrait into q from private.crm_guest_portrait(a,vb,array[g1],true) x;
+ p:=pg_temp.p(g1);
+ perform pg_temp.eq(q->'arrivals','[]','brief mode: no arrivals');
+ perform pg_temp.eq(q->'lastVisits','[]','brief mode: no last visits');
+ perform pg_temp.eq(q-'arrivals'-'lastVisits',p-'arrivals'-'lastVisits'-'dayStart'-'metrics','brief mode: rest as in the card');
+ raise notice 'PASS: input window, reseated tables, brief mode and thresholds';
+end $$;
+
 -- 4. Без права на подробности: позиции, категории, столы, время и визиты — есть; сумм нет.
 do $$
 declare p jsonb;begin
@@ -347,7 +378,7 @@ declare f text;begin
   if not has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'FAIL: права %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_portrait(uuid,uuid,uuid[])','private.crm_guest_portrait_brief(jsonb)','private.crm_guest_taste_seed(uuid)',
+ foreach f in array array['private.crm_guest_portrait(uuid,uuid,uuid[],boolean)','private.crm_guest_portrait_brief(jsonb)','private.crm_guest_taste_seed(uuid)',
   'private.crm_guest_taste_menu_groups(uuid)','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'FAIL: % доступна снаружи',f;end if;

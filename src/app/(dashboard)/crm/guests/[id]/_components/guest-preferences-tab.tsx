@@ -5,6 +5,7 @@ import { ProfileSection } from "@/components/shared/profile-section";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { formatRub } from "@/components/shared/money";
+import { pluralRu } from "@/lib/format/plural";
 import { NOTION_PREF_KEYS } from "@/lib/guests/types";
 import {
   portraitCheckTrend,
@@ -70,11 +71,15 @@ function PortraitSection({
     // Тренды — по метрикам гостя: визиты — правило «Ходит реже» заведения, чек — ±20% к году.
     const visitTrend = portraitVisitTrend(m);
     const checkTrend = canDetails ? portraitCheckTrend(m) : null;
-    const trendMark = (text: string, tip: string) => (
+    // Тренд — словами (на телефоне подсказки нет), числа — в подсказке.
+    const trendMark = (text: string, tip: string, arrow?: string) => (
       <span className="text-[13px] text-muted-foreground" data-tip={tip}>
+        {arrow && <span aria-hidden>{arrow} </span>}
         {text}
       </span>
     );
+    // Средний чек и база его стрелки — из одного источника (метрики гостя); нет — из портрета.
+    const avgCheck = m?.avgCheck12m ?? portrait.avgCheck12m;
     const rows = [
       ...(portrait.items.length > 0
         ? [
@@ -129,20 +134,24 @@ function PortraitSection({
                   m &&
                   trendMark(
                     visitTrend === "less" ? "реже, чем раньше" : "чаще, чем раньше",
-                    `За последние ${m.trendDays} дн. — ${m.visits90d ?? 0}, за предыдущие ${m.trendDays} дн. — ${m.visitsPrev90d ?? 0}`,
+                    `За последние ${m.trendDays} ${pluralRu(m.trendDays, "день", "дня", "дней")}: ${m.visits90d ?? 0}, за предыдущие ${m.trendDays}: ${m.visitsPrev90d ?? 0}`,
                   )}
               </span>
             </Row>,
           ]
         : []),
-      ...(canDetails && portrait.avgCheck12m != null
+      ...(canDetails && avgCheck != null
         ? [
             <Row key="check" label="Средний чек">
               <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-sm tabular-nums">{formatRub(portrait.avgCheck12m)}</span>
+                <span className="text-sm tabular-nums">{formatRub(avgCheck)}</span>
                 {checkTrend &&
                   m?.avgCheck90d != null &&
-                  trendMark(checkTrend === "up" ? "↑" : "↓", `За 90 дней — ${formatRub(m.avgCheck90d)}`)}
+                  trendMark(
+                    checkTrend === "up" ? "выше годового" : "ниже годового",
+                    `За 90 дней: ${formatRub(m.avgCheck90d)}`,
+                    checkTrend === "up" ? "↑" : "↓",
+                  )}
               </span>
             </Row>,
           ]
@@ -269,6 +278,9 @@ export function GuestPreferencesTab({
   ] as const;
   return (
     <div className="flex flex-col gap-5">
+      {/* Привычки — сверху (спецификация, «Где ещё показывается»). */}
+      {habits}
+
       {gamesForm ?? (
         <ProfileSection title="Игры" description="Во что гость играет">
           <div className="flex flex-col gap-4">
@@ -317,8 +329,6 @@ export function GuestPreferencesTab({
           </div>
         </ProfileSection>
       )}
-
-      {habits}
 
       <ProfileSection title="Кальян" description="Миксы из резервов; крепость и любимые миксы добавит Telegram-бот">
         <div className="flex flex-col gap-4">

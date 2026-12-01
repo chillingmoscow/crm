@@ -868,7 +868,15 @@ export function GuestHitStatus({ guest }: { guest: HallGuest }) {
 export function GuestBriefLine({ guest, wrap = false, className }: { guest: Pick<HallGuest, "stats">; wrap?: boolean; className?: string }) {
   const text = guestBriefText(guest.stats.brief);
   if (!text) return null;
-  return <span className={cn("block text-xs text-muted-foreground", wrap ? "break-words" : "truncate", className)}>{text}</span>;
+  // В одну строку — с полным текстом в подсказке (дизайн-система: многоточие — всегда с data-tip).
+  return (
+    <span
+      className={cn("block text-xs text-muted-foreground", wrap ? "break-words" : "truncate", className)}
+      data-tip={wrap ? undefined : text}
+    >
+      {text}
+    </span>
+  );
 }
 
 /** Кольцо времени резерва вокруг аватара: обычное → жёлтое за 15 мин до конца → красное после. */

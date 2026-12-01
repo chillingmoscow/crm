@@ -7,8 +7,10 @@ import {
   parseTasteConfig,
   removeTasteCategory,
   setTasteGroupValue,
+  tasteAfterSave,
   tasteCategoryError,
   tasteConfigValid,
+  tasteConflict,
   tasteDirty,
   tasteGroupValue,
   tasteGroupsByParent,
@@ -111,4 +113,15 @@ test("тело сохранения: только отнесённые груп�
   assert.equal(tasteDirty(c, moveTasteCategory(c, 0, 1)), true);
   assert.equal(tasteDirty(c, setTasteGroupValue(c, G3, C2)), true);
   assert.equal(tasteDirty(null, c), false);
+});
+
+test("конфликт версии — по тексту базы; после сохранения без перечитывания — черновик с новой версией", () => {
+  assert.equal(tasteConflict("Настройки изменились, обновите страницу"), true);
+  assert.equal(tasteConflict("Проверьте вкусовые категории"), false);
+  const c = parseTasteConfig(raw);
+  const draft = setTasteGroupValue({ ...c, categories: [{ id: C1, name: " Чай " }, c.categories[1]] }, G3, C2);
+  const saved = tasteAfterSave(draft, 8);
+  assert.equal(saved.version, 8);
+  assert.equal(saved.categories[0].name, "Чай");
+  assert.equal(tasteDirty(saved, draft), false);
 });

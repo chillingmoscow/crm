@@ -139,7 +139,10 @@ export function GuestAside({
                   <>
                     <SummaryRow label="Не пришли">
                       <span className={resv.noShows ? "text-destructive" : undefined}>
-                        {resv.noShows ? `${resv.noShows} из ${resv.came + resv.noShows}` : "ни разу"}
+                        {/* «из N резервов»: «Приходили» выше — по всем источникам, не только по резервам. */}
+                        {resv.noShows
+                          ? `${resv.noShows} из ${resv.came + resv.noShows} ${plural(resv.came + resv.noShows, "резерва", "резервов", "резервов")}`
+                          : "ни разу"}
                       </span>
                     </SummaryRow>
                     <SummaryRow label="Опоздания">

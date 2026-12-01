@@ -172,7 +172,7 @@ test("portraitUsualTime и скрытие строк Notion (R3)", () => {
 
 const metrics = (over: Record<string, unknown>) => parseGuestPortrait({ metrics: { visitsTotal: 10, ...over } }).metrics;
 
-test("portraitVisitTrend: «реже» — правило статуса «Ходит реже», «чаще» — вдвое и от 4", () => {
+test("portraitVisitTrend: «реже» — правило статуса «Ходит реже», «чаще» — вдвое, от 4 и не у нового", () => {
   assert.equal(portraitVisitTrend(null), null);
   assert.equal(portraitVisitTrend(metrics({})), null);
   // По умолчанию: предыдущих от 4, последних не больше половины.
@@ -185,7 +185,9 @@ test("portraitVisitTrend: «реже» — правило статуса «Хо�
   assert.equal(portraitVisitTrend(metrics({ visits90d: 2, visitsPrev90d: 4, trendRatio: 0.3 })), null);
   // «Чаще».
   assert.equal(portraitVisitTrend(metrics({ visits90d: 4, visitsPrev90d: 2 })), "more");
-  assert.equal(portraitVisitTrend(metrics({ visits90d: 4, visitsPrev90d: 0 })), "more");
+  // Новый гость: «раньше» визитов не было — сравнивать не с чем.
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 4, visitsPrev90d: 0 })), null);
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 6, visitsPrev90d: 1 })), "more");
   assert.equal(portraitVisitTrend(metrics({ visits90d: 3, visitsPrev90d: 1 })), null);
   assert.equal(portraitVisitTrend(metrics({ visits90d: 5, visitsPrev90d: 3 })), null);
 });

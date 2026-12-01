@@ -72,7 +72,14 @@ import { unwrapAction } from "@/lib/actions/result";
 import { describeGuestRulesChange } from "@/lib/guests/rules-text";
 import { GuestRulesForm } from "./_components/guest-rules-form";
 import { GuestTasteForm } from "./_components/guest-taste-form";
-import { tasteConfigValid, tasteDirty, tasteSavePayload, type TasteConfig } from "@/lib/guests/taste";
+import {
+  tasteAfterSave,
+  tasteConfigValid,
+  tasteConflict as isTasteConflict,
+  tasteDirty,
+  tasteSavePayload,
+  type TasteConfig,
+} from "@/lib/guests/taste";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import {
   GUEST_STATUS_CODES,
@@ -257,6 +264,8 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     [tasteSaved, setTasteSaved] = useState<TasteConfig | null>(null),
     [taste, setTaste] = useState<TasteConfig | null>(null),
     [tasteError, setTasteError] = useState<string | null>(null),
+    // Сохранение отклонено: настройку уже сохранили в другом окне — над формой «Загрузить актуальное».
+    [tasteConflict, setTasteConflict] = useState(false),
     // Пары «Совпадений телефона» появляются после чтения Quick Resto: число перечитывается
     // вместе со списком, когда задание закончилось, и раз в 4 минуты (только владельцу).
     [phoneMatches, setPhoneMatches] = useState(initialPhoneMatches);
@@ -437,6 +446,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       if (req !== tasteRequest.current) return;
       setTasteSaved(t);
       setTaste(t);
+      setTasteConflict(false);
     } catch (e) {
       if (req !== tasteRequest.current) return;
       setTasteError(e instanceof Error ? e.message : "Не удалось загрузить вкусовые категории");
@@ -449,6 +459,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     setSettingsTab("main");
     setTasteSaved(null);
     setTaste(null);
+    setTasteConflict(false);
     setSettingsOpen(true);
     void loadTaste();
     try {
@@ -1069,13 +1080,24 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                         tasteSavePayload(taste),
                       );
                       tasteRequest.current++;
-                      setTasteSaved(next);
-                      setTaste(next);
-                      toast.success("Вкусовые категории сохранены");
+                      setTasteConflict(false);
+                      if (next.config) {
+                        setTasteSaved(next.config);
+                        setTaste(next.config);
+                        toast.success("Вкусовые категории сохранены");
+                      } else {
+                        // Записано, но не перечитано: на экране — то, что ушло в базу.
+                        const saved = tasteAfterSave(taste, next.version);
+                        setTasteSaved(saved);
+                        setTaste(saved);
+                        toast.warning("Сохранено, но не удалось обновить экран. Откройте настройки заново");
+                      }
                     } catch (e) {
-                      toast.error(
-                        e instanceof Error ? e.message : "Не удалось сохранить",
-                      );
+                      const message = e instanceof Error ? e.message : "Не удалось сохранить";
+                      if (isTasteConflict(message)) {
+                        setTasteConflict(true);
+                        toast.error("Вкусовые категории уже изменили в другом окне");
+                      } else toast.error(message);
                     } finally {
                       setSaving(false);
                     }
@@ -1256,6 +1278,28 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
             )}
           </TabsContent>
           <TabsContent value="taste" className="mt-5">
+            {taste && tasteConflict && (
+              <div
+                role="alert"
+                className="mb-5 flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="space-y-1">
+                  <p>
+                    Вкусовые категории уже изменили в другом окне, ваши правки не сохранены. Загрузите
+                    актуальные: правки в форме сбросятся
+                  </p>
+                  {tasteError && <p className="text-destructive">{tasteError}</p>}
+                </div>
+                <Button
+                  variant="outline"
+                  className="shrink-0"
+                  disabled={saving}
+                  onClick={() => void loadTaste()}
+                >
+                  Загрузить актуальное
+                </Button>
+              </div>
+            )}
             {taste ? (
               <GuestTasteForm
                 config={taste}

@@ -292,10 +292,15 @@ const tasteSaveSchema = z
   .strict();
 /**
  * Сохранение полной заменой; база проверяет версию, пишет журнал и сразу пересчитывает
- * выжимку портрета в метриках заведения. Возвращает свежую настройку — экран берёт её, а не
- * ждёт обновления страницы.
+ * выжимку портрета в метриках заведения. Возвращает новую версию и свежую настройку — экран
+ * берёт её, а не ждёт обновления страницы. Запись прошла, а перечитать не удалось — config
+ * null: экран говорит «сохранено», а не «не удалось сохранить».
  */
-async function saveGuestTasteImpl(venue: string, version: number, config: unknown): Promise<TasteConfig> {
+async function saveGuestTasteImpl(
+  venue: string,
+  version: number,
+  config: unknown,
+): Promise<{ version: number; config: TasteConfig | null }> {
   const s = await scope(venue),
     r = await s.db.rpc("crm_guest_taste_save", {
       p_venue: s.venueId,
@@ -303,7 +308,13 @@ async function saveGuestTasteImpl(venue: string, version: number, config: unknow
       p_version: readValue(z.number().int().min(0), version),
     });
   if (r.error) throw Error(r.error.message);
-  return loadGuestTasteImpl(s.venueId);
+  const saved = typeof r.data === "number" ? r.data : Number(r.data);
+  try {
+    return { version: saved, config: await loadGuestTasteImpl(s.venueId) };
+  } catch (e) {
+    console.error(e);
+    return { version: saved, config: null };
+  }
 }
 async function readGuestsImpl(venue: string) {
   const s = await scope(venue),
@@ -576,7 +587,7 @@ export async function saveGuestTaste(
   venue: string,
   version: number,
   config: unknown,
-): Promise<ActionResult<TasteConfig>> {
+): Promise<ActionResult<{ version: number; config: TasteConfig | null }>> {
   return actionResult(() => saveGuestTasteImpl(venue, version, config), "Не удалось сохранить вкусовые категории");
 }
 export async function readGuests(venue: string): Promise<ActionResult<string>> {

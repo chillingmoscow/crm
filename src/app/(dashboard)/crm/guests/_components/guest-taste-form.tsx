@@ -56,8 +56,8 @@ export function GuestTasteForm({
       title: `Удалить категорию «${name.trim() || "без названия"}»?`,
       description:
         n > 0
-          ? `${countRu(n, "группа меню останется", "группы меню останутся", "групп меню останутся")} без категории.`
-          : "Группы останутся без категории.",
+          ? `${countRu(n, "группа меню останется", "группы меню останутся", "групп меню останутся")} без категории после сохранения`
+          : "Категория удалится после сохранения",
       confirmLabel: "Удалить категорию",
       tone: "destructive",
     });
@@ -68,7 +68,7 @@ export function GuestTasteForm({
     <>
       <DrawerSection
         title="Категории"
-        description="По ним в портрете гостя строка «любит …»: категория попадает туда, если позиции из неё были в половине визитов гостя и чаще. Порядок — как в списке выбора у групп."
+        description="По ним в портрете гостя строка «любит …»: категория попадает туда, если позиции из неё были хотя бы в половине визитов гостя с чеком. Порядок как в списке выбора у групп"
       >
         {config.categories.length > 0 && (
           <ul className="space-y-2">
@@ -161,8 +161,8 @@ export function GuestTasteForm({
         title="Группы меню"
         description={
           <>
-            Группы из номенклатуры Quick Resto. «Не считать заказом» — депозит, перезабивка и
-            другие служебные позиции: их нет в «Обычно заказывает» и в последних визитах.
+            Группы из номенклатуры Quick Resto. «Не считать заказом»: депозит, перезабивка и
+            другие служебные позиции, их нет в «Обычно заказывает» и в последних визитах.
             {config.groups.length > 0 && (
               <>
                 {" "}
@@ -176,7 +176,7 @@ export function GuestTasteForm({
       >
         {config.groups.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Групп меню пока нет: они появятся после синхронизации номенклатуры Quick Resto.
+            Групп меню пока нет: они появятся после синхронизации номенклатуры Quick Resto
           </p>
         ) : (
           <div className="space-y-5">
@@ -221,7 +221,7 @@ function GroupRow({
   return (
     <li className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm">{g.name}</p>
+        <p className="break-words text-sm">{g.name}</p>
         <p className="text-xs text-muted-foreground">
           {g.dishes > 0 ? countRu(g.dishes, "позиция", "позиции", "позиций") : "позиций сейчас нет"}
         </p>

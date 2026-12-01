@@ -206,12 +206,13 @@ const CHECK_SHIFT = 0.2;
 /**
  * Тренд визитов у «Визитов за год»: «less» — то же правило, что статус «Ходит реже» (за
  * последние trendDays дней визитов не больше trendRatio от предыдущих, где их было от
- * trendMin); «more» — вдвое больше предыдущих и от 4 визитов. Иначе или без метрик — null.
+ * trendMin); «more» — вдвое больше предыдущих (где был хотя бы один: новому гостю «раньше»
+ * не с чем сравнить) и от 4 визитов. Иначе или без метрик — null.
  */
 export function portraitVisitTrend(m: GuestPortraitMetrics | null): "less" | "more" | null {
   if (!m || m.visits90d == null || m.visitsPrev90d == null) return null;
   if (m.visitsPrev90d >= m.trendMin && m.visits90d <= m.trendRatio * m.visitsPrev90d) return "less";
-  if (m.visits90d >= MORE_FACTOR * m.visitsPrev90d && m.visits90d >= MORE_MIN) return "more";
+  if (m.visitsPrev90d >= 1 && m.visits90d >= MORE_FACTOR * m.visitsPrev90d && m.visits90d >= MORE_MIN) return "more";
   return null;
 }
 

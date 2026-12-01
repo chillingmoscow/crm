@@ -118,7 +118,8 @@ export async function POST(request: NextRequest) {
       guestQrPages = 0,
       guestQrCards = 0,
       guestQrUnknown = 0,
-      guestQrCheckTimes = 0;
+      guestQrCheckTimes = 0,
+      guestQrCheckTimesEmpty = 0;
     try {
       await scheduleStatisticsReports();
     } catch {
@@ -247,6 +248,7 @@ export async function POST(request: NextRequest) {
           guestQrCards += r.dated;
           guestQrUnknown += r.unknown;
           guestQrCheckTimes += r.checkTimes;
+          guestQrCheckTimesEmpty += r.checkTimesEmpty;
           if (r.error) guestQrErrors++;
         }
       } catch (error) {
@@ -466,6 +468,7 @@ export async function POST(request: NextRequest) {
       guestQrCards,
       guestQrUnknown,
       guestQrCheckTimes,
+      guestQrCheckTimesEmpty,
     });
   } catch {
     return NextResponse.json(

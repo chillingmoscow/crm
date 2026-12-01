@@ -35,3 +35,105 @@ test("null (чека нет в Quick Resto) — все поля null", () => {
 test("чужой id в ответе — исключение", () => {
   assert.throws(() => parseCheckTimes(7, { id: 8 }), /Детали относятся к другому чеку/);
 });
+
+import { readCheckTimes } from "./check-times.ts";
+
+const full = (id: number) => ({ id, table: { id: 1, title: "5" }, createDate: 1764622800000 });
+function setup(opts: {
+  ids: number[][];
+  detail: (id: number, n: number) => unknown;
+  alive?: boolean;
+}) {
+  type Row = Record<string, unknown>;
+  const saved: Row[][] = [];
+  const queue = [...opts.ids];
+  const calls: Record<number, number> = {};
+  const db = {
+    rpc: async (fn: string, args: Record<string, unknown>) => {
+      if (fn === "crm_guest_check_times_next") return { data: queue.shift() ?? [], error: null };
+      saved.push(args.p_rows as Row[]);
+      return { data: (args.p_rows as Row[]).length, error: null };
+    },
+  };
+  const source = {
+    detailOrNull: async (id: number) => {
+      calls[id] = (calls[id] ?? 0) + 1;
+      const r = opts.detail(id, calls[id]);
+      if (r instanceof Error) throw r;
+      return r as Record<string, unknown> | null;
+    },
+    guestGroups: async () => {
+      if (opts.alive === false) throw new Error("down");
+      return [];
+    },
+  };
+  const counts = { checkTimes: 0, checkTimesEmpty: 0, checkTimesBroken: 0 };
+  return { db, source, counts, saved };
+}
+const noSleep = async () => {};
+
+test("пустая очередь — ничего", async () => {
+  const t = setup({ ids: [[]], detail: () => null });
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  assert.equal(t.saved.length, 0);
+});
+
+test("429: прочитанное записывается, ошибка пробрасывается", async () => {
+  const t = setup({ ids: [[1, 2]], detail: (id) => (id === 1 ? full(1) : new Error("429")) });
+  await assert.rejects(
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep),
+    /429/,
+  );
+  assert.equal(t.saved.length, 1);
+  assert.equal(t.saved[0].length, 1);
+  assert.equal(t.counts.checkTimes, 1);
+});
+
+test("время кончилось посреди пачки — читаем сколько успели и выходим", async () => {
+  const t = setup({ ids: [[1, 2, 3], [4]], detail: (id) => full(id) });
+  const deadline = Date.now() + 3_000 + 50;
+  const src = {
+    ...t.source,
+    detailOrNull: async (id: number) => {
+      const r = await t.source.detailOrNull(id);
+      await new Promise((r) => setTimeout(r, 80));
+      return r;
+    },
+  };
+  await readCheckTimes(t.db, src, { venueId: "v" }, deadline, t.counts, noSleep);
+  assert.equal(t.saved.length, 1);
+  assert.ok(t.saved[0].length < 3);
+});
+
+test("500, затем успех на повторе — записывается настоящая строка", async () => {
+  const t = setup({ ids: [[1], []], detail: (id, n) => (n === 1 ? null : full(id)) });
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  assert.equal(t.saved[0][0].tableId, 1);
+  assert.equal(t.counts.checkTimes, 1);
+  assert.equal(t.counts.checkTimesEmpty, 0);
+});
+
+test("чека нет и Quick Resto отвечает — пустая строка записана", async () => {
+  const t = setup({ ids: [[1], []], detail: () => null });
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  assert.equal(t.saved[0][0].tableId, null);
+  assert.equal(t.counts.checkTimesEmpty, 1);
+  assert.equal(t.counts.checkTimes, 0);
+});
+
+test("Quick Resto не отвечает — пустые не пишутся, непустые пишутся, ошибка", async () => {
+  const t = setup({ ids: [[1, 2]], detail: (id) => (id === 1 ? null : full(2)), alive: false });
+  await assert.rejects(
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep),
+    /down/,
+  );
+  assert.equal(t.saved.length, 1);
+  assert.deepEqual(t.saved[0].map((r) => r.orderId), [2]);
+});
+
+test("чужой id в ответе — не записывается, считается", async () => {
+  const t = setup({ ids: [[1]], detail: () => ({ id: 99 }) });
+  await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
+  assert.equal(t.saved.length, 0);
+  assert.equal(t.counts.checkTimesBroken, 1);
+});

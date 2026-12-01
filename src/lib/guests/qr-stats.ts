@@ -62,6 +62,10 @@ type Counts = {
   unparseable: number;
   /** Чеков истории с дочитанными столом и временем. */
   checkTimes: number;
+  /** Из чеков, которых в Quick Resto нет: записаны пустыми. */
+  checkTimesEmpty: number;
+  /** С чужим id в ответе: не записаны. */
+  checkTimesBroken: number;
 };
 
 export type GuestQrStatsTurn =
@@ -196,7 +200,7 @@ export async function processGuestQrStats(
   const venue = picked.data as PickedVenue | null;
   if (!venue) return { idle: true };
 
-  const counts: Counts = { pages: 0, rows: 0, passDone: false, dated: 0, unknown: 0, unparseable: 0, checkTimes: 0 };
+  const counts: Counts = { pages: 0, rows: 0, passDone: false, dated: 0, unknown: 0, unparseable: 0, checkTimes: 0, checkTimesEmpty: 0, checkTimesBroken: 0 };
   const errors: string[] = [];
   let pauseMs: number | null = null;
   const fail = (e: unknown, fallback: string) => {
@@ -231,7 +235,8 @@ export async function processGuestQrStats(
         fail(e, "Не удалось прочитать даты регистрации клиентов Quick Resto");
       }
   }
-  if (source && pauseMs === null)
+  // Стол и время — только если за ход не было ни одной ошибки.
+  if (source && errors.length === 0)
     try {
       await readCheckTimes(db, source, venue, deadline, counts);
     } catch (e) {
@@ -241,7 +246,7 @@ export async function processGuestQrStats(
   const error = errors.length ? errors.join("; ") : undefined;
   if (error)
     console.error(`[guest-qr-stats] заведение ${venue.venueId}${pauseMs !== null ? " (пауза)" : ""}:`, error);
-  if (!error && counts.pages === 0 && counts.dated + counts.unknown + counts.checkTimes === 0)
+  if (!error && counts.pages === 0 && counts.dated + counts.unknown + counts.checkTimes + counts.checkTimesEmpty + counts.checkTimesBroken === 0)
     return { idle: true };
   return { idle: false, ...counts, ...(error ? { error } : {}) };
 }

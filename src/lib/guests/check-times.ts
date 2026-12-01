@@ -39,11 +39,16 @@ export function parseCheckTimes(orderId: number, raw: unknown): CheckTimes {
 }
 
 /** Запас до конца хода: чек читается ≈ 0,5 с, пачка записывается после. */
-export const CHECK_ROOM_MS = 3_000;
+export const TIMES_ROOM_MS = 3_000;
 const BATCH = 50;
+const RETRY_MS = 1_500;
 
 type Db = { rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: { message: string } | null }> };
-type Source = { detailOrNull: (id: number) => Promise<Record<string, unknown> | null> };
+type Source = {
+  detailOrNull: (id: number) => Promise<Record<string, unknown> | null>;
+  guestGroups: () => Promise<unknown>;
+};
+type Counts = { checkTimes: number; checkTimesEmpty: number; checkTimesBroken: number };
 
 async function rpc<T>(db: Db, fn: string, args: Record<string, unknown>) {
   const r = await db.rpc(fn, args);
@@ -51,17 +56,21 @@ async function rpc<T>(db: Db, fn: string, args: Record<string, unknown>) {
   return r.data as T;
 }
 
-/** Пачка чеков без стола и времени до конца хода. Прочитанное записывается и при
- * сбое чтения (в том числе 429): ошибка пробрасывается после записи. Чек, который не
- * разобрался, записывается пустым — иначе он вечно стоял бы первым в очереди. */
+/** Пачка чеков без стола и времени до конца хода. Ответ 500 (чека нет — или сбой
+ * Quick Resto) повторяется один раз через 1,5 с; чек, оставшийся пустым, записывается
+ * пустым только после проверки, что Quick Resto отвечает (иначе временный сбой навсегда
+ * пометил бы чек прочитанным). Прочитанное записывается и при сбое (в том числе 429):
+ * ошибка пробрасывается после записи. Чек с чужим id в ответе не записывается — его
+ * прочтёт следующая пачка. */
 export async function readCheckTimes(
   db: Db,
   source: Source,
   venue: { venueId: string },
   deadline: number,
-  counts: { checkTimes: number },
+  counts: Counts,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<void> {
-  while (Date.now() < deadline - CHECK_ROOM_MS) {
+  while (Date.now() < deadline - TIMES_ROOM_MS) {
     const raw = await rpc<unknown>(db, "crm_guest_check_times_next", {
       p_venue: venue.venueId,
       p_limit: BATCH,
@@ -71,33 +80,58 @@ export async function readCheckTimes(
       .filter((n) => Number.isSafeInteger(n) && n > 0);
     if (!ids.length) return;
     const rows: CheckTimes[] = [];
+    const empties: CheckTimes[] = [];
     let failure: unknown;
     let broken = 0;
+    let handled = 0;
     for (const id of ids) {
-      if (Date.now() >= deadline - CHECK_ROOM_MS) break;
-      let check: Record<string, unknown> | null;
+      if (Date.now() >= deadline - TIMES_ROOM_MS) break;
       try {
-        check = await source.detailOrNull(id);
+        let check = await source.detailOrNull(id);
+        if (check === null) {
+          await sleep(RETRY_MS);
+          check = await source.detailOrNull(id);
+        }
+        handled++;
+        try {
+          const row = parseCheckTimes(id, check);
+          (check === null ? empties : rows).push(row);
+        } catch {
+          broken++;
+        }
       } catch (e) {
         failure = e;
         break;
       }
+    }
+    let writeEmpties = false;
+    if (empties.length && failure === undefined) {
       try {
-        rows.push(parseCheckTimes(id, check));
-      } catch {
-        broken++;
-        rows.push(parseCheckTimes(id, null));
+        await source.guestGroups();
+        writeEmpties = true;
+      } catch (e) {
+        failure = e;
       }
     }
-    if (rows.length) {
-      await rpc(db, "crm_guest_check_times_save", { p_venue: venue.venueId, p_rows: rows });
-      counts.checkTimes += rows.length;
+    const toSave = writeEmpties ? [...rows, ...empties] : rows;
+    if (toSave.length) {
+      const saved = Number(
+        await rpc<number>(db, "crm_guest_check_times_save", {
+          p_venue: venue.venueId,
+          p_rows: toSave,
+        }),
+      );
+      const emptyCount = writeEmpties ? empties.length : 0;
+      const total = Number.isFinite(saved) ? saved : toSave.length;
+      counts.checkTimesEmpty += emptyCount;
+      counts.checkTimes += Math.max(0, total - emptyCount);
     }
+    counts.checkTimesBroken += broken;
     if (broken)
       console.error(
-        `[guest-qr-stats] заведение ${venue.venueId}: чеков не разобралось — ${broken}, записаны без стола и времени`,
+        `[guest-qr-stats] заведение ${venue.venueId}: чеков с чужим id в ответе — ${broken}, не записаны`,
       );
     if (failure !== undefined) throw failure;
-    if (rows.length < ids.length) return;
+    if (handled < ids.length || broken) return;
   }
 }

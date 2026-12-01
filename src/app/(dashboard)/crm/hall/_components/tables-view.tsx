@@ -212,7 +212,7 @@ export function TablesView() {
                 forTime: hookahFor === model.main ? null : formatClock(hookahFor.startMin),
                 handed: hookahMark.handed(hookahFor),
                 busy: hookahMark.busy(hookahFor),
-                onHand: () => void hookahMark.hand(hookahFor),
+                onToggle: (next) => void hookahMark.toggle(hookahFor, next),
               };
               const card = (
                 <TableCard

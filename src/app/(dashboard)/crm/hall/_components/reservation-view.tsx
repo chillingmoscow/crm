@@ -28,7 +28,7 @@ import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
-import { hookahMixText, showHookahMark } from "@/lib/hall/hookah";
+import { hookahMixText } from "@/lib/hall/hookah";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -398,20 +398,21 @@ function PassItem({ r }: { r: HallDayReservation }) {
 /**
  * «Кальян к приходу» в сводке: что приготовить (старые резервы без него — «На выбор мастера»)
  * и, пока кальян не передан, галочка «Передан мастеру» — та же отметка, что на карточке стола
- * и «Передал(а)» на станции (`useHookahMark`). Снять нельзя. Передан — тихая зелёная строка.
- * Галочка — сегодня, с правом менять резервы и на широком экране.
+ * и «Передал(а)» на станции (`useHookahMark`); снимается, как пропуск. Галочка — сегодня, пока
+ * резерв ждёт гостей или они сидят, с правом менять резервы и на широком экране.
  */
 function HookahItem({ r }: { r: HallDayReservation }) {
-  const { day, nowMin, isToday, isPast } = useHall();
+  const { day, isToday, isPast } = useHall();
   const wide = useWideScreen();
   const hookahMark = useHookahMark();
   if (!r.hookah?.prepare) return null;
   const on = hookahMark.handed(r);
-  const open = showHookahMark(r, nowMin, isToday, true) || (on && !r.hookah.handed);
-  const canHand = open && !on && day.canManage && !isPast && wide;
+  // Отметку ставят и снимают сегодня, пока резерв ждёт гостей или они сидят.
+  const active = isToday && (r.state === "booked" || r.state === "seated");
+  const canToggle = active && day.canManage && !isPast && wide;
   const look = cn(
-    "mt-1 inline-flex items-center gap-2 text-[13px] font-medium transition-colors duration-500 ease-[var(--ease-soft)]",
-    on ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400",
+    "mt-1 inline-flex items-center gap-2 text-[13px] font-medium transition-colors",
+    on ? "duration-500 ease-[var(--ease-soft)] text-emerald-700 dark:text-emerald-400" : "duration-200 ease-in text-amber-700 dark:text-amber-400",
   );
   const body = (
     <>
@@ -422,16 +423,16 @@ function HookahItem({ r }: { r: HallDayReservation }) {
   return (
     <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">
       <span className="break-words">{hookahMixText(r.hookah.mix)}</span>
-      {(open || on) && (
+      {(active || on) && (
         <span className="block">
-          {canHand ? (
+          {canToggle ? (
             <button
               type="button"
               role="checkbox"
-              aria-checked={false}
-              aria-label="Отметить: кальян передан мастеру"
+              aria-checked={on}
+              aria-label={on ? "Кальян передан мастеру — снять отметку" : "Отметить: кальян передан мастеру"}
               disabled={hookahMark.busy(r)}
-              onClick={() => void hookahMark.hand(r)}
+              onClick={() => void hookahMark.toggle(r, !on)}
               className={cn(look, "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
             >
               {body}

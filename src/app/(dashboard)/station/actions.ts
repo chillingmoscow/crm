@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 import { actionResult, type ActionResult } from "@/lib/actions/result";
+import { hookahRightText } from "@/lib/hall/hookah";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient, getCachedUser } from "@/lib/supabase/server";
 import { seatAlertRequest } from "@/lib/hall/request-key";
@@ -93,7 +94,7 @@ export async function ackHallAlert(reservationId: string, kind: HallAlertKind, o
       p_kind: kind,
       p_order: orderId ?? null,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(hookahRightText(error.message));
   }, "Не удалось отметить");
 }
 

@@ -18,6 +18,7 @@ import {
 } from "@/lib/hall/schema";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import type { HallRangeDay } from "@/lib/hall/calendar";
+import { hookahRightText } from "@/lib/hall/hookah";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { mediaUrl } from "@/lib/storage/media";
@@ -307,20 +308,23 @@ export async function reservationPass(id: string, ordered: boolean): Promise<Act
 }
 
 /**
- * «Кальян к приходу» передан мастеру — галочка на карточке стола или в мини-карточке; та же
- * отметка, что «Передал(а)» на рабочей станции (`crm_hall_alert_ack`, 485): напоминание уходит
- * со всех станций, отметка — со всех экранов «Резервов» (пульс раздела резервов). Снять нельзя;
- * перенос резерва на другое время — снова не передан. Журнал не пишется: резерв не меняется.
+ * Галочка «Кальян к приходу» на карточке стола или в мини-карточке — как отметка пропуска:
+ * `handed` true — передан мастеру (то же, что «Передал(а)» на рабочей станции: напоминание
+ * уходит со всех станций), false — снять (в окне напоминания плашка станции вернётся).
+ * `crm_hall_hookah_handed` (485); пульс раздела резервов обновляет все экраны. Перенос резерва
+ * на другое время — снова не передан. Журнал не пишется: резерв не меняется.
  */
-export async function reservationHookahHanded(id: string): Promise<ActionResult> {
+export async function reservationHookah(id: string, handed: boolean): Promise<ActionResult<{ id: string; handed: boolean }>> {
   return actionResult(async () => {
     const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const on = z.boolean().parse(handed);
     const { supabase, venueId } = await activeVenue();
-    const { error } = await asLooseDb(supabase).rpc("crm_hall_alert_ack", {
-      p_venue: venueId, p_reservation: rid, p_kind: "hookah", p_order: null,
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_hookah_handed", {
+      p_venue: venueId, p_reservation: rid, p_handed: on,
     });
-    if (error) throw new Error(error.message);
-  }, "Не удалось отметить кальян");
+    if (error) throw new Error(hookahRightText(error.message));
+    return z.object({ id: z.string(), handed: z.boolean() }).parse(data);
+  }, "Не удалось сохранить отметку кальяна");
 }
 
 /** Что удалится вместе с резервом: заметки к нему и гость, которого создал сам резерв (миграция 484). */

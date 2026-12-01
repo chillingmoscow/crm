@@ -10,7 +10,7 @@
 -- первые 15 минут нового рабочего дня напоминается ещё в конце предыдущего (рабочая дата
 -- ограничена соседними днями только ради индекса reservations_day).
 --
--- «Передал(а)» (и галочка «Кальян к приходу» на карточке стола в «Резервах») — public.crm_hall_alert_ack: строка в private.crm_hall_alert_acks (одна на
+-- «Передал(а)» — public.crm_hall_alert_ack (галочка «Кальян к приходу» на карточке стола — public.crm_hall_hookah_handed, её можно снять): строка в private.crm_hall_alert_acks (одна на
 -- резерв и вид напоминания; повтор — не ошибка). Подтверждение кальяна привязано к началу
 -- резерва (starts_at): резерв перенесли на другое время — напоминание появится снова, новое
 -- «Передал(а)» перезапишет строку. И пульс раздела reservations (477), чтобы
@@ -73,11 +73,15 @@ grant execute on function public.crm_hall_alerts(uuid) to authenticated;
 -- «Передал(а)»: напоминание закрыто для всех станций заведения.
 create or replace function public.crm_hall_alert_ack(p_venue uuid,p_reservation uuid,p_kind text,p_order bigint default null) returns void
 language plpgsql security definer set search_path=public,pg_catalog as $$
-declare a uuid:=private.crm_hall_access(p_venue,'crm.manage_reservations');st timestamptz;begin
+declare a uuid:=private.crm_hall_access(p_venue,'crm.manage_reservations');st timestamptz;r record;begin
  if p_kind is null or p_kind not in('hookah','order_match') or (p_kind='hookah')<>(p_order is null) then
   raise exception 'Неизвестное напоминание';end if;
- select starts_at into st from public.reservations where id=p_reservation and account_id=a and venue_id=p_venue;
+ select starts_at,state,voided,hookah into r from public.reservations where id=p_reservation and account_id=a and venue_id=p_venue;
  if not found then raise exception 'Резерв недоступен. Обновите зал';end if;
+ st:=r.starts_at;
+ -- Устаревшая вкладка: резерв отменили или кальян выключили — отметке не к чему относиться.
+ if r.state='cancelled' or r.voided then raise exception 'Резерв отменён. Обновите зал';end if;
+ if p_kind='hookah' and coalesce(r.hookah->>'prepare','')<>'true' then raise exception 'В резерве нет кальяна к приходу. Обновите зал';end if;
  -- Повтор на то же начало — без изменений; после переноса — подтверждение нового времени.
  insert into private.crm_hall_alert_acks(account_id,venue_id,reservation_id,kind,order_id,starts_at,acked_by)
   values(a,p_venue,p_reservation,p_kind,p_order,case when p_kind='hookah' then st end,auth.uid())
@@ -89,9 +93,43 @@ end $$;
 revoke all on function public.crm_hall_alert_ack(uuid,uuid,text,bigint) from public,anon,service_role;
 grant execute on function public.crm_hall_alert_ack(uuid,uuid,text,bigint) to authenticated;
 
+-- Галочка «Кальян к приходу» на карточке стола и в карточке резерва: как отметка пропуска —
+-- ставится и снимается. Поставить — то же, что «Передал(а)» на станции (строка подтверждения
+-- на нынешнее начало резерва); снять — строки нет, и в окне напоминания плашка станции
+-- возвращается. Право и проверки — как у crm_hall_alert_ack. Повтор того же — без изменений.
+create or replace function public.crm_hall_hookah_handed(p_venue uuid,p_reservation uuid,p_handed boolean) returns jsonb
+language plpgsql security definer set search_path=public,pg_catalog as $$
+declare a uuid:=private.crm_hall_access(p_venue,'crm.manage_reservations');r record;begin
+ if p_handed is null then raise exception 'Проверьте отметку кальяна';end if;
+ select starts_at,state,voided,hookah into r from public.reservations where id=p_reservation and account_id=a and venue_id=p_venue;
+ if not found then raise exception 'Резерв недоступен. Обновите зал';end if;
+ if r.state='cancelled' or r.voided then raise exception 'Резерв отменён. Обновите зал';end if;
+ if coalesce(r.hookah->>'prepare','')<>'true' then raise exception 'В резерве нет кальяна к приходу. Обновите зал';end if;
+ if p_handed then
+  insert into private.crm_hall_alert_acks(account_id,venue_id,reservation_id,kind,order_id,starts_at,acked_by)
+   values(a,p_venue,p_reservation,'hookah',null,r.starts_at,auth.uid())
+   on conflict(reservation_id,kind,coalesce(order_id,0)) do update
+    set starts_at=excluded.starts_at,acked_by=excluded.acked_by,acked_at=now()
+    where crm_hall_alert_acks.starts_at is distinct from excluded.starts_at;
+ else
+  delete from private.crm_hall_alert_acks where reservation_id=p_reservation and kind='hookah';
+ end if;
+ perform private.station_pulse_send(p_venue,'reservations');
+ return jsonb_build_object('id',p_reservation,'handed',p_handed);
+end $$;
+revoke all on function public.crm_hall_hookah_handed(uuid,uuid,boolean) from public,anon,service_role;
+grant execute on function public.crm_hall_hookah_handed(uuid,uuid,boolean) to authenticated;
+
+-- День выкатки: кальяны резервов, которые уже начались, считаем переданными — иначе у давно
+-- севших гостей загорелась бы жёлтая метка «Кальян к приходу» (подтверждений до 485 нет).
+insert into private.crm_hall_alert_acks(account_id,venue_id,reservation_id,kind,order_id,starts_at,acked_by)
+ select r.account_id,r.venue_id,r.id,'hookah',null,r.starts_at,null from public.reservations r
+ where r.hookah->>'prepare'='true' and r.starts_at<now()
+ on conflict(reservation_id,kind,coalesce(order_id,0)) do nothing;
+
 do $$
 declare f text;o regrole;begin
- foreach f in array array['public.crm_hall_alerts(uuid)','public.crm_hall_alert_ack(uuid,uuid,text,bigint)'] loop
+ foreach f in array array['public.crm_hall_alerts(uuid)','public.crm_hall_alert_ack(uuid,uuid,text,bigint)','public.crm_hall_hookah_handed(uuid,uuid,boolean)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then
    raise exception 'Права на % не применились',f;end if;
   if not coalesce((select proconfig @> array['search_path=public, pg_catalog'] from pg_proc where oid=f::regprocedure),false) then
@@ -103,7 +141,8 @@ declare f text;o regrole;begin
    or not has_function_privilege(o,'private.crm_venue_today(uuid)','execute')
    or not has_function_privilege(o,'private.crm_guest_data(private.crm_guests,uuid)','execute')
    or not has_function_privilege(o,'private.station_pulse_send(uuid,text)','execute')
-   or not has_table_privilege(o,'private.crm_hall_alert_acks','insert') then
+   or not has_table_privilege(o,'private.crm_hall_alert_acks','insert')
+   or not has_table_privilege(o,'private.crm_hall_alert_acks','delete') then
    raise exception 'Владелец % функции % не может вызвать функции «Резервов» или пульса — применяйте 485 под supabase_admin',o,f;end if;
  end loop;
  if has_table_privilege('authenticated','private.crm_hall_alert_acks','select') or has_table_privilege('anon','private.crm_hall_alert_acks','select') then

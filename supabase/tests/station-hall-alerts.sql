@@ -68,7 +68,9 @@ do $$begin
  if has_function_privilege('anon','public.crm_hall_alerts(uuid)','execute')
   or has_function_privilege('anon','public.crm_hall_alert_ack(uuid,uuid,text,bigint)','execute')
   or not has_function_privilege('authenticated','public.crm_hall_alerts(uuid)','execute')
-  or not has_function_privilege('authenticated','public.crm_hall_alert_ack(uuid,uuid,text,bigint)','execute') then
+  or not has_function_privilege('authenticated','public.crm_hall_alert_ack(uuid,uuid,text,bigint)','execute')
+  or has_function_privilege('anon','public.crm_hall_hookah_handed(uuid,uuid,boolean)','execute')
+  or not has_function_privilege('authenticated','public.crm_hall_hookah_handed(uuid,uuid,boolean)','execute') then
   raise exception 'Hall alert grants wrong';end if;
  raise notice 'PASS: anon cannot call hall alerts';
 end $$;
@@ -126,6 +128,7 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  perform pg_temp.as_user(current_setting('test.m'));
  if not pg_temp.shown(ra) then raise exception 'Viewer does not see the alert';end if;
  perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,ra,'hookah'),'Нет права менять брони');
+ perform pg_temp.fails(format('select public.crm_hall_hookah_handed(%L,%L,true)',va,ra),'Нет права менять брони');
 
  -- «Передал(а)» — пропадает; повтор не ошибка; одна строка подтверждения.
  perform pg_temp.as_user(current_setting('test.u'));
@@ -145,6 +148,24 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  if pg_temp.shown(ra) then raise exception 'Re-acked reservation still shown';end if;
  select count(*) into n from private.crm_hall_alert_acks where reservation_id=ra;
  if n<>1 then raise exception 'Expected one ack row after re-ack, got %',n;end if;
+ -- Галочка на столе (crm_hall_hookah_handed): снять — напоминание вернулось, поставить — ушло.
+ x:=public.crm_hall_hookah_handed(va,ra,false);
+ if x->>'handed'<>'false' or not pg_temp.shown(ra) or pg_temp.handed(ra) is distinct from 'false'::jsonb then
+  raise exception 'Unticked hookah not back: %',x;end if;
+ perform public.crm_hall_hookah_handed(va,ra,false);
+ perform public.crm_hall_hookah_handed(va,ra,true);
+ perform public.crm_hall_hookah_handed(va,ra,true);
+ if pg_temp.shown(ra) or pg_temp.handed(ra) is distinct from 'true'::jsonb then raise exception 'Ticked hookah still shown';end if;
+ select count(*) into n from private.crm_hall_alert_acks where reservation_id=ra;
+ if n<>1 then raise exception 'Expected one ack row after tick, got %',n;end if;
+ -- Отменённый резерв и резерв без кальяна — отказ (устаревшая вкладка).
+ perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,rc,'hookah'),'Резерв отменён');
+ perform pg_temp.fails(format('select public.crm_hall_hookah_handed(%L,%L,true)',va,rc),'Резерв отменён');
+ perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,rp,'hookah'),'нет кальяна к приходу');
+ perform pg_temp.fails(format('select public.crm_hall_hookah_handed(%L,%L,true)',va,rn),'нет кальяна к приходу');
+ update public.reservations set voided=true where id=r20;
+ perform pg_temp.fails(format('select public.crm_hall_hookah_handed(%L,%L,false)',va,r20),'Резерв отменён');
+ update public.reservations set voided=false where id=r20;
  -- Неверные вызовы.
  perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,ra,'nope'),'Неизвестное напоминание');
  perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L,%s)',va,ra,'hookah',7),'Неизвестное напоминание');
@@ -152,7 +173,7 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  -- Удалённый резерв уносит подтверждение.
  delete from public.reservations where id=ra;
  if exists(select 1 from private.crm_hall_alert_acks where reservation_id=ra) then raise exception 'Ack survived reservation delete';end if;
- raise notice 'PASS: hookah alert window (also past end, next business day), seated/cancelled/moved hidden, ack per start time, needs manage right, hall day handed';
+ raise notice 'PASS: hookah alert window (also past end, next business day), seated/cancelled/moved hidden, ack per start time, needs manage right, hall day handed, table tick toggles, cancelled/no hookah refused';
 end $$;
 
 -- «Это резерв?» (487): заказ на столе резерва в окне [начало − 30 мин, конец), гость не пришёл.

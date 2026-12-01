@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { Cake, Check, Clock, Flame, Gem, Hourglass, MessageSquare, PartyPopper, ReceiptText, ScanFace, Timer, UserRound } from "lucide-react";
+import { Cake, Check, Clock, Flame, Gem, Hourglass, MessageSquare, SquareParking, PartyPopper, ReceiptText, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -43,7 +43,8 @@ export type CardHookah = {
   forTime: string | null;
   handed: boolean;
   busy: boolean;
-  onHand: () => void;
+  /** Поставить или снять «передан мастеру» (как отметка пропуска). */
+  onToggle: (handed: boolean) => void;
 };
 
 export const guestCount = (n: number) => countRu(n, "гость", "гостя", "гостей");
@@ -209,9 +210,17 @@ export function TableCard({
   // нет: стол нажимают (окно посадки или мини-карточка) или правой кнопкой — меню действий.
   // Пропуск важнее «скоро освободится» и следующего резерва: тот виден в мини-карточке
   // и в «Резервах».
-  const passLine = pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null;
+  // Пропуск и кальян сразу — обе метки в одну строку, коротко («Пропуск», «Кальян»):
+  // высота карточки та же, подробности — в подсказках.
+  const marks = pass && hookah ? (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <PassMark pass={pass} canToggle={canAct && interactive} />
+      <HookahLine hookah={hookah} canToggle={canAct && interactive} compact />
+    </span>
+  ) : null;
+  const passLine = marks ?? (pass ? <PassLine pass={pass} canToggle={canAct && interactive} /> : null);
   // Кальян к приходу — после пропуска (тот срочнее: гости уже у ворот).
-  const hookahLine = hookah ? <HookahLine hookah={hookah} canHand={canAct && interactive} /> : null;
+  const hookahLine = hookah ? <HookahLine hookah={hookah} canToggle={canAct && interactive} /> : null;
   // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
   const cashierLine = model.cashier ? (
     <FooterLine icon={<ReceiptText />} className="text-foreground/80">
@@ -221,7 +230,7 @@ export function TableCard({
   const info: ReactNode = fitLine ?? passLine ?? hookahLine ?? cashierLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);
   // Что сейчас в нижней строке — по смыслу: сменилось — строка мягко всплывает. Ключ пропуска
   // не зависит от отметки: «заказан» перетекает на месте (`PassLine`), а не всплывает заново.
-  const infoKey = fitLine ? "fit" : passLine ? `pass:${pass?.r.id}` : hookahLine ? `hookah:${hookah?.r.id}` : cashierLine ? "cashier" : soonLine ? "soon" : following ? `next:${following.id}` : "none";
+  const infoKey = fitLine ? "fit" : marks ? `marks:${pass?.r.id}:${hookah?.r.id}` : passLine ? `pass:${pass?.r.id}` : hookahLine ? `hookah:${hookah?.r.id}` : cashierLine ? "cashier" : soonLine ? "soon" : following ? `next:${following.id}` : "none";
   let action: ReactNode = null;
 
   if (kind === "closed" && canAct && isToday && onReopen) {
@@ -416,7 +425,8 @@ function CardBody({ model, onOpen, reason }: {
         </div>
       </div>
       {main.wishes && (
-        <p className="mt-1.5 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] text-muted-foreground" data-tip={main.wishes}>
+        // Тесно: имя в две строки + строка гостей + пожелания должны уложиться в тело 92 px.
+        <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-snug text-muted-foreground" data-tip={main.wishes}>
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
           <span className="truncate">{main.wishes}</span>
         </p>
@@ -622,42 +632,86 @@ function PassLine({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
 }
 
 /**
- * «Кальян к приходу» — заметка в нижней строке, как пропуск: янтарный квадратик и подпись
- * («Кальян к 22:00» — у следующих гостей стола), что приготовить — в подсказке. Нажатие —
- * «передан мастеру» (та же отметка, что «Передал(а)» на станции): галочка прорисовывается, и
- * строка уходит с карточки, когда придёт свежий день. Снять отметку нельзя. Без права или на
- * телефоне — тот же вид, не нажимается.
+ * Метка-галочка нижней строки: квадратик, значок и подпись на подложке — янтарная, пока не
+ * отмечено, зелёная после. Общая для кальяна и короткого пропуска (когда нужны оба).
+ * Без права или на телефоне — тот же вид, не нажимается.
  */
-function HookahLine({ hookah, canHand }: { hookah: CardHookah; canHand: boolean }) {
-  const on = hookah.handed;
-  const label = on ? "Кальян передан" : hookah.forTime ? `Кальян к ${hookah.forTime}` : "Кальян к приходу";
-  const tip = `Что приготовить: ${hookahMixText(hookah.r.hookah?.mix)}${canHand && !on ? " · нажмите, когда передали мастеру" : ""}`;
+function MarkToggle({ on, busy, canToggle, icon, label, tip, ariaLabel, onToggle }: {
+  on: boolean; busy: boolean; canToggle: boolean; icon: ReactNode; label: string; tip: string; ariaLabel: string;
+  onToggle: (next: boolean) => void;
+}) {
   const look = cn(
-    "group/hookah relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs font-medium",
-    "transition-colors duration-500 ease-[var(--ease-soft)]",
+    "relative flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-xs font-medium [&_svg]:size-3.5 [&_svg]:shrink-0",
+    on ? "transition-colors duration-500 ease-[var(--ease-soft)]" : "transition-colors duration-200 ease-in",
     on ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/10 text-amber-700 dark:text-amber-400",
   );
   const body = (
     <>
       <PassBox on={on} />
-      <Flame className="size-3.5 shrink-0" aria-hidden />
+      {icon}
       <span className="truncate">{label}</span>
     </>
   );
-  if (!canHand || on) return <span className={look} data-tip={tip}>{body}</span>;
+  if (!canToggle) return <span className={look} data-tip={tip}>{body}</span>;
   return (
     <button
       type="button"
       role="checkbox"
-      aria-checked={false}
-      aria-label={`Отметить: кальян передан мастеру (${hookahMixText(hookah.r.hookah?.mix)})`}
+      aria-checked={on}
+      aria-label={ariaLabel}
       data-tip={tip}
-      disabled={hookah.busy}
-      onClick={stop(hookah.onHand)}
-      className={cn(look, "relative z-[1] outline-none hover:bg-amber-500/15 focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
+      disabled={busy}
+      onClick={stop(() => onToggle(!on))}
+      className={cn(look, "z-[1] outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default", on ? "hover:bg-emerald-500/15" : "hover:bg-amber-500/15")}
     >
       {body}
     </button>
+  );
+}
+
+/**
+ * «Кальян к приходу» — заметка в нижней строке, как пропуск: квадратик и подпись («Кальян к
+ * 22:00» — у следующих гостей стола), что приготовить — в подсказке. Нажатие — «передан
+ * мастеру» (та же отметка, что «Передал(а)» на станции), повторное — снять (плашка станции
+ * вернётся). Пока гостей ждут, переданный остаётся тихой зелёной заметкой; гости сели —
+ * переданный уходит с карточки. `compact` — рядом с пропуском: «Кальян».
+ */
+function HookahLine({ hookah, canToggle, compact = false }: { hookah: CardHookah; canToggle: boolean; compact?: boolean }) {
+  const on = hookah.handed;
+  const mix = hookahMixText(hookah.r.hookah?.mix);
+  const head = hookah.forTime ? `Кальян к ${hookah.forTime}` : "Кальян к приходу";
+  const label = compact ? "Кальян" : on ? (hookah.forTime ? `${head} передан` : "Кальян передан") : head;
+  const tip = `${compact ? `${head} · ` : ""}Что приготовить: ${mix}${on ? " · передан мастеру" : ""}${canToggle ? (on ? " · нажмите, чтобы снять отметку" : " · нажмите, когда передали мастеру") : ""}`;
+  return (
+    <MarkToggle
+      on={on}
+      busy={hookah.busy}
+      canToggle={canToggle}
+      icon={<Flame aria-hidden />}
+      label={label}
+      tip={tip}
+      ariaLabel={on ? "Кальян передан мастеру — снять отметку" : `Отметить: кальян передан мастеру (${mix})`}
+      onToggle={hookah.onToggle}
+    />
+  );
+}
+
+/** Пропуск коротко — рядом с кальяном: «Пропуск», номера и время — в подсказке. */
+function PassMark({ pass, canToggle }: { pass: CardPass; canToggle: boolean }) {
+  const on = pass.ordered;
+  const head = pass.forTime ? `К ${pass.forTime} · ` : "";
+  const tip = `${head}${passText(pass.plates, on)}${canToggle ? (on ? " · нажмите, чтобы снять отметку" : " · нажмите, когда заказали") : ""}`;
+  return (
+    <MarkToggle
+      on={on}
+      busy={pass.busy}
+      canToggle={canToggle}
+      icon={<SquareParking aria-hidden />}
+      label="Пропуск"
+      tip={tip}
+      ariaLabel={on ? "Пропуск заказан — снять отметку" : "Отметить: пропуск заказан"}
+      onToggle={pass.onToggle}
+    />
   );
 }
 
@@ -719,16 +773,19 @@ function GuestName({ guest, onOpen, event = false }: {
   return (
     <div className="flex min-w-0 items-center gap-1">
       {onOpen ? (
+        // Имя — до двух строк (дальше многоточие, целиком — в подсказке); ограничение строк —
+        // на вложенном span: `-webkit-box` у самой кнопки ведёт себя по-разному (Safari).
         <button
           type="button"
+          data-tip={label}
           onClick={stop(onOpen)}
           {...prefetch}
-          className="min-w-0 line-clamp-2 break-words rounded-sm text-left text-sm font-semibold leading-tight outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+          className="min-w-0 rounded-sm text-left text-sm font-semibold leading-tight outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
         >
-          {label}
+          <span className="line-clamp-2 break-words">{label}</span>
         </button>
       ) : (
-        <span className="min-w-0 line-clamp-2 break-words text-sm font-semibold leading-tight">{label}</span>
+        <span className="min-w-0 line-clamp-2 break-words text-sm font-semibold leading-tight" data-tip={label}>{label}</span>
       )}
       {guest && <GuestMarks guest={guest} late />}
       {event && <EventMark />}

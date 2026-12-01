@@ -1875,16 +1875,10 @@ export async function runQuickRestoImport(data: {
 
         let localRoleId: string;
         if (existingRoleLink?.local_id) {
-          const { error: updateRoleError } = await adminClient
-            .from("roles")
-            .update({ name: roleName, comment: role.comment ?? null })
-            .eq("id", existingRoleLink.local_id);
-
-          if (updateRoleError) {
-            summary.errors.push(`Должность ${role.id}: ${errorText(updateRoleError, "не удалось обновить")}`);
-            continue;
-          }
-
+          // Связанную должность импорт не переименовывает: название в Sheerly
+          // главнее. Несколько ролей Quick Resto могут вести в одну должность
+          // («Суперпользователь терминала» и «… бэк-офиса» → «Директор»),
+          // и повторный импорт иначе возвращал бы ей имя из Quick Resto.
           localRoleId = existingRoleLink.local_id;
           summary.rolesUpdated += 1;
         } else {

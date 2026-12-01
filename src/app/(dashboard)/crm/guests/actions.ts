@@ -2,6 +2,8 @@
 import { z } from "zod";
 import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { quickRestoCustomerUrl } from "@/lib/guests/qr-link";
 import {
   guestDataSchema,
   guestRulesSchema,
@@ -109,16 +111,25 @@ async function loadGuestImpl(
   // Карточка, «владелец ли», «последний визит» и частые часы, заметки и знакомые — одним
   // заходом, параллельно. Заметки и знакомые база отдаёт только с правом на подробности;
   // без него — ошибка, и карточка просто без этих блоков.
-  const [r, owner, perms, visits, notes, friends] = await Promise.all([
+  const [r, owner, perms, visits, notes, friends, qrLogin] = await Promise.all([
     s.db.rpc("crm_guest_detail", { p_venue: s.venueId, p_id: guestId, p_before: before ?? null }),
     s.db.rpc("is_account_owner", { p_account_id: s.account }),
     getCachedPermissions(),
     s.db.rpc("crm_guest_visit_extras", { p_venue: s.venueId, p_guests: [guestId], p_before: null }),
     s.db.rpc("crm_guest_notes", { p_venue: s.venueId, p_guest: guestId }),
     s.db.rpc("crm_guest_friends", { p_venue: s.venueId, p_guest: guestId }),
+    // Логин Quick Resto — для ссылки на карточку клиента в бэк-офисе (как у актов списания).
+    asLooseDb(createAdminClient())
+      .from<{ login: string }>("integration_connections")
+      .select("login")
+      .eq("account_id", s.account)
+      .eq("provider", "quickresto")
+      .eq("status", "active")
+      .maybeSingle(),
   ]);
   if (r.error) throw Error(r.error.message);
   const g = await photo(s, r.data as GuestDetail);
+  g.qrUrl = quickRestoCustomerUrl(qrLogin.error ? null : qrLogin.data?.login, g.qrId);
   g.canBenefits = owner.data === true;
   g.canMerge = owner.data === true;
   g.canNote = g.canDetails && (perms.includes("crm.manage_reservations") || perms.includes("crm.manage_guests"));

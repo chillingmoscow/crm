@@ -1,17 +1,14 @@
 /**
  * Ссылка на карточку клиента в бэк-офисе Quick Resto — единственное место, где задан её
- * формат. `{id}` в шаблоне заменяется id клиента Quick Resto (`qrId` гостя).
- *
- * TODO(владелец): формат адреса карточки клиента пришлёт владелец (Павел). Пока его нет,
- * шаблон пустой: ссылка не строится, и «ID в Quick Resto» показывается обычным текстом.
- * Адрес не угадываем — неверная ссылка хуже её отсутствия. Для сравнения: документы
- * бэк-офиса открываются так — `https://<логин>.quickresto.ru/#/warehouse.documents.discard?id=…`
- * (writeoff-drawer.tsx); у клиента, вероятно, похоже, но это нужно подтвердить.
+ * формат (прислал владелец 01.12.2026):
+ * `https://<логин>.quickresto.ru/#/crm.customer?id=<id>&className=…CrmCustomer&tab=general`.
+ * Логин — из подключения Quick Resto аккаунта, как у ссылок на акты списания.
  */
-const QR_CUSTOMER_URL_TEMPLATE: string | null = null;
+const CUSTOMER_CLASS = "ru.edgex.quickresto.modules.crm.customer.CrmCustomer";
 
-/** Адрес карточки клиента Quick Resto; null — формат ещё не известен или id неверный. */
-export function quickRestoCustomerUrl(qrId: number): string | null {
-  if (!QR_CUSTOMER_URL_TEMPLATE || !Number.isSafeInteger(qrId) || qrId <= 0) return null;
-  return QR_CUSTOMER_URL_TEMPLATE.replace("{id}", String(qrId));
+/** Адрес карточки клиента Quick Resto; null — нет подключения, неверный логин или id. */
+export function quickRestoCustomerUrl(login: string | null | undefined, qrId: number | null | undefined): string | null {
+  if (!login || !/^[-a-z0-9]+$/.test(login)) return null;
+  if (qrId == null || !Number.isSafeInteger(qrId) || qrId <= 0) return null;
+  return `https://${login}.quickresto.ru/#/crm.customer?id=${qrId}&className=${CUSTOMER_CLASS}&tab=general`;
 }

@@ -100,6 +100,8 @@ export type GuestDetail = Guest & {
   history: GuestHistory[];
   canManage: boolean;
   canDetails: boolean;
+  /** Карточка клиента в бэк-офисе Quick Resto; null — нет связи или подключения. */
+  qrUrl?: string | null;
   /** «Исключения из правил» меняет только владелец аккаунта (миграция 441). */
   canBenefits?: boolean;
   /** Объединить с другой карточкой может только владелец аккаунта (миграция 458). */

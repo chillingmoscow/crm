@@ -4,7 +4,6 @@ import { SummaryAction, SummaryCard, SummaryRow, SummaryStat } from "@/component
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateCell } from "@/lib/format/date";
 import { originGroups, plural } from "@/lib/guests/card";
-import { quickRestoCustomerUrl } from "@/lib/guests/qr-link";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
@@ -79,7 +78,7 @@ export function GuestAside({
   // «Последний» — то же значение, что «Последний визит» в списке гостей (база считает его
   // одним правилом: резервы с сегодняшним, чеки Quick Resto, Notion).
   const lastVisit = guest.lastVisitAt ?? null;
-  const qrUrl = guest.qrId != null ? quickRestoCustomerUrl(guest.qrId) : null;
+  const qrUrl = guest.qrUrl ?? null;
   return (
     <>
       {visits === null ? (

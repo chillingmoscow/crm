@@ -18,6 +18,8 @@ export type StationShiftRaw = {
   startsAt: string;
   endsAt: string;
   arrivedAt: string | null;
+  /** Сегодня (рабочая дата станции) день рождения — признак из базы (487), даты нет. */
+  birthday?: boolean;
 };
 
 export type ShiftStatus =
@@ -88,6 +90,8 @@ export type ShiftRow = {
   /** «Бармен · 16:00–02:00». */
   sub: string;
   status: ShiftStatusLabel;
+  /** Значок торта у имени. */
+  birthday: boolean;
 };
 
 const genderOf = (value: string | null): ShiftGender => (value === "male" || value === "female" ? value : null);
@@ -100,6 +104,7 @@ export function shiftRows(raw: StationShiftRaw[], now: Date, timezone: string): 
     avatarUrl: p.avatarUrl,
     sub: [p.role, `${clock(p.startsAt, timezone)}–${clock(p.endsAt, timezone)}`].filter(Boolean).join(" · "),
     status: shiftStatusLabel(shiftStatus(p, now), genderOf(p.gender), timezone),
+    birthday: p.birthday === true,
   }));
 }
 

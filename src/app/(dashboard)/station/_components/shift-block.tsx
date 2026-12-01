@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { Cake } from "lucide-react";
 
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -26,7 +27,7 @@ import { KpiStale, KpiTile } from "./kpi-tile";
  *   кто опоздал и кто ещё не пришёл, полоска пришедших;
  * - колонка «Смена сейчас» (`className`): кто сегодня работает по опубликованному
  *   графику — аватар, имя, должность и время смены, статус прихода (отметки табеля
- *   и станции). Длинный список прокручивается внутри карточки.
+ *   и станции), у именинника — значок торта. Длинный список прокручивается внутри карточки.
  * Статусы пересчитываются при каждом обновлении блока (раз в минуту) и сразу
  * после «Отметить приход» на станции.
  */
@@ -121,7 +122,10 @@ export function ShiftBlock({
                 >
                   <PersonAvatar src={p.avatarUrl} name={p.name} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{p.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                      <span className="truncate">{p.name}</span>
+                      {p.birthday ? <BirthdayMark /> : null}
+                    </span>
                     <span className="block truncate text-xs text-muted-foreground">{p.sub}</span>
                   </span>
                   <StatusBadge tone={p.status.tone} className="shrink-0">
@@ -134,6 +138,16 @@ export function ShiftBlock({
         }
       </BlockFrame>
     </>
+  );
+}
+
+/** Значок торта у именинника (признак из базы — сама дата рождения на станцию не приходит). */
+function BirthdayMark() {
+  return (
+    <span data-tip="Сегодня день рождения" tabIndex={0} className="shrink-0 rounded-sm text-brand outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Cake aria-hidden className="size-4" />
+      <span className="sr-only">Сегодня день рождения</span>
+    </span>
   );
 }
 

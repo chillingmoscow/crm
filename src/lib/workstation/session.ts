@@ -408,6 +408,8 @@ export type StationCheckIn = {
   roleName: string | null;
   /** Минуты опоздания по правилу зарплаты (0 — вовремя); `null` — отметка без смены. */
   lateMinutes: number | null;
+  /** Сегодня (рабочая дата заведения) день рождения (487) — только признак, без даты. */
+  birthday: boolean;
 };
 
 /**
@@ -447,6 +449,7 @@ export async function checkInByPin(
       shiftEndsAt: typeof row.shiftEndsAt === "string" ? row.shiftEndsAt : null,
       roleName: typeof row.roleName === "string" && row.roleName.trim() ? row.roleName.trim() : null,
       lateMinutes: typeof row.lateMinutes === "number" && Number.isFinite(row.lateMinutes) ? Math.max(0, row.lateMinutes) : null,
+      birthday: row.birthday === true,
     },
   };
 }
@@ -456,17 +459,25 @@ export async function checkInByPin(
  * отмечает, только если у него сегодня есть неотмеченная смена и его приход
  * считается по станции. Вход от этого не зависит: исключений не бросает,
  * сбой только пишется в лог сервера.
+ * Заодно (487) — сегодня ли у него день рождения (только признак) и включён ли в
+ * заведении звук при отметке: приветствие входа поздравляет и играет фанфары.
  */
-export async function checkInSelf(userId: string): Promise<void> {
+export async function checkInSelf(userId: string): Promise<{ birthday: boolean; sound: boolean }> {
   try {
     const station = await readStation();
-    if (!station) return;
-    const { error } = await createAdminClient().rpc("workstation_check_in_self", {
+    if (!station) return { birthday: false, sound: false };
+    const { data, error } = await createAdminClient().rpc("workstation_check_in_self", {
       p_user: userId,
       p_station: station.stationId,
     });
-    if (error) console.error("workstation_check_in_self", error.code, error.message);
+    if (error) {
+      console.error("workstation_check_in_self", error.code, error.message);
+      return { birthday: false, sound: false };
+    }
+    const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+    return { birthday: row.birthday === true, sound: row.sound !== false };
   } catch (error) {
     console.error("workstation_check_in_self", error instanceof Error ? error.message : error);
+    return { birthday: false, sound: false };
   }
 }

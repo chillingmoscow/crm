@@ -104,6 +104,7 @@ test("строки блока: время смены, должность, неи
     avatarUrl: null,
     sub: "Кальянный мастер · 16:00–02:00",
     status: { text: "Пришёл 15:52", tone: "success" },
+    birthday: false,
   });
   assert.equal(rows[1].sub, "18:00–04:00");
   assert.deepEqual(rows[1].status, { text: "Не отметился(ась)", tone: "danger" });
@@ -136,4 +137,27 @@ test("подпись плитки «На смене»", () => {
   assert.equal(hint({ arrived: 0, total: 2, late: 0, absent: 0 }), "Смены ещё не начались");
   assert.equal(hint({ arrived: 1, total: 6, late: 1, absent: 5 }), "1\u00a0опоздал · 5\u00a0ещё не пришли");
   assert.equal(hint({ arrived: 0, total: 22, late: 0, absent: 21 }), "21\u00a0ещё не пришёл");
+});
+
+test("строки блока: торт у именинника — только по признаку из базы", () => {
+  const row = {
+    shiftId: "s1",
+    userId: "u1",
+    casualId: null,
+    name: "Никита",
+    avatarUrl: null,
+    role: null,
+    gender: "male",
+    startsAt: "2026-11-30T13:00:00Z",
+    endsAt: "2026-11-30T23:00:00Z",
+    arrivedAt: null,
+  } satisfies StationShiftRaw;
+  const [yes, no, unknown] = shiftRows(
+    [{ ...row, birthday: true }, { ...row, shiftId: "s2", birthday: false }, { ...row, shiftId: "s3" }],
+    at("15:30:00"),
+    "Europe/Moscow",
+  );
+  assert.equal(yes.birthday, true);
+  assert.equal(no.birthday, false);
+  assert.equal(unknown.birthday, false);
 });

@@ -30,3 +30,14 @@ test("вне браузера: ничего не делает и не падае
   const off = unlockCheckInSound();
   assert.doesNotThrow(off);
 });
+
+test("день рождения: фанфары при первой отметке (и с опозданием), повтор — тихо", () => {
+  assert.equal(checkInTone({ status: "marked", shift: {}, lateMinutes: 10, birthday: true }), "birthday");
+  assert.equal(checkInTone({ status: "marked", shift: null, lateMinutes: null, birthday: true }), "birthday");
+  assert.equal(checkInTone({ status: "already", shift: {}, lateMinutes: 0, birthday: true }), "quiet");
+  assert.equal(checkInTone({ status: "marked", shift: {}, lateMinutes: 0, birthday: false }), "onTime");
+  const fanfare = CHECK_IN_TONES.birthday;
+  assert.ok(fanfare.notes.length >= 3, "фанфары — несколько нот");
+  const end = Math.max(...fanfare.notes.map((n) => n.at + n.dur));
+  assert.ok(end <= 1.5, "короткие");
+});

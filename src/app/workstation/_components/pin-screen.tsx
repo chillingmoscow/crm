@@ -4,15 +4,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-workstation-heartbeat";
+import { celebrate } from "@/lib/celebrate";
 import { cn } from "@/lib/utils";
 import { writeArrival } from "@/lib/workstation/arrival";
 import { clearOfflineData } from "@/lib/workstation/offline-store";
 import { clearStationPages } from "@/lib/workstation/station-sw";
 import { clearDeployDrafts } from "@/lib/deploy/client";
+import { playCheckInTone, unlockCheckInSound } from "@/lib/workstation/check-in-sound";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
 import { STATION_HOME } from "@/lib/workstation/station-paths";
 import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
-import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, type EntryPhase } from "./entry-greeting";
+import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, entryHello, type EntryPhase } from "./entry-greeting";
 import { PIN_LENGTH, PinDots, PinKeypad } from "./pin-pad";
 import { StationScreen, StationSubtitle, StationTitle } from "./station-top";
 import { useRefState } from "./use-ref-state";
@@ -116,6 +118,8 @@ export function PinScreen({
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
   }, []);
+  // Звук браузер разрешает только после нажатия: будим его на вводе ПИНа (фанфары в день рождения).
+  useEffect(() => unlockCheckInSound(), []);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -187,8 +191,17 @@ export function PinScreen({
       router.prefetch(STATION_HOME);
       if (who.avatarUrl) new Image().src = who.avatarUrl;
 
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      // День рождения: конфетти на весь экран (без них при reduced-motion — `celebrate`
+      // проверяет сам) и фанфары, если в заведении включён звук отметки.
+      const greet = () => {
         setPhase("greet");
+        if (!who.birthday) return;
+        void celebrate();
+        if (who.sound) playCheckInTone("birthday");
+      };
+
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        greet();
         later(REDUCED_HOLD_MS, leave);
         return;
       }
@@ -210,7 +223,7 @@ export function PinScreen({
       // 2. Сливаются в одну, она вырастает. 3. Аватар и кольцо. 4. Подъём и приветствие.
       later(AT_MERGE, () => setPhase("merge"));
       later(AT_AVATAR, () => setPhase("avatar"));
-      later(AT_GREET, () => setPhase("greet"));
+      later(AT_GREET, greet);
       later(AT_LEAVE, leave);
     },
     [later, leave, router, setPhase],
@@ -298,7 +311,7 @@ export function PinScreen({
       </p>
       <p aria-live="polite" className="sr-only">
         {phase === "greet" && person
-          ? `${person.firstName ? `Доброй смены, ${person.firstName}!` : "Доброй смены!"} ${phrase}`
+          ? `${entryHello(person)} ${phrase}`
           : ""}
       </p>
       <div className="flex flex-col items-center" aria-hidden={entering || undefined}>

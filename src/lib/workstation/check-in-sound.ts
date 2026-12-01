@@ -2,7 +2,8 @@
  * Звук при отметке прихода на станции (дизайн 2026-12-01-station-comfort, п. 4):
  * короткий тон, синтезированный WebAudio, без файлов. Вовремя — светлый «дзынь»
  * из двух нот, с опозданием — мягкий нейтральный тон, без смены и повторный ПИН —
- * тихий. Играет, когда окно становится приветствием, если в заведении включено
+ * тихий, день рождения — короткие фанфары. Играет, когда окно становится
+ * приветствием, если в заведении включено
  * «Звук при отметке прихода» (карточка заведения → «Рабочие станции»).
  *
  * Браузер не даёт звучать странице, с которой ещё не взаимодействовали:
@@ -12,17 +13,24 @@
  * `playCheckInTone` и только в браузере.
  */
 
-export type CheckInTone = "onTime" | "late" | "quiet";
+export type CheckInTone = "onTime" | "late" | "quiet" | "birthday";
 
 type ToneInput = {
   status: "marked" | "already";
   shift: unknown | null;
   lateMinutes: number | null;
+  /** Сегодня день рождения отметившегося (признак из базы). */
+  birthday?: boolean;
 };
 
-/** Какой тон: повтор и отметка без смены — тихий, иначе по опозданию (как фразы приветствия). */
+/**
+ * Какой тон: повтор — тихий; первая отметка в день рождения — фанфары (и с опозданием,
+ * и без смены); иначе без смены — тихий, со сменой — по опозданию (как фразы приветствия).
+ */
 export function checkInTone(r: ToneInput): CheckInTone {
-  if (r.status === "already" || r.shift === null) return "quiet";
+  if (r.status === "already") return "quiet";
+  if (r.birthday) return "birthday";
+  if (r.shift === null) return "quiet";
   return r.lateMinutes !== null && r.lateMinutes > 0 ? "late" : "onTime";
 }
 
@@ -51,6 +59,17 @@ export const CHECK_IN_TONES: Record<CheckInTone, ToneSpec> = {
   late: { wave: "triangle", gain: 0.1, notes: [{ freq: 523.25, at: 0, dur: 0.45 }] },
   // Ми, вполголоса.
   quiet: { wave: "sine", gain: 0.05, notes: [{ freq: 659.25, at: 0, dur: 0.3 }] },
+  // День рождения: короткие фанфары — до-ми-соль и до второй октавы, ~1 с.
+  birthday: {
+    wave: "triangle",
+    gain: 0.14,
+    notes: [
+      { freq: 523.25, at: 0, dur: 0.18 },
+      { freq: 659.25, at: 0.12, dur: 0.18 },
+      { freq: 783.99, at: 0.24, dur: 0.2 },
+      { freq: 1046.5, at: 0.4, dur: 0.55 },
+    ],
+  },
 };
 
 type AudioCtor = typeof AudioContext;

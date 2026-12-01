@@ -8,7 +8,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
 import { cashierText } from "@/lib/hall/open-orders";
-import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import { firstName, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { passText } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -32,7 +32,7 @@ export type CardPass = {
 };
 
 export const guestCount = (n: number) => countRu(n, "гость", "гостя", "гостей");
-export const firstName = (g: HallGuest | null) => g?.name.split(" ")[0] || "гость";
+export { firstName };
 
 /**
  * Перетаскивание карточки в виде «Столы» (`TablesView`, правила — `src/lib/hall/drag.ts`).

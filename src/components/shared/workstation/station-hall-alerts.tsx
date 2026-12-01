@@ -1,14 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Flame } from "lucide-react";
+import { Flame, ReceiptText } from "lucide-react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { ackHallAlert, loadHallAlerts } from "@/app/(dashboard)/station/actions";
+import { LateArrivalDialog, type LateArrivalAsk } from "@/app/(dashboard)/crm/hall/_components/late-arrival-dialog";
+import { ackHallAlert, loadHallAlerts, seatFromAlert } from "@/app/(dashboard)/station/actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
 import { deploySafe } from "@/lib/deploy/client";
-import { hallAlertKey, hideAcked, hookahAlertText, type HallAlerts } from "@/lib/hall/alerts";
+import {
+  hallAlertKey,
+  hideAcked,
+  hookahAlertText,
+  orderMatchText,
+  type HallAlerts,
+  type OrderMatchAlert,
+} from "@/lib/hall/alerts";
+import { firstName } from "@/lib/hall/map";
+import { lateNeedsChoice } from "@/lib/hall/status";
 import { isNetworkOffline } from "@/lib/workstation/network";
 
 import { useStationVenuePulse } from "./workstation-mode";
@@ -21,22 +32,44 @@ const POLL_MS = 30_000;
 
 /** «Передал(а)»: старое действие после выкатки — перезагрузка страницы, как у других форм. */
 const ackHookah = deploySafe(async (reservationId: string) => unwrapAction(await ackHallAlert(reservationId, "hookah")));
+/** «Нет» в подсказке «это резерв?». */
+const declineMatch = deploySafe(async (m: OrderMatchAlert) =>
+  unwrapAction(await ackHallAlert(m.reservationId, "order_match", m.orderId)));
+/** «Да, посадить»: обычная посадка резерва. */
+const seatMatch = deploySafe(async (m: OrderMatchAlert, late: boolean | undefined) => unwrapAction(await seatFromAlert(m, late)));
+
+const matchKey = (m: OrderMatchAlert) => hallAlertKey("order_match", m.reservationId, m.orderId);
+
+/** Опоздание по часам экрана — только для вопроса; записывает своё база. */
+function lateMinutes(startsAt: string): number {
+  const start = Date.parse(startsAt);
+  return Number.isFinite(start) ? Math.max(0, Math.floor((Date.now() - start) / 60_000)) : 0;
+}
+
+/** «HH:MM» → минуты дня (для текста окна опоздания). */
+function clockMin(time: string): number {
+  const [h, m] = time.split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
 
 const EMPTY: HallAlerts = { hookah: [], matches: [] };
 
 /**
  * Напоминания станции из «Резервов» — карточки стопкой в правом нижнем углу, над
  * подсказками `StationCorner`: «Приготовить кальян к 19:30 — Анастасия, стол 8 · …» и
- * «Передал(а)». Читает `loadHallAlerts` при монтировании, на пульс раздела резервов и
- * раз в 30 с. «Передал(а)» убирает карточку сразу; база шлёт пульс, и она уходит с других
- * вкладок станции; при ошибке карточка возвращается с текстом. Пока открыто окно отметки —
- * не показываются.
+ * «Передал(а)»; «Похоже, пришёл Алексей (резерв на 15:00, стол 8)?» — «Да, посадить» / «Нет».
+ * Читает `loadHallAlerts` при монтировании, на пульс раздела резервов и раз в 30 с. Ответ
+ * убирает карточку сразу; база шлёт пульс, и она уходит с других вкладок станции; при ошибке
+ * карточка возвращается с текстом. Пока открыто окно отметки — не показываются.
+ *
+ * «Да, посадить» — та же посадка, что «Пришли» в «Резервах»: опоздание больше 15 минут —
+ * сначала вопрос (`LateArrivalDialog`). Сама подсказка никого не сажает.
  */
 export function StationHallAlerts({
   canAck,
   hidden,
 }: {
-  /** Право `crm.manage_reservations`: без него «Передал(а)» не показываем. */
+  /** Право `crm.manage_reservations`: без него «Передал(а)», «Да, посадить» и «Нет» не показываем. */
   canAck: boolean;
   /** Открыто окно отметки прихода. */
   hidden: boolean;
@@ -46,6 +79,12 @@ export function StationHallAlerts({
   // Отмеченные здесь, пока запись идёт: ответ, прочитанный до записи, их не вернёт.
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const seq = useRef(0);
+  // Подсказки «это резерв?», по которым идёт посадка (кнопки заняты).
+  const [seating, setSeating] = useState<ReadonlySet<string>>(() => new Set());
+  // Открытый вопрос об опоздании; флаг в ref — двойное нажатие приходит раньше перерисовки.
+  const [lateFor, setLateFor] = useState<{ m: OrderMatchAlert; lateMin: number } | null>(null);
+  const [lateBusy, setLateBusy] = useState(false);
+  const lateBusyRef = useRef(false);
 
   const reload = useCallback(async () => {
     if (isNetworkOffline()) return;
@@ -100,36 +139,162 @@ export function StationHallAlerts({
     });
   };
 
-  const shown = hideAcked(alerts, pending).hookah;
-  if (hidden || shown.length === 0) return null;
+  const setFlag = (set: typeof setPending, key: string, on: boolean) =>
+    set((s) => {
+      const next = new Set(s);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  const clearError = (key: string) =>
+    setErrors((e) => {
+      const next = { ...e };
+      delete next[key];
+      return next;
+    });
+
+  /** «Нет»: подсказка по этому заказу уходит; стол остаётся «Занят по кассе». */
+  const decline = async (m: OrderMatchAlert) => {
+    const key = matchKey(m);
+    setFlag(setPending, key, true);
+    clearError(key);
+    try {
+      await declineMatch(m);
+      setAlerts((a) => ({ ...a, matches: a.matches.filter((x) => matchKey(x) !== key) }));
+      void reload();
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, [key]: errorText(e, "Не удалось отметить") }));
+    }
+    setFlag(setPending, key, false);
+  };
+
+  /** Посадка; `late` — ответ на вопрос об опоздании (без вопроса — не передаётся). */
+  const seat = async (m: OrderMatchAlert, late: boolean | undefined): Promise<boolean> => {
+    const key = matchKey(m);
+    setFlag(setSeating, key, true);
+    clearError(key);
+    try {
+      const res = await seatMatch(m, late);
+      setAlerts((a) => ({ ...a, matches: a.matches.filter((x) => x.reservationId !== m.reservationId) }));
+      const where = m.tables.length > 1 ? `столами ${m.tables.join(", ")}` : `столом ${m.tables[0] ?? m.tableCode}`;
+      // Опоздание — то, что записала база; не записано — ни слова о нём.
+      const lateMin = res.lateMin ?? 0;
+      toast.success(
+        `${firstName(m.guest ? { name: m.guest } : null)} за ${where}${lateMin > 0 ? ` · опоздание ${lateMin} мин записано в историю` : ""}`,
+      );
+      void reload();
+      return true;
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, [key]: errorText(e, "Не удалось посадить гостей") }));
+      return false;
+    } finally {
+      setFlag(setSeating, key, false);
+    }
+  };
+
+  /** «Да, посадить»: опоздание больше 15 минут — сначала вопрос, как «Пришли» в «Резервах». */
+  const confirmMatch = (m: OrderMatchAlert) => {
+    if (seating.has(matchKey(m)) || lateFor) return;
+    const lateMin = lateMinutes(m.startsAt);
+    if (lateNeedsChoice(lateMin)) setLateFor({ m, lateMin });
+    else void seat(m, undefined);
+  };
+
+  // Резерв изменили, пока открыт вопрос (посадили, перенесли с другого устройства, ответили
+  // «Нет»): окно закрывается — ответ ушёл бы не к тому резерву.
+  const askedLive = lateFor
+    ? alerts.matches.find((x) => x.reservationId === lateFor.m.reservationId && x.revision === lateFor.m.revision) ?? null
+    : null;
+  useEffect(() => {
+    if (!lateFor || lateBusyRef.current || askedLive) return;
+    setLateFor(null);
+    toast.info("Резерв уже в другом состоянии");
+  }, [lateFor, askedLive]);
+
+  const lateAsk: LateArrivalAsk | null = lateFor && {
+    r: { guest: lateFor.m.guest ? { name: lateFor.m.guest } : null, startMin: clockMin(lateFor.m.time) },
+    lateMin: lateFor.lateMin,
+    busy: lateBusy,
+    choose: (late: boolean) => {
+      if (lateBusyRef.current) return;
+      lateBusyRef.current = true;
+      setLateBusy(true);
+      void seat(lateFor.m, late).then(() => {
+        lateBusyRef.current = false;
+        setLateBusy(false);
+        setLateFor(null);
+      });
+    },
+    cancel: () => {
+      if (!lateBusyRef.current) setLateFor(null);
+    },
+  };
+
+  const visible = hideAcked(alerts, pending);
+  const shown = visible.hookah;
+  const matches = visible.matches;
+  const dialog = <LateArrivalDialog ask={lateAsk} />;
+  if (hidden || (shown.length === 0 && matches.length === 0)) return dialog;
 
   return (
-    <ul aria-label="Напоминания" className="flex w-full flex-col gap-2">
-      {shown.map((a) => {
-        const error = errors[hallAlertKey("hookah", a.reservationId)];
-        return (
-          // Узкий экран — компактная строка (значок, текст, кнопка справа), широкий — карточка.
-          <li
-            key={a.reservationId}
-            role="status"
-            className="motion-float-up pointer-events-auto flex items-center gap-3 rounded-lg border bg-card p-3 shadow-md lg:block lg:p-4"
-          >
-            <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Flame className="size-3.5 shrink-0 text-brand" aria-hidden />
-              <span className="sr-only lg:not-sr-only">Кальян к приходу</span>
-            </p>
-            <div className="min-w-0 flex-1">
-              <p className="text-[13px] leading-snug lg:mt-1.5 lg:text-sm">{hookahAlertText(a)}</p>
+    <>
+      {dialog}
+      <ul aria-label="Напоминания" className="flex w-full flex-col gap-2">
+        {matches.map((m) => {
+          const key = matchKey(m);
+          const error = errors[key];
+          const busy = seating.has(key);
+          return (
+            <li
+              key={key}
+              role="status"
+              className="motion-float-up pointer-events-auto rounded-lg border bg-card p-3 shadow-md lg:p-4"
+            >
+              <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <ReceiptText className="size-3.5 shrink-0 text-brand" aria-hidden />
+                Заказ на столе резерва
+              </p>
+              <p className="mt-1.5 text-[13px] leading-snug lg:text-sm">{orderMatchText(m)}</p>
               {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
-            </div>
-            {canAck && (
-              <Button type="button" size="sm" className="shrink-0 lg:mt-3" onClick={() => void handOver(a.reservationId)}>
-                Передал(а)
-              </Button>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+              {canAck && (
+                <div className="mt-2.5 flex gap-2 lg:mt-3">
+                  <Button type="button" size="sm" disabled={busy} onClick={() => confirmMatch(m)}>
+                    Да, посадить
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void decline(m)}>
+                    Нет
+                  </Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+        {shown.map((a) => {
+          const error = errors[hallAlertKey("hookah", a.reservationId)];
+          return (
+            // Узкий экран — компактная строка (значок, текст, кнопка справа), широкий — карточка.
+            <li
+              key={a.reservationId}
+              role="status"
+              className="motion-float-up pointer-events-auto flex items-center gap-3 rounded-lg border bg-card p-3 shadow-md lg:block lg:p-4"
+            >
+              <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <Flame className="size-3.5 shrink-0 text-brand" aria-hidden />
+                <span className="sr-only lg:not-sr-only">Кальян к приходу</span>
+              </p>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] leading-snug lg:mt-1.5 lg:text-sm">{hookahAlertText(a)}</p>
+                {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
+              </div>
+              {canAck && (
+                <Button type="button" size="sm" className="shrink-0 lg:mt-3" onClick={() => void handOver(a.reservationId)}>
+                  Передал(а)
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }

@@ -1,4 +1,4 @@
--- 478. Безопасная выкатка: повтор создания с тем же ключом запроса не создаёт дубль.
+-- 479. Безопасная выкатка: повтор создания с тем же ключом запроса не создаёт дубль.
 --
 -- Хостес сохраняла резерв (или нового гостя) во время деплоя: ответ не дошёл, страница
 -- перезагрузилась на новую версию и открыла форму с черновиком и тем же ключом запроса
@@ -33,7 +33,7 @@ begin
  if found then
   if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from uid then raise exception 'Запрос уже использован для другого изменения';end if;
   if prior.input_hash=hash then return prior.result;end if;
-  -- 478: создание с тем же ключом, но поправленным вводом (форма восстановлена после
+  -- 479: создание с тем же ключом, но поправленным вводом (форма восстановлена после
   -- обновления приложения, а первый ответ потерялся) — второго резерва не создаём,
   -- возвращаем созданный с пометкой `repeated`.
   if p_action in('create','walk_in') and prior.action=p_action then return prior.result||'{"repeated":true}';end if;
@@ -392,7 +392,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
  if found then
   if prior.account_id<>a or prior.venue_id is distinct from p_venue or prior.actor_id is distinct from auth.uid() then raise exception 'Запрос уже использован для другого изменения';end if;
   if prior.input_hash=hash then return prior.result;end if;
-  -- 478: новый гость с тем же ключом, но поправленной карточкой (форма восстановлена после
+  -- 479: новый гость с тем же ключом, но поправленной карточкой (форма восстановлена после
   -- обновления приложения) — второго гостя не заводим, возвращаем созданного с `repeated`.
   -- Что ключ создал гостя — по истории карточки (запись «create» той же ревизии).
   if p_action='create' and exists(select 1 from private.crm_guest_history h

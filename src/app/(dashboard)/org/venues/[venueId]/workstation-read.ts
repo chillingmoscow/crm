@@ -46,7 +46,7 @@ export async function readStationHome(venueId: string): Promise<HomeBlockSetting
 }
 
 /**
- * «Звук при отметке прихода» на станциях заведения (миграция 477); не настроено —
+ * «Звук при отметке прихода» на станциях заведения (миграция 478); не настроено —
  * включён. Право проверяет функция базы.
  */
 export async function readCheckInSound(venueId: string): Promise<boolean> {

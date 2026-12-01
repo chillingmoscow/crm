@@ -1,4 +1,4 @@
-// Фразы журнала рабочих станций (`org.workstation.*`, миграции 456, 463 и 477).
+// Фразы журнала рабочих станций (`org.workstation.*`, миграции 456, 463 и 478).
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет workstations.tsx.
 // Автор действия выводится лентой перед фразой («Система» для событий без автора),
 // «(а)» согласует с полом автора gender.ts.
@@ -103,7 +103,7 @@ export function workstationPhrase(code: string, d: Record<string, unknown>): Wor
       );
     }
     case "org.workstation.home_changed": {
-      // details.checkInSound — переключатель «Звук при отметке прихода» (миграция 477).
+      // details.checkInSound — переключатель «Звук при отметке прихода» (миграция 478).
       if (typeof d.checkInSound === "boolean")
         return text(`${d.checkInSound ? "включил(а)" : "выключил(а)"} звук при отметке прихода на станциях`);
       // details.blocks — новый список целиком: порядок показанных блоков и выключенные.

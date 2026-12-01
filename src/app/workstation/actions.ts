@@ -80,7 +80,7 @@ export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInR
 }
 
 /**
- * «Звук при отметке прихода» заведения станции (миграция 477). Звук — украшение:
+ * «Звук при отметке прихода» заведения станции (миграция 478). Звук — украшение:
  * сбой чтения отметку не отменяет, а звук остаётся по умолчанию включённым.
  */
 async function readCheckInSound(): Promise<boolean> {

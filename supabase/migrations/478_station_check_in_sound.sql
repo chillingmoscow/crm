@@ -18,7 +18,7 @@
 --
 -- Применять на проде под supabase_admin (как 463): функции ниже зовут private-функции
 -- станции, которыми владеет supabase_admin.
---   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 477_station_check_in_sound.sql
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 478_station_check_in_sound.sql
 
 alter table private.workstation_home add column check_in_sound boolean not null default true;
 comment on column private.workstation_home.check_in_sound is 'Звук на станциях заведения при отметке прихода ПИНом';
@@ -62,7 +62,7 @@ do $$declare f text;o name;begin
  foreach f in array array['private.ws_context()','private.ws_home_venue()','private.ws_require_manager(uuid)',
   'private.ws_audit(uuid,uuid,text,uuid,jsonb)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец функций звука станции (%) не может вызвать %: применяйте 477 под supabase_admin',o,f;end if;
+   raise exception 'Владелец функций звука станции (%) не может вызвать %: применяйте 478 под supabase_admin',o,f;end if;
  end loop;
  foreach f in array array['public.station_check_in_sound(uuid)','public.station_check_in_sound_set(uuid,boolean)'] loop
   if has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute')

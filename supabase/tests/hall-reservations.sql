@@ -412,7 +412,7 @@ declare d date:=current_setting('test.d')::date;req uuid:=gen_random_uuid();inpu
  a:=pg_temp.cmd('create',null,input,req);b:=pg_temp.cmd('create',null,input,req);
  if a is distinct from b then raise exception 'Retry changed result: % %',a,b;end if;
  if (select count(*) from public.reservations where starts_at=pg_temp.at(d,'12:00') and venue_id=current_setting('test.va')::uuid)<>1 then raise exception 'Retry created a second booking';end if;
- -- 478: the same key with edited input (form restored after an app update) returns the
+ -- 479: the same key with edited input (form restored after an app update) returns the
  -- booking already made, marked repeated: no second booking, the first unchanged.
  b:=pg_temp.cmd('create',null,input||'{"partySize":3}',req);
  if b->>'id' is distinct from a->>'id' or (b->>'repeated')::boolean is not true then raise exception 'Edited create repeat: %',b;end if;

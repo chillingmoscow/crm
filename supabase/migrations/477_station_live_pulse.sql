@@ -150,10 +150,10 @@ do $$declare o name;f text;begin
  select pg_get_userbyid(proowner) into o from pg_proc where oid = 'private.station_pulse_send(uuid,text)'::regprocedure;
  if not has_function_privilege(o, 'realtime.send(jsonb,text,text,boolean)', 'execute')
    or not has_table_privilege(o, 'realtime.messages', 'insert') then
-  raise exception 'Владелец station_pulse_send (%) не может слать в realtime: применяйте 476 под supabase_admin', o;end if;
+  raise exception 'Владелец station_pulse_send (%) не может слать в realtime: применяйте 477 под supabase_admin', o;end if;
  select pg_get_userbyid(proowner) into o from pg_proc where oid = 'public.venue_pulse_readable(uuid)'::regprocedure;
  if not has_function_privilege(o, 'private.ws_context()', 'execute') then
-  raise exception 'Владелец venue_pulse_readable (%) не может вызвать private.ws_context(): применяйте 476 под supabase_admin', o;end if;
+  raise exception 'Владелец venue_pulse_readable (%) не может вызвать private.ws_context(): применяйте 477 под supabase_admin', o;end if;
  foreach f in array array['public.venue_pulse_readable(uuid)', 'public.station_pulse_topic_readable(text)'] loop
   if has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute') then
    raise exception '%: права не применились', f;end if;

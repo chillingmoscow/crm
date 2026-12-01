@@ -1,4 +1,4 @@
--- Звук при отметке прихода на станции (миграция 477): чтение, сохранение, журнал, права.
+-- Звук при отметке прихода на станции (миграция 478): чтение, сохранение, журнал, права.
 -- Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/station-check-in-sound.sql
 begin;

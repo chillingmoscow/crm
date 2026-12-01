@@ -1,7 +1,8 @@
 -- Статусы гостей (миграция 481): чистая функция статуса по таблице статусов и порогам,
 -- пороги заведения с подстановкой значений по умолчанию, пересчёт метрик (визит — рабочий
 -- день: чек, чек накоплений Quick Resto, резерв; «Последний визит» Notion), status_since,
--- заведения к ночному пересчёту, права.
+-- заведения к ночному пересчёту; статус в списке (фильтр), карточке и «Резервах», пороги
+-- в правилах гостей (сохранение пересчитывает сразу), права.
 -- Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-statuses.sql
@@ -252,19 +253,154 @@ declare vb uuid:=current_setting('test.vb')::uuid;x private.crm_guest_metrics_ru
  raise notice 'PASS: first_refreshed_at set once';
 end $$;
 
+-- 7. Статус в чтении: фильтр и строка списка, карточка, «Резервы» (статистика гостя по
+-- активному заведению), пороги в правилах гостей — сохранение пересчитывает статусы сразу.
+create function pg_temp.fails(sql text,prefix text) returns void language plpgsql as $f$
+begin
+ begin execute sql;exception when raise_exception then if sqlerrm not like prefix||'%' then raise exception 'FAIL: ожидалась ошибка «%», получено «%»',prefix,sqlerrm;end if;return;end;
+ raise exception 'FAIL: ожидалась ошибка «%», вызов прошёл: %',prefix,sql;
+end $f$;
+create function pg_temp.rules(statuses jsonb default null,hour int default 0) returns jsonb language sql as $f$
+ select '{"autoRead":false,"intervalMinutes":60,"birthdayToday":false,"birthdayUpcoming":false,"leadDays":14,"groupTransitions":false,"groupId":4,"birthdayHour":0,"birthdayMinute":0,"groupHour":0,"groupMinute":0}'::jsonb
+  ||jsonb_build_object('birthdayHour',hour)||case when statuses is null then '{}'::jsonb else jsonb_build_object('statuses',statuses) end
+$f$;
+create function pg_temp.ver() returns integer language sql as $f$
+ select coalesce(max(version),0) from private.crm_guest_rules where venue_id=current_setting('test.vb')::uuid
+$f$;
+create function pg_temp.save(statuses jsonb default null,hour int default 0) returns uuid language sql as $f$
+ select public.crm_guest_save_rules(current_setting('test.vb')::uuid,pg_temp.ver(),pg_temp.rules(statuses,hour),'QA statuses')
+$f$;
+do $$
+declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;u uuid;g uuid;g5 uuid;x jsonb;d jsonb;c jsonb;r jsonb;n integer;v integer;t timestamptz;
+ defaults jsonb:='{"coolingFactor":2,"coolingMinDays":14,"lostFactor":4,"lostMinDays":90,"newDays":30,"oneTimeDays":180,"trendDays":90,"trendRatio":0.5,"trendMin":4,"returnedDays":30}';begin
+ select id into u from auth.users where email='owner@test.com';
+ va:=public.get_active_venue_id();
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(u,vb,'00000000-0000-0000-0000-000000000001','active');
+ update public.profiles set active_venue_id=vb where id=u;
+ if public.get_active_venue_id() is distinct from vb then raise exception 'FAIL: active venue B';end if;
+ select id into g from private.crm_guests where account_id=a and local_data->>'name'='QA ST rules';
+ select id into g5 from private.crm_guests where account_id=a and local_data->>'name'='QA ST none';
+
+ -- Правила без порогов статусов: действуют значения по умолчанию, сохранение пересчитывает
+ -- заведение сразу (прежние правила заведения из раздела 5 — минимум «Остывает» 30 дней).
+ if (pg_temp.m(g)).status is distinct from 'active' then raise exception 'FAIL: before save %',row_to_json(pg_temp.m(g));end if;
+ perform pg_temp.save();
+ if (pg_temp.m(g)).status is distinct from 'cooling' then raise exception 'FAIL: save rules did not refresh statuses %',row_to_json(pg_temp.m(g));end if;
+ c:=public.crm_guest_configuration(vb);
+ if c->'statusRules' is distinct from defaults then raise exception 'FAIL: statusRules defaults %',c->'statusRules';end if;
+
+ -- Фильтр списка: только остывающие (все строки — cooling, число — как в метриках).
+ x:=public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100,p_status=>'{cooling}');
+ select count(*) into n from private.crm_guest_metrics m join private.crm_guests h on h.id=m.guest_id
+  where m.venue_id=vb and m.status='cooling' and h.local_data->>'name' like 'QA ST%' and h.archived_at is null;
+ if (x->>'total')::integer is distinct from n or n<1 or exists(select 1 from jsonb_array_elements(x->'rows') e where e->>'status' is distinct from 'cooling')
+  or not exists(select 1 from jsonb_array_elements(x->'rows') e where e->>'id'=g::text) then raise exception 'FAIL: status filter % (want %)',x,n;end if;
+ x:=public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100,p_status=>'{cooling,new}');
+ select count(*) into n from private.crm_guest_metrics m join private.crm_guests h on h.id=m.guest_id
+  where m.venue_id=vb and m.status in('cooling','new') and h.local_data->>'name' like 'QA ST%' and h.archived_at is null;
+ if (x->>'total')::integer is distinct from n or exists(select 1 from jsonb_array_elements(x->'rows') e where e->>'status' not in('cooling','new')) then raise exception 'FAIL: status filter two %',x;end if;
+ -- Пустой фильтр — как без фильтра; неизвестный статус — ошибка фильтров.
+ if public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100,p_status=>'{}')->'total' is distinct from public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100)->'total' then
+  raise exception 'FAIL: empty status filter';end if;
+ perform pg_temp.fails(format('select public.crm_guest_list(p_venue=>%L::uuid,p_status=>%L::text[])',vb,'{cooling,bogus}'),'Проверьте фильтры гостей');
+ perform pg_temp.fails(format('select public.crm_guest_list(p_venue=>%L::uuid,p_status=>%L::text[])',vb,'{NULL}'),'Проверьте фильтры гостей');
+ -- Прежний вызов (12 и 9 параметров) по-прежнему работает.
+ if public.crm_guest_list(vb,'QA ST','','',false,0,100,'name',false,null,'',null)->'total' is distinct from public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100)->'total'
+  or public.crm_guest_list(vb,'QA ST','','',false,0,100,'name',false)->'total' is distinct from public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100)->'total' then
+  raise exception 'FAIL: old list call';end if;
+
+ -- Строка списка: status и statusSince; гость без визитов — status null.
+ x:=public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100);
+ select e into d from jsonb_array_elements(x->'rows') e where e->>'id'=g::text;
+ if d->>'status' is distinct from 'cooling' or d->>'statusSince' is distinct from pg_temp.today()::text then raise exception 'FAIL: list row status %',d;end if;
+ select e into d from jsonb_array_elements(x->'rows') e where e->>'id'=g5::text;
+ if d is null or not d?'status' or d->'status'<>'null' or d->'statusSince'<>'null' then raise exception 'FAIL: list row without visits %',d;end if;
+
+ -- Карточка: status, statusSince, intervalDays, visits12m.
+ d:=public.crm_guest_detail(vb,g);
+ if d->>'status' is distinct from 'cooling' or d->>'statusSince' is distinct from pg_temp.today()::text or (d->>'intervalDays')::numeric is distinct from 4 or d->'visits12m' is distinct from '4' then
+  raise exception 'FAIL: detail status %',d-'history';end if;
+ d:=public.crm_guest_detail(vb,g5);
+ if not d?'status' or d->'status'<>'null' or d->'visits12m'<>'null' or d->'intervalDays'<>'null' then raise exception 'FAIL: detail without visits %',d-'history';end if;
+
+ -- «Резервы» и поиск: статистика гостя — статус по активному заведению.
+ if (select s.stats->>'status' from private.crm_guest_stats_many(a,array[g,g5]) s where s.guest_id=g) is distinct from 'cooling'
+  or (select s.stats->'status' from private.crm_guest_stats_many(a,array[g,g5]) s where s.guest_id=g5) is distinct from 'null'::jsonb then raise exception 'FAIL: stats_many status';end if;
+ -- В другом активном заведении у гостя статуса нет.
+ update public.profiles set active_venue_id=va where id=u;
+ if public.get_active_venue_id() is distinct from va or (select s.stats->'status' from private.crm_guest_stats_many(a,array[g]) s) is distinct from 'null'::jsonb then raise exception 'FAIL: stats_many status of other venue';end if;
+ update public.profiles set active_venue_id=vb where id=u;
+
+ -- statusSince не позже первого полного пересчёта заведения — дата выкатки, не показывается.
+ update private.crm_guest_metrics_runs set first_refreshed_at=now() where venue_id=vb;
+ if public.crm_guest_detail(vb,g)->'statusSince'<>'null' then raise exception 'FAIL: statusSince at rollout shown in detail';end if;
+ select e into d from jsonb_array_elements(public.crm_guest_list(p_venue=>vb,p_search=>'QA ST',p_size=>100)->'rows') e where e->>'id'=g::text;
+ if d->'statusSince'<>'null' or d->>'status' is distinct from 'cooling' then raise exception 'FAIL: statusSince at rollout shown in list %',d;end if;
+ update private.crm_guest_metrics_runs set first_refreshed_at='2020-01-01T00:00:00Z' where venue_id=vb;
+
+ -- Объединённая карточка: статуса нет (строка метрик ещё не убрана пересчётом). Объединение
+ -- не отменяется — проверка во вложенном блоке, который откатывается.
+ begin
+  update private.crm_guests set merged_into=(select id from private.crm_guests where local_data->>'name'='QA ST keep' and account_id=a) where id=g;
+  if (select count(*) from private.crm_guest_metrics m where m.venue_id=vb and m.guest_id=g)<>1 then raise exception 'FAIL: merged fixture';end if;
+  if public.crm_guest_detail(vb,g)->'status'<>'null' or (select s.stats->'status' from private.crm_guest_stats_many(a,array[g]) s) is distinct from 'null'::jsonb then raise exception 'FAIL: merged guest status';end if;
+  raise exception 'QA rollback merged';
+ exception when raise_exception then if sqlerrm<>'QA rollback merged' then raise;end if;
+ end;
+
+ -- Порог в правилах: минимум «Остывает» 30 дней — статус меняется без отдельного пересчёта.
+ perform pg_temp.save('{"coolingMinDays":30}');
+ if (pg_temp.m(g)).status is distinct from 'active' or public.crm_guest_detail(vb,g)->>'status' is distinct from 'active' then raise exception 'FAIL: coolingMinDays 30 %',row_to_json(pg_temp.m(g));end if;
+ r:=public.crm_guest_configuration(vb)->'statusRules';
+ if r is distinct from defaults||'{"coolingMinDays":30}' then raise exception 'FAIL: statusRules after save %',r;end if;
+ if not exists(select 1 from public.audit_logs l where l.venue_id=vb and l.action_code='crm.guest.rules_saved' and (l.details->>'version')::integer=pg_temp.ver()) then raise exception 'FAIL: audit';end if;
+ -- Правка без смены порогов статусов — без пересчёта.
+ select m.computed_at into t from private.crm_guest_metrics m where m.venue_id=vb and m.guest_id=g;
+ perform pg_temp.save('{"coolingMinDays":30}',5);
+ if (select m.computed_at from private.crm_guest_metrics m where m.venue_id=vb and m.guest_id=g) is distinct from t then raise exception 'FAIL: refresh without status rules change';end if;
+ -- Дробный множитель допустим; неверные пороги — ошибка, правила не меняются.
+ perform pg_temp.save('{"coolingMinDays":30,"coolingFactor":1.5,"trendRatio":0.9,"trendMin":50,"lostMinDays":730}',5);
+ v:=pg_temp.ver();
+ perform pg_temp.fails($q$select pg_temp.save('{"coolingFactor":0}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"coolingFactor":11}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"newDays":0}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"lostMinDays":731}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"trendDays":30.5}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"trendRatio":0.05}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"trendMin":51}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"newDays":"30"}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"newDays":null}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('{"bogus":1}')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('[]')$q$,'Проверьте пороги статусов гостей');
+ perform pg_temp.fails($q$select pg_temp.save('5')$q$,'Проверьте пороги статусов гостей');
+ -- Прежние проверки правил на месте.
+ perform pg_temp.fails($q$select public.crm_guest_save_rules(current_setting('test.vb')::uuid,pg_temp.ver(),pg_temp.rules()||'{"extra":1}','QA')$q$,'Проверьте правила гостей и основание');
+ perform pg_temp.fails($q$select public.crm_guest_save_rules(current_setting('test.vb')::uuid,pg_temp.ver(),pg_temp.rules()-'groupId','QA')$q$,'Проверьте правила гостей и основание');
+ if pg_temp.ver() is distinct from v then raise exception 'FAIL: rejected rules saved';end if;
+ raise notice 'PASS: status in list (filter, row), detail, hall stats; statusSince hidden at rollout; status thresholds in rules refresh at once';
+end $$;
+
 -- 6. Права.
 do $$
 declare f text;begin
  foreach f in array array['private.crm_guest_status(integer,integer,numeric,integer,integer,integer,jsonb)','private.crm_guest_status_rules(uuid)',
+  'private.crm_guest_status_limits()','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])',
   'public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') then raise exception 'FAIL: % доступна браузеру',f;end if;
  end loop;
  foreach f in array array['public.crm_guest_metrics_refresh(uuid,uuid[])','public.crm_guest_metrics_due()'] loop
   if not has_function_privilege('service_role',f,'execute') then raise exception 'FAIL: у service_role нет %',f;end if;
  end loop;
- foreach f in array array['private.crm_guest_status(integer,integer,numeric,integer,integer,integer,jsonb)','private.crm_guest_status_rules(uuid)'] loop
+ foreach f in array array['private.crm_guest_status(integer,integer,numeric,integer,integer,integer,jsonb)','private.crm_guest_status_rules(uuid)',
+  'private.crm_guest_status_limits()','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])'] loop
   if has_function_privilege('service_role',f,'execute') then raise exception 'FAIL: % доступна service_role',f;end if;
  end loop;
+ -- Список, карточка, настройки и сохранение правил — браузеру с входом, не анониму.
+ foreach f in array array['public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean,text[])','public.crm_guest_detail(uuid,uuid,bigint)',
+  'public.crm_guest_configuration(uuid)','public.crm_guest_save_rules(uuid,integer,jsonb,text)'] loop
+  if not has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') then raise exception 'FAIL: права %',f;end if;
+ end loop;
+ if to_regprocedure('public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean)') is not null then raise exception 'FAIL: old crm_guest_list signature kept';end if;
  foreach f in array array['private.crm_guest_metrics','private.crm_guest_metrics_runs'] loop
   if has_table_privilege('authenticated',f,'select') or has_table_privilege('anon',f,'select') or has_table_privilege('service_role',f,'select') then
    raise exception 'FAIL: таблица % доступна снаружи',f;end if;

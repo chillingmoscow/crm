@@ -204,6 +204,26 @@ export type GuestList = {
   canDetails: boolean;
   canConfigure: boolean;
 };
+/**
+ * Пороги статусов гостей заведения (ключ `statuses` правил, миграция 481). Ключи и границы —
+ * те же, что проверяет база (`crm_guest_status_limits`); отсутствующий ключ — значение по
+ * умолчанию.
+ */
+export const guestStatusRulesSchema = z
+  .object({
+    coolingFactor: z.number().min(1).max(10),
+    coolingMinDays: z.number().int().min(1).max(730),
+    lostFactor: z.number().min(1).max(10),
+    lostMinDays: z.number().int().min(1).max(730),
+    newDays: z.number().int().min(1).max(730),
+    oneTimeDays: z.number().int().min(1).max(730),
+    trendDays: z.number().int().min(1).max(730),
+    trendRatio: z.number().min(0.1).max(0.9),
+    trendMin: z.number().int().min(1).max(50),
+    returnedDays: z.number().int().min(1).max(730),
+  })
+  .partial()
+  .strict();
 export const guestRulesSchema = z
   .object({
     autoRead: z.boolean(),
@@ -217,6 +237,8 @@ export const guestRulesSchema = z
     birthdayMinute: z.number().int().min(0).max(59),
     groupHour: z.number().int().min(0).max(23),
     groupMinute: z.number().int().min(0).max(59),
+    /** Пороги статусов; без ключа — значения по умолчанию. Сохраняются вместе с правилами. */
+    statuses: guestStatusRulesSchema.optional(),
   })
   .strict();
 export type GuestRules = z.infer<typeof guestRulesSchema>;

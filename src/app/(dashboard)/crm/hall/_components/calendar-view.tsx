@@ -156,7 +156,7 @@ function DayCell({ date, load, today, onOpen, outside = false, tall = false, lis
               <span key={i} className="flex min-w-0 items-center gap-1 text-xs">
                 <span className="shrink-0 font-medium tabular-nums">{r.time}</span>
                 {r.event && <PartyPopper aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
-                <span className="min-w-0 truncate">
+                <span className="min-w-0 truncate" data-tip={r.event ? `Мероприятие${r.name ? ` · ${r.name}` : ""}` : (r.name ?? undefined)}>
                   {r.event ? `Мероприятие${r.name ? ` · ${r.name}` : ""}` : (r.name ?? "Без гостя")}
                 </span>
               </span>

@@ -1,0 +1,50 @@
+import type { ReservationState } from "./types.ts";
+
+/**
+ * «Кальян к приходу» (481, 484, 485). Хостес при резерве пишет, что приготовить (обязательно,
+ * можно «как всегда»); за `HOOKAH_LEAD_MIN` минут до начала станция напоминает мастеру, а
+ * карточка стола и мини-карточка резерва держат отметку «Кальян к приходу», пока кальян не
+ * передан. Отметка («Передал(а)» на станции или галочка на столе) — одна
+ * (`crm_hall_alert_ack`), она привязана к началу резерва: перенос — снова не передан.
+ *
+ * Отметка на столе не гаснет с приходом гостей: кальян могут ещё готовить, пока гости
+ * садятся. Гаснет — когда передан, или когда резерв закрыт, отменён, не пришли.
+ */
+
+/** За столько минут до начала резерва напоминание появляется на станции (и у следующего резерва стола). */
+export const HOOKAH_LEAD_MIN = 15;
+
+/** Старые резервы, где «что приготовить» не записано (вариант убран 01.12.2026). */
+export const HOOKAH_MASTER_CHOICE = "На выбор мастера";
+
+export type HookahState = { prepare: boolean; mix: string | null; handed: boolean };
+
+type HookahSubject = { state: ReservationState; startMin: number; hookah: HookahState | null };
+
+/** «Что приготовить» для показа; пусто (старые резервы) — «На выбор мастера». */
+export function hookahMixText(mix: string | null | undefined): string {
+  return mix?.trim() || HOOKAH_MASTER_CHOICE;
+}
+
+/** Ошибка поля «Что приготовить»: при включённом кальяне оно обязательно. */
+export function hookahMixError(prepare: boolean, mix: string): string | null {
+  return prepare && !mix.trim() ? "Укажите, что приготовить. Если гость не уточнил — «как всегда»" : null;
+}
+
+/**
+ * Показать отметку «Кальян к приходу» у резерва: сегодня, кальян включён и не передан,
+ * резерв ждёт гостей или они сидят. `main` — резерв в теле карточки стола (отметка видна
+ * сразу); следующий резерв стола — только за `HOOKAH_LEAD_MIN` минут до начала.
+ */
+export function showHookahMark(r: HookahSubject, nowMin: number, isToday: boolean, main: boolean): boolean {
+  if (!isToday || !r.hookah?.prepare || r.hookah.handed) return false;
+  if (r.state !== "booked" && r.state !== "seated") return false;
+  return main || nowMin >= r.startMin - HOOKAH_LEAD_MIN;
+}
+
+/** Резерв, чью отметку кальяна показывает карточка стола: сначала резерв в теле, потом следующий. */
+export function hookahCardFor<R extends HookahSubject>(main: R | null, following: R | null, nowMin: number, isToday: boolean): R | null {
+  if (main && showHookahMark(main, nowMin, isToday, true)) return main;
+  if (following && showHookahMark(following, nowMin, isToday, false)) return following;
+  return null;
+}

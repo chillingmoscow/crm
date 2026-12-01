@@ -86,7 +86,7 @@ export function PayoutsBlock({ initial, className }: { initial: ActionResult<Pay
                 <>
                   <PersonAvatar src={row.avatarUrl} name={row.name} interactive={false} />
                   <span className="min-w-0 flex-1">
-                    <span className={cn("block truncate text-sm font-medium", planned && "text-muted-foreground")}>
+                    <span className={cn("line-clamp-2 break-words text-sm font-medium", planned && "text-muted-foreground")}>
                       {row.name}
                     </span>
                     {planned ? <span className="block truncate text-xs text-muted-foreground">{view.note}</span> : null}

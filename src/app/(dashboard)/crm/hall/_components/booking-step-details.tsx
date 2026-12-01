@@ -5,6 +5,7 @@ import { Car, Check, CircleCheck } from "lucide-react";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { formatRub } from "@/components/shared/money";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { Switch } from "@/components/ui/switch";
@@ -30,7 +31,7 @@ export type DetailsValue = {
   /** Запомнить новые номера в карточке гостя (по умолчанию нет: мог приехать на чужой машине). */
   carsToGuest: boolean;
   hookah: boolean;
-  /** «Что приготовить» к кальяну; пусто — на выбор мастера. */
+  /** «Что приготовить» к кальяну; при включённом кальяне обязательно (`hookahMixError`). */
   hookahMix: string;
   channel: BookingChannel;
   wishes: string;
@@ -40,6 +41,9 @@ export type DetailsValue = {
   /** «Условия» мероприятия (резерв на 2+ стола); у одного стола не показываются. */
   terms: EventTermsDraft;
 };
+
+/** Поле «Что приготовить» — «Готово» с пустым полем переводит фокус сюда (панель резерва одна на экран). */
+export const HOOKAH_MIX_ID = "booking-hookah-mix";
 
 /** Пустые «Условия» — по умолчанию у нового мероприятия. */
 export const EMPTY_TERMS: EventTermsDraft = { deposit: "", prepayment: "", note: "" };
@@ -67,6 +71,7 @@ export function BookingStepDetails({
   deposit,
   event,
   error,
+  hookahError = null,
 }: {
   banner: { title: string; line: string };
   guest: BookingGuest;
@@ -79,6 +84,8 @@ export function BookingStepDetails({
   /** Мероприятие (2+ стола): вместо депозита VIP — «Условия». */
   event: boolean;
   error: string | null;
+  /** Ошибка «Что приготовить» — показывается после нажатия «Готово». */
+  hookahError?: string | null;
 }) {
   const id = useId();
   const known = guest.kind === "existing" && (guest.guest.flags.regular || guest.guest.rulesAckAt !== null) ? guest.guest : null;
@@ -171,23 +178,20 @@ export function BookingStepDetails({
             title={`Подготовить к ${startLabel}`}
           />
           <ExpandPanel open={value.hookah}>
-            <div className="flex flex-wrap gap-2 py-1">
-              {/* Выбрано, пока «Что приготовить» пусто; нажатие очищает поле. */}
-              <Chip on={!value.hookahMix.trim()} onClick={() => onChange({ hookahMix: "" })}>
-                На выбор мастера
-              </Chip>
-            </div>
-            <div className="pt-2">
-              <label htmlFor={`${id}-hookah-mix`} className="mb-2 block text-sm font-medium">Что приготовить</label>
-              <Input
-                id={`${id}-hookah-mix`}
-                autoComplete="off"
-                placeholder="Например, вкус или крепость"
-                maxLength={200}
-                value={value.hookahMix}
-                onChange={(e) => onChange({ hookahMix: e.target.value })}
-              />
-            </div>
+            {/* «Что приготовить» обязательно (варианта «На выбор мастера» нет с 01.12.2026):
+                мастер не гадает; гость не уточнил — «как всегда». */}
+            <Field id={HOOKAH_MIX_ID} label="Что приготовить" required error={hookahError ?? undefined} className="pt-1">
+              {(control) => (
+                <Input
+                  {...control}
+                  autoComplete="off"
+                  placeholder="Например: двойное яблоко, крепкий или «как всегда»"
+                  maxLength={200}
+                  value={value.hookahMix}
+                  onChange={(e) => onChange({ hookahMix: e.target.value })}
+                />
+              )}
+            </Field>
           </ExpandPanel>
         </div>
       </DrawerSection>

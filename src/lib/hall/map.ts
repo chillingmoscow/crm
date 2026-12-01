@@ -1,5 +1,6 @@
 import { countRu } from "../format/plural.ts";
 import type { EventTerms } from "./event.ts";
+import type { HookahState } from "./hookah.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
@@ -49,7 +50,8 @@ export type GuestHit = HallGuest & {
   rulesAckAt: string | null;
 };
 export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
-export type Hookah = { prepare: boolean; mix: string | null };
+/** «Кальян к приходу»; `handed` — мастер отметил «Передал(а)» к нынешнему началу резерва (485). */
+export type Hookah = HookahState;
 
 export type HallDayReservation = HallReservation & {
   guest: HallGuest | null;
@@ -247,7 +249,7 @@ function mapEventTerms(raw: unknown): EventTerms | null {
 function mapHookah(raw: unknown): Hookah | null {
   if (!raw || typeof raw !== "object") return null;
   const h = obj(raw);
-  return { prepare: h.prepare === true, mix: str(h.mix) };
+  return { prepare: h.prepare === true, mix: str(h.mix), handed: h.handed === true };
 }
 
 function mapUnclosed(raw: unknown): HallDay["unclosed"] {

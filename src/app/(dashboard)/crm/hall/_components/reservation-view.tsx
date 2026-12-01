@@ -27,6 +27,7 @@ import type { GuestNote } from "@/lib/guests/types";
 import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { hookahMixText, showHookahMark } from "@/lib/hall/hookah";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -38,6 +39,7 @@ import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
 import { GuestAvatar, guestCount, PassBox } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
+import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
 import { useWideScreen } from "./use-reservation-actions";
 
@@ -156,14 +158,14 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
             <button
               type="button"
               data-tip="Открыть карточку гостя"
-              className="max-w-full truncate rounded-sm text-left text-base font-semibold outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+              className="max-w-full break-words rounded-sm text-left text-base font-semibold outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenGuest(g)}
               {...prefetch}
             >
               {g.name}
             </button>
           ) : (
-            <p className="truncate text-base font-semibold">{g.name}</p>
+            <p className="break-words text-base font-semibold">{g.name}</p>
           )}
           {line && <p className="truncate text-[13px] text-muted-foreground">{line}</p>}
         </div>
@@ -257,9 +259,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
       )}
       <PassItem r={r} />
       {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
-      {r.hookah?.prepare && (
-        <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
-      )}
+      <HookahItem r={r} />
     </DrawerSummary>
   );
 }
@@ -389,6 +389,56 @@ function PassItem({ r }: { r: HallDayReservation }) {
       )}
       {r.pass && on && (
         <span className="block text-[13px] text-muted-foreground">{passStamp(r.pass, new Date(), day.timezone)}</span>
+      )}
+    </DrawerSummaryItem>
+  );
+}
+
+/**
+ * «Кальян к приходу» в сводке: что приготовить (старые резервы без него — «На выбор мастера»)
+ * и, пока кальян не передан, галочка «Передан мастеру» — та же отметка, что на карточке стола
+ * и «Передал(а)» на станции (`useHookahMark`). Снять нельзя. Передан — тихая зелёная строка.
+ * Галочка — сегодня, с правом менять резервы и на широком экране.
+ */
+function HookahItem({ r }: { r: HallDayReservation }) {
+  const { day, nowMin, isToday, isPast } = useHall();
+  const wide = useWideScreen();
+  const hookahMark = useHookahMark();
+  if (!r.hookah?.prepare) return null;
+  const on = hookahMark.handed(r);
+  const open = showHookahMark(r, nowMin, isToday, true) || (on && !r.hookah.handed);
+  const canHand = open && !on && day.canManage && !isPast && wide;
+  const look = cn(
+    "mt-1 inline-flex items-center gap-2 text-[13px] font-medium transition-colors duration-500 ease-[var(--ease-soft)]",
+    on ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400",
+  );
+  const body = (
+    <>
+      <PassBox on={on} size="md" />
+      {on ? "Передан мастеру" : "Передать мастеру"}
+    </>
+  );
+  return (
+    <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">
+      <span className="break-words">{hookahMixText(r.hookah.mix)}</span>
+      {(open || on) && (
+        <span className="block">
+          {canHand ? (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={false}
+              aria-label="Отметить: кальян передан мастеру"
+              disabled={hookahMark.busy(r)}
+              onClick={() => void hookahMark.hand(r)}
+              className={cn(look, "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
+            >
+              {body}
+            </button>
+          ) : (
+            <span className={look}>{body}</span>
+          )}
+        </span>
       )}
     </DrawerSummaryItem>
   );

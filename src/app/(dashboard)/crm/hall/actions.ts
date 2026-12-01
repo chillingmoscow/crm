@@ -274,6 +274,23 @@ export async function reservationPass(id: string, ordered: boolean): Promise<Act
   }, "Не удалось сохранить отметку пропуска");
 }
 
+/**
+ * «Кальян к приходу» передан мастеру — галочка на карточке стола или в мини-карточке; та же
+ * отметка, что «Передал(а)» на рабочей станции (`crm_hall_alert_ack`, 484): напоминание уходит
+ * со всех станций, отметка — со всех экранов «Резервов» (пульс раздела резервов). Снять нельзя;
+ * перенос резерва на другое время — снова не передан. Журнал не пишется: резерв не меняется.
+ */
+export async function reservationHookahHanded(id: string): Promise<ActionResult> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const { supabase, venueId } = await activeVenue();
+    const { error } = await asLooseDb(supabase).rpc("crm_hall_alert_ack", {
+      p_venue: venueId, p_reservation: rid, p_kind: "hookah", p_order: null,
+    });
+    if (error) throw new Error(error.message);
+  }, "Не удалось отметить кальян");
+}
+
 /** Что удалится вместе с резервом: заметки к нему и гость, которого создал сам резерв (миграция 483). */
 export async function reservationDeletePreview(id: string): Promise<ActionResult<{ notes: number; guestDeletable: boolean }>> {
   return actionResult(async () => {

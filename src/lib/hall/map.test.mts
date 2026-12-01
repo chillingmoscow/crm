@@ -206,3 +206,10 @@ test("guestVisitsText: визиты по резервам, «новый гост
   // Резервов нет, но был по чеку Quick Resto или в Notion — не «новый».
   assert.equal(guestVisitsText({ visits: 0, isNew: false }), "бывал у нас");
 });
+
+test("hookah: «передан» from the server; old answers without it — not handed", () => {
+  const h = (hookah: unknown) => mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}), { hookah })])).reservations[0].hookah;
+  assert.deepEqual(h({ prepare: true, mix: "крепкий", handed: true }), { prepare: true, mix: "крепкий", handed: true });
+  assert.deepEqual(h({ prepare: true, mix: null }), { prepare: true, mix: null, handed: false });
+  assert.equal(h(null), null);
+});

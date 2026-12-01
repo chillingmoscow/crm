@@ -101,7 +101,7 @@ export function TasksBlock({ initial, className }: { initial: ActionResult<Tasks
                         className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:bg-transparent"
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
+                          <span className="line-clamp-2 break-words text-sm font-medium">{o.snapshot?.name ?? "Задача"}</span>
                           <span className="block truncate text-xs text-muted-foreground">{sub}</span>
                         </span>
                         <StatusBadge tone={STATUS_TONE[o.status]} className="shrink-0">

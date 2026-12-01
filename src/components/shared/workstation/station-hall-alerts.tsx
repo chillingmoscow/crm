@@ -14,7 +14,7 @@ import {
   alertLateMinutes,
   hallAlertKey,
   hideAcked,
-  hookahAlertText,
+  hookahAlertItems,
   orderMatchText,
   serverClockOffset,
   stationSeatErrorText,
@@ -53,8 +53,8 @@ const EMPTY: HallAlerts = { hookah: [], matches: [], now: null };
 
 /**
  * Напоминания станции из «Резервов» — карточки стопкой в правом нижнем углу, над
- * подсказками `StationCorner`: «Приготовить кальян к 19:30 — Анастасия, стол 8 · …» и
- * «Передал(а)»; «Похоже, пришёл Алексей (резерв на 15:00, стол 8)?» — «Да, посадить» / «Нет».
+ * подсказками `StationCorner`: «Кальян к приходу» — подписанными строками (стол, гость, время,
+ * что приготовить) и «Передал(а)»; «Похоже, пришёл Алексей (резерв на 15:00, стол 8)?» — «Да, посадить» / «Нет».
  * Читает `loadHallAlerts` при монтировании, на пульс раздела резервов и раз в 30 с. Ответ
  * убирает карточку сразу; база шлёт пульс, и она уходит с других вкладок станции; при ошибке
  * карточка возвращается с текстом. Пока открыто окно отметки — не показываются.
@@ -277,22 +277,28 @@ export function StationHallAlerts({
         {shown.map((a) => {
           const error = errors[hallAlertKey("hookah", a.reservationId)];
           return (
-            // Узкий экран — компактная строка (значок, текст, кнопка справа), широкий — карточка.
+            // Подписанные строки (стол, гость, время, что приготовить), по одной на строку:
+            // склеенное через « · » мастер читает дольше (замечание 01.12.2026).
             <li
               key={a.reservationId}
               role="status"
-              className="motion-float-up pointer-events-auto flex items-center gap-3 rounded-lg border bg-card p-3 shadow-md lg:block lg:p-4"
+              className="motion-float-up pointer-events-auto rounded-lg border bg-card p-3 shadow-md lg:p-4"
             >
               <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                 <Flame className="size-3.5 shrink-0 text-brand" aria-hidden />
-                <span className="sr-only lg:not-sr-only">Кальян к приходу</span>
+                Кальян к приходу
               </p>
-              <div className="min-w-0 flex-1">
-                <p className="text-[13px] leading-snug lg:mt-1.5 lg:text-sm">{hookahAlertText(a)}</p>
-                {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
-              </div>
+              <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[13px] leading-snug lg:text-sm">
+                {hookahAlertItems(a).map((item) => (
+                  <div key={item.label} className="contents">
+                    <dt className="text-muted-foreground">{item.label}</dt>
+                    <dd className="break-words font-medium">{item.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
               {canAck && (
-                <Button type="button" size="sm" className="shrink-0 lg:mt-3" onClick={() => void handOver(a.reservationId)}>
+                <Button type="button" size="sm" className="mt-2.5 lg:mt-3" onClick={() => void handOver(a.reservationId)}>
                   Передал(а)
                 </Button>
               )}

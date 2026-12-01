@@ -49,6 +49,8 @@ export const reservationInputSchema: Record<ReservationAction, z.ZodTypeAny> = {
   }).strict(),
   details: z.object({
     cars: z.array(z.string().trim().min(1, "Проверьте номера автомобилей").max(20, "Проверьте номера автомобилей")).max(20, "Проверьте номера автомобилей").optional(),
+    // «Что приготовить» обязательно в форме (`hookahMixError`), но сервер и база принимают и
+    // пустое: вкладка прошлой сборки во время выкатки шлёт «на выбор мастера» (mix: null).
     hookah: z.object({ prepare: z.boolean(), mix: z.string().max(200, "Проверьте кальян к приходу").nullable().optional() }).strict().nullable().optional(),
     rulesAck: z.boolean().optional(),
     wishes: wishes.optional(),

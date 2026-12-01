@@ -44,3 +44,9 @@ test("«Условия» мероприятия: суммы и коммента�
   assert.equal(terms.safeParse({ prepayment: 1, extra: 1 }).success, false);
   assert.equal(terms.safeParse({ note: "я".repeat(501) }).success, false);
 });
+
+test("hookah details: old client shape (no mix / null mix) still accepted — deploy skew", () => {
+  assert.equal(reservationInputSchema.details.safeParse({ hookah: { prepare: true } }).success, true);
+  assert.equal(reservationInputSchema.details.safeParse({ hookah: { prepare: true, mix: null } }).success, true);
+  assert.equal(reservationInputSchema.details.safeParse({ hookah: { prepare: true, mix: "как всегда" } }).success, true);
+});

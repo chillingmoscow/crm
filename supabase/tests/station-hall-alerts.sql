@@ -33,6 +33,11 @@ create function pg_temp.hookah_ids() returns uuid[] language sql as $f$
  select coalesce(array_agg((x->>'reservationId')::uuid),'{}') from jsonb_array_elements(public.crm_hall_alerts(current_setting('test.va')::uuid)->'hookah')x;
 $f$;
 create function pg_temp.shown(rid uuid) returns boolean language sql as $f$ select rid=any(pg_temp.hookah_ids()) $f$;
+-- «Кальян передан» в дне «Резервов» (485: hookah.handed) — отметка на карточке стола.
+create function pg_temp.handed(rid uuid) returns jsonb language sql as $f$
+ select e->'hookah'->'handed' from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,
+  private.crm_venue_today(current_setting('test.va')::uuid))->'reservations')e where e->>'id'=rid::text;
+$f$;
 
 -- Заведение владельца из seed. Начало рабочего дня — за 12 часов от текущего часа: «через
 -- 10 минут» и «через 20 минут» всегда в сегодняшнем рабочем дне. Свой зал, столы HK1…HK12.
@@ -107,6 +112,9 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  -- Гость пришёл — нет.
  perform pg_temp.cmd('seat',rs,'{}');
  if pg_temp.shown(rs) then raise exception 'Seated reservation shown';end if;
+ -- В дне «Резервов» у севших отметка остаётся: кальян ещё не передан.
+ if pg_temp.handed(rs) is distinct from 'false'::jsonb then raise exception 'Seated reservation hookah handed: %',pg_temp.handed(rs);end if;
+ if pg_temp.handed(rn) is not null then raise exception 'Reservation without hookah has handed: %',pg_temp.handed(rn);end if;
  -- Отменён — нет.
  perform pg_temp.cmd('cancel',rc,'{}');
  if pg_temp.shown(rc) then raise exception 'Cancelled reservation shown';end if;
@@ -121,15 +129,18 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
 
  -- «Передал(а)» — пропадает; повтор не ошибка; одна строка подтверждения.
  perform pg_temp.as_user(current_setting('test.u'));
+ if pg_temp.handed(ra) is distinct from 'false'::jsonb then raise exception 'Hookah handed before ack';end if;
  perform public.crm_hall_alert_ack(va,ra,'hookah');
  perform public.crm_hall_alert_ack(va,ra,'hookah');
  if pg_temp.shown(ra) then raise exception 'Acked reservation still shown';end if;
+ if pg_temp.handed(ra) is distinct from 'true'::jsonb then raise exception 'Hall day: hookah not handed after ack';end if;
  select count(*) into n from private.crm_hall_alert_acks where reservation_id=ra;
  if n<>1 then raise exception 'Expected one ack row, got %',n;end if;
  if not pg_temp.shown(r10) then raise exception 'Ack hid another reservation';end if;
  -- Перенесли на другое время после «Передал(а)» — напоминание снова; новое «Передал(а)» — строка та же.
  perform pg_temp.cmd('update',ra,jsonb_build_object('startsAt',date_trunc('minute',now())+interval '12 minutes'));
  if not pg_temp.shown(ra) then raise exception 'Moved acked reservation has no new reminder';end if;
+ if pg_temp.handed(ra) is distinct from 'false'::jsonb then raise exception 'Hall day: moved reservation still handed';end if;
  perform public.crm_hall_alert_ack(va,ra,'hookah');
  if pg_temp.shown(ra) then raise exception 'Re-acked reservation still shown';end if;
  select count(*) into n from private.crm_hall_alert_acks where reservation_id=ra;
@@ -141,7 +152,7 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  -- Удалённый резерв уносит подтверждение.
  delete from public.reservations where id=ra;
  if exists(select 1 from private.crm_hall_alert_acks where reservation_id=ra) then raise exception 'Ack survived reservation delete';end if;
- raise notice 'PASS: hookah alert window (also past end, next business day), seated/cancelled/moved hidden, ack per start time, needs manage right';
+ raise notice 'PASS: hookah alert window (also past end, next business day), seated/cancelled/moved hidden, ack per start time, needs manage right, hall day handed';
 end $$;
 
 -- «Это резерв?» (486): заказ на столе резерва в окне [начало − 30 мин, конец), гость не пришёл.

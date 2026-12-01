@@ -8,6 +8,7 @@
  */
 
 import { firstWord } from "./guest-name.ts";
+import { hookahMixText } from "./hookah.ts";
 
 export type HookahAlert = {
   reservationId: string;
@@ -17,7 +18,7 @@ export type HookahAlert = {
   guest: string | null;
   /** Номера текущих столов резерва. */
   tables: string[];
-  /** «Что приготовить»; `null` — на выбор мастера. */
+  /** «Что приготовить»; `null` — старый резерв «на выбор мастера». */
   mix: string | null;
 };
 
@@ -94,17 +95,18 @@ export function parseHallAlerts(raw: unknown): HallAlerts {
 }
 
 
-/** «стол 8» / «столы 8, 9»; без столов — пусто. */
-function tablesText(tables: readonly string[]): string {
-  if (tables.length === 0) return "";
-  return `${tables.length > 1 ? "столы" : "стол"} ${tables.join(", ")}`;
-}
-
-/** «Приготовить кальян к 19:30 — Анастасия, стол 8 · двойное яблоко». */
-export function hookahAlertText(a: Pick<HookahAlert, "time" | "guest" | "tables" | "mix">): string {
-  const who = [firstWord(a.guest) ?? "без имени", tablesText(a.tables)].filter(Boolean).join(", ");
-  const mix = a.mix?.trim();
-  return `Приготовить кальян к ${a.time} — ${who}${mix ? ` · ${mix}` : ""}`;
+/**
+ * Плашка «Кальян к приходу» — подписанными строками, по одной на строку (не через « · »):
+ * Стол — 11; Гость — полное имя; Время — 22:25; Что приготовить — … (старые резервы без него —
+ * «На выбор мастера»). Без столов строки стола нет.
+ */
+export function hookahAlertItems(a: Pick<HookahAlert, "time" | "guest" | "tables" | "mix">): { label: string; value: string }[] {
+  const items: { label: string; value: string }[] = [];
+  if (a.tables.length) items.push({ label: a.tables.length > 1 ? "Столы" : "Стол", value: a.tables.join(", ") });
+  items.push({ label: "Гость", value: a.guest?.trim() || "Без имени" });
+  items.push({ label: "Время", value: a.time });
+  items.push({ label: "Что приготовить", value: hookahMixText(a.mix) });
+  return items;
 }
 
 /**

@@ -1,5 +1,6 @@
 -- 485. Открытые заказы Quick Resto на столах «Резервов»: «Занят по кассе · 3 690 ₽ · 1 гость
--- · с 17:42». crm_hall_day — тело из 481 (+ openOrders, ordersDownSince); остальное новое.
+-- · с 17:42». crm_hall_day — тело из 481 (+ openOrders, ordersDownSince, hookah.handed из
+-- private.crm_hall_alert_acks 484 — применять после 484); остальное новое.
 --
 -- Источник — публичный API Quick Resto `list?moduleName=front.openorders`. Опрашивает его
 -- фоновый обработчик /api/cron/sales-shifts отдельным шагом каждого минутного тика (не полосой
@@ -269,7 +270,12 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
  from(select rs.carry,rs.starts_at s,rs.id,jsonb_build_object(
    'id',rs.id,'revision',rs.revision,'tableIds',coalesce(tabs.ids,'[]'),'stints',coalesce(tabs.stints,'[]'),'tableSince',coalesce(tabs.since,'{}'),'guestId',rs.guest_id,'startsAt',rs.starts_at,'durationMin',rs.duration_min,
    'partySize',rs.party_size,'state',rs.state,'confirmed',rs.confirmed,'arrivedAt',rs.arrived_at,'finishedAt',rs.finished_at,'autoFinished',rs.auto_finished,'channel',rs.channel,
-   'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,'hookah',rs.hookah,'rulesAck',rs.rules_ack,
+   'wishes',rs.wishes,'wants',rs.wants,'cars',case when details then to_jsonb(rs.cars) else '[]' end,
+   -- «Кальян к приходу» + handed: мастер отметил «Передал(а)» (484) к нынешнему началу резерва —
+   -- отметка на карточке стола гаснет; перенос резерва — снова не передан.
+   'hookah',case when jsonb_typeof(rs.hookah)='object' then rs.hookah||jsonb_build_object('handed',exists(select 1 from private.crm_hall_alert_acks k
+    where k.reservation_id=rs.id and k.kind='hookah' and k.starts_at=rs.starts_at)) end,
+   'rulesAck',rs.rules_ack,
    'deposit',rs.deposit-'changedById','createdAt',rs.created_at,
    -- 481: «Условия» мероприятия (без id автора).
    'eventTerms',rs.event_terms-'changedById',
@@ -337,6 +343,10 @@ do $$declare f text;o name;begin
   raise exception 'Внутренняя функция опроса касс доступна пользователям';end if;
  if has_table_privilege('authenticated','private.crm_open_orders_state','select') then
   raise exception 'Состояние опроса касс доступно пользователям';end if;
+ -- «Передан ли кальян» (484) crm_hall_day читает от имени своего владельца.
+ select pg_get_userbyid(proowner) into o from pg_proc where oid='public.crm_hall_day(uuid,date)'::regprocedure;
+ if not has_table_privilege(o,'private.crm_hall_alert_acks','select') then
+  raise exception 'Владелец crm_hall_day (%) не читает private.crm_hall_alert_acks: применяйте 485 под supabase_admin после 484',o;end if;
  -- Сохранение шлёт пульс от имени своего владельца (у ролей права на функцию пульса сняты).
  select pg_get_userbyid(proowner) into o from pg_proc where oid='public.crm_open_orders_save(uuid,uuid[],jsonb,boolean)'::regprocedure;
  if not has_function_privilege(o,'private.station_pulse_send(uuid,text)','execute') then

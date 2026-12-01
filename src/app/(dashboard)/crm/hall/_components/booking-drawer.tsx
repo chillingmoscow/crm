@@ -14,6 +14,7 @@ import {
   rankTables, selectionProblem, shiftDayMinutes, startAllowed, tablesLabel, type BookingGuest, type TablePair,
 } from "@/lib/hall/booking";
 import { eventTermsInput, isEvent } from "@/lib/hall/event";
+import { hookahMixError } from "@/lib/hall/hookah";
 import { depositFor } from "@/lib/hall/deposit";
 import { dayOccupancy, type HallDay } from "@/lib/hall/map";
 import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
@@ -25,7 +26,7 @@ import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { randomUuid } from "@/lib/hall/uuid";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import {
-  BookingStepDetails, depositAmountValue, EMPTY_TERMS, needsPhone, type BookingChannel, type DetailsValue,
+  BookingStepDetails, depositAmountValue, EMPTY_TERMS, HOOKAH_MIX_ID, needsPhone, type BookingChannel, type DetailsValue,
 } from "./booking-step-details";
 import { BookingStepGuest } from "./booking-step-guest";
 import { friendsInHall } from "@/lib/hall/friends";
@@ -296,8 +297,16 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
   // Детали, уже записанные в бронь: повтор «Готово» после ошибки депозита их не шлёт.
   const sentDetails = useRef<string | null>(restored?.sentDetails ?? null);
   const sentTerms = useRef<string | null>(restored?.sentTerms ?? null);
+  // «Что приготовить» к кальяну обязательно: ошибка под полем — после первого «Готово».
+  const [hookahTried, setHookahTried] = useState(false);
+  const hookahMissing = details ? hookahMixError(details.hookah, details.hookahMix) : null;
   const finish = async () => {
     if (!created || !details || !guest || pending || depositInvalid) return;
+    if (hookahMissing) {
+      setHookahTried(true);
+      document.getElementById(HOOKAH_MIX_ID)?.focus();
+      return;
+    }
     // Только то, что отличается от начальных значений шага (отмеченная заранее машина — не правка).
     const input: Record<string, unknown> = {};
     if (details.channel !== created.channel) input.channel = details.channel;
@@ -439,7 +448,9 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
       );
     }
     // Неверная сумма в «Условиях»: «Готово» недоступно — строка над кнопками говорит почему.
-    const termsHint = event && depositInvalid ? "Проверьте сумму в «Условиях»" : null;
+    // Пустое «Что приготовить» после «Готово» — тоже строка (и ошибка под полем).
+    const termsHint = event && depositInvalid ? "Проверьте сумму в «Условиях»"
+      : hookahTried && hookahMissing ? "Укажите, что приготовить к кальяну" : null;
     return (
       <TablesFooter summary={<FooterNote id={noteId}>{termsHint && <span className="text-amber-700 dark:text-amber-400">{termsHint}</span>}</FooterNote>}>
         <Button variant="outline" disabled={pending} onClick={skip}>Пропустить</Button>
@@ -547,6 +558,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
               } : null}
               event={event}
               error={error}
+              hookahError={hookahTried ? hookahMissing : null}
             />
           )}
         </div>

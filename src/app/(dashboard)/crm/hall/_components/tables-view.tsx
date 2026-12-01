@@ -9,6 +9,7 @@ import { tableCard, type TableCardModel } from "@/lib/hall/card";
 import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { hallGroups } from "@/lib/hall/overview";
+import { hookahCardFor } from "@/lib/hall/hookah";
 import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -20,7 +21,8 @@ import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { SEAT_DRAFT_FORM, SeatPopover, type SeatDraft, type SeatedResult } from "./seat-popover";
 import { peekRestoredDraft } from "@/lib/deploy/client";
-import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
+import { TableCard, firstName, guestCount, type CardHookah, type CardPass } from "./table-card";
+import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useTableDrag } from "./use-table-drag";
@@ -95,6 +97,7 @@ export function TablesView() {
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   const passMark = usePassMark();
+  const hookahMark = useHookahMark();
   const drag = useTableDrag({ enabled: interactive, onDone: highlight });
   // Начали тащить — окно посадки закрывается.
   useEffect(() => {
@@ -201,6 +204,16 @@ export function TablesView() {
                 busy: passMark.busy(passFor),
                 onToggle: (next) => void passMark.toggle(passFor, next),
               };
+              // Кальян к приходу: пока не передан — у гостей в теле карточки (и когда сели),
+              // у следующих — за 15 минут до начала.
+              const hookahFor = model.kind === "unclosed" ? null : hookahCardFor(model.main, model.following, nowMin, isToday);
+              const hookah: CardHookah | null = hookahFor && {
+                r: hookahFor,
+                forTime: hookahFor === model.main ? null : formatClock(hookahFor.startMin),
+                handed: hookahMark.handed(hookahFor),
+                busy: hookahMark.busy(hookahFor),
+                onHand: () => void hookahMark.hand(hookahFor),
+              };
               const card = (
                 <TableCard
                   table={t}
@@ -223,6 +236,7 @@ export function TablesView() {
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
                   pass={pass}
+                  hookah={hookah}
                   timezone={hall.day.timezone}
                   nowMin={nowMin}
                 />

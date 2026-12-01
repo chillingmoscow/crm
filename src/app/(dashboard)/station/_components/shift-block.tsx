@@ -123,7 +123,7 @@ export function ShiftBlock({
                   <PersonAvatar src={p.avatarUrl} name={p.name} />
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-                      <span className="truncate">{p.name}</span>
+                      <span className="line-clamp-2 break-words">{p.name}</span>
                       {p.birthday ? <BirthdayMark /> : null}
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">{p.sub}</span>

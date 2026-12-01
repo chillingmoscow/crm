@@ -44,6 +44,7 @@ import { createClient } from "@/lib/supabase/client";
 import { unsubscribePushForSignOut } from "@/lib/push/client";
 import { stopImpersonation } from "@/lib/impersonation/actions";
 import { toast } from "sonner";
+import { clearDeployDrafts } from "@/lib/deploy/client";
 import { VenueSwitcher } from "@/components/shared/venue-switcher";
 import {
   StationSidebarFooter,
@@ -269,6 +270,8 @@ function SidebarBody({
       toast.error("Не удалось выйти");
       return;
     }
+    // Черновики форм (безопасная выкатка) — только того, кто вошёл.
+    clearDeployDrafts();
     // Полная перезагрузка: сбрасывает Next Router Cache и RSC
     // прошлой сессии (иначе после смены аккаунта видны старые
     // права/сайдбар до ручного refresh).

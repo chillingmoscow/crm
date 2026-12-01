@@ -12,9 +12,11 @@
  *      страница. Ответ без пометки (обычный вход, вход закончился, редирект)
  *      стирает сохранённые страницы.
  *    API, server actions (POST), картинки и прочие страницы не трогаем —
- *    они идут в сеть как без service worker.
+ *    они идут в сеть как без service worker. Пока в браузере нет кэша
+ *    страниц станции (обычный пользователь с push), статику тоже не трогаем
+ *    и кэшей не создаём (`shouldIntercept`, `cachedPage`).
  *
- * Чистые функции (`stationOfflineRoute`, `stationPageKey`, `staticUrlsInHtml`)
+ * Чистые функции (`stationOfflineRoute`, `shouldIntercept`, `stationPageKey`, `staticUrlsInHtml`)
  * проверяет src/lib/workstation/sw-rules.test.mts.
  */
 
@@ -53,6 +55,18 @@ function stationOfflineRoute(method, mode, url, origin) {
   return null;
 }
 
+/**
+ * Перехватывать ли запрос. Файлы сборки — только когда этот браузер уже
+ * станция (`stationOn === true`, есть кэш страниц станции): у обычного
+ * пользователя (Web Push) service worker статику не трогает вовсе, и пока
+ * неизвестно (worker только проснулся) — тоже нет. Страницы станции —
+ * всегда: обработчик сам проверит кэш и без него просто сходит в сеть.
+ */
+function shouldIntercept(route, stationOn) {
+  if (route === "static") return stationOn === true;
+  return route === "page";
+}
+
 /** Ключ страницы в кэше: адрес без служебного `_rsc` и якоря. */
 function stationPageKey(url) {
   const u = new URL(url);
@@ -77,12 +91,22 @@ async function trim(cacheName, limit, keep) {
   for (let i = 0; i < keys.length - limit; i += 1) await cache.delete(keys[i]);
 }
 
+/**
+ * Этот браузер — станция (есть кэш страниц станции). Кэш в памяти worker'а —
+ * для синхронного решения в `fetch`; `null` — ещё не проверили (worker только
+ * проснулся), тогда статику не перехватываем.
+ */
+let stationOn = null;
+
 async function stationMode() {
-  return caches.has(PAGES_CACHE);
+  const on = await caches.has(PAGES_CACHE);
+  stationOn = on;
+  return on;
 }
 
 async function dropPages() {
   await caches.delete(PAGES_CACHE);
+  stationOn = false;
 }
 
 async function precache(urls) {
@@ -137,6 +161,8 @@ async function staticFirst(event) {
 const fromCache = new Map();
 
 async function cachedPage(request, clientId) {
+  // Не станция — сохранённого нет; caches.open создал бы пустой кэш (и «станцию»).
+  if (!(await caches.has(PAGES_CACHE))) return null;
   const cache = await caches.open(PAGES_CACHE);
   let hit = await cache.match(stationPageKey(request.url), { ignoreVary: true });
   if (!hit) {
@@ -160,6 +186,7 @@ async function savePage(request, res) {
   headers.delete("set-cookie");
   headers.set(CACHED_AT_HEADER, String(Date.now()));
   const cache = await caches.open(PAGES_CACHE);
+  stationOn = true;
   const key = stationPageKey(request.url);
   await cache.delete(key);
   await cache.put(key, new Response(html, { status: res.status, statusText: res.statusText, headers }));
@@ -195,6 +222,9 @@ async function stationPage(event) {
 }
 
 if (typeof self !== "undefined" && typeof self.addEventListener === "function") {
+  // Worker проснулся: станция ли этот браузер — узнать сразу (до файлов сборки страницы).
+  stationMode().catch(() => {});
+
   self.addEventListener("install", () => {
     // Не ждём закрытия старых вкладок — новый SW активируется сразу.
     self.skipWaiting();
@@ -219,8 +249,9 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function") 
   self.addEventListener("fetch", (event) => {
     const { request } = event;
     const route = stationOfflineRoute(request.method, request.mode, request.url, self.location.origin);
+    if (!shouldIntercept(route, stationOn)) return;
     if (route === "static") event.respondWith(staticFirst(event));
-    else if (route === "page") event.respondWith(stationPage(event));
+    else event.respondWith(stationPage(event));
   });
 
   self.addEventListener("message", (event) => {
@@ -235,6 +266,7 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function") 
         (async () => {
           if (!data.userId) {
             await Promise.all(STATION_CACHES.map((n) => caches.delete(n)));
+            stationOn = false;
             return;
           }
           const cache = await caches.open(PAGES_CACHE);
@@ -245,6 +277,7 @@ if (typeof self !== "undefined" && typeof self.addEventListener === "function") 
             const fresh = await caches.open(PAGES_CACHE);
             await fresh.put(OWNER_KEY, new Response(String(data.userId)));
           }
+          stationOn = true;
         })().catch(() => {}),
       );
     } else if (data.type === "station-clear") {

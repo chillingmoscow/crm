@@ -17,6 +17,7 @@ const consts = vm.runInContext(`${source}\n;({ OFFLINE_PAGES, STATION_HEADER })`
 
 type Route = (method: string, mode: string, url: string, origin: string) => "static" | "page" | null;
 const route = sandbox.stationOfflineRoute as Route;
+const intercept = sandbox.shouldIntercept as (route: "static" | "page" | null, stationOn: boolean | null) => boolean;
 const pageKey = sandbox.stationPageKey as (url: string) => string;
 const staticUrls = sandbox.staticUrlsInHtml as (html: string) => string[];
 
@@ -46,6 +47,19 @@ test("остальное не трогаем: API, действия, RSC, кар
   assert.equal(route("GET", "navigate", `${O}/dashboard`, O), null);
   assert.equal(route("GET", "no-cors", `https://cdn.example.ru/_next/static/a.js`, O), null);
   assert.equal(route("GET", "navigate", "не адрес", O), null);
+});
+
+test("файлы сборки перехватываются только в браузере станции", () => {
+  assert.equal(intercept("static", true), true);
+  assert.equal(intercept("static", false), false, "обычный пользователь (push): статика идёт мимо worker'а");
+  assert.equal(intercept("static", null), false, "worker только проснулся и ещё не знает — не трогаем");
+  assert.equal(intercept("page", false), true, "страница станции: обработчик сам проверит кэш");
+  assert.equal(intercept(null, true), false);
+});
+
+test("кэш страниц открывается только если он уже есть (не станции кэшей не создаём)", () => {
+  const body = source.slice(source.indexOf("async function cachedPage"), source.indexOf("async function savePage"));
+  assert.ok(body.indexOf("caches.has(PAGES_CACHE)") >= 0 && body.indexOf("caches.has(PAGES_CACHE)") < body.indexOf("await caches.open("));
 });
 
 test("ключ страницы — без _rsc и якоря, с остальными параметрами", () => {

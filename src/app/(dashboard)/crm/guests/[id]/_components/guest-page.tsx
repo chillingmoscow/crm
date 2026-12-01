@@ -51,6 +51,7 @@ import {
   uploadGuestPhoto as uploadGuestPhotoAction,
 } from "../../actions";
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { applyDraftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
@@ -170,19 +171,28 @@ export function GuestPage({
 
   // Черновик правки на время выкатки: несохранённое переживает перезагрузку на новую
   // версию, ключ запроса — с ним. Сохранять заново — человеку (плашка над формой).
-  type PageDraft = { draft: GuestEditable; photoUrl: string | null; request: string };
-  useDeployDraft("guest.page", dirty, { draft, photoUrl, request: request.current } satisfies PageDraft);
+  // Только изменённые поля (`patch` — разница с карточкой): после перезагрузки они
+  // ложатся поверх свежей карточки, правки коллег за время выкатки не откатываются.
+  type PageDraft = { guestId: string; changes: Partial<GuestEditable>; photo?: { url: string | null }; request: string };
+  const photoChanged = (photoUrl ?? null) !== (guest.photoUrl ?? null);
+  useDeployDraft("guest.page", dirty, {
+    guestId: guest.id,
+    changes: patch as Partial<GuestEditable>,
+    ...(photoChanged ? { photo: { url: photoUrl } } : {}),
+    request: request.current,
+  } satisfies PageDraft);
   const [restoredDraft, dropRestored] = useRestoredDraft<PageDraft>("guest.page");
   const [restoredBanner, setRestoredBanner] = useState(false);
   useEffect(() => {
     if (!restoredDraft) return;
     dropRestored();
-    setDraft(restoredDraft.draft);
-    setPhotoUrl(restoredDraft.photoUrl);
+    if (restoredDraft.guestId !== guest.id || !restoredDraft.changes) return;
+    setDraft(applyDraftChanges(base, restoredDraft.changes));
+    if (restoredDraft.photo) setPhotoUrl(restoredDraft.photo.url);
     request.current = restoredDraft.request;
     setFormKey((k) => k + 1);
     setRestoredBanner(true);
-  }, [restoredDraft, dropRestored]);
+  }, [restoredDraft, dropRestored, guest.id, base]);
   useEffect(() => {
     if (!dirty) setRestoredBanner(false);
   }, [dirty]);

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  AUTO_RELOAD_IDLE_MS, canAutoReload, compareBuild, RELOAD_TRIED_TTL_MS, reloadAlreadyTried, versionCheckDue, VERSION_CHECK_MS,
+  AUTO_RELOAD_IDLE_MS, canAutoReload, compareBuild, mayReloadNow, newBuildReaction, RELOAD_TRIED_TTL_MS, reloadAlreadyTried,
+  versionCheckDue, VERSION_CHECK_MS,
 } from "./version-watch.ts";
 
 test("версию спрашиваем раз в минуту и только на видимой вкладке", () => {
@@ -19,9 +20,11 @@ test("новая сборка — только при ответе сервер�
   assert.equal(compareBuild(null, "def"), "unknown");
 });
 
-test("сама страница обновляется только без открытых форм, окон и ввода", () => {
-  const idle = { openForms: 0, dialogOpen: false, editing: false, lastInputAt: 0, now: AUTO_RELOAD_IDLE_MS };
+test("сама страница обновляется только на станции, без открытых форм, окон, ввода и защиты от ухода", () => {
+  const idle = { station: true, openForms: 0, dialogOpen: false, editing: false, unloadGuard: false, lastInputAt: 0, now: AUTO_RELOAD_IDLE_MS };
   assert.equal(canAutoReload(idle), true);
+  assert.equal(canAutoReload({ ...idle, station: false }), false, "обычный пользователь — только плашка");
+  assert.equal(canAutoReload({ ...idle, unloadGuard: true }), false, "несохранённое на странице");
   assert.equal(canAutoReload({ ...idle, openForms: 1 }), false);
   assert.equal(canAutoReload({ ...idle, dialogOpen: true }), false);
   assert.equal(canAutoReload({ ...idle, editing: true }), false);
@@ -35,4 +38,16 @@ test("перезагрузка ради той же сборки не повто
   assert.equal(reloadAlreadyTried(tried, "b", "b", 2_000), false);
   assert.equal(reloadAlreadyTried(tried, "a", "c", 2_000), false);
   assert.equal(reloadAlreadyTried(null, "a", "b", 2_000), false);
+});
+
+test("новая сборка: станция обновляется сама, обычный пользователь видит плашку", () => {
+  assert.equal(newBuildReaction(true), "auto");
+  assert.equal(newBuildReaction(false), "banner");
+});
+
+test("перезагрузка без вопроса — не при защите от ухода; кнопка «Обновить» — всегда", () => {
+  assert.equal(mayReloadNow("stale", false), true);
+  assert.equal(mayReloadNow("stale", true), false);
+  assert.equal(mayReloadNow("auto", true), false);
+  assert.equal(mayReloadNow("user", true), true);
 });

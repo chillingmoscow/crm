@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { writeArrival } from "@/lib/workstation/arrival";
 import { clearOfflineData } from "@/lib/workstation/offline-store";
 import { clearStationPages } from "@/lib/workstation/station-sw";
+import { clearDeployDrafts } from "@/lib/deploy/client";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
 import { STATION_HOME } from "@/lib/workstation/station-paths";
 import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
@@ -78,6 +79,7 @@ export function PinScreen({
     if (signedInAtMount.current) return;
     void clearOfflineData();
     void clearStationPages();
+    clearDeployDrafts();
   }, []);
 
   const [pin, pinRef, setPin] = useRefState("");

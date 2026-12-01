@@ -22,18 +22,48 @@ export function compareBuild(current: string | null, server: string | null): "sa
 }
 
 /**
- * Можно ли обновить страницу самой, без вопроса: нет открытых форм (наши формы
- * с черновиком, любые окна и меню), фокус не в поле ввода, человек не трогал
- * страницу полминуты. Иначе — ждём, пока всё закроют.
+ * Можно ли обновить страницу самой, без вопроса. Только на рабочей станции
+ * (обычному пользователю — плашка «Вышла новая версия», `newBuildReaction`),
+ * и только когда нет открытых форм (наши формы с черновиком, любые окна и
+ * меню), страница не защищена от ухода (несохранённое — `beforeunload`),
+ * фокус не в поле ввода и человек не трогал страницу полминуты. Иначе — ждём.
  */
 export function canAutoReload(s: {
+  station: boolean;
   openForms: number;
   dialogOpen: boolean;
   editing: boolean;
+  unloadGuard: boolean;
   lastInputAt: number;
   now: number;
 }): boolean {
-  return s.openForms === 0 && !s.dialogOpen && !s.editing && s.now - s.lastInputAt >= AUTO_RELOAD_IDLE_MS;
+  return (
+    s.station &&
+    s.openForms === 0 &&
+    !s.dialogOpen &&
+    !s.editing &&
+    !s.unloadGuard &&
+    s.now - s.lastInputAt >= AUTO_RELOAD_IDLE_MS
+  );
+}
+
+/**
+ * Что делать, когда сервер уже на новой сборке, а страница — на старой:
+ * станция обновляется сама (`auto`, когда `canAutoReload`), обычный
+ * пользователь видит тихую плашку с кнопкой «Обновить» (`banner`) и решает сам.
+ */
+export function newBuildReaction(station: boolean): "auto" | "banner" {
+  return station ? "auto" : "banner";
+}
+
+/**
+ * Перезагрузка «на новую версию» без вопроса — только после явного сбоя
+ * действия («страница прошлой сборки») и только если страница не защищена от
+ * ухода: иначе браузер спросил бы «Покинуть сайт?». Нажатие «Обновить» в
+ * плашке — решение человека, его пускаем всегда.
+ */
+export function mayReloadNow(reason: "stale" | "auto" | "user", unloadGuard: boolean): boolean {
+  return reason === "user" || !unloadGuard;
 }
 
 /** Сколько помнить неудачную попытку обновиться на сборку (защита от петли). */

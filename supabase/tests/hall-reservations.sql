@@ -417,9 +417,18 @@ declare d date:=current_setting('test.d')::date;req uuid:=gen_random_uuid();inpu
  b:=pg_temp.cmd('create',null,input||'{"partySize":3}',req);
  if b->>'id' is distinct from a->>'id' or (b->>'repeated')::boolean is not true then raise exception 'Edited create repeat: %',b;end if;
  if (select party_size from public.reservations where id=(a->>'id')::uuid)<>2 then raise exception 'Edited create repeat changed the booking';end if;
+ if (b->>'partySize')::integer is distinct from 2 then raise exception 'Repeat must report the stored party size: %',b;end if;
+ if (b->>'guestId') is distinct from (select guest_id::text from public.reservations where id=(a->>'id')::uuid) then raise exception 'Repeat must report the stored guest: %',b;end if;
  if (select count(*) from public.reservations where venue_id=current_setting('test.va')::uuid and business_date=d and party_size in(2,3) and starts_at=pg_temp.at(d,'12:00'))<>1 then raise exception 'Edited create repeat created a second booking';end if;
  -- A create key is still not a key for another command.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L,%L)','extend',a->>'id','{"durationMin":90}',req),'Запрос уже использован');
+ -- 479: the same command of the same booking with the same key and edited input (the
+ -- answer was lost during a deploy) is not applied twice: «Изменение уже сохранено…».
+ declare ureq uuid:=gen_random_uuid();begin
+  perform pg_temp.cmd('extend',(a->>'id')::uuid,'{"durationMin":90}',ureq);
+  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L,%L)','extend',a->>'id','{"durationMin":120}',ureq),'Изменение уже сохранено — обновите карточку и проверьте');
+  if (select duration_min from public.reservations where id=(a->>'id')::uuid)<>90 then raise exception 'Edited update repeat applied twice';end if;
+ end;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','extend',a->>'id','{"durationMin":20}'),'Проверьте');
  perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,%s,%L,%L)',current_setting('test.va'),'extend',a->>'id',99,gen_random_uuid(),'{"durationMin":90}'),'Резерв уже изменился');
  raise notice 'PASS: request key retry returns same result';

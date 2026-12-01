@@ -1,8 +1,9 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { NextConfig } from "next";
 
-// Версия сборки — git sha коммита (безопасная выкатка, src/lib/deploy/client.ts):
+// Версия сборки — по git sha коммита (безопасная выкатка, src/lib/deploy/client.ts):
 // `generateBuildId` и `NEXT_PUBLIC_BUILD_ID` в коде страницы и `/api/version`.
 // Открытая страница сверяет свою версию с сервером и после выкатки
 // перезагружается, не теряя черновиков форм. Источник: APP_BUILD_ID (ручная
@@ -35,12 +36,19 @@ function gitHeadSha(): string | null {
     return null;
   }
 }
-const BUILD_ID = (
+// Наружу (код страницы, `/api/version`, адреса `/_next/static/<id>/`) уходит не
+// sha коммита, а непрозрачный токен: короткий SHA-256 от источника. Клиент
+// сравнивает токены. Воркеры сборки перечитывают этот файл: APP_BUILD_ID уже
+// токен (начинается с «b») — его и берём, не хэшируем повторно.
+const BUILD_SOURCE = (
   process.env.APP_BUILD_ID?.trim() ||
   process.env.SOURCE_COMMIT?.trim() ||
   gitHeadSha() ||
   `t${Date.now()}`
 ).replace(/[^A-Za-z0-9._-]/g, "").slice(0, 64);
+const BUILD_ID = /^b[0-9a-f]{20}$/.test(BUILD_SOURCE)
+  ? BUILD_SOURCE
+  : `b${crypto.createHash("sha256").update(`sheerly-build:${BUILD_SOURCE}`).digest("hex").slice(0, 20)}`;
 process.env.APP_BUILD_ID = BUILD_ID;
 
 // Значки BlockNote: редактор базы знаний импортирует их из react-icons

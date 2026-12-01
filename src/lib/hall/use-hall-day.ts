@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { loadHallDay } from "@/app/(dashboard)/crm/hall/_components/hall-actions";
 import { addDays } from "@/lib/sales/time";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
@@ -12,6 +12,7 @@ import { pageCachedAt } from "@/lib/workstation/station-sw";
 import { mapHallDay, sameHallDay, type HallDay } from "./map";
 import { businessDate } from "./time";
 import { randomUuid } from "./uuid";
+import { createValueStore, type ValueStore } from "./value-store";
 
 /** Опрос, пока живой канал не подключён, упал или последнее чтение не удалось. */
 const POLL_MS = 20_000;
@@ -49,8 +50,13 @@ export type HallDayState = {
    * `day.businessDate` отличается от выбранного дня, это прежний день.
    */
   stale: boolean;
-  /** Когда получены данные на экране (часы браузера, мс): чтение, снимок или страница. */
-  updatedAt: number;
+  /**
+   * Когда получены данные на экране (часы браузера, мс): чтение, снимок или
+   * страница. Не состояние, а хранилище: время меняется на каждом опросе, а
+   * читают его только плашки (`useHallUpdatedAt`) — зал без изменений не
+   * перерисовывается.
+   */
+  updatedAt: ValueStore<number>;
   /**
    * Станция без связи с сервером: день — из последнего снимка в браузере
    * (`updatedAt` — его время), команды закрыты. У обычного входа всегда `false`.
@@ -114,9 +120,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
   const staleRef = useRef(false);
   staleRef.current = stale;
   // Когда получены данные на экране: плашки «не удалось обновить» и «нет интернета».
-  const [updatedAt, setUpdatedAt] = useState(() => Date.parse(initial.now));
-  const updatedAtRef = useRef(updatedAt);
-  updatedAtRef.current = updatedAt;
+  const [updatedAt] = useState(() => createValueStore(Date.parse(initial.now)));
   const offline = useNetworkOffline(station);
   const clock = useRef<Clock>(clockOf(initial, Date.parse(initial.now)));
   // Без выбранной даты экран идёт за «сегодня»: утром, на смене рабочего дня, сам откроет новый.
@@ -172,7 +176,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       setDay((prev) => (sameHallDay(prev, next) ? prev : next));
       setStale(false);
       setFailedDate(null);
-      setUpdatedAt(at);
+      updatedAt.set(at);
       const c = clock.current;
       setNowMin(minuteAt(c, c.at));
     } catch {
@@ -181,7 +185,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       setStale(true);
       setFailedDate(wanted);
     }
-  }, [venueId, remember, snapshot, station]);
+  }, [venueId, remember, snapshot, station, updatedAt]);
 
   // Запросы не наслаиваются: событие во время чтения — ещё одно чтение после.
   const refresh = useCallback(async () => {
@@ -311,15 +315,15 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         return;
       }
       // День уже перечитан или взят из снимка — его часы не трогаем.
-      if (updatedAtRef.current !== Date.parse(first.now)) return;
+      if (updatedAt.get() !== Date.parse(first.now)) return;
       clock.current = clockOf(first, at);
       setNowMin(minuteAt(clock.current, Date.now()));
-      setUpdatedAt(at);
+      updatedAt.set(at);
     });
     return () => {
       gone = true;
     };
-  }, [station, snapshot]);
+  }, [station, snapshot, updatedAt]);
 
   // Станция без связи: выбранный день — из снимка, если он свежее показанного.
   // Снимка нет — «не удалось открыть этот день» (на экране остаётся прежний).
@@ -329,11 +333,11 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     void readHallSnapshot(venueId, wanted).then((snap) => {
       if (gone || !isNetworkOffline() || dateRef.current !== wanted) return;
       const sameDay = shownRef.current === wanted;
-      if (snap && preferSnapshot(snap.savedAt, sameDay ? updatedAtRef.current : null, Date.now())) {
+      if (snap && preferSnapshot(snap.savedAt, sameDay ? updatedAt.get() : null, Date.now())) {
         clock.current = clockOf(snap.day, snap.savedAt);
         setNowMin(minuteAt(clock.current, Date.now()));
         setDay(snap.day);
-        setUpdatedAt(snap.savedAt);
+        updatedAt.set(snap.savedAt);
         setStale(false);
         setFailedDate(null);
       } else if (sameDay) {
@@ -346,7 +350,7 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     return () => {
       gone = true;
     };
-  }, [station, offline, wanted, venueId]);
+  }, [station, offline, wanted, venueId, updatedAt]);
 
   // Связь вернулась — перечитать день.
   useEffect(() => {
@@ -415,4 +419,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     () => ({ day, nowMin, today, venueChanged, loading, stale, updatedAt, offline, refresh, apply }),
     [day, nowMin, today, venueChanged, loading, stale, updatedAt, offline, refresh, apply],
   );
+}
+
+/** Время данных на экране «Резервов» — для плашек; перерисовывает только того, кто спросил. */
+export function useHallUpdatedAt(store: ValueStore<number>): number {
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

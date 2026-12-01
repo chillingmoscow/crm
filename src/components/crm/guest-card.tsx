@@ -20,6 +20,7 @@ import { formatGuestBirthday } from "@/lib/guests/source";
 import { guestFields, guestHistoryActions, type Guest, type GuestDetail, type GuestEditable, type GuestNote } from "@/lib/guests/types";
 import { randomUuid } from "@/lib/hall/uuid";
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { applyDraftChanges, draftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { cn } from "@/lib/utils";
 import {
@@ -51,6 +52,18 @@ export type GuestCardActions = {
   guestFriendCommand: typeof guestFriendCommandAction;
   findGuests: typeof findGuestsAction;
 };
+
+/** Поля карточки, которые правятся в форме (с чего начинается правка). */
+function editableOf(g: GuestDetail): GuestEditable {
+  const editable = Object.fromEntries(
+    Object.entries(g.data).filter(
+      ([k]) =>
+        (k in guestFields || k === "logins" || k === "faceId" || k === "cars") &&
+        !["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"].includes(k),
+    ),
+  );
+  return { name: "", ...editable } as GuestEditable;
+}
 
 // Пишущие действия — `deploySafe`: сбой из-за выкатки перезагружает страницу, карточка
 // в правке возвращается с черновиком (src/lib/deploy/client.ts).
@@ -344,9 +357,15 @@ export function useGuestCard({
   onClosedRef.current = onClosed;
 
   // Черновик правки на время выкатки: ключ запроса — с ним, повтор не создаст второго гостя.
-  type CardDraft = { id: string | null; draft: GuestEditable; request: string; photoUrl: string | null };
+  // Только изменённые поля (и фото, если его меняли): после перезагрузки они ложатся
+  // поверх свежей карточки — правки коллег за время выкатки не откатываются.
+  type CardDraft = { id: string | null; changes: Partial<GuestEditable>; request: string; photo?: { url: string | null } };
+  const photoChanged = (photoUrl ?? null) !== (detail?.photoUrl ?? null);
   useDeployDraft(draftForm ?? "", !!draftForm && open && editing, {
-    id: detail?.id ?? null, draft, request: request.current, photoUrl,
+    id: detail?.id ?? null,
+    changes: draftChanges<GuestEditable>(detail?.data as Partial<GuestEditable> | undefined, draft),
+    request: request.current,
+    ...(photoChanged ? { photo: { url: photoUrl } } : {}),
   } satisfies CardDraft);
   const [restoredDraft, dropRestored] = useRestoredDraft<CardDraft>(draftForm ?? "");
   const [restoredBanner, setRestoredBanner] = useState(false);
@@ -357,8 +376,8 @@ export function useGuestCard({
     const reopen = (g: GuestDetail | null) => {
       if (g) present(g);
       else setDetail(null);
-      setDraft(d.draft);
-      setPhotoUrl(d.photoUrl);
+      setDraft(applyDraftChanges(g ? editableOf(g) : ({ name: "" } as GuestEditable), d.changes ?? {}));
+      if (d.photo) setPhotoUrl(d.photo.url);
       request.current = d.request;
       setReason("");
       setTab("details");
@@ -594,14 +613,7 @@ export function useGuestCard({
     }
   }
   function startEdit(g: GuestDetail) {
-    const editable = Object.fromEntries(
-      Object.entries(g.data).filter(
-        ([k]) =>
-          (k in guestFields || k === "logins" || k === "faceId" || k === "cars") &&
-          !["groupId", "groupTitle", "discountPercent", "sourceMissing", "issues"].includes(k),
-      ),
-    );
-    setDraft({ name: "", ...editable } as GuestEditable);
+    setDraft(editableOf(g));
     setPhotoUrl(g.photoUrl ?? null);
     request.current = randomUuid();
     setReason("");

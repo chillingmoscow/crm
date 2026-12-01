@@ -13,6 +13,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { currentStationSessionId, readStation } from "@/lib/workstation/session";
 import { StationPresence } from "@/components/shared/workstation/station-person";
 import { WorkstationModeProvider } from "@/components/shared/workstation/workstation-mode";
+import { DeployIdentity } from "@/components/shared/deploy-identity";
 import { PATHNAME_HEADER, STATION_HOME, isStationPath } from "@/lib/workstation/station-paths";
 import { SidebarInset } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -246,6 +247,8 @@ export default async function DashboardLayout({
     // Должно совпадать с вложенным TooltipProvider в SidebarProvider
     // (components/ui/sidebar.tsx), иначе значение оттуда перекрывает это.
     <WorkspaceAppearance>
+    {/* Раньше страницы: формы с черновиком выкатки знают, чей он (src/lib/deploy/client.ts). */}
+    <DeployIdentity userId={user.id} venueId={activeVenueId} station={!!workstation} />
     <WorkstationModeProvider value={workstationInfo}>
     <CardAsideProvider initialHidden={cookieStore.get(CARD_ASIDE_COOKIE)?.value === "1"}>
     <TooltipProvider delayDuration={500} skipDelayDuration={500}>

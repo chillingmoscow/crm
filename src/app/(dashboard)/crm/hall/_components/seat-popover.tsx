@@ -22,6 +22,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { cn } from "@/lib/utils";
 import { reservationCommand, searchGuests } from "./hall-actions";
+import { repeatedSeat } from "@/lib/hall/repeated-seat";
 import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 
@@ -44,6 +45,7 @@ const SHORT_VISIT_MIN = 180;
 
 /** Ответ команды брони: ревизия для «Отменить»; у посадки — опоздание, записанное базой. */
 export type SeatedResult = { id: string; revision: number; lateMin?: number };
+
 
 /**
  * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
@@ -148,9 +150,12 @@ export function SeatPopover({
         input: { partySize: party, tableIds: [table.id], guest: guest ? { id: guest.id } : null },
       }));
       // Гостей уже посадили этим окном (ответ потерялся), а потом поправили окно — второй
-      // посадки нет; число гостей и гость остались прежними.
-      if (result.repeated) toast.info("Гости уже были размещены до обновления приложения — проверьте число гостей");
-      onSeated(result, party, guest);
+      // посадки нет. Подсветка и «Отменить» — по записанному в базе, не по окну.
+      if (result.repeated) {
+        toast.info("Гости уже были размещены до обновления приложения — проверьте число гостей");
+        const stored = repeatedSeat(result, party, guest);
+        onSeated(result, stored.party, stored.guest);
+      } else onSeated(result, party, guest);
     } catch (e) {
       setError(errorText(e, "Не удалось разместить гостей. Проверьте соединение и повторите"));
       setPending(false);

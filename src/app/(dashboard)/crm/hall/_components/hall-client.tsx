@@ -64,7 +64,8 @@ import { hallScope } from "@/lib/hall/overview";
 import { createUrlQueue, onUrlChange, type ParamsPatch } from "@/lib/hall/action-gate";
 import { fitsTable } from "@/lib/hall/status";
 import { soonFree, tableCard } from "@/lib/hall/card";
-import { useHallDay } from "@/lib/hall/use-hall-day";
+import { useHallDay, useHallUpdatedAt } from "@/lib/hall/use-hall-day";
+import type { ValueStore } from "@/lib/hall/value-store";
 import {
   HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie, type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
@@ -485,11 +486,11 @@ export function HallClient({
           </div>
         )}
         {offline && !venueChanged && (
-          <OfflineBanner className="mt-4" at={live.updatedAt} timeZone={day.timezone}>
+          <HallOfflineBanner store={live.updatedAt} timeZone={day.timezone}>
             {day.businessDate !== (date ?? today)
               ? `Этот день без связи не сохранён — на экране ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
               : null}
-          </OfflineBanner>
+          </HallOfflineBanner>
         )}
         {live.stale && !venueChanged && !offline && (
           // Вне приглушённой области: повтор должен нажиматься и пока экран «грузится».
@@ -500,7 +501,7 @@ export function HallClient({
             <span>
               {day.businessDate !== (date ?? today)
                 ? `Не удалось открыть этот день. На экране — ${formatDayMonth(day.businessDate) ?? day.businessDate}.`
-                : `Не удалось обновить зал. Показано на ${new Date(live.updatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone: day.timezone })}.`}
+                : <>Не удалось обновить зал. Показано на <HallUpdatedAtTime store={live.updatedAt} timeZone={day.timezone} />.</>}
             </span>
             <Button variant="outline" size="sm" onClick={() => void live.refresh()}>
               Повторить
@@ -598,4 +599,19 @@ function HallViewSlot({ view, children }: { view: HallView; children?: ReactNode
       {children}
     </section>
   );
+}
+
+/** Плашка «Нет интернета — данные на …»: время берёт сама, зал из-за него не перерисовывается. */
+function HallOfflineBanner({ store, timeZone, children }: { store: ValueStore<number>; timeZone: string; children?: ReactNode }) {
+  const at = useHallUpdatedAt(store);
+  return (
+    <OfflineBanner className="mt-4" at={at} timeZone={timeZone}>
+      {children}
+    </OfflineBanner>
+  );
+}
+
+function HallUpdatedAtTime({ store, timeZone }: { store: ValueStore<number>; timeZone: string }) {
+  const at = useHallUpdatedAt(store);
+  return <>{new Date(at).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", timeZone })}</>;
 }

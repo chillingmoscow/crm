@@ -8,6 +8,14 @@
 -- база возвращает уже созданную запись с пометкой `"repeated": true` — клиент говорит
 -- «уже был сохранён — проверьте» и открывает его. Остальные команды — как раньше.
 --
+-- Повтор другой команды (правка, посадка, отмена…) с тем же ключом и поправленным вводом —
+-- «Изменение уже сохранено — обновите карточку и проверьте» вместо «Запрос уже использован…».
+-- Повтор создания возвращает и записанные число гостей и гостя (`partySize`, `guestId`).
+--
+-- Прод: применять под supabase_admin (функции принадлежат ему; от другой роли
+-- create or replace упадёт «must be owner»):
+--   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 479_deploy_safe_repeat.sql
+--
 -- Тела функций — из последних версий: crm_reservation_command — 442, crm_guest_command —
 -- 431 (в main и открытых PR других версий нет); изменён только разбор повтора ключа.
 
@@ -36,7 +44,16 @@ begin
   -- 479: создание с тем же ключом, но поправленным вводом (форма восстановлена после
   -- обновления приложения, а первый ответ потерялся) — второго резерва не создаём,
   -- возвращаем созданный с пометкой `repeated`.
-  if p_action in('create','walk_in') and prior.action=p_action then return prior.result||'{"repeated":true}';end if;
+  -- Число гостей и гость — из базы: окно могли поправить, а экран должен показать то, что записано.
+  if p_action in('create','walk_in') and prior.action=p_action then
+   select * into r from public.reservations where id=prior.reservation_id;
+   return prior.result||jsonb_build_object('repeated',true,'partySize',r.party_size,'guestId',r.guest_id);
+  end if;
+  -- Та же команда того же резерва с поправленным вводом: изменение с этим ключом уже
+  -- записано (ответ потерялся при выкатке) — второй раз не применяем, просим проверить.
+  if prior.action=p_action and prior.reservation_id is not distinct from p_id then
+   raise exception 'Изменение уже сохранено — обновите карточку и проверьте';
+  end if;
   raise exception 'Запрос уже использован для другого изменения';
  end if;
  select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue)c;
@@ -398,6 +415,11 @@ declare a uuid:=private.crm_guest_scope(p_venue,true,true);g private.crm_guests;
   if p_action='create' and exists(select 1 from private.crm_guest_history h
     where h.guest_id=(prior.result->>'id')::uuid and h.account_id=a and h.action='create' and h.revision=(prior.result->>'revision')::integer)
   then return prior.result||'{"repeated":true}';end if;
+  -- Правка той же карточки с тем же ключом, но другим вводом: она уже записана
+  -- (ответ потерялся при выкатке) — второй раз не применяем, просим проверить.
+  if p_action in('update','archive','restore') and prior.result->>'id'=p_id::text then
+   raise exception 'Изменение уже сохранено — обновите карточку и проверьте';
+  end if;
   raise exception 'Запрос уже использован для другого изменения';
  end if;
  perform private.crm_guest_phone_lock(a,null);

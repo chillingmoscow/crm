@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { shiftRows, shiftStatus, shiftStatusLabel, type StationShiftRaw } from "./home-shift.ts";
+import { lateMinutes, shiftRows, shiftStatus, shiftStatusLabel, shiftSummary, shiftSummaryParts, type StationShiftRaw } from "./home-shift.ts";
 
 // Москва UTC+3: 18:00 МСК = 15:00 UTC.
 const START = "2026-11-30T15:00:00Z";
@@ -22,11 +22,18 @@ test("пришёл на 7 минут позже — опоздал на 7 мин
   });
 });
 
-test("меньше полной минуты — не опоздание", () => {
-  assert.deepEqual(shiftStatus({ startsAt: START, arrivedAt: "2026-11-30T15:00:40Z" }, at("15:30:00")), {
+test("минуты округляются, как в зарплате: 0:29 — вовремя, 0:40 — опоздание на 1 мин", () => {
+  assert.deepEqual(shiftStatus({ startsAt: START, arrivedAt: "2026-11-30T15:00:29Z" }, at("15:30:00")), {
     kind: "arrived",
-    at: "2026-11-30T15:00:40Z",
+    at: "2026-11-30T15:00:29Z",
   });
+  assert.deepEqual(shiftStatus({ startsAt: START, arrivedAt: "2026-11-30T15:00:40Z" }, at("15:30:00")), {
+    kind: "late",
+    at: "2026-11-30T15:00:40Z",
+    minutes: 1,
+  });
+  assert.equal(lateMinutes(START, "2026-11-30T14:50:00Z"), 0);
+  assert.equal(lateMinutes(START, "2026-11-30T15:16:30Z"), 17);
 });
 
 test("смена началась, отметки нет — не отметился", () => {
@@ -100,4 +107,33 @@ test("строки блока: время смены, должность, неи
   });
   assert.equal(rows[1].sub, "18:00–04:00");
   assert.deepEqual(rows[1].status, { text: "Не отметился(ась)", tone: "danger" });
+});
+
+test("плитка «На смене»: пришли (с опоздавшими), опоздали, не пришли; будущие — только в «из»", () => {
+  const now = at("15:30:00");
+  const s = shiftSummary(
+    [
+      { startsAt: START, arrivedAt: "2026-11-30T14:55:00Z" },
+      { startsAt: START, arrivedAt: "2026-11-30T15:16:00Z" },
+      { startsAt: START, arrivedAt: "2026-11-30T15:26:00Z" },
+      { startsAt: START, arrivedAt: null },
+      { startsAt: "2026-11-30T17:00:00Z", arrivedAt: null },
+    ],
+    now,
+  );
+  assert.deepEqual(s, { arrived: 3, total: 5, late: 2, absent: 1 });
+  assert.deepEqual(shiftSummaryParts(s), [
+    { text: "2\u00a0опоздали", warning: true },
+    { text: "1\u00a0ещё не пришёл", warning: false },
+  ]);
+});
+
+const hint = (s: Parameters<typeof shiftSummaryParts>[0]) => shiftSummaryParts(s).map((p) => p.text).join(" · ") || null;
+
+test("подпись плитки «На смене»", () => {
+  assert.equal(hint({ arrived: 0, total: 0, late: 0, absent: 0 }), null);
+  assert.equal(hint({ arrived: 3, total: 4, late: 0, absent: 0 }), "Все вовремя");
+  assert.equal(hint({ arrived: 0, total: 2, late: 0, absent: 0 }), "Смены ещё не начались");
+  assert.equal(hint({ arrived: 1, total: 6, late: 1, absent: 5 }), "1\u00a0опоздал · 5\u00a0ещё не пришли");
+  assert.equal(hint({ arrived: 0, total: 22, late: 0, absent: 21 }), "21\u00a0ещё не пришёл");
 });

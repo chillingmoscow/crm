@@ -1,0 +1,114 @@
+/* Приветствие после «Отметить приход» — по утверждённому макету
+   (docs/superpowers/specs/assets/2026-12-01-station-polish.html, «Отметка прихода»),
+   движение — docs/motion.md: --ease-soft, прорисовка линий — --ease-draw, без отскоков.
+   При prefers-reduced-motion общее правило в globals.css сводит длительности и
+   задержки к нулю — всё сразу в конечном положении; конфетти и полоска скрыты. */
+
+/* Мягкая вспышка за аватаром: проявляется и «выдыхает» до спокойного свечения. */
+@keyframes ci-glow {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.55;
+    transform: scale(1.1);
+  }
+}
+.glow {
+  animation: ci-glow 1.6s var(--ease-soft) both;
+}
+
+/* Аватар проявляется из 0,6 (как приветствие входа на станцию). */
+@keyframes ci-avatar-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+.avatarIn {
+  animation: ci-avatar-in 600ms var(--ease-soft) both;
+}
+
+/* Кольцо вокруг аватара прорисовывается и «закрывается» галочкой. */
+@keyframes ci-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.ring {
+  stroke-dasharray: 408;
+  stroke-dashoffset: 408;
+  animation: ci-draw 900ms var(--ease-draw) 150ms forwards;
+}
+.badge {
+  animation: ci-avatar-in 400ms var(--ease-soft) 900ms both;
+}
+.tick {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: ci-draw 400ms var(--ease-draw) 1.1s forwards;
+}
+
+/* Текст всплывает на 8px; задержка — inline style. */
+@keyframes ci-up {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.up {
+  opacity: 0;
+  transform: translateY(8px);
+  animation: ci-up 500ms var(--ease-soft) forwards;
+}
+
+/* Небольшое конфетти — только вовремя: 16 точек разлетаются от аватара; смещение — --x / --y. */
+@keyframes ci-burst {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) scale(0.6);
+  }
+}
+.burst {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  opacity: 0;
+  animation: ci-burst 1.1s var(--ease-soft) 900ms forwards;
+}
+
+/* Полоска до автозакрытия. */
+@keyframes ci-fill {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+.bar {
+  transform-origin: left center;
+  animation: ci-fill var(--ci-close, 4s) linear forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .burst,
+  .bar {
+    display: none;
+  }
+}

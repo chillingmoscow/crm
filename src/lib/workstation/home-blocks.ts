@@ -7,10 +7,10 @@ export const HOME_BLOCKS = ["metrics", "shift", "reservations", "tasks", "payout
 export type HomeBlock = (typeof HOME_BLOCKS)[number];
 
 export const HOME_BLOCK_META: Record<HomeBlock, { title: string; description: string }> = {
-  metrics: { title: "Показатели дня", description: "Оборот, чаевые, депозиты за рабочий день" },
+  metrics: { title: "Показатели дня", description: "Плитки сверху: оборот, чаевые, депозиты за рабочий день" },
   shift: {
     title: "Смена сейчас",
-    description: "Кто сегодня работает, кто пришёл, опаздывает или не отметился",
+    description: "Плитка «На смене» и список: кто сегодня работает, кто пришёл, опаздывает или не отметился",
   },
   reservations: {
     title: "Резервы сегодня",

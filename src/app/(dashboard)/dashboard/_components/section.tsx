@@ -53,13 +53,15 @@ export function HomeSectionSkeleton({
   title,
   rows = 3,
   avatar = true,
+  className,
 }: {
   title: string;
   rows?: number;
   avatar?: boolean;
+  className?: string;
 }) {
   return (
-    <section className="min-w-0 rounded-lg border bg-card p-5" aria-label={title} aria-busy="true">
+    <section className={cn("min-w-0 rounded-lg border bg-card p-5", className)} aria-label={title} aria-busy="true">
       <div className="mb-4 flex min-h-8 items-center">
         <h2 className="text-base font-semibold tracking-normal">{title}</h2>
       </div>

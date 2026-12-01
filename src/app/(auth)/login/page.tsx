@@ -119,6 +119,14 @@ export default function LoginPage() {
         </Button>
       </form>
 
+      {/* Компьютер заведения подключают без входа: код станции вводят на /workstation. */}
+      <p className="mt-6 text-center text-sm text-muted-foreground">
+        Это компьютер заведения?{" "}
+        <Link href="/workstation" className={authLinkClass}>
+          Подключить рабочую станцию
+        </Link>
+      </p>
+
       {/* Ссылка на регистрацию скрыта: самостоятельная регистрация
           отключена, пользователей заводят по приглашению. Чтобы вернуть:
           <p className="mt-6 text-center text-sm text-muted-foreground">

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { freePins, isStationPin, peopleWithoutPin, pickFreePin, restoredPinWarning } from "./pin.ts";
+import { checkInStaffPins, freePins, isStationPin, peopleWithoutPin, pickFreePin, restoredPinWarning } from "./pin.ts";
 
 // Все ПИНы, которые выдаёт подбор: 1000–9999.
 const allPins = () => {
@@ -88,4 +88,27 @@ test("возврат уволенного: сброшенный базой за�
   assert.equal(restoredPinWarning("5104", "5104"), null);
   assert.equal(restoredPinWarning(null, null), null);
   assert.equal(restoredPinWarning("", null), null);
+});
+
+test("checkInStaffPins: должность, которая не выходит на смены, ПИН не требует — если смен у человека нет", () => {
+  const staff = [
+    { user_id: "u1", terminal_pin: null, role_id: "barman" },
+    { user_id: "u2", terminal_pin: null, role_id: "accountant" },
+    { user_id: "u3", terminal_pin: "1234", role_id: null },
+  ];
+  const pins = checkInStaffPins(staff, new Set(["accountant"]), new Set());
+  assert.deepEqual([...pins.keys()], ["u1", "u3"]);
+  const names = peopleWithoutPin({
+    employees: [
+      { id: "e1", name: "Бармен", casual: false, local_user_id: "u1", quickresto_pin: null },
+      { id: "e2", name: "Бухгалтер", casual: false, local_user_id: "u2", quickresto_pin: null },
+      { id: "e3", name: "Без должности", casual: false, local_user_id: "u3", quickresto_pin: null },
+    ],
+    staffPins: pins,
+    marks: () => true,
+  });
+  assert.deepEqual(names, ["Бармен"]);
+  assert.equal(checkInStaffPins(staff, new Set(), new Set()).size, 3);
+  // Скрытой должности всё равно ставят смены — ПИН нужен.
+  assert.deepEqual([...checkInStaffPins(staff, new Set(["accountant"]), new Set(["u2"])).keys()], ["u1", "u2", "u3"]);
 });

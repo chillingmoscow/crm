@@ -400,6 +400,14 @@ export type StationCheckIn = {
   gender: string | null;
   /** Пояс заведения станции — время отметки показывается по нему. */
   timezone: string | null;
+  /** Для приветствия (474): имя и фамилия, фото профиля, смена отметки и опоздание. */
+  fullName: string;
+  avatarUrl: string | null;
+  shiftStartsAt: string | null;
+  shiftEndsAt: string | null;
+  roleName: string | null;
+  /** Минуты опоздания по правилу зарплаты (0 — вовремя); `null` — отметка без смены. */
+  lateMinutes: number | null;
 };
 
 /**
@@ -433,6 +441,12 @@ export async function checkInByPin(
       name: typeof row.name === "string" ? row.name : "",
       gender: typeof row.gender === "string" ? row.gender : null,
       timezone: typeof row.timezone === "string" && row.timezone ? row.timezone : null,
+      fullName: typeof row.fullName === "string" ? row.fullName : "",
+      avatarUrl: typeof row.avatarUrl === "string" && row.avatarUrl ? row.avatarUrl : null,
+      shiftStartsAt: typeof row.shiftStartsAt === "string" ? row.shiftStartsAt : null,
+      shiftEndsAt: typeof row.shiftEndsAt === "string" ? row.shiftEndsAt : null,
+      roleName: typeof row.roleName === "string" && row.roleName.trim() ? row.roleName.trim() : null,
+      lateMinutes: typeof row.lateMinutes === "number" && Number.isFinite(row.lateMinutes) ? Math.max(0, row.lateMinutes) : null,
     },
   };
 }

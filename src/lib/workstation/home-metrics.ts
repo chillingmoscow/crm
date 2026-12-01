@@ -77,3 +77,11 @@ export function metricsSummary(raw: StationMetricsRaw | null): { metrics: DayMet
     comparison: raw && metrics.vsLastWeek !== null ? comparisonText(metrics.vsLastWeek, raw.businessDate) : null,
   };
 }
+
+const SHARE = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
+
+/** Подпись плитки «Чаевые»: «2,1% от оборота»; без оборота или чаевых — null. */
+export function tipsShareText(tips: number | null, turnover: number | null): string | null {
+  if (tips === null || turnover === null || turnover <= 0) return null;
+  return `${SHARE.format((tips / turnover) * 100)}% от оборота`;
+}

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Станция: главная и отметка прихода — варианты</title>
+<style>
+:root{--brand:#1570EF;--fg:#fafafa;--muted:#a1a1aa;--border:#27272a;--card:#18181b;--bg:#0b0b0c;--green:#22c55e;--amber:#f59e0b;--red:#ef4444}
+*{box-sizing:border-box;margin:0}
+body{font-family:Inter,-apple-system,system-ui,sans-serif;background:#09090b;color:var(--fg);padding:24px 28px 60px}
+h1.t{font-size:22px;font-weight:600}.sub{color:var(--muted);font-size:14px;margin:6px 0 18px;line-height:1.5;max-width:1100px}
+.tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}.tabs button{font:inherit;font-size:13px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:6px;padding:7px 12px;cursor:pointer}.tabs button.on{border-color:var(--brand);color:#93c5fd;background:#1570ef1f}
+.v{display:none}.v.on{display:block}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:28px 32px;max-width:1360px}
+.top{display:flex;align-items:flex-end;justify-content:space-between;margin-bottom:20px}
+.top h2{font-size:30px;font-weight:650;letter-spacing:-.4px}.top p{color:var(--muted);font-size:14px;margin-top:4px}
+.btn{height:36px;padding:0 14px;border-radius:6px;background:var(--brand);color:#fff;font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;border:0}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:14px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px 18px}
+.card h3{font-size:14px;font-weight:600;display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.card h3 a{font-size:12px;font-weight:500;color:#93c5fd;text-decoration:none}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c7{grid-column:span 7}.c8{grid-column:span 8}.c12{grid-column:span 12}
+.kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+.kpi .v{font-size:28px;font-weight:650;letter-spacing:-.5px;margin-top:8px;font-variant-numeric:tabular-nums}
+.kpi .h{font-size:12px;color:var(--muted);margin-top:6px}
+.spark{height:34px;margin-top:10px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid #1f1f23;font-size:13px}.row:first-of-type{border-top:0}
+.row .n{font-weight:600}.row .s{color:var(--muted);font-size:12px}
+.av{width:32px;height:32px;border-radius:50%;background:#27272a;display:grid;place-items:center;font-size:11px;font-weight:600;color:#d4d4d8;flex-shrink:0}
+.badge{font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px;white-space:nowrap;margin-left:auto}
+.b-g{background:#22c55e1a;color:#4ade80}.b-a{background:#f59e0b1f;color:#fbbf24}.b-r{background:#ef44441a;color:#f87171}.b-n{background:#71717a26;color:#d4d4d8}
+.scroll{max-height:300px;overflow:auto}
+.prog{height:6px;border-radius:3px;background:#27272a;overflow:hidden;margin:4px 0 10px}.prog b{display:block;height:100%;background:var(--brand)}
+.empty{color:var(--muted);font-size:13px;text-align:center;padding:30px 0}
+.note{font-size:12px;color:var(--muted);margin-top:14px;line-height:1.5;max-width:1100px}
+.stat{display:flex;gap:18px;margin-bottom:12px}.stat div{font-size:12px;color:var(--muted)}.stat b{display:block;font-size:20px;color:var(--fg);font-variant-numeric:tabular-nums}
+/* check-in */
+.stage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;max-width:1360px}
+.dlg{position:relative;background:#0f0f11;border:1px solid var(--border);border-radius:18px;height:520px;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.dlg .cap{position:absolute;top:14px;left:18px;font-size:12px;color:var(--muted)}
+.glow{position:absolute;inset:-40%;background:radial-gradient(circle at 50% 45%,#22c55e33,transparent 45%);animation:pulse 2.4s ease-out infinite}
+.glow.late{background:radial-gradient(circle at 50% 45%,#f59e0b2e,transparent 45%)}
+@keyframes pulse{0%{opacity:0;transform:scale(.8)}30%{opacity:1}100%{opacity:0;transform:scale(1.15)}}
+.photo{width:120px;height:120px;border-radius:50%;background:linear-gradient(135deg,#3f3f46,#18181b);display:grid;place-items:center;font-size:40px;font-weight:700;color:#e4e4e7;position:relative;animation:pop .6s cubic-bezier(.2,1.4,.4,1) both}
+.photo::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:3px solid var(--green);border-right-color:transparent;animation:ring 1s ease-out .2s both}
+.late .photo::after{border-color:var(--amber);border-right-color:transparent}
+.tick{position:absolute;right:-4px;bottom:-4px;width:38px;height:38px;border-radius:50%;background:var(--green);display:grid;place-items:center;color:#06210f;font-size:20px;font-weight:800;animation:pop .4s .7s both}
+.late .tick{background:var(--amber);color:#2a1700}
+@keyframes pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes ring{from{transform:rotate(-120deg);opacity:0}to{transform:rotate(240deg);opacity:1}}
+.hi{font-size:34px;font-weight:700;margin-top:26px;letter-spacing:-.5px;animation:up .5s .35s both}
+.ph{font-size:16px;color:#d4d4d8;margin-top:8px;animation:up .5s .5s both}
+.chips{display:flex;gap:8px;justify-content:center;margin-top:20px;flex-wrap:wrap;animation:up .5s .65s both}
+.chip{font-size:13px;padding:6px 12px;border-radius:999px;background:#27272a;color:#e4e4e7}
+.chip.g{background:#22c55e1f;color:#4ade80}.chip.a{background:#f59e0b24;color:#fbbf24}
+@keyframes up{from{transform:translateY(10px);opacity:0}to{transform:none;opacity:1}}
+.bar{position:absolute;left:0;bottom:0;height:3px;background:var(--green);animation:bar 4s linear both}.late .bar{background:var(--amber)}
+@keyframes bar{from{width:100%}to{width:0}}
+.conf i{position:absolute;width:8px;height:12px;border-radius:2px;top:44%;left:50%;opacity:0;animation:conf 1.4s ease-out .5s both}
+@keyframes conf{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--x),var(--y)) rotate(540deg)}}
+.replay{margin-top:12px}
+</style></head><body>
+<h1 class="t">Станция: главная и отметка прихода — варианты</h1>
+<p class="sub">Тёмная тема, как у тебя на станции. Данные выдуманные. Переключай вкладки сверху. В отметке прихода нажми «Повторить», чтобы ещё раз увидеть анимацию.</p>
+<div class="tabs">
+ <button class="on" onclick="sw('a',this)">Главная — вариант А (как в Adesk)</button>
+ <button onclick="sw('b',this)">Главная — вариант Б</button>
+ <button onclick="sw('c',this)">Отметка прихода</button>
+</div>
+
+<!-- A -->
+<div id="a" class="v on"><div class="frame">
+ <div class="top"><div><h2>Смена · понедельник, 30 ноября</h2><p>CHILLING MOSCOW · рабочий день с 09:00 до 09:00</p></div><span class="btn">＋ Новый резерв</span></div>
+ <div class="grid">
+  <div class="card kpi c3"><div class="l">Оборот</div><div class="v">88 225 ₽</div><div class="h">19 чеков</div><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none"><path d="M0 28 C30 26 40 12 70 16 S120 30 150 10 S190 6 200 4" fill="none" stroke="#1570EF" stroke-width="2"/></svg></div>
+  <div class="card kpi c3"><div class="l">Чаевые</div><div class="v">1 850 ₽</div><div class="h">2,1% от оборота</div><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none"><path d="M0 30 C40 28 60 22 90 24 S150 12 200 8" fill="none" stroke="#1570EF" stroke-width="2"/></svg></div>
+  <div class="card kpi c3"><div class="l">Депозиты</div><div class="v">8 000 ₽</div><div class="h">2 резерва с депозитом</div><svg class="spark" viewBox="0 0 200 34" preserveAspectRatio="none"><path d="M0 30 L60 30 L70 18 L140 18 L150 8 L200 8" fill="none" stroke="#1570EF" stroke-width="2"/></svg></div>
+  <div class="card kpi c3"><div class="l">На смене</div><div class="v">5 из 6</div><div class="h"><span style="color:#fbbf24">2 опоздали</span> · 1 ещё не пришёл</div><div class="prog" style="margin-top:14px"><b style="width:83%"></b></div></div>
+
+  <div class="card c4"><h3>Смена сейчас <a>График →</a></h3><div class="scroll">
+   <div class="row"><div class="av">ХН</div><div><div class="n">Хосият Нарзуллаева</div><div class="s">Клинер · 12:00–00:00</div></div><span class="badge b-g">Пришла 12:00</span></div>
+   <div class="row"><div class="av">СП</div><div><div class="n">Сергей Попов</div><div class="s">Мастер · 12:20–00:30</div></div><span class="badge b-a">Опоздал на 1 мин</span></div>
+   <div class="row"><div class="av">КС</div><div><div class="n">Кристина Стоцкая</div><div class="s">Менеджер · 13:00–03:00</div></div><span class="badge b-a">Опоздала на 16 мин</span></div>
+   <div class="row"><div class="av">КМ</div><div><div class="n">Кристине Мелконян</div><div class="s">Бармен · 13:00–03:00</div></div><span class="badge b-a">Опоздала на 26 мин</span></div>
+   <div class="row"><div class="av">НВ</div><div><div class="n">Никита Волков</div><div class="s">Мастер · 17:30–03:00</div></div><span class="badge b-g">Пришёл 16:21</span></div>
+  </div></div>
+  <div class="card c4"><h3>Резервы сегодня <a>Все резервы →</a></h3>
+   <div class="stat"><div><b>0</b>ждём</div><div><b>3</b>сидят</div><div><b>11</b>за день</div></div>
+   <div class="empty">Ближайших резервов нет</div></div>
+  <div class="card c4"><h3>Задачи на сегодня <a>Все задачи →</a></h3>
+   <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Готово 0 из 12</span><span>0%</span></div><div class="prog"><b style="width:2%"></b></div>
+   <div class="scroll" style="max-height:240px">
+    <div class="row"><div><div class="n">Вымыть и расставить подсвечники</div><div class="s">Кристина Стоцкая · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+    <div class="row"><div><div class="n">Ежемесячное обслуживание мебели</div><div class="s">Кристина Стоцкая · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+    <div class="row"><div><div class="n">Заточка ножей</div><div class="s">Кристине Мелконян · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+    <div class="row"><div><div class="n">Обслуживание посудомоечных машин</div><div class="s">Кристине Мелконян · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+    <div class="row"><div><div class="n">Обслуживание холодильников</div><div class="s">Кристине Мелконян · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+   </div></div>
+  <div class="card c12"><h3>Выплаты сегодня</h3><div class="empty" style="padding:14px 0">Выплат сегодня нет</div></div>
+ </div>
+ <p class="note"><b>Как устроено.</b> Сверху — ряд одинаковых плиток-цифр, как в Adesk: оборот, чаевые, депозиты и новая «На смене» (сколько пришло, кто опоздал). Ниже три равные колонки одной высоты: смена, резервы, задачи — длинные списки прокручиваются внутри карточки, поэтому ничего не растягивает страницу и нет пустых дыр. Выплаты — во всю ширину внизу. Линии-графики в плитках — ход за день (по часам), если данных нет — плитка без линии.</p>
+</div></div>
+
+<!-- B -->
+<div id="b" class="v"><div class="frame">
+ <div class="top"><div><h2>Смена · понедельник, 30 ноября</h2><p>CHILLING MOSCOW · рабочий день с 09:00 до 09:00</p></div><span class="btn">＋ Новый резерв</span></div>
+ <div class="grid">
+  <div class="c8" style="display:flex;flex-direction:column;gap:14px">
+   <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+    <div class="card kpi"><div class="l">Оборот</div><div class="v">88 225 ₽</div><div class="h">19 чеков</div></div>
+    <div class="card kpi"><div class="l">Чаевые</div><div class="v">1 850 ₽</div><div class="h">2,1% от оборота</div></div>
+    <div class="card kpi"><div class="l">Депозиты</div><div class="v">8 000 ₽</div><div class="h">2 резерва</div></div>
+   </div>
+   <div class="card"><h3>Задачи на сегодня <a>Все задачи →</a></h3>
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>Готово 0 из 12</span><span>0%</span></div><div class="prog"><b style="width:2%"></b></div>
+    <div class="row"><div><div class="n">Вымыть и расставить подсвечники</div><div class="s">Кристина Стоцкая · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+    <div class="row"><div><div class="n">Заточка ножей</div><div class="s">Кристине Мелконян · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+    <div class="row"><div><div class="n">Обслуживание холодильников</div><div class="s">Кристине Мелконян · до 11:30</div></div><span class="badge b-n">Назначена</span></div>
+   </div>
+   <div class="card"><h3>Выплаты сегодня</h3><div class="empty" style="padding:14px 0">Выплат сегодня нет</div></div>
+  </div>
+  <div class="c4" style="display:flex;flex-direction:column;gap:14px">
+   <div class="card"><h3>Смена сейчас <a>График →</a></h3>
+    <div class="row"><div class="av">ХН</div><div><div class="n">Хосият Нарзуллаева</div><div class="s">Клинер · 12:00–00:00</div></div><span class="badge b-g">12:00</span></div>
+    <div class="row"><div class="av">СП</div><div><div class="n">Сергей Попов</div><div class="s">Мастер · 12:20–00:30</div></div><span class="badge b-a">+1 мин</span></div>
+    <div class="row"><div class="av">КС</div><div><div class="n">Кристина Стоцкая</div><div class="s">Менеджер · 13:00–03:00</div></div><span class="badge b-a">+16 мин</span></div>
+    <div class="row"><div class="av">КМ</div><div><div class="n">Кристине Мелконян</div><div class="s">Бармен · 13:00–03:00</div></div><span class="badge b-a">+26 мин</span></div>
+    <div class="row"><div class="av">НВ</div><div><div class="n">Никита Волков</div><div class="s">Мастер · 17:30–03:00</div></div><span class="badge b-g">16:21</span></div>
+   </div>
+   <div class="card"><h3>Резервы сегодня <a>Все →</a></h3><div class="empty">Ближайших резервов нет</div></div>
+  </div>
+ </div>
+ <p class="note"><b>Как устроено.</b> Слева широкая рабочая часть: цифры дня, под ними задачи и выплаты. Справа узкая колонка «кто и кого ждём»: смена и резервы. Плотнее, но резервы и смена ужаты, а статусы — короткие («+16 мин»).</p>
+</div></div>
+
+<!-- C -->
+<div id="c" class="v">
+ <div class="stage">
+  <div><div class="dlg" id="d1"><span class="cap">Пришёл вовремя</span><div class="glow"></div><div class="conf"></div>
+   <div class="photo">НВ<span class="tick">✓</span></div>
+   <div class="hi">Привет, Никита!</div><div class="ph">Отличной смены — сегодня всё получится</div>
+   <div class="chips"><span class="chip g">Пришёл 17:22 · вовремя</span><span class="chip">Смена 17:30–03:00 · Мастер</span></div>
+   <div class="bar"></div></div></div>
+  <div><div class="dlg late" id="d2"><span class="cap">Пришла с опозданием</span><div class="glow late"></div>
+   <div class="photo">КС<span class="tick">✓</span></div>
+   <div class="hi">Привет, Кристина!</div><div class="ph">Выдыхай — смена уже началась, всё успеем</div>
+   <div class="chips"><span class="chip a">Пришла 13:16 · опоздание 16 мин</span><span class="chip">Смена 13:00–03:00 · Менеджер</span></div>
+   <div class="bar"></div></div></div>
+ </div>
+ <button class="btn replay" onclick="replay()">↻ Повторить</button>
+ <p class="note"><b>Как устроено.</b> После ПИНа окно превращается в приветствие, как на входе в станцию: крупное фото (или инициалы) с кольцом, которое «закрывается» галочкой, «Привет, Никита!», случайная фраза (с родом), и две плашки: время прихода и вовремя ли, и какая смена отмечена. Вовремя — зелёная вспышка и конфетти; с опозданием — янтарная, без конфетти, фраза поддерживающая, не упрекающая. Через 4 секунды окно закрывается само (полоска внизу), клик — закрыть сразу. Повтор ПИНа — то же окно, но «Ты уже на смене с 17:22».</p>
+</div>
+
+<script>
+function sw(id,b){document.querySelectorAll('.v').forEach(v=>v.classList.remove('on'));document.getElementById(id).classList.add('on');document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('on'));b.classList.add('on');if(id==='c')replay()}
+function conf(){const c=document.querySelector('#d1 .conf');c.innerHTML='';const cols=['#22c55e','#1570EF','#f59e0b','#e879f9','#38bdf8'];for(let i=0;i<26;i++){const e=document.createElement('i');const a=Math.random()*Math.PI*2,r=120+Math.random()*160;e.style.background=cols[i%5];e.style.setProperty('--x',Math.cos(a)*r+'px');e.style.setProperty('--y',Math.sin(a)*r-60+'px');e.style.animationDelay=(.5+Math.random()*.2)+'s';c.appendChild(e)}}
+function replay(){document.querySelectorAll('.dlg').forEach(d=>{const n=d.cloneNode(true);d.replaceWith(n)});conf()}
+conf();
+</script>
+</body></html>

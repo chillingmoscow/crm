@@ -504,17 +504,17 @@ export function RoleDetailPage({
               </ProfileSection>
             )}
 
-            <ProfileSection title="Расписание">
+            <ProfileSection title="Смены">
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <Label
                     htmlFor="role-show-in-schedule"
                     className="text-sm font-medium"
                   >
-                    Показывать в расписании
+                    Выходит на смены
                   </Label>
                   <p className="text-xs text-muted-foreground">
-                    Сотрудники этой должности видны при планировании. Уже назначенные смены остаются в графике.
+                    Сотрудники этой должности видны при планировании и выходят на смены — им нужен ПИН для отметки прихода на рабочей станции. Уже назначенные смены остаются в графике.
                   </p>
                 </div>
                 <Switch

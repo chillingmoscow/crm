@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { shiftRows, shiftStatus, shiftStatusLabel, shiftSummary, shiftSummaryParts, type StationShiftRaw } from "./home-shift.ts";
+import { lateMinutes, shiftRows, shiftStatus, shiftStatusLabel, shiftSummary, shiftSummaryParts, type StationShiftRaw } from "./home-shift.ts";
 
 // Москва UTC+3: 18:00 МСК = 15:00 UTC.
 const START = "2026-11-30T15:00:00Z";
@@ -22,11 +22,18 @@ test("пришёл на 7 минут позже — опоздал на 7 мин
   });
 });
 
-test("меньше полной минуты — не опоздание", () => {
-  assert.deepEqual(shiftStatus({ startsAt: START, arrivedAt: "2026-11-30T15:00:40Z" }, at("15:30:00")), {
+test("минуты округляются, как в зарплате: 0:29 — вовремя, 0:40 — опоздание на 1 мин", () => {
+  assert.deepEqual(shiftStatus({ startsAt: START, arrivedAt: "2026-11-30T15:00:29Z" }, at("15:30:00")), {
     kind: "arrived",
-    at: "2026-11-30T15:00:40Z",
+    at: "2026-11-30T15:00:29Z",
   });
+  assert.deepEqual(shiftStatus({ startsAt: START, arrivedAt: "2026-11-30T15:00:40Z" }, at("15:30:00")), {
+    kind: "late",
+    at: "2026-11-30T15:00:40Z",
+    minutes: 1,
+  });
+  assert.equal(lateMinutes(START, "2026-11-30T14:50:00Z"), 0);
+  assert.equal(lateMinutes(START, "2026-11-30T15:16:30Z"), 17);
 });
 
 test("смена началась, отметки нет — не отметился", () => {

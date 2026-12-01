@@ -43,18 +43,26 @@ export type PinEmployee = {
 export type PinStaffRow = { user_id: string; terminal_pin: string | null; role_id: string | null };
 
 /**
- * ПИНы штатных сотрудников, которые выходят на смены: учётная запись → ПИН. Должность с
- * выключенным «Выходит на смены» (`schedule_hidden_roles` заведения) на смены не выходит и
- * приход не отмечает — её сотрудников в карте нет, и `peopleWithoutPin` их не считает.
+ * ПИНы штатных сотрудников, которые выходят на смены: учётная запись → ПИН. Сотрудник
+ * должности с выключенным «Выходит на смены» (`schedule_hidden_roles` заведения) приход не
+ * отмечает — его в карте нет, и `peopleWithoutPin` его не считает. Но если ему всё же
+ * ставят смены (`withShifts` — опубликованные смены в заведении в окне вокруг сегодня),
+ * ПИН ему нужен, и он остаётся.
  */
 export function checkInStaffPins(
   staff: readonly PinStaffRow[],
   hiddenRoleIds: ReadonlySet<string>,
+  withShifts: ReadonlySet<string>,
 ): Map<string, string | null> {
   return new Map(
-    staff.filter((r) => !(r.role_id && hiddenRoleIds.has(r.role_id))).map((r) => [r.user_id, r.terminal_pin]),
+    staff
+      .filter((r) => !(r.role_id && hiddenRoleIds.has(r.role_id)) || withShifts.has(r.user_id))
+      .map((r) => [r.user_id, r.terminal_pin]),
   );
 }
+
+/** Окно смен для `checkInStaffPins`: столько дней назад и вперёд от сегодня. */
+export const PIN_SHIFT_WINDOW_DAYS = 14;
 
 /**
  * Кому нужно выдать ПИН для рабочей станции: действующие сотрудники зарплаты, которые

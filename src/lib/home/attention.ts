@@ -12,7 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
 import type { AttendanceRule } from "@/lib/payroll/types";
-import { checkInStaffPins, peopleWithoutPin, type PinEmployee, type PinStaffRow } from "@/lib/people/pin";
+import { checkInStaffPins, PIN_SHIFT_WINDOW_DAYS, peopleWithoutPin, type PinEmployee, type PinStaffRow } from "@/lib/people/pin";
 import { pickShiftlessMarks, shiftlessMarksText, type ShiftlessMarkRow } from "./shiftless-marks";
 
 import {
@@ -303,11 +303,13 @@ const SOURCES: Record<AttentionKind, Source> = {
 
   // ПИН нужен каждому, кто отмечает приход (на станции или в кассе): действующие сотрудники
   // зарплаты, кроме тех, кто «не участвует» в учёте, считается по графику или в должности,
-  // которая не выходит на смены (`schedule_hidden_roles`). ПИН не из 4
+  // которая не выходит на смены (`schedule_hidden_roles`) и смен ±14 дней не имеет. ПИН не из 4
   // цифр — то же, что нет ПИНа. Читает сервер: в пункт попадают только имена, без ПИНов.
   station_pins: async (ctx) => {
     const db = asLooseDb(createAdminClient());
-    const [employees, staff, rules, settings, hidden] = await Promise.all([
+    const shiftsFrom = dayWindow(addDaysIso(ctx.businessDay, -PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).start;
+    const shiftsTo = dayWindow(addDaysIso(ctx.businessDay, PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).end;
+    const [employees, staff, rules, settings, hidden, shifts] = await Promise.all([
       fetchAllRows<PinEmployee>(() =>
         db
           .from<PinEmployee[]>("payroll_employees")
@@ -337,10 +339,25 @@ const SOURCES: Record<AttentionKind, Source> = {
         .maybeSingle(),
       // Должности, которые не выходят на смены («Выходит на смены» выключен в карточке должности).
       db.from<{ role_id: string }[]>("schedule_hidden_roles").select("role_id").eq("venue_id", ctx.venueId),
+      // Кому всё же ставят смены (±14 дней) — ПИН нужен и в такой должности.
+      fetchAllRows<{ user_id: string }>(() =>
+        db
+          .from<{ user_id: string }[]>("schedule_shifts")
+          .select("user_id")
+          .eq("venue_id", ctx.venueId)
+          .eq("published", true)
+          .not("user_id", "is", null)
+          .gte("starts_at", shiftsFrom)
+          .lt("starts_at", shiftsTo),
+      ),
     ]);
     if (settings.error) throw new Error(settings.error.message);
     if (hidden.error) throw new Error(hidden.error.message);
-    const staffPins = checkInStaffPins(staff, new Set((hidden.data ?? []).map((r) => r.role_id)));
+    const staffPins = checkInStaffPins(
+      staff,
+      new Set((hidden.data ?? []).map((r) => r.role_id)),
+      new Set(shifts.map((r) => r.user_id)),
+    );
     // ПИН подменного меняют на его странице в «Зарплате» — без доступа к ней подменных не
     // показываем: пункт звал бы туда, где их не исправить.
     const canEditCasualPins = ctx.permissions.has("payroll.view");

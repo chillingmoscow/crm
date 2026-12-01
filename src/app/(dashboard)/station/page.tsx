@@ -113,8 +113,8 @@ const BLOCKS: Record<
 };
 
 // Классы целиком (Tailwind собирает их из исходников). Ряды задаются только на широком
-// экране: там плитки встают в первый ряд, колонки — в свой; уже — всё по порядку столбиком,
-// плитки по две в ряд.
+// экране: там плитки встают в первый ряд, колонки — в свой; уже — плитки по две в ряд
+// сверху, под ними столбиком колонки и «Выплаты» в заданном порядке.
 const ROW: Record<HomeRow, string> = { 1: "lg:row-start-1", 2: "lg:row-start-2", 3: "lg:row-start-3" };
 const SPAN: Record<HomeSpan | 9, string> = {
   3: "lg:col-span-3",
@@ -166,11 +166,15 @@ export default async function StationHomePage() {
     return entry && (entry.permission === null || can(entry.permission));
   });
   const layout = homeLayout(visible);
-  const tile = layout.tiles ? `${ROW[layout.tiles.row]} ${SPAN[layout.tiles.span]}` : "";
+  // Плитки на узком экране всегда первыми (`order-first`), колонки — следом в заданном
+  // порядке; одна плитка — во всю ширину.
+  const tile = layout.tiles
+    ? `order-first ${layout.tiles.count === 1 ? WIDE : ""} ${ROW[layout.tiles.row]} ${SPAN[layout.tiles.span]}`
+    : "";
   // Ошибка первой загрузки показателей — одна карточка на месте их трёх плиток
   // (рядом с «На смене» — 9 колонок из 12, без неё — весь ряд).
   const metricsError = layout.tiles
-    ? `${WIDE} ${ROW[layout.tiles.row]} ${SPAN[layout.tiles.span === 3 ? 9 : 12]}`
+    ? `order-first ${WIDE} ${ROW[layout.tiles.row]} ${SPAN[layout.tiles.span === 3 ? 9 : 12]}`
     : "";
   const column = layout.columns ? `${WIDE} ${ROW[layout.columns.row]} ${SPAN[layout.columns.span]}` : "";
   const payouts = layout.payouts ? `${WIDE} ${ROW[layout.payouts]} ${SPAN[12]}` : "";

@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import type { CheckInGreeting as Greeting, CheckInResult } from "@/lib/workstation/check-in-text";
@@ -23,8 +24,11 @@ const BURST = Array.from({ length: 16 }, (_, i) => {
  * Приветствие после «Отметить приход», как на входе в станцию: крупное фото
  * (или инициалы), кольцо прорисовывается и «закрывается» галочкой, «Привет,
  * <имя>!», фраза и две плашки — время прихода (вовремя / опоздание) и смена.
- * Вовремя — зелёная вспышка и конфетти; с опозданием — янтарная, без конфетти.
- * Полоска внизу — сколько осталось до автозакрытия; нажатие закрывает сразу.
+ * Вовремя — зелёная вспышка и конфетти; с опозданием — янтарная, без конфетти;
+ * отметка без смены — нейтрально, без вспышки и конфетти.
+ * Полоска внизу — сколько осталось до автозакрытия; нажатие (и Enter / пробел —
+ * фокус встаёт на приветствие) закрывает сразу. Приветствие — заголовок и описание
+ * окна (`DialogTitle` / `DialogDescription`): их читает экранный диктор.
  */
 export function CheckInGreeting({
   result,
@@ -36,22 +40,31 @@ export function CheckInGreeting({
   onClose: () => void;
 }) {
   const [photoFailed, setPhotoFailed] = useState(false);
-  const late = greeting.late;
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus({ preventScroll: true }), []);
+  const { tone } = greeting;
+  const ring = tone === "success" ? "stroke-emerald-500" : tone === "warning" ? "stroke-amber-500" : "stroke-muted-foreground";
+  const fill = tone === "success" ? "bg-emerald-500" : tone === "warning" ? "bg-amber-500" : "bg-muted-foreground";
   return (
-    <button
-      type="button"
-      onClick={onClose}
-      aria-label={`${greeting.hello} ${greeting.line}. ${greeting.arrival.text}. ${greeting.shift.text}. Закрыть`}
-      className="relative flex w-full cursor-default flex-col items-center justify-center overflow-hidden rounded-lg py-2 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
+    <div className="relative flex w-full flex-col items-center justify-center overflow-hidden rounded-lg py-2 text-center">
+      {/* Вся карточка — кнопка «закрыть»; текст приветствия — заголовок окна, не её подпись. */}
+      <button
+        ref={button}
+        type="button"
+        onClick={onClose}
+        aria-label="Закрыть"
+        className="absolute inset-0 z-10 cursor-default rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
       <span aria-hidden className="relative grid size-[136px] place-items-center">
-        <span
-          className={cn(
-            s.glow,
-            "absolute -inset-16 rounded-full blur-3xl",
-            late ? "bg-amber-500/20" : "bg-emerald-500/20",
-          )}
-        />
+        {tone !== "neutral" ? (
+          <span
+            className={cn(
+              s.glow,
+              "absolute -inset-16 rounded-full blur-3xl",
+              tone === "warning" ? "bg-amber-500/20" : "bg-emerald-500/20",
+            )}
+          />
+        ) : null}
         {greeting.celebrate
           ? BURST.map((b, i) => (
               <i
@@ -63,7 +76,7 @@ export function CheckInGreeting({
           : null}
         <svg viewBox="0 0 136 136" className="absolute inset-0 size-[136px]">
           <circle
-            className={cn(s.ring, late ? "stroke-amber-500" : "stroke-emerald-500")}
+            className={cn(s.ring, ring)}
             cx="68"
             cy="68"
             r="65"
@@ -90,7 +103,7 @@ export function CheckInGreeting({
           className={cn(
             s.badge,
             "absolute bottom-1 right-1 grid size-9 place-items-center rounded-full ring-4 ring-background",
-            late ? "bg-amber-500" : "bg-emerald-500",
+            fill,
           )}
         >
           <svg viewBox="0 0 24 24" className="size-5">
@@ -107,25 +120,28 @@ export function CheckInGreeting({
         </span>
       </span>
 
-      <span className={cn(s.up, "mt-6 block text-[28px] font-bold leading-tight tracking-[-0.6px]")} style={{ animationDelay: "0.35s" }}>
+      <DialogTitle
+        className={cn(s.up, "mt-6 text-[28px] font-bold leading-tight tracking-[-0.6px]")}
+        style={{ animationDelay: "0.35s" }}
+      >
         {greeting.hello}
-      </span>
-      <span
-        className={cn(s.up, "mt-2 block max-w-[360px] text-balance text-base text-muted-foreground")}
+      </DialogTitle>
+      <DialogDescription
+        className={cn(s.up, "mt-2 max-w-[360px] text-balance text-base text-muted-foreground")}
         style={{ animationDelay: "0.5s" }}
       >
         {greeting.line}
-      </span>
+      </DialogDescription>
       <span className={cn(s.up, "mt-5 flex flex-wrap justify-center gap-2")} style={{ animationDelay: "0.65s" }}>
         <StatusBadge tone={greeting.arrival.tone}>{greeting.arrival.text}</StatusBadge>
         <StatusBadge tone={greeting.shift.tone}>{greeting.shift.text}</StatusBadge>
       </span>
       <span aria-hidden className="mt-6 block h-[3px] w-40 overflow-hidden rounded-sm bg-border">
         <span
-          className={cn(s.bar, "block h-full w-full", late ? "bg-amber-500" : "bg-emerald-500")}
+          className={cn(s.bar, "block h-full w-full", fill)}
           style={{ "--ci-close": `${GREETING_MS}ms` } as CSSProperties}
         />
       </span>
-    </button>
+    </div>
   );
 }

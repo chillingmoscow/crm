@@ -400,7 +400,7 @@ export type StationCheckIn = {
   gender: string | null;
   /** Пояс заведения станции — время отметки показывается по нему. */
   timezone: string | null;
-  /** Для приветствия (475): имя и фамилия, фото профиля, смена отметки и опоздание. */
+  /** Для приветствия (474): имя и фамилия, фото профиля, смена отметки и опоздание. */
   fullName: string;
   avatarUrl: string | null;
   shiftStartsAt: string | null;

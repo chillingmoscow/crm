@@ -59,6 +59,8 @@ export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInR
             start: checkInClock(mark.shiftStartsAt, timezone),
             end: checkInClock(mark.shiftEndsAt, timezone),
             role: mark.roleName,
+            // Повторный ПИН после конца смены — «уже отметился сегодня», а не «на смене».
+            ended: Date.parse(mark.shiftEndsAt) <= Date.now(),
           }
         : null;
     return {

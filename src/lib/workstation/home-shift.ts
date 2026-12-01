@@ -29,14 +29,23 @@ export type ShiftStatus =
 const MINUTE = 60_000;
 
 /**
- * Опоздание — от одной полной минуты (решение плана: отдельной настройки
+ * Опоздание в минутах — по правилу зарплаты (`lateness` в src/lib/payroll/discipline.ts,
+ * загрузка дня в 470): минуты прихода после начала смены, округлённые до целых
+ * (Math.round: 0:29 — вовремя, 0:30 и 0:40 — 1 мин); опоздание — больше нуля.
+ */
+export function lateMinutes(startsAt: string, arrivedAt: string): number {
+  return Math.max(0, Math.round((Date.parse(arrivedAt) - Date.parse(startsAt)) / MINUTE));
+}
+
+/**
+ * Статус прихода. Опоздание — `lateMinutes` > 0 (решение плана: отдельной настройки
  * допуска нет). Без отметки до начала смены — «Смена в …», после — «Не отметился».
  */
 export function shiftStatus(p: { startsAt: string; arrivedAt: string | null }, now: Date): ShiftStatus {
   const start = Date.parse(p.startsAt);
   if (p.arrivedAt) {
-    const minutes = Math.floor((Date.parse(p.arrivedAt) - start) / MINUTE);
-    return minutes >= 1 ? { kind: "late", at: p.arrivedAt, minutes } : { kind: "arrived", at: p.arrivedAt };
+    const minutes = lateMinutes(p.startsAt, p.arrivedAt);
+    return minutes > 0 ? { kind: "late", at: p.arrivedAt, minutes } : { kind: "arrived", at: p.arrivedAt };
   }
   return now.getTime() >= start ? { kind: "absent" } : { kind: "upcoming", startsAt: p.startsAt };
 }

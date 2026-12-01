@@ -85,7 +85,7 @@ export function ShiftBlock({
             />
           </div>
         ) : null}
-        {failed && data ? <KpiStale updatedAt={updatedAt} retry={() => void retry()} retrying={retrying} /> : null}
+        {failed && data ? <KpiStale updatedAt={updatedAt} timezone={data.timezone} retry={() => void retry()} retrying={retrying} /> : null}
       </KpiTile>
       <BlockFrame
         title={HOME_BLOCK_META.shift.title}

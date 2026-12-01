@@ -17,11 +17,14 @@ export type CheckInResult = {
   initials: string;
   /** Фото для круга (копия через оптимизатор) или `null`. */
   avatarUrl: string | null;
-  /** Смена, которой засчитана отметка (время по часам заведения); `null` — отметка без смены. */
-  shift: { start: string; end: string; role: string | null } | null;
   /**
-   * Опоздание в минутах по правилу зарплаты: floor((отметка − начало смены) / 1 мин),
-   * 0 — вовремя; `null` — отметка без смены.
+   * Смена, которой засчитана отметка (время по часам заведения; `ended` — смена уже
+   * закончилась); `null` — отметка без смены.
+   */
+  shift: { start: string; end: string; role: string | null; ended: boolean } | null;
+  /**
+   * Опоздание в минутах по правилу зарплаты (src/lib/payroll/discipline.ts):
+   * round((отметка − начало смены) / 1 мин), не меньше 0; `null` — отметка без смены.
    */
   lateMinutes: number | null;
 };
@@ -34,10 +37,13 @@ export const CHECK_IN_EVENT = "ws:checked-in";
 
 /**
  * Фразы под «Привет, <имя>!»: вовремя — радостные, с опозданием — поддерживающие,
- * без упрёка. Общие — для всех, `male` / `female` — по полу в профиле (пол не
- * указан — только общие). Пополнять правкой этого файла.
+ * без упрёка, без смены в графике — спокойные (ни «вовремя», ни «опоздал»). Общие —
+ * для всех, `male` / `female` — по полу в профиле (пол не указан — только общие).
+ * Пополнять правкой этого файла.
  */
-export const CHECK_IN_PHRASES: Record<"onTime" | "late", { common: string[]; male: string[]; female: string[] }> = {
+export type CheckInPhraseSet = "onTime" | "late" | "noShift";
+
+export const CHECK_IN_PHRASES: Record<CheckInPhraseSet, { common: string[]; male: string[]; female: string[] }> = {
   onTime: {
     common: [
       "Отличной смены — сегодня всё получится",
@@ -62,24 +68,34 @@ export const CHECK_IN_PHRASES: Record<"onTime" | "late", { common: string[]; mal
     male: ["Добрался — и это главное", "Ты пришёл — дальше всё по плану"],
     female: ["Добралась — и это главное", "Ты пришла — дальше всё по плану"],
   },
+  noShift: {
+    common: ["Отметка есть — хорошей работы", "Рады тебя видеть", "Хорошего дня в заведении"],
+    male: [],
+    female: [],
+  },
 };
 
-/** Опоздание — от одной полной минуты, как в зарплате и «Смене сейчас». */
+/** Опоздание — больше нуля минут после округления, как в зарплате и «Смене сейчас». */
 export function isLate(r: Pick<CheckInResult, "lateMinutes">): boolean {
-  return r.lateMinutes !== null && r.lateMinutes >= 1;
+  return r.lateMinutes !== null && r.lateMinutes > 0;
+}
+
+/** Какой набор фраз: без смены — спокойный, иначе по опозданию. */
+export function phraseSet(r: Pick<CheckInResult, "shift" | "lateMinutes">): CheckInPhraseSet {
+  return r.shift === null ? "noShift" : isLate(r) ? "late" : "onTime";
 }
 
 /**
- * Случайная фраза: общие + подходящие по полу из набора «вовремя» или «опоздание».
+ * Случайная фраза: общие + подходящие по полу из набора (`phraseSet`).
  * Подряд одна и та же не выпадает: `last` исключается, если в наборе есть другие.
  */
 export function pickCheckInPhrase(
   gender: CheckInGender,
-  late: boolean,
+  kind: CheckInPhraseSet,
   last: string | null = null,
   random: () => number = Math.random,
 ): string {
-  const set = CHECK_IN_PHRASES[late ? "late" : "onTime"];
+  const set = CHECK_IN_PHRASES[kind];
   const pool = gender === "male" ? [...set.common, ...set.male] : gender === "female" ? [...set.common, ...set.female] : set.common;
   const choices = pool.length > 1 && last !== null ? pool.filter((p) => p !== last) : pool;
   const index = Math.min(choices.length - 1, Math.max(0, Math.floor(random() * choices.length)));
@@ -98,10 +114,11 @@ export type CheckInGreeting = {
   line: string;
   /** «Пришёл 17:22 · вовремя», «Пришла 13:16 · опоздание 16 мин». */
   arrival: CheckInChip;
-  /** «Смена 17:30–03:00 · Мастер» или «Смены в графике нет». */
+  /** «Смена 17:30–03:00 · Мастер», «Смена 12:00–18:00 · закончилась» или «Смены в графике нет — …». */
   shift: CheckInChip;
-  late: boolean;
-  /** Конфетти — только первая отметка вовремя. */
+  /** Цвет кольца и вспышки: вовремя — зелёный, опоздание — янтарный, без смены — нейтральный. */
+  tone: "success" | "warning" | "neutral";
+  /** Конфетти — только первая отметка вовремя на смену. */
   celebrate: boolean;
 };
 
@@ -111,28 +128,43 @@ export function checkInGreeting(r: CheckInResult, phrase: string): CheckInGreeti
   const name = r.name.trim();
   const came = byGender(r.gender, "Пришёл", "Пришла", "Пришёл(а)");
   let arrival: CheckInChip;
-  if (r.lateMinutes === null) arrival = { text: `${came} ${r.time}`, tone: "success" };
+  if (r.lateMinutes === null || r.shift === null) arrival = { text: `${came} ${r.time}`, tone: "neutral" };
   else if (late) arrival = { text: `${came} ${r.time} · опоздание ${r.lateMinutes} мин`, tone: "warning" };
   else arrival = { text: `${came} ${r.time} · вовремя`, tone: "success" };
   const shift: CheckInChip = r.shift
-    ? { text: [`Смена ${r.shift.start}–${r.shift.end}`, r.shift.role?.trim()].filter(Boolean).join(" · "), tone: "neutral" }
-    : { text: "Смены в графике нет", tone: "neutral" };
-  const line =
-    r.status === "already"
-      ? byGender(
-          r.gender,
-          `Ты уже отметился — на смене с ${r.time}`,
-          `Ты уже отметилась — на смене с ${r.time}`,
-          `Ты уже на смене с ${r.time}`,
-        )
-      : phrase;
+    ? {
+        text: [`Смена ${r.shift.start}–${r.shift.end}`, r.shift.ended ? "закончилась" : r.shift.role?.trim()]
+          .filter(Boolean)
+          .join(" · "),
+        tone: "neutral",
+      }
+    : { text: "Смены в графике нет — управляющий разберётся", tone: "neutral" };
+  let line = phrase;
+  if (r.status === "already") {
+    // «На смене» — только пока отмеченная смена идёт; иначе — просто когда отметился сегодня.
+    line =
+      r.shift && !r.shift.ended
+        ? byGender(
+            r.gender,
+            `Ты уже отметился — на смене с ${r.time}`,
+            `Ты уже отметилась — на смене с ${r.time}`,
+            `Ты уже на смене с ${r.time}`,
+          )
+        : byGender(
+            r.gender,
+            `Ты уже отметился сегодня в ${r.time}`,
+            `Ты уже отметилась сегодня в ${r.time}`,
+            `Ты уже отметился(ась) сегодня в ${r.time}`,
+          );
+  }
+  const tone = r.shift === null ? "neutral" : late ? "warning" : "success";
   return {
     hello: name ? `Привет, ${name}!` : "Привет!",
     line,
     arrival,
     shift,
-    late,
-    celebrate: r.status === "marked" && !late,
+    tone,
+    celebrate: r.status === "marked" && tone === "success",
   };
 }
 

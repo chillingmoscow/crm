@@ -60,7 +60,7 @@ export function MetricsBlock({
           ) : null)
         }
       >
-        {failed ? <KpiStale updatedAt={updatedAt} retry={() => void retry()} retrying={retrying} /> : null}
+        {failed ? <KpiStale updatedAt={updatedAt} timezone={data.timezone} retry={() => void retry()} retrying={retrying} /> : null}
       </KpiTile>
       <KpiTile
         label="Чаевые"

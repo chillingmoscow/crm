@@ -1,4 +1,4 @@
--- «Отметить приход»: поля приветствия в ответе workstation_check_in (миграция 475). Всё откатывается.
+-- «Отметить приход»: поля приветствия в ответе workstation_check_in (миграция 474). Всё откатывается.
 -- docker exec -i supabase_db_crm psql -U postgres -v ON_ERROR_STOP=1 < supabase/tests/station-check-in-greeting.sql
 begin;
 create function pg_temp.ok(ok boolean,what text) returns void language plpgsql as $f$
@@ -18,10 +18,11 @@ do $$begin
 end $$;
 
 -- Фикстура: заведение, где сейчас 00:xx (рабочий день с 09:00 — ещё вчерашний), станция w.
---   ul — опоздал: смена началась 16 мин 30 с назад (ПИН 5201), должность смены «QA мастер»;
---   ut — вовремя: смена через 10 минут (ПИН 5202), фото профиля;
+--   ul — опоздал: смена началась 16 мин 20 с назад (ПИН 5201), должность смены «QA мастер»;
+--        в профиле только photo_url — фото не отдаётся (как в «Смене сейчас», только avatar_url);
+--   ut — вовремя: смена началась 29 с назад — по округлению зарплаты 0 мин (ПИН 5202), фото профиля;
 --   un — без смены (ПИН 5203);
---   ec — подменный без учётной записи, смена началась 61,5 мин назад (ПИН 5204), должность в зарплате.
+--   ec — подменный без учётной записи, смена началась 40 с назад — 1 мин (ПИН 5204), должность в зарплате.
 do $$
 declare o uuid;a uuid;v uuid;r uuid;w uuid;h int;tz text;
  ul uuid:=gen_random_uuid();ut uuid:=gen_random_uuid();un uuid:=gen_random_uuid();ec uuid;pm uuid;begin
@@ -36,11 +37,11 @@ declare o uuid;a uuid;v uuid;r uuid;w uuid;h int;tz text;
  insert into public.roles(venue_id,name,code)values(v,'QA мастер','qa_greet_master')returning id into r;
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
   select u,'authenticated','authenticated','wsgr-'||u||'@qa.invalid','{}','{}',now(),now()from unnest(array[ul,ut,un])u;
- insert into public.profiles(id,first_name,last_name,gender,avatar_url,active_venue_id)values
-  (ul,'Кристина','Опоздавшая','female',null,v),(ut,'Никита','Вовремя','male','https://example.invalid/a.jpg',v),
-  (un,'Пётр','Безсмены','male',null,v)
+ insert into public.profiles(id,first_name,last_name,gender,avatar_url,photo_url,active_venue_id)values
+  (ul,'Кристина','Опоздавшая','female',null,'https://example.invalid/p.jpg',v),(ut,'Никита','Вовремя','male','https://example.invalid/a.jpg',null,v),
+  (un,'Пётр','Безсмены','male',null,null,v)
   on conflict(id)do update set first_name=excluded.first_name,last_name=excluded.last_name,gender=excluded.gender,
-   avatar_url=excluded.avatar_url,active_venue_id=excluded.active_venue_id;
+   avatar_url=excluded.avatar_url,photo_url=excluded.photo_url,active_venue_id=excluded.active_venue_id;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values
   (ul,v,r,'active','5201'),(ut,v,r,'active','5202'),(un,v,r,'active','5203');
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values
@@ -49,10 +50,10 @@ declare o uuid;a uuid;v uuid;r uuid;w uuid;h int;tz text;
   (a,v,'Сергей Подменный','Раннер',true,'5204')returning id into ec;
  insert into public.payroll_models(account_id,venue_id,name,role_name,basis)values(a,v,'QA разовая','Раннер','none')returning id into pm;
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)values
-  (v,ul,r,'QA опоздание',now()-interval '16 minutes 30 seconds',now()+interval '5 hours',true),
-  (v,ut,r,'QA вовремя',now()+interval '10 minutes',now()+interval '6 hours',true);
+  (v,ul,r,'QA опоздание',now()-interval '16 minutes 20 seconds',now()+interval '5 hours',true),
+  (v,ut,r,'QA вовремя',now()-interval '29 seconds',now()+interval '6 hours',true);
  insert into public.schedule_shifts(venue_id,payroll_employee_id,payroll_model_id,title,starts_at,ends_at,published)values
-  (v,ec,pm,'QA разовая',now()-interval '61 minutes 30 seconds',now()+interval '4 hours',true);
+  (v,ec,pm,'QA разовая',now()-interval '40 seconds',now()+interval '4 hours',true);
  insert into private.workstations(account_id,venue_id,name,approved_by,approved_at,key_hash,key_rotated_at)
   values(a,v,'QA стойка',o,now(),pg_temp.h('k'),now())returning id into w;
  perform set_config('test.w',w::text,true);
@@ -65,14 +66,14 @@ do $$declare r jsonb;again jsonb;begin
  perform pg_temp.ok((r->>'lateMinutes')::int=16,'late: lateMinutes=16, got '||r::text);
  perform pg_temp.ok(r->>'roleName'='QA мастер','late: role of shift');
  perform pg_temp.ok(r->>'fullName'='Кристина Опоздавшая','late: full name');
- perform pg_temp.ok(r->'avatarUrl'='null'::jsonb,'late: no avatar');
+ perform pg_temp.ok(r->'avatarUrl'='null'::jsonb,'late: photo_url is not the avatar');
  perform pg_temp.ok((r->>'shiftStartsAt')::timestamptz<now() and (r->>'shiftEndsAt')::timestamptz>now(),'late: shift times');
  perform pg_temp.ok(r->>'timezone' like 'Etc/GMT%','late: timezone');
  -- Повтор ПИНа — «уже», с теми же сменой и опозданием.
  again:=pg_temp.mark('5201');
  perform pg_temp.ok(again->>'status'='already' and (again->>'lateMinutes')::int=16 and again->>'shiftStartsAt'=r->>'shiftStartsAt',
   'already: same shift and lateness '||again::text);
- -- Вовремя: 0 минут, фото профиля.
+ -- Вовремя: 29 с после начала — 0 минут, фото профиля.
  r:=pg_temp.mark('5202');
  perform pg_temp.ok(r->>'status'='marked' and (r->>'lateMinutes')::int=0,'on time: lateMinutes=0 '||r::text);
  perform pg_temp.ok(r->>'avatarUrl'='https://example.invalid/a.jpg','on time: avatar');
@@ -80,9 +81,9 @@ do $$declare r jsonb;again jsonb;begin
  r:=pg_temp.mark('5203');
  perform pg_temp.ok(r->>'status'='marked' and r->'lateMinutes'='null'::jsonb and r->'shiftStartsAt'='null'::jsonb
   and r->'roleName'='null'::jsonb,'no shift: nulls '||r::text);
- -- Подменный: имя и должность из зарплаты, опоздание 61 мин, фото нет.
+ -- Подменный: имя и должность из зарплаты, 40 с — опоздание 1 мин (округление), фото нет.
  r:=pg_temp.mark('5204');
- perform pg_temp.ok(r->>'status'='marked' and (r->>'lateMinutes')::int=61 and r->>'roleName'='Раннер'
+ perform pg_temp.ok(r->>'status'='marked' and (r->>'lateMinutes')::int=1 and r->>'roleName'='Раннер'
   and r->>'fullName'='Сергей Подменный' and r->'avatarUrl'='null'::jsonb,'casual '||r::text);
  raise notice 'PASS: greeting fields';
 end $$;

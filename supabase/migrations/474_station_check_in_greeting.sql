@@ -2,12 +2,14 @@
 -- опозданием (макет docs/superpowers/specs/assets/2026-12-01-station-polish.html, вкладка
 -- «Отметка прихода»). Для него workstation_check_in отдаёт ещё:
 --   fullName      — имя и фамилия (инициалы, если фото нет);
---   avatarUrl     — фото профиля (у подменного без учётной записи — null);
+--   avatarUrl     — фото профиля, как в «Смене сейчас» (profiles.avatar_url; у подменного без
+--                   учётной записи — null);
 --   shiftStartsAt, shiftEndsAt, roleName — смена, которой засчитана отметка, и её должность
 --                   (как в «Смене сейчас», 471: должность смены, иначе должность в зарплате);
---   lateMinutes   — опоздание в минутах по правилу зарплаты и «Смены сейчас»
---                   (src/lib/workstation/home-shift.ts): floor((отметка − начало смены) / 1 мин),
---                   меньше минуты — 0. Отметка без смены — null.
+--   lateMinutes   — опоздание в минутах по правилу зарплаты (470, загрузка дня;
+--                   src/lib/payroll/discipline.ts): round((отметка − начало смены) / 1 мин), не меньше
+--                   0; опоздание — больше нуля (0:29 — вовремя, 0:30 — 1 мин). Так же считает
+--                   «Смена сейчас» (src/lib/workstation/home-shift.ts). Отметка без смены — null.
 -- Для «уже отметились» — то же по прежней отметке.
 --
 -- Тело — из 471 (последняя версия в main и открытых PR на 01.12.2026). Права те же: только
@@ -46,7 +48,7 @@ declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;begin
  -- Для приветствия: человек и смена отметки.
  select
    coalesce(nullif(trim(coalesce(pr.first_name,'')||' '||coalesce(pr.last_name,'')),''),e.name) as full_name,
-   coalesce(pr.avatar_url,pr.photo_url) as avatar,
+   pr.avatar_url as avatar,
    s.starts_at,s.ends_at,coalesce(ro.name,e.role_name) as role_name
   into x
   from public.payroll_employees e
@@ -62,7 +64,7 @@ declare t jsonb;w private.workstations;n integer;p record;r jsonb;x record;begin
   'shiftEndsAt',x.ends_at,
   'roleName',case when x.starts_at is not null then x.role_name end,
   'lateMinutes',case when x.starts_at is not null and r->>'markedAt' is not null then
-    greatest(0,floor(extract(epoch from ((r->>'markedAt')::timestamptz-x.starts_at))/60))::int end);
+    greatest(0,round(extract(epoch from ((r->>'markedAt')::timestamptz-x.starts_at))/60))::int end);
 end $$;
 revoke all on function public.workstation_check_in(uuid,text,text,text) from public,anon,authenticated;
 grant execute on function public.workstation_check_in(uuid,text,text,text) to service_role;
@@ -75,11 +77,11 @@ do $$declare o name;f text;tb text;begin
  foreach f in array array['public.workstation_touch(uuid,text,text,text,uuid)','private.ws_pin_people(uuid,text)',
   'private.ws_pin_fail(uuid,text)','private.ws_check_in_mark(uuid,uuid,uuid,boolean)','private.crm_hall_clock(uuid)'] loop
   if not has_function_privilege(o,f,'execute') then
-   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 475 под supabase_admin',o,f;end if;
+   raise exception 'Владелец workstation_check_in (%) не может вызвать %: применяйте 474 под supabase_admin',o,f;end if;
  end loop;
  foreach tb in array array['public.payroll_employees','public.profiles','public.schedule_shifts','public.roles'] loop
   if not has_table_privilege(o,tb,'select') then
-   raise exception 'Владелец workstation_check_in (%) не читает %: применяйте 475 под supabase_admin',o,tb;end if;
+   raise exception 'Владелец workstation_check_in (%) не читает %: применяйте 474 под supabase_admin',o,tb;end if;
  end loop;
  if has_function_privilege('anon','public.workstation_check_in(uuid,text,text,text)','execute')
    or has_function_privilege('authenticated','public.workstation_check_in(uuid,text,text,text)','execute')

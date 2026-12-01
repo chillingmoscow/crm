@@ -90,13 +90,13 @@ test("возврат уволенного: сброшенный базой за�
   assert.equal(restoredPinWarning("", null), null);
 });
 
-test("checkInStaffPins: должность, которая не выходит на смены, ПИН не требует", () => {
+test("checkInStaffPins: должность, которая не выходит на смены, ПИН не требует — если смен у человека нет", () => {
   const staff = [
     { user_id: "u1", terminal_pin: null, role_id: "barman" },
     { user_id: "u2", terminal_pin: null, role_id: "accountant" },
     { user_id: "u3", terminal_pin: "1234", role_id: null },
   ];
-  const pins = checkInStaffPins(staff, new Set(["accountant"]));
+  const pins = checkInStaffPins(staff, new Set(["accountant"]), new Set());
   assert.deepEqual([...pins.keys()], ["u1", "u3"]);
   const names = peopleWithoutPin({
     employees: [
@@ -108,5 +108,7 @@ test("checkInStaffPins: должность, которая не выходит �
     marks: () => true,
   });
   assert.deepEqual(names, ["Бармен"]);
-  assert.equal(checkInStaffPins(staff, new Set()).size, 3);
+  assert.equal(checkInStaffPins(staff, new Set(), new Set()).size, 3);
+  // Скрытой должности всё равно ставят смены — ПИН нужен.
+  assert.deepEqual([...checkInStaffPins(staff, new Set(["accountant"]), new Set(["u2"])).keys()], ["u1", "u2", "u3"]);
 });

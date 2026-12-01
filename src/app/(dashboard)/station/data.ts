@@ -70,6 +70,8 @@ export async function loadTasksBlock(): Promise<TasksBlockData> {
 
 export type MetricsBlockData = {
   metrics: DayMetrics;
+  /** Пояс заведения: «данные на HH:MM» по его часам. */
+  timezone: string;
   /** «+20% к прошлой пятнице»; null — сравнивать не с чем. */
   comparison: string | null;
   /** «Округление сумм» аккаунта. */
@@ -77,17 +79,19 @@ export type MetricsBlockData = {
 };
 
 export async function loadMetricsBlock(): Promise<MetricsBlockData> {
-  const [client, scale] = await Promise.all([createClient(), getActiveAccountAmountRoundingScale()]);
+  const [client, scale, day] = await Promise.all([createClient(), getActiveAccountAmountRoundingScale(), stationDay()]);
   // Пользовательский клиент: функция сама берёт заведение и рабочий день сессии станции.
   const { data, error } = await asLooseDb(client).rpc("station_home_metrics", {});
   if (error) throw new Error(error.message);
-  return { ...metricsSummary(data as StationMetricsRaw | null), scale };
+  return { ...metricsSummary(data as StationMetricsRaw | null), scale, timezone: day.timezone };
 }
 
 export type ShiftBlockData = {
   rows: ShiftRow[];
   /** Плитка «На смене»: сколько пришло, опоздало и ещё не пришло. */
   summary: ShiftSummary;
+  /** Пояс заведения: «данные на HH:MM» по его часам. */
+  timezone: string;
 };
 
 export async function loadShiftBlock(): Promise<ShiftBlockData> {
@@ -97,7 +101,7 @@ export async function loadShiftBlock(): Promise<ShiftBlockData> {
   // Статусы считаются на сервере в момент чтения: блок перечитывает себя раз в минуту.
   const raw = (data as StationShiftRaw[] | null) ?? [];
   const now = new Date();
-  return { rows: shiftRows(raw, now, day.timezone), summary: shiftSummary(raw, now) };
+  return { rows: shiftRows(raw, now, day.timezone), summary: shiftSummary(raw, now), timezone: day.timezone };
 }
 
 export type PayoutsBlockData = {

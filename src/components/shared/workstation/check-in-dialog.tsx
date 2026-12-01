@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogIcon, Dia
 import {
   CHECK_IN_EVENT,
   checkInGreeting,
-  isLate,
+  phraseSet,
   pickCheckInPhrase,
   type CheckInGreeting as Greeting,
   type CheckInResult,
@@ -63,6 +63,20 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
     timers.current.push(window.setTimeout(fn, ms));
   }, []);
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
+  // Автозакрытие приветствия: снимается, когда окно закрыли раньше (нажатием, Esc, крестиком).
+  const autoClose = useRef<number | null>(null);
+  const stopAutoClose = useCallback(() => {
+    if (autoClose.current !== null) window.clearTimeout(autoClose.current);
+    autoClose.current = null;
+  }, []);
+  useEffect(() => {
+    if (!open) stopAutoClose();
+  }, [open, stopAutoClose]);
+  useEffect(() => stopAutoClose, [stopAutoClose]);
+  const closeNow = useCallback(() => {
+    stopAutoClose();
+    close();
+  }, [close, stopAutoClose]);
 
   const submit = useCallback(
     async (value: string) => {
@@ -76,12 +90,16 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
       }
       if (outcome.ok) {
         const data = outcome.data;
-        const phrase = pickCheckInPhrase(data.gender, isLate(data), lastPhrase);
+        const phrase = pickCheckInPhrase(data.gender, phraseSet(data), lastPhrase);
         if (data.status === "marked") lastPhrase = phrase;
         setResult({ data, greeting: checkInGreeting(data, phrase) });
         // «Смена сейчас» перечитывает себя сразу.
         window.dispatchEvent(new Event(CHECK_IN_EVENT));
-        later(GREETING_MS, close);
+        stopAutoClose();
+        autoClose.current = window.setTimeout(() => {
+          autoClose.current = null;
+          close();
+        }, GREETING_MS);
         return;
       }
       setError(outcome.error);
@@ -92,7 +110,7 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
         setBusy(false);
       });
     },
-    [close, later, setBusy, setPin],
+    [close, later, setBusy, setPin, stopAutoClose],
   );
 
   const press = useCallback(
@@ -143,10 +161,21 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
       {/* Приветствие встаёт на место заголовка и клавиатуры в той же клетке сетки: высота окна не прыгает. */}
       <div className="grid [&>*]:col-start-1 [&>*]:row-start-1">
         <div className={result ? "invisible" : undefined} aria-hidden={!!result || undefined}>
+          {/* Пока на экране приветствие, заголовок окна — его «Привет, …!»; здесь остаётся
+              только место той же высоты. */}
           <DialogHeader>
             <DialogIcon tone="default" icon={UserCheck} />
-            <DialogTitle>Отметить приход</DialogTitle>
-            <DialogDescription>Введите свой ПИН — тот же, что на кассе</DialogDescription>
+            {result ? (
+              <>
+                <p className="text-[18px] font-semibold leading-tight tracking-tight">Отметить приход</p>
+                <p className="text-sm leading-normal">Введите свой ПИН — тот же, что на кассе</p>
+              </>
+            ) : (
+              <>
+                <DialogTitle>Отметить приход</DialogTitle>
+                <DialogDescription>Введите свой ПИН — тот же, что на кассе</DialogDescription>
+              </>
+            )}
           </DialogHeader>
           <div className="mt-4 flex flex-col items-center">
             <PinDots length={pin.length} error={shake} gather={null} hidden={false} />
@@ -156,7 +185,7 @@ function CheckInContent({ open, close }: { open: boolean; close: () => void }) {
             <PinKeypad pressed={pressed} disabled={busy} onKey={press} />
           </div>
         </div>
-        {result && <CheckInGreeting result={result.data} greeting={result.greeting} onClose={close} />}
+        {result && <CheckInGreeting result={result.data} greeting={result.greeting} onClose={closeNow} />}
       </div>
     </DialogContent>
   );

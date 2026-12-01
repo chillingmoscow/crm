@@ -44,11 +44,27 @@ export function KpiTileSkeleton({ label, className }: { label: string; className
   );
 }
 
-/** Данные плиток показаны на момент последнего удачного обновления — тихая строка с повтором. */
-export function KpiStale({ updatedAt, retry, retrying }: { updatedAt: Date; retry: () => void; retrying: boolean }) {
+/**
+ * Данные плиток показаны на момент последнего удачного обновления — тихая строка с повтором.
+ * Время — по часам заведения (`timezone`), как всё на станции.
+ */
+export function KpiStale({
+  updatedAt,
+  timezone,
+  retry,
+  retrying,
+}: {
+  updatedAt: Date;
+  timezone: string;
+  retry: () => void;
+  retrying: boolean;
+}) {
+  const time = new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timezone }).format(
+    updatedAt,
+  );
   return (
     <p role="status" className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-      Не обновилось, данные на {updatedAt.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })} ·{" "}
+      Не обновилось, данные на {time} ·{" "}
       <button
         type="button"
         disabled={retrying}

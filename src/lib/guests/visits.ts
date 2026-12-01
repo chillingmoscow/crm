@@ -206,3 +206,17 @@ export function groupVisitsByMonth(visits: GuestVisit[]): { key: string; title: 
   }
   return groups;
 }
+
+/**
+ * «Последний» в сводке страницы гостя — то же правило, что «Последний визит» в списке гостей
+ * и в «Резервах»: самая поздняя из дат — визит по резерву (сегодняшний тоже), чек Quick
+ * Resto, «Последний визит» из Notion. `pastVisit` — прошлый визит по этому правилу (раньше
+ * сегодняшнего рабочего дня, `GuestDetail.lastVisit`), резервы добавляют сегодняшний.
+ * Даты — `YYYY-MM-DD`; null — визитов нет.
+ */
+export function latestVisitDate(pastVisit: string | null | undefined, summary: Pick<GuestVisitSummary, "lastVisit"> | null): string | null {
+  const own = summary?.lastVisit?.businessDate ?? null;
+  const past = pastVisit ?? null;
+  if (!own || !past) return own ?? past;
+  return own > past ? own : past;
+}

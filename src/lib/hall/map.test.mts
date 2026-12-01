@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayGuestIds, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
+import { dayGuestIds, guestVisitsText, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -198,4 +198,11 @@ test("фото и прошлый визит гостей дня: один спи
   assert.equal(next.reservations[3].guest?.photoUrl, null);
   assert.equal(next.reservations[3].guest?.lastVisit, null);
   assert.equal(withGuestExtras(d, new Map()), d);
+});
+
+test("guestVisitsText: визиты по резервам, «новый гость» только если нигде не бывал", () => {
+  assert.equal(guestVisitsText({ visits: 3, isNew: false }), "3\u00a0визита");
+  assert.equal(guestVisitsText({ visits: 0, isNew: true }), "новый гость");
+  // Резервов нет, но был по чеку Quick Resto или в Notion — не «новый».
+  assert.equal(guestVisitsText({ visits: 0, isNew: false }), "бывал у нас");
 });

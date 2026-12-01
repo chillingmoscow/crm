@@ -33,7 +33,7 @@ import {
   scheduleNativeFinance,
   processNativeFinance,
 } from "@/lib/finance/native-sync";
-import { scheduleGuestReads, processGuestRead } from "@/lib/guests/sync";
+import { scheduleGuestReads, processGuestRead, hasManualGuestRead } from "@/lib/guests/sync";
 import { scheduleSupplies, processSupplyRead } from "@/lib/supplies/sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
@@ -41,6 +41,10 @@ import { processGuestQrStats } from "@/lib/guests/qr-stats";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+/** Ручное «Обновить базу» гостей вне ротации: если его ход занял дольше, полоса тика не
+ * запускается и ротация не сдвигается (как после синка номенклатуры) — тик укладывается
+ * в maxDuration, ни одна очередь не теряет свой ход. */
+const MANUAL_GUEST_BUDGET_MS = 20000;
 export async function POST(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret)
@@ -90,6 +94,8 @@ export async function POST(request: NextRequest) {
       nativeFinanceErrors = 0,
       guestSlices = 0,
       guestErrors = 0,
+      guestManualSlices = 0,
+      guestManualErrors = 0,
       supplySlices = 0,
       supplyErrors = 0,
       supplyPending = 0,
@@ -173,10 +179,34 @@ export async function POST(request: NextRequest) {
         error instanceof Error ? error.message : error,
       );
     }
+    // «Обновить базу» гостей, нажатое владельцем, — вне ротации полос: одна часть чтения
+    // (или сохранения) в этом тике, не дожидаясь полосы 8 (до 12 тиков). Потом — полоса
+    // по очереди, если хватает времени тика: другие очереди не голодают, пока идёт ручное
+    // чтение. Пока синк номенклатуры занимает тик, ручное чтение ждёт следующего.
+    let manualBusy = false;
+    if (!nomenclatureBusy) {
+      const manualStarted = Date.now();
+      try {
+        if (await hasManualGuestRead()) {
+          const r = await processGuestRead({ manual: true });
+          if (!r.idle) {
+            guestManualSlices++;
+            if (r.error) guestManualErrors++;
+          }
+        }
+      } catch (error) {
+        guestManualErrors++;
+        console.error(
+          "[guest-read] ручное чтение гостей:",
+          error instanceof Error ? error.message : error,
+        );
+      }
+      manualBusy = Date.now() - manualStarted > MANUAL_GUEST_BUDGET_MS;
+    }
     // Give each queue its scheduled turn, with at most one active provider
     // workload per tick. Shifts can use a turn whose assigned queue is idle.
     let lane = -1;
-    if (!nomenclatureBusy) {
+    if (!nomenclatureBusy && !manualBusy) {
       const rotation = await asLooseDb(createAdminClient()).rpc(
         "sales_next_worker_lane",
       );
@@ -370,7 +400,7 @@ export async function POST(request: NextRequest) {
       dishPhotoRuns, dishPhotoErrors,
       guestQrRuns, guestQrErrors,
     ].some(Boolean);
-    if (!nomenclatureBusy && (lane === 0 || !otherWork)) {
+    if (!nomenclatureBusy && !manualBusy && (lane === 0 || !otherWork)) {
       while (Date.now() - started < 25000 && slices < 100) {
         const r = await runOneSlice();
         if (r.idle) break;
@@ -403,6 +433,8 @@ export async function POST(request: NextRequest) {
       nativeFinanceErrors,
       guestSlices,
       guestErrors,
+      guestManualSlices,
+      guestManualErrors,
       supplySlices,
       supplyErrors,
       supplyPending,

@@ -5,10 +5,9 @@ import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState,
 import { Footprints, Instagram, MessageCircle, Phone, Send } from "lucide-react";
 import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { countRu } from "@/lib/format/plural";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
-import type { HallDayReservation } from "@/lib/hall/map";
+import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
 import { LIST_GROUP_TITLE, listGroup, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
@@ -62,8 +61,6 @@ export const CHANNEL: Record<Channel, { label: string; icon: ReactNode }> = {
   instagram: { label: "Instagram", icon: <Instagram /> },
   walk_in: { label: "Без резерва", icon: <Footprints /> },
 };
-
-const visitsText = (n: number) => countRu(n, "визит", "визита", "визитов");
 
 type ListActions = {
   /** Ширина экрана позволяет действия (≥ 768px, после гидратации). */
@@ -199,7 +196,7 @@ const COLUMN_DEFS: ColumnDef<HallDayReservation>[] = [
       const r = row.original;
       const g = r.guest;
       const sub = g
-        ? [g.phone && formatPhoneDisplay(g.phone), g.stats.visits ? visitsText(g.stats.visits) : "новый гость"].filter(Boolean).join(" · ")
+        ? [g.phone && formatPhoneDisplay(g.phone), guestVisitsText(g.stats)].filter(Boolean).join(" · ")
         : "—";
       // «Часто опаздывает» — первым во второй строке (как «обычно опаздывает» на карточке
       // стола): в узкой колонке бейдж рядом с именем съедал само имя.

@@ -306,11 +306,18 @@ grant execute on function public.crm_guest_manual_pending() to service_role;
 --  saving — сколько из total сохранено (фаза publish);
 --  retryAt — задание ждёт повтора после сбоя;
 --  finishedAt — когда закончилось (state done или error)}.
+-- timezone — пояс заведения (время «В очереди с …» / «Готово …» показывается по нему).
+-- qrStats — чтение статистики клиентов Quick Resto (полоса 11, идёт только при включённом
+--  автообновлении): {dated — у скольких клиентов прочитана дата регистрации;
+--  checksPhase — backfill (первый полный проход чеков идёт) | incremental (дочитывание) | null
+--   (чеки ещё не читались); checksRead — строк накоплений прочитано в текущем проходе;
+--  checksFullAt — когда закончился первый полный проход}.
 -- Читаются только нужные колонки: payload задания (весь ответ Quick Resto) не
 -- разворачивается, кроме длины списка при сохранении.
 create or replace function public.crm_guest_configuration(p_venue uuid) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);versions jsonb;src_groups jsonb;src_checked timestamptz;src_rows integer;
- j_id uuid;j_state text;j_phase text;j_cursor integer;j_error text;j_created timestamptz;j_updated timestamptz;j_manual boolean;j_started boolean;j_retry timestamptz;j_total integer;live boolean;begin
+ j_id uuid;j_state text;j_phase text;j_cursor integer;j_error text;j_created timestamptz;j_updated timestamptz;j_manual boolean;j_started boolean;j_retry timestamptz;j_total integer;live boolean;
+ tz text;q_dated bigint;q_phase text;q_read integer;q_full timestamptz;begin
  if not public.is_account_owner(a) then raise exception 'Правила гостей изменяет владелец';end if;
  select coalesce(jsonb_agg(to_jsonb(r)order by version desc),'[]') into versions from(select id,version,config,reason,actor_name,created_at from private.crm_guest_rules where account_id=a and venue_id=p_venue order by version desc limit 1000)r;
  if jsonb_array_length(versions)>=1000 then raise exception 'Не удалось подтвердить полную историю правил';end if;
@@ -320,7 +327,13 @@ declare a uuid:=private.crm_guest_scope(p_venue);versions jsonb;src_groups jsonb
   into j_id,j_state,j_phase,j_cursor,j_error,j_created,j_updated,j_manual,j_started,j_retry,j_total
   from private.crm_guest_jobs q where q.account_id=a and q.venue_id=p_venue order by q.created_at desc,q.id desc limit 1;
  live:=j_state in('pending','running');
+ select c.tz into tz from private.crm_hall_clock(p_venue) c;
+ select count(*) filter(where st.created_read_at is not null) into q_dated from private.crm_guest_qr_stats st where st.account_id=a and st.venue_id=p_venue;
+ select r.phase,r.read_offset,r.full_read_at into q_phase,q_read,q_full
+  from private.crm_guest_qr_accrual_reads r where r.account_id=a and r.venue_id=p_venue;
  return jsonb_build_object('venueId',p_venue,'versions',versions,'groups',coalesce(src_groups,'[]'),'checkedAt',src_checked,'rows',coalesce(src_rows,0),
+  'timezone',tz,
+  'qrStats',jsonb_build_object('dated',coalesce(q_dated,0),'checksPhase',q_phase,'checksRead',q_read,'checksFullAt',q_full),
   'job',case when j_id is null then null else jsonb_build_object('state',j_state,'phase',j_phase,'cursor',j_cursor,'error',j_error,
    'manual',j_manual,'queuedAt',j_created,'started',j_started,
    'read',case when live and j_phase in('first','verify') then j_cursor end,

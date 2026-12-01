@@ -254,6 +254,22 @@ export type GuestConfiguration = {
     /** Когда закончилось (state done или error). */
     finishedAt: string | null;
   } | null;
+  /** Пояс заведения: время задания («В очереди с 21:46», «Готово 21:56») — по нему. Нет — пояс браузера. */
+  timezone?: string | null;
+  /**
+   * Статистика клиентов Quick Resto (читается в фоне, только при автообновлении); нет — сборка
+   * базы раньше миграции 469.
+   */
+  qrStats?: {
+    /** У скольких клиентов прочитана дата регистрации. */
+    dated: number;
+    /** backfill — идёт первый полный проход чеков; incremental — дочитывание; null — чеки ещё не читались. */
+    checksPhase: "backfill" | "incremental" | null;
+    /** Строк накоплений прочитано в текущем проходе. */
+    checksRead: number | null;
+    /** Когда закончился первый полный проход чеков. */
+    checksFullAt: string | null;
+  };
   groups: { id: number; title: string; discountPercent: number }[];
   versions: {
     id: string;

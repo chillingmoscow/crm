@@ -4,8 +4,9 @@ import { SummaryAction, SummaryCard, SummaryRow, SummaryStat } from "@/component
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateCell } from "@/lib/format/date";
 import { originGroups, plural } from "@/lib/guests/card";
+import { quickRestoCustomerUrl } from "@/lib/guests/qr-link";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
-import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
+import { latestVisitDate, type GuestVisitSummary, type GuestVisits } from "@/lib/guests/visits";
 import { shortDate } from "../../_components/guest-ui";
 
 const originNames: Record<GuestOrigin["source"], string> = {
@@ -74,6 +75,8 @@ export function GuestAside({
   onOpenVisits: () => void;
   onOpenHistory: () => void;
 }) {
+  const lastVisit = latestVisitDate(guest.lastVisit, summary);
+  const qrUrl = guest.qrId != null ? quickRestoCustomerUrl(guest.qrId) : null;
   return (
     <>
       {visits === null ? (
@@ -94,9 +97,7 @@ export function GuestAside({
                 />
               </div>
               <dl className="flex flex-col gap-2 border-t pt-3">
-                <SummaryRow label="Последний">
-                  {summary.lastVisit ? shortDate(summary.lastVisit.businessDate) : "—"}
-                </SummaryRow>
+                <SummaryRow label="Последний">{lastVisit ? shortDate(lastVisit) : "—"}</SummaryRow>
                 <SummaryRow label="Ближайший резерв">
                   {summary.next ? `${shortDate(summary.next.businessDate)}, ${summary.next.time}` : "—"}
                 </SummaryRow>
@@ -115,6 +116,14 @@ export function GuestAside({
                   <SummaryRow label="Обычно бывает">{guest.usualTime.replace(/^обычно /, "")}</SummaryRow>
                 )}
               </dl>
+            </>
+          ) : lastVisit ? (
+            // Резервов не было, но гость бывал: чек Quick Resto или визит из Notion.
+            <>
+              <dl className="flex flex-col gap-2">
+                <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
+              </dl>
+              <p className="text-[13px] text-muted-foreground">Резервов пока не было</p>
             </>
           ) : (
             <p className="text-[13px] text-muted-foreground">Визитов пока не было</p>
@@ -184,7 +193,7 @@ export function GuestAside({
         updatedByName={null}
         extraRows={[
           ...sourceRows(guest),
-          ...(guest.qrId != null ? [{ label: "ID в Quick Resto", value: String(guest.qrId) }] : []),
+          ...(guest.qrId != null ? [{ label: "ID в Quick Resto", value: String(guest.qrId), href: qrUrl }] : []),
         ]}
       />
     </>

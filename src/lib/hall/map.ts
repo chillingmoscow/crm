@@ -1,3 +1,4 @@
+import { countRu } from "../format/plural.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
@@ -115,6 +116,16 @@ export const OFTEN_LATE_MIN_VISITS = 3;
 /** «Часто опаздывает»: не меньше 3 визитов и опоздания в 30 % из них. */
 export function isOftenLate(visits: number, late: number): boolean {
   return visits >= OFTEN_LATE_MIN_VISITS && late / visits >= 0.3;
+}
+
+/**
+ * Подпись о визитах гостя в поиске и «Списке»: «3 визита» — по нашим резервам; «новый
+ * гость» — нигде не бывал (ни резервов, ни чеков Quick Resto, ни визита в Notion); «бывал
+ * у нас» — резервов нет, но есть чек Quick Resto или визит из Notion.
+ */
+export function guestVisitsText(stats: Pick<HallGuest["stats"], "visits" | "isNew">): string {
+  if (stats.visits > 0) return countRu(stats.visits, "визит", "визита", "визитов");
+  return stats.isNew ? "новый гость" : "бывал у нас";
 }
 
 /**

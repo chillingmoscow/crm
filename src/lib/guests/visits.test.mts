@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   filterVisits,
   groupVisitsByMonth,
+  latestVisitDate,
   parseGuestVisits,
   summarizeVisits,
 } from "./visits.ts";
@@ -97,4 +98,16 @@ test("months: группы по рабочей дате, свежие первы
   const g = groupVisitsByMonth(sample.visits);
   assert.deepEqual(g.map((x) => x.title), ["Декабрь 2026", "Ноябрь 2026", "Октябрь 2026"]);
   assert.equal(g[1].visits.length, 3);
+});
+
+test("latestVisitDate: самая поздняя из прошлого визита (чек, Notion) и резервов", () => {
+  const at = (businessDate: string) => ({ lastVisit: { businessDate } as never });
+  assert.equal(latestVisitDate(null, null), null);
+  assert.equal(latestVisitDate("2026-10-01", null), "2026-10-01");
+  assert.equal(latestVisitDate(undefined, at("2026-11-20")), "2026-11-20");
+  // Сегодняшняя посадка позже прошлого визита — показываем её, как список гостей.
+  assert.equal(latestVisitDate("2026-11-20", at("2026-12-01")), "2026-12-01");
+  // Чек Quick Resto позже последнего резерва.
+  assert.equal(latestVisitDate("2026-11-25", at("2026-11-01")), "2026-11-25");
+  assert.equal(latestVisitDate("2026-11-25", { lastVisit: null }), "2026-11-25");
 });

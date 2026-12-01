@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { AtSign, Car, Heart, Mail, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
 import { MultiOptionPicker } from "@/components/shared/multi-option-picker";
 import { Button } from "@/components/ui/button";
@@ -66,17 +66,19 @@ function birthdayIso(d: Draft): string {
 type SetDraft = (fn: (d: Draft) => Draft) => void;
 const NONE = "__none";
 
-function Field({ label, hint, error, id, children }: {
+function Field({ label, hint, error, id, className, children }: {
   label: string;
   hint?: string;
   /** Ошибка у поля — красной строкой вместо подсказки. */
   error?: string | null;
   /** id поля ввода: подпись становится `<label htmlFor>`. */
   id?: string;
+  /** Место в сетке раздела (например, на две строки). */
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2 text-sm">
+    <div className={cn("flex min-w-0 flex-col gap-2 text-sm", className)}>
       {id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
       {children}
       {error ? (
@@ -86,6 +88,42 @@ function Field({ label, hint, error, id, children }: {
       )}
     </div>
   );
+}
+
+/**
+ * Многострочное поле, которое растёт по тексту (без прокрутки внутри) и занимает свободную
+ * высоту своей ячейки: в анкете на странице «Место работы» стоит рядом с «Типом личности» и
+ * «Хобби» на две строки сетки. Высота по тексту — `min-height`, остальное добирает `flex-1`.
+ */
+function fitTextarea(el: HTMLTextAreaElement | null) {
+  // Скрытая вкладка: мерить нечего — посчитаем, когда поле покажется (ResizeObserver ниже).
+  if (!el || el.offsetWidth === 0) return;
+  // Мерим высоту текста без растяжения ячейкой: на миг — нулевая высота без flex-grow.
+  el.style.minHeight = "";
+  el.style.flexGrow = "0";
+  el.style.height = "0px";
+  const height = el.scrollHeight + el.offsetHeight - el.clientHeight;
+  el.style.height = "";
+  el.style.flexGrow = "";
+  el.style.minHeight = `${height}px`;
+}
+function GrowingTextarea({ className, value, ...props }: ComponentPropsWithoutRef<typeof Textarea>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => fitTextarea(ref.current), [value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // Ширина меняет перенос строк — высоту по тексту считаем заново (только при смене ширины).
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitTextarea(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return <Textarea {...props} ref={ref} value={value} rows={2} className={cn("min-h-[80px] flex-1", className)} />;
 }
 
 /** Один вариант из списка; «—» — не указано. Старое значение не из списка остаётся в списке. */
@@ -543,13 +581,15 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
       {show("about") && (
       <Section title={layout === "page" ? "Анкета" : "О госте"}>
         <Cols>
+          {/* Сначала поля-списки, затем «Тип личности» и «Хобби» (растут чипами), а справа от
+              них — «Место работы» на две строки сетки: длинный текст виден целиком. */}
           <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
-          <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
-          <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
-          <Field label="Место работы" id="guest-work">
-            <Input id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
-          </Field>
           <OneOf label="Перемещения" value={draft.mobility} options={GUEST_MOBILITY} onChange={(v) => set("mobility", v)} />
+          <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
+          <Field label="Место работы" id="guest-work" className="sm:row-span-2">
+            <GrowingTextarea id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
+          </Field>
+          <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
         </Cols>
       </Section>
       )}

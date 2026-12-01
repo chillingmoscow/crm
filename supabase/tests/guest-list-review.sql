@@ -280,6 +280,21 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if c->>'state' is distinct from 'pending' or not (c->>'manual')::boolean or c->>'queuedAt' is null or (c->>'started')::boolean
   or c->>'read' is distinct from '0' or c->>'total' is distinct from '4' or c->'saving'<>'null' or c->'finishedAt'<>'null' then raise exception 'queued job: %',c;end if;
  if not public.crm_guest_manual_pending() then raise exception 'manual job not pending';end if;
+ -- Пояс заведения и статистика клиентов Quick Resto: даты регистрации и проход чеков.
+ -- В подтранзакции: данные статистики нужны проверкам ниже, здесь они меняются и откатываются.
+ begin
+  delete from private.crm_guest_qr_stats where venue_id=va;
+  delete from private.crm_guest_qr_accrual_reads where venue_id=va;
+  c:=public.crm_guest_configuration(va);
+  if c->>'timezone' is null or c->'qrStats'->>'dated' is distinct from '0' or c->'qrStats'->'checksPhase'<>'null' then raise exception 'qr stats before reads: %',c->'qrStats';end if;
+  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,created_read_at) values(a,va,1,now()),(a,va,2,now()),(a,va,3,null);
+  insert into private.crm_guest_qr_accrual_reads(venue_id,account_id,phase,read_offset) values(va,a,'backfill',1500);
+  c:=public.crm_guest_configuration(va)->'qrStats';
+  if c->>'dated' is distinct from '2' or c->>'checksPhase' is distinct from 'backfill' or c->>'checksRead' is distinct from '1500' or c->'checksFullAt'<>'null' then raise exception 'qr stats: %',c;end if;
+  raise exception 'qa-qr-stats-rollback';
+ exception when raise_exception then
+  if sqlerrm<>'qa-qr-stats-rollback' then raise;end if;
+ end;
  -- Только ручные: задание B не берётся; без ограничения ручное — первым, хотя B раньше.
  x:=public.crm_guest_claim(true);
  if x->>'id' is distinct from j::text then raise exception 'manual claim: %',x->>'id';end if;

@@ -15,12 +15,11 @@ import { tableFit } from "@/lib/hall/capacity";
 import { friendChipText, friendLine, friendsInHall, seatsText, type FriendInHall } from "@/lib/hall/friends";
 import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
-import type { GuestHit } from "@/lib/hall/map";
+import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
 import { tableState } from "@/lib/hall/status";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
-import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { reservationCommand, searchGuests } from "./hall-actions";
 import { useHall } from "./hall-context";
@@ -396,8 +395,6 @@ function Note({ warn = false, icon, children }: { warn?: boolean; icon: ReactNod
   );
 }
 
-const visitsText = (g: GuestHit) => (g.stats.visits ? countRu(g.stats.visits, "визит", "визита", "визитов") : "новый гость");
-
 /**
  * Поиск гостя по телефону или имени (`searchGuests`, от 2 символов). Enter —
  * первый найденный по тому, что сейчас в поле (пока ответ на новый ввод не
@@ -477,7 +474,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
                     <GuestMarks guest={g} />
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {[g.phone && formatPhoneDisplay(g.phone), visitsText(g)].filter(Boolean).join(" · ")}
+                    {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats)].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {g.flags.oftenLate && (
@@ -505,7 +502,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
           <GuestMarks guest={guest} />
         </div>
         <div className="truncate text-xs text-muted-foreground">
-          {[guest.phone && formatPhoneDisplay(guest.phone), visitsText(guest), guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group]
+          {[guest.phone && formatPhoneDisplay(guest.phone), guestVisitsText(guest.stats), guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group]
             .filter(Boolean)
             .join(" · ")}
         </div>

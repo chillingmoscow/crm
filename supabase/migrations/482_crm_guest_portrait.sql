@@ -303,8 +303,9 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  select b.guest_id,jsonb_build_object(
   'visits12m',b.v12,'avgCheck12m',ac.a,'items',coalesce(it.j,'[]'::jsonb),'loves',coalesce(lo.j,'[]'::jsonb),
   'arrivals',coalesce(ar.j,'[]'::jsonb),'tables',coalesce(tb.j,'[]'::jsonb),'lastVisits',coalesce(lv.j,'[]'::jsonb),
-  'firstVisit',b.first_visit,'came',b.came)
+  'firstVisit',b.first_visit,'came',b.came,'checks12m',coalesce(ck.n,0))
  from base b
+ left join(select y.guest_id,count(*) filter(where y.d>y1)::integer n from cday y group by y.guest_id) ck on ck.guest_id=b.guest_id
  left join ac on ac.guest_id=b.guest_id left join items it on it.guest_id=b.guest_id left join loves lo on lo.guest_id=b.guest_id
  left join arrivals ar on ar.guest_id=b.guest_id left join tables tb on tb.guest_id=b.guest_id left join lv on lv.guest_id=b.guest_id
  where p_guests is null or b.guest_id=any(p_guests);
@@ -323,10 +324,14 @@ revoke all on function private.crm_guest_portrait_brief(jsonb) from public,anon,
 -- 5. Портрет гостя в карточке. Права — как у карточки (crm_guest_detail): видит гостя —
 -- видит портрет; суммы (avgCheck12m, total визита) — только с правом на подробности. Гость
 -- без визитов — пустой портрет; объединённая карточка — портрет оставшейся. dayStart —
--- час начала рабочего дня (для usualTimeText). metrics — {visitsTotal, firstVisit} из
--- метрик 481 (все источники, и чеки накоплений Quick Resto, и «Последний визит» Notion —
--- те же числа, от которых считается статус): «Приходили» и «Первый» в сводке карточки;
--- null — гость ещё не посчитан.
+-- час начала рабочего дня (для usualTimeText). checks12m — дней с чеками за 12 месяцев
+-- («Пока нет визитов с чеками за год» — только при 0). metrics — из метрик 481 (все
+-- источники, и чеки накоплений Quick Resto, и «Последний визит» Notion — те же числа, от
+-- которых считается статус): visitsTotal, firstVisit («Приходили» и «Первый» в сводке),
+-- visits12m, visits90d, visitsPrev90d (тренд у «Визитов за год», окно — trendDays порогов
+-- заведения), avgCheck12m, avgCheck90d (тренд у «Среднего чека»; только с правом на
+-- подробности) и пороги «Ходит реже» trendDays, trendRatio, trendMin; null — гость ещё не
+-- посчитан.
 create or replace function public.crm_guest_portrait_get(p_venue uuid,p_guest uuid) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_permission('crm.view_guest_details');p jsonb;ds integer;live uuid;mt jsonb;begin
  -- Объединённая карточка — портрет оставшейся (визиты и чеки уже у неё).
@@ -334,13 +339,17 @@ declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_pe
  if live is null then raise exception 'Гость недоступен';end if;
  select x.portrait into p from private.crm_guest_portrait(a,p_venue,array[live]) x where x.guest_id=live;
  p:=coalesce(p,jsonb_build_object('visits12m',0,'avgCheck12m',null,'items','[]'::jsonb,'loves','[]'::jsonb,'arrivals','[]'::jsonb,
-  'tables','[]'::jsonb,'lastVisits','[]'::jsonb,'firstVisit',null,'came',0));
+  'tables','[]'::jsonb,'lastVisits','[]'::jsonb,'firstVisit',null,'came',0,'checks12m',0));
  if not detailed then
   p:=(p-'avgCheck12m')||jsonb_build_object('lastVisits',coalesce((select jsonb_agg(e-'total' order by n) from jsonb_array_elements(p->'lastVisits') with ordinality x(e,n)),'[]'::jsonb));
  end if;
  select c.day_start into ds from private.crm_hall_clock(p_venue) c;
- select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit) into mt
-  from private.crm_guest_metrics m where m.venue_id=p_venue and m.guest_id=live and m.account_id=a;
+ select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit,'visits12m',m.visits_12m,
+   'visits90d',m.visits_90d,'visitsPrev90d',m.visits_prev_90d,'avgCheck12m',m.avg_check_12m,'avgCheck90d',m.avg_check_90d,
+   'trendDays',r->'trendDays','trendRatio',r->'trendRatio','trendMin',r->'trendMin') into mt
+  from private.crm_guest_metrics m cross join private.crm_guest_status_rules(p_venue) r
+  where m.venue_id=p_venue and m.guest_id=live and m.account_id=a;
+ if not detailed and mt is not null then mt:=mt-array['avgCheck12m','avgCheck90d'];end if;
  return p||jsonb_build_object('dayStart',ds,'metrics',mt);
 end $$;
 revoke all on function public.crm_guest_portrait_get(uuid,uuid) from public,anon,service_role;

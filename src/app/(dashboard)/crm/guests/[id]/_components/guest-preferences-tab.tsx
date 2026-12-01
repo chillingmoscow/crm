@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { formatRub } from "@/components/shared/money";
 import { NOTION_PREF_KEYS } from "@/lib/guests/types";
 import {
-  PORTRAIT_NOTION_KEYS,
-  portraitHidesNotion,
+  portraitCheckTrend,
+  portraitHiddenNotionKeys,
   portraitShareText,
   portraitTableText,
   portraitUsualTime,
+  portraitVisitTrend,
   type GuestPortrait,
 } from "@/lib/guests/portrait";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
@@ -24,8 +25,9 @@ import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
  * на подробности. Ниже — то, что собирается из резервов (кальян, приставка и VIP,
  * пожелания); миксы и крепость добавит Telegram-бот. Отметки «Из Notion» — временные, со
  * страниц прежней базы: только чтение, но устаревшее значение или строку можно убрать
- * (с правом менять гостей; блока нет, если пусто). «Любимые зоны» и «Время посещения» из
- * Notion скрываются, как только в портрете есть столы или время (решение R3).
+ * (с правом менять гостей; блока нет, если пусто). «Любимые зоны» из Notion скрываются,
+ * как только в портрете есть столы, «Время посещения» — как только есть «Обычно приходит»
+ * (решение R3).
  */
 
 function Chips({ items }: { items: string[] }) {
@@ -64,6 +66,15 @@ function PortraitSection({
     const usual = portraitUsualTime(portrait);
     const year = visits12m ?? portrait.visits12m;
     const tastes = portrait.items.length > 0 || portrait.loves.length > 0;
+    const m = portrait.metrics;
+    // Тренды — по метрикам гостя: визиты — правило «Ходит реже» заведения, чек — ±20% к году.
+    const visitTrend = portraitVisitTrend(m);
+    const checkTrend = canDetails ? portraitCheckTrend(m) : null;
+    const trendMark = (text: string, tip: string) => (
+      <span className="text-[13px] text-muted-foreground" data-tip={tip}>
+        {text}
+      </span>
+    );
     const rows = [
       ...(portrait.items.length > 0
         ? [
@@ -86,7 +97,15 @@ function PortraitSection({
             </Row>,
           ]
         : []),
-      ...(!tastes ? [<div key="no-checks">{quiet("Пока нет визитов с чеками за год")}</div>] : []),
+      // Чеков за год нет — так и пишем; чеки есть, а позиций нет (всё «не считать заказом» или
+      // позиции без названия в номенклатуре) — набираются.
+      ...(!tastes
+        ? [
+            <div key="no-tastes">
+              {quiet(portrait.checks12m > 0 ? "Позиции по чекам пока не набрались" : "Пока нет визитов с чеками за год")}
+            </div>,
+          ]
+        : []),
       ...(usual
         ? [
             <Row key="usual" label="Обычно приходит">
@@ -104,14 +123,27 @@ function PortraitSection({
       ...(year > 0
         ? [
             <Row key="year" label="Визитов за год">
-              <span className="text-sm tabular-nums">{year}</span>
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-sm tabular-nums">{year}</span>
+                {visitTrend &&
+                  m &&
+                  trendMark(
+                    visitTrend === "less" ? "реже, чем раньше" : "чаще, чем раньше",
+                    `За последние ${m.trendDays} дн. — ${m.visits90d ?? 0}, за предыдущие ${m.trendDays} дн. — ${m.visitsPrev90d ?? 0}`,
+                  )}
+              </span>
             </Row>,
           ]
         : []),
       ...(canDetails && portrait.avgCheck12m != null
         ? [
             <Row key="check" label="Средний чек">
-              <span className="text-sm tabular-nums">{formatRub(portrait.avgCheck12m)}</span>
+              <span className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-sm tabular-nums">{formatRub(portrait.avgCheck12m)}</span>
+                {checkTrend &&
+                  m?.avgCheck90d != null &&
+                  trendMark(checkTrend === "up" ? "↑" : "↓", `За 90 дней — ${formatRub(m.avgCheck90d)}`)}
+              </span>
             </Row>,
           ]
         : []),
@@ -119,7 +151,7 @@ function PortraitSection({
     body = <div className="flex flex-col gap-4">{rows}</div>;
   }
   return (
-    <ProfileSection title="Привычки" description="По чекам Quick Resto и резервам">
+    <ProfileSection title="Привычки" description="По чекам и резервам этого заведения">
       {body}
     </ProfileSection>
   );
@@ -206,7 +238,7 @@ export function GuestPreferencesTab({
         ...(fromVisits.wantsVip ? ["VIP-стол"] : []),
       ]
     : [];
-  const hidden: readonly string[] = portraitHidesNotion(portraitError ? null : portrait) ? PORTRAIT_NOTION_KEYS : [];
+  const hidden = portraitHiddenNotionKeys(portraitError ? null : portrait);
   const fromNotion = NOTION_PREF_KEYS.flatMap((k) =>
     notionPrefs?.[k]?.length && !hidden.includes(k) ? [[k, notionPrefs[k]] as const] : [],
   );

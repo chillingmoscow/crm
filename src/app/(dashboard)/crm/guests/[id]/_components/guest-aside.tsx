@@ -7,7 +7,7 @@ import { originGroups, plural } from "@/lib/guests/card";
 import { guestIntervalText } from "@/lib/guests/status";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
-import { portraitTableText, portraitUsualTime, type GuestPortrait } from "@/lib/guests/portrait";
+import type { GuestPortrait } from "@/lib/guests/portrait";
 import { cn } from "@/lib/utils";
 import { shortDate } from "../../_components/guest-ui";
 
@@ -61,16 +61,16 @@ function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
 }
 
 /**
- * Боковая панель «Сводка» страницы гостя: то, чего нет во вкладках-формах —
- * цифры визитов, любимые столы, условия Quick Resto, последние изменения и
- * «О госте». Порядок — docs/design-system.md, «Карточка сущности».
+ * Боковая панель «Сводка» страницы гостя: то, чего нет во вкладках — цифры визитов,
+ * условия Quick Resto, последние изменения и «О госте». Порядок — docs/design-system.md,
+ * «Карточка сущности». Привычки (обычно приходит, любимые столы) — во вкладке
+ * «Предпочтения», здесь их не дублируем.
  *
  * «Приходили» и «Первый» — из метрик гостя (все источники: резервы, чеки, в том числе чеки
- * накоплений Quick Resto, Notion — те же числа, от которых считается статус); «Обычно бывает»
- * и любимые столы — из портрета (чеки и резервы). Это факты визитов: их видит каждый, кто
- * видит гостя. Неявки, опоздания, ближайший резерв и гостей за столом — только из резервов
- * и с доступом к «Резервам»; «Резервов пока не было» — тоже только про резервы.
- * Портрет не загрузился — числа из резервов, как раньше.
+ * накоплений Quick Resto, Notion — те же числа, от которых считается статус). Это факты
+ * визитов: их видит каждый, кто видит гостя. Неявки, опоздания, ближайший резерв и гостей за
+ * столом — только из резервов и с доступом к «Резервам»; «Резервов пока не было» — тоже
+ * только про резервы. Портрет не загрузился — числа из резервов, как раньше.
  */
 export function GuestAside({
   guest,
@@ -100,13 +100,7 @@ export function GuestAside({
   const hasResv = !!resv && (resv.came > 0 || resv.upcoming > 0);
   const came = portrait?.metrics?.visitsTotal ?? resv?.came ?? null;
   const first = portrait?.metrics?.firstVisit ?? resv?.firstVisit?.businessDate ?? null;
-  const usual = (
-    portrait ? portraitUsualTime(portrait) : guest.canDetails ? (guest.usualTime ?? null) : null
-  )?.replace(/^обычно /, "");
   const visited = hasResv || (came ?? 0) > 0 || !!lastVisit;
-  const tables = portrait
-    ? portrait.tables.map((t) => ({ key: `${t.name}|${t.title ?? ""}`, label: portraitTableText(t), count: t.visits }))
-    : (summary?.favoriteTables ?? []).map((t) => ({ key: t.name, label: t.name, count: t.count }));
   const showAll = hasResv || (portrait?.lastVisits.length ?? 0) > 0;
   return (
     <>
@@ -153,7 +147,6 @@ export function GuestAside({
                     </SummaryRow>
                   </>
                 )}
-                {usual && <SummaryRow label="Обычно бывает">{usual}</SummaryRow>}
               </dl>
               {intervalLine}
               {/* Резервов не было, но гость бывал: чек Quick Resto или визит из Notion. */}
@@ -164,18 +157,6 @@ export function GuestAside({
           )}
         </SummaryCard>
       ) : null}
-
-      {tables.length > 0 && (
-        <SummaryCard title="Любимые столы">
-          <dl className="flex flex-col gap-2">
-            {tables.map((t) => (
-              <SummaryRow key={t.key} label={t.label}>
-                {t.count} {plural(t.count, "визит", "визита", "визитов")}
-              </SummaryRow>
-            ))}
-          </dl>
-        </SummaryCard>
-      )}
 
       {(guest.qrId != null || guest.data.groupTitle) && (
         <SummaryCard title="Quick Resto">

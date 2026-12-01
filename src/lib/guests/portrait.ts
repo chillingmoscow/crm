@@ -30,13 +30,31 @@ export type GuestPortrait = {
   firstVisit: string | null;
   /** Визитов по чекам и резервам за всё время. */
   came: number;
+  /** Дней с чеками за 12 месяцев: 0 — «Пока нет визитов с чеками за год». */
+  checks12m: number;
   /** Час начала рабочего дня заведения — для «Обычно приходит». */
   dayStart: number;
   /**
    * Метрики гостя (миграция 481): визиты из всех источников (и чеки накоплений Quick Resto,
    * и «Последний визит» Notion) — те же, от которых считается статус. `null` — не посчитан.
    */
-  metrics: { visitsTotal: number; firstVisit: string | null } | null;
+  metrics: GuestPortraitMetrics | null;
+};
+/**
+ * Метрики гостя для сводки и трендов. Средние чеки — только с правом на подробности (иначе
+ * `null`). `trend*` — пороги «Ходит реже» заведения (по умолчанию 90 дней, 0,5, от 4 визитов).
+ */
+export type GuestPortraitMetrics = {
+  visitsTotal: number;
+  firstVisit: string | null;
+  visits12m: number | null;
+  visits90d: number | null;
+  visitsPrev90d: number | null;
+  avgCheck12m: number | null;
+  avgCheck90d: number | null;
+  trendDays: number;
+  trendRatio: number;
+  trendMin: number;
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -71,6 +89,11 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
   const m = o.metrics == null ? null : rec(o.metrics);
   const visitsTotal = m ? num(m.visitsTotal) : null;
   const dayStart = num(o.dayStart);
+  const rule = (x: unknown, def: number, min: number, max: number) => {
+    const n = num(x);
+    return n != null && n >= min && n <= max ? n : def;
+  };
+  const visits = (x: unknown) => (num(x) == null ? null : count(x));
   return {
     visits12m: count(o.visits12m),
     avgCheck12m: num(o.avgCheck12m),
@@ -113,8 +136,24 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
     }),
     firstVisit: date(o.firstVisit),
     came: count(o.came),
+    checks12m: count(o.checks12m),
     dayStart: dayStart != null && dayStart >= 0 && dayStart < 24 ? Math.floor(dayStart) : 0,
-    metrics: visitsTotal != null && visitsTotal >= 0 ? { visitsTotal: Math.round(visitsTotal), firstVisit: date(m?.firstVisit) } : null,
+    metrics:
+      m && visitsTotal != null && visitsTotal >= 0
+        ? {
+            visitsTotal: Math.round(visitsTotal),
+            firstVisit: date(m.firstVisit),
+            visits12m: visits(m.visits12m),
+            visits90d: visits(m.visits90d),
+            visitsPrev90d: visits(m.visitsPrev90d),
+            avgCheck12m: num(m.avgCheck12m),
+            avgCheck90d: num(m.avgCheck90d),
+            // Границы — как у порогов статусов (GUEST_STATUS_RULE_LIMITS).
+            trendDays: rule(m.trendDays, 90, 1, 730),
+            trendRatio: rule(m.trendRatio, 0.5, 0.1, 0.9),
+            trendMin: rule(m.trendMin, 4, 1, 50),
+          }
+        : null,
   };
 }
 
@@ -146,11 +185,42 @@ export function portraitUsualTime(p: Pick<GuestPortrait, "arrivals" | "dayStart"
 }
 
 /**
- * Строки «Из Notion», которые портрет заменяет (решение R3): «Любимые зоны» и «Время
- * посещения» скрываются, как только в портрете есть столы или время прихода; пока их нет
- * (стол и время ещё дочитываются), отметки Notion видны.
+ * Строки «Из Notion», которые портрет заменяет (решение R3): «Любимые зоны» — как только в
+ * портрете есть столы, «Время посещения» — как только из приходов складывается «Обычно
+ * приходит». Пока их нет (стол и время ещё дочитываются), отметки Notion видны.
  */
-export const PORTRAIT_NOTION_KEYS = ["Любимые зоны", "Время посещения"] as const;
-export function portraitHidesNotion(p: Pick<GuestPortrait, "tables" | "arrivals"> | null): boolean {
-  return p != null && (p.tables.length > 0 || p.arrivals.length > 0);
+export function portraitHiddenNotionKeys(p: Pick<GuestPortrait, "tables" | "arrivals" | "dayStart"> | null): string[] {
+  if (!p) return [];
+  return [
+    ...(p.tables.length > 0 ? ["Любимые зоны"] : []),
+    ...(portraitUsualTime(p) != null ? ["Время посещения"] : []),
+  ];
+}
+
+/** «Чаще» — визитов за последний период не меньше вдвое больше, чем за предыдущий, и от стольких. */
+const MORE_FACTOR = 2;
+const MORE_MIN = 4;
+/** Средний чек за 90 дней отличается от годового на столько или больше — стрелка. */
+const CHECK_SHIFT = 0.2;
+
+/**
+ * Тренд визитов у «Визитов за год»: «less» — то же правило, что статус «Ходит реже» (за
+ * последние trendDays дней визитов не больше trendRatio от предыдущих, где их было от
+ * trendMin); «more» — вдвое больше предыдущих и от 4 визитов. Иначе или без метрик — null.
+ */
+export function portraitVisitTrend(m: GuestPortraitMetrics | null): "less" | "more" | null {
+  if (!m || m.visits90d == null || m.visitsPrev90d == null) return null;
+  if (m.visitsPrev90d >= m.trendMin && m.visits90d <= m.trendRatio * m.visitsPrev90d) return "less";
+  if (m.visits90d >= MORE_FACTOR * m.visitsPrev90d && m.visits90d >= MORE_MIN) return "more";
+  return null;
+}
+
+/** Тренд среднего чека: за 90 дней на 20% и больше выше (`up`) или ниже (`down`) годового. */
+export function portraitCheckTrend(m: GuestPortraitMetrics | null): "up" | "down" | null {
+  if (!m || m.avgCheck12m == null || m.avgCheck90d == null || m.avgCheck12m <= 0) return null;
+  const shift = (m.avgCheck90d - m.avgCheck12m) / m.avgCheck12m;
+  // Допуск на округление дроби: 1 200 ₽ против 1 000 ₽ — ровно 20%.
+  if (shift >= CHECK_SHIFT - 1e-9) return "up";
+  if (shift <= -CHECK_SHIFT + 1e-9) return "down";
+  return null;
 }

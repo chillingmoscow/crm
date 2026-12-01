@@ -256,6 +256,8 @@ function ReservationHistory({
       />
     );
 
+  // Под заголовком «Резервы» (h2) месяцы — уровнем ниже.
+  const MonthHeading = compact ? "h3" : "h2";
   const options = [
     { value: "all" as const, label: `Все ${visits.length}` },
     ...(
@@ -279,7 +281,7 @@ function ReservationHistory({
       )}
       {groups.map((g) => (
         <section key={g.key} aria-label={g.title} className="flex flex-col gap-2">
-          <h2 className="px-1 text-[13px] font-medium text-muted-foreground">{g.title}</h2>
+          <MonthHeading className="px-1 text-[13px] font-medium text-muted-foreground">{g.title}</MonthHeading>
           <ul className="overflow-hidden rounded-[14px] border bg-card">
             {g.visits.map((v) => (
               <VisitRow

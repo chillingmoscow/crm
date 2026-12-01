@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseGuestPortrait,
-  portraitHidesNotion,
+  portraitCheckTrend,
+  portraitHiddenNotionKeys,
+  portraitVisitTrend,
   portraitItemText,
   portraitShareText,
   portraitTableText,
@@ -38,8 +40,20 @@ const full = {
   ],
   firstVisit: "2025-03-01",
   came: 9,
+  checks12m: 4,
   dayStart: 14,
-  metrics: { visitsTotal: 12, firstVisit: "2024-05-02" },
+  metrics: {
+    visitsTotal: 12,
+    firstVisit: "2024-05-02",
+    visits12m: 8,
+    visits90d: 2,
+    visitsPrev90d: 5,
+    avgCheck12m: 2000,
+    avgCheck90d: "2500.00",
+    trendDays: 60,
+    trendRatio: 0.4,
+    trendMin: 3,
+  },
 };
 
 test("parseGuestPortrait: полный ответ, кривые элементы пропускаются", () => {
@@ -66,8 +80,20 @@ test("parseGuestPortrait: полный ответ, кривые элементы
   assert.equal(p.lastVisits[1].total, null);
   assert.equal(p.firstVisit, "2025-03-01");
   assert.equal(p.came, 9);
+  assert.equal(p.checks12m, 4);
   assert.equal(p.dayStart, 14);
-  assert.deepEqual(p.metrics, { visitsTotal: 12, firstVisit: "2024-05-02" });
+  assert.deepEqual(p.metrics, {
+    visitsTotal: 12,
+    firstVisit: "2024-05-02",
+    visits12m: 8,
+    visits90d: 2,
+    visitsPrev90d: 5,
+    avgCheck12m: 2000,
+    avgCheck90d: 2500,
+    trendDays: 60,
+    trendRatio: 0.4,
+    trendMin: 3,
+  });
 });
 
 test("parseGuestPortrait: без права на подробности и без метрик", () => {
@@ -77,12 +103,27 @@ test("parseGuestPortrait: без права на подробности и бе�
   assert.equal(p.avgCheck12m, null);
   assert.equal(p.lastVisits[0].total, null);
   assert.equal(p.metrics, null);
+  // Метрики без средних чеков и порогов (старая база) — пороги по умолчанию.
+  const q = parseGuestPortrait({ metrics: { visitsTotal: 3, firstVisit: null, visits90d: 1, visitsPrev90d: 4, trendRatio: 7 } });
+  assert.deepEqual(q.metrics, {
+    visitsTotal: 3,
+    firstVisit: null,
+    visits12m: null,
+    visits90d: 1,
+    visitsPrev90d: 4,
+    avgCheck12m: null,
+    avgCheck90d: null,
+    trendDays: 90,
+    trendRatio: 0.5,
+    trendMin: 4,
+  });
 });
 
 test("parseGuestPortrait: пустой и чужой ответ — пустой портрет", () => {
   for (const raw of [null, undefined, "x", [], {}]) {
     const p = parseGuestPortrait(raw);
     assert.equal(p.came, 0);
+    assert.equal(p.checks12m, 0);
     assert.equal(p.visits12m, 0);
     assert.deepEqual(p.items, []);
     assert.deepEqual(p.lastVisits, []);
@@ -120,8 +161,42 @@ test("portraitUsualTime и скрытие строк Notion (R3)", () => {
   // Начало дня 14:00: 420 мин — 21:00.
   assert.equal(portraitUsualTime(p), "обычно сб, 21:30–23:30");
   assert.equal(portraitUsualTime({ arrivals: [], dayStart: 14 }), null);
-  assert.equal(portraitHidesNotion(null), false);
-  assert.equal(portraitHidesNotion({ tables: [], arrivals: [] }), false);
-  assert.equal(portraitHidesNotion({ tables: p.tables, arrivals: [] }), true);
-  assert.equal(portraitHidesNotion({ tables: [], arrivals: p.arrivals }), true);
+  assert.deepEqual(portraitHiddenNotionKeys(null), []);
+  assert.deepEqual(portraitHiddenNotionKeys({ tables: [], arrivals: [], dayStart: 14 }), []);
+  assert.deepEqual(portraitHiddenNotionKeys({ tables: p.tables, arrivals: [], dayStart: 14 }), ["Любимые зоны"]);
+  assert.deepEqual(portraitHiddenNotionKeys({ tables: [], arrivals: p.arrivals, dayStart: 14 }), ["Время посещения"]);
+  // Приходы есть, но привычки из них не складывается (меньше трёх) — «Время посещения» остаётся.
+  assert.deepEqual(portraitHiddenNotionKeys({ tables: [], arrivals: [[5, 420]], dayStart: 14 }), []);
+  assert.deepEqual(portraitHiddenNotionKeys(p), ["Любимые зоны", "Время посещения"]);
+});
+
+const metrics = (over: Record<string, unknown>) => parseGuestPortrait({ metrics: { visitsTotal: 10, ...over } }).metrics;
+
+test("portraitVisitTrend: «реже» — правило статуса «Ходит реже», «чаще» — вдвое и от 4", () => {
+  assert.equal(portraitVisitTrend(null), null);
+  assert.equal(portraitVisitTrend(metrics({})), null);
+  // По умолчанию: предыдущих от 4, последних не больше половины.
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 2, visitsPrev90d: 4 })), "less");
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 3, visitsPrev90d: 4 })), null);
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 1, visitsPrev90d: 3 })), null);
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 0, visitsPrev90d: 4 })), "less");
+  // Пороги заведения.
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 1, visitsPrev90d: 3, trendMin: 3 })), "less");
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 2, visitsPrev90d: 4, trendRatio: 0.3 })), null);
+  // «Чаще».
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 4, visitsPrev90d: 2 })), "more");
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 4, visitsPrev90d: 0 })), "more");
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 3, visitsPrev90d: 1 })), null);
+  assert.equal(portraitVisitTrend(metrics({ visits90d: 5, visitsPrev90d: 3 })), null);
+});
+
+test("portraitCheckTrend: ±20% к годовому", () => {
+  assert.equal(portraitCheckTrend(null), null);
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 1000 })), null);
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 1000, avgCheck90d: 1200 })), "up");
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 1000, avgCheck90d: 1199 })), null);
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 1000, avgCheck90d: 800 })), "down");
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 1000, avgCheck90d: 801 })), null);
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 0, avgCheck90d: 500 })), null);
+  assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 2620.5, avgCheck90d: "3500.00" })), "up");
 });

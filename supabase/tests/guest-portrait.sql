@@ -224,6 +224,7 @@ declare g1 uuid;g2 uuid;g3 uuid;p jsonb;lv jsonb;begin
  perform pg_temp.eq(p->'firstVisit',to_jsonb(pg_temp.today()-200),'g1 firstVisit');
  -- Средний чек — по дням с чеками: (6600 + 2500 + 1000 + 1500 + 1500) / 5.
  perform pg_temp.eq(p->'avgCheck12m','2620.00','g1 avgCheck12m');
+ perform pg_temp.eq(p->'checks12m','5','g1 checks12m (дни с чеками за год)');
  -- Вкусы за 90 дней (3 дня с чеками): кальян — одна строка (dish и пустой вид), 2 из 3;
  -- улун 2 из 3 (два чека дня 10 — один визит); лимонад 1 из 3; депозит, модификатор, без
  -- названия и нулевая строка — нет; дни 100 и 200 — вне окна.
@@ -254,13 +255,14 @@ declare g1 uuid;g2 uuid;g3 uuid;p jsonb;lv jsonb;begin
  perform pg_temp.eq(p->'items','[{"name":"QA Кальян Классика","share":50,"visits":1},{"name":"QA Молочный улун","share":50,"visits":1}]','g2 items');
  perform pg_temp.eq(p->'loves','[{"name":"QA Кальян","share":50},{"name":"QA Чай","share":50}]','g2 loves (50% — граница)');
  perform pg_temp.eq(p->'avgCheck12m','1000.00','g2 avgCheck12m');
+ perform pg_temp.eq(p->'checks12m','2','g2 checks12m (день 400 — вне года)');
  -- Приход и столы: за 6 месяцев 2 визита — окно 12 месяцев (дни 30, 150, 250).
  perform pg_temp.eq(to_jsonb(jsonb_array_length(p->'arrivals')),'3','g2 arrivals 12m');
  perform pg_temp.eq(p->'tables','[{"hall":"QA Веранда","name":"P1","title":"QA Камин","visits":2},{"hall":"QA Веранда","name":"P2","title":"QA Окно","visits":1}]','g2 tables 12m');
  perform pg_temp.eq(to_jsonb(jsonb_array_length(p->'lastVisits')),'4','g2 lastVisits');
 
  -- g3: без визитов — пустой портрет, без ошибок и без долей.
- perform pg_temp.eq(pg_temp.p(g3)-'dayStart'-'metrics','{"came":0,"items":[],"loves":[],"tables":[],"arrivals":[],"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
+ perform pg_temp.eq(pg_temp.p(g3)-'dayStart'-'metrics','{"came":0,"items":[],"loves":[],"tables":[],"arrivals":[],"checks12m":0,"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
  -- Объединённая карточка — портрет оставшейся (не пустой).
  g3:=pg_temp.mk('QA PG merged');
  update private.crm_guests set merged_into=g1 where id=g3;
@@ -324,8 +326,15 @@ declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.
  -- Карточка и список читают статус по-прежнему.
  if public.crm_guest_detail(vb,g1)->>'status' is null then raise exception 'FAIL: detail status';end if;
  -- «Приходили» и «Первый» сводки — из метрик (все источники), не из портрета.
- perform pg_temp.eq(pg_temp.p(g1)->'metrics',(select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit)
-  from private.crm_guest_metrics m where m.venue_id=vb and m.guest_id=g1),'portrait metrics');
+ perform pg_temp.eq(pg_temp.p(g1)->'metrics',(select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit,
+   'visits12m',m.visits_12m,'visits90d',m.visits_90d,'visitsPrev90d',m.visits_prev_90d,'avgCheck12m',m.avg_check_12m,'avgCheck90d',m.avg_check_90d,
+   'trendDays',r->'trendDays','trendRatio',r->'trendRatio','trendMin',r->'trendMin')
+  from private.crm_guest_metrics m cross join private.crm_guest_status_rules(vb) r where m.venue_id=vb and m.guest_id=g1),'portrait metrics');
+ if pg_temp.p(g1)->'metrics'->'trendMin' is null then raise exception 'FAIL: portrait metrics without trend rules';end if;
+ -- Без права на подробности — метрики без средних чеков.
+ perform pg_temp.as_user(current_setting('test.m'));
+ if pg_temp.p(g1)->'metrics'?|array['avgCheck12m','avgCheck90d'] or not pg_temp.p(g1)->'metrics'?'visits90d' then raise exception 'FAIL: metrics sums without details %',pg_temp.p(g1)->'metrics';end if;
+ perform pg_temp.as_user(current_setting('test.u'));
  if pg_temp.p(g1)->'metrics'->'visitsTotal' is null then raise exception 'FAIL: portrait metrics empty';end if;
  perform pg_temp.eq(pg_temp.p(current_setting('test.g3')::uuid)->'metrics','null','portrait metrics without visits');
  raise notice 'PASS: brief in metrics and hall stats, metrics in portrait';

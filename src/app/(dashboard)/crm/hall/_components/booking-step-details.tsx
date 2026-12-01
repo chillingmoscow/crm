@@ -172,9 +172,10 @@ export function BookingStepDetails({
           />
           <ExpandPanel open={value.hookah}>
             <div className="flex flex-wrap gap-2 py-1">
-              <span className="inline-flex h-8 items-center rounded-full border border-brand bg-brand/10 px-3 text-[13px] text-brand">
+              {/* Выбрано, пока «Что приготовить» пусто; нажатие очищает поле. */}
+              <Chip on={!value.hookahMix.trim()} onClick={() => onChange({ hookahMix: "" })}>
                 На выбор мастера
-              </span>
+              </Chip>
             </div>
             <div className="pt-2">
               <label htmlFor={`${id}-hookah-mix`} className="mb-2 block text-sm font-medium">Что приготовить</label>

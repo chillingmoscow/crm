@@ -34,7 +34,7 @@ $f$;
 create function pg_temp.shown(rid uuid) returns boolean language sql as $f$ select rid=any(pg_temp.hookah_ids()) $f$;
 
 -- Заведение владельца из seed. Начало рабочего дня — за 12 часов от текущего часа: «через
--- 10 минут» и «через 20 минут» всегда в сегодняшнем рабочем дне. Свой зал, столы HK1…HK9.
+-- 10 минут» и «через 20 минут» всегда в сегодняшнем рабочем дне. Свой зал, столы HK1…HK12.
 -- Сотрудник только с просмотром резервов.
 do $$
 declare u uuid;a uuid;va uuid;h uuid;rv uuid;m uuid;begin
@@ -46,7 +46,7 @@ declare u uuid;a uuid;va uuid;h uuid;rv uuid;m uuid;begin
   on conflict(venue_id)do update set timezone=excluded.timezone,day_start_hour=excluded.day_start_hour;
  insert into public.venue_halls(venue_id,name)values(va,'QA hookah hall')returning id into h;
  insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,console,is_vip,vip_hour_price,sort_order)
-  select a,va,h,'HK'||n,'QA hookah table '||n,1,6,null,false,null,n from generate_series(1,9)n;
+  select a,va,h,'HK'||n,'QA hookah table '||n,1,6,null,false,null,n from generate_series(1,12)n;
  insert into public.roles(venue_id,name,code)values(va,'QA hall viewer','qa_hall_alert_viewer')returning id into rv;
  insert into public.role_permissions(role_id,permission_id,granted)select rv,id,true from public.permissions where code='crm.view_reservations';
  m:=gen_random_uuid();
@@ -68,7 +68,7 @@ do $$begin
 end $$;
 
 do $$
-declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs uuid;rc uuid;rm uuid;ra uuid;rn uuid;rp uuid;rt uuid;
+declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs uuid;rc uuid;rm uuid;ra uuid;rn uuid;rp uuid;rt uuid;rd uuid;ro uuid;
  x jsonb;n integer;begin
  perform pg_temp.as_user(current_setting('test.u'));
  r10:=pg_temp.book(10,'HK1');
@@ -80,6 +80,8 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  ra:=pg_temp.book(10,'HK7');
  rn:=pg_temp.book(10,'HK8',null);
  rp:=pg_temp.book(10,'HK9','{"prepare":false}');
+ rd:=pg_temp.book(10,'HK10');
+ ro:=pg_temp.book(-100,'HK11');
 
  -- Через 10 минут — есть, поля как в тексте плашки.
  select e into x from jsonb_array_elements(public.crm_hall_alerts(va)->'hookah')e where e->>'reservationId'=r10::text;
@@ -93,6 +95,11 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  -- Создан за 5 минут до начала — сразу; без «что приготовить» — mix null.
  select e into x from jsonb_array_elements(public.crm_hall_alerts(va)->'hookah')e where e->>'reservationId'=r5::text;
  if x is null or x->'mix'<>'null'::jsonb then raise exception 'Reservation in 5 min: %',x;end if;
+ -- Время резерва уже кончилось (начало 100 минут назад, 90 минут) — нет.
+ if pg_temp.shown(ro) then raise exception 'Reservation past its end shown';end if;
+ -- Резерв следующего рабочего дня (первые 15 минут нового дня) — есть: смотрим на время, не на рабочую дату.
+ update public.reservations set business_date=business_date+1 where id=rd;
+ if not pg_temp.shown(rd) then raise exception 'Reservation of the next business day not shown 15 min ahead';end if;
  -- Без кальяна и с выключенным — нет.
  if pg_temp.shown(rn) or pg_temp.shown(rp) then raise exception 'Reservation without hookah shown';end if;
  -- Гость пришёл — нет.
@@ -118,6 +125,13 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  select count(*) into n from private.crm_hall_alert_acks where reservation_id=ra;
  if n<>1 then raise exception 'Expected one ack row, got %',n;end if;
  if not pg_temp.shown(r10) then raise exception 'Ack hid another reservation';end if;
+ -- Перенесли на другое время после «Передал(а)» — напоминание снова; новое «Передал(а)» — строка та же.
+ perform pg_temp.cmd('update',ra,jsonb_build_object('startsAt',date_trunc('minute',now())+interval '12 minutes'));
+ if not pg_temp.shown(ra) then raise exception 'Moved acked reservation has no new reminder';end if;
+ perform public.crm_hall_alert_ack(va,ra,'hookah');
+ if pg_temp.shown(ra) then raise exception 'Re-acked reservation still shown';end if;
+ select count(*) into n from private.crm_hall_alert_acks where reservation_id=ra;
+ if n<>1 then raise exception 'Expected one ack row after re-ack, got %',n;end if;
  -- Неверные вызовы.
  perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L)',va,ra,'nope'),'Неизвестное напоминание');
  perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L,%s)',va,ra,'hookah',7),'Неизвестное напоминание');
@@ -125,7 +139,7 @@ declare va uuid:=current_setting('test.va')::uuid;r10 uuid;r20 uuid;r5 uuid;rs u
  -- Удалённый резерв уносит подтверждение.
  delete from public.reservations where id=ra;
  if exists(select 1 from private.crm_hall_alert_acks where reservation_id=ra) then raise exception 'Ack survived reservation delete';end if;
- raise notice 'PASS: hookah alert window, seated/cancelled/moved hidden, ack hides and needs manage right';
+ raise notice 'PASS: hookah alert window (also past end, next business day), seated/cancelled/moved hidden, ack per start time, needs manage right';
 end $$;
 
 rollback;

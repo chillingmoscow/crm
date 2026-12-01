@@ -5,13 +5,22 @@ import { Flame } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ackHallAlert, loadHallAlerts } from "@/app/(dashboard)/station/actions";
+import { unwrapAction } from "@/lib/actions/result";
+import { errorText } from "@/lib/actions/error-text";
+import { deploySafe } from "@/lib/deploy/client";
 import { hallAlertKey, hideAcked, hookahAlertText, type HallAlerts } from "@/lib/hall/alerts";
 import { isNetworkOffline } from "@/lib/workstation/network";
 
 import { useStationVenuePulse } from "./workstation-mode";
 
-/** Кальян наступает по времени, а не по записи: опрос раз в 30 с вдобавок к пульсу. */
+/**
+ * Кальян наступает по времени, а не по записи: пока вкладка видна — опрос раз в 30 с
+ * вдобавок к пульсу; скрытая вкладка не опрашивает (вернулись — перечитать сразу).
+ */
 const POLL_MS = 30_000;
+
+/** «Передал(а)»: старое действие после выкатки — перезагрузка страницы, как у других форм. */
+const ackHookah = deploySafe(async (reservationId: string) => unwrapAction(await ackHallAlert(reservationId, "hookah")));
 
 const EMPTY: HallAlerts = { hookah: [], matches: [] };
 
@@ -56,7 +65,9 @@ export function StationHallAlerts({
   );
   useEffect(() => {
     void reload();
-    const timer = window.setInterval(() => void reload(), POLL_MS);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void reload();
+    }, POLL_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") void reload();
     };
@@ -75,12 +86,12 @@ export function StationHallAlerts({
       delete next[key];
       return next;
     });
-    const res = await ackHallAlert(reservationId, "hookah");
-    if (res.ok) {
+    try {
+      await ackHookah(reservationId);
       setAlerts((a) => ({ ...a, hookah: a.hookah.filter((x) => x.reservationId !== reservationId) }));
       void reload();
-    } else {
-      setErrors((e) => ({ ...e, [key]: res.error }));
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, [key]: errorText(e, "Не удалось отметить") }));
     }
     setPending((s) => {
       const next = new Set(s);
@@ -97,19 +108,22 @@ export function StationHallAlerts({
       {shown.map((a) => {
         const error = errors[hallAlertKey("hookah", a.reservationId)];
         return (
+          // Узкий экран — компактная строка (значок, текст, кнопка справа), широкий — карточка.
           <li
             key={a.reservationId}
             role="status"
-            className="motion-float-up pointer-events-auto rounded-lg border bg-card p-4 shadow-md"
+            className="motion-float-up pointer-events-auto flex items-center gap-3 rounded-lg border bg-card p-3 shadow-md lg:block lg:p-4"
           >
             <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Flame className="size-3.5 text-brand" aria-hidden />
-              Кальян к приходу
+              <Flame className="size-3.5 shrink-0 text-brand" aria-hidden />
+              <span className="sr-only lg:not-sr-only">Кальян к приходу</span>
             </p>
-            <p className="mt-1.5 text-sm leading-snug">{hookahAlertText(a)}</p>
-            {error && <p className="mt-1.5 text-xs text-destructive">{error}</p>}
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] leading-snug lg:mt-1.5 lg:text-sm">{hookahAlertText(a)}</p>
+              {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
+            </div>
             {canAck && (
-              <Button type="button" size="sm" className="mt-3" onClick={() => void handOver(a.reservationId)}>
+              <Button type="button" size="sm" className="shrink-0 lg:mt-3" onClick={() => void handOver(a.reservationId)}>
                 Передал(а)
               </Button>
             )}

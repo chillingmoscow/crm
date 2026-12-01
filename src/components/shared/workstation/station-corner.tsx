@@ -120,7 +120,7 @@ export function StationCorner({
   if (!shownTip && !pinHint) return null;
 
   return (
-    <div className="hidden w-full lg:block">
+    <div className="hidden max-w-full lg:block">
       {shownTip ? (
         <section
           role="status"

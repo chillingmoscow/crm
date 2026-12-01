@@ -120,7 +120,7 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  if x->'data'->>'name' is distinct from 'QA Phone guest' then raise exception 'Source overwrote the manual name';end if;
  x:=public.crm_guest_search(va,'9164')->0;
  if x->>'group' is distinct from 'Silver' or (x->>'discount')::numeric<>5 or x->>'phone' is distinct from '+79164824218' then raise exception 'Search shows wrong group/phone in A: %',x;end if;
- if x->'stats' is distinct from '{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null,"isNew":true,"status":null}'::jsonb then raise exception 'Search stats shape changed: %',x;end if;
+ if x->'stats' is distinct from '{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null,"isNew":true,"status":null,"brief":null}'::jsonb then raise exception 'Search stats shape changed: %',x;end if;
  update public.profiles set active_venue_id=vb where id=current_setting('test.u')::uuid;perform set_config('app.ctx_ready','0',true);
  x:=public.crm_guest_detail(vb,g);
  if x->'data'->>'groupTitle' is distinct from 'Gold' or x->>'qrId' is distinct from '900000201' then raise exception 'Venue B shows wrong group: %',x;end if;

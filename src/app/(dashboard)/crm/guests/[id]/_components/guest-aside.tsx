@@ -7,6 +7,8 @@ import { originGroups, plural } from "@/lib/guests/card";
 import { guestIntervalText } from "@/lib/guests/status";
 import { guestHistoryActions, type GuestDetail, type GuestOrigin } from "@/lib/guests/types";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
+import type { GuestPortrait } from "@/lib/guests/portrait";
+import { cn } from "@/lib/utils";
 import { shortDate } from "../../_components/guest-ui";
 
 const originNames: Record<GuestOrigin["source"], string> = {
@@ -59,20 +61,30 @@ function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
 }
 
 /**
- * Боковая панель «Сводка» страницы гостя: то, чего нет во вкладках-формах —
- * цифры визитов, любимые столы, условия Quick Resto, последние изменения и
- * «О госте». Порядок — docs/design-system.md, «Карточка сущности».
+ * Боковая панель «Сводка» страницы гостя: то, чего нет во вкладках — цифры визитов,
+ * условия Quick Resto, последние изменения и «О госте». Порядок — docs/design-system.md,
+ * «Карточка сущности». Привычки (обычно приходит, любимые столы) — во вкладке
+ * «Предпочтения», здесь их не дублируем.
+ *
+ * «Приходили» и «Первый» — из метрик гостя (все источники: резервы, чеки, в том числе чеки
+ * накоплений Quick Resto, Notion — те же числа, от которых считается статус). Это факты
+ * визитов: их видит каждый, кто видит гостя. Неявки, опоздания, ближайший резерв и гостей за
+ * столом — только из резервов и с доступом к «Резервам»; «Резервов пока не было» — тоже
+ * только про резервы. Портрет не загрузился — числа из резервов, как раньше.
  */
 export function GuestAside({
   guest,
   visits,
   summary,
+  portrait,
   onOpenVisits,
   onOpenHistory,
 }: {
   guest: GuestDetail;
   visits: GuestVisits | null;
   summary: GuestVisitSummary | null;
+  /** Портрет по чекам и резервам; null — не загрузился. */
+  portrait: GuestPortrait | null;
   onOpenVisits: () => void;
   onOpenHistory: () => void;
 }) {
@@ -84,81 +96,70 @@ export function GuestAside({
   // считаются «Остывает» и «Пропал»; меньше дня или не посчитан — строки нет.
   const interval = guestIntervalText(guest.intervalDays);
   const intervalLine = interval ? <p className="text-[13px] text-muted-foreground">{interval}</p> : null;
+  const resv = visits?.canView && summary ? summary : null;
+  const hasResv = !!resv && (resv.came > 0 || resv.upcoming > 0);
+  const came = portrait?.metrics?.visitsTotal ?? resv?.came ?? null;
+  const first = portrait?.metrics?.firstVisit ?? resv?.firstVisit?.businessDate ?? null;
+  const visited = hasResv || (came ?? 0) > 0 || !!lastVisit;
+  const showAll = hasResv || (portrait?.lastVisits.length ?? 0) > 0;
   return (
     <>
       {visits === null ? (
         <Skeleton className="h-40 rounded-[14px]" />
-      ) : visits.canView && summary ? (
+      ) : resv || visited ? (
         <SummaryCard
           title="Визиты"
-          action={summary.came || summary.upcoming ? <SummaryAction onClick={onOpenVisits}>Все визиты</SummaryAction> : undefined}
+          action={showAll ? <SummaryAction onClick={onOpenVisits}>Все визиты</SummaryAction> : undefined}
         >
-          {summary.came || summary.upcoming ? (
+          {visited ? (
             <>
-              <div className="grid grid-cols-2 gap-4">
-                <SummaryStat label="Приходили" value={summary.came} hint={plural(summary.came, "раз", "раза", "раз")} />
-                <SummaryStat
-                  label="Гостей за столом"
-                  value={summary.avgParty != null ? summary.avgParty.toLocaleString("ru-RU") : "—"}
-                  hint={summary.avgParty != null ? "в среднем" : undefined}
-                />
-              </div>
-              <dl className="flex flex-col gap-2 border-t pt-3">
+              {(came != null || hasResv) && (
+                <div className="grid grid-cols-2 gap-4">
+                  {came != null && (
+                    <SummaryStat label="Приходили" value={came} hint={plural(came, "раз", "раза", "раз")} />
+                  )}
+                  {hasResv && resv && (
+                    <SummaryStat
+                      label="Гостей за столом"
+                      value={resv.avgParty != null ? resv.avgParty.toLocaleString("ru-RU") : "—"}
+                      hint={resv.avgParty != null ? "в среднем" : undefined}
+                    />
+                  )}
+                </div>
+              )}
+              <dl className={cn("flex flex-col gap-2", (came != null || hasResv) && "border-t pt-3")}>
                 <SummaryRow label="Последний">{lastVisit ? shortDate(lastVisit) : "—"}</SummaryRow>
-                <SummaryRow label="Ближайший резерв">
-                  {summary.next ? `${shortDate(summary.next.businessDate)}, ${summary.next.time}` : "—"}
-                </SummaryRow>
-                {summary.firstVisit && summary.firstVisit.businessDate !== lastVisit && (
-                  <SummaryRow label="Первый">{shortDate(summary.firstVisit.businessDate)}</SummaryRow>
+                {hasResv && resv && (
+                  <SummaryRow label="Ближайший резерв">
+                    {resv.next ? `${shortDate(resv.next.businessDate)}, ${resv.next.time}` : "—"}
+                  </SummaryRow>
                 )}
-                <SummaryRow label="Не пришли">
-                  <span className={summary.noShows ? "text-destructive" : undefined}>
-                    {summary.noShows ? `${summary.noShows} из ${summary.came + summary.noShows}` : "ни разу"}
-                  </span>
-                </SummaryRow>
-                <SummaryRow label="Опоздания">
-                  {summary.late ? `${summary.late} ${plural(summary.late, "раз", "раза", "раз")}` : "нет"}
-                </SummaryRow>
-                {guest.canDetails && guest.usualTime && (
-                  <SummaryRow label="Обычно бывает">{guest.usualTime.replace(/^обычно /, "")}</SummaryRow>
+                {first && first !== lastVisit && <SummaryRow label="Первый">{shortDate(first)}</SummaryRow>}
+                {hasResv && resv && (
+                  <>
+                    <SummaryRow label="Не пришли">
+                      <span className={resv.noShows ? "text-destructive" : undefined}>
+                        {/* «из N резервов»: «Приходили» выше — по всем источникам, не только по резервам. */}
+                        {resv.noShows
+                          ? `${resv.noShows} из ${resv.came + resv.noShows} ${plural(resv.came + resv.noShows, "резерва", "резервов", "резервов")}`
+                          : "ни разу"}
+                      </span>
+                    </SummaryRow>
+                    <SummaryRow label="Опоздания">
+                      {resv.late ? `${resv.late} ${plural(resv.late, "раз", "раза", "раз")}` : "нет"}
+                    </SummaryRow>
+                  </>
                 )}
               </dl>
               {intervalLine}
-            </>
-          ) : lastVisit ? (
-            // Резервов не было, но гость бывал: чек Quick Resto или визит из Notion.
-            <>
-              <dl className="flex flex-col gap-2">
-                <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
-              </dl>
-              {intervalLine}
-              <p className="text-[13px] text-muted-foreground">Резервов пока не было</p>
+              {/* Резервов не было, но гость бывал: чек Quick Resto или визит из Notion. */}
+              {resv && !hasResv && <p className="text-[13px] text-muted-foreground">Резервов пока не было</p>}
             </>
           ) : (
             <p className="text-[13px] text-muted-foreground">Визитов пока не было</p>
           )}
         </SummaryCard>
-      ) : lastVisit ? (
-        // Без доступа к «Резервам» — только дата последнего визита: её видно и в списке гостей.
-        <SummaryCard title="Визиты">
-          <dl className="flex flex-col gap-2">
-            <SummaryRow label="Последний">{shortDate(lastVisit)}</SummaryRow>
-          </dl>
-          {intervalLine}
-        </SummaryCard>
       ) : null}
-
-      {summary && summary.favoriteTables.length > 0 && (
-        <SummaryCard title="Любимые столы">
-          <dl className="flex flex-col gap-2">
-            {summary.favoriteTables.map((t) => (
-              <SummaryRow key={t.name} label={t.name}>
-                {t.count} {plural(t.count, "визит", "визита", "визитов")}
-              </SummaryRow>
-            ))}
-          </dl>
-        </SummaryCard>
-      )}
 
       {(guest.qrId != null || guest.data.groupTitle) && (
         <SummaryCard title="Quick Resto">

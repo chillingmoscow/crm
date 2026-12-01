@@ -11,7 +11,7 @@ import {
   getCachedPermissionChecker,
   getCachedUser,
 } from "@/lib/supabase/server";
-import { loadGuest, loadGuestVisits } from "../actions";
+import { loadGuest, loadGuestPortrait, loadGuestVisits } from "../actions";
 import { GuestPage, type GuestTab } from "./_components/guest-page";
 import { CrmNoAccess } from "../../_components/crm-no-access";
 
@@ -38,11 +38,12 @@ export default async function GuestServerPage({
   if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
   if (!venueId) redirect("/crm/guests");
   const guestId = id.toLowerCase();
-  // Карточка и визиты — параллельно: визиты не держат шапку, но и не догружаются
-  // отдельным запросом из браузера после открытия.
-  const [found, visits] = await Promise.all([
+  // Карточка, визиты и портрет — параллельно: они не держат шапку, но и не догружаются
+  // отдельным запросом из браузера после открытия. Сбой визитов или портрета — только их блок.
+  const [found, visits, portrait] = await Promise.all([
     loadGuest(venueId, guestId),
     loadGuestVisits(venueId, guestId),
+    loadGuestPortrait(venueId, guestId),
   ]);
   if (!found.ok)
     return (
@@ -70,6 +71,8 @@ export default async function GuestServerPage({
       venueId={venueId}
       visits={visits.ok ? visits.data : null}
       visitsError={visits.ok ? null : visits.error}
+      portrait={portrait.ok ? portrait.data : null}
+      portraitError={portrait.ok ? null : portrait.error}
       canBook={Boolean(can("crm.manage_reservations"))}
       initialTab={initialTab}
     />

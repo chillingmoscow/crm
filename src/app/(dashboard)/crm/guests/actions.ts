@@ -20,6 +20,8 @@ import {
   NOTION_PREF_KEYS,
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
+import { parseGuestPortrait, type GuestPortrait } from "@/lib/guests/portrait";
+import { TASTE_LIMITS, parseTasteConfig, type TasteConfig } from "@/lib/guests/taste";
 import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
@@ -170,6 +172,19 @@ async function loadGuestVisitsImpl(venue: string, id: string): Promise<GuestVisi
   if (r.error) throw Error(r.error.message);
   return parseGuestVisits(r.data);
 }
+/**
+ * Портрет гостя по чекам и резервам (миграция 489) — отдельно от карточки: его сбой не
+ * ломает страницу, блок портрета просто говорит, что не загрузился.
+ */
+async function loadGuestPortraitImpl(venue: string, id: string): Promise<GuestPortrait> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_portrait_get", {
+      p_venue: s.venueId,
+      p_guest: readValue(z.string().uuid(), id),
+    });
+  if (r.error) throw Error(r.error.message);
+  return parseGuestPortrait(r.data);
+}
 const visitSchema = z.object({
   today: z.string(),
   dayStart: z.number().optional(),
@@ -257,6 +272,49 @@ async function saveGuestRulesImpl(
       p_reason: readValue(z.string().trim().min(1).max(1000), reason),
     });
   if (r.error) throw Error(r.error.message);
+}
+/** Вкусовые категории и группы меню (миграция 489) — владельцу. */
+async function loadGuestTasteImpl(venue: string): Promise<TasteConfig> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_taste_config", { p_venue: s.venueId });
+  if (r.error) throw Error(r.error.message);
+  return parseTasteConfig(r.data);
+}
+const tasteSaveSchema = z
+  .object({
+    categories: z
+      .array(z.object({ id: z.string().uuid(), name: z.string().trim().min(1).max(TASTE_LIMITS.name) }).strict())
+      .max(TASTE_LIMITS.categories),
+    groups: z
+      .array(z.object({ id: z.string().uuid(), categoryId: z.string().uuid().nullable(), ignored: z.boolean() }).strict())
+      .max(5000),
+  })
+  .strict();
+/**
+ * Сохранение полной заменой; база проверяет версию, пишет журнал и сразу пересчитывает
+ * выжимку портрета в метриках заведения. Возвращает новую версию и свежую настройку — экран
+ * берёт её, а не ждёт обновления страницы. Запись прошла, а перечитать не удалось — config
+ * null: экран говорит «сохранено», а не «не удалось сохранить».
+ */
+async function saveGuestTasteImpl(
+  venue: string,
+  version: number,
+  config: unknown,
+): Promise<{ version: number; config: TasteConfig | null }> {
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_taste_save", {
+      p_venue: s.venueId,
+      p_config: readValue(tasteSaveSchema, config),
+      p_version: readValue(z.number().int().min(0), version),
+    });
+  if (r.error) throw Error(r.error.message);
+  const saved = typeof r.data === "number" ? r.data : Number(r.data);
+  try {
+    return { version: saved, config: await loadGuestTasteImpl(s.venueId) };
+  } catch (e) {
+    console.error(e);
+    return { version: saved, config: null };
+  }
 }
 async function readGuestsImpl(venue: string) {
   const s = await scope(venue),
@@ -498,6 +556,12 @@ export async function loadGuestVisits(
 ): Promise<ActionResult<GuestVisits>> {
   return actionResult(() => loadGuestVisitsImpl(venue, id), "Не удалось загрузить визиты гостя");
 }
+export async function loadGuestPortrait(
+  venue: string,
+  id: string,
+): Promise<ActionResult<GuestPortrait>> {
+  return actionResult(() => loadGuestPortraitImpl(venue, id), "Не удалось загрузить портрет гостя");
+}
 export async function saveGuest(
   input: Parameters<typeof saveGuestImpl>[0],
 ): Promise<ActionResult<{ id: string; revision: number; repeated?: boolean }>> {
@@ -515,6 +579,16 @@ export async function saveGuestRules(
   reason: string,
 ): Promise<ActionResult<void>> {
   return actionResult(() => saveGuestRulesImpl(venue, version, config, reason), "Не удалось сохранить настройки гостей");
+}
+export async function loadGuestTaste(venue: string): Promise<ActionResult<TasteConfig>> {
+  return actionResult(() => loadGuestTasteImpl(venue), "Не удалось загрузить вкусовые категории");
+}
+export async function saveGuestTaste(
+  venue: string,
+  version: number,
+  config: unknown,
+): Promise<ActionResult<{ version: number; config: TasteConfig | null }>> {
+  return actionResult(() => saveGuestTasteImpl(venue, version, config), "Не удалось сохранить вкусовые категории");
 }
 export async function readGuests(venue: string): Promise<ActionResult<string>> {
   return actionResult(() => readGuestsImpl(venue), "Не удалось запустить обновление гостей");

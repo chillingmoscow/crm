@@ -9,6 +9,7 @@ import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { formatRub } from "@/components/shared/money";
 import { cn } from "@/lib/utils";
 import { plural } from "@/lib/guests/card";
+import { portraitVisitItemsText, type GuestPortrait, type GuestPortraitVisit } from "@/lib/guests/portrait";
 import {
   LATE_VISIT_MIN,
   filterVisits,
@@ -121,20 +122,82 @@ function VisitRow({
   );
 }
 
-export function GuestVisitsTab({
-  data,
-  error,
-  activeVenueId,
-  bookHref,
-  multiVenue,
-}: {
+/**
+ * Визит из портрета (чеки и резервы этого заведения): дата, столы, сумма чеков дня (с правом
+ * на подробности) и позиции. С доступом к «Резервам» нажатие открывает этот день там.
+ */
+function LastVisitRow({ v, canDetails, linked }: { v: GuestPortraitVisit; canDetails: boolean; linked: boolean }) {
+  const date = new Date(`${v.date}T12:00:00Z`);
+  const items = portraitVisitItemsText(v.items);
+  const body = (
+    <>
+      <div className="flex w-12 shrink-0 flex-col items-center leading-none">
+        <span className="text-[22px] font-semibold tabular-nums">{date.getUTCDate()}</span>
+        <span className="mt-1 text-xs text-muted-foreground">
+          {date.toLocaleDateString("ru-RU", { month: "short", timeZone: "UTC" }).replace(".", "")}
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
+          <span>
+            {v.tables.length ? `${v.tables.length > 1 ? "Столы" : "Стол"} ${v.tables.join(", ")}` : "Без стола"}
+          </span>
+          {canDetails && v.total != null && (
+            <>
+              <span aria-hidden className="text-muted-foreground/50">·</span>
+              <span className="tabular-nums">{formatRub(v.total)}</span>
+            </>
+          )}
+        </p>
+        {items && <p className="line-clamp-2 text-[13px] text-muted-foreground">{items}</p>}
+      </div>
+      {linked && (
+        <ChevronRight
+          aria-hidden
+          className="size-4 shrink-0 text-muted-foreground/60 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-muted-foreground"
+        />
+      )}
+    </>
+  );
+  const row = "flex items-center gap-4 px-5 py-3.5";
+  return (
+    <li className="border-b last:border-0">
+      {linked ? (
+        <Link
+          href={`/crm/hall?date=${v.date}`}
+          data-tip="Открыть день в «Резервах»"
+          className={cn(row, "group transition-colors duration-200 hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none")}
+        >
+          {body}
+        </Link>
+      ) : (
+        <div className={row}>{body}</div>
+      )}
+    </li>
+  );
+}
+
+type ReservationsProps = {
   data: GuestVisits | null;
   error: string | null;
   activeVenueId: string;
   /** Ссылка «Новый резерв»; null — нельзя создавать резервы. */
   bookHref: string | null;
   multiVenue: boolean;
-}) {
+};
+
+/**
+ * История резервов по месяцам. `compact` — над ней «Последние визиты»: пустые и закрытые
+ * состояния — тихой строкой, а не большой заглушкой на всю вкладку.
+ */
+function ReservationHistory({
+  data,
+  error,
+  activeVenueId,
+  bookHref,
+  multiVenue,
+  compact,
+}: ReservationsProps & { compact: boolean }) {
   const [filter, setFilter] = useState<VisitFilter>("all");
   const visits = useMemo(() => data?.visits ?? [], [data]);
   const today = data?.today ?? null;
@@ -150,38 +213,51 @@ export function GuestVisitsTab({
   const groups = useMemo(() => groupVisitsByMonth(filterVisits(visits, filter, today)), [visits, filter, today]);
 
   if (error)
-    return (
+    return compact ? (
+      <p className="px-1 text-sm text-muted-foreground">Не удалось загрузить резервы: {error}</p>
+    ) : (
       <EmptyState icon={CalendarX2} title="Не удалось загрузить визиты" description={error} />
     );
   if (!data) return null;
   if (!data.canView)
-    return (
+    return compact ? (
+      <p className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+        <Lock className="size-3.5 shrink-0" aria-hidden />
+        Резервы гостя видны тем, у кого есть доступ к «Резервам»
+      </p>
+    ) : (
       <EmptyState
         icon={Lock}
         title="Визиты скрыты"
         description="Визиты гостя видны тем, у кого есть доступ к «Резервам»"
       />
     );
+  const book = bookHref ? (
+    <Button asChild>
+      <Link href={bookHref}>
+        <CalendarPlus className="size-4" />
+        Новый резерв
+      </Link>
+    </Button>
+  ) : undefined;
   if (!visits.length)
-    return (
+    return compact ? (
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+        <p className="text-sm text-muted-foreground">Резервов пока не было</p>
+        {book}
+      </div>
+    ) : (
       <EmptyState
         icon={CalendarX2}
         illustration="empty"
         title="Визитов пока нет"
         description="Здесь появятся резервы гостя и посадки без резерва из «Резервов»"
-        action={
-          bookHref ? (
-            <Button asChild>
-              <Link href={bookHref}>
-                <CalendarPlus className="size-4" />
-                Новый резерв
-              </Link>
-            </Button>
-          ) : undefined
-        }
+        action={book}
       />
     );
 
+  // Под заголовком «Резервы» (h2) месяцы — уровнем ниже.
+  const MonthHeading = compact ? "h3" : "h2";
   const options = [
     { value: "all" as const, label: `Все ${visits.length}` },
     ...(
@@ -205,7 +281,7 @@ export function GuestVisitsTab({
       )}
       {groups.map((g) => (
         <section key={g.key} aria-label={g.title} className="flex flex-col gap-2">
-          <h2 className="px-1 text-[13px] font-medium text-muted-foreground">{g.title}</h2>
+          <MonthHeading className="px-1 text-[13px] font-medium text-muted-foreground">{g.title}</MonthHeading>
           <ul className="overflow-hidden rounded-[14px] border bg-card">
             {g.visits.map((v) => (
               <VisitRow
@@ -222,6 +298,40 @@ export function GuestVisitsTab({
       {visits.length >= 500 && (
         <p className="text-center text-[13px] text-muted-foreground">Показаны последние 500 визитов</p>
       )}
+    </div>
+  );
+}
+
+/**
+ * Вкладка «Визиты»: сверху «Последние визиты» — по чекам и резервам этого заведения (их
+ * видит каждый, кто видит гостя; суммы — с правом на подробности), ниже — история резервов
+ * (с доступом к «Резервам»). Последних визитов нет — вкладка такая же, как раньше.
+ */
+export function GuestVisitsTab({
+  portrait,
+  canDetails,
+  ...rest
+}: ReservationsProps & {
+  /** Портрет гостя: «Последние визиты» по чекам и резервам; null — не загрузился. */
+  portrait: GuestPortrait | null;
+  canDetails: boolean;
+}) {
+  const last = portrait?.lastVisits ?? [];
+  if (!last.length) return <ReservationHistory {...rest} compact={false} />;
+  return (
+    <div className="flex flex-col gap-8">
+      <section aria-label="Последние визиты" className="flex flex-col gap-2">
+        <h2 className="px-1 text-base font-semibold">Последние визиты</h2>
+        <ul className="overflow-hidden rounded-[14px] border bg-card">
+          {last.map((v) => (
+            <LastVisitRow key={v.date} v={v} canDetails={canDetails} linked={rest.data?.canView === true} />
+          ))}
+        </ul>
+      </section>
+      <section aria-label="Резервы" className="flex flex-col gap-3">
+        <h2 className="px-1 text-base font-semibold">Резервы</h2>
+        <ReservationHistory {...rest} compact />
+      </section>
     </div>
   );
 }

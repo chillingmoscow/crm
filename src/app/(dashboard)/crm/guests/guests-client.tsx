@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import {
   DrawerAvatar,
   DrawerSection,
@@ -64,10 +65,21 @@ import {
   guestPhoneMatchCount as guestPhoneMatchCountAction,
   saveGuestRules as saveGuestRulesAction,
   readGuests as readGuestsAction,
+  loadGuestTaste as loadGuestTasteAction,
+  saveGuestTaste as saveGuestTasteAction,
 } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { describeGuestRulesChange } from "@/lib/guests/rules-text";
 import { GuestRulesForm } from "./_components/guest-rules-form";
+import { GuestTasteForm } from "./_components/guest-taste-form";
+import {
+  tasteAfterSave,
+  tasteConfigValid,
+  tasteConflict as isTasteConflict,
+  tasteDirty,
+  tasteSavePayload,
+  type TasteConfig,
+} from "@/lib/guests/taste";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import {
   GUEST_STATUS_CODES,
@@ -88,6 +100,10 @@ const saveGuestRules = async (...a: Parameters<typeof saveGuestRulesAction>) =>
   unwrapAction(await saveGuestRulesAction(...a));
 const readGuests = async (...a: Parameters<typeof readGuestsAction>) =>
   unwrapAction(await readGuestsAction(...a));
+const loadGuestTaste = async (...a: Parameters<typeof loadGuestTasteAction>) =>
+  unwrapAction(await loadGuestTasteAction(...a));
+const saveGuestTaste = async (...a: Parameters<typeof saveGuestTasteAction>) =>
+  unwrapAction(await saveGuestTasteAction(...a));
 /** Дата и время в поясе заведения (как время задания «Обновить базу»); пояса нет — браузера. */
 const dateTime = (v: string, timeZone?: string | null) => {
   const opts: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
@@ -242,6 +258,14 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     [watchJob, setWatchJob] = useState<GuestConfiguration["job"]>(null),
     [settingsOpen, setSettingsOpen] = useState(false),
     [rules, setRules] = useState(defaultGuestRules),
+    // Вкладки «Настроек гостей»: «Основные» (правила) и «Вкусовые категории» — у каждой своё
+    // сохранение; вкусовые категории — сохранённые (`tasteSaved`) и черновик формы (`taste`).
+    [settingsTab, setSettingsTab] = useState<"main" | "taste">("main"),
+    [tasteSaved, setTasteSaved] = useState<TasteConfig | null>(null),
+    [taste, setTaste] = useState<TasteConfig | null>(null),
+    [tasteError, setTasteError] = useState<string | null>(null),
+    // Сохранение отклонено: настройку уже сохранили в другом окне — над формой «Загрузить актуальное».
+    [tasteConflict, setTasteConflict] = useState(false),
     // Пары «Совпадений телефона» появляются после чтения Quick Resto: число перечитывается
     // вместе со списком, когда задание закончилось, и раз в 4 минуты (только владельцу).
     [phoneMatches, setPhoneMatches] = useState(initialPhoneMatches);
@@ -371,7 +395,9 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     JSON.stringify(rules) !==
       JSON.stringify(formRules(savedConfig ?? defaultGuestRules, config.statusRules));
   const rulesValid = guestRulesSchema.safeParse(rules).success;
-  const settingsGuard = useDiscardGuard(settingsDirty);
+  const tasteChanged = tasteDirty(tasteSaved, taste);
+  const tasteValid = !!taste && tasteConfigValid(taste);
+  const settingsGuard = useDiscardGuard(settingsDirty || tasteChanged);
   function settingsOpenChange(o: boolean) {
     if (saving) return;
     if (!o) settingsGuard.guard(() => setSettingsOpen(false));
@@ -409,11 +435,33 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     router.replace("/crm/guests", { scroll: false });
     if (data.canManage) startCreate();
   }, [createRequested, data.canManage, router, startCreate]);
+  /** Вкусовые категории — из свежего ответа; сбой — в теле вкладки с повтором. */
+  // Ответ прошлого открытия панели, пришедший позже нового, форму не трогает.
+  const tasteRequest = useRef(0);
+  const loadTaste = useCallback(async () => {
+    const req = ++tasteRequest.current;
+    setTasteError(null);
+    try {
+      const t = await loadGuestTaste(initial.venueId);
+      if (req !== tasteRequest.current) return;
+      setTasteSaved(t);
+      setTaste(t);
+      setTasteConflict(false);
+    } catch (e) {
+      if (req !== tasteRequest.current) return;
+      setTasteError(e instanceof Error ? e.message : "Не удалось загрузить вкусовые категории");
+    }
+  }, [initial.venueId]);
   async function settings() {
     // Заготовка, прочитанная при открытии списка, — только для слежения за заданием: правила
     // в форме — из свежего ответа, до него — заглушка.
     setConfig(null);
+    setSettingsTab("main");
+    setTasteSaved(null);
+    setTaste(null);
+    setTasteConflict(false);
     setSettingsOpen(true);
+    void loadTaste();
     try {
       const c = await guestConfiguration(initial.venueId);
       setConfig(c);
@@ -1010,7 +1058,56 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
         onOpenChange={settingsOpenChange}
         title="Настройки гостей"
         footer={
-          config ? (
+          settingsTab === "taste" ? (
+            taste && tasteSaved ? (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={saving}
+                  onClick={() => settingsOpenChange(false)}
+                >
+                  Отмена
+                </Button>
+                <Button
+                  disabled={saving || !tasteChanged || !tasteValid}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      // Действие возвращает настройку, перечитанную после записи.
+                      const next = await saveGuestTaste(
+                        initial.venueId,
+                        tasteSaved.version,
+                        tasteSavePayload(taste),
+                      );
+                      tasteRequest.current++;
+                      setTasteConflict(false);
+                      if (next.config) {
+                        setTasteSaved(next.config);
+                        setTaste(next.config);
+                        toast.success("Вкусовые категории сохранены");
+                      } else {
+                        // Записано, но не перечитано: на экране — то, что ушло в базу.
+                        const saved = tasteAfterSave(taste, next.version);
+                        setTasteSaved(saved);
+                        setTaste(saved);
+                        toast.warning("Сохранено, но не удалось обновить экран. Откройте настройки заново");
+                      }
+                    } catch (e) {
+                      const message = e instanceof Error ? e.message : "Не удалось сохранить";
+                      if (isTasteConflict(message)) {
+                        setTasteConflict(true);
+                        toast.error("Вкусовые категории уже изменили в другом окне");
+                      } else toast.error(message);
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  Сохранить
+                </Button>
+              </>
+            ) : undefined
+          ) : config ? (
             <>
               <Button
                 variant="outline"
@@ -1060,119 +1157,167 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
           ) : undefined
         }
       >
-        {config ? (
-          <>
-            <DrawerSection
-              title="База Quick Resto"
-              description="Имя, телефон, день рождения, группа и скидка гостей приходят из Quick Resto."
-            >
-              <div className="space-y-3 rounded-lg border bg-card p-4 text-sm">
-                <div className="space-y-1">
-                  <p className="font-medium">
-                    {config.checkedAt
-                      ? `${countRu(config.rows, "клиент", "клиента", "клиентов")} в базе`
-                      : "База ещё не загружена"}
-                  </p>
-                  <p
-                    role="status"
-                    aria-live="polite"
-                    className={progress?.tone === "error" ? "text-destructive" : "text-muted-foreground"}
-                  >
-                    {progress?.text ??
-                      (config.checkedAt
-                        ? `Обновлено ${dateTime(config.checkedAt, config.timezone)}`
-                        : "Нажмите «Обновить базу», чтобы загрузить клиентов.")}
-                  </p>
-                </div>
-                {qrLines.length > 0 && (
-                  <ul className="space-y-0.5 text-muted-foreground">
-                    {qrLines.map((line) => (
-                      <li key={line}>{line}</li>
-                    ))}
-                  </ul>
+        <Tabs value={settingsTab} onValueChange={(v) => setSettingsTab(v === "taste" ? "taste" : "main")}>
+          <ProfileTabsList>
+            <TabsTrigger value="main" disabled={saving}>Основные</TabsTrigger>
+            <TabsTrigger value="taste" disabled={saving}>Вкусовые категории</TabsTrigger>
+          </ProfileTabsList>
+          <TabsContent value="main" className="mt-5">
+            {config ? (
+              <>
+                <DrawerSection
+                  title="База Quick Resto"
+                  description="Имя, телефон, день рождения, группа и скидка гостей приходят из Quick Resto."
+                >
+                  <div className="space-y-3 rounded-lg border bg-card p-4 text-sm">
+                    <div className="space-y-1">
+                      <p className="font-medium">
+                        {config.checkedAt
+                          ? `${countRu(config.rows, "клиент", "клиента", "клиентов")} в базе`
+                          : "База ещё не загружена"}
+                      </p>
+                      <p
+                        role="status"
+                        aria-live="polite"
+                        className={progress?.tone === "error" ? "text-destructive" : "text-muted-foreground"}
+                      >
+                        {progress?.text ??
+                          (config.checkedAt
+                            ? `Обновлено ${dateTime(config.checkedAt, config.timezone)}`
+                            : "Нажмите «Обновить базу», чтобы загрузить клиентов.")}
+                      </p>
+                    </div>
+                    {qrLines.length > 0 && (
+                      <ul className="space-y-0.5 text-muted-foreground">
+                        {qrLines.map((line) => (
+                          <li key={line}>{line}</li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      disabled={saving || guestReadLive(config.job)}
+                      onClick={async () => {
+                        setSaving(true);
+                        try {
+                          await readGuests(initial.venueId);
+                        } catch (e) {
+                          toast.error(
+                            e instanceof Error ? e.message : "Не удалось запустить",
+                          );
+                          setSaving(false);
+                          return;
+                        }
+                        // Задание уже в очереди: дальше — только его состояние. Не прочиталось —
+                        // это не сбой запуска: слежение начинается с «в очереди», опрос уточнит.
+                        toast.success("Обновление запущено");
+                        try {
+                          applyJob(await guestConfiguration(initial.venueId));
+                        } catch {
+                          const fallback: GuestConfiguration["job"] = {
+                            state: "pending",
+                            phase: "first",
+                            cursor: 0,
+                            error: null,
+                            queuedAt: new Date().toISOString(),
+                            started: false,
+                            read: null,
+                            total: null,
+                            saving: null,
+                            retryAt: null,
+                            finishedAt: null,
+                          };
+                          setWatchJob((old) => (guestReadLive(old) ? old : fallback));
+                          setConfig((old) => (old && !guestReadLive(old.job) ? { ...old, job: fallback } : old));
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                    >
+                      <RefreshCw className="size-4" />
+                      Обновить базу
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        void guestConfiguration(initial.venueId)
+                          .then((next) => {
+                            applyJob(next);
+                            void refresh(filters);
+                          })
+                          .catch(() => toast.error("Не удалось проверить обновление"))
+                      }
+                    >
+                      Проверить
+                    </Button>
+                    </div>
+                  </div>
+                </DrawerSection>
+                <GuestRulesForm rules={rules} onChange={setRules} groups={config.groups} />
+                {config.versions.length > 0 && (
+                  <DrawerSection title="История настроек">
+                    <DrawerTimeline>
+                      {config.versions.map((v, index) => (
+                        <DrawerTimelineItem
+                          key={v.id}
+                          last={index === config.versions.length - 1}
+                          avatar={<DrawerAvatar name={v.actor_name} />}
+                          title={`Версия ${v.version}`}
+                          meta={`${v.actor_name} · ${dateTime(v.created_at, config.timezone)}`}
+                        >
+                          <p>{v.reason}</p>
+                        </DrawerTimelineItem>
+                      ))}
+                    </DrawerTimeline>
+                  </DrawerSection>
                 )}
-                <div className="flex flex-wrap items-center gap-2">
+              </>
+            ) : (
+              <SettingsSkeleton />
+            )}
+          </TabsContent>
+          <TabsContent value="taste" className="mt-5">
+            {taste && tasteConflict && (
+              <div
+                role="alert"
+                className="mb-5 flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="space-y-1">
+                  <p>
+                    Вкусовые категории уже изменили в другом окне, ваши правки не сохранены. Загрузите
+                    актуальные: правки в форме сбросятся
+                  </p>
+                  {tasteError && <p className="text-destructive">{tasteError}</p>}
+                </div>
                 <Button
                   variant="outline"
-                  disabled={saving || guestReadLive(config.job)}
-                  onClick={async () => {
-                    setSaving(true);
-                    try {
-                      await readGuests(initial.venueId);
-                    } catch (e) {
-                      toast.error(
-                        e instanceof Error ? e.message : "Не удалось запустить",
-                      );
-                      setSaving(false);
-                      return;
-                    }
-                    // Задание уже в очереди: дальше — только его состояние. Не прочиталось —
-                    // это не сбой запуска: слежение начинается с «в очереди», опрос уточнит.
-                    toast.success("Обновление запущено");
-                    try {
-                      applyJob(await guestConfiguration(initial.venueId));
-                    } catch {
-                      const fallback: GuestConfiguration["job"] = {
-                        state: "pending",
-                        phase: "first",
-                        cursor: 0,
-                        error: null,
-                        queuedAt: new Date().toISOString(),
-                        started: false,
-                        read: null,
-                        total: null,
-                        saving: null,
-                        retryAt: null,
-                        finishedAt: null,
-                      };
-                      setWatchJob((old) => (guestReadLive(old) ? old : fallback));
-                      setConfig((old) => (old && !guestReadLive(old.job) ? { ...old, job: fallback } : old));
-                    } finally {
-                      setSaving(false);
-                    }
-                  }}
+                  className="shrink-0"
+                  disabled={saving}
+                  onClick={() => void loadTaste()}
                 >
-                  <RefreshCw className="size-4" />
-                  Обновить базу
+                  Загрузить актуальное
                 </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() =>
-                    void guestConfiguration(initial.venueId)
-                      .then((next) => {
-                        applyJob(next);
-                        void refresh(filters);
-                      })
-                      .catch(() => toast.error("Не удалось проверить обновление"))
-                  }
-                >
-                  Проверить
-                </Button>
-                </div>
               </div>
-            </DrawerSection>
-            <GuestRulesForm rules={rules} onChange={setRules} groups={config.groups} />
-            {config.versions.length > 0 && (
-              <DrawerSection title="История настроек">
-                <DrawerTimeline>
-                  {config.versions.map((v, index) => (
-                    <DrawerTimelineItem
-                      key={v.id}
-                      last={index === config.versions.length - 1}
-                      avatar={<DrawerAvatar name={v.actor_name} />}
-                      title={`Версия ${v.version}`}
-                      meta={`${v.actor_name} · ${dateTime(v.created_at, config.timezone)}`}
-                    >
-                      <p>{v.reason}</p>
-                    </DrawerTimelineItem>
-                  ))}
-                </DrawerTimeline>
-              </DrawerSection>
             )}
-          </>
-        ) : (
-          <SettingsSkeleton />
-        )}
+            {taste ? (
+              <GuestTasteForm
+                config={taste}
+                onChange={(f) => setTaste((t) => (t ? f(t) : t))}
+                disabled={saving}
+              />
+            ) : tasteError ? (
+              <div role="alert" className="space-y-3 text-sm">
+                <p className="text-destructive">{tasteError}</p>
+                <Button variant="outline" onClick={() => void loadTaste()}>
+                  Повторить
+                </Button>
+              </div>
+            ) : (
+              <SettingsSkeleton />
+            )}
+          </TabsContent>
+        </Tabs>
       </EditDrawer>
     </PageFrame>
   );

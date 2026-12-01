@@ -14,7 +14,7 @@ import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
 import { searchGuests } from "./hall-actions";
-import { GuestHitBadges, GuestHitStatus, GuestMarks } from "./table-card";
+import { GuestBriefLine, GuestHitBadges, GuestHitStatus, GuestMarks } from "./table-card";
 
 type NewGuest = Extract<BookingGuest, { kind: "new" }>;
 
@@ -25,8 +25,12 @@ const CONTACTS: { kind: ContactKind; label: string; placeholder: string }[] = [
   { kind: "instagram", label: "Instagram", placeholder: "@логин" },
 ];
 
-/** «любимый стол 3» / «любимые столы 3, V1» — коротко для строки подсказки. */
+/**
+ * «любимый стол 3» / «любимые столы 3, V1» по резервам — коротко для строки подсказки. Если
+ * выжимка портрета знает любимый стол (по чекам и резервам), он — во второй строке.
+ */
 function favText(g: GuestHit, tables: HallTable[]): string | null {
+  if (g.stats.brief?.table) return null;
   const codes = g.favTableIds.map((id) => tables.find((t) => t.id === id)?.code).filter((c): c is string => !!c);
   if (!codes.length) return null;
   return `${codes.length > 1 ? "любимые столы" : "любимый стол"} ${codes.join(", ")}`;
@@ -235,6 +239,7 @@ function GuestCombobox({
               <span className="block truncate text-xs text-muted-foreground">
                 {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats), favText(g, tables)].filter(Boolean).join(" · ")}
               </span>
+              <GuestBriefLine guest={g} />
             </span>
             <GuestHitBadges guest={g} />
           </div>
@@ -376,6 +381,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
             guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group,
           ].filter(Boolean).join(" · ")}
         </div>
+        <GuestBriefLine guest={guest} />
         {guest.flags.oftenLate && visits > 0 && (
           <div className="text-xs text-amber-700 dark:text-amber-400">
             Опаздывает в {Math.round((late / visits) * 100)} % визитов

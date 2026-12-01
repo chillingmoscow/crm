@@ -55,6 +55,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".toggled",
     ".changed",
     ".saved",
+    // Настройки разделов: `crm.guest.rules_saved`, `crm.guest.taste_saved`, `cash.control.rules_saved`.
+    "_saved",
     ".alcohol_set",
     ".commented",
     ".photo_added",

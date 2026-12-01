@@ -38,7 +38,7 @@ import { BookingStepGuest } from "./booking-step-guest";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
-import { GuestAvatar, guestCount, PassBox } from "./table-card";
+import { GuestAvatar, GuestBriefLine, guestCount, PassBox } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
@@ -169,6 +169,8 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
             <p className="break-words text-base font-semibold">{g.name}</p>
           )}
           {line && <p className="truncate text-[13px] text-muted-foreground">{line}</p>}
+          {/* В панели места больше, чем в строке поиска: подсказка переносится, а не обрезается. */}
+          <GuestBriefLine guest={g} wrap className="text-[13px]" />
         </div>
       </div>
       <GuestChips guest={g} />

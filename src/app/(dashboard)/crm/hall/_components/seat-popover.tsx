@@ -40,7 +40,7 @@ export type SeatDraft = {
   request: string;
 };
 import { useHall } from "./hall-context";
-import { firstName, GuestHitBadges, GuestHitStatus, GuestMarks, guestCount } from "./table-card";
+import { firstName, GuestBriefLine, GuestHitBadges, GuestHitStatus, GuestMarks, guestCount } from "./table-card";
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
@@ -504,6 +504,7 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
                   <span className="block truncate text-xs text-muted-foreground">
                     {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats)].filter(Boolean).join(" · ")}
                   </span>
+                  <GuestBriefLine guest={g} />
                 </span>
                 <GuestHitBadges guest={g} lateTip="Часто опаздывает" />
               </button>
@@ -531,6 +532,7 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
             .filter(Boolean)
             .join(" · ")}
         </div>
+        <GuestBriefLine guest={guest} />
         {guest.flags.oftenLate && visits > 0 && (
           <div className="text-xs text-amber-700 dark:text-amber-400">
             Опаздывает в {Math.round((late / visits) * 100)} % визитов

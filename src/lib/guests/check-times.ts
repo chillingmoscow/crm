@@ -3,7 +3,7 @@
 // только полный чек Quick Resto. Только чтение Quick Resto. Разбор — как `normalizeDetail`
 // в sales/calculate.ts.
 
-import { qrTime } from "../sales/calculate.ts";
+import { qrTime, qrTimeFormatKnown } from "../sales/calculate.ts";
 
 export type CheckTimes = {
   orderId: number;
@@ -13,21 +13,24 @@ export type CheckTimes = {
   tableTitle: string | null;
 };
 
-/** Время чека есть, но его вид незнаком: сбой чтения, а не «чек пустой» — ход
- * останавливается, чек остаётся в очереди (иначе вся очередь истории сгорела бы без
- * времени). Живая проверка 01.12.2026: строки вида "2026-11-30T23:59:47.000Z". */
+/** Время чека есть, но его вид незнаком (ни мс, ни ISO с поясом): сбой чтения, а не «чек
+ * пустой» — ход останавливается, чек остаётся в очереди (иначе вся очередь истории сгорела
+ * бы без времени). В тексте — номер чека Quick Resto, чтобы найти голову очереди. Живая
+ * проверка 01.12.2026: строки вида "2026-11-30T23:59:47.000Z". */
 export class CheckTimeFormatError extends Error {
-  constructor() {
-    super("Не разобрать время чека Quick Resto");
+  orderId: number;
+  constructor(orderId: number) {
+    super(`Не разобрать время чека Quick Resto ${orderId}`);
+    this.orderId = orderId;
     this.name = "CheckTimeFormatError";
   }
 }
 
-function checkTime(value: unknown): string | null {
+/** Знакомый вид с неправдоподобным значением (0, 1970, далёкое будущее) — пусто, не сбой. */
+function checkTime(value: unknown, orderId: number): string | null {
   if (value == null || value === "") return null;
-  const t = qrTime(value);
-  if (t === null) throw new CheckTimeFormatError();
-  return t;
+  if (!qrTimeFormatKnown(value)) throw new CheckTimeFormatError(orderId);
+  return qrTime(value);
 }
 
 /** Полный чек Quick Resto → стол и время. `null` (чека нет в Quick Resto) — всё пусто.
@@ -50,8 +53,8 @@ export function parseCheckTimes(orderId: number, raw: unknown): CheckTimes {
   const tableId = table?.id == null || table.id === "" ? NaN : Number(table.id);
   return {
     orderId,
-    openedAt: checkTime(d.tableOrderCreateTime),
-    closedAt: checkTime(d.createDate),
+    openedAt: checkTime(d.tableOrderCreateTime, orderId),
+    closedAt: checkTime(d.createDate, orderId),
     tableId: Number.isFinite(tableId) ? tableId : null,
     tableTitle: table?.title == null ? null : String(table.title),
   };

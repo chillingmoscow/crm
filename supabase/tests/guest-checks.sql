@@ -182,6 +182,14 @@ declare vb uuid:=current_setting('test.vb')::uuid;n integer;c private.crm_guest_
  -- Пустой больше недели назад — снова в конце очереди; прочитанный со столом — нет.
  update private.crm_guest_checks set times_read_at=now()-interval '8 days' where venue_id=vb and order_id in(1001,1002);
  if public.crm_guest_check_times_next(vb,10)<>array[2002,1001]::bigint[] then raise exception 'FAIL: stale empty requeue %',public.crm_guest_check_times_next(vb,10);end if;
+ -- Попытки: пустой ответ считается, со столом — нет; после третьей пустой попытки повтора нет.
+ if (pg_temp.chk(1001)).times_attempts<>1 or (pg_temp.chk(1002)).times_attempts<>0 then
+  raise exception 'FAIL: attempts % %',(pg_temp.chk(1001)).times_attempts,(pg_temp.chk(1002)).times_attempts;end if;
+ perform public.crm_guest_check_times_save(vb,jsonb_build_array(jsonb_build_object('orderId',1001)));
+ perform public.crm_guest_check_times_save(vb,jsonb_build_array(jsonb_build_object('orderId',1001)));
+ update private.crm_guest_checks set times_read_at=now()-interval '8 days' where venue_id=vb and order_id=1001;
+ if (pg_temp.chk(1001)).times_attempts<>3 or public.crm_guest_check_times_next(vb,10)<>array[2002]::bigint[] then
+  raise exception 'FAIL: attempts cap % %',(pg_temp.chk(1001)).times_attempts,public.crm_guest_check_times_next(vb,10);end if;
  update private.crm_guest_checks set times_read_at=now() where venue_id=vb and order_id in(1001,1002);
  -- Повтор дня без ключей стола не стирает прочитанное и сохраняет привязку.
  perform public.crm_guest_checks_from_job(current_setting('test.j4')::uuid);
@@ -278,7 +286,8 @@ do $$begin
   or private.crm_guest_check_ts('"2025-06-10 23:30:00+0300"'::jsonb) is distinct from '2025-06-10T20:30:00Z'::timestamptz
   or private.crm_guest_check_ts('"2025-06-10T20:30:00"'::jsonb) is not null or private.crm_guest_check_ts('"2025-06-10"'::jsonb) is not null
   or private.crm_guest_check_ts('"вчера"'::jsonb) is not null or private.crm_guest_check_ts('""'::jsonb) is not null
-  or private.crm_guest_check_ts('0'::jsonb) is not null or private.crm_guest_check_ts('null'::jsonb) is not null or private.crm_guest_check_ts('{}'::jsonb) is not null then
+  or private.crm_guest_check_ts('0'::jsonb) is not null or private.crm_guest_check_ts('"2009-12-31T23:59:59Z"'::jsonb) is not null
+  or private.crm_guest_check_ts(to_jsonb(to_char(now()+interval '3 days','YYYY-MM-DD"T"HH24:MI:SS"Z"'))) is not null or private.crm_guest_check_ts('null'::jsonb) is not null or private.crm_guest_check_ts('{}'::jsonb) is not null then
   raise exception 'FAIL: ts parsing';end if;
  raise notice 'PASS: time parsing (ISO without zone rejected)';
 end $$;

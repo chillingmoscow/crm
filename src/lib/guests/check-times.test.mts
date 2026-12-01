@@ -63,6 +63,17 @@ test("время незнакомого вида — сбой чтения, а �
   );
   // Пустое время — не сбой.
   assert.equal(parseCheckTimes(7, { id: 7, createDate: "" }).closedAt, null);
+  // В тексте — номер чека.
+  assert.throws(() => parseCheckTimes(42, { id: 42, createDate: "вчера" }), /Не разобрать время чека Quick Resto 42/);
+});
+
+test("знакомый вид с неправдоподобным значением — пусто, не сбой", () => {
+  const far = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  for (const v of [0, "0", 1764612000, "1970-01-01T00:00:00Z", "2009-12-31T23:59:59Z", far]) {
+    const r = parseCheckTimes(7, { id: 7, createDate: v, tableOrderCreateTime: v });
+    assert.equal(r.closedAt, null, String(v));
+    assert.equal(r.openedAt, null, String(v));
+  }
 });
 
 import { readCheckTimes, CheckTimeFormatError } from "./check-times.ts";

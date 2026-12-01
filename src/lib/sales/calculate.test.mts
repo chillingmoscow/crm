@@ -112,4 +112,10 @@ test("qrTime: дата без времени и секунды — null", () => 
   assert.equal(qrTime("2025-12-01"), null);
   assert.equal(qrTime(1764612000), null);
   assert.equal(qrTime("2025-12-01T21:10:00+03:00"), "2025-12-01T18:10:00.000Z");
+  // Пределы — как в private.crm_guest_check_ts: с 2010-01-01 UTC до «сейчас + 2 суток».
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  assert.equal(qrTime("2009-12-31T23:59:59Z", now), null);
+  assert.equal(qrTime("2010-01-01T00:00:00Z", now), "2010-01-01T00:00:00.000Z");
+  assert.equal(qrTime("2026-12-02T23:59:00Z", now), "2026-12-02T23:59:00.000Z");
+  assert.equal(qrTime("2026-12-03T00:00:01Z", now), null);
 });

@@ -72,6 +72,8 @@ create table if not exists private.crm_guest_checks(
  reservation_id uuid,
  -- Когда стол и время дочитаны из Quick Resto (в том числе «Quick Resto не отдал ничего»).
  times_read_at timestamptz,
+ -- Сколько раз чек прочитан пустым (ни стола, ни времени): повтор пустых — пока меньше 3.
+ times_attempts smallint not null default 0,
  updated_at timestamptz not null default now(),
  primary key(venue_id,order_id),
  foreign key(account_id,venue_id) references public.venues(account_id,id) on delete cascade,
@@ -81,12 +83,13 @@ create index if not exists crm_guest_checks_day on private.crm_guest_checks(acco
 create index if not exists crm_guest_checks_card on private.crm_guest_checks(venue_id,qr_id) where qr_id is not null;
 -- Композитный FK на резерв: индекс в порядке ключа (CLAUDE.md «Композитный FK требует композитного индекса»).
 create index if not exists crm_guest_checks_reservation on private.crm_guest_checks(account_id,reservation_id) where reservation_id is not null;
--- Очередь дочитывания (crm_guest_check_times_next): непрочитанные чеки с картой — по
--- порядку очереди; прочитанные пустыми — по времени чтения (повтор через неделю).
--- Непрочитанные чеки без карты в дни без резервов (их большинство) в индексы не входят.
+-- Очередь дочитывания (crm_guest_check_times_next): непрочитанные чеки дня — по порядку
+-- очереди (дни с резервами, по дню); непрочитанные чеки с картой — по порядку очереди;
+-- прочитанные пустыми, у которых остались повторы, — по времени чтения.
+create index if not exists crm_guest_checks_times_unread on private.crm_guest_checks(venue_id,business_date desc,order_id desc) where times_read_at is null;
 create index if not exists crm_guest_checks_times_card on private.crm_guest_checks(venue_id,business_date desc,order_id desc) where times_read_at is null and qr_id is not null;
 create index if not exists crm_guest_checks_times_empty on private.crm_guest_checks(venue_id,times_read_at)
- where times_read_at is not null and qr_table_id is null and opened_at is null and closed_at is null;
+ where times_read_at is not null and qr_table_id is null and opened_at is null and closed_at is null and times_attempts<3;
 -- Привязка по столу и очередь дочитывания фильтруют по заведению и рабочему дню.
 create index if not exists crm_guest_checks_venue_day on private.crm_guest_checks(venue_id,business_date);
 alter table private.crm_guest_checks enable row level security;
@@ -107,7 +110,8 @@ declare t text;r timestamptz;begin
   elsif t~'([Zz]|[+-][0-9]{2}(:?[0-9]{2})?)$' and t~'^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}' then r:=t::timestamptz;
   else return null;end if;
  else return null;end if;
- if r<'2010-01-01'::timestamptz or r>now()+interval '2 days' then return null;end if;
+ -- Пределы — как у qrTime (src/lib/sales/calculate.ts): с 2010-01-01 UTC до now()+2 дня.
+ if r<'2010-01-01T00:00:00Z'::timestamptz or r>now()+interval '2 days' then return null;end if;
  return r;
 exception when others then return null;
 end $$;
@@ -305,7 +309,8 @@ grant execute on function public.crm_guest_checks_link(uuid,date,date) to servic
 --      резервы ведутся с ноября 2026, а привязка по столу зависит именно от них);
 --   2) непрочитанные чеки с картой остальных дней (время нужно для признака «Staff»);
 --   3) прочитанные пустыми (ни стола, ни времени) больше недели назад из тех же групп —
---      повтор: пустой ответ мог быть временным сбоем Quick Resto.
+--      повтор: пустой ответ мог быть временным сбоем Quick Resto; не больше двух повторов
+--      (times_attempts < 3), чтобы чеки, которых в Quick Resto правда нет, не читались вечно.
 -- Внутри групп — от новых к старым (третья — по давности чтения). Остальные чеки без карты
 -- не дочитываются — им не к чему привязаться; по индексам их строки не перебираются.
 create or replace function public.crm_guest_check_times_next(p_venue uuid,p_limit integer) returns bigint[] language sql stable security definer set search_path='' as $$
@@ -316,10 +321,13 @@ create or replace function public.crm_guest_check_times_next(p_venue uuid,p_limi
    and r.state in('seated','finished') and not r.voided
  ),
  q as (
-  (select 1 g,c.business_date,c.order_id,null::timestamptz read_at from res_days d
-   join private.crm_guest_checks c on c.venue_id=p_venue and c.business_date=d.business_date
-   where c.times_read_at is null and not c.staff
-   order by c.business_date desc,c.order_id desc limit (select n from lim))
+  -- По дню резервов — поиск по crm_guest_checks_times_unread: читаются только
+  -- непрочитанные чеки этих дней, а не все чеки дней с резервами.
+  (select 1 g,d.business_date,c.order_id,null::timestamptz read_at from res_days d
+   cross join lateral (select c.order_id from private.crm_guest_checks c
+    where c.venue_id=p_venue and c.business_date=d.business_date and c.times_read_at is null and not c.staff
+    order by c.order_id desc limit (select n from lim)) c
+   order by d.business_date desc,c.order_id desc limit (select n from lim))
   union all
   (select 2,c.business_date,c.order_id,null from private.crm_guest_checks c
    where c.venue_id=p_venue and c.times_read_at is null and c.qr_id is not null and not c.staff
@@ -328,7 +336,7 @@ create or replace function public.crm_guest_check_times_next(p_venue uuid,p_limi
   union all
   (select 3,c.business_date,c.order_id,c.times_read_at from private.crm_guest_checks c
    where c.venue_id=p_venue and c.times_read_at is not null and c.qr_table_id is null and c.opened_at is null and c.closed_at is null
-    and c.times_read_at<now()-interval '7 days' and not c.staff
+    and c.times_attempts<3 and c.times_read_at<now()-interval '7 days' and not c.staff
     and (c.qr_id is not null or exists(select 1 from res_days d where d.business_date=c.business_date))
    order by c.times_read_at,c.order_id limit (select n from lim))
  )
@@ -341,8 +349,9 @@ grant execute on function public.crm_guest_check_times_next(uuid,integer) to ser
 
 -- 8. Запись дочитанных стола и времени: [{orderId, openedAt|null, closedAt|null, tableId|null,
 -- tableTitle|null}]. times_read_at ставится всем переданным чекам (и тем, о которых Quick
--- Resto не отдал ничего), чтобы очередь шла дальше; пустые через неделю встают в конец
--- очереди снова (crm_guest_check_times_next). Возвращает число обновлённых чеков.
+-- Resto не отдал ничего), чтобы очередь шла дальше; чек, оставшийся пустым, считается в
+-- times_attempts и через неделю встаёт в конец очереди снова, пока попыток меньше трёх
+-- (crm_guest_check_times_next). Возвращает число обновлённых чеков.
 create or replace function public.crm_guest_check_times_save(p_venue uuid,p_rows jsonb) returns integer language plpgsql security definer set search_path='' as $$
 declare ids bigint[];n integer;begin
  if p_venue is null then raise exception 'Укажите заведение';end if;
@@ -367,6 +376,8 @@ declare ids bigint[];n integer;begin
  up as (
   update private.crm_guest_checks c set opened_at=coalesce(x.opened,c.opened_at),closed_at=coalesce(x.closed,c.closed_at),
    qr_table_id=coalesce(x.tid,c.qr_table_id),table_title=coalesce(x.title,c.table_title),times_read_at=now(),
+   times_attempts=case when coalesce(x.opened,c.opened_at) is null and coalesce(x.closed,c.closed_at) is null
+    and coalesce(x.tid,c.qr_table_id) is null then least(c.times_attempts+1,100) else c.times_attempts end,
    staff=private.crm_guest_check_is_staff(d.staff_ids,c.qr_id,coalesce(x.title,c.table_title)),reservation_id=null,updated_at=now()
   from x join days d on true
   where c.venue_id=p_venue and c.order_id=x.oid and d.business_date=c.business_date

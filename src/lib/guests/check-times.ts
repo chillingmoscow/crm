@@ -60,8 +60,7 @@ async function rpc<T>(db: Db, fn: string, args: Record<string, unknown>) {
  * Quick Resto) повторяется один раз через 1,5 с; чек, оставшийся пустым, записывается
  * пустым только после проверки, что Quick Resto отвечает (иначе временный сбой навсегда
  * пометил бы чек прочитанным). Прочитанное записывается и при сбое (в том числе 429):
- * ошибка пробрасывается после записи. Чек с чужим id в ответе не записывается — его
- * прочтёт следующая пачка. */
+ * ошибка пробрасывается после записи. Чек с чужим id в ответе — как «чека нет». */
 export async function readCheckTimes(
   db: Db,
   source: Source,
@@ -69,10 +68,9 @@ export async function readCheckTimes(
   deadline: number,
   counts: Counts,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+  now: () => number = Date.now,
 ): Promise<void> {
-  // Чеки с чужим id: за ход пропускаем, не читаем снова и не считаем дважды.
-  const skipped = new Set<number>();
-  while (Date.now() < deadline - TIMES_ROOM_MS) {
+  while (now() < deadline - TIMES_ROOM_MS) {
     const raw = await rpc<unknown>(db, "crm_guest_check_times_next", {
       p_venue: venue.venueId,
       p_limit: BATCH,
@@ -80,15 +78,14 @@ export async function readCheckTimes(
     const ids = (Array.isArray(raw) ? raw : [])
       .map(Number)
       .filter((n) => Number.isSafeInteger(n) && n > 0);
-    const fresh = ids.filter((id) => !skipped.has(id));
-    if (!fresh.length) return;
+    if (!ids.length) return;
     const rows: CheckTimes[] = [];
     const empties: CheckTimes[] = [];
     let failure: unknown;
     let broken = 0;
     let handled = 0;
-    for (const id of fresh) {
-      if (Date.now() >= deadline - TIMES_ROOM_MS) break;
+    for (const id of ids) {
+      if (now() >= deadline - TIMES_ROOM_MS) break;
       try {
         let check = await source.detailOrNull(id);
         if (check === null) {
@@ -100,8 +97,9 @@ export async function readCheckTimes(
           const row = parseCheckTimes(id, check);
           (check === null ? empties : rows).push(row);
         } catch {
+          // Чужой id — устойчивая аномалия, как «чека нет»: пустая строка, под той же проверкой связи.
           broken++;
-          skipped.add(id);
+          empties.push(parseCheckTimes(id, null));
         }
       } catch (e) {
         failure = e;
@@ -133,9 +131,9 @@ export async function readCheckTimes(
     counts.checkTimesBroken += broken;
     if (broken)
       console.error(
-        `[guest-qr-stats] заведение ${venue.venueId}: чеков с чужим id в ответе — ${broken}, не записаны`,
+        `[guest-qr-stats] заведение ${venue.venueId}: чеков с чужим id в ответе — ${broken}, записаны пустыми`,
       );
     if (failure !== undefined) throw failure;
-    if (handled < fresh.length) return;
+    if (handled < ids.length) return;
   }
 }

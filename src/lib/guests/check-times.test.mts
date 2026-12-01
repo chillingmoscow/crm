@@ -91,18 +91,19 @@ test("429: прочитанное записывается, ошибка про�
 
 test("время кончилось посреди пачки — читаем сколько успели и выходим", async () => {
   const t = setup({ ids: [[1, 2, 3], [4]], detail: (id) => full(id) });
-  const deadline = Date.now() + 3_000 + 50;
+  let clock = 0;
   const src = {
     ...t.source,
     detailOrNull: async (id: number) => {
       const r = await t.source.detailOrNull(id);
-      await new Promise((r) => setTimeout(r, 80));
+      clock += 1_000; // каждое чтение «длится» секунду
       return r;
     },
   };
-  await readCheckTimes(t.db, src, { venueId: "v" }, deadline, t.counts, noSleep);
+  // Запас 3 с: после двух чтений (clock = 2000) до конца ровно запас — стоп.
+  await readCheckTimes(t.db, src, { venueId: "v" }, 5_000, t.counts, noSleep, () => clock);
   assert.equal(t.saved.length, 1);
-  assert.ok(t.saved[0].length < 3);
+  assert.deepEqual(t.saved[0].map((r) => r.orderId), [1, 2]);
 });
 
 test("500, затем успех на повторе — записывается настоящая строка", async () => {
@@ -131,20 +132,29 @@ test("Quick Resto не отвечает — пустые не пишутся, н
   assert.deepEqual(t.saved[0].map((r) => r.orderId), [2]);
 });
 
-test("чужой id в ответе — не записывается, считается", async () => {
-  const t = setup({ ids: [[1]], detail: () => ({ id: 99 }) });
+test("чужой id в ответе — пустая строка после проверки связи, считается", async () => {
+  const t = setup({ ids: [[1], []], detail: () => ({ id: 99 }) });
   await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
-  assert.equal(t.saved.length, 0);
+  assert.equal(t.saved.length, 1);
+  assert.equal(t.saved[0][0].tableId, null);
   assert.equal(t.counts.checkTimesBroken, 1);
+  assert.equal(t.counts.checkTimesEmpty, 1);
 });
 
-test("чужой id первым в пачке не останавливает ход: остальные записаны", async () => {
+test("чужой id и Quick Resto не отвечает — не записывается", async () => {
+  const t = setup({ ids: [[1]], detail: () => ({ id: 99 }), alive: false });
+  await assert.rejects(
+    readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep),
+    /down/,
+  );
+  assert.equal(t.saved.length, 0);
+});
+
+test("чужой id первым в пачке: остальные тоже записаны", async () => {
   const t = setup({
-    ids: [[1, 2], [1], [1]],
+    ids: [[1, 2], []],
     detail: (id) => (id === 1 ? { id: 99 } : full(id)),
   });
   await readCheckTimes(t.db, t.source, { venueId: "v" }, Date.now() + 60_000, t.counts, noSleep);
-  assert.equal(t.saved.length, 1);
-  assert.deepEqual(t.saved[0].map((r) => r.orderId), [2]);
-  assert.equal(t.counts.checkTimesBroken, 1);
+  assert.deepEqual(t.saved[0].map((r) => r.orderId).sort(), [1, 2]);
 });

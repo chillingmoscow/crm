@@ -244,6 +244,10 @@ test("удаление резерва: гость, день, часы и сто�
   assert.equal(p.text, "удалил(а) резерв");
   assert.deepEqual(p.lines, ["Анастасия · 1 декабря, 19:30–22:30 · стол 8"]);
   assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.deleted"));
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8", "9"], notes: 2, guestDeleted: true }).lines,
+    ["Анастасия · 1 декабря, 19:30–22:30 · столы 8 и 9", "Удалены заметки к резерву: 2", "Удалён и гость — его создал этот резерв"],
+  );
   const sql = read("supabase/migrations/483_reservation_delete.sql");
   assert.ok(sql.includes("'crm.reservation.deleted'"), "483 не пишет crm.reservation.deleted");
 });

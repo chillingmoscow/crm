@@ -315,6 +315,10 @@ export function useReservationEdit({
   const carsChanged = cars.length !== r.cars.length || cars.some((c) => !r.cars.includes(c));
   // «Условия» — только у мероприятия (2+ стола после правки); у одного стола не показываются и не шлются.
   const event = isEvent({ channel: r.channel, tableIds });
+  // Потолок гостей на шаге «Когда»: столы выбирают следом, и резерв, который ещё ждут гостей,
+  // можно превратить в мероприятие (до 500); одиночный стол больше 60 не примет шаг «Стол»
+  // (вместимость) и база. Посадка без резерва и сидящие — по текущим столам.
+  const partyMax = event || (r.channel !== "walk_in" && r.state === "booked") ? MAX_PARTY_EVENT : MAX_PARTY_SINGLE;
   const termsInput = event ? termsChanges(termsBase, terms) : {};
   const termsChanged = !!termsInput && Object.keys(termsInput).length > 0;
   const anyChange = changed || carsChanged || termsChanged;
@@ -407,7 +411,7 @@ export function useReservationEdit({
             today={today}
             nowToday={nowToday}
             dayStartHour={day.dayStartHour}
-            maxParty={event ? MAX_PARTY_EVENT : MAX_PARTY_SINGLE}
+            maxParty={partyMax}
           />
         )}
         {step === 1 && when && showCars && (

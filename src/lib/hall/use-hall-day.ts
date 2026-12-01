@@ -384,6 +384,10 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
         { event: "*", schema: "public", table: "reservations", filter: `venue_id=eq.${venueId}` },
         schedule,
       )
+      // Удаление резерва (миграция 483): Realtime не фильтрует DELETE по колонкам и с фильтром
+      // их не присылает — слушаем без фильтра. Удаления редкие, лишний перечёт другого
+      // заведения дешевле минуты устаревшего зала.
+      .on("postgres_changes", { event: "DELETE", schema: "public", table: "reservations" }, schedule)
       .subscribe((status) => {
         if (disposed) return;
         if (status === "SUBSCRIBED") {

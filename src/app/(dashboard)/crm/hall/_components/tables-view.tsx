@@ -320,7 +320,7 @@ function SeatAnchor({
           // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
           e.preventDefault();
           if (viaPointer.current) return;
-          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"], [role="button"]');
+          const target = opener.current?.isConnected ? opener.current : (anchor.current?.querySelector<HTMLElement>("[data-card-hit]") ?? anchor.current?.querySelector<HTMLElement>('[role="group"]'));
           target?.focus();
         }}
       >

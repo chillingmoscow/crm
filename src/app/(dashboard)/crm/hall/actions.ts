@@ -274,18 +274,37 @@ export async function reservationPass(id: string, ordered: boolean): Promise<Act
   }, "Не удалось сохранить отметку пропуска");
 }
 
+/** Что удалится вместе с резервом: заметки к нему и гость, которого создал сам резерв (миграция 483). */
+export async function reservationDeletePreview(id: string): Promise<ActionResult<{ notes: number; guestDeletable: boolean }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete_preview", { p_venue: venueId, p_id: rid });
+    if (error) throw new Error(error.message);
+    return z.object({ notes: z.number().int(), guestDeletable: z.boolean() }).parse(data);
+  }, "Не удалось проверить резерв");
+}
+
 /**
  * «Удалить резерв» (право `crm.delete_reservations`, по умолчанию только у владельца):
- * резерв удаляется совсем — его нет в истории и статистике гостя. Журнал (одна строка
- * `crm.reservation.deleted`) пишет база (миграция 483).
+ * резерв удаляется совсем — его нет в истории и статистике гостя, заметки к нему удалены;
+ * `withGuest` — и гость, которого создал этот резерв, если у гостя ничего другого нет (база
+ * проверяет заново). Журнал (одна строка `crm.reservation.deleted`) пишет база (миграция 483).
  */
-export async function deleteReservation(id: string, revision: number): Promise<ActionResult<{ id: string }>> {
+export async function deleteReservation(
+  id: string,
+  revision: number,
+  withGuest: boolean,
+): Promise<ActionResult<{ id: string; notes: number; guestDeleted: boolean }>> {
   return actionResult(async () => {
     const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
     const rev = z.number().int().parse(revision);
+    const guest = z.boolean().parse(withGuest);
     const { supabase, venueId } = await activeVenue();
-    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete", { p_venue: venueId, p_id: rid, p_revision: rev });
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete", {
+      p_venue: venueId, p_id: rid, p_revision: rev, p_with_guest: guest,
+    });
     if (error) throw new Error(error.message);
-    return z.object({ id: z.string() }).parse(data);
+    return z.object({ id: z.string(), notes: z.number().int(), guestDeleted: z.boolean() }).parse(data);
   }, "Не удалось удалить резерв");
 }

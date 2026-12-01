@@ -83,10 +83,8 @@ import {
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
 import { shiftAnchor } from "@/lib/hall/calendar";
-import { actionGate, deleteReservation } from "./hall-actions";
-import { useConfirm } from "@/components/shared/confirm-dialog";
-import { errorText } from "@/lib/actions/error-text";
-import { formatClock } from "@/lib/hall/time";
+import { actionGate } from "./hall-actions";
+import { DeleteReservationDialog, type DeleteTarget } from "./delete-reservation-dialog";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { CalendarView } from "./calendar-view";
@@ -420,30 +418,10 @@ export function HallClient({
     return new Map(scope.tables.map((t) => [t.id, fitsTable(t, occupancy, { ...finder, nowMin })]));
   }, [finderOpen, scope.tables, occupancy, finder, nowMin, day.businessDate, today]);
 
-  // «Удалить резерв» (право удалять резервы, по умолчанию — владелец): резерв уходит совсем,
-  // в истории и статистике гостя его нет; в журнале событий остаётся запись об удалении.
-  const { confirm, dialog: confirmDialog } = useConfirm();
-  const { apply } = live;
-  const removeReservation = useCallback((r: HallDayReservation, tables: HallTable[]) => {
-    void (async () => {
-      const codes = tables.map((t) => t.code);
-      const where = codes.length > 1 ? `столы ${codes.join(", ")}` : codes.length ? `стол ${codes[0]}` : "";
-      const what = [`${r.guest?.name ? `${r.guest.name} ` : ""}на ${formatClock(r.startMin)}`, where].filter(Boolean).join(" · ");
-      const ok = await confirm({
-        title: "Удалить резерв?",
-        description: `Резерв ${what} удалится совсем: его не будет в истории и статистике гостя. В журнале событий останется запись об удалении.`,
-        confirmLabel: "Удалить",
-        tone: "destructive",
-      });
-      if (!ok) return;
-      try {
-        await apply(await deleteReservation(r.id, r.revision));
-        toast.success("Резерв удалён");
-      } catch (e) {
-        toast.error(errorText(e, "Не удалось удалить резерв"));
-      }
-    })();
-  }, [confirm, apply]);
+  // «Удалить резерв» (право удалять резервы, по умолчанию — владелец): окно с тем, что уйдёт
+  // вместе с резервом (`DeleteReservationDialog`).
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const removeReservation = useCallback((r: HallDayReservation, tables: HallTable[]) => setDeleting({ r, tables }), []);
 
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
@@ -636,7 +614,7 @@ export function HallClient({
           onClose={closeReservation}
         />
       )}
-      {confirmDialog}
+      <DeleteReservationDialog target={deleting} onClose={() => setDeleting(null)} />
     </HallContext.Provider>
   );
 }

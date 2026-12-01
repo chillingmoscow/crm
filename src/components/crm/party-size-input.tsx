@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { fieldFocusClass } from "@/components/ui/field-styles";
 import { parsePartyInput } from "@/lib/hall/party";
 import { cn } from "@/lib/utils";
 
@@ -10,7 +11,8 @@ import { cn } from "@/lib/utils";
  * Число гостей: «−», число и «+». Число можно набрать с клавиатуры (банкет на 120
  * гостей кнопками не набрать): набранное сразу уходит в `onChange` в пределах 1…max
  * (`parsePartyInput`), стёртое или не число при уходе из поля возвращает прежнее значение.
- * Шрифт поля 20px — на телефоне iOS не увеличивает страницу при фокусе.
+ * Поле с рамкой, как обычное поле ввода: видно, что цифру можно набрать (на станции и
+ * телефоне наведения нет). Шрифт 20px — на телефоне iOS не увеличивает страницу при фокусе.
  */
 export function PartySizeInput({
   value,
@@ -51,7 +53,7 @@ export function PartySizeInput({
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
         }}
-        className="h-9 w-14 rounded-md border border-transparent bg-transparent text-center text-xl font-semibold tabular-nums outline-none transition-colors hover:border-input focus-visible:border-input focus-visible:ring-2 focus-visible:ring-ring"
+        className={cn("h-9 w-16 rounded-md border border-input bg-background text-center text-xl font-semibold tabular-nums", fieldFocusClass)}
       />
       <Button variant="outline" size="icon" aria-label="Больше гостей" disabled={value >= max} onClick={() => set(value + 1)}>
         <Plus />

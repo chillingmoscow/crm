@@ -254,6 +254,9 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const day = [date && dayMonthLong(date), start && end ? `${start}–${end}` : start].filter(Boolean).join(", ");
       const line = [str(d, "guest"), day, tablesText(tables)].filter(Boolean).join(" · ");
       if (line) lines.push(line);
+      const notes = typeof d.notes === "number" ? d.notes : 0;
+      if (notes > 0) lines.push(`Удалены заметки к резерву: ${notes}`);
+      if (d.guestDeleted === true) lines.push("Удалён и гость — его создал этот резерв");
       return { text: "удалил(а) резерв", lines };
     }
     case "cancelled":

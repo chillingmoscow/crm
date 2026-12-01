@@ -202,17 +202,13 @@ export function TableCard({
 
   return (
     <div
-      role={clickable ? "button" : "group"}
-      aria-label={clickable ? `Стол ${table.code}, ${model.label.toLowerCase()} — ${canSeat ? "разместить" : "резерв"}` : `Стол ${table.code}`}
-      // Свободный стол — кнопка (внутри кнопок нет); остальные — группа, фокус возвращается
-      // сюда, когда закрывается окно посадки.
-      tabIndex={clickable ? 0 : -1}
-      onClick={clickable ? activate : open ?? undefined}
-      onKeyDown={clickable ? (e) => {
-        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
-        e.preventDefault();
-        activate();
-      } : undefined}
+      role="group"
+      aria-label={`Стол ${table.code}`}
+      // Свободный стол нажимается кнопкой на всю карточку (`data-card-hit`, ниже): кнопки
+      // внутри карточки (следующий резерв) лежат поверх неё, а не внутри — вложенных
+      // кнопок нет. Остальные карточки — группа, фокус возвращается сюда после окна посадки.
+      tabIndex={-1}
+      onClick={clickable ? undefined : open ?? undefined}
       draggable={drag?.draggable || undefined}
       onDragStart={drag?.draggable ? drag.onDragStart : undefined}
       onDragEnd={drag?.draggable ? drag.onDragEnd : undefined}
@@ -242,6 +238,7 @@ export function TableCard({
         // долю пикселя при каждом наведении (замечание 30.11.2026).
         "md:will-change-transform",
         "outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "has-[[data-card-hit]:focus-visible]:ring-2 has-[[data-card-hit]:focus-visible]:ring-ring",
         // Действия — только с мышью на широком экране; на телефоне карточка не нажимается.
         clickable && !dim && "md:cursor-pointer md:hover:-translate-y-0.5 md:hover:shadow-md md:active:translate-y-0",
         clickable && dim && "md:cursor-pointer",
@@ -265,6 +262,15 @@ export function TableCard({
         flash === "success" && "ring-4 ring-emerald-500/35",
       )}
     >
+      {clickable && (
+        <button
+          type="button"
+          data-card-hit
+          aria-label={`Стол ${table.code}, ${model.label.toLowerCase()} — ${canSeat ? "разместить" : "резерв"}`}
+          onClick={activate}
+          className="absolute inset-0 z-0 rounded-lg outline-none md:cursor-pointer"
+        />
+      )}
       {/* Шапка всегда в одну строку: название стола уступает место статусу. */}
       <div className={cn("flex items-end gap-2 px-4", variant === "accent" ? "h-12" : "h-11")}>
         <span className={cn("min-w-5 shrink-0 font-bold leading-none tracking-tight", variant === "accent" ? "text-2xl" : "text-xl")}>{table.code}</span>
@@ -591,7 +597,7 @@ function NextLine({ r, free, onOpen }: { r: HallDayReservation; free: boolean; o
     <button
       type="button"
       onClick={stop(() => onOpen(r))}
-      className="flex min-w-0 rounded-sm text-left outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring [&_b]:transition-colors [&:hover_b]:text-brand"
+      className="relative z-[1] flex min-w-0 rounded-sm text-left outline-none transition-colors hover:text-brand focus-visible:ring-2 focus-visible:ring-ring [&_b]:transition-colors [&:hover_b]:text-brand"
     >
       {text}
     </button>

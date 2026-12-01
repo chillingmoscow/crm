@@ -39,6 +39,8 @@ test("«Условия» мероприятия: суммы и коммента�
   assert.equal(neg.success, false);
   assert.equal(!neg.success && neg.error.issues[0].message, "Проверьте сумму");
   assert.equal(terms.safeParse({ prepayment: 100_000_001 }).success, false);
+  assert.equal(terms.safeParse({ prepayment: 1.005 }).success, false);
+  assert.equal(terms.safeParse({ prepayment: 1234.56 }).success, true);
   assert.equal(terms.safeParse({ prepayment: 1, extra: 1 }).success, false);
   assert.equal(terms.safeParse({ note: "я".repeat(501) }).success, false);
 });

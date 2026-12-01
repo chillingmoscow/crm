@@ -49,6 +49,36 @@ declare u uuid;a uuid;va uuid;h uuid;d date;begin
  perform set_config('test.va',va::text,true);perform set_config('test.d',d::text,true);
 end $$;
 
+-- Перенос депозита записанных до 481 резервов на 2+ стола в «Условия» (ручная сумма —
+-- если её меняли); резерв на один стол и уже заполненные «Условия» не трогаются.
+do $$
+declare d date:=current_setting('test.d')::date;a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;
+ m uuid;c uuid;s uuid;f uuid;rev integer;begin
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,deposit)
+  values(a,va,d,pg_temp.at(d,'09:00'),60,4,'call','{"calculated":2000,"final":1500,"reason":"Скидка","changedBy":"QA"}')returning id into m;
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,deposit)
+  values(a,va,d,pg_temp.at(d,'10:00'),60,4,'call','{"calculated":1000}')returning id into c;
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,deposit)
+  values(a,va,d,pg_temp.at(d,'11:00'),60,4,'call','{"calculated":1000,"final":1000}')returning id into s;
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,deposit,event_terms)
+  values(a,va,d,pg_temp.at(d,'09:00'),60,4,'call','{"calculated":1000,"final":1000}','{"deposit":70000}')returning id into f;
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)values
+  (a,m,pg_temp.tbl('EV5'),tstzrange(pg_temp.at(d,'09:00'),pg_temp.at(d,'10:00')),true),(a,m,pg_temp.tbl('EV10'),tstzrange(pg_temp.at(d,'09:00'),pg_temp.at(d,'10:00')),true),
+  (a,c,pg_temp.tbl('EV5'),tstzrange(pg_temp.at(d,'10:00'),pg_temp.at(d,'11:00')),true),(a,c,pg_temp.tbl('EV10'),tstzrange(pg_temp.at(d,'10:00'),pg_temp.at(d,'11:00')),true),
+  (a,s,pg_temp.tbl('EV10'),tstzrange(pg_temp.at(d,'11:00'),pg_temp.at(d,'12:00')),true),
+  (a,f,pg_temp.tbl('EV6'),tstzrange(pg_temp.at(d,'09:00'),pg_temp.at(d,'10:00')),true),(a,f,pg_temp.tbl('EV9'),tstzrange(pg_temp.at(d,'09:00'),pg_temp.at(d,'10:00')),true);
+ select revision into rev from public.reservations where id=m;
+ perform private.crm_reservation_event_deposit_backfill();
+ if (select (event_terms->>'deposit')::numeric from public.reservations where id=m) is distinct from 1500 or (select deposit from public.reservations where id=m) is not null
+  or (select revision from public.reservations where id=m)<>rev+1 then raise exception 'Manual deposit not moved to terms: %',(select row(event_terms,deposit) from public.reservations where id=m);end if;
+ if (select (event_terms->>'deposit')::numeric from public.reservations where id=c) is distinct from 1000 then raise exception 'Calculated deposit not moved';end if;
+ if (select event_terms from public.reservations where id=s) is not null or (select deposit from public.reservations where id=s) is null then raise exception 'Single table touched by backfill';end if;
+ if (select (event_terms->>'deposit')::numeric from public.reservations where id=f)<>70000 then raise exception 'Existing terms overwritten';end if;
+ if private.crm_reservation_event_deposit_backfill()<>0 then raise exception 'Backfill is not idempotent';end if;
+ delete from public.reservations where id in(m,c,s,f);
+ raise notice 'PASS: deposits of existing multi-table reservations moved to terms';
+end $$;
+
 -- Признак мероприятия: 2+ стола и не посадка без резерва.
 do $$begin
  if not private.crm_reservation_is_event('call',2) or private.crm_reservation_is_event('walk_in',2) or private.crm_reservation_is_event('call',1) then
@@ -111,6 +141,40 @@ declare ev uuid:=current_setting('test.ev')::uuid;l jsonb;one uuid;t jsonb;begin
  raise notice 'PASS: terms stored and audited; deposit and single tables refused';
 end $$;
 
+-- «Условия»: пусто или без изменений — без ревизии и журнала; повтор ключа; закрытый резерв; без права.
+do $$
+declare ev uuid:=current_setting('test.ev')::uuid;rev integer;logs integer;req uuid:=gen_random_uuid();x uuid;q uuid;rm uuid;va uuid:=current_setting('test.va')::uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ select revision into rev from public.reservations where id=ev;
+ select count(*) into logs from public.audit_logs where entity_id=ev;
+ perform pg_temp.cmd('terms',ev,'{}');
+ perform pg_temp.cmd('terms',ev,'{"deposit":30000,"note":"Банкет"}');
+ perform pg_temp.cmd('terms',ev,'{"prepayment":null}');
+ if (select revision from public.reservations where id=ev)<>rev or (select count(*) from public.audit_logs where entity_id=ev)<>logs then raise exception 'No-op terms bumped revision or logged';end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','terms',ev,'{"note":5}'),'Комментарий должен быть текстом');
+ -- Тот же ключ: тот же ввод — прежний ответ; другой ввод — «уже сохранено».
+ perform pg_temp.cmd('terms',ev,'{"prepayment":5000}',req);
+ rev:=(select revision from public.reservations where id=ev);
+ if (public.crm_reservation_command(va,'terms',ev,rev-1,req,'{"prepayment":5000}')->>'revision')::integer<>rev then raise exception 'Same key retry changed the answer';end if;
+ if (select revision from public.reservations where id=ev)<>rev then raise exception 'Same key retry applied twice';end if;
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,%s,%L,%L)',va,'terms',ev,rev,req,'{"prepayment":6000}'),'Изменение уже сохранено');
+ -- Отменённое мероприятие: условия не правятся.
+ x:=(pg_temp.book('09:00',60,10,pg_temp.tbls('EV7','EV8'))->>'id')::uuid;
+ perform pg_temp.cmd('cancel',x,'{}');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','terms',x,'{"prepayment":1000}'),'Резерв уже закрыт');
+ -- Без права менять резервы.
+ insert into public.roles(venue_id,name,code)values(va,'QA hall view','qa_hall_view_events')returning id into rm;
+ insert into public.role_permissions(role_id,permission_id,granted)select rm,id,true from public.permissions where code='crm.view_reservations';
+ q:=gen_random_uuid();
+ insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)values(q,'authenticated','authenticated','hall-ev-'||q||'@qa.invalid','{}','{}',now(),now());
+ insert into public.profiles(id,first_name,active_venue_id)values(q,'QA',va)on conflict(id)do update set active_venue_id=va;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(q,va,rm,'active');
+ perform pg_temp.as_user(q::text);
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','terms',ev,'{"prepayment":1}'),'Нет права менять');
+ perform pg_temp.as_user(current_setting('test.u'));
+ raise notice 'PASS: no-op terms, same request key, closed reservation, no right';
+end $$;
+
 -- Пересадка: 200 гостей на один стол — нельзя; мероприятие на 4 гостя на один VIP-стол — снова автодепозит.
 do $$
 declare big uuid:=current_setting('test.big')::uuid;rid uuid;dep jsonb;begin
@@ -148,10 +212,29 @@ declare day jsonb;x jsonb;begin
  raise notice 'PASS: hall day returns eventTerms';
 end $$;
 
+-- «Отменить» посадку после правки «Условий»: правка условий не считается последним действием.
+-- Рабочий день начался ~12 часов назад: «сейчас ± 4 часа» не пересекает его границу.
+do $$
+declare rid uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ update public.sales_settings set day_start_hour=(extract(hour from now() at time zone 'Europe/Moscow')::integer+12)%24 where venue_id=current_setting('test.va')::uuid;
+ rid:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Seat event'),'startsAt',now()-interval '5 minutes','durationMin',120,
+  'partySize',10,'tableIds',pg_temp.tbls('EV3','EV4'),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',rid,'{}');
+ perform pg_temp.cmd('terms',rid,'{"prepayment":3000}');
+ perform pg_temp.cmd('revert',rid,'{}');
+ if (select state from public.reservations where id=rid)<>'booked' then raise exception 'Seat not reverted after terms';end if;
+ if (select (event_terms->>'prepayment')::numeric from public.reservations where id=rid)<>3000 then raise exception 'Revert dropped terms';end if;
+ raise notice 'PASS: revert seat after a terms edit';
+end $$;
+
 -- Права и колонка.
 do $$begin
  if not has_column_privilege('authenticated','public.reservations','event_terms','select') then raise exception 'event_terms not readable';end if;
  if has_function_privilege('authenticated','private.crm_reservation_is_event(text,integer)','execute') then raise exception 'crm_reservation_is_event exposed';end if;
+ if has_function_privilege('authenticated','private.crm_reservation_event_deposit_backfill()','execute') then raise exception 'backfill exposed';end if;
+ if (select proowner from pg_proc where oid='private.crm_reservation_is_event(text,integer)'::regprocedure)
+  <>(select proowner from pg_proc where oid='public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure) then raise exception 'is_event owner differs';end if;
  if has_function_privilege('anon','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','execute') then raise exception 'anon can execute command';end if;
  raise notice 'PASS: grants';
 end $$;

@@ -230,7 +230,11 @@ test("условия мероприятия: предоплата было → �
     after: { event_terms: { note: null, deposit: 30000 } },
   });
   assert.deepEqual(note.lines, ["Комментарий к условиям: Банкет → —"]);
-  // Правка резерва, задевшая условия (например, пересадка), — подпись поля.
-  const upd = reservationPhrase("crm.reservation.updated", { action: "update", fields: ["event_terms", "wishes"], after: {} });
-  assert.ok(upd.lines.includes("Изменено: пожелания, условия мероприятия"), upd.lines.join(" | "));
+  // Предоплату очистили; поле, которого раньше не было, — без стрелки.
+  const cleared = reservationPhrase("crm.reservation.updated", {
+    action: "terms", fields: ["event_terms"],
+    before: { event_terms: { prepayment: 5000 } },
+    after: { event_terms: { prepayment: null, note: "Свой торт" } },
+  });
+  assert.deepEqual(cleared.lines, ["Предоплата: 5 000 ₽ → —", "Комментарий к условиям: Свой торт"]);
 });

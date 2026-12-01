@@ -10,6 +10,8 @@
 --  - автодепозит VIP-столов не считается (депозит — тот, что в «Условиях»); действие
 --    `deposit` отказывает. Пересадили на один стол — депозит снова по расчёту, условия
 --    в депозит одиночного резерва не превращаются.
+-- Записанные раньше резервы на 2+ стола с VIP-депозитом: сумма переносится в «Условия»
+-- (private.crm_reservation_event_deposit_backfill, на 01.12 на проде такой один).
 -- Ограничение «не больше 8 столов» снято: верх — живые столы заведения (размер команды
 -- ограничен 20 000 байт ввода).
 --
@@ -27,6 +29,37 @@ create function private.crm_reservation_is_event(p_channel text,p_tables integer
  select coalesce(p_channel,'')<>'walk_in' and coalesce(p_tables,0)>=2
 $$;
 revoke all on function private.crm_reservation_is_event(text,integer) from public,anon,authenticated,service_role;
+-- Её зовёт crm_reservation_command (SECURITY DEFINER) от имени своего владельца: права у
+-- всех сняты, поэтому владелец — тот же, что у команды, какой бы ролью ни применяли миграцию.
+do $$declare o text:=(select pg_get_userbyid(proowner) from pg_proc where oid='public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure);begin
+ execute format('alter function private.crm_reservation_is_event(text,integer) owner to %I',o);
+end $$;
+
+-- Резервы на 2+ стола, записанные до 481 с автодепозитом VIP-стола, теперь мероприятия:
+-- автодепозита у них нет, а действие «депозит» отказывает. Сумму (ручную, если её меняли,
+-- иначе расчётную) переносим в «Условия», если там депозита ещё нет; депозит снимаем —
+-- первый же пересчёт сделал бы это сам. Возвращает число перенесённых резервов.
+-- Функция остаётся для SQL-теста (supabase/tests/hall-events.sql); пользователям недоступна.
+create function private.crm_reservation_event_deposit_backfill() returns integer language plpgsql set search_path=public,pg_catalog as $$
+declare n integer;begin
+ update public.reservations r set
+  event_terms=coalesce(r.event_terms,'{}')||jsonb_build_object('deposit',trim_scale(coalesce((r.deposit->>'final')::numeric,(r.deposit->>'calculated')::numeric)))
+   ||case when r.event_terms is null then jsonb_build_object('changedBy',null,'changedAt',now()) else '{}' end,
+  deposit=null,revision=r.revision+1,updated_at=now()
+ where r.state in('booked','seated') and not r.voided and r.deposit is not null
+  and not coalesce(r.event_terms?'deposit' and r.event_terms->'deposit'<>'null'::jsonb,false)
+  and private.crm_reservation_is_event(r.channel,(select count(*)::integer from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null and x.active));
+ get diagnostics n=row_count;
+ return n;
+end $$;
+revoke all on function private.crm_reservation_event_deposit_backfill() from public,anon,authenticated,service_role;
+do $$declare o text:=(select pg_get_userbyid(proowner) from pg_proc where oid='public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure);begin
+ execute format('alter function private.crm_reservation_event_deposit_backfill() owner to %I',o);
+end $$;
+do $$declare n integer;begin
+ n:=private.crm_reservation_event_deposit_backfill();
+ raise notice '481: депозит перенесён в «Условия» у % резервов на несколько столов',n;
+end $$;
 
 -- Столы команды: массив из одного и больше id (без верхней границы 8).
 create or replace function private.crm_hall_table_ids(x jsonb) returns uuid[] language plpgsql immutable set search_path=public,pg_catalog as $$
@@ -53,8 +86,7 @@ begin
   or jsonb_typeof(i)<>'object' or octet_length(i::text)>20000 then raise exception 'Проверьте действие с резервом';end if;
  -- «Отменить» проверяет право по отменяемому действию (отмена брони — право отмены).
  -- «Условия» мероприятия (terms) — право менять резервы.
- a:=private.crm_hall_access(p_venue,case when p_action in('cancel','no_show') then 'crm.cancel_reservation' when p_action='revert' then 'crm.view_reservations'
-  when p_action in('create','walk_in','update','details','deposit','seat','move','extend','finish','terms') then 'crm.manage_reservations' end);
+ a:=private.crm_hall_access(p_venue,case when p_action in('cancel','no_show') then 'crm.cancel_reservation' when p_action='revert' then 'crm.view_reservations' else 'crm.manage_reservations' end);
  -- Сначала право, потом устройство (рабочая станция заведения).
  if not private.crm_hall_device_allowed(p_venue) then raise exception 'Резервы меняются только с рабочей станции заведения';end if;
  hash:=md5(jsonb_build_object('action',p_action,'id',p_id,'revision',p_revision,'input',i)::text);
@@ -244,7 +276,18 @@ begin
      end if;
     end if;
    end loop;
-   if i?'note' then terms:=terms||jsonb_build_object('note',private.crm_hall_text(i->'note',500,'Комментарий слишком длинный'));end if;
+   if i?'note' then
+    if jsonb_typeof(i->'note') not in('string','null') then raise exception 'Комментарий должен быть текстом';end if;
+    terms:=terms||jsonb_build_object('note',private.crm_hall_text(i->'note',500,'Комментарий слишком длинный'));
+   end if;
+   -- Ничего не меняется (пусто или те же значения; null и отсутствие поля — одно и то же):
+   -- без новой ревизии и строки журнала, ответ — текущий резерв.
+   if jsonb_strip_nulls(coalesce(r.event_terms,'{}')||terms)=jsonb_strip_nulls(coalesce(r.event_terms,'{}')) then
+    result:=jsonb_build_object('id',r.id,'revision',r.revision);
+    insert into private.crm_reservation_requests(id,account_id,venue_id,actor_id,action,reservation_id,input_hash,result,before_state)
+     values(p_request,a,p_venue,uid,p_action,r.id,hash,result,to_jsonb(r));
+    return result;
+   end if;
    n.event_terms:=coalesce(r.event_terms,'{}')||terms||jsonb_build_object('changedBy',actor,'changedById',uid,'changedAt',now());
   when 'seat' then
    -- late — выбор хостес, когда опоздание больше 15 минут: true — «Опоздали на N мин»,
@@ -564,10 +607,18 @@ do $$begin
   or has_function_privilege('anon','private.crm_hall_table_ids(jsonb)','execute')
   or has_function_privilege('authenticated','private.crm_hall_table_ids(jsonb)','execute') then
   raise exception 'Внутренние функции «Резервов» доступны пользователям';end if;
+ if has_function_privilege('anon','private.crm_reservation_event_deposit_backfill()','execute')
+  or has_function_privilege('authenticated','private.crm_reservation_event_deposit_backfill()','execute') then
+  raise exception 'Перенос депозитов мероприятий доступен пользователям';end if;
+ -- Команда зовёт crm_reservation_is_event от имени своего владельца (права у всех сняты).
+ if (select proowner from pg_proc where oid='private.crm_reservation_is_event(text,integer)'::regprocedure)
+  <>(select proowner from pg_proc where oid='public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure) then
+  raise exception 'Владелец crm_reservation_is_event не совпадает с владельцем crm_reservation_command — команды резервов упадут';end if;
  if not has_column_privilege('authenticated','public.reservations','event_terms','select') then
   raise exception 'Права на колонку reservations.event_terms не применились';end if;
  -- search_path пересозданных функций на месте (create or replace его не наследует).
  if exists(select 1 from pg_proc where oid in('public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure,
-   'public.crm_hall_day(uuid,date)'::regprocedure,'private.crm_hall_table_ids(jsonb)'::regprocedure,'private.crm_reservation_is_event(text,integer)'::regprocedure)
+   'public.crm_hall_day(uuid,date)'::regprocedure,'private.crm_hall_table_ids(jsonb)'::regprocedure,'private.crm_reservation_is_event(text,integer)'::regprocedure,
+   'private.crm_reservation_event_deposit_backfill()'::regprocedure)
    and not coalesce(proconfig @> array['search_path=public, pg_catalog'],false)) then raise exception 'Функции «Резервов» без search_path';end if;
 end $$;

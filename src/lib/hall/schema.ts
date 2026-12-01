@@ -14,7 +14,8 @@ const durationMin = z.number({ message: "Проверьте продолжите
   .min(30, "Проверьте продолжительность резерва").max(900, "Проверьте продолжительность резерва");
 const wishes = z.string().max(2000, "Пожелания слишком длинные").nullable();
 const reason = z.string().max(500, "Причина слишком длинная").nullable();
-const money = z.number({ message: "Проверьте сумму" }).min(0, "Проверьте сумму").max(100000000, "Проверьте сумму");
+const money = z.number({ message: "Проверьте сумму" }).min(0, "Проверьте сумму").max(100000000, "Проверьте сумму")
+  .refine((n) => Math.round(n * 100) / 100 === n, "Проверьте сумму");
 const wants = z.object({
   console: z.enum(["ps4", "ps5"]).nullable().optional(),
   vip: z.boolean().optional(),

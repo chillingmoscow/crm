@@ -1,4 +1,5 @@
 "use server";
+import { after } from "next/server";
 import { z } from "zod";
 import { createClient, getCachedActiveAccountId, getCachedPermissions } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -591,9 +592,10 @@ export async function mergeGuests(input: {
     });
     if (r.error) throw Error(r.error.message);
     const d = r.data as { id?: unknown; revision?: unknown };
-    // Статус оставшейся карточки — по визитам обеих сразу (объединённая статуса не имеет);
-    // сбой пересчёта только в лог, объединение уже прошло.
-    await refreshGuestMetricsQuietly(s.venueId, [f.keep, f.drop]);
+    // Статус оставшейся карточки — по визитам обеих сразу (объединённая статуса не имеет).
+    // После ответа (after): объединение уже прошло, ждать пересчёта незачем; сбой — в лог.
+    const venueId = s.venueId;
+    after(() => refreshGuestMetricsQuietly(venueId, [f.keep, f.drop]));
     return { id: String(d?.id ?? f.keep), revision: typeof d?.revision === "number" ? d.revision : 0 };
   }, "Не удалось объединить карточки");
 }

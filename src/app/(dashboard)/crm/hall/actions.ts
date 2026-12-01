@@ -1,5 +1,6 @@
 "use server";
 
+import { after } from "next/server";
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { listAuditEvents } from "@/lib/audit/list";
@@ -242,12 +243,14 @@ export async function reservationCommand(
       partySize: z.number().int().optional(), guestId: z.string().nullable().optional(),
     }).parse(data);
     // Статус гостя (визит — резерв seated/finished) — сразу, а не со следующим полным
-    // пересчётом. Только после успешного действия; сбой пересчёта действие не ломает.
+    // пересчётом. Только после успешного действия и уже после ответа (after): хостес не
+    // ждёт пересчёта, который может стоять в очереди за полным пересчётом заведения;
+    // сбой пересчёта только в лог.
     if (VISIT_ACTIONS.has(action) && (action !== "update" || guestChange)) {
-      const after = await reservationGuest(supabase, venueId, out.id);
+      const now = await reservationGuest(supabase, venueId, out.id);
       const visit = (r: { state: string } | null) => r?.state === "seated" || r?.state === "finished";
-      if (action !== "update" || visit(before) || visit(after))
-        await refreshGuestMetricsQuietly(venueId, [before?.guestId, after?.guestId]);
+      if (action !== "update" || visit(before) || visit(now))
+        after(() => refreshGuestMetricsQuietly(venueId, [before?.guestId, now?.guestId]));
     }
     // carsDropped — сколько новых номеров машин не вошло в карточку гостя (там до 20;
     // число — только с правом на подробности, без него — carsCapped);

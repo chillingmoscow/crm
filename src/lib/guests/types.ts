@@ -152,6 +152,8 @@ export const NOTION_PREF_KEYS = [
   "Любимые зоны",
   "Время посещения",
 ] as const;
+/** «Давно не был»: последний визит раньше 30 / 60 / 90 дней назад или «Не был ни разу» (`never`). */
+export type GuestAbsent = "" | "30" | "60" | "90" | "never";
 export type GuestFilters = {
   search: string;
   group: string;
@@ -159,12 +161,31 @@ export type GuestFilters = {
   archived: boolean;
   page: number;
   size: number;
-  sort: "name" | "group" | "birthday" | "updated" | "since";
+  sort: "name" | "group" | "birthday" | "updated" | "since" | "lastVisit" | "checks";
   desc: boolean;
+  /** «Постоянный гость»: true — только постоянные, false — без отметки, null/не задано — все. */
+  regular?: boolean | null;
+  /** «Давно не был»; "" или не задано — без фильтра. */
+  absent?: GuestAbsent;
+  /** «Есть заметки» (заметки сотрудников). Только с правом на подробности — иначе база отказывает. */
+  hasNotes?: boolean | null;
+};
+/** Строка списка гостей: проекция без контактов и анкеты и столбцы списка. */
+export type GuestListRow = Guest & {
+  /** Первый номер гостя «+7XXXXXXXXXX»; null — номера нет или нет права на подробности. */
+  phone: string | null;
+  /** Чеки клиента Quick Resto связи этого заведения; null — связи нет или чеки ещё не прочитаны целиком. */
+  checks: number | null;
+  /** «Последний визит»: самая поздняя из дат — наш визит, последний чек Quick Resto, «Последний визит» Notion; рабочая дата заведения `YYYY-MM-DD`. */
+  lastVisitAt: string | null;
+  /** Ни наших визитов, ни чеков Quick Resto, ни визита в Notion. */
+  isNew: boolean;
+  /** Отметка «Постоянный гость». */
+  regular: boolean;
 };
 export type GuestList = {
   venueId: string;
-  rows: Guest[];
+  rows: GuestListRow[];
   groups: string[];
   total: number;
   today: string;
@@ -205,11 +226,29 @@ export type GuestConfiguration = {
   venueId: string;
   checkedAt: string | null;
   rows: number;
+  /** Последнее задание чтения гостей из Quick Resto (миграция 469). */
   job: {
-    state: string;
-    phase: string;
+    state: "pending" | "running" | "done" | "error";
+    /** first — чтение, verify — проверочное чтение, publish — сохранение. */
+    phase: "first" | "verify" | "publish";
     cursor: number;
     error: string | null;
+    /** Запустил владелец («Обновить базу»): обработчик берёт его вне очереди. */
+    manual: boolean;
+    /** Когда задание поставлено в очередь. */
+    queuedAt: string;
+    /** Обработчик уже брал задание (иначе — ждёт в очереди). */
+    started: boolean;
+    /** Прочитано клиентов Quick Resto в текущем проходе (first / verify); null в других фазах и после завершения. */
+    read: number | null;
+    /** Клиентов всего: при сохранении — в этом чтении, при чтении — в прошлом сохранённом; null — неизвестно или задание закончилось. */
+    total: number | null;
+    /** Сохранено клиентов из total (фаза publish). */
+    saving: number | null;
+    /** Задание ждёт повтора после сбоя до этого времени. */
+    retryAt: string | null;
+    /** Когда закончилось (state done или error). */
+    finishedAt: string | null;
   } | null;
   groups: { id: number; title: string; discountPercent: number }[];
   versions: {

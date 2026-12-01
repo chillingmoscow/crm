@@ -44,11 +44,22 @@ async function publishParts(
   }
   return state.done;
 }
+/** Есть ли ручное задание чтения гостей («Обновить базу»), которое можно взять сейчас:
+ * его обработчик выполняет вне ротации полос (миграция 469). */
+export async function hasManualGuestRead() {
+  const result = await asLooseDb(createAdminClient()).rpc("crm_guest_manual_pending");
+  if (result.error) throw Error("Не удалось проверить очередь чтения гостей");
+  return result.data === true;
+}
 /** Reads the existing provider; never changes customers, groups, bonus balances,
- * transactions or Telegram. Manual CRM fields are preserved by publication. */
-export async function processGuestRead() {
+ * transactions or Telegram. Manual CRM fields are preserved by publication.
+ * `manual` — взять только ручное задание (ход вне ротации полос); иначе ручные — первыми. */
+export async function processGuestRead(opts: { manual?: boolean } = {}) {
   const db = asLooseDb(createAdminClient()),
-    claim = await db.rpc("crm_guest_claim");
+    // Без параметра — тот же вызов, что до 469: приложение и миграция катятся в любом порядке.
+    claim = opts.manual
+      ? await db.rpc("crm_guest_claim", { p_manual: true })
+      : await db.rpc("crm_guest_claim");
   if (claim.error) throw Error("Не удалось получить чтение гостей");
   const job = claim.data as Job | null;
   if (!job) return { idle: true };

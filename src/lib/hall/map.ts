@@ -12,7 +12,11 @@ export type HallGuest = {
   name: string;
   phone: string | null;
   flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
-  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number };
+  /**
+   * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
+   * ни визита в Notion (миграция 469); `visits` — только наши визиты.
+   */
+  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean };
   /** Группа Quick Resto этого заведения и её скидка, %. */
   group: string | null;
   discount: number | null;
@@ -132,6 +136,8 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
   const stats = {
     visits: num(st.visits), late: num(st.late), avgLate: num(st.avgLate),
     noshow: num(st.noshow), cancel: num(st.cancel),
+    // До 469 признака не было — тогда «новый» значило «нет наших визитов».
+    isNew: typeof st.isNew === "boolean" ? st.isNew : num(st.visits) === 0,
   };
   return {
     id: String(g.id),

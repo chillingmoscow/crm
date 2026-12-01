@@ -18,7 +18,6 @@ import {
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { usualTimeText } from "@/lib/guests/usual-time";
-import { splitContacts } from "@/lib/guests/options";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
@@ -69,8 +68,11 @@ async function loadGuestsImpl(
         archived: z.boolean(),
         page: z.number().int().min(0).max(100000),
         size: z.union([z.literal(25), z.literal(50), z.literal(100)]),
-        sort: z.enum(["name", "group", "birthday", "updated", "since"]),
+        sort: z.enum(["name", "group", "birthday", "updated", "since", "lastVisit", "checks"]),
         desc: z.boolean(),
+        regular: z.boolean().nullable().optional(),
+        absent: z.enum(["", "30", "60", "90", "never"]).optional(),
+        hasNotes: z.boolean().nullable().optional(),
       })
       .strict(),
     filters,
@@ -85,6 +87,10 @@ async function loadGuestsImpl(
     p_size: f.size,
     p_sort: f.sort,
     p_desc: f.desc,
+    // Новые фильтры (469) — только заданные: без них вызов тот же, что до миграции.
+    ...(f.regular != null && { p_regular: f.regular }),
+    ...(f.absent && { p_absent: f.absent }),
+    ...(f.hasNotes != null && { p_has_notes: f.hasNotes }),
   });
   if (r.error) throw Error(r.error.message);
   const data = r.data as GuestList;
@@ -435,8 +441,9 @@ export async function findGuests(venue: string, query: string): Promise<ActionRe
       venue,
     );
     // Подсказка, чтобы различать двух «Анн»: телефон (с правом на подробности) или группа.
+    // Контакты список не отдаёт — телефон приходит отдельным полем строки (469).
     return list.rows.slice(0, 10).map((g) => {
-      const phone = list.canDetails ? splitContacts(g.data.contacts).phones[0] : undefined;
+      const phone = list.canDetails ? g.phone : null;
       return {
         id: g.id,
         name: g.data.name ?? "без имени",

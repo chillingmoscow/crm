@@ -172,6 +172,8 @@ export default async function RoleDetailServerPage({
       showInSchedule={!visibility?.data}
       canEditSchedule={!!activeVenueId && can("people.manage_roles")}
       marksAttendance={checkIn?.data?.[0]?.marks ?? true}
+      // Настройка меняет начисления — как и в базе, нужны права на должности и на зарплату.
+      canEditMarks={!!activeVenueId && can("people.manage_roles") && can("payroll.configure")}
       // Медкнижка решает про штрафы и компенсацию — как и в базе, нужно право на зарплату.
       canEditMedicalBook={can("payroll.configure")}
       initialCompensation={query.tab === "compensation"}

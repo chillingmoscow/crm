@@ -68,6 +68,9 @@ async function loadAttendanceAttentionImpl(
   ]);
   for (const r of [hours, venue, attendance, shifts, sources, reviews, periods])
     if (r.error) throw new Error(r.error.message);
+  // Счётчик считает без карточек сотрудников (`employees: []`): источник в подписи «нет отметки» —
+  // по дате перехода заведения, а должность, которая не отмечает приход, подпись не меняет —
+  // сама смена по графику в «На проверке» не попадает (факт по графику, `attendanceReviewRows`).
   const input = {
     attendance: attendance.data ?? [],
     plannedShifts: shifts.data ?? [],
@@ -359,7 +362,8 @@ async function loadPayrollData(
   // Должности, которые не отмечают приход (миграция 492): источник прихода по умолчанию — «по графику».
   // RPC сам проверяет право на зарплату; у одного сотрудника — только его строки.
   let roleMarkRules: PayrollData["roleMarkRules"] = [];
-  if (!overview) {
+  // Своя зарплата без карточки (employeeId null) — строк нет, а RPC без сотрудника требует полного права.
+  if (!overview && (!single || employeeId)) {
     const marks = await s.db.rpc("payroll_role_mark_rules", { p_venue: s.venueId, p_employee: single ? employeeId : null });
     if (marks.error) throw new Error(marks.error.message);
     roleMarkRules = (marks.data ?? []) as PayrollData["roleMarkRules"];

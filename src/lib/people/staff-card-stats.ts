@@ -6,7 +6,8 @@ import { buildPaySheet } from "@/lib/payroll/pay-sheet";
 import type { Accrual } from "@/lib/payroll/types";
 import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { OPEN_CLOCK_MAX_HOURS, heatmapStart, hoursByDay } from "./staff-activity";
-import { withoutDuplicateStationFacts } from "@/lib/payroll/attendance";
+import { attendanceSourceAtDate, withoutDuplicateStationFacts } from "@/lib/payroll/attendance";
+import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
 
 /** Часовой пояс и начало рабочего дня заведения. */
 export type VenueClock = { timezone: string; dayStartHour: number };
@@ -231,7 +232,7 @@ export async function loadShiftHeatmap(input: {
     canViewPayroll
       ? employees.then(async (ids) => {
           if (!ids.length) return { marked: [], verified: new Set<string>() };
-          const [marks, days, rules] = await Promise.all([
+          const [marks, days, rules, settings, roleMarks] = await Promise.all([
             fetchAllRows(() =>
               db
                 .from<{
@@ -258,22 +259,31 @@ export async function loadShiftHeatmap(input: {
               .lte("business_date", today),
             fetchAllRows(() =>
               db
-                .from<{ employee_id: string; valid_from: string; source: string }[]>(
-                  "payroll_attendance_rules",
-                )
-                .select("employee_id, valid_from, source")
+                .from<AttendanceRule[]>("payroll_attendance_rules")
+                .select("id, employee_id, source, valid_from, reason, created_by, created_at")
                 .in("employee_id", ids)
                 .order("valid_from")
                 .order("created_at"),
             ),
+            db
+              .from<{ station_marks_from: string | null; role_marks_from: string | null }>("payroll_settings")
+              .select("station_marks_from, role_marks_from")
+              .eq("venue_id", venueId)
+              .maybeSingle(),
+            db.rpc("payroll_role_mark_rules", { p_venue: venueId }) as unknown as Promise<{
+              data: RoleMarkRule[] | null;
+              error: { message: string } | null;
+            }>,
           ]);
+          if (settings.error || roleMarks.error) throw new Error("Не удалось загрузить источник отметок сотрудника");
           if (days.error) throw new Error("Не удалось загрузить отметки сотрудника");
           // Сверка касается сотрудника, только если его выходы учитываются
           // (источник не «excluded» на этот день, по умолчанию — касса).
           const sourceOn = (employeeId: string, date: string) =>
-            rules
-              .filter((r) => r.employee_id === employeeId && r.valid_from <= date)
-              .at(-1)?.source ?? "quickresto";
+            attendanceSourceAtDate(rules, employeeId, date, settings.data?.station_marks_from, {
+              rules: roleMarks.data ?? [],
+              from: settings.data?.role_marks_from,
+            });
           const verified = new Set(
             (days.data ?? [])
               .map((d) => d.business_date)

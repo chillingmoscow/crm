@@ -5,6 +5,7 @@ import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
 import { dayWindow } from "@/lib/sales/time";
 import { effectiveMetrics, type DayStatus, type SalesDay } from "@/lib/sales/types";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 
@@ -168,19 +169,21 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
     // Кто не отмечается вообще — «по графику» (своё правило или должность, которая не отмечает
     // приход), «не учитывать» — в «Не отметился» не попадает. Читает сервер, как и отметки выше.
     seeMarks
-      ? asLooseDb(createAdminClient())
-          .from<AttendanceRule[]>("payroll_attendance_rules")
-          .select("id,employee_id,source,valid_from,reason,created_by,created_at")
-          .eq("venue_id", ctx.venueId)
-          .limit(5000)
+      ? fetchAllRows(() =>
+          asLooseDb(createAdminClient())
+            .from<AttendanceRule[]>("payroll_attendance_rules")
+            .select("id,employee_id,source,valid_from,reason,created_by,created_at")
+            .eq("venue_id", ctx.venueId)
+        )
       : null,
     seeMarks
-      ? asLooseDb(createAdminClient())
-          .from<{ id: string; local_user_id: string | null }[]>("payroll_employees")
-          .select("id,local_user_id")
-          .eq("venue_id", ctx.venueId)
-          .not("local_user_id", "is", null)
-          .limit(2000)
+      ? fetchAllRows(() =>
+          asLooseDb(createAdminClient())
+            .from<{ id: string; local_user_id: string | null }[]>("payroll_employees")
+            .select("id,local_user_id")
+            .eq("venue_id", ctx.venueId)
+            .not("local_user_id", "is", null)
+        )
       : null,
     seeMarks
       ? asLooseDb(createAdminClient())
@@ -196,14 +199,14 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
         }>)
       : null,
   ]);
-  for (const r of [team, staff, marks, stationMarks, source, sales, birthdays, ruleRows, employeeRows, settingsRow, roleMarkRows]) {
+  for (const r of [team, staff, marks, stationMarks, source, sales, birthdays, settingsRow, roleMarkRows]) {
     if (r?.error) throw new Error(r.error.message);
   }
   const untracked = new Set<string>();
-  for (const e of employeeRows?.data ?? []) {
+  for (const e of employeeRows ?? []) {
     if (!e.local_user_id) continue;
     const src = attendanceSourceAtDate(
-      ruleRows?.data ?? [], e.id, ctx.businessDay, settingsRow?.data?.station_marks_from,
+      ruleRows ?? [], e.id, ctx.businessDay, settingsRow?.data?.station_marks_from,
       { rules: roleMarkRows?.data ?? [], from: settingsRow?.data?.role_marks_from });
     if (src === "schedule" || src === "excluded") untracked.add(e.local_user_id);
   }

@@ -56,8 +56,9 @@ do $$declare t date:=private.crm_venue_today(pg_temp.id('v'));begin
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),t)='workstation','personal excluded ignored after role_marks_from');
  perform pg_temp.fails(format('select public.payroll_set_attendance_source(%L,%L,%L,%L,null)',pg_temp.id('ew'),'schedule',t,'QA причина'),'задаётся должностью');
  -- Выключаем у клинера.
- perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),false)=true,'switch off changes');
- perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),false)=false,'switch off again is a no-op');
+ perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),false)=t,'switch off returns the start date');
+ perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),false) is null,'switch off again is a no-op');
+ perform pg_temp.ok((select count(*) from public.audit_logs where action_code='role.checkin_changed' and entity_id=pg_temp.id('rc') and (details->>'marks')='false')=1,'one audit row per real change');
  perform pg_temp.ok((select count(*) from public.role_attendance_rules where role_id=pg_temp.id('rc'))=1,'one rule');
  -- С сегодняшнего дня — по графику; прошлые дни не переписываются.
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t)='schedule','cleaner: schedule from today');
@@ -73,14 +74,22 @@ do $$declare t date:=private.crm_venue_today(pg_temp.id('v'));begin
  perform pg_temp.ok((select count(*) from public.payroll_role_mark_rules(pg_temp.id('v'),pg_temp.id('ew')))=0,'no rules for the waiter');
  -- Права: настройка активного заведения, чужая/неизвестная должность отклоняется.
  perform pg_temp.fails(format('select public.role_set_marks_attendance(%L,false)',gen_random_uuid()),'Должность не найдена');
+ -- Уволенный сотрудник остаётся по должности (должность — текущая user_venue_roles.role_id).
+ update public.user_venue_roles set fired_at=now() where user_id=(select local_user_id from public.payroll_employees where id=pg_temp.id('ec')) and venue_id=pg_temp.id('v');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t)='schedule','fired cleaner stays by role');
+ perform pg_temp.ok((select count(*) from public.payroll_role_mark_rules(pg_temp.id('v')) where employee_id=pg_temp.id('ec'))=1,'fired cleaner rules are returned');
+ -- Загрузка дня в работе: настройку менять нельзя.
+ insert into public.payroll_source_days(account_id,venue_id,business_date,state)values(pg_temp.id('a'),pg_temp.id('v'),t,'loading');
+ perform pg_temp.fails(format('select public.role_set_marks_attendance(%L,true)',pg_temp.id('rc')),'Дождитесь завершения расчёта');
+ delete from public.payroll_source_days where venue_id=pg_temp.id('v');
  -- Включаем обратно: с сегодняшнего дня источник снова по умолчанию.
- perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),true)=true,'switch on changes');
+ perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),true)=t,'switch on changes');
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t)='workstation','cleaner: back to workstation');
  perform pg_temp.ok((select count(*) from public.role_attendance_rules where role_id=pg_temp.id('rc'))=2,'two versions');
  raise notice 'PASS: role check-in setting';
 end $$;
 
--- Без права «people.manage_roles» настройку менять нельзя.
+-- Без права на должности и зарплату настройку менять нельзя.
 do $$declare u uuid:=gen_random_uuid();begin
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
   values(u,'authenticated','authenticated','rolemarks-nop-'||u||'@qa.invalid','{}','{}',now(),now());

@@ -89,6 +89,7 @@ type Props = {
   canEditSchedule: boolean;
   /** Должность отмечает приход (ПИН, «Не отметился»); выключено — по графику. */
   marksAttendance: boolean;
+  canEditMarks: boolean;
   /** Требование медкнижки меняет только тот, кто настраивает зарплату. */
   canEditMedicalBook?: boolean;
   initialCompensation?: boolean;
@@ -118,6 +119,7 @@ export function RoleDetailPage({
   showInSchedule,
   canEditSchedule,
   marksAttendance,
+  canEditMarks,
   canEditMedicalBook = false,
   initialCompensation,
   permissions,
@@ -173,7 +175,7 @@ export function RoleDetailPage({
   const canEdit = !isOwner;
   const saveDetails = canEdit && detailsDirty;
   const saveVisibility = canEditSchedule && scheduleVisible !== showInSchedule;
-  const saveMarks = canEditSchedule && marksValue !== marksAttendance;
+  const saveMarks = canEditMarks && marksValue !== marksAttendance;
   const isDirty = saveDetails || saveVisibility || saveMarks;
   const saveBlocked =
     saveDetails && nameValue.trim().length === 0
@@ -555,7 +557,7 @@ export function RoleDetailPage({
                   id="role-marks-attendance"
                   checked={marksValue}
                   onCheckedChange={setMarksValue}
-                  disabled={!canEditSchedule || saving}
+                  disabled={!canEditMarks || saving}
                 />
               </div>
             </ProfileSection>

@@ -20,15 +20,22 @@ begin;
 
 create table public.role_attendance_rules (
   id uuid primary key default gen_random_uuid(),
-  venue_id uuid not null references public.venues(id) on delete cascade,
+  account_id uuid not null,
+  venue_id uuid not null,
   role_id uuid not null references public.roles(id) on delete cascade,
   marks boolean not null,
   valid_from date not null,
   created_by uuid references public.profiles(id) on delete set null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (account_id, id),
+  -- Заведение того же аккаунта (docs/CONVENTIONS.md); у roles нет account_id — аккаунт роли идёт через заведение.
+  foreign key (account_id, venue_id) references public.venues(account_id, id) on delete cascade
 );
 create index role_attendance_rules_lookup
   on public.role_attendance_rules(venue_id, role_id, valid_from desc, created_at desc, id desc);
+create index role_attendance_rules_role on public.role_attendance_rules(role_id);
+create index role_attendance_rules_account_venue on public.role_attendance_rules(account_id, venue_id);
+create index role_attendance_rules_created_by on public.role_attendance_rules(created_by);
 comment on table public.role_attendance_rules is
   'Версии настройки должности «Отмечает приход» (миграция 492). Нет строк — отмечает. Пишет только role_set_marks_attendance.';
 alter table public.role_attendance_rules enable row level security;
@@ -54,7 +61,7 @@ create or replace function private.payroll_attendance_source(p_employee uuid,p_d
      join public.payroll_settings ps on ps.account_id=e.account_id and ps.venue_id=e.venue_id where e.id=p_employee)
   then coalesce(
    (select 'schedule' from public.payroll_employees e
-     join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id and m.status='active' and m.fired_at is null
+     join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id 
      where e.id=p_employee and not e.casual
        and (select r.marks from public.role_attendance_rules r where r.venue_id=e.venue_id and r.role_id=m.role_id and r.valid_from<=p_date
             order by r.valid_from desc,r.created_at desc,r.id desc limit 1) is false),
@@ -90,7 +97,7 @@ begin
     (select a.source from public.payroll_attendance_rules a where a.employee_id=e.id
       order by a.valid_from desc,a.created_at desc,a.id desc limit 1) src
    from public.payroll_employees e
-   join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id and m.status='active' and m.fired_at is null
+   join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id 
    join public.roles ro on ro.id=m.role_id
    where e.active and not e.casual)
   select venue_id, role_id, role_name,
@@ -99,8 +106,8 @@ begin
   from cur group by venue_id, role_id, role_name
  loop
   if r.all_schedule then
-   insert into public.role_attendance_rules(venue_id,role_id,marks,valid_from)
-   select r.venue_id,r.role_id,false,ps.role_marks_from from public.payroll_settings ps where ps.venue_id=r.venue_id;
+   insert into public.role_attendance_rules(account_id,venue_id,role_id,marks,valid_from)
+   select ps.account_id,r.venue_id,r.role_id,false,ps.role_marks_from from public.payroll_settings ps where ps.venue_id=r.venue_id;
    n:=n+1;
   elsif r.special is not null then
    d:=d||E'\n  '||r.role_name||': '||r.special;
@@ -110,30 +117,39 @@ begin
  if d<>'' then raise notice 'Личные правила «по графику»/«не учитывать» перестали действовать (в должности не все такие) — проверьте и настройте должности:%', d; end if;
 end $$;
 
--- Включить/выключить «Отмечает приход» у должности активного заведения. Действует с
--- сегодняшней рабочей даты. Возвращает true, если настройка действительно изменилась.
+-- Включить/выключить «Отмечает приход» у должности активного заведения. Действует с сегодняшней
+-- рабочей даты. Нужны права на должности и на зарплату (настройка меняет начисления). Возвращает
+-- дату начала действия, если настройка действительно изменилась, иначе null. Пишет журнал сам:
+-- прямой вызов через rpc иначе обошёл бы его. Приложение после изменения ставит пересчёт с этой даты.
 create or replace function public.role_set_marks_attendance(p_role_id uuid, p_marks boolean)
-returns boolean language plpgsql security definer set search_path = public, pg_catalog as $$
-declare v uuid := public.get_active_venue_id(); cur boolean; today date;
+returns date language plpgsql security definer set search_path = public, pg_catalog as $$
+declare v uuid := public.get_active_venue_id(); a uuid; cur boolean; today date; rname text; rid uuid;
 begin
-  if v is null or not public.has_permission('people.manage_roles') then
+  if v is null or not public.has_permission('people.manage_roles') or not public.has_permission('payroll.configure') then
     raise exception 'Нет доступа к настройке должности';
   end if;
   if p_marks is null then raise exception 'Не указано, отмечает ли должность приход'; end if;
-  if not exists (select 1 from public.roles r where r.id = p_role_id
-    and (r.venue_id = v or (r.venue_id is null and r.code = 'owner'))) then
-    raise exception 'Должность не найдена';
+  select r.name into rname from public.roles r where r.id = p_role_id
+    and (r.venue_id = v or (r.venue_id is null and r.code = 'owner'));
+  if not found then raise exception 'Должность не найдена'; end if;
+  select ve.account_id into a from public.venues ve where ve.id = v;
+  -- Та же блокировка и проверка, что у смены источника сотрудника (256/470): день не меняют под загрузкой.
+  perform pg_advisory_xact_lock(hashtextextended(v::text, 0));
+  if exists (select 1 from public.payroll_source_days d where d.venue_id = v and d.state = 'loading') then
+    raise exception 'Дождитесь завершения расчёта';
   end if;
-  perform pg_advisory_xact_lock(hashtextextended('role_marks:' || v::text || p_role_id::text, 0));
   today := private.crm_venue_today(v);
   select r.marks into cur from public.role_attendance_rules r
    where r.venue_id = v and r.role_id = p_role_id and r.valid_from <= today
    order by r.valid_from desc, r.created_at desc, r.id desc limit 1;
-  if coalesce(cur, true) = p_marks then return false; end if;
+  if coalesce(cur, true) = p_marks then return null; end if;
   -- clock_timestamp: два переключения в один день (даже в одной транзакции) упорядочены по времени.
-  insert into public.role_attendance_rules(venue_id, role_id, marks, valid_from, created_by, created_at)
-  values (v, p_role_id, p_marks, today, auth.uid(), clock_timestamp());
-  return true;
+  insert into public.role_attendance_rules(account_id, venue_id, role_id, marks, valid_from, created_by, created_at)
+  values (a, v, p_role_id, p_marks, today, auth.uid(), clock_timestamp()) returning id into rid;
+  insert into public.audit_logs(account_id, venue_id, user_id, action_code, entity_type, entity_id, details)
+  values (a, v, auth.uid(), 'role.checkin_changed', 'role', p_role_id,
+    jsonb_build_object('name', rname, 'marks', p_marks, 'valid_from', today, 'rule_id', rid));
+  return today;
 end $$;
 revoke all on function public.role_set_marks_attendance(uuid, boolean) from public, anon;
 grant execute on function public.role_set_marks_attendance(uuid, boolean) to authenticated;
@@ -153,7 +169,6 @@ begin
   select r.id, e.id, r.valid_from, r.marks, r.created_at
     from public.payroll_employees e
     join public.user_venue_roles m on m.user_id = e.local_user_id and m.venue_id = e.venue_id
-      and m.status = 'active' and m.fired_at is null
     join public.role_attendance_rules r on r.venue_id = e.venue_id and r.role_id = m.role_id
    where e.venue_id = p_venue and not e.casual and (p_employee is null or e.id = p_employee);
 end $$;

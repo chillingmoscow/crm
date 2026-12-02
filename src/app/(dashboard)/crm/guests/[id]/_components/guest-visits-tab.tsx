@@ -9,7 +9,7 @@ import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { formatRub } from "@/components/shared/money";
 import { cn } from "@/lib/utils";
 import { plural } from "@/lib/guests/card";
-import { portraitVisitItemsText, type GuestPortrait, type GuestPortraitVisit } from "@/lib/guests/portrait";
+import { lastVisitTitle, portraitVisitItemsText, type GuestPortrait, type GuestPortraitVisit } from "@/lib/guests/portrait";
 import {
   LATE_VISIT_MIN,
   filterVisits,
@@ -126,9 +126,21 @@ function VisitRow({
  * Визит из портрета (чеки и резервы этого заведения): дата, столы, сумма чеков дня (с правом
  * на подробности) и позиции. С доступом к «Резервам» нажатие открывает этот день там.
  */
-function LastVisitRow({ v, canDetails, linked }: { v: GuestPortraitVisit; canDetails: boolean; linked: boolean }) {
+function LastVisitRow({
+  v,
+  canDetails,
+  linked,
+  currentYear,
+}: {
+  v: GuestPortraitVisit;
+  canDetails: boolean;
+  linked: boolean;
+  /** Год сегодняшнего дня заведения: у визитов другого года год подписан. */
+  currentYear: number;
+}) {
   const date = new Date(`${v.date}T12:00:00Z`);
   const items = portraitVisitItemsText(v.items);
+  const year = date.getUTCFullYear();
   const body = (
     <>
       <div className="flex w-12 shrink-0 flex-col items-center leading-none">
@@ -136,12 +148,11 @@ function LastVisitRow({ v, canDetails, linked }: { v: GuestPortraitVisit; canDet
         <span className="mt-1 text-xs text-muted-foreground">
           {date.toLocaleDateString("ru-RU", { month: "short", timeZone: "UTC" }).replace(".", "")}
         </span>
+        {year !== currentYear && <span className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">{year}</span>}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
-          <span>
-            {v.tables.length ? `${v.tables.length > 1 ? "Столы" : "Стол"} ${v.tables.join(", ")}` : "Без стола"}
-          </span>
+          <span>{lastVisitTitle(v)}</span>
           {canDetails && v.total != null && (
             <>
               <span aria-hidden className="text-muted-foreground/50">·</span>
@@ -317,6 +328,7 @@ export function GuestVisitsTab({
   canDetails: boolean;
 }) {
   const last = portrait?.lastVisits ?? [];
+  const currentYear = Number((rest.data?.today ?? new Date().toISOString()).slice(0, 4));
   if (!last.length) return <ReservationHistory {...rest} compact={false} />;
   return (
     <div className="flex flex-col gap-8">
@@ -324,9 +336,20 @@ export function GuestVisitsTab({
         <h2 className="px-1 text-base font-semibold">Последние визиты</h2>
         <ul className="overflow-hidden rounded-[14px] border bg-card">
           {last.map((v) => (
-            <LastVisitRow key={v.date} v={v} canDetails={canDetails} linked={rest.data?.canView === true} />
+            <LastVisitRow
+              key={v.date}
+              v={v}
+              canDetails={canDetails}
+              linked={rest.data?.canView === true}
+              currentYear={currentYear}
+            />
           ))}
         </ul>
+        {(portrait?.came ?? 0) > last.length && (
+          <p className="px-1 text-[13px] text-muted-foreground">
+            Показаны последние {last.length} из {portrait?.came} визитов
+          </p>
+        )}
       </section>
       <section aria-label="Резервы" className="flex flex-col gap-3">
         <h2 className="px-1 text-base font-semibold">Резервы</h2>

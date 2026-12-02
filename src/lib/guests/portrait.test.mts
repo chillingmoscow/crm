@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { defaultGuestStatusRules } from "./status.ts";
 import {
+  lastVisitTitle,
   parseGuestPortrait,
   portraitCheckTrend,
   portraitHiddenNotionKeys,
@@ -70,6 +72,7 @@ test("parseGuestPortrait: полный ответ, кривые элементы
   assert.equal(p.lastVisits.length, 2);
   assert.deepEqual(p.lastVisits[0], {
     date: "2026-11-28",
+    kind: null,
     tables: ["P1"],
     total: 6600,
     items: [
@@ -93,6 +96,7 @@ test("parseGuestPortrait: полный ответ, кривые элементы
     trendDays: 60,
     trendRatio: 0.4,
     trendMin: 3,
+    rules: defaultGuestStatusRules,
   });
 });
 
@@ -116,7 +120,21 @@ test("parseGuestPortrait: без права на подробности и бе�
     trendDays: 90,
     trendRatio: 0.5,
     trendMin: 4,
+    rules: defaultGuestStatusRules,
   });
+  // Пороги заведения (491): неполные и кривые — по умолчанию; kind визита — только известный.
+  const r = parseGuestPortrait({
+    metrics: { visitsTotal: 1, rules: { newDays: 20, lostFactor: 99, coolingMinDays: "x" } },
+    lastVisits: [
+      { date: "2026-11-28", kind: "accrual" },
+      { date: "2026-11-20", kind: "bogus" },
+    ],
+  });
+  assert.deepEqual(r.metrics?.rules, { ...defaultGuestStatusRules, newDays: 20 });
+  assert.deepEqual(
+    r.lastVisits.map((v) => v.kind),
+    ["accrual", null],
+  );
 });
 
 test("parseGuestPortrait: пустой и чужой ответ — пустой портрет", () => {
@@ -201,4 +219,13 @@ test("portraitCheckTrend: ±20% к годовому", () => {
   assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 1000, avgCheck90d: 801 })), null);
   assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 0, avgCheck90d: 500 })), null);
   assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 2620.5, avgCheck90d: "3500.00" })), "up");
+});
+
+test("lastVisitTitle: стол, чек накоплений, Notion, стол не указан", () => {
+  assert.equal(lastVisitTitle({ kind: "check", tables: ["5"] }), "Стол 5");
+  assert.equal(lastVisitTitle({ kind: "reservation", tables: ["5", "6"] }), "Столы 5, 6");
+  assert.equal(lastVisitTitle({ kind: "accrual", tables: [] }), "Чек Quick Resto");
+  assert.equal(lastVisitTitle({ kind: "notion", tables: [] }), "Из прежней базы (Notion)");
+  assert.equal(lastVisitTitle({ kind: "check", tables: [] }), "Стол не указан");
+  assert.equal(lastVisitTitle({ kind: null, tables: [] }), "Стол не указан");
 });

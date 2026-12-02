@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Money, formatRub } from "@/components/shared/money";
 import { unwrapAction } from "@/lib/actions/result";
-import { kpiItemAmount, kpiResult, KPI_MAX_COUNT, parseKpiOverrides, type KpiAnswers, type KpiItem, type KpiLine, type KpiOverride, type KpiOverrides, type KpiPositions } from "@/lib/payroll/kpi";
+import { hasTwoDecimals, kpiItemAmount, KPI_OVERRIDE_FACTOR, kpiResult, KPI_MAX_COUNT, parseKpiOverrides, type KpiAnswers, type KpiItem, type KpiLine, type KpiOverride, type KpiOverrides, type KpiPositions } from "@/lib/payroll/kpi";
 import type { KpiMonthPerson, KpiMonthView } from "@/lib/payroll/kpi-month";
 import { transferMonthLabel } from "@/lib/payroll/transfer-reason";
 import { saveKpiReview } from "../kpi-actions";
@@ -60,7 +60,7 @@ function AmountEditor({ item, value, disabled, onChange }: {
   const [text, setText] = useState("");
   const shown = value ?? base;
   const parsed = text.trim() === "" ? Number.NaN : Number(text.replace(",", "."));
-  const invalid = !Number.isFinite(parsed) || parsed < 0 || parsed > 1_000_000 || Math.round(parsed * 100) !== parsed * 100;
+  const invalid = !Number.isFinite(parsed) || parsed < 0 || parsed > KPI_OVERRIDE_FACTOR * base || !hasTwoDecimals(parsed);
   const commit = () => {
     if (invalid) return;
     onChange(parsed === base ? undefined : parsed);

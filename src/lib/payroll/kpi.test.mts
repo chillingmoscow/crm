@@ -197,3 +197,13 @@ test("KPI: пояснение к пункту «Сделано» не влияе
   assert.equal(kpiResult(items, { inventory: true }, { target: null, actual: null }).total, 7000);
   assert.throws(() => parseKpiItems([{ id: "a", type: "done", label: "A", amount: 1, note: "x".repeat(201) }]), /до 200/);
 });
+
+test("KPI: суммы с копейками не отклоняются из-за плавающей точки, потолок — три суммы условий", () => {
+  for (const n of [19.99, 1.1, 0.07, 1500.1]) {
+    assert.deepEqual(parseKpiOverrides(SENIOR_BAR, { seasonal: { amount: n } }).seasonal?.amount ?? n, n === 1500.1 ? 1500.1 : n);
+  }
+  assert.equal(parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 21000 } }).inventory?.amount, 21000);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 21000.01 } }), /не больше 3 сумм/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { seasonal: { amount: 3001 } }), /не больше 3 сумм/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 7000.001 } }), /двух знаков/);
+});

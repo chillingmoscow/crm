@@ -80,8 +80,10 @@ begin
     raise exception 'Условия KPI изменились. Обновите страницу';
   end if;
 
-  -- Ручные значения: только по пунктам условий, суммы — от 0 до 1 000 000 ₽,
-  -- ручное решение «засчитать» — только у плана продаж.
+  select * into r from public.payroll_kpi_reviews where venue_id = v and employee_id = e.id and month = m for update;
+
+  -- Ручные значения: только по пунктам условий, ручная сумма — от 0 до трёх сумм по
+  -- условиям пункта (3 × сумма, у «за каждую» — 3 × цена), ручное решение «засчитать» — только у плана.
   begin
     if exists (
       select 1 from jsonb_each(v_over) o
@@ -89,13 +91,20 @@ begin
          or jsonb_typeof(o.value) is distinct from 'object'
          or (o.value ? 'amount' and (
               jsonb_typeof(o.value->'amount') is distinct from 'number'
-              or (o.value->>'amount')::numeric not between 0 and 1000000
+              or (o.value->>'amount')::numeric < 0
               or (o.value->>'amount')::numeric <> round((o.value->>'amount')::numeric, 2)))
          or (o.value ? 'counted' and (
               jsonb_typeof(o.value->'counted') is distinct from 'boolean'
               or not exists (select 1 from jsonb_array_elements(t.items) i where i->>'id' = o.key and i->>'type' = 'plan')))
     ) then
       raise exception 'Ручные значения KPI не подходят условиям. Обновите страницу';
+    end if;
+    if exists (
+      select 1 from jsonb_each(v_over) o join jsonb_array_elements(t.items) i on i->>'id' = o.key
+      where o.value ? 'amount'
+        and (o.value->>'amount')::numeric > 3 * coalesce((i->>'price')::numeric, (i->>'amount')::numeric)
+    ) then
+      raise exception 'Сумма пункта KPI — не больше трёх сумм по условиям';
     end if;
   exception when invalid_text_representation or numeric_value_out_of_range then
     raise exception 'Проверьте данные итогов KPI';
@@ -113,6 +122,21 @@ begin
     raise exception 'Названия позиций не подходят условиям. Обновите страницу';
   end if;
 
+  -- Ручные значения пересобираем сами: остаются только amount и counted, а кто и
+  -- когда их задал, ставит база (прежние — если значение не менялось), а не вызывающий.
+  select coalesce(jsonb_object_agg(o.key,
+    jsonb_strip_nulls(jsonb_build_object('amount', o.value->'amount', 'counted', o.value->'counted'))
+    || case
+         when (r.overrides->o.key->'amount') is not distinct from (o.value->'amount')
+          and (r.overrides->o.key->'counted') is not distinct from (o.value->'counted')
+          and (r.overrides->o.key) ? 'at'
+         then jsonb_build_object('by', r.overrides->o.key->'by', 'at', r.overrides->o.key->'at')
+         else jsonb_build_object('by', u, 'at', now())
+       end), '{}'::jsonb)
+  into v_over
+  from jsonb_each(v_over) o
+  where o.value ? 'amount' or o.value ? 'counted';
+
   -- Итог считает сервер приложения, но база не верит ему на слово: больше,
   -- чем дают условия с ручными суммами (все пункты + 50 штук «за каждую»),
   -- итог быть не может.
@@ -126,10 +150,9 @@ begin
     raise exception 'Итог KPI больше, чем дают условия. Обновите страницу';
   end if;
 
-  select * into r from public.payroll_kpi_reviews where venue_id = v and employee_id = e.id and month = m for update;
   -- Повтор того же запроса (двойной клик, повторная отправка) — прежний результат.
   if r.id is not null and r.request_key = v_key then
-    if r.total <> v_total or r.answers <> (p_input->'answers') then raise exception 'Повторный запрос содержит другие данные'; end if;
+    if r.total <> v_total or r.answers <> (p_input->'answers') or r.overrides <> v_over or r.positions <> v_pos then raise exception 'Повторный запрос содержит другие данные'; end if;
     return jsonb_build_object('review_id', r.id, 'adjustment_id', r.adjustment_id, 'total', r.total);
   end if;
   -- Итоги открыли в двух окнах: сохранение из устаревшего не перезаписывает новое.
@@ -137,7 +160,9 @@ begin
     raise exception 'Итоги KPI только что изменили. Обновите страницу';
   end if;
   -- Итог посчитан по плану, который видел сервер приложения; план могли поменять.
-  if (select alcohol_share from public.sales_month_plans where account_id = a and venue_id = v and month = m)
+  -- Ручное решение по плану от плана продаж не зависит.
+  if not exists (select 1 from jsonb_each(v_over) o where o.value ? 'counted')
+     and (select alcohol_share from public.sales_month_plans where account_id = a and venue_id = v and month = m)
      is distinct from round(nullif(p_input->>'plan_target', '')::numeric, 2) then
     raise exception 'План продаж за месяц изменился. Обновите страницу';
   end if;

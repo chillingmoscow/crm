@@ -182,6 +182,11 @@ export function parseKpiPositions(items: KpiItem[], raw: unknown): KpiPositions 
 export const KPI_MANUAL_COUNTED = "Засчитан вручную";
 export const KPI_MANUAL_REJECTED = "Не засчитан вручную";
 
+/** Ручная сумма пункта — не больше стольких сумм по условиям (то же ограничение в базе, 491). */
+export const KPI_OVERRIDE_FACTOR = 3;
+/** Не больше двух знаков после запятой, без ложных отказов на 19,99 и 1,1. */
+export const hasTwoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) <= 1e-6;
+
 /** Размер пункта по условиям должности: сумма, у «за каждую» — цена штуки. */
 export const kpiItemAmount = (item: KpiItem): number => (item.type === "each" ? item.price : item.amount);
 
@@ -202,7 +207,9 @@ export function parseKpiOverrides(items: KpiItem[], raw: unknown): KpiOverrides 
       const n = typeof r.amount === "number" ? r.amount : Number.NaN;
       if (!Number.isFinite(n) || n < 0) throw new Error(`Пункт «${item.label}»: сумма — число не меньше нуля`);
       if (n > 1_000_000) throw new Error(`Пункт «${item.label}»: слишком большая сумма`);
-      if (Math.round(n * 100) !== n * 100) throw new Error(`Пункт «${item.label}»: не больше двух знаков после запятой`);
+      if (!hasTwoDecimals(n)) throw new Error(`Пункт «${item.label}»: не больше двух знаков после запятой`);
+      if (n > KPI_OVERRIDE_FACTOR * kpiItemAmount(item))
+        throw new Error(`Пункт «${item.label}»: сумма не больше ${KPI_OVERRIDE_FACTOR} сумм по условиям (${KPI_OVERRIDE_FACTOR * kpiItemAmount(item)} ₽)`);
       if (n !== kpiItemAmount(item)) next.amount = n;
     }
     if (r.counted !== undefined && r.counted !== null) {

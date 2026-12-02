@@ -163,6 +163,8 @@ async function loadPayrollData(
   const monthRange = overview && month ? payrollMonthRange(month) : null;
   const manager = s.permissions.includes("payroll.view");
   const single = employeeUserId !== undefined;
+  // Своя зарплата: раньше октября 2026 учёта в приложении нет (проверка не только в браузере).
+  if (!manager && month && month < "2026-10") throw new Error("Раньше октября 2026 учёт в приложении не ведётся");
   const employeesRequest = (async () => {
     // ПИН подменного (и журнал заведения в Quick Resto, где он тоже есть) пользователю не
     // читается (472): строки — его клиентом под RLS, ПИН — сервером, и в браузер он уходит

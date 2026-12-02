@@ -68,7 +68,7 @@ import { soonFree, tableCard } from "@/lib/hall/card";
 import { useHallDay, useHallUpdatedAt } from "@/lib/hall/use-hall-day";
 import type { ValueStore } from "@/lib/hall/value-store";
 import {
-  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie,
+  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, HALL_DONE_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie,
   type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
 import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
@@ -84,6 +84,7 @@ import {
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
 import { periodRows } from "@/lib/hall/period-rows";
+import { listVisible } from "@/lib/hall/reservations";
 import { normalizePeriod, shiftPeriod, type HallPeriod } from "@/lib/hall/period";
 import { actionGate } from "./hall-actions";
 import { DeleteReservationDialog, type DeleteTarget } from "./delete-reservation-dialog";
@@ -130,6 +131,7 @@ export function HallClient({
   initialHallIds,
   initialColumns,
   initialCardVariant,
+  initialShowDone,
   canEditTables,
   canViewGuests,
   canDelete,
@@ -144,6 +146,8 @@ export function HallClient({
   initialColumns: HallColumns;
   /** Вид карточки стола из cookie: «Классика» или «Акцент». */
   initialCardVariant: HallCardVariant;
+  /** «Список»: показывать завершённые и отменённые (cookie). */
+  initialShowDone: boolean;
   canEditTables: boolean;
   canViewGuests: boolean;
   canDelete: boolean;
@@ -259,6 +263,11 @@ export function HallClient({
     window.clearTimeout(flashTimer.current);
     setFlash({ tableId, tone });
     flashTimer.current = window.setTimeout(() => setFlash(null), 1400);
+  }, []);
+  const [showDone, setShowDoneState] = useState(initialShowDone);
+  const setShowDone = useCallback((next: boolean) => {
+    writePrefCookie(HALL_DONE_COOKIE, next ? "1" : null);
+    setShowDoneState(next);
   }, []);
   const [cardVariant, setCardVariantState] = useState<HallCardVariant>(initialCardVariant);
   const setCardVariant = useCallback((next: HallCardVariant) => {
@@ -442,10 +451,10 @@ export function HallClient({
   }), [day.tables, day.reservations, day.carryOver, hallIds]);
   // «Список · N»: за период — число резервов периода (пока он не загружен — без числа).
   const listCount = useMemo(() => {
-    if (!period) return scope.reservations.length;
+    if (!period) return listVisible(scope.reservations, showDone).length;
     if (!periodState.ready) return null;
-    return periodRows(periodState.data, day, period, hallIds).length;
-  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations.length]);
+    return listVisible(periodRows(periodState.data, day, period, hallIds), showDone).length;
+  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations, showDone]);
 
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
   const occupancy = useMemo(() => dayOccupancy(day), [day]);
@@ -475,12 +484,12 @@ export function HallClient({
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
+    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
+    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);

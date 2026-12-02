@@ -38,6 +38,19 @@ export function listGroup(r: HallReservation): ListGroup {
   return "closed";
 }
 
+/**
+ * Резерв «закончился»: завершён, отменён или гости не пришли (в том числе посадка без
+ * резерва, гости которой ушли). «Список» по умолчанию их скрывает (`showDone`).
+ */
+export function isDoneReservation(r: Pick<HallReservation, "state">): boolean {
+  return r.state === "finished" || r.state === "cancelled" || r.state === "no_show";
+}
+
+/** Что показать в «Списке»: с `showDone` — всё, без него — только ждущие и сидящие. */
+export function listVisible<R extends Pick<HallReservation, "state">>(rs: R[], showDone: boolean): R[] {
+  return showDone ? rs : rs.filter((r) => !isDoneReservation(r));
+}
+
 /** Строки таблицы по порядку групп и времени: подряд идущие строки одной группы — одна группа. */
 export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
   const order = (r: R) => LIST_GROUPS.indexOf(listGroup(r));

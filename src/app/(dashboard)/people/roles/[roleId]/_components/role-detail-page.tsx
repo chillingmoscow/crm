@@ -33,6 +33,7 @@ import {
   deleteRole,
   getRoleDeleteBlockers,
   setRoleScheduleVisibility,
+  setRoleMarksAttendance,
   updateRole,
 } from "../../actions";
 import type { DeleteBlockerSection } from "@/lib/org/delete-blockers";
@@ -86,6 +87,8 @@ type RolePermission = {
 type Props = {
   showInSchedule: boolean;
   canEditSchedule: boolean;
+  /** Должность отмечает приход (ПИН, «Не отметился»); выключено — по графику. */
+  marksAttendance: boolean;
   /** Требование медкнижки меняет только тот, кто настраивает зарплату. */
   canEditMedicalBook?: boolean;
   initialCompensation?: boolean;
@@ -114,6 +117,7 @@ export function RoleDetailPage({
   role,
   showInSchedule,
   canEditSchedule,
+  marksAttendance,
   canEditMedicalBook = false,
   initialCompensation,
   permissions,
@@ -145,6 +149,7 @@ export function RoleDetailPage({
   const [nameValue, setNameValue] = useState(role.name);
   const [commentValue, setCommentValue] = useState(role.comment ?? "");
   const [scheduleVisible, setScheduleVisible] = useState(showInSchedule);
+  const [marksValue, setMarksValue] = useState(marksAttendance);
   const [iconValue, setIconValue] = useState<string | null>(role.icon);
   const [iconColorValue, setIconColorValue] = useState<string | null>(
     role.icon_color ?? null,
@@ -168,7 +173,8 @@ export function RoleDetailPage({
   const canEdit = !isOwner;
   const saveDetails = canEdit && detailsDirty;
   const saveVisibility = canEditSchedule && scheduleVisible !== showInSchedule;
-  const isDirty = saveDetails || saveVisibility;
+  const saveMarks = canEditSchedule && marksValue !== marksAttendance;
+  const isDirty = saveDetails || saveVisibility || saveMarks;
   const saveBlocked =
     saveDetails && nameValue.trim().length === 0
       ? "Укажите название должности"
@@ -179,6 +185,7 @@ export function RoleDetailPage({
     setNameValue(role.name);
     setCommentValue(role.comment ?? "");
     setScheduleVisible(showInSchedule);
+    setMarksValue(marksAttendance);
     setIconValue(role.icon);
     setIconColorValue(role.icon_color ?? null);
     setDepartmentId(role.department_id);
@@ -215,6 +222,14 @@ export function RoleDetailPage({
       }
       if (saveVisibility) {
         const result = await setRoleScheduleVisibility(role.id, scheduleVisible);
+        if (result.error) {
+          toast.error(result.error);
+          router.refresh();
+          return;
+        }
+      }
+      if (saveMarks) {
+        const result = await setRoleMarksAttendance(role.id, marksValue);
         if (result.error) {
           toast.error(result.error);
           router.refresh();
@@ -521,6 +536,25 @@ export function RoleDetailPage({
                   id="role-show-in-schedule"
                   checked={scheduleVisible}
                   onCheckedChange={setScheduleVisible}
+                  disabled={!canEditSchedule || saving}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <Label
+                    htmlFor="role-marks-attendance"
+                    className="text-sm font-medium"
+                  >
+                    Отмечает приход
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Выключите, если сотрудники этой должности приходят до открытия и отметиться им нечем (например, клинер). Их приход считается по графику: часы по опубликованной смене, без штрафов за опоздание и отсутствие отметки, ПИН не нужен, в «Не отметился» они не попадают. Действует с сегодняшнего дня, прошлые дни не пересчитываются. Своё правило у сотрудника в «Условиях» главнее.
+                  </p>
+                </div>
+                <Switch
+                  id="role-marks-attendance"
+                  checked={marksValue}
+                  onCheckedChange={setMarksValue}
                   disabled={!canEditSchedule || saving}
                 />
               </div>

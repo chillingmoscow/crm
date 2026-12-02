@@ -223,7 +223,10 @@ export async function processPayrollDay() {
     };
     const attendanceRules=await admin.from<import("./types").AttendanceRule[]>("payroll_attendance_rules").select("*").eq("account_id",accountId).eq("venue_id",venueId);
     if(attendanceRules.error) throw new Error(attendanceRules.error.message);
-    for(const employee of employees) employee.attendance_source=attendanceSourceAtDate(attendanceRules.data??[],employee.id,date,settings.station_marks_from);
+    // Должности, которые не отмечают приход (миграция 492): их штатные сотрудники по умолчанию «по графику».
+    const roleMarkRules=await (admin.rpc("payroll_role_mark_rules",{p_venue:venueId}) as unknown as Promise<{data:import("./types").RoleMarkRule[]|null;error:{message:string}|null}>);
+    if(roleMarkRules.error) throw new Error(roleMarkRules.error.message);
+    for(const employee of employees) employee.attendance_source=attendanceSourceAtDate(attendanceRules.data??[],employee.id,date,settings.station_marks_from,roleMarkRules.data??[]);
     // Отметки прихода на рабочей станции за день (миграция 469). Пишутся мимо
     // загрузки дня, поэтому читаются здесь и уходят в табель вместе с ней.
     const stationMarks=await admin.from<import("./types").StationMark[]>("payroll_station_marks")
@@ -287,7 +290,7 @@ export async function processPayrollDay() {
         // рабочую станцию отметки Quick Resto нового участника не берутся и не
         // повисают в «Сверке отметок» несвязанными выходами.
         employee.attendance_source = attendanceSourceAtDate(
-          attendanceRules.data ?? [], employee.id, date, settings.station_marks_from);
+          attendanceRules.data ?? [], employee.id, date, settings.station_marks_from, roleMarkRules.data ?? []);
         employees.push(employee);
       } else if (!employee.local_user_id && linked) {
         const updated = await admin

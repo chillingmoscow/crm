@@ -357,6 +357,14 @@ async function loadPayrollData(
   });
   if (expected.error) throw new Error(expected.error.message);
   const officialExpected = normalizeOfficialExpected(expected.data as OfficialExpectedRow[] | null, single ? employeeId : undefined);
+  // Должности, которые не отмечают приход (миграция 492): источник прихода по умолчанию — «по графику».
+  // RPC сам проверяет право на зарплату; у одного сотрудника — только его строки.
+  let roleMarkRules: PayrollData["roleMarkRules"] = [];
+  if (!overview) {
+    const marks = await s.db.rpc("payroll_role_mark_rules", { p_venue: s.venueId, p_employee: single ? employeeId : null });
+    if (marks.error) throw new Error(marks.error.message);
+    roleMarkRules = (marks.data ?? []) as PayrollData["roleMarkRules"];
+  }
   const settings = managerData?.settings ?? null;
   // Own-salary access needs only this public policy date, not finance settings.
   let experienceStartsOn = settings?.experience_starts_on ?? null;
@@ -379,6 +387,7 @@ async function loadPayrollData(
     settings,
     employees: employees.map(e => ({ ...e, role_name: roleRows.data?.find(r => r.id === e.role_id)?.name ?? e.role_name })),
     ...result,
+    roleMarkRules,
     officialExpected,
     sources: managerData?.sources ?? [],
     banks: managerData?.banks ?? [],

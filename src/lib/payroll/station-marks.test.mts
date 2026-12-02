@@ -9,7 +9,7 @@ import {
   stationAttendance,
   withoutDuplicateStationFacts,
 } from "./attendance.ts";
-import type { AttendanceRule, PayEmployee, StationMark } from "./types.ts";
+import type { AttendanceRule, PayEmployee, RoleMarkRule, StationMark } from "./types.ts";
 import type { Shift } from "../schedule/types.ts";
 
 // Рабочий день 25.11 (Москва, начало дня в 6:00); смена 19:00–02:00.
@@ -202,6 +202,26 @@ test("the default source switches to the station from the venue's transition dat
     created_by: null, created_at: "2026-11-01T00:00:00Z",
   }];
   assert.equal(attendanceSourceAtDate(explicit, "e", "2026-12-05", "2026-12-02"), "schedule");
+});
+
+test("a role that does not mark arrival defaults to the schedule from its switch date; own rule wins", () => {
+  const off: RoleMarkRule[] = [{ id: "m1", employee_id: "e", valid_from: "2026-12-02", marks: false, created_at: "2026-12-02T09:00:00Z" }];
+  // Дни до переключения не переписываются.
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-01", "2026-11-01", off), "workstation");
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-02", "2026-11-01", off), "schedule");
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-09", null, off), "schedule");
+  // Другой сотрудник и пустая настройка не затронуты.
+  assert.equal(attendanceSourceAtDate([], "x", "2026-12-09", null, off), "quickresto");
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-09", null, []), "quickresto");
+  // Включили обратно в тот же день — побеждает более поздняя версия.
+  const back: RoleMarkRule[] = [...off, { id: "m2", employee_id: "e", valid_from: "2026-12-02", marks: true, created_at: "2026-12-02T10:00:00Z" }];
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-09", null, back), "quickresto");
+  // Своё правило сотрудника главнее должности.
+  const own: AttendanceRule[] = [{
+    id: "r", employee_id: "e", source: "quickresto", valid_from: "2026-11-01", reason: "Своё",
+    created_by: null, created_at: "2026-11-01T00:00:00Z",
+  }];
+  assert.equal(attendanceSourceAtDate(own, "e", "2026-12-09", null, off), "quickresto");
 });
 
 test("a mark after the end of the only shift stays shiftless and never ends before it starts", () => {

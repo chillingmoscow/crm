@@ -1,5 +1,7 @@
 import "server-only";
 
+import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
+import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
 import { dayWindow } from "@/lib/sales/time";
 import { effectiveMetrics, type DayStatus, type SalesDay } from "@/lib/sales/types";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -103,7 +105,7 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
   const seeTeam = can("schedule.view_all");
   const seeMarks = seeTeam && can("payroll.view");
 
-  const [team, staff, marks, stationMarks, source, sales, birthdays] = await Promise.all([
+  const [team, staff, marks, stationMarks, source, sales, birthdays, ruleRows, employeeRows, settingsRow, roleMarkRows] = await Promise.all([
     seeTeam
       ? (db.rpc("schedule_team_shifts", { p_from: from, p_to: to }) as Promise<{
           data: TeamRow[] | null;
@@ -163,8 +165,47 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           error: { message: string } | null;
         }>)
       : null,
+    // Кто не отмечается вообще — «по графику» (своё правило или должность, которая не отмечает
+    // приход), «не учитывать» — в «Не отметился» не попадает. Читает сервер, как и отметки выше.
+    seeMarks
+      ? asLooseDb(createAdminClient())
+          .from<AttendanceRule[]>("payroll_attendance_rules")
+          .select("id,employee_id,source,valid_from,reason,created_by,created_at")
+          .eq("venue_id", ctx.venueId)
+          .limit(5000)
+      : null,
+    seeMarks
+      ? asLooseDb(createAdminClient())
+          .from<{ id: string; local_user_id: string | null }[]>("payroll_employees")
+          .select("id,local_user_id")
+          .eq("venue_id", ctx.venueId)
+          .not("local_user_id", "is", null)
+          .limit(2000)
+      : null,
+    seeMarks
+      ? asLooseDb(createAdminClient())
+          .from<{ station_marks_from: string | null }>("payroll_settings")
+          .select("station_marks_from")
+          .eq("venue_id", ctx.venueId)
+          .maybeSingle()
+      : null,
+    seeMarks
+      ? (asLooseDb(createAdminClient()).rpc("payroll_role_mark_rules", { p_venue: ctx.venueId }) as unknown as Promise<{
+          data: RoleMarkRule[] | null;
+          error: { message: string } | null;
+        }>)
+      : null,
   ]);
-  for (const r of [team, staff, marks, stationMarks, source, sales, birthdays]) if (r?.error) throw new Error(r.error.message);
+  for (const r of [team, staff, marks, stationMarks, source, sales, birthdays, ruleRows, employeeRows, settingsRow, roleMarkRows]) {
+    if (r?.error) throw new Error(r.error.message);
+  }
+  const untracked = new Set<string>();
+  for (const e of employeeRows?.data ?? []) {
+    if (!e.local_user_id) continue;
+    const src = attendanceSourceAtDate(
+      ruleRows?.data ?? [], e.id, ctx.businessDay, settingsRow?.data?.station_marks_from, roleMarkRows?.data ?? []);
+    if (src === "schedule" || src === "excluded") untracked.add(e.local_user_id);
+  }
 
   let people: ShiftPerson[] | null = null;
   if (team) {
@@ -229,7 +270,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
           role: person?.role_name ?? s.casual_role_name ?? null,
           startsAt: s.starts_at,
           endsAt: s.ends_at,
-          checkedIn: !seeMarks || !started ? null : checked ? true : synced ? false : null,
+          checkedIn:
+            !seeMarks || !started || (s.user_id && untracked.has(s.user_id)) ? null : checked ? true : synced ? false : null,
         };
       })
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.name.localeCompare(b.name, "ru"));

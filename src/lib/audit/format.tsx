@@ -988,6 +988,16 @@ const SPECS: Record<string, AuditEventSpec> = {
       </>
     ),
   },
+  "role.checkin_changed": {
+    icon: FileEdit,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {e.details.marks ? "включил(а)" : "выключил(а)"} отметку прихода у должности{" "}
+        <RoleName event={e} />
+      </>
+    ),
+  },
   "role.renamed": {
     icon: FileEdit,
     iconClass: "text-brand bg-brand/10",

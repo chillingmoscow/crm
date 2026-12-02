@@ -41,7 +41,7 @@ export function EmployeeConditionDrawer({ open = true, data, employee, month, mo
   const rules = (data.attendanceRules ?? [])
     .filter((r) => r.employee_id === employee.id)
     .sort((a, b) => b.valid_from.localeCompare(a.valid_from) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
-  const current = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from);
+  const current = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from, data.roleMarkRules);
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState<Source>(current);
   const [model, setModel] = useState(employee.role_id ?? "");

@@ -1,6 +1,6 @@
 import { businessDate, dayWindow } from "../sales/time.ts";
 import type { Shift } from "@/lib/schedule/types";
-import type { PayEmployee, Attendance, AttendanceRule, AttendanceSource, ScheduleReview, ShiftAttendanceSnapshot, StationMark } from "./types";
+import type { PayEmployee, Attendance, AttendanceRule, RoleMarkRule, AttendanceSource, ScheduleReview, ShiftAttendanceSnapshot, StationMark } from "./types";
 type AttendanceDraft = Pick<Attendance, "external_id" | "employee_id" | "business_date" |
   "starts_at" | "ends_at" | "shift_id" | "role_name" | "status" | "issue"> & {
   schedule_review_override?: boolean;
@@ -48,13 +48,22 @@ export function attendanceRuleAtDate(rules:AttendanceRule[],employeeId:string,da
  return rules.filter(r=>r.employee_id===employeeId&&r.valid_from<=date).sort((a,b)=>b.valid_from.localeCompare(a.valid_from)||b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id))[0]??null;
 }
 /**
- * Источник прихода сотрудника на рабочий день. Без своего правила — по
- * заведению: с даты перехода на отметки рабочей станции
- * (`payroll_settings.station_marks_from`) — станция, до неё — Quick Resto.
- * То же считает `private.payroll_attendance_source` в базе.
+ * Должность сотрудника на день не отмечает приход («Отмечает приход» выключен в карточке
+ * должности): последняя версия настройки с `valid_from` не позже даты. Нет версий — отмечает.
  */
-export function attendanceSourceAtDate(rules:AttendanceRule[],employeeId:string,date:string,stationMarksFrom:string|null|undefined):AttendanceSource {
- return attendanceRuleAtDate(rules,employeeId,date)?.source??(stationMarksFrom&&date>=stationMarksFrom?"workstation":"quickresto");
+export function roleNoMarkAtDate(rules:RoleMarkRule[]|undefined,employeeId:string,date:string) {
+ const latest=(rules??[]).filter(r=>r.employee_id===employeeId&&r.valid_from<=date)
+  .sort((a,b)=>b.valid_from.localeCompare(a.valid_from)||b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id))[0];
+ return latest?.marks===false;
+}
+/**
+ * Источник прихода сотрудника на рабочий день. Своё правило главнее. Без него: должность не
+ * отмечает приход (`roleMarkRules`) — «по графику»; иначе по заведению: с даты перехода на
+ * отметки рабочей станции (`payroll_settings.station_marks_from`) — станция, до неё — Quick Resto.
+ * То же считает `private.payroll_attendance_source` в базе (миграция 492).
+ */
+export function attendanceSourceAtDate(rules:AttendanceRule[],employeeId:string,date:string,stationMarksFrom:string|null|undefined,roleMarkRules?:RoleMarkRule[]):AttendanceSource {
+ return attendanceRuleAtDate(rules,employeeId,date)?.source??(roleNoMarkAtDate(roleMarkRules,employeeId,date)?"schedule":stationMarksFrom&&date>=stationMarksFrom?"workstation":"quickresto");
 }
 /** Номера строк табеля из отметок рабочей станции начинаются отсюда (миграция 469). */
 export const STATION_FACT_MIN = 9_000_000_000_000_001;

@@ -222,6 +222,44 @@ export async function setRoleScheduleVisibility(roleId: string, visible: boolean
   return { error: null };
 }
 
+/**
+ * «Отмечает приход» у должности (миграция 492): выключено — сотрудники по умолчанию «по
+ * графику». Версия с сегодняшней рабочей даты, прошлые дни не переписываются. Право и
+ * принадлежность должности заведению проверяет база; в журнал — только настоящая смена.
+ */
+export async function setRoleMarksAttendance(roleId: string, marks: boolean): Promise<{ error: string | null }> {
+  try {
+    const db = await createClient();
+    if (typeof marks !== "boolean") throw new Error("Не указано, отмечает ли должность приход");
+    const { data: venueId } = await db.rpc("get_active_venue_id");
+    const changed = await asLooseDb(db).rpc("role_set_marks_attendance", { p_role_id: roleId, p_marks: marks });
+    if (changed.error) throw new Error(changed.error.message);
+    if (changed.data === true) {
+      const [user, accountId, role] = await Promise.all([
+        getCachedUser(),
+        getCachedActiveAccountId(),
+        db.from("roles").select("name").eq("id", roleId).maybeSingle(),
+      ]);
+      if (user && accountId) {
+        await writeAuditEvent({
+          accountId,
+          venueId: venueId ?? null,
+          userId: user.id,
+          actionCode: "role.checkin_changed",
+          entityType: "role",
+          entityId: roleId,
+          details: { name: role.data?.name ?? null, marks },
+        });
+      }
+    }
+    revalidatePath(`/people/roles/${roleId}`);
+    revalidatePath("/people/payroll");
+    return { error: null };
+  } catch (e) {
+    return { error: errorText(e, "Не удалось сохранить настройку отметки прихода") };
+  }
+}
+
 // ────────────────────────────────────────────────────────────────────────
 //  Archive / Restore / Hard-delete — docs/CONVENTIONS.md §2
 //  roles — venue-scoped (system venue_id IS NULL — НЕ архивируемы).

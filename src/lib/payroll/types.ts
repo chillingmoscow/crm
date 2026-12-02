@@ -91,6 +91,10 @@ export type StationMark = {
 export type AttendanceRule = {
  id:string;employee_id:string;source:AttendanceSource;valid_from:string;reason:string;created_by:string|null;created_at:string;
 };
+/** Версия настройки должности «Отмечает приход» для сотрудника (`payroll_role_mark_rules`, миграция 492). */
+export type RoleMarkRule = {
+  id:string;employee_id:string;valid_from:string;marks:boolean;created_at:string;
+};
 export type Attendance = {
   source?: "schedule" | "quickresto" | "workstation";
   id: string;
@@ -320,6 +324,8 @@ export type PayrollData = {
   asOfDate?: string;
   experienceStartsOn?: string | null;
   attendanceRules?: AttendanceRule[];
+  /** Версии настройки должности «Отмечает приход» по сотрудникам (штатные с учётной записью). */
+  roleMarkRules?: RoleMarkRule[];
   roles?: {id:string;name:string;department_id?:string|null}[];
   /** Подразделения заведения, участвующие в допродажах по правилам. */
   upsellDepartments?: string[];

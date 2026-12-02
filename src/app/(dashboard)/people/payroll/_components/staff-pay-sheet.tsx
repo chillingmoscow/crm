@@ -852,7 +852,7 @@ function Conditions({
   const lastDay = new Date(new Date(`${shiftMonth(month, 1)}T12:00:00Z`).getTime() - 86400000)
     .toISOString()
     .slice(0, 10);
-  const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from);
+  const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from, data.roleMarkRules);
   const withCode = Boolean(employee.casual && employee.quickresto_id !== null && (employee.has_quickresto_pin ?? employee.quickresto_pin));
   const fact =
     source === "excluded"

@@ -170,12 +170,13 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
   };
 }
 
-/** Заголовок визита: стол, а если его нет — откуда визит (чек накоплений, Notion) или почему стола нет. */
-export function lastVisitTitle(v: Pick<GuestPortraitVisit, "kind" | "tables">): string {
+/**
+ * Заголовок визита: стол; у чека или резерва без стола — «Стол не указан»; у чека накоплений и
+ * визита из Notion стола нет по определению — заголовка нет (null), остаётся дата.
+ */
+export function lastVisitTitle(v: Pick<GuestPortraitVisit, "kind" | "tables">): string | null {
   if (v.tables.length) return `${v.tables.length > 1 ? "Столы" : "Стол"} ${v.tables.join(", ")}`;
-  if (v.kind === "accrual") return "Чек Quick Resto";
-  if (v.kind === "notion") return "Из прежней базы (Notion)";
-  return "Стол не указан";
+  return v.kind === "accrual" || v.kind === "notion" ? null : "Стол не указан";
 }
 
 /** «в 83% визитов». */

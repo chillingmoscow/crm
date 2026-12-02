@@ -221,11 +221,11 @@ test("portraitCheckTrend: ±20% к годовому", () => {
   assert.equal(portraitCheckTrend(metrics({ avgCheck12m: 2620.5, avgCheck90d: "3500.00" })), "up");
 });
 
-test("lastVisitTitle: стол, чек накоплений, Notion, стол не указан", () => {
+test("lastVisitTitle: стол, без заголовка у накоплений и Notion, стол не указан", () => {
   assert.equal(lastVisitTitle({ kind: "check", tables: ["5"] }), "Стол 5");
   assert.equal(lastVisitTitle({ kind: "reservation", tables: ["5", "6"] }), "Столы 5, 6");
-  assert.equal(lastVisitTitle({ kind: "accrual", tables: [] }), "Чек Quick Resto");
-  assert.equal(lastVisitTitle({ kind: "notion", tables: [] }), "Из прежней базы (Notion)");
+  assert.equal(lastVisitTitle({ kind: "accrual", tables: [] }), null);
+  assert.equal(lastVisitTitle({ kind: "notion", tables: [] }), null);
   assert.equal(lastVisitTitle({ kind: "check", tables: [] }), "Стол не указан");
   assert.equal(lastVisitTitle({ kind: null, tables: [] }), "Стол не указан");
 });

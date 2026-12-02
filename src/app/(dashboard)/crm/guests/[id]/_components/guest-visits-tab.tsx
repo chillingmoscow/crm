@@ -140,6 +140,7 @@ function LastVisitRow({
 }) {
   const date = new Date(`${v.date}T12:00:00Z`);
   const items = portraitVisitItemsText(v.items);
+  const title = lastVisitTitle(v);
   const year = date.getUTCFullYear();
   const body = (
     <>
@@ -152,10 +153,10 @@ function LastVisitRow({
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="flex flex-wrap items-center gap-x-2 text-sm font-medium">
-          <span>{lastVisitTitle(v)}</span>
+          {title && <span>{title}</span>}
           {canDetails && v.total != null && (
             <>
-              <span aria-hidden className="text-muted-foreground/50">·</span>
+              {title && <span aria-hidden className="text-muted-foreground/50">·</span>}
               <span className="tabular-nums">{formatRub(v.total)}</span>
             </>
           )}

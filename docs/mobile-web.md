@@ -567,3 +567,9 @@ touch-нативный.
 | Таблица итогов | [`src/app/(dashboard)/documents/inventory/[id]/results/_components/results-table.tsx`](../src/app/(dashboard)/documents/inventory/%5Bid%5D/results/_components/results-table.tsx) |
 | Форма заполнения | [`src/app/(dashboard)/documents/inventory/[id]/_components/document-editor.tsx`](../src/app/(dashboard)/documents/inventory/%5Bid%5D/_components/document-editor.tsx) |
 | Формат количества | [`src/lib/format/amount.ts`](../src/lib/format/amount.ts) |
+
+---
+
+## Полоса вкладок: вертикальная прокрутка из ничего
+
+Общая полоса вкладок раздела ([`workspace-tabs.module.css`](../src/components/shared/workspace-tabs.module.css)) — `overflow-x: auto`. Если у `overflow-x` значение не `visible`, ось Y тоже перестаёт быть `visible` (становится `auto`), и любое выпирание на 1px даёт вертикальную полосу. Здесь его давала рамка `border-b` у списка плюс `-mb-px` у вкладки. Правило: нижняя линия ряда — внутренняя тень (`box-shadow: inset`), вкладки с `margin-bottom: 0`, у контейнера явно `overflow-y: hidden`, полосы прокрутки скрыты. То же сделано в `ProfileTabsList`. Новый ряд вкладок с `overflow-x-auto` собирать так же.

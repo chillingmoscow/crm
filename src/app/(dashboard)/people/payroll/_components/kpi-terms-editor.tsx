@@ -160,6 +160,14 @@ export function RoleKpiTerms({ roleId, roleName }: { roleId: string; roleName: s
                     }} />
                 </div>
               </div>
+              {item.type === "done" && (
+                <div className="space-y-1">
+                  <Label htmlFor={`kpi-note-${item.id}`}>Что входит в пункт</Label>
+                  <Input id={`kpi-note-${item.id}`} className="text-base sm:text-sm" value={item.note ?? ""} maxLength={200}
+                    placeholder="Например: входит инвентаризация посуды раз в два месяца"
+                    onChange={(e) => patch(i, { ...item, note: e.target.value })} />
+                </div>
+              )}
               {item.type === "plan" && <p className="text-[13px] text-muted-foreground">Засчитывается, если продажи алкоголя за месяц не меньше плана</p>}
               {item.type === "all" && (
                 <fieldset className="space-y-2">

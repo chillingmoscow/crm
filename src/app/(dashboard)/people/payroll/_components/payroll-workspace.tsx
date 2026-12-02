@@ -136,6 +136,9 @@ function CompositionList({ groups }: { groups: [string, number][] }) {
   );
 }
 
+/** Сотруднику старше октября 2026 ничего не показываем: учёт в приложении ведётся с него. */
+const PAYROLL_HISTORY_FLOOR = "2026-10-01";
+
 export function PayrollWorkspace({
   data: initial,
   initialMonth,
@@ -251,9 +254,12 @@ export function PayrollWorkspace({
       (min, a) => (min === null || a.business_date < min ? a.business_date : min),
       null,
     );
-    const start = `${(data.settings?.starts_on ?? first ?? `${initialMonth}-01`).slice(0, 7)}-01`;
+    // Сотруднику настройки заведения не видны: дата начала учёта приходит отдельно.
+    // Учёт ведётся с октября 2026 — раньше ничего не показываем.
+    const from = `${(data.settings?.starts_on ?? data.accountingStartsOn ?? first ?? `${initialMonth}-01`).slice(0, 7)}-01`;
+    const start = data.settings || from >= PAYROLL_HISTORY_FLOOR ? from : PAYROLL_HISTORY_FLOOR;
     return start < `${initialMonth}-01` ? start : `${initialMonth}-01`;
-  }, [data.accruals, data.settings?.starts_on, initialMonth]);
+  }, [data.accruals, data.settings, data.accountingStartsOn, initialMonth]);
   // Предыдущий месяц — самый частый следующий шаг: подгружаем его заранее,
   // чтобы стрелка «назад» открывала его сразу.
   useEffect(() => {

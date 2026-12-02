@@ -319,6 +319,8 @@ export type PayrollTransfer = {
 export type PayrollData = {
   asOfDate?: string;
   experienceStartsOn?: string | null;
+  /** С какого дня ведётся зарплатный учёт: раньше листать месяцы нечего (сотруднику настройки заведения не видны). */
+  accountingStartsOn?: string | null;
   attendanceRules?: AttendanceRule[];
   roles?: {id:string;name:string;department_id?:string|null}[];
   /** Подразделения заведения, участвующие в допродажах по правилам. */

@@ -261,6 +261,10 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
       <p className="text-xs text-muted-foreground">
         За {monthName(e.details.month)} · {money(e.details.total)}
         {e.details.before_total != null && <> · было {money(e.details.before_total)}</>}
+        {manualChanges(e.details).map((c) => <span key={c}> · {c}</span>)}
+        {Object.values((e.details.positions ?? {}) as Record<string, string[]>).flat().length > 0 && (
+          <> · позиции: {Object.values(e.details.positions as Record<string, string[]>).flat().join(", ")}</>
+        )}
       </p>
     ),
   },
@@ -278,3 +282,21 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
     ),
   },
 };
+
+type KpiOverrideDetail = { amount?: number; counted?: boolean };
+/** Ручные значения KPI, изменённые этим сохранением: «Инвентаризация: 7 000 → 10 000 ₽», «План: засчитан вручную». */
+function manualChanges(details: Record<string, unknown>): string[] {
+  const after = (details.overrides ?? {}) as Record<string, KpiOverrideDetail>;
+  const before = (details.before_overrides ?? {}) as Record<string, KpiOverrideDetail>;
+  const lines = Array.isArray(details.lines) ? (details.lines as { id?: string; label?: string; type?: string }[]) : [];
+  const out: string[] = [];
+  for (const id of new Set([...Object.keys(after), ...Object.keys(before)])) {
+    const a = after[id];
+    const b = before[id];
+    const label = lines.find((l) => l.id === id)?.label ?? id;
+    if (a?.amount !== b?.amount) out.push(a?.amount !== undefined ? `${label}: ${b?.amount !== undefined ? `${money(b.amount)} → ` : "сумма вручную "}${money(a.amount)}` : `${label}: сумма по условиям`);
+    if (a?.counted !== b?.counted)
+      out.push(a?.counted === undefined ? `${label}: расчёт автоматический` : `${label}: ${a.counted ? "засчитан" : "не засчитан"} вручную`);
+  }
+  return out;
+}

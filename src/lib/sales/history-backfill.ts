@@ -20,6 +20,14 @@ export function historyDayToEnqueue(input: {
   days: Map<string, HistoryDay>;
   failedTimes: Map<string, number>;
   busy: boolean;
+  /**
+   * Дни, у которых есть успешная задача загрузки (`sales_sync_jobs.status = 'success'`).
+   * Задана — день из `days` без неё не считается загруженным: строка дня есть, но чеков
+   * (`sales_sync_receipts`, гостевые чеки) к ней нет, их надо догрузить. Так было с июнем —
+   * 8 октября 2026: дни загрузили 13.10, задачи потом пропали, а догрузка видела «загружено».
+   * Не задана — как раньше: достаточно строки дня.
+   */
+  syncedDays?: Set<string>;
 }): string | null {
   if (input.busy) return null;
   // Строка с ошибкой загрузки — не загруженный день: её оставляет неудачный срез.
@@ -31,7 +39,7 @@ export function historyDayToEnqueue(input: {
   let failedInRow = 0;
   for (let d = dayBefore(loaded.at(-1)!); d >= HISTORY_FROM; d = dayBefore(d)) {
     const state = input.days.get(d);
-    if (state === "ok" || state === "empty") {
+    if ((state === "ok" || state === "empty") && (!input.syncedDays || input.syncedDays.has(d))) {
       failedInRow = 0;
       continue;
     }

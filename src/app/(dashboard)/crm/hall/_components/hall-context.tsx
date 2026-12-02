@@ -84,6 +84,9 @@ export type HallContextValue = HallDayState & {
   /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
   cardVariant: HallCardVariant;
   setCardVariant: (variant: HallCardVariant) => void;
+  /** «Список» показывает завершённые и отменённые резервы (выбор в этом браузере); по умолчанию — нет. */
+  showDone: boolean;
+  setShowDone: (show: boolean) => void;
   /**
    * Период «Списка» (`?from=&to=`): неделя, месяц или свой диапазон; null — один день
    * (`date`). Только в «Списке»: в «Столах» и «Таймлайне» всегда один день.

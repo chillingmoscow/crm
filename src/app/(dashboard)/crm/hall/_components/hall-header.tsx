@@ -66,7 +66,7 @@ export function HallHeader() {
                   <ChevronDown className="size-3 shrink-0" />
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-auto p-0">
+              <PopoverContent align="start" className={cn("p-0", list ? "w-[min(20rem,calc(100vw-2rem))]" : "w-auto")}>
                 {list ? (
                   <PeriodPicker anchor={period?.from ?? shown} onDone={() => setPickerOpen(false)} />
                 ) : (
@@ -317,8 +317,10 @@ function PeriodPicker({ anchor, onDone }: { anchor: string; onDone: () => void }
         defaultMonth={toDate(period?.from ?? shown)}
         selected={draft}
         captionLayout="dropdown"
+        // Сетка на всю ширину окна: колонки равной ширины, ячейки по центру.
+        classNames={{ root: "w-full" }}
         className={cn(
-          "p-0",
+          "w-full p-0",
           "[&_[data-range-start=true]]:bg-brand [&_[data-range-start=true]]:text-brand-foreground",
           "[&_[data-range-end=true]]:bg-brand [&_[data-range-end=true]]:text-brand-foreground",
           "[&_[data-range-middle=true]]:bg-brand/15 [&_[data-range-middle=true]]:text-foreground",

@@ -61,3 +61,11 @@ test("badge: today, a seating carried over from a past day is unclosed", () => {
   const carried = res({ state: "seated", startMin: -120, arrivedMin: -115, carriedFrom: "2026-11-28" });
   assert.deepEqual(reservationBadge(carried, [carried], 1215, true), { label: "Сидят — стол не закрыт", tone: "warning" });
 });
+
+test("list filter: done reservations are hidden unless asked", async () => {
+  const { listVisible, isDoneReservation } = await import("./reservations.ts");
+  const rs = ["booked", "seated", "finished", "cancelled", "no_show"].map((state) => ({ state })) as { state: never }[];
+  assert.deepEqual(listVisible(rs, false).map((r) => r.state), ["booked", "seated"]);
+  assert.equal(listVisible(rs, true).length, 5);
+  assert.equal(isDoneReservation({ state: "no_show" } as never), true);
+});

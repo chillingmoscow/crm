@@ -116,7 +116,7 @@ function parseTouch(data: unknown): WorkstationTouch {
  */
 export async function openPinSession(
   pin: string,
-): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; userId: string } | { ok: false; error: string; noAccess?: boolean }> {
   const station = await readStation();
   if (!station) return { ok: false, error: "Станция не узнана" };
 
@@ -131,6 +131,8 @@ export async function openPinSession(
 
   const row = (login && typeof login === "object" ? login : {}) as Record<string, unknown>;
   if (typeof row.error === "string") return { ok: false, error: row.error };
+  // ПИН верный, но станция этому человеку не нужна для работы (494): входа нет, отметка прихода есть.
+  if (row.noAccess === true) return { ok: false, error: "Рабочая станция нужна только для работы в зале", noAccess: true };
   const userId = typeof row.userId === "string" ? row.userId : null;
   const email = typeof row.email === "string" ? row.email : null;
   if (!userId || !email) return { ok: false, error: "Не удалось войти по ПИНу" };

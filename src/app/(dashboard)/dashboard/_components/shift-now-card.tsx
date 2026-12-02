@@ -155,7 +155,7 @@ function TeamToday({
         missing.length ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
-              {missing.length === 1 ? "Не отметился в Quick Resto" : `Не отметились в Quick Resto · ${missing.length}`}
+              {missing.length === 1 ? "Не отметился" : `Не отметились · ${missing.length}`}
             </p>
             <ul className="-mx-2">
               {missing.map((p, i) => (
@@ -195,7 +195,7 @@ function TeamToday({
 function marksHint(team: ShiftPerson[], marks: NonNullable<ShiftNow["attendance"]>, time: (iso: string) => string) {
   const started = team.filter((p) => Date.parse(p.startsAt) <= Date.now()).length;
   if (!started) return "Смены ещё не начались";
-  if (!marks.syncedAt) return "Отметки Quick Resto за сегодня ещё не получены";
+  if (!marks.syncedAt) return "Отметки за сегодня ещё не получены";
   const checked = team.filter((p) => p.checkedIn === true).length;
   return `${checked === started ? "Все отметились" : `Отметились ${checked} из ${started}`} · на ${time(marks.syncedAt)}`;
 }

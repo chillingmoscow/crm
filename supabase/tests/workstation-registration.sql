@@ -423,13 +423,13 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('nope'),'8801','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Станция не узнана','unknown key: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','unrestricted without shift: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean and not r ? 'userId' and not r ? 'error','unrestricted without shift: '||r::text);
  select * into c from private.crm_hall_clock(pg_temp.id('va'));
  st:=((d::timestamp+make_interval(hours=>c.day_start+2)) at time zone c.tz);
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)
   values(pg_temp.id('va'),pg_temp.id('uk'),pg_temp.id('ha'),'QA hostess shift',st,st+interval '6 hours',false);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','unpublished shift: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean and not r ? 'userId' and not r ? 'error','unpublished shift: '||r::text);
  update public.schedule_shifts set published=true where user_id=pg_temp.id('uk') and title='QA hostess shift';
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
  perform pg_temp.ok((r->>'userId')::uuid=pg_temp.id('uk'),'shift in restricted role today: '||r::text);
@@ -440,6 +440,9 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  perform pg_temp.ok(r->>'error'='Неверный ПИН','fired: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8806','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Неверный ПИН','banned: '||r::text);
+ -- Без доступа к станции (ответ noAccess) в счёт не идёт: два промаха добираем неверным ПИНом.
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  -- Пятая неудача за 15 минут закрывает ввод, удачный вход между ними счёт не сбрасывает.
  -- Неудачи старше 15 минут не считаются.
  perform pg_temp.ok((select cardinality(pin_fail_at)=0 and pin_locked_until>now() from private.workstations where id=pg_temp.id('w')),
@@ -482,9 +485,10 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
  perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix ambiguous: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','mix not eligible: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean and not r ? 'userId' and not r ? 'error','mix not eligible: '||r::text);
  perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
- perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
  perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix 5th keeps its text: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');

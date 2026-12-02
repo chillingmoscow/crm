@@ -33,19 +33,29 @@ export type StationPerson = {
   sound: boolean;
 };
 
+/** Итог ПИНа на экране входа: вошли в станцию или только отметили приход (доступа к станции нет). */
+export type StationLogin =
+  | { kind: "login"; person: StationPerson }
+  | { kind: "checkedIn"; result: CheckInResult & { sound: boolean } };
+
 /**
  * Вход в работу по ПИНу. Возвращает, кого приветствовать (имя, инициалы,
  * фото, пол для фразы); после приветствия клиент сам переходит на «Главную».
  * Заодно отмечает приход вошедшего, если сегодня у него смена (сбой отметки
  * вход не отменяет).
  */
-export async function loginWithPin(pin: string): Promise<ActionResult<StationPerson>> {
+export async function loginWithPin(pin: string): Promise<ActionResult<StationLogin>> {
   return actionResult(async () => {
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
     const result = await openPinSession(pin);
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) {
+      // Станция этому человеку не нужна (официант без доступа и т.п.): в станцию не пускаем,
+      // но приход отмечаем — до прихода управляющего отметиться иначе нечем.
+      if (result.noAccess) return { kind: "checkedIn" as const, result: await markCheckIn(pin) };
+      throw new Error(result.error);
+    }
     const [person, self] = await Promise.all([readStationPerson(result.userId), checkInSelf(result.userId)]);
-    return { ...person, birthday: self.birthday, sound: self.sound };
+    return { kind: "login" as const, person: { ...person, birthday: self.birthday, sound: self.sound } };
   }, "Не удалось войти по ПИНу");
 }
 
@@ -56,35 +66,40 @@ export async function loginWithPin(pin: string): Promise<ActionResult<StationPer
 export async function checkInWithPin(pin: string): Promise<ActionResult<CheckInResult & { sound: boolean }>> {
   return actionResult(async () => {
     if (!/^\d{4}$/.test(pin)) throw new Error("ПИН — четыре цифры");
-    // Настройка звука читается параллельно с отметкой и ничего не ждёт.
-    const [result, sound] = await Promise.all([checkInByPin(pin), readCheckInSound()]);
-    if (!result.ok) throw new Error(result.error);
-    const { mark } = result;
-    // Пояс отдаёт сама отметка; запасной путь — пояс станции из её сессии.
-    const timezone = mark.timezone ?? (await stationDay()).timezone;
-    const shift =
-      mark.shiftStartsAt && mark.shiftEndsAt
-        ? {
-            start: checkInClock(mark.shiftStartsAt, timezone),
-            end: checkInClock(mark.shiftEndsAt, timezone),
-            role: mark.roleName,
-            // Повторный ПИН после конца смены — «уже отметился сегодня», а не «на смене».
-            ended: Date.parse(mark.shiftEndsAt) <= Date.now(),
-          }
-        : null;
-    return {
-      status: mark.status,
-      time: checkInClock(mark.markedAt, timezone),
-      name: mark.name,
-      gender: mark.gender === "male" || mark.gender === "female" ? mark.gender : null,
-      initials: personInitials(mark.fullName || mark.name),
-      avatarUrl: mark.avatarUrl ? avatarImageUrl(mark.avatarUrl, 256) : null,
-      shift,
-      lateMinutes: shift ? mark.lateMinutes : null,
-      birthday: mark.birthday,
-      sound,
-    };
+    return markCheckIn(pin);
   }, "Не удалось отметить приход");
+}
+
+/** Отметка прихода по ПИНу и данные для приветствия; отказ базы — исключением с её текстом. */
+async function markCheckIn(pin: string): Promise<CheckInResult & { sound: boolean }> {
+  // Настройка звука читается параллельно с отметкой и ничего не ждёт.
+  const [result, sound] = await Promise.all([checkInByPin(pin), readCheckInSound()]);
+  if (!result.ok) throw new Error(result.error);
+  const { mark } = result;
+  // Пояс отдаёт сама отметка; запасной путь — пояс станции из её сессии.
+  const timezone = mark.timezone ?? (await stationDay()).timezone;
+  const shift =
+    mark.shiftStartsAt && mark.shiftEndsAt
+      ? {
+          start: checkInClock(mark.shiftStartsAt, timezone),
+          end: checkInClock(mark.shiftEndsAt, timezone),
+          role: mark.roleName,
+          // Повторный ПИН после конца смены — «уже отметился сегодня», а не «на смене».
+          ended: Date.parse(mark.shiftEndsAt) <= Date.now(),
+        }
+      : null;
+  return {
+    status: mark.status,
+    time: checkInClock(mark.markedAt, timezone),
+    name: mark.name,
+    gender: mark.gender === "male" || mark.gender === "female" ? mark.gender : null,
+    initials: personInitials(mark.fullName || mark.name),
+    avatarUrl: mark.avatarUrl ? avatarImageUrl(mark.avatarUrl, 256) : null,
+    shift,
+    lateMinutes: shift ? mark.lateMinutes : null,
+    birthday: mark.birthday,
+    sound,
+  };
 }
 
 /**

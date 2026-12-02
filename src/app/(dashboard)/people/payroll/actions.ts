@@ -360,15 +360,20 @@ async function loadPayrollData(
   const settings = managerData?.settings ?? null;
   // Own-salary access needs only this public policy date, not finance settings.
   let experienceStartsOn = settings?.experience_starts_on ?? null;
-  if (!overview && !manager && employees.length) {
-    const policy = await s.admin.from<{ experience_starts_on: string | null }>("payroll_settings")
-      .select("experience_starts_on").eq("account_id",s.accountId).eq("venue_id",s.venueId).maybeSingle();
+  let accountingStartsOn = settings?.starts_on ?? null;
+  if (!manager && employees.length) {
+    // Сотруднику настройки заведения не видны, но дата начала учёта нужна, чтобы
+    // он мог открыть предыдущие месяцы (в обзоре, где грузится один месяц).
+    const policy = await s.admin.from<{ experience_starts_on: string | null; starts_on: string | null }>("payroll_settings")
+      .select("experience_starts_on,starts_on").eq("account_id",s.accountId).eq("venue_id",s.venueId).maybeSingle();
     if (policy.error) throw new Error(policy.error.message);
-    experienceStartsOn = policy.data?.experience_starts_on ?? null;
+    if (!overview) experienceStartsOn = policy.data?.experience_starts_on ?? null;
+    accountingStartsOn = policy.data?.starts_on ?? null;
   }
   return {
     roles: roleRows.data ?? [],
     experienceStartsOn,
+    accountingStartsOn,
     asOfDate: businessDate(new Date(), venue.data?.timezone ?? "Europe/Moscow", hours.data?.day_start_hour ?? 9),
     venueId: s.venueId,
     venueName: venue.data?.name ?? null,

@@ -6,7 +6,7 @@ import { alcoholShareStatus } from "@/lib/sales/alcohol-plan";
 import { statisticsRevenueShare } from "@/lib/sales/statistics-view";
 import type { StatisticsReport } from "@/lib/sales/statistics-reports";
 import type { SalesDay } from "@/lib/sales/types";
-import { kpiNeedsRecount, kpiPeople, kpiReviewOutdated, parseKpiItems, type KpiAnswers, type KpiItem, type KpiLine, type KpiPlanFact } from "./kpi";
+import { kpiNeedsRecount, kpiOverridesFor, kpiPeople, parseKpiPositions, kpiReviewOutdated, parseKpiItems, type KpiAnswers, type KpiItem, type KpiLine, type KpiOverrides, type KpiPlanFact, type KpiPositions } from "./kpi";
 import { transferMonthLabel } from "./transfer-reason";
 import type { PayAssignment, PayEmployee, PayModel } from "./types";
 
@@ -27,6 +27,12 @@ export type KpiMonthPerson = {
   items: KpiItem[];
   review: {
     answers: KpiAnswers;
+    /** Ручные значения управляющего (суммы и решение по плану) только по пунктам действующих условий. */
+    overrides: KpiOverrides;
+    /** Названия сезонных позиций по пунктам «за каждую». */
+    positions: KpiPositions;
+    /** Имена тех, кто задал ручные значения (по `overrides[id].by`). */
+    overrideAuthors: Record<string, string>;
     total: number;
     savedAt: string;
     savedBy: string | null;
@@ -57,6 +63,14 @@ export type KpiMonthView = {
   inventory: { date: string; count: number; beforeDeadline: boolean }[];
 };
 
+function safePositions(items: KpiItem[], raw: unknown): KpiPositions {
+  try {
+    return parseKpiPositions(items, raw);
+  } catch {
+    return {};
+  }
+}
+
 const shift = (month: string, by: number) => {
   const d = new Date(`${month.slice(0, 7)}-01T12:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() + by);
@@ -70,7 +84,7 @@ function check<T>(r: { data: T | null; error: { message: string } | null }): T {
 }
 
 type TermsRow = { id: string; role_id: string; valid_from: string; items: unknown };
-type ReviewRow = { employee_id: string; terms_id: string; items: unknown; answers: KpiAnswers; lines: KpiLine[]; total: number; saved_at: string; saved_by: string | null };
+type ReviewRow = { employee_id: string; terms_id: string; items: unknown; answers: KpiAnswers; overrides: unknown; positions: unknown; lines: KpiLine[]; total: number; saved_at: string; saved_by: string | null };
 
 /** Люди и условия месяца — общая часть для вкладки и утренней проверки. */
 export async function kpiMonthPeople(s: KpiVenue, month: string) {
@@ -83,7 +97,7 @@ export async function kpiMonthPeople(s: KpiVenue, month: string) {
     scoped<PayAssignment>("payroll_employee_models", "id,employee_id,model_id,valid_from"),
     scoped<PayModel>("payroll_models"),
     scoped<TermsRow>("payroll_kpi_terms", "id,role_id,valid_from,items"),
-    admin.from<ReviewRow[]>("payroll_kpi_reviews").select("employee_id,terms_id,items,answers,lines,total,saved_at,saved_by")
+    admin.from<ReviewRow[]>("payroll_kpi_reviews").select("employee_id,terms_id,items,answers,overrides,positions,lines,total,saved_at,saved_by")
       .eq("account_id", accountId).eq("venue_id", venueId).eq("month", month),
     fetchAllRows<{ employee_id: string }>(() =>
       admin.from<{ employee_id: string }[]>("payroll_accruals").select("employee_id")
@@ -195,7 +209,10 @@ export async function loadKpiMonthView(
       ? "Период зафиксирован. Итоги KPI за этот месяц менять нельзя"
       : null;
 
-  const savers = [...base.reviews.values()].map((r) => r.saved_by).filter((x): x is string => Boolean(x));
+  const overrideBy = [...base.reviews.values()].flatMap((r) =>
+    Object.values((r.overrides && typeof r.overrides === "object" ? r.overrides : {}) as Record<string, { by?: unknown }>)
+      .map((o) => o?.by).filter((x): x is string => typeof x === "string"));
+  const savers = [...base.reviews.values()].map((r) => r.saved_by).filter((x): x is string => Boolean(x)).concat(overrideBy);
   const names = savers.length
     ? new Map((check(await admin.from<{ id: string; first_name: string | null; last_name: string | null }[]>("profiles")
         .select("id,first_name,last_name").in("id", [...new Set(savers)])) ?? [])
@@ -234,6 +251,11 @@ export async function loadKpiMonthView(
       review: review
         ? {
             answers: review.answers,
+            overrides: kpiOverridesFor(items, review.overrides),
+            positions: safePositions(items, review.positions),
+            overrideAuthors: Object.fromEntries(
+              Object.values(kpiOverridesFor(items, review.overrides)).flatMap((o) => (o.by && names.get(o.by) ? [[o.by, names.get(o.by)!]] : [])),
+            ),
             total: Number(review.total),
             savedAt: review.saved_at,
             savedBy: review.saved_by ? names.get(review.saved_by) ?? null : null,

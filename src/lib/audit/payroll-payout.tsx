@@ -261,6 +261,10 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
       <p className="text-xs text-muted-foreground">
         За {monthName(e.details.month)} · {money(e.details.total)}
         {e.details.before_total != null && <> · было {money(e.details.before_total)}</>}
+        {Object.keys((e.details.overrides ?? {}) as object).length > 0 && <> · есть ручные значения</>}
+        {Object.values((e.details.positions ?? {}) as Record<string, string[]>).flat().length > 0 && (
+          <> · позиции: {Object.values(e.details.positions as Record<string, string[]>).flat().join(", ")}</>
+        )}
       </p>
     ),
   },

@@ -100,8 +100,8 @@ begin
   perform pg_temp.check(pg_temp.kpi_rows() = 1
     and (select amount from public.payroll_adjustments where id = (first->>'adjustment_id')::uuid) = 27000
     and (select kind from public.payroll_adjustments where id = (first->>'adjustment_id')::uuid) = 'allowance'
-    and (select business_date from public.payroll_adjustments where id = (first->>'adjustment_id')::uuid) = '2026-11-01',
-    'итог 27 000 — одна премия allowance на 1-е ноября');
+    and (select business_date from public.payroll_adjustments where id = (first->>'adjustment_id')::uuid) = '2026-11-30',
+    'итог 27 000 — одна премия allowance на последний день ноября (427)');
   again := pg_temp.save(pg_temp.fx('k1'), 27000);
   perform pg_temp.check(again->>'adjustment_id' = first->>'adjustment_id' and pg_temp.kpi_rows() = 1, 'повтор запроса — та же премия');
   perform pg_temp.expect_error(format('select pg_temp.save(%L, 1000)', pg_temp.fx('k1')), '%другие данные%', 'тот же ключ с другим итогом отклонён');
@@ -181,6 +181,64 @@ end $$;
 do $$
 begin
   perform pg_temp.expect_error(format('select pg_temp.save(%L, 57000.01)', gen_random_uuid()), '%больше, чем дают условия%', 'итог больше условий — отказ');
+end $$;
+
+-- ── o. Ручные значения KPI (491) ─────────────────────────
+do $$
+declare
+  res jsonb;
+  stamp jsonb := jsonb_build_object('by', pg_temp.fx('owner'), 'at', now());
+begin
+  -- Своя сумма пункта поднимает предел итога: 10 000 вместо 7 000 + 50 сезонных.
+  perform pg_temp.expect_error(format('select pg_temp.save(%L, 60000.01)', gen_random_uuid()), '%больше, чем дают условия%', 'без ручных сумм итог 60 000 больше условий');
+  res := public.payroll_kpi_save(jsonb_build_object(
+    'request_key', gen_random_uuid(), 'employee_id', pg_temp.fx('senior'), 'month', '2026-11-01', 'terms_id', pg_temp.fx('terms'),
+    'answers', '{"inventory":true,"seasonal":2}'::jsonb, 'lines', '[]'::jsonb, 'total', 12000, 'reason', 'KPI за ноябрь 2026: ручные суммы',
+    'overrides', jsonb_build_object('inventory', jsonb_build_object('amount', 10000) || stamp),
+    'expected_saved_at', (select saved_at from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01'),
+    'plan_target', (select alcohol_share from public.sales_month_plans where venue_id = pg_temp.fx('v') and month = '2026-11-01')));
+  perform pg_temp.check((select overrides->'inventory'->>'amount' = '10000' from public.payroll_kpi_reviews where id = (res->>'review_id')::uuid), 'ручная сумма записана в итог');
+  perform pg_temp.check((select amount = 12000 from public.payroll_adjustments where id = (res->>'adjustment_id')::uuid), 'надбавка = итог с ручной суммой');
+  perform pg_temp.check(exists (select 1 from public.audit_logs where action_code = 'payroll.kpi.saved' and entity_id = (res->>'review_id')::uuid
+      and details->'overrides'->'inventory'->>'amount' = '10000' and details ? 'before_overrides'), 'журнал: ручные значения и прежние');
+  -- Итог выше предела с ручной суммой всё равно отклоняется: 10 000 + 50 × 1 000 = 60 000.
+  perform pg_temp.expect_error(format('select public.payroll_kpi_save(%L)', jsonb_build_object(
+    'request_key', gen_random_uuid(), 'employee_id', pg_temp.fx('senior'), 'month', '2026-11-01', 'terms_id', pg_temp.fx('terms'),
+    'answers', '{"inventory":true}'::jsonb, 'lines', '[]'::jsonb, 'total', 60000.01, 'reason', 'KPI за ноябрь 2026: сверх предела',
+    'overrides', jsonb_build_object('inventory', jsonb_build_object('amount', 10000)),
+    'expected_saved_at', (select saved_at from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01'),
+    'plan_target', (select alcohol_share from public.sales_month_plans where venue_id = pg_temp.fx('v') and month = '2026-11-01'))),
+    '%больше, чем дают условия%', 'итог выше предела с ручными суммами — отказ');
+  -- Чужой пункт, «засчитать» у не-плана, отрицательная сумма — отказ.
+  perform pg_temp.expect_error(format('select public.payroll_kpi_save(%L)', jsonb_build_object(
+    'request_key', gen_random_uuid(), 'employee_id', pg_temp.fx('senior'), 'month', '2026-11-01', 'terms_id', pg_temp.fx('terms'),
+    'answers', '{}'::jsonb, 'lines', '[]'::jsonb, 'total', 0, 'reason', 'KPI за ноябрь 2026: неизвестный пункт',
+    'overrides', '{"nope":{"amount":1}}'::jsonb,
+    'expected_saved_at', (select saved_at from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01'),
+    'plan_target', (select alcohol_share from public.sales_month_plans where venue_id = pg_temp.fx('v') and month = '2026-11-01'))),
+    '%Ручные значения KPI не подходят%', 'ручное значение чужого пункта — отказ');
+  perform pg_temp.expect_error(format('select public.payroll_kpi_save(%L)', jsonb_build_object(
+    'request_key', gen_random_uuid(), 'employee_id', pg_temp.fx('senior'), 'month', '2026-11-01', 'terms_id', pg_temp.fx('terms'),
+    'answers', '{}'::jsonb, 'lines', '[]'::jsonb, 'total', 0, 'reason', 'KPI за ноябрь 2026: засчитать не план',
+    'overrides', '{"inventory":{"counted":true}}'::jsonb,
+    'expected_saved_at', (select saved_at from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01'),
+    'plan_target', (select alcohol_share from public.sales_month_plans where venue_id = pg_temp.fx('v') and month = '2026-11-01'))),
+    '%Ручные значения KPI не подходят%', '«засчитать» у пункта, который не план — отказ');
+  perform pg_temp.expect_error(format('select public.payroll_kpi_save(%L)', jsonb_build_object(
+    'request_key', gen_random_uuid(), 'employee_id', pg_temp.fx('senior'), 'month', '2026-11-01', 'terms_id', pg_temp.fx('terms'),
+    'answers', '{}'::jsonb, 'lines', '[]'::jsonb, 'total', 0, 'reason', 'KPI за ноябрь 2026: минус',
+    'overrides', '{"inventory":{"amount":-5}}'::jsonb,
+    'expected_saved_at', (select saved_at from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01'),
+    'plan_target', (select alcohol_share from public.sales_month_plans where venue_id = pg_temp.fx('v') and month = '2026-11-01'))),
+    '%Ручные значения KPI не подходят%', 'отрицательная ручная сумма — отказ');
+  -- Вернули автоматический расчёт: ручных значений нет.
+  res := public.payroll_kpi_save(jsonb_build_object(
+    'request_key', gen_random_uuid(), 'employee_id', pg_temp.fx('senior'), 'month', '2026-11-01', 'terms_id', pg_temp.fx('terms'),
+    'answers', '{"inventory":true}'::jsonb, 'lines', '[]'::jsonb, 'total', 7000, 'reason', 'KPI за ноябрь 2026: авто',
+    'overrides', '{}'::jsonb,
+    'expected_saved_at', (select saved_at from public.payroll_kpi_reviews where employee_id = pg_temp.fx('senior') and month = '2026-11-01'),
+    'plan_target', (select alcohol_share from public.sales_month_plans where venue_id = pg_temp.fx('v') and month = '2026-11-01')));
+  perform pg_temp.check((select overrides = '{}'::jsonb from public.payroll_kpi_reviews where id = (res->>'review_id')::uuid), 'сброс ручных значений возвращает авторасчёт');
 end $$;
 
 -- ── k. Месяц раньше ноября 2026 ───────────────────────────

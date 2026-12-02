@@ -1,7 +1,7 @@
 "use server";
 import { z } from "zod";
 import { actionResult } from "@/lib/actions/result";
-import { kpiReason, kpiResult, parseKpiItems, type KpiAnswers, type KpiItem } from "@/lib/payroll/kpi";
+import { kpiReason, kpiResult, parseKpiItems, parseKpiOverrides, parseKpiPositions, stampKpiOverrides, type KpiAnswers, type KpiItem, type KpiOverrides, type KpiPositions } from "@/lib/payroll/kpi";
 import { loadKpiMonthView, type KpiMonthView } from "@/lib/payroll/kpi-month";
 import { payrollScope, type PayrollScope } from "./payroll-scope";
 
@@ -55,7 +55,9 @@ function cleanAnswers(items: KpiItem[], raw: KpiAnswers): KpiAnswers {
   return out;
 }
 
-type ReviewInput = { employeeId: string; month: string; termsId: string; answers: KpiAnswers; requestKey: string; expectedSavedAt: string | null };
+const overridesSchema = z.record(z.string(), z.object({ amount: z.number().optional(), counted: z.boolean().optional() }));
+
+type ReviewInput = { employeeId: string; month: string; termsId: string; answers: KpiAnswers; overrides?: KpiOverrides; positions?: KpiPositions; requestKey: string; expectedSavedAt: string | null };
 
 async function saveKpiReviewImpl(input: ReviewInput) {
   const s = await viewScope();
@@ -65,6 +67,8 @@ async function saveKpiReviewImpl(input: ReviewInput) {
     month: MONTH,
     termsId: z.string().uuid(),
     answers: answersSchema,
+    overrides: overridesSchema.optional(),
+    positions: z.record(z.string(), z.array(z.string())).optional(),
     requestKey: z.string().uuid(),
     expectedSavedAt: z.string().max(64).nullable(),
   }).parse(input);
@@ -76,7 +80,15 @@ async function saveKpiReviewImpl(input: ReviewInput) {
   if (person.blocked) throw new Error(person.blocked);
   if (person.termsId !== parsed.termsId) throw new Error("Условия KPI изменились. Обновите страницу");
   const answers = cleanAnswers(person.items, parsed.answers);
-  const { lines, total } = kpiResult(person.items, answers, current.plan);
+  // Ручные значения: с экрана приходят только сумма и решение, кто и когда — ставит сервер.
+  const overrides = stampKpiOverrides(
+    parseKpiOverrides(person.items, parsed.overrides ?? {}),
+    person.review?.overrides ?? {},
+    s.user.id,
+    new Date().toISOString(),
+  );
+  const positions = parseKpiPositions(person.items, parsed.positions ?? {});
+  const { lines, total } = kpiResult(person.items, answers, current.plan, overrides);
   const r = await s.db.rpc("payroll_kpi_save", {
     p_input: {
       request_key: parsed.requestKey,
@@ -84,6 +96,8 @@ async function saveKpiReviewImpl(input: ReviewInput) {
       month: m,
       terms_id: person.termsId,
       answers,
+      overrides,
+      positions,
       lines,
       total,
       reason: kpiReason(m, lines),

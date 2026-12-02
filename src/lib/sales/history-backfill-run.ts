@@ -42,7 +42,14 @@ export async function scheduleHistoryDay(): Promise<{ venueId: string; date: str
       : [];
     const failedTimes = new Map<string, number>();
     for (const f of failed) failedTimes.set(f.business_date.slice(0, 10), (failedTimes.get(f.business_date.slice(0, 10)) ?? 0) + 1);
-    const date = historyDayToEnqueue({ days, failedTimes, busy: (busy.data ?? []).length > 0 });
+    // Дни с успешной задачей: строка дня без неё — день без чеков, его надо догрузить.
+    const succeeded = days.size
+      ? await fetchAllRows<{ business_date: string }>(() =>
+          q.from<{ business_date: string }[]>("sales_sync_jobs").select("business_date")
+            .eq("venue_id", v.venue_id).eq("status", "success").gte("business_date", HISTORY_FROM))
+      : [];
+    const syncedDays = new Set(succeeded.map((j) => j.business_date.slice(0, 10)));
+    const date = historyDayToEnqueue({ days, failedTimes, syncedDays, busy: (busy.data ?? []).length > 0 });
     if (date) await enqueueDay(v.account_id, v.venue_id, date);
     out.push({ venueId: v.venue_id, date });
   }

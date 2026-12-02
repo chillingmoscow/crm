@@ -44,3 +44,21 @@ test("historyDayToEnqueue: отдельный старый день не обр�
     historyDayToEnqueue({ ...base, days: days([...base.days, ["2022-06-15", "ok"]]) }),
     "2026-05-31",
   ));
+
+test("historyDayToEnqueue: день есть, а успешной задачи нет — догружает его (чеков нет)", () => {
+  const all = days([["2026-06-01", "ok"], ["2026-05-31", "ok"], ["2026-05-30", "ok"]]);
+  assert.equal(historyDayToEnqueue({ ...base, days: all, syncedDays: new Set(["2026-06-01", "2026-05-30"]) }), "2026-05-31");
+});
+
+test("historyDayToEnqueue: у всех дней есть задача — как прежде", () => {
+  const all = days([["2026-06-01", "ok"], ["2026-05-31", "ok"]]);
+  assert.equal(historyDayToEnqueue({ ...base, days: all, syncedDays: new Set(["2026-06-01", "2026-05-31"]) }), "2026-05-30");
+});
+
+test("historyDayToEnqueue: день без задачи, упавший трижды, пропускается", () => {
+  const all = days([["2026-06-01", "ok"], ["2026-05-31", "ok"], ["2026-05-30", "ok"]]);
+  assert.equal(
+    historyDayToEnqueue({ ...base, days: all, syncedDays: new Set(["2026-06-01"]), failedTimes: new Map([["2026-05-31", 3]]) }),
+    "2026-05-30",
+  );
+});

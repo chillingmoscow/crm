@@ -852,7 +852,7 @@ function Conditions({
   const lastDay = new Date(new Date(`${shiftMonth(month, 1)}T12:00:00Z`).getTime() - 86400000)
     .toISOString()
     .slice(0, 10);
-  const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from, data.roleMarkRules);
+  const source = attendanceSourceAtDate(data.attendanceRules ?? [], employee.id, lastDay, data.settings?.station_marks_from, { rules: data.roleMarkRules ?? [], from: data.settings?.role_marks_from });
   const withCode = Boolean(employee.casual && employee.quickresto_id !== null && (employee.has_quickresto_pin ?? employee.quickresto_pin));
   const fact =
     source === "excluded"
@@ -909,8 +909,9 @@ function Conditions({
       value: fact,
       note: factNote,
       action:
-        canConfigure && !employee.casual ? (
-          <button type="button" className={link} onClick={() => onEdit("attendance")}>Изменить</button>
+        // Источник прихода задаёт должность («Отмечает приход» в её карточке).
+        canConfigure && !employee.casual && employee.role_id ? (
+          <Link href={`/people/roles/${employee.role_id}`} className={link} data-tip="Задаётся должностью: «Отмечает приход»">Изменить в должности</Link>
         ) : null,
     },
     // ПИН подменного — тот, что выдан ему для кассы: им же он отмечается на рабочей станции.

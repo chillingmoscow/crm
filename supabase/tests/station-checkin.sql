@@ -115,7 +115,7 @@ declare o uuid;a uuid;vh uuid;vo uuid;rh uuid;rs uuid;w uuid;h int;tz text;d dat
   (vh,ec,pm,'QA разовая',(d::timestamp+interval '20 hours') at time zone tz,(d::timestamp+interval '26 hours') at time zone tz,true)returning id into sc;
  insert into private.workstations(account_id,venue_id,name,approved_by,approved_at,key_hash,key_rotated_at)
   values(a,vh,'QA стойка',o,now(),pg_temp.h('k'),now())returning id into w;
- insert into public.payroll_settings(venue_id,account_id,starts_on,quickresto_venue_id)values(vh,a,date_trunc('month',d)::date,990467);
+ insert into public.payroll_settings(venue_id,account_id,starts_on,quickresto_venue_id,role_marks_from)values(vh,a,date_trunc('month',d)::date,990467,'2100-01-01');
  insert into public.payroll_source_days(venue_id,account_id,business_date,state)values(vh,a,d,'complete');
  perform set_config('test.'||k,v::text,true)from(values('o',o),('a',a),('vh',vh),('vo',vo),('rh',rh),('rs',rs),
   ('uh',uh),('us',us),('un',un),('ux',ux),('ud',ud),('eh',eh),('es',es),('en',en),('ed',ed),('ec',ec),('ecd',ecd),

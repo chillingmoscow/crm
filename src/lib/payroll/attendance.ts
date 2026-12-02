@@ -56,14 +56,19 @@ export function roleNoMarkAtDate(rules:RoleMarkRule[]|undefined,employeeId:strin
   .sort((a,b)=>b.valid_from.localeCompare(a.valid_from)||b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id))[0];
  return latest?.marks===false;
 }
+/** Настройки должностей для источника прихода: версии по сотрудникам и дата, с которой они действуют. */
+export type RoleMarks = { rules: RoleMarkRule[]; from: string | null | undefined };
 /**
- * Источник прихода сотрудника на рабочий день. Своё правило главнее. Без него: должность не
- * отмечает приход (`roleMarkRules`) — «по графику»; иначе по заведению: с даты перехода на
- * отметки рабочей станции (`payroll_settings.station_marks_from`) — станция, до неё — Quick Resto.
+ * Источник прихода сотрудника на рабочий день. С `payroll_settings.role_marks_from` его задаёт
+ * только должность: не отмечает приход (`roleMarks.rules`) — «по графику», иначе по заведению
+ * (с `station_marks_from` — станция, до него — Quick Resto); личные правила не действуют.
+ * До `role_marks_from` — как раньше: своё правило, затем по заведению. Прошлые дни не меняются.
  * То же считает `private.payroll_attendance_source` в базе (миграция 492).
  */
-export function attendanceSourceAtDate(rules:AttendanceRule[],employeeId:string,date:string,stationMarksFrom:string|null|undefined,roleMarkRules?:RoleMarkRule[]):AttendanceSource {
- return attendanceRuleAtDate(rules,employeeId,date)?.source??(roleNoMarkAtDate(roleMarkRules,employeeId,date)?"schedule":stationMarksFrom&&date>=stationMarksFrom?"workstation":"quickresto");
+export function attendanceSourceAtDate(rules:AttendanceRule[],employeeId:string,date:string,stationMarksFrom:string|null|undefined,roleMarks?:RoleMarks):AttendanceSource {
+ const byVenue:AttendanceSource=stationMarksFrom&&date>=stationMarksFrom?"workstation":"quickresto";
+ if(roleMarks?.from&&date>=roleMarks.from) return roleNoMarkAtDate(roleMarks.rules,employeeId,date)?"schedule":byVenue;
+ return attendanceRuleAtDate(rules,employeeId,date)?.source??byVenue;
 }
 /** Номера строк табеля из отметок рабочей станции начинаются отсюда (миграция 469). */
 export const STATION_FACT_MIN = 9_000_000_000_000_001;

@@ -184,8 +184,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
       : null,
     seeMarks
       ? asLooseDb(createAdminClient())
-          .from<{ station_marks_from: string | null }>("payroll_settings")
-          .select("station_marks_from")
+          .from<{ station_marks_from: string | null; role_marks_from: string | null }>("payroll_settings")
+          .select("station_marks_from,role_marks_from")
           .eq("venue_id", ctx.venueId)
           .maybeSingle()
       : null,
@@ -203,7 +203,8 @@ export async function loadShiftNow(): Promise<ShiftNow | null> {
   for (const e of employeeRows?.data ?? []) {
     if (!e.local_user_id) continue;
     const src = attendanceSourceAtDate(
-      ruleRows?.data ?? [], e.id, ctx.businessDay, settingsRow?.data?.station_marks_from, roleMarkRows?.data ?? []);
+      ruleRows?.data ?? [], e.id, ctx.businessDay, settingsRow?.data?.station_marks_from,
+      { rules: roleMarkRows?.data ?? [], from: settingsRow?.data?.role_marks_from });
     if (src === "schedule" || src === "excluded") untracked.add(e.local_user_id);
   }
 

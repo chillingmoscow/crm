@@ -31,7 +31,7 @@ declare o uuid;a uuid;v uuid;rc uuid;rw uuid;
  insert into public.profiles(id,first_name,last_name)values(uc,'Клава','Клинер'),(uw,'Олег','Официант'),(uq,'Кира','Кассовая')
   on conflict(id)do update set first_name=excluded.first_name;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(uc,v,rc,'active'),(uw,v,rw,'active'),(uq,v,rc,'active');
- insert into public.payroll_settings(venue_id,account_id,starts_on,station_marks_from,quickresto_venue_id)values(v,a,'2026-11-01','2026-11-15',990469);
+ insert into public.payroll_settings(venue_id,account_id,starts_on,station_marks_from,quickresto_venue_id,role_marks_from)values(v,a,'2026-11-01','2026-11-15',990469,'2026-11-20');
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(a,v,'Клава Клинер','Клинер',uc)returning id into ec;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(a,v,'Олег Официант','Официант',uw)returning id into ew;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(a,v,'Кира Кассовая','Клинер',uq)returning id into eq;
@@ -48,6 +48,13 @@ do $$declare t date:=private.crm_venue_today(pg_temp.id('v'));begin
  -- По умолчанию все отмечаются: станция после даты перехода.
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t)='workstation','default: workstation');
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),'2026-11-10')='quickresto','default before transition: quickresto');
+ -- До role_marks_from (20.11) личные правила действуют по-старому, с него — не действуют.
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('eq'),'2026-11-10')='quickresto','own rule before role_marks_from');
+ insert into public.payroll_attendance_rules(account_id,venue_id,employee_id,source,valid_from,reason)
+  values(pg_temp.id('a'),pg_temp.id('v'),pg_temp.id('ew'),'excluded','2026-11-02','QA личное «не учитывать»');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),'2026-11-10')='excluded','personal excluded before role_marks_from');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),t)='workstation','personal excluded ignored after role_marks_from');
+ perform pg_temp.fails(format('select public.payroll_set_attendance_source(%L,%L,%L,%L,null)',pg_temp.id('ew'),'schedule',t,'QA причина'),'задаётся должностью');
  -- Выключаем у клинера.
  perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),false)=true,'switch off changes');
  perform pg_temp.ok(public.role_set_marks_attendance(pg_temp.id('rc'),false)=false,'switch off again is a no-op');
@@ -56,11 +63,11 @@ do $$declare t date:=private.crm_venue_today(pg_temp.id('v'));begin
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t)='schedule','cleaner: schedule from today');
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t+5)='schedule','cleaner: schedule later');
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),t-1)<>'schedule','cleaner: past day is not rewritten');
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),'2026-11-10')='quickresto','cleaner: before transition still quickresto');
- -- Другая должность и подменный не затронуты; своё правило сотрудника главнее.
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ec'),'2026-11-10')='quickresto','cleaner: before role_marks_from unchanged');
+ -- Другая должность и подменный не затронуты; личное правило после role_marks_from не действует.
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ew'),t)='workstation','waiter unaffected');
  perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('ecas'),t)='workstation','casual unaffected');
- perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('eq'),t)='quickresto','own rule wins over role');
+ perform pg_temp.ok(private.payroll_attendance_source(pg_temp.id('eq'),t)='schedule','personal rule does not override the role');
  -- Версии для приложения.
  perform pg_temp.ok((select count(*) from public.payroll_role_mark_rules(pg_temp.id('v')) where marks=false)=2,'rules for the two cleaners (staff only)');
  perform pg_temp.ok((select count(*) from public.payroll_role_mark_rules(pg_temp.id('v'),pg_temp.id('ew')))=0,'no rules for the waiter');

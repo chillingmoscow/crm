@@ -240,6 +240,8 @@ export type PaySettings = {
   schedule_fallback_from?: string | null;
   /** С этого рабочего дня приход по умолчанию — отметки рабочей станции. */
   station_marks_from?: string | null;
+  /** С какого рабочего дня источник прихода задаёт только должность (миграция 492). */
+  role_marks_from?: string | null;
   same_department_rate_from?: string | null;
   experience_starts_on?: string | null;
   experience_policy_version?: number;

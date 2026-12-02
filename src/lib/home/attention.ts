@@ -333,8 +333,8 @@ const SOURCES: Record<AttentionKind, Source> = {
           .eq("venue_id", ctx.venueId),
       ),
       db
-        .from<{ station_marks_from: string | null }>("payroll_settings")
-        .select("station_marks_from")
+        .from<{ station_marks_from: string | null; role_marks_from: string | null }>("payroll_settings")
+        .select("station_marks_from,role_marks_from")
         .eq("venue_id", ctx.venueId)
         .maybeSingle(),
       // Должности, которые не выходят на смены («Выходит на смены» выключен в карточке должности).
@@ -371,7 +371,10 @@ const SOURCES: Record<AttentionKind, Source> = {
       employees: canEditCasualPins ? employees : employees.filter((e) => !e.casual),
       staffPins,
       marks: (id) => {
-        const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from, roleMarks.data ?? []);
+        const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from, {
+          rules: roleMarks.data ?? [],
+          from: settings.data?.role_marks_from,
+        });
         return source !== "excluded" && source !== "schedule";
       },
     });

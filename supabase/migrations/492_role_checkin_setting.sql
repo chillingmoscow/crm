@@ -8,6 +8,13 @@
 -- Должность берётся по сотруднику в заведении (`user_venue_roles.role_id`), а не по смене
 -- (`schedule_shifts.role_id`): отметка и ПИН — свойство человека, а не смены. Подменные без
 -- учётной записи должности не имеют — настройка их не касается.
+--
+-- Источник прихода задаёт только должность. Личные правила сотрудников
+-- (`payroll_attendance_rules`) перестают действовать с рабочей даты `payroll_settings.role_marks_from`
+-- (как `station_marks_from`): прошлые дни считаются по-старому и не пересчитываются, правила не
+-- удаляются (история), новые не принимаются (`payroll_set_attendance_source` отказывает). Если у всех
+-- сотрудников должности действующий источник «по графику», миграция переносит его в настройку
+-- должности; остальные расхождения (в том числе «не учитывать») выводит NOTICE — их решает владелец.
 -- То же считает TS (`attendanceSourceAtDate`, `roleNoMarkAtDate` в src/lib/payroll/attendance.ts).
 begin;
 
@@ -31,21 +38,77 @@ create policy role_attendance_rules_read on public.role_attendance_rules
   for select to authenticated
   using (venue_id = (select public.get_active_venue_id()));
 
--- Источник прихода сотрудника на день — тело из 470; добавлен шаг «должность не отмечает приход».
+-- Дата, с которой источник прихода задаёт только должность (личные правила не действуют).
+-- Существующим заведениям — сегодняшняя рабочая дата, новым — дата создания настроек.
+alter table public.payroll_settings add column role_marks_from date not null default current_date;
+update public.payroll_settings ps set role_marks_from = private.crm_venue_today(ps.venue_id);
+comment on column public.payroll_settings.role_marks_from is
+ 'С какого рабочего дня источник прихода задаёт только должность (role_attendance_rules); личные правила не действуют (миграция 492).';
+
+-- Источник прихода сотрудника на день — тело из 470. До role_marks_from — как раньше (своё правило,
+-- станция с station_marks_from, Quick Resto). С role_marks_from — должность не отмечает приход
+-- («по графику»), иначе станция с station_marks_from, иначе Quick Resto; личные правила не учитываются.
 create or replace function private.payroll_attendance_source(p_employee uuid,p_date date) returns text
  language sql stable security definer set search_path='' as $$
- select coalesce(
-  (select source from public.payroll_attendance_rules where employee_id=p_employee and valid_from<=p_date order by valid_from desc,created_at desc,id desc limit 1),
-  (select 'schedule' from public.payroll_employees e
-    join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id and m.status='active' and m.fired_at is null
-    where e.id=p_employee and not e.casual
-      and (select r.marks from public.role_attendance_rules r where r.venue_id=e.venue_id and r.role_id=m.role_id and r.valid_from<=p_date
-           order by r.valid_from desc,r.created_at desc,r.id desc limit 1) is false),
-  (select 'workstation' from public.payroll_employees e join public.payroll_settings ps on ps.account_id=e.account_id and ps.venue_id=e.venue_id
-    where e.id=p_employee and ps.station_marks_from<=p_date),
-  'quickresto');
+ select case when p_date >= (select ps.role_marks_from from public.payroll_employees e
+     join public.payroll_settings ps on ps.account_id=e.account_id and ps.venue_id=e.venue_id where e.id=p_employee)
+  then coalesce(
+   (select 'schedule' from public.payroll_employees e
+     join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id and m.status='active' and m.fired_at is null
+     where e.id=p_employee and not e.casual
+       and (select r.marks from public.role_attendance_rules r where r.venue_id=e.venue_id and r.role_id=m.role_id and r.valid_from<=p_date
+            order by r.valid_from desc,r.created_at desc,r.id desc limit 1) is false),
+   (select 'workstation' from public.payroll_employees e join public.payroll_settings ps on ps.account_id=e.account_id and ps.venue_id=e.venue_id
+     where e.id=p_employee and ps.station_marks_from<=p_date),
+   'quickresto')
+  else coalesce(
+   (select source from public.payroll_attendance_rules where employee_id=p_employee and valid_from<=p_date order by valid_from desc,created_at desc,id desc limit 1),
+   (select 'workstation' from public.payroll_employees e join public.payroll_settings ps on ps.account_id=e.account_id and ps.venue_id=e.venue_id
+     where e.id=p_employee and ps.station_marks_from<=p_date),
+   'quickresto')
+  end;
 $$;
 revoke all on function private.payroll_attendance_source(uuid,date) from public,anon,authenticated;
+
+-- Личные правила больше не принимаются: источник задаёт должность.
+create or replace function public.payroll_set_attendance_source(p_employee_id uuid,p_source text,p_valid_from date,p_reason text,p_expected_rule_id uuid default null)
+returns uuid language plpgsql security definer set search_path='' as $$
+begin
+ raise exception 'Источник прихода задаётся должностью: откройте карточку должности → «Отмечает приход»';
+end $$;
+revoke all on function public.payroll_set_attendance_source(uuid,text,date,text,uuid) from public,anon;
+grant execute on function public.payroll_set_attendance_source(uuid,text,date,text,uuid) to authenticated;
+
+-- Перенос личных правил в должности. Должность отключается, если у ВСЕХ её штатных сотрудников
+-- действующий источник — «по графику». Остальные расхождения — в NOTICE (владельцу решать).
+do $$
+declare r record; n int:=0; d text:='';
+begin
+ for r in
+  with cur as (
+   select e.id emp, e.name, e.venue_id, m.role_id, ro.name role_name,
+    (select a.source from public.payroll_attendance_rules a where a.employee_id=e.id
+      order by a.valid_from desc,a.created_at desc,a.id desc limit 1) src
+   from public.payroll_employees e
+   join public.user_venue_roles m on m.user_id=e.local_user_id and m.venue_id=e.venue_id and m.status='active' and m.fired_at is null
+   join public.roles ro on ro.id=m.role_id
+   where e.active and not e.casual)
+  select venue_id, role_id, role_name,
+   bool_and(coalesce(src,'')='schedule') all_schedule,
+   string_agg(name||' ('||coalesce(src,'по умолчанию')||')',', ' order by name) filter (where src in ('schedule','excluded')) special
+  from cur group by venue_id, role_id, role_name
+ loop
+  if r.all_schedule then
+   insert into public.role_attendance_rules(venue_id,role_id,marks,valid_from)
+   select r.venue_id,r.role_id,false,ps.role_marks_from from public.payroll_settings ps where ps.venue_id=r.venue_id;
+   n:=n+1;
+  elsif r.special is not null then
+   d:=d||E'\n  '||r.role_name||': '||r.special;
+  end if;
+ end loop;
+ raise notice 'Должностей переведено на «не отмечает приход»: %', n;
+ if d<>'' then raise notice 'Личные правила «по графику»/«не учитывать» перестали действовать (в должности не все такие) — проверьте и настройте должности:%', d; end if;
+end $$;
 
 -- Включить/выключить «Отмечает приход» у должности активного заведения. Действует с
 -- сегодняшней рабочей даты. Возвращает true, если настройка действительно изменилась.

@@ -91,6 +91,10 @@ export type StationMark = {
 export type AttendanceRule = {
  id:string;employee_id:string;source:AttendanceSource;valid_from:string;reason:string;created_by:string|null;created_at:string;
 };
+/** Версия настройки должности «Отмечает приход» для сотрудника (`payroll_role_mark_rules`, миграция 492). */
+export type RoleMarkRule = {
+  id:string;employee_id:string;valid_from:string;marks:boolean;created_at:string;
+};
 export type Attendance = {
   source?: "schedule" | "quickresto" | "workstation";
   id: string;
@@ -236,6 +240,8 @@ export type PaySettings = {
   schedule_fallback_from?: string | null;
   /** С этого рабочего дня приход по умолчанию — отметки рабочей станции. */
   station_marks_from?: string | null;
+  /** С какого рабочего дня источник прихода задаёт только должность (миграция 492). */
+  role_marks_from?: string | null;
   same_department_rate_from?: string | null;
   experience_starts_on?: string | null;
   experience_policy_version?: number;
@@ -322,6 +328,8 @@ export type PayrollData = {
   /** С какого дня ведётся зарплатный учёт: раньше листать месяцы нечего (сотруднику настройки заведения не видны). */
   accountingStartsOn?: string | null;
   attendanceRules?: AttendanceRule[];
+  /** Версии настройки должности «Отмечает приход» по сотрудникам (штатные с учётной записью). */
+  roleMarkRules?: RoleMarkRule[];
   roles?: {id:string;name:string;department_id?:string|null}[];
   /** Подразделения заведения, участвующие в допродажах по правилам. */
   upsellDepartments?: string[];

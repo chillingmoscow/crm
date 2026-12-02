@@ -9,7 +9,6 @@ import { validateRates, tipBatch, tipMatch } from "@/lib/payroll/calculate";
 import { validDate, addDays, businessDate } from "@/lib/sales/time";
 import type {
   AdeskSync,
-  AttendanceSource,
   PayrollData,
   PaySettings,
   Payment,
@@ -69,6 +68,9 @@ async function loadAttendanceAttentionImpl(
   ]);
   for (const r of [hours, venue, attendance, shifts, sources, reviews, periods])
     if (r.error) throw new Error(r.error.message);
+  // Счётчик считает без карточек сотрудников (`employees: []`): источник в подписи «нет отметки» —
+  // по дате перехода заведения, а должность, которая не отмечает приход, подпись не меняет —
+  // сама смена по графику в «На проверке» не попадает (факт по графику, `attendanceReviewRows`).
   const input = {
     attendance: attendance.data ?? [],
     plannedShifts: shifts.data ?? [],
@@ -359,6 +361,15 @@ async function loadPayrollData(
   });
   if (expected.error) throw new Error(expected.error.message);
   const officialExpected = normalizeOfficialExpected(expected.data as OfficialExpectedRow[] | null, single ? employeeId : undefined);
+  // Должности, которые не отмечают приход (миграция 492): источник прихода по умолчанию — «по графику».
+  // RPC сам проверяет право на зарплату; у одного сотрудника — только его строки.
+  let roleMarkRules: PayrollData["roleMarkRules"] = [];
+  // Своя зарплата без карточки (employeeId null) — строк нет, а RPC без сотрудника требует полного права.
+  if (!overview && (!single || employeeId)) {
+    const marks = await s.db.rpc("payroll_role_mark_rules", { p_venue: s.venueId, p_employee: single ? employeeId : null });
+    if (marks.error) throw new Error(marks.error.message);
+    roleMarkRules = (marks.data ?? []) as PayrollData["roleMarkRules"];
+  }
   const settings = managerData?.settings ?? null;
   // Own-salary access needs only this public policy date, not finance settings.
   let experienceStartsOn = settings?.experience_starts_on ?? null;
@@ -386,6 +397,7 @@ async function loadPayrollData(
     settings,
     employees: employees.map(e => ({ ...e, role_name: roleRows.data?.find(r => r.id === e.role_id)?.name ?? e.role_name })),
     ...result,
+    roleMarkRules,
     officialExpected,
     sources: managerData?.sources ?? [],
     banks: managerData?.banks ?? [],
@@ -1242,15 +1254,6 @@ export async function requeuePayrollFrom(from:string) {
  await queueChangedConditions(s,from);
 }
 
-async function setPayrollAttendanceSourceImpl(employeeId:string,source:AttendanceSource,from:string,reason:string,expectedRuleId:string|null) {
- const s=await scope("payroll.configure");
- if(!validDate(from))throw new Error("Укажите дату начала действия");
- const result=await s.db.rpc("payroll_set_attendance_source",{p_employee_id:employeeId,p_source:source,p_valid_from:from,p_reason:reason,p_expected_rule_id:expectedRuleId});
- if(result.error)throw new Error(result.error.message);
- await queueChangedConditions(s,from);
- return result.data;
-}
-
 // Действия возвращают ошибку текстом, а не исключением: в рабочей сборке Next.js
 // заменяет текст брошенного исключения английской заглушкой (см. lib/actions/result).
 export async function loadPayroll() {
@@ -1316,16 +1319,4 @@ export async function saveRoleCompensation(roleId: string, input: Record<string,
 }
 export async function assignPayrollPosition(employeeId: string, roleId: string, from: string) {
   return actionResult(() => assignPayrollPositionImpl(employeeId, roleId, from), "Не удалось назначить должность");
-}
-export async function setPayrollAttendanceSource(
-  employeeId: string,
-  source: AttendanceSource,
-  from: string,
-  reason: string,
-  expectedRuleId: string | null,
-) {
-  return actionResult(
-    () => setPayrollAttendanceSourceImpl(employeeId, source, from, reason, expectedRuleId),
-    "Не удалось сохранить источник выходов",
-  );
 }

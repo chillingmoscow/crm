@@ -9,7 +9,7 @@ import {
   stationAttendance,
   withoutDuplicateStationFacts,
 } from "./attendance.ts";
-import type { AttendanceRule, PayEmployee, StationMark } from "./types.ts";
+import type { AttendanceRule, PayEmployee, RoleMarkRule, StationMark } from "./types.ts";
 import type { Shift } from "../schedule/types.ts";
 
 // Рабочий день 25.11 (Москва, начало дня в 6:00); смена 19:00–02:00.
@@ -202,6 +202,29 @@ test("the default source switches to the station from the venue's transition dat
     created_by: null, created_at: "2026-11-01T00:00:00Z",
   }];
   assert.equal(attendanceSourceAtDate(explicit, "e", "2026-12-05", "2026-12-02"), "schedule");
+});
+
+test("from role_marks_from the arrival source is set by the role only; personal rules do not apply", () => {
+  const off: RoleMarkRule[] = [{ id: "m1", employee_id: "e", valid_from: "2026-12-02", marks: false, created_at: "2026-12-02T09:00:00Z" }];
+  const own: AttendanceRule[] = [{
+    id: "r", employee_id: "e", source: "excluded", valid_from: "2026-11-01", reason: "Своё",
+    created_by: null, created_at: "2026-11-01T00:00:00Z",
+  }];
+  const roles = (rules: RoleMarkRule[]) => ({ rules, from: "2026-12-02" });
+  // До role_marks_from — по-старому: личное правило, затем заведение.
+  assert.equal(attendanceSourceAtDate(own, "e", "2026-12-01", "2026-11-01", roles(off)), "excluded");
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-01", "2026-11-01", roles(off)), "workstation");
+  // С role_marks_from: должность не отмечает — по графику; личное правило не действует.
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-02", "2026-11-01", roles(off)), "schedule");
+  assert.equal(attendanceSourceAtDate(own, "e", "2026-12-09", null, roles(off)), "schedule");
+  assert.equal(attendanceSourceAtDate(own, "e", "2026-12-09", "2026-11-01", roles([])), "workstation");
+  assert.equal(attendanceSourceAtDate(own, "e", "2026-12-09", null, roles([])), "quickresto");
+  // Другой сотрудник не затронут; включили обратно в тот же день — побеждает более поздняя версия.
+  assert.equal(attendanceSourceAtDate([], "x", "2026-12-09", null, roles(off)), "quickresto");
+  const back: RoleMarkRule[] = [...off, { id: "m2", employee_id: "e", valid_from: "2026-12-02", marks: true, created_at: "2026-12-02T10:00:00Z" }];
+  assert.equal(attendanceSourceAtDate([], "e", "2026-12-09", null, roles(back)), "quickresto");
+  // Без настроек должностей — как раньше.
+  assert.equal(attendanceSourceAtDate(own, "e", "2026-12-09", null), "excluded");
 });
 
 test("a mark after the end of the only shift stays shiftless and never ends before it starts", () => {

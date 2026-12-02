@@ -31,10 +31,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { unwrapAction, type ActionResult } from "@/lib/actions/result";
 import { useExitValue } from "@/hooks/use-exit-value";
-import { formatDateCell } from "@/lib/format/date";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { splitContacts } from "@/lib/guests/options";
-import { birthdayBadge, daysUntilBirthday, sinceLabel } from "@/lib/guests/card";
+import { birthdayBadge, daysUntilBirthday } from "@/lib/guests/card";
 import { guestFields, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { summarizeVisits, type GuestVisits } from "@/lib/guests/visits";
 import type { GuestPortrait } from "@/lib/guests/portrait";
@@ -56,6 +55,7 @@ import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/clien
 import { applyDraftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
+import { GuestStatusHelp } from "@/components/crm/guest-status-help";
 import { guestStatus, guestStatusSinceText } from "@/lib/guests/status";
 import { GuestAside } from "./guest-aside";
 import { GuestHistoryTab } from "./guest-history-tab";
@@ -215,17 +215,6 @@ export function GuestPage({
   );
   const today = visits?.today ?? guest.today ?? localToday();
   const birthday = birthdayBadge(daysUntilBirthday(guest.data.day, guest.data.month, today));
-  // «Гость с …» — та же дата, что «С нами с» в списке и сводке (карточка в CRM или раньше,
-  // в Notion/Glide), если первый визит не раньше неё. Без «since» (сборка раньше миграции 459) —
-  // дата создания карточки.
-  // Первый визит — самый ранний из резервов и метрик (чеки, Notion), как «Первый» в сводке.
-  const firstVisit = [summary?.firstVisit?.businessDate, portraitError ? null : portrait?.metrics?.firstVisit]
-    .filter((d): d is string => !!d)
-    .sort()[0];
-  const sinceAt = guest.since || guest.createdAt;
-  const sinceDate = firstVisit && firstVisit < sinceAt.slice(0, 10) ? firstVisit : sinceAt;
-  const since = sinceLabel(sinceDate);
-  const sinceFull = formatDateCell(sinceDate);
   // Статус по визитам в этом заведении и с какого дня он такой («с 12.11»), если известно.
   const status = guestStatus(guest.status);
   const statusSince = status ? guestStatusSinceText(guest.statusSince, today) : null;
@@ -590,14 +579,10 @@ export function GuestPage({
             ) : undefined
           }
         >
-          {since && (
-            <span className="text-sm text-muted-foreground" data-tip={sinceFull ? `С нами с ${sinceFull}` : undefined}>
-              Гость {since}
-            </span>
-          )}
           {status && (
             <span className="inline-flex items-center gap-1.5">
               <GuestStatusBadge status={status} />
+              <GuestStatusHelp status={status} rules={portrait?.metrics?.rules ?? null} />
               {statusSince && <span className="text-sm tabular-nums text-muted-foreground">{statusSince}</span>}
             </span>
           )}

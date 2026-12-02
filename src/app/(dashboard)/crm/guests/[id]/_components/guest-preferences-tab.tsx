@@ -20,11 +20,11 @@ import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
 
 /**
  * Вкладка «Предпочтения»: что гость любит заказывать и во что играет. «Игры» —
- * поля анкеты (правка через общую форму и полосу «Сохранить»). «Привычки» — портрет
- * по чекам Quick Resto и резервам (что обычно заказывает, какие категории любит, когда
- * приходит, за какими столами сидит); его видит каждый, кто видит гостя, суммы — с правом
- * на подробности. Ниже — то, что собирается из резервов (кальян, приставка и VIP,
- * пожелания); миксы и крепость добавит Telegram-бот. Отметки «Из Notion» — временные, со
+ * поля анкеты (правка через общую форму и полосу «Сохранить»). «Визиты» и «Заказы» — портрет
+ * по чекам Quick Resto и резервам (когда приходит, за какими столами сидит; что обычно
+ * заказывает, какие категории любит); его видит каждый, кто видит гостя, суммы — с правом
+ * на подробности. Ниже — кальян из резервов; миксы и крепость добавит Telegram-бот.
+ * Пожелания к столу (приставка, VIP, «просили в резервах») — в подробностях каждого визита. Отметки «Из Notion» — временные, со
  * страниц прежней базы: только чтение, но устаревшее значение или строку можно убрать
  * (с правом менять гостей; блока нет, если пусто). «Любимые зоны» из Notion скрываются,
  * как только в портрете есть столы, «Время посещения» — как только есть «Обычно приходит»
@@ -44,9 +44,9 @@ function Chips({ items }: { items: string[] }) {
 }
 
 /**
- * Портрет: строка — только если в ней есть что показать. Стол и время прихода ещё
- * дочитываются из Quick Resto, поэтому без них строк просто нет (без «нет данных»).
- * Визитов с чеками за год нет — вместо позиций одна тихая строка.
+ * Портрет двумя блоками: «Визиты» (когда приходит, любимые столы, визитов за год, средний
+ * чек) и «Заказы» (что обычно заказывает, что любит). Строка — только если в ней есть что
+ * показать. Визитов с чеками за год нет — вместо позиций одна тихая строка.
  */
 function PortraitSection({
   portrait,
@@ -61,108 +61,110 @@ function PortraitSection({
   visits12m: number | null;
 }) {
   const quiet = (t: string) => <p className="text-sm text-muted-foreground">{t}</p>;
-  let body: ReactNode;
-  if (error || !portrait) body = quiet("Не удалось загрузить привычки гостя. Обновите страницу");
-  else {
-    const usual = portraitUsualTime(portrait);
-    const year = visits12m ?? portrait.visits12m;
-    const tastes = portrait.items.length > 0 || portrait.loves.length > 0;
-    const m = portrait.metrics;
-    // Тренды — по метрикам гостя: визиты — правило «Ходит реже» заведения, чек — ±20% к году.
-    const visitTrend = portraitVisitTrend(m);
-    const checkTrend = canDetails ? portraitCheckTrend(m) : null;
-    // Тренд — словами (на телефоне подсказки нет), числа — в подсказке.
-    const trendMark = (text: string, tip: string, arrow?: string) => (
-      <span className="text-[13px] text-muted-foreground" data-tip={tip}>
-        {arrow && <span aria-hidden>{arrow} </span>}
-        {text}
-      </span>
+  if (error || !portrait)
+    return (
+      <ProfileSection title="Визиты" description="По чекам и резервам этого заведения">
+        {quiet("Не удалось загрузить привычки гостя. Обновите страницу")}
+      </ProfileSection>
     );
-    // Средний чек и база его стрелки — из одного источника (метрики гостя); нет — из портрета.
-    const avgCheck = m?.avgCheck12m ?? portrait.avgCheck12m;
-    const rows = [
-      ...(portrait.items.length > 0
-        ? [
-            <Row key="items" label="Обычно заказывает">
-              <ul className="flex flex-col gap-1.5 text-sm">
-                {portrait.items.map((i) => (
-                  <li key={i.name} className="flex flex-wrap items-baseline gap-x-2">
-                    <span>{i.name}</span>
-                    <span className="text-[13px] text-muted-foreground">{portraitShareText(i.share)}</span>
-                  </li>
-                ))}
-              </ul>
-            </Row>,
-          ]
-        : []),
-      ...(portrait.loves.length > 0
-        ? [
-            <Row key="loves" label="Любит">
-              <Chips items={portrait.loves.map((l) => l.name)} />
-            </Row>,
-          ]
-        : []),
-      // Чеков за год нет — так и пишем; чеки есть, а позиций нет (всё «не считать заказом» или
-      // позиции без названия в номенклатуре) — набираются.
-      ...(!tastes
-        ? [
-            <div key="no-tastes">
-              {quiet(portrait.checks12m > 0 ? "Позиции по чекам пока не набрались" : "Пока нет визитов с чеками за год")}
-            </div>,
-          ]
-        : []),
-      ...(usual
-        ? [
-            <Row key="usual" label="Обычно приходит">
-              <span className="text-sm">{usual.replace(/^обычно /, "")}</span>
-            </Row>,
-          ]
-        : []),
-      ...(portrait.tables.length > 0
-        ? [
-            <Row key="tables" label="Любимые столы">
-              <Chips items={portrait.tables.map(portraitTableText)} />
-            </Row>,
-          ]
-        : []),
-      ...(year > 0
-        ? [
-            <Row key="year" label="Визитов за год">
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-sm tabular-nums">{year}</span>
-                {visitTrend &&
-                  m &&
-                  trendMark(
-                    visitTrend === "less" ? "реже, чем раньше" : "чаще, чем раньше",
-                    `За последние ${m.trendDays} ${pluralRu(m.trendDays, "день", "дня", "дней")}: ${m.visits90d ?? 0}, за предыдущие ${m.trendDays}: ${m.visitsPrev90d ?? 0}`,
-                  )}
-              </span>
-            </Row>,
-          ]
-        : []),
-      ...(canDetails && avgCheck != null
-        ? [
-            <Row key="check" label="Средний чек">
-              <span className="flex flex-wrap items-baseline gap-x-2">
-                <span className="text-sm tabular-nums">{formatRub(avgCheck)}</span>
-                {checkTrend &&
-                  m?.avgCheck90d != null &&
-                  trendMark(
-                    checkTrend === "up" ? "выше годового" : "ниже годового",
-                    `За 90 дней: ${formatRub(m.avgCheck90d)}`,
-                    checkTrend === "up" ? "↑" : "↓",
-                  )}
-              </span>
-            </Row>,
-          ]
-        : []),
-    ];
-    body = <div className="flex flex-col gap-4">{rows}</div>;
-  }
+  const usual = portraitUsualTime(portrait);
+  const year = visits12m ?? portrait.visits12m;
+  const tastes = portrait.items.length > 0 || portrait.loves.length > 0;
+  const m = portrait.metrics;
+  // Тренды — по метрикам гостя: визиты — правило «Ходит реже» заведения, чек — ±20% к году.
+  const visitTrend = portraitVisitTrend(m);
+  const checkTrend = canDetails ? portraitCheckTrend(m) : null;
+  // Тренд — словами и числами на виду (подсказки на телефоне нет): с чем сравнивали и что вышло.
+  const trendNote = (text: string) => <span className="text-[13px] text-muted-foreground">{text}</span>;
+  // Средний чек и база его сравнения — из одного источника (метрики гостя); нет — из портрета.
+  const avgCheck = m?.avgCheck12m ?? portrait.avgCheck12m;
+  const days = m?.trendDays ?? 90;
+  const checkShift =
+    checkTrend && m?.avgCheck12m && m.avgCheck90d != null
+      ? Math.round((Math.abs(m.avgCheck90d - m.avgCheck12m) / m.avgCheck12m) * 100)
+      : null;
+  const visitRows = [
+    ...(usual
+      ? [
+          <Row key="usual" label="Обычно приходит">
+            <span className="text-sm">{usual.replace(/^обычно /, "")}</span>
+          </Row>,
+        ]
+      : []),
+    ...(portrait.tables.length > 0
+      ? [
+          <Row key="tables" label="Любимые столы">
+            <Chips items={portrait.tables.map(portraitTableText)} />
+          </Row>,
+        ]
+      : []),
+    ...(year > 0
+      ? [
+          <Row key="year" label="Визитов за год">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-sm tabular-nums">{year}</span>
+              {visitTrend &&
+                m &&
+                trendNote(
+                  `${visitTrend === "less" ? "реже" : "чаще"}, чем раньше: за последние ${days} ${pluralRu(days, "день", "дня", "дней")} — ${m.visits90d ?? 0}, за предыдущие ${days} — ${m.visitsPrev90d ?? 0}`,
+                )}
+            </span>
+          </Row>,
+        ]
+      : []),
+    ...(canDetails && avgCheck != null
+      ? [
+          <Row key="check" label="Средний чек за год">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-sm tabular-nums">{formatRub(avgCheck)}</span>
+              {checkTrend &&
+                m?.avgCheck90d != null &&
+                checkShift != null &&
+                trendNote(
+                  `за последние 90 дней — ${formatRub(m.avgCheck90d)}, на ${checkShift}% ${checkTrend === "up" ? "выше" : "ниже"}`,
+                )}
+            </span>
+          </Row>,
+        ]
+      : []),
+  ];
   return (
-    <ProfileSection title="Привычки" description="По чекам и резервам этого заведения">
-      {body}
-    </ProfileSection>
+    <>
+      <ProfileSection title="Визиты" description="Когда приходит и как часто, по чекам и резервам этого заведения">
+        {visitRows.length > 0 ? (
+          <div className="flex flex-col gap-4">{visitRows}</div>
+        ) : (
+          quiet("Стол и время прихода ещё дочитываются из Quick Resto")
+        )}
+      </ProfileSection>
+      <ProfileSection title="Заказы" description="Что гость берёт по чекам этого заведения">
+        {tastes ? (
+          <div className="flex flex-col gap-4">
+            {portrait.items.length > 0 && (
+              <Row label="Обычно заказывает">
+                <ul className="flex flex-col gap-1.5 text-sm">
+                  {portrait.items.map((i) => (
+                    <li key={i.name} className="flex flex-wrap items-baseline gap-x-2">
+                      <span>{i.name}</span>
+                      <span className="text-[13px] text-muted-foreground">{portraitShareText(i.share)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Row>
+            )}
+            {portrait.loves.length > 0 && (
+              <Row label="Любит">
+                <Chips items={portrait.loves.map((l) => l.name)} />
+              </Row>
+            )}
+          </div>
+        ) : (
+          // Чеков за год нет — так и пишем; чеки есть, а позиций нет (всё «не считать заказом» или
+          // позиции без названия в номенклатуре) — набираются.
+          quiet(portrait.checks12m > 0 ? "Позиции по чекам пока не набрались" : "Пока нет визитов с чеками за год")
+        )}
+      </ProfileSection>
+    </>
   );
 }
 
@@ -236,17 +238,11 @@ export function GuestPreferencesTab({
         {habits}
         <p className="flex items-center gap-2 px-1 text-[13px] text-muted-foreground">
           <Lock className="size-3.5 shrink-0" aria-hidden />
-          Игры, кальян и пожелания к столу видны с правом просмотра подробностей гостей
+          Игры и кальян видны с правом просмотра подробностей гостей
         </p>
       </div>
     );
   const fromVisits = visits?.canView ? summary : null;
-  const table = fromVisits
-    ? [
-        ...(fromVisits.wantsConsole ? [fromVisits.wantsConsole === "ps5" ? "PlayStation 5" : "PlayStation 4"] : []),
-        ...(fromVisits.wantsVip ? ["VIP-стол"] : []),
-      ]
-    : [];
   const hidden = portraitHiddenNotionKeys(portraitError ? null : portrait);
   const fromNotion = NOTION_PREF_KEYS.flatMap((k) =>
     notionPrefs?.[k]?.length && !hidden.includes(k) ? [[k, notionPrefs[k]] as const] : [],
@@ -346,29 +342,6 @@ export function GuestPreferencesTab({
         </div>
       </ProfileSection>
 
-      {fromVisits && (
-        <ProfileSection title="Стол" description="Что гость просит при резерве">
-          <div className="flex flex-col gap-4">
-            {table.length > 0 && (
-              <Row label="Пожелания к столу">
-                <Chips items={table} />
-              </Row>
-            )}
-            {fromVisits.wishes.length > 0 && (
-              <Row label="Просили в резервах">
-                <ul className="flex flex-col gap-1.5 text-sm">
-                  {fromVisits.wishes.map((w) => (
-                    <li key={w}>«{w}»</li>
-                  ))}
-                </ul>
-              </Row>
-            )}
-            {table.length === 0 && fromVisits.wishes.length === 0 && (
-              <p className="text-sm text-muted-foreground">Особых пожеланий в резервах пока не было</p>
-            )}
-          </div>
-        </ProfileSection>
-      )}
       {dialog}
     </div>
   );

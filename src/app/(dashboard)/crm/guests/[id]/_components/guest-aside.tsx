@@ -66,8 +66,9 @@ function qrStatsRows(guest: GuestDetail): { label: string; value: string }[] {
  * «Карточка сущности». Привычки (обычно приходит, любимые столы) — во вкладке
  * «Предпочтения», здесь их не дублируем.
  *
- * «Приходили» и «Первый» — из метрик гостя (все источники: резервы, чеки, в том числе чеки
- * накоплений Quick Resto, Notion — те же числа, от которых считается статус). Это факты
+ * «Приходили» и «Первый» — из портрета гостя по правилу метрик (резервы, чеки, чеки накоплений
+ * Quick Resto; дата Notion — только если раньше наших визитов): то же, от чего считается статус.
+ * «Последний» может быть днём Notion, он в «Приходили» не входит. Это факты
  * визитов: их видит каждый, кто видит гостя. Неявки, опоздания, ближайший резерв и гостей за
  * столом — только из резервов и с доступом к «Резервам»; «Резервов пока не было» — тоже
  * только про резервы. Портрет не загрузился — числа из резервов, как раньше.
@@ -98,8 +99,9 @@ export function GuestAside({
   const intervalLine = interval ? <p className="text-[13px] text-muted-foreground">{interval}</p> : null;
   const resv = visits?.canView && summary ? summary : null;
   const hasResv = !!resv && (resv.came > 0 || resv.upcoming > 0);
-  const came = portrait?.metrics?.visitsTotal ?? resv?.came ?? null;
-  const first = portrait?.metrics?.firstVisit ?? resv?.firstVisit?.businessDate ?? null;
+  // Из портрета (миграция 493): правило метрик (came = visits_total, от него статус).
+  const came = portrait ? portrait.came : (resv?.came ?? null);
+  const first = portrait ? portrait.firstVisit : (resv?.firstVisit?.businessDate ?? null);
   const visited = hasResv || (came ?? 0) > 0 || !!lastVisit;
   const showAll = hasResv || (portrait?.lastVisits.length ?? 0) > 0;
   return (

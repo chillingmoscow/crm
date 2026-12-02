@@ -68,8 +68,8 @@ import { soonFree, tableCard } from "@/lib/hall/card";
 import { useHallDay, useHallUpdatedAt } from "@/lib/hall/use-hall-day";
 import type { ValueStore } from "@/lib/hall/value-store";
 import {
-  HALL_CALENDAR_COOKIE, HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie,
-  type HallCalendarMode, type HallCardVariant, type HallColumns,
+  HALL_CARD_COOKIE, HALL_COLUMNS_COOKIE, formatHallIds, hallHallsCookieName, normalizeHallIds, parseHallIds, writePrefCookie,
+  type HallCardVariant, type HallColumns,
 } from "@/lib/hall/view-prefs";
 import { APP_NAVIGATE_EVENT } from "@/hooks/use-app-router";
 import { useExitValue } from "@/hooks/use-exit-value";
@@ -83,12 +83,13 @@ import {
 } from "./hall-context";
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
-import { shiftAnchor } from "@/lib/hall/calendar";
+import { periodRows } from "@/lib/hall/period-rows";
+import { normalizePeriod, shiftPeriod, type HallPeriod } from "@/lib/hall/period";
 import { actionGate } from "./hall-actions";
 import { DeleteReservationDialog, type DeleteTarget } from "./delete-reservation-dialog";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
-import { CalendarView } from "./calendar-view";
+import { useHallPeriod } from "./use-hall-period";
 import { HallHeader } from "./hall-header";
 import { HallOverview } from "./hall-overview";
 import { ReservationDrawer } from "./reservation-drawer";
@@ -108,12 +109,18 @@ function withParams(patch: ParamsPatch): URL {
   return url;
 }
 
-type Nav = { view: HallView; hall: string[] | null; date: string | null };
-/** Без `hall` в адресе — залы, выбранные в прошлый раз (`saved`). */
-const navFrom = (view: string | null, hall: string | null, date: string | null, saved: string[] | null): Nav => ({
-  view: HALL_VIEWS.includes(view as HallView) ? (view as HallView) : "cards",
+type Nav = { view: HallView; hall: string[] | null; date: string | null; period: HallPeriod | null };
+/**
+ * Без `hall` в адресе — залы, выбранные в прошлый раз (`saved`). Старая ссылка на вкладку
+ * «Неделя / Месяц» (`view=calendar`) открывает «Список».
+ */
+const navFrom = (
+  view: string | null, hall: string | null, date: string | null, saved: string[] | null, from: string | null, to: string | null,
+): Nav => ({
+  view: view === "calendar" ? "list" : HALL_VIEWS.includes(view as HallView) ? (view as HallView) : "cards",
   hall: hall === null ? saved : parseHallIds(hall),
   date: date && validDate(date) ? date : null,
+  period: normalizePeriod(from, to),
 });
 
 export function HallClient({
@@ -123,7 +130,6 @@ export function HallClient({
   initialHallIds,
   initialColumns,
   initialCardVariant,
-  initialCalendarMode,
   canEditTables,
   canViewGuests,
   canDelete,
@@ -138,8 +144,6 @@ export function HallClient({
   initialColumns: HallColumns;
   /** Вид карточки стола из cookie: «Классика» или «Акцент». */
   initialCardVariant: HallCardVariant;
-  /** «Неделя / Месяц» из cookie: неделя или месяц. */
-  initialCalendarMode: HallCalendarMode;
   canEditTables: boolean;
   canViewGuests: boolean;
   canDelete: boolean;
@@ -153,6 +157,8 @@ export function HallClient({
   const viewParam = params.get("view");
   const hallParam = params.get("hall");
   const dateParam = params.get("date");
+  const fromParam = params.get("from");
+  const toParam = params.get("to");
   // Вид, зал и день — состояние экрана (переключается сразу), повторённое в адресе.
   //
   // Адрес пишем обычным `history.replaceState(null, "", url)`: Next 15 сам
@@ -168,7 +174,7 @@ export function HallClient({
   //   сайдбар, палитра, колокольчик, переключатель заведения) и `pagehide`: она не должна совпасть
   //   с переходом (RESTORE отбросил бы и его).
   const savedHalls = useRef(initialHallIds);
-  const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam, savedHalls.current));
+  const [nav, setNav] = useState<Nav>(() => navFrom(viewParam, hallParam, dateParam, savedHalls.current, fromParam, toParam));
   const lastWritten = useRef<string | null>(null);
   const [urlQueue] = useState(() =>
     createUrlQueue(actionGate, () => window.location.pathname, (patch) => {
@@ -210,8 +216,8 @@ export function HallClient({
     const next = onUrlChange(urlQueue.pending(), search, lastWritten.current);
     if (next === "ignore") return;
     if (next === "cancel-and-adopt") urlQueue.cancel();
-    setNav(navFrom(viewParam, hallParam, dateParam, savedHalls.current));
-  }, [search, viewParam, hallParam, dateParam, urlQueue]);
+    setNav(navFrom(viewParam, hallParam, dateParam, savedHalls.current, fromParam, toParam));
+  }, [search, viewParam, hallParam, dateParam, fromParam, toParam, urlQueue]);
   const writeParams = urlQueue.schedule;
 
   const { date } = nav;
@@ -259,16 +265,29 @@ export function HallClient({
     writePrefCookie(HALL_CARD_COOKIE, next);
     setCardVariantState(next);
   }, []);
-  const [calendarMode, setCalendarModeState] = useState<HallCalendarMode>(initialCalendarMode);
-  const setCalendarMode = useCallback((next: HallCalendarMode) => {
-    writePrefCookie(HALL_CALENDAR_COOKIE, next);
-    setCalendarModeState(next);
-  }, []);
-  const setDate = useCallback((next: string | null) => {
+  // Перейти на день, не трогая период «Списка» (резерв другой даты периода открывают в его дне).
+  const goToDay = useCallback((next: string | null) => {
     const value = next === null || next === today ? null : next;
     setNav((n) => ({ ...n, date: value }));
     writeParams({ date: value });
   }, [today, writeParams]);
+  // Выбрать день: период, если был, закрывается — на экране один день.
+  const setDate = useCallback((next: string | null) => {
+    const value = next === null || next === today ? null : next;
+    setNav((n) => ({ ...n, date: value, period: null }));
+    writeParams({ date: value, from: null, to: null });
+  }, [today, writeParams]);
+  const setPeriod = useCallback((next: HallPeriod | null) => {
+    if (next === null || next.from === next.to) {
+      setDate(next ? next.from : null);
+      return;
+    }
+    setNav((n) => ({ ...n, period: next }));
+    writeParams({ from: next.from, to: next.to });
+  }, [setDate, writeParams]);
+  // Период — только в «Списке»; в остальных видах на экране день.
+  const period = nav.view === "list" ? nav.period : null;
+  const periodState = useHallPeriod(period, live.rangeRevision);
 
   const [overviewOpen, setOverviewOpen] = useOverviewOpen(OVERVIEW_KEYS.hall, initialOverviewOpen, false);
   const [finderOpen, setFinderOpenState] = useState(false);
@@ -298,37 +317,57 @@ export function HallClient({
   const [selectSeq, setSelectSeq] = useState(0);
   // Шаг, с которым открыть мини-карточку (меню действий); живёт до следующего выбора.
   const [selectIntent, setSelectIntent] = useState<ReservationIntent | undefined>(undefined);
-  // Гость прошлого дня (`carryOver`): стол закрывают в том дне со временем ухода —
-  // экран переходит в тот день и открывает бронь, когда он загрузится.
-  const [pendingOpen, setPendingOpen] = useState<{ id: string; date: string } | null>(null);
+  // Резерв, который открывают или над которым действуют в другом дне: гость прошлого дня
+  // (`carryOver`, стол закрывают в том дне со временем ухода) или резерв другой даты периода
+  // «Списка». Экран переходит в тот день и выполняет `run`, когда он загрузится.
+  const [pendingRun, setPendingRun] = useState<{
+    id: string; date: string; run: (r: HallDayReservation, tables: HallTable[]) => void;
+  } | null>(null);
   const carryOver = day.carryOver;
-  const selectReservation = useCallback((id: string | null, intent?: ReservationIntent) => {
+  const openOnDay = useCallback((id: string, target: string, run: (r: HallDayReservation, tables: HallTable[]) => void) => {
+    setPendingRun({ id, date: target, run });
+    goToDay(target);
+  }, [goToDay]);
+  const selectReservation = useCallback((id: string | null, intent?: ReservationIntent, rowDate?: string) => {
     setSelectIntent(intent);
+    const open = (reservationId: string) => () => {
+      setSelectSeq((n) => n + 1);
+      setSelectedId(reservationId);
+    };
     const carried = id === null ? undefined : carryOver.find((r) => r.id === id);
-    if (carried?.carriedFrom) {
-      setPendingOpen({ id: carried.id, date: carried.carriedFrom });
-      setDate(carried.carriedFrom);
+    if (id !== null && carried?.carriedFrom) {
+      openOnDay(id, carried.carriedFrom, open(id));
+      return;
+    }
+    if (id !== null && rowDate && rowDate !== day.businessDate && !day.reservations.some((r) => r.id === id)) {
+      openOnDay(id, rowDate, open(id));
       return;
     }
     if (id !== null) setSelectSeq((n) => n + 1);
     setSelectedId(id);
-  }, [carryOver, setDate]);
+  }, [carryOver, openOnDay, day.businessDate, day.reservations]);
+  const runOnDay = useCallback((rowDate: string, id: string, run: (r: HallDayReservation, tables: HallTable[]) => void) => {
+    const here = day.businessDate === rowDate && !live.loading ? day.reservations.find((r) => r.id === id) : undefined;
+    if (here) {
+      run(here, here.tableIds.flatMap((tid) => day.tables.filter((t) => t.id === tid)));
+      return;
+    }
+    openOnDay(id, rowDate, run);
+  }, [day.businessDate, day.reservations, day.tables, live.loading, openOnDay]);
   useEffect(() => {
-    if (!pendingOpen) return;
+    if (!pendingRun) return;
     // Хостес ушла на другой день раньше, чем тот загрузился, или день не загрузился —
-    // переход забывается: иначе бронь открылась бы сама при следующем заходе в тот день.
+    // действие забывается: иначе оно сработало бы само при следующем заходе в тот день.
     // (Состояние экрана — уйдёт и вместе с ним при уходе со страницы.)
-    if (date !== pendingOpen.date || (!live.loading && day.businessDate !== pendingOpen.date)) {
-      setPendingOpen(null);
+    if ((date ?? today) !== pendingRun.date || (!live.loading && day.businessDate !== pendingRun.date)) {
+      setPendingRun(null);
       return;
     }
     if (live.loading) return;
-    setPendingOpen(null);
-    if (day.reservations.some((r) => r.id === pendingOpen.id)) {
-      setSelectSeq((n) => n + 1);
-      setSelectedId(pendingOpen.id);
-    }
-  }, [pendingOpen, date, live.loading, day.businessDate, day.reservations]);
+    setPendingRun(null);
+    const found = day.reservations.find((r) => r.id === pendingRun.id);
+    if (found) pendingRun.run(found, found.tableIds.flatMap((tid) => day.tables.filter((t) => t.id === tid)));
+  }, [pendingRun, date, today, live.loading, day.businessDate, day.reservations, day.tables]);
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
   // Бронь ушла из дня (перенесли на другой день, удалили) — выбор снимается совсем:
   // иначе карточка открылась бы сама, когда хостес перейдёт на тот день.
@@ -401,6 +440,13 @@ export function HallClient({
     ...hallScope(day.tables, day.reservations, hallIds),
     carryOver: hallScope(day.tables, day.carryOver, hallIds).reservations,
   }), [day.tables, day.reservations, day.carryOver, hallIds]);
+  // «Список · N»: за период — число резервов периода (пока он не загружен — без числа).
+  const listCount = useMemo(() => {
+    if (!period) return scope.reservations.length;
+    if (!periodState.ready) return null;
+    return periodRows(periodState.data, day, period, hallIds).length;
+  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations.length]);
+
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
   const occupancy = useMemo(() => dayOccupancy(day), [day]);
   // «Занят по кассе»: открытые заказы Quick Resto по столам (их отдаёт только сегодняшний день).
@@ -429,12 +475,12 @@ export function HallClient({
   const ctx = useMemo<HallContextValue>(() => ({
     ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
-    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy, cashier,
+    view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, calendarMode, setCalendarMode, scope, occupancy, cashier,
+    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable,
   ]);
@@ -459,8 +505,8 @@ export function HallClient({
         case "ArrowRight":
           // Стрелки внутри вкладок, переключателей и прокручиваемой ленты — их собственные.
           if (t?.closest("[role='tab'], [role='radio'], [role='radiogroup'], [role='slider'], [role='tablist'], [data-hall-scroll]")) return;
-          // В «Неделе / Месяце» — на неделю или месяц, как стрелки шапки.
-          if (view === "calendar") setDate(shiftAnchor(calendarMode, shown, e.code === "ArrowLeft" ? -1 : 1));
+          // В «Списке» за период — на неделю, месяц или столько же дней, как стрелки шапки.
+          if (period) setPeriod(shiftPeriod(period, e.code === "ArrowLeft" ? -1 : 1));
           else setDate(addDays(shown, e.code === "ArrowLeft" ? -1 : 1));
           break;
         case "KeyT":
@@ -479,9 +525,6 @@ export function HallClient({
         case "Digit3":
           setView("timeline");
           break;
-        case "Digit4":
-          setView("calendar");
-          break;
         default:
           return;
       }
@@ -489,7 +532,7 @@ export function HallClient({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView, view, calendarMode]);
+  }, [date, today, canManage, noTables, wide, openBooking, setDate, finderOpen, setFinderOpen, setView, view, period, setPeriod]);
   // Строку видят только те, кто может закрыть оставшееся (база отдаёт её по правам), и только с действиями.
   const unclosed = day.businessDate === today && wide && !venueChanged && !offline ? day.unclosed : null;
 
@@ -576,9 +619,8 @@ export function HallClient({
                 tabs={
                   <TabsList aria-label="Вид зала">
                     <TabsTrigger value="cards">Столы</TabsTrigger>
-                    <TabsTrigger value="list">Список · {scope.reservations.length}</TabsTrigger>
+                    <TabsTrigger value="list">Список{listCount === null ? "" : ` · ${listCount}`}</TabsTrigger>
                     <TabsTrigger value="timeline">Таймлайн</TabsTrigger>
-                    <TabsTrigger value="calendar">Неделя / Месяц</TabsTrigger>
                   </TabsList>
                 }
                 aside={
@@ -599,7 +641,6 @@ export function HallClient({
                     {v === "cards" && <TablesView />}
                     {v === "list" && <ReservationsView />}
                     {v === "timeline" && <TimelineView />}
-                    {v === "calendar" && <CalendarView />}
                   </HallViewSlot>
                 </TabsContent>
               ))}
@@ -622,7 +663,7 @@ export function HallClient({
   );
 }
 
-const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Список", timeline: "Таймлайн", calendar: "Неделя / Месяц" };
+const VIEW_LABEL: Record<HallView, string> = { cards: "Столы", list: "Список", timeline: "Таймлайн" };
 
 /** Место вида в оболочке; содержимое — «Столы», «Резервы», «Таймлайн». */
 function HallViewSlot({ view, children }: { view: HallView; children?: ReactNode }) {

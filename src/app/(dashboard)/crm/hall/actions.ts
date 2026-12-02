@@ -17,7 +17,8 @@ import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
 import { usualTimeText } from "@/lib/guests/usual-time";
-import type { HallRangeDay } from "@/lib/hall/calendar";
+import { MAX_PERIOD_DAYS, normalizePeriod } from "@/lib/hall/period";
+import type { HallPeriodData } from "@/lib/hall/period-rows";
 import { hookahRightText } from "@/lib/hall/hookah";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
@@ -139,26 +140,36 @@ export async function loadHallMonth(month: string): Promise<ActionResult<{ date:
   }, "Не удалось загрузить календарь резервов");
 }
 
-const rangeDaySchema = z.object({
-  date: z.string(),
-  count: z.number(),
-  guests: z.number(),
-  events: z.number(),
-  first: z.array(z.object({ time: z.string(), name: z.string().nullable(), event: z.boolean() })),
-});
-
 /**
- * «Неделя / Месяц»: дни с резервами за период (`crm_hall_range`, до 42 дней) — число
- * резервов и гостей, мероприятия, первые три резерва дня.
+ * «Список» за период (`crm_hall_period`, до 62 дней): резервы каждой даты с резервами в том
+ * же виде, что у дня на экране (`mapHallDay`), и столы периода (в том числе архивные).
+ * Фото гостей — одним запросом на весь период.
  */
-export async function loadHallRange(from: string, to: string): Promise<ActionResult<HallRangeDay[]>> {
+export async function loadHallPeriod(from: string, to: string): Promise<ActionResult<HallPeriodData>> {
   return actionResult(async () => {
-    const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте период");
-    const [p_from, p_to] = [date.parse(from), date.parse(to)];
+    const period = normalizePeriod(
+      z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте период").parse(from),
+      z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте период").parse(to),
+    );
+    if (!period) throw new Error(`Период — не больше ${MAX_PERIOD_DAYS} дней`);
     const { supabase, venueId } = await activeVenue();
-    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_range", { p_venue: venueId, p_from, p_to });
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_period", { p_venue: venueId, p_from: period.from, p_to: period.to });
     if (error) throw new Error(error.message);
-    return z.array(rangeDaySchema).parse(data ?? []);
+    const raw = (data && typeof data === "object" ? data : {}) as { days?: unknown; tables?: unknown };
+    const rawDays = Array.isArray(raw.days) ? raw.days : [];
+    // Столы приходят один раз на период: вкладываем их в день, которым `mapHallDay` их разберёт.
+    const tables = rawDays.length === 0
+      ? []
+      : mapHallDay({ ...(rawDays[0] as object), tables: raw.tables, reservations: [], carryOver: [] }).tables;
+    const days = rawDays.map((d) => mapHallDay(d));
+    const ids = [...new Set(days.flatMap((d) => dayGuestIds(d)))];
+    const extras = await guestExtras(supabase, venueId, ids, null);
+    return {
+      from: period.from,
+      to: period.to,
+      tables,
+      days: days.map((d) => ({ date: d.businessDate, reservations: withGuestExtras(d, extras).reservations })),
+    };
   }, "Не удалось загрузить резервы за период");
 }
 

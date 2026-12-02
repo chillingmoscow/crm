@@ -11,6 +11,7 @@ import { loadSales } from "../shifts/actions";
 import type { SalesData } from "@/lib/sales/types";
 import type { StatisticsReport } from "@/lib/sales/statistics-reports";
 import { processStatisticsReport } from "@/lib/sales/statistics-sync";
+import { MAX_REFRESH_MONTHS, monthsBetween } from "@/lib/sales/statistics-period";
 export type StatisticsData = SalesData & {
   reports: StatisticsReport[];
   reportsConfigured: boolean;
@@ -59,11 +60,21 @@ async function loadStatisticsImpl(): Promise<StatisticsData> {
     reportsConfigured: config.data?.enabled ?? false,
   };
 }
-async function requestStatisticsMonthImpl(month: string, venueId: string) {
+/** Отчёты Quick Resto за период: все месяцы ставятся в очередь одной командой. */
+async function requestStatisticsPeriodImpl(
+  from: string,
+  to: string,
+  venueId: string,
+) {
   z.string().uuid().parse(venueId);
-  z.string()
-    .regex(/^20\d{2}-(0[1-9]|1[0-2])$/)
-    .parse(month);
+  const month = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/);
+  month.parse(from);
+  month.parse(to);
+  if (from > to) throw new Error("Начало периода позже конца");
+  if (monthsBetween(from, to).length > MAX_REFRESH_MONTHS)
+    throw new Error(
+      `За один раз можно обновить не больше ${MAX_REFRESH_MONTHS} месяцев`,
+    );
   if (
     !(await getCachedPermissionChecker())("sales.sync_shifts") ||
     !(await getCachedActiveAccountId())
@@ -74,19 +85,23 @@ async function requestStatisticsMonthImpl(month: string, venueId: string) {
   if (venue.error || !venue.data) throw new Error("Выберите заведение");
   if (venue.data !== venueId)
     throw new Error("Заведение изменилось. Обновите страницу");
-  const r = await db.rpc("sales_request_month_reports", {
-    p_month: month + "-01",
+  const r = await db.rpc("sales_request_month_range", {
+    p_from: from + "-01",
+    p_to: to + "-01",
     p_expected_venue: venueId,
   });
   if (r.error) throw new Error(r.error.message);
-  if (!r.data)
-    throw new Error("В этом месяце пока нет завершённых рабочих дней");
+  const queued = r.data as { months: number; reports: number } | null;
+  if (!queued || !queued.reports)
+    throw new Error("В этом периоде пока нет завершённых рабочих дней");
+  // Первые отчёты считаем сразу, остальные берёт очередь (cron), страница
+  // сама подтягивает результат.
   const started = Date.now();
   for (let i = 0; i < 3 && Date.now() - started < 8000; i++) {
     const next = await processStatisticsReport(String(venue.data));
     if (next.idle) break;
   }
-  return Number(r.data);
+  return { months: Number(queued.months), reports: Number(queued.reports) };
 }
 
 async function exportStatisticsImpl(
@@ -106,9 +121,13 @@ async function exportStatisticsImpl(
 export async function loadStatistics() {
   return actionResult(() => loadStatisticsImpl(), "Не удалось загрузить статистику");
 }
-export async function requestStatisticsMonth(month: string, venueId: string) {
+export async function requestStatisticsPeriod(
+  from: string,
+  to: string,
+  venueId: string,
+) {
   return actionResult(
-    () => requestStatisticsMonthImpl(month, venueId),
+    () => requestStatisticsPeriodImpl(from, to, venueId),
     "Не удалось запросить отчёты",
   );
 }

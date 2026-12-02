@@ -18,12 +18,6 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-money";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
@@ -34,7 +28,6 @@ import {
   TableColumnManager,
   TableConditions,
   TableControls,
-  TableFilterChip,
   TablePageHeader,
   TableSortPicker,
   useTableState,
@@ -59,11 +52,23 @@ import { unwrapAction } from "@/lib/actions/result";
 import {
   loadStatistics,
   exportStatistics,
-  requestStatisticsMonth,
+  requestStatisticsPeriod,
   type StatisticsData,
 } from "./actions";
 import { StatisticsChart } from "./statistics-chart";
 import { MonthPlanDrawer } from "./_components/month-plan-drawer";
+import {
+  RefreshReportsDialog,
+  StatisticsPeriodButton,
+} from "./_components/statistics-period";
+import {
+  ALL_TIME,
+  inRange,
+  monthsBetween,
+  periodLabel,
+  periodRange,
+  type StatisticsPeriod,
+} from "@/lib/sales/statistics-period";
 import { loadPlanSummaryAction } from "./plan-actions";
 
 const labels: Record<string, string> = {
@@ -189,9 +194,8 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
   const router = useRouter();
   const [data, setData] = useState(initial);
   const months = useMemo(() => sourceRows(data), [data]);
-  const nativeMonths = months;
-  const [year, setYear] = useState("");
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [period, setPeriod] = useState<StatisticsPeriod>(ALL_TIME);
+  const [refreshOpen, setRefreshOpen] = useState(false);
   const [reportBusy, setReportBusy] = useState(false),
     [exporting, setExporting] = useState(false);
   const st = useTableState({
@@ -216,21 +220,31 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
     data.timezone,
     data.settings?.day_start_hour ?? 9,
   ).slice(0, 7);
-  const years = [...new Set(months.map((m) => m.month.slice(0, 4)))];
+  const range = useMemo(() => periodRange(period, currentMonth), [period, currentMonth]);
   const query = st.search.toLowerCase().trim();
   const rows = useMemo(
     () =>
       months.filter(
         (m) =>
-          (!year || m.month.startsWith(year)) &&
+          inRange(m.month, range) &&
           monthLabel(m.month).toLowerCase().includes(query),
       ),
-    [months, year, query],
+    [months, range, query],
   );
-  const hasFilters = !!year;
+  // Самый ранний месяц данных и все месяцы от него до текущего (новые сверху) —
+  // для списков «С» и «По» и для «Обновить отчёты» за всё время.
+  const earliest = months.length ? months[months.length - 1].month : null;
+  const monthOptions = useMemo(
+    () =>
+      earliest && earliest <= currentMonth
+        ? monthsBetween(earliest, currentMonth).reverse()
+        : [currentMonth],
+    [earliest, currentMonth],
+  );
+  const hasFilters = period.preset !== "all";
   const isFiltered = hasFilters || !!query;
   const resetConditions = () => {
-    setYear("");
+    setPeriod(ALL_TIME);
     st.setSearch("");
     st.setSorting([]);
   };
@@ -367,13 +381,18 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       window.clearInterval(timer);
     };
   }, [reportsInFlight, initial.venueId]);
-  async function requestReports(month: string) {
+  async function requestReports(from: string, to: string) {
     setReportBusy(true);
     try {
-      unwrapAction(await requestStatisticsMonth(month, initial.venueId));
+      const queued = unwrapAction(
+        await requestStatisticsPeriod(from, to, initial.venueId),
+      );
       const next = unwrapAction(await loadStatistics());
       setData(next);
-      toast.success(`Отчёты за ${monthLabel(month)} запрошены`);
+      setRefreshOpen(false);
+      toast.success(
+        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}`,
+      );
     } catch (e) {
       toast.error(salesErrorText(e instanceof Error ? e.message : null, "Не удалось запросить отчёты"));
     } finally {
@@ -430,7 +449,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       );
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Статистика${year ? `-${year}` : ""}.csv`;
+      a.download = `Статистика${hasFilters ? `-${periodLabel(period, currentMonth, (m) => m)}` : ""}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -466,29 +485,18 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
     data.reports.filter((r) => r.state === "error");
   const reportsButton =
     data.reportsConfigured && can("sync") ? (
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="sm" disabled={reportBusy || !nativeMonths.length}>
-            <RefreshCw
-              className={
-                reportBusy ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"
-              }
-            />
-            {reportBusy ? "Запрашиваем…" : "Обновить отчёты"}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="max-h-80 w-56 overflow-y-auto">
-          {nativeMonths.slice(0, 12).map((m) => (
-            <DropdownMenuItem
-              key={m.month}
-              className="first-letter:uppercase"
-              onSelect={() => void requestReports(m.month)}
-            >
-              {monthLabel(m.month)}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <Button
+        size="sm"
+        disabled={reportBusy || !months.length}
+        onClick={() => setRefreshOpen(true)}
+      >
+        <RefreshCw
+          className={
+            reportBusy ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"
+          }
+        />
+        {reportBusy ? "Запрашиваем…" : "Обновить отчёты"}
+      </Button>
     ) : null;
 
   return (
@@ -505,10 +513,6 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
               open: st.searchOpen,
               onOpenChange: st.setSearchOpen,
               placeholder: "Месяц или год",
-            }}
-            filters={{
-              active: hasFilters,
-              onClick: () => setFiltersOpen((v) => !v),
             }}
             sort={{
               active: st.sorting.length > 0,
@@ -557,6 +561,12 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
             }
             primaryActions={
               <>
+                <StatisticsPeriodButton
+                  value={period}
+                  onChange={setPeriod}
+                  months={monthOptions}
+                  currentMonth={currentMonth}
+                />
                 <Button size="sm" variant="outline" onClick={() => setPlanMonth(currentMonth)}>
                   <Target className="size-4" />
                   План продаж
@@ -569,8 +579,8 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       />
       <TableConditions
         label="Условия статистики"
-        open={filtersOpen}
-        hasFilters={hasFilters}
+        open={false}
+        hasFilters={false}
         sorting={st.sorting}
         onSortingChange={changeSorting}
         sortFields={sortFields}
@@ -578,19 +588,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
         search={st.search}
         onSearchClear={() => st.setSearch("")}
         onReset={resetConditions}
-      >
-        {(filtersOpen || hasFilters) && (
-          <TableFilterChip
-            label="Год"
-            value={year}
-            onChange={setYear}
-            options={[
-              { value: "", label: "Все годы" },
-              ...years.map((y) => ({ value: y, label: `${y} год` })),
-            ]}
-          />
-        )}
-      </TableConditions>
+      />
 
       {!data.reportsConfigured && (
         <p className="text-sm text-muted-foreground">
@@ -684,6 +682,16 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
           />
         </>
       )}
+      <RefreshReportsDialog
+        open={refreshOpen}
+        onOpenChange={setRefreshOpen}
+        initial={period}
+        months={monthOptions}
+        currentMonth={currentMonth}
+        earliest={earliest}
+        busy={reportBusy}
+        onConfirm={(from, to) => void requestReports(from, to)}
+      />
       <MonthPlanDrawer
         open={planMonth !== null}
         onOpenChange={(v) => { if (!v) setPlanMonth(null); }}

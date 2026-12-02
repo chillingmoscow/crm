@@ -41,8 +41,9 @@ declare o uuid;a uuid;vw uuid;vn uuid;vr uuid;r uuid;
  insert into public.sales_settings(venue_id,account_id,enabled,timezone,day_start_hour)
   select v,a,false,'Europe/Moscow',6 from unnest(array[vw,vn,vr])v
   on conflict(venue_id)do update set timezone='Europe/Moscow',day_start_hour=6;
- insert into public.payroll_settings(venue_id,account_id,starts_on,quickresto_venue_id)
-  select v,a,'2026-11-01',990468 from unnest(array[vw,vn,vr])v;
+ -- role_marks_from далеко вперёд: тест проверяет переход на станцию с личными правилами (до 492).
+ insert into public.payroll_settings(venue_id,account_id,starts_on,quickresto_venue_id,role_marks_from)
+  select v,a,'2026-11-01',990468,'2100-01-01' from unnest(array[vw,vn,vr])v;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id,quickresto_id)values(a,vw,'Иван Опоздавший','Официант',uw,946801)returning id into ew;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(a,vw,'Сергей Графиковый','Официант',us)returning id into es;
  insert into public.payroll_employees(account_id,venue_id,name,role_name,local_user_id)values(a,vw,'Захар Безотметки','Официант',uz)returning id into ez;

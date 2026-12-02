@@ -1,5 +1,11 @@
-.tabs [role=tablist]{display:flex;justify-content:flex-start;gap:24px;height:auto;border-bottom:1px solid hsl(var(--border));border-radius:0;background:transparent;padding:0;overflow-x:auto}
-.tabs [role=tab]{padding:12px 0 14px;border-radius:0;border-bottom:2px solid transparent;background:transparent;box-shadow:none;font-size:13px;font-weight:500;white-space:nowrap}
+/* Полоса вкладок раздела. Нижняя линия — внутренняя тень, а не рамка, и вкладки не
+   сдвигаются на неё `-mb-px` (из TabsTrigger): иначе содержимое выходит за строку на 1px,
+   а при overflow-x:auto ось Y тоже становится прокручиваемой — появляется вертикальная
+   полоса. Подчёркивание активной вкладки рисуется поверх тени. Полосы прокрутки скрыты:
+   вкладки листаются жестом/колесом, лишние серые «ползунки» под ними не нужны. */
+.tabs [role=tablist]{display:flex;justify-content:flex-start;gap:24px;height:auto;border-bottom:0;box-shadow:inset 0 -1px 0 hsl(var(--border));border-radius:0;background:transparent;padding:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.tabs [role=tablist]::-webkit-scrollbar{display:none}
+.tabs [role=tab]{margin-bottom:0;padding:12px 0 14px;border-radius:0;border-bottom:2px solid transparent;background:transparent;box-shadow:none;font-size:13px;font-weight:500;white-space:nowrap;flex-shrink:0}
 .tabs [role=tab][data-state=active]{color:hsl(var(--brand-text));border-bottom-color:hsl(var(--brand));font-weight:600}
 .tabs [role=tabpanel]{margin-top:22px}
 @media(max-width:639px){.tabs [role=tablist]{gap:22px}}

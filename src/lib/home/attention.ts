@@ -11,7 +11,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
-import type { AttendanceRule } from "@/lib/payroll/types";
+import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
 import { checkInStaffPins, PIN_SHIFT_WINDOW_DAYS, peopleWithoutPin, type PinEmployee, type PinStaffRow } from "@/lib/people/pin";
 import { pickShiftlessMarks, shiftlessMarksText, type ShiftlessMarkRow } from "./shiftless-marks";
 
@@ -309,7 +309,7 @@ const SOURCES: Record<AttentionKind, Source> = {
     const db = asLooseDb(createAdminClient());
     const shiftsFrom = new Date(dayWindow(addDaysIso(ctx.businessDay, -PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).start).toISOString();
     const shiftsTo = new Date(dayWindow(addDaysIso(ctx.businessDay, PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).end).toISOString();
-    const [employees, staff, rules, settings, hidden, shifts] = await Promise.all([
+    const [employees, staff, rules, settings, hidden, shifts, roleMarks] = await Promise.all([
       fetchAllRows<PinEmployee>(() =>
         db
           .from<PinEmployee[]>("payroll_employees")
@@ -333,8 +333,8 @@ const SOURCES: Record<AttentionKind, Source> = {
           .eq("venue_id", ctx.venueId),
       ),
       db
-        .from<{ station_marks_from: string | null }>("payroll_settings")
-        .select("station_marks_from")
+        .from<{ station_marks_from: string | null; role_marks_from: string | null }>("payroll_settings")
+        .select("station_marks_from,role_marks_from")
         .eq("venue_id", ctx.venueId)
         .maybeSingle(),
       // Должности, которые не выходят на смены («Выходит на смены» выключен в карточке должности).
@@ -350,7 +350,13 @@ const SOURCES: Record<AttentionKind, Source> = {
           .gte("starts_at", shiftsFrom)
           .lt("starts_at", shiftsTo),
       ),
+      // Должности, которые не отмечают приход: их сотрудники по умолчанию «по графику», ПИН не нужен.
+      db.rpc("payroll_role_mark_rules", { p_venue: ctx.venueId }) as unknown as Promise<{
+        data: RoleMarkRule[] | null;
+        error: { message: string } | null;
+      }>,
     ]);
+    if (roleMarks.error) throw new Error(roleMarks.error.message);
     if (settings.error) throw new Error(settings.error.message);
     if (hidden.error) throw new Error(hidden.error.message);
     const staffPins = checkInStaffPins(
@@ -365,7 +371,10 @@ const SOURCES: Record<AttentionKind, Source> = {
       employees: canEditCasualPins ? employees : employees.filter((e) => !e.casual),
       staffPins,
       marks: (id) => {
-        const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from);
+        const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from, {
+          rules: roleMarks.data ?? [],
+          from: settings.data?.role_marks_from,
+        });
         return source !== "excluded" && source !== "schedule";
       },
     });

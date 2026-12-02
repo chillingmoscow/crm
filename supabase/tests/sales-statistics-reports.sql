@@ -5,6 +5,7 @@ begin
  select id into u from auth.users where email='owner@test.com';perform set_config('request.jwt.claim.sub',u::text,true);perform set_config('app.ctx_ready','0',true);
  a:=public.get_active_account_id();v:=public.get_active_venue_id();
  insert into public.sales_statistics_sources(account_id,venue_id,alcohol_report_id,regular_guests_report_id,average_check_report_id) values(a,v,197,84,120) on conflict(venue_id) do update set enabled=true;
+ insert into public.sales_settings(venue_id,account_id,enabled) values(v,a,true) on conflict(venue_id) do update set enabled=true;
  select md5(jsonb_build_object('transactions',(select jsonb_agg(to_jsonb(t) order by id) from public.transactions t),'accruals',(select jsonb_agg(to_jsonb(t) order by id) from public.payroll_accruals t))::text) into before_hash;
  m:=(date_trunc('month',now())-interval '1 month')::date;
  begin
@@ -40,6 +41,56 @@ begin
  select md5(jsonb_build_object('transactions',(select jsonb_agg(to_jsonb(t) order by id) from public.transactions t),'accruals',(select jsonb_agg(to_jsonb(t) order by id) from public.payroll_accruals t))::text) into after_hash;
  if before_hash is distinct from after_hash then raise exception 'Statistics changed finance/payroll';end if;
  raise notice 'PASS: venue-scoped claims, daily dedup, lease/reclaim, atomic replay, source changes, missing values, retained good result, grants and unchanged finance/payroll';
+end $test$;
+-- Запрос отчётов за период (миграция 490).
+do $test$
+declare u uuid;a uuid;v uuid;m date;r jsonb;audits bigint;
+begin
+ select id into u from auth.users where email='owner@test.com';perform set_config('request.jwt.claim.sub',u::text,true);perform set_config('app.ctx_ready','0',true);
+ a:=public.get_active_account_id();v:=public.get_active_venue_id();
+ insert into public.sales_statistics_sources(account_id,venue_id,alcohol_report_id,regular_guests_report_id,average_check_report_id) values(a,v,197,84,120) on conflict(venue_id) do update set enabled=true;
+ insert into public.sales_settings(venue_id,account_id,enabled) values(v,a,true) on conflict(venue_id) do update set enabled=true;
+ delete from public.sales_month_report_history where venue_id=v;delete from public.sales_month_reports where venue_id=v;
+ delete from public.audit_logs where venue_id=v and action_code='sales.statistics.refresh_requested';
+ m:=(date_trunc('month',now())-interval '1 month')::date;
+ begin perform public.sales_request_month_range((m-interval '36 months')::date,m,v);raise exception 'Limit not enforced';
+ exception when raise_exception then if sqlerrm not like 'За один раз можно обновить не больше 36%' then raise;end if;end;
+ begin perform public.sales_request_month_range(m,(m-interval '1 month')::date,v);raise exception 'Reversed accepted';
+ exception when raise_exception then if sqlerrm not like 'Начало периода позже конца%' then raise;end if;end;
+ begin perform public.sales_request_month_range(m+1,m+1,v);raise exception 'Mid-month accepted';
+ exception when raise_exception then if sqlerrm not like 'Проверьте период%' then raise;end if;end;
+ begin perform public.sales_request_month_range(m,m,gen_random_uuid());raise exception 'Changed venue accepted';
+ exception when raise_exception then if sqlerrm not like 'Заведение изменилось%' then raise;end if;end;
+ -- Два завершённых месяца: 6 отчётов, одна запись в журнале.
+ r:=public.sales_request_month_range((m-interval '1 month')::date,m,v);
+ if (r->>'months')::int<>2 or (r->>'reports')::int<>6 or (r->>'skipped')::int<>0 then raise exception 'Unexpected first request %',r;end if;
+ select count(*) into audits from public.audit_logs where venue_id=v and action_code='sales.statistics.refresh_requested';
+ if audits<>1 then raise exception 'Expected one audit row, got %',audits;end if;
+ -- Будущий месяц пуст: ничего не ставится и в журнал не пишется.
+ r:=public.sales_request_month_range((m+interval '2 months')::date,(m+interval '2 months')::date,v);
+ if (r->>'reports')::int<>0 or exists(select 1 from public.sales_month_reports where venue_id=v and month>m+31) then raise exception 'Future month queued %',r;end if;
+ -- Повтор: всё уже ждёт — ничего не сбрасывается, журнал не растёт.
+ r:=public.sales_request_month_range((m-interval '1 month')::date,m,v);
+ if (r->>'reports')::int<>0 or (r->>'skipped')::int<>2 then raise exception 'Repeat reset the queue %',r;end if;
+ if (select count(*) from public.audit_logs where venue_id=v and action_code='sales.statistics.refresh_requested')<>1 then raise exception 'Repeat wrote audit';end if;
+ -- Живая аренда не трогается.
+ update public.sales_month_reports set state='running',claimed_at=now(),lease_token=gen_random_uuid(),attempts=1 where venue_id=v and month=m and kind='alcohol';
+ update public.sales_month_reports set state='ready',synced_at=now()-interval '10 minutes' where venue_id=v and month=m and kind<>'alcohol';
+ r:=public.sales_request_month_range(m,m,v);
+ if (r->>'skipped')::int<>1 or (select attempts from public.sales_month_reports where venue_id=v and month=m and kind='alcohol')<>1 then raise exception 'Live lease reset %',r;end if;
+ -- Давно обновлённое запрашивается заново, свежее — нет.
+ update public.sales_month_reports set state='ready',synced_at=now()-interval '10 minutes',claimed_at=null where venue_id=v and month=m;
+ r:=public.sales_request_month_range(m,m,v);
+ if (r->>'reports')::int<>3 then raise exception 'Stale ready not requeued %',r;end if;
+ update public.sales_month_reports set state='ready',synced_at=now() where venue_id=v and month=m;
+ r:=public.sales_request_month_range(m,m,v);
+ if (r->>'reports')::int<>0 or (r->>'skipped')::int<>1 then raise exception 'Fresh ready reset %',r;end if;
+ -- Права.
+ if has_function_privilege('anon','public.sales_request_month_range(date,date,uuid)','EXECUTE') or not has_function_privilege('authenticated','public.sales_request_month_range(date,date,uuid)','EXECUTE') then raise exception 'Wrong range grants';end if;
+ select id into u from auth.users where email='waiter@test.com';perform set_config('request.jwt.claim.sub',u::text,true);
+ begin perform public.sales_request_month_range(m,m,v);raise exception 'No-permission user accepted';
+ exception when raise_exception then if sqlerrm not like 'Нет доступа%' then raise;end if;end;
+ raise notice 'PASS: range limit, order, venue check, one audit row, empty months skipped, no reset of waiting/live/fresh reports, grants, permission';
 end $test$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','',true),set_config('app.ctx_ready','0',true);

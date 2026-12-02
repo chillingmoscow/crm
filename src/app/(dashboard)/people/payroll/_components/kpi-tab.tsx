@@ -24,7 +24,7 @@ const points = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? "пункта" :
 function progress(person: KpiMonthPerson, view: KpiMonthView): { done: number; total: number } {
   const answers: KpiAnswers = person.review?.answers ?? {};
   try {
-    const { lines } = kpiResult(person.items, answers, view.plan);
+    const { lines } = kpiResult(person.items, answers, view.plan, person.review?.overrides ?? {});
     return { done: lines.filter((l) => l.counted).length, total: person.items.length };
   } catch {
     return { done: 0, total: person.items.length };

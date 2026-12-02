@@ -1,4 +1,5 @@
 import { usualTimeText, type Arrival } from "./usual-time.ts";
+import { fullGuestStatusRules, type GuestStatusRules } from "./status.ts";
 
 /**
  * Портрет гостя по чекам Quick Resto и резервам (`crm_guest_portrait_get`, миграция 489):
@@ -11,9 +12,17 @@ export type GuestPortraitLove = { name: string; share: number };
 /** `name` — код стола (как «стол 12» в «Резервах»), `title` — его название, `hall` — зал. */
 export type GuestPortraitTable = { name: string; title: string | null; hall: string | null; visits: number };
 export type GuestPortraitVisitItem = { name: string; quantity: number | null };
+/**
+ * Откуда визит (миграция 493): чек заведения, только резерв, чек накоплений Quick Resto или
+ * «Последний визит» из Notion. У двух последних нет стола, позиций и суммы.
+ */
+export type GuestPortraitVisitKind = "check" | "reservation" | "accrual" | "notion";
+const VISIT_KINDS: readonly string[] = ["check", "reservation", "accrual", "notion"];
 export type GuestPortraitVisit = {
   /** Рабочая дата заведения `YYYY-MM-DD`. */
   date: string;
+  /** Нет (база раньше 493) — null: подпись как у визита с чеком. */
+  kind: GuestPortraitVisitKind | null;
   tables: string[];
   total: number | null;
   items: GuestPortraitVisitItem[];
@@ -28,8 +37,13 @@ export type GuestPortrait = {
   lastVisits: GuestPortraitVisit[];
   /** Первый визит по чекам и резервам; рабочая дата `YYYY-MM-DD`. */
   firstVisit: string | null;
-  /** Визитов по чекам и резервам за всё время. */
+  /**
+   * Визитов за всё время по правилу метрик (миграция 493): чеки, чеки накоплений, резервы;
+   * дата Notion — только если она раньше первого нашего визита. Равно `metrics.visitsTotal`.
+   */
   came: number;
+  /** Дней в «Последних визитах» (с днём Notion, не вошедшим в `came`): для «показаны последние 5 из N». */
+  visitDays: number;
   /** Дней с чеками за 12 месяцев: 0 — «Пока нет визитов с чеками за год». */
   checks12m: number;
   /** Час начала рабочего дня заведения — для «Обычно приходит». */
@@ -55,6 +69,8 @@ export type GuestPortraitMetrics = {
   trendDays: number;
   trendRatio: number;
   trendMin: number;
+  /** Пороги статусов заведения (все ключи); нет (база раньше 493) — по умолчанию. */
+  rules: GuestStatusRules;
 };
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -124,6 +140,7 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
       return [
         {
           date: d,
+          kind: typeof r.kind === "string" && VISIT_KINDS.includes(r.kind) ? (r.kind as GuestPortraitVisitKind) : null,
           tables: list(r.tables).flatMap((t) => text(t) ?? []),
           total: num(r.total),
           items: list(r.items).flatMap((i) => {
@@ -136,6 +153,7 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
     }),
     firstVisit: date(o.firstVisit),
     came: count(o.came),
+    visitDays: count(o.visitDays),
     checks12m: count(o.checks12m),
     dayStart: dayStart != null && dayStart >= 0 && dayStart < 24 ? Math.floor(dayStart) : 0,
     metrics:
@@ -152,9 +170,19 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
             trendDays: rule(m.trendDays, 90, 1, 730),
             trendRatio: rule(m.trendRatio, 0.5, 0.1, 0.9),
             trendMin: rule(m.trendMin, 4, 1, 50),
+            rules: fullGuestStatusRules(rec(m.rules)),
           }
         : null,
   };
+}
+
+/**
+ * Заголовок визита: стол; у чека или резерва без стола — «Стол не указан»; у чека накоплений и
+ * визита из Notion стола нет по определению — заголовка нет (null), остаётся дата.
+ */
+export function lastVisitTitle(v: Pick<GuestPortraitVisit, "kind" | "tables">): string | null {
+  if (v.tables.length) return `${v.tables.length > 1 ? "Столы" : "Стол"} ${v.tables.join(", ")}`;
+  return v.kind === "accrual" || v.kind === "notion" ? null : "Стол не указан";
 }
 
 /** «в 83% визитов». */

@@ -196,6 +196,9 @@ function marksHint(team: ShiftPerson[], marks: NonNullable<ShiftNow["attendance"
   const started = team.filter((p) => Date.parse(p.startsAt) <= Date.now()).length;
   if (!started) return "Смены ещё не начались";
   if (!marks.syncedAt) return "Отметки за сегодня ещё не получены";
+  // Кто не отмечается вовсе (по графику, должность без отметки прихода), не в счёте: у него checkedIn null.
+  const tracked = team.filter((p) => Date.parse(p.startsAt) <= Date.now() && p.checkedIn !== null).length;
+  if (!tracked) return "Отмечаться никому не нужно";
   const checked = team.filter((p) => p.checkedIn === true).length;
-  return `${checked === started ? "Все отметились" : `Отметились ${checked} из ${started}`} · на ${time(marks.syncedAt)}`;
+  return `${checked === tracked ? "Все отметились" : `Отметились ${checked} из ${tracked}`} · на ${time(marks.syncedAt)}`;
 }

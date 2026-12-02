@@ -243,8 +243,8 @@ declare g1 uuid;g2 uuid;g3 uuid;p jsonb;lv jsonb;begin
  -- Последние 5 визитов: резерв без чека, день 5 (позиции без депозита и модификаторов), …
  lv:=p->'lastVisits';
  perform pg_temp.eq(to_jsonb(jsonb_array_length(lv)),'5','g1 lastVisits count');
- perform pg_temp.eq(lv->0,jsonb_build_object('date',pg_temp.today()-2,'tables','["P1"]'::jsonb,'total',null,'items','[]'::jsonb),'g1 last visit (резерв)');
- perform pg_temp.eq(lv->1,jsonb_build_object('date',pg_temp.today()-5,'tables','["P1"]'::jsonb,'total',6600,'items','[{"name":"QA Кальян Классика","quantity":1}]'::jsonb),'g1 visit day 5');
+ perform pg_temp.eq(lv->0,jsonb_build_object('date',pg_temp.today()-2,'tables','["P1"]'::jsonb,'total',null,'items','[]'::jsonb,'kind','reservation'),'g1 last visit (резерв)');
+ perform pg_temp.eq(lv->1,jsonb_build_object('date',pg_temp.today()-5,'tables','["P1"]'::jsonb,'total',6600,'items','[{"name":"QA Кальян Классика","quantity":1}]'::jsonb,'kind','check'),'g1 visit day 5');
  perform pg_temp.eq(lv->2->'items','[{"name":"QA Молочный улун","quantity":3},{"name":"QA Кальян Классика","quantity":1}]','g1 visit day 10 items');
  perform pg_temp.eq(lv->2->'total','2500','g1 visit day 10 total');
  perform pg_temp.eq(lv->4->'date',to_jsonb(pg_temp.today()-100),'g1 5th visit');
@@ -265,7 +265,7 @@ declare g1 uuid;g2 uuid;g3 uuid;p jsonb;lv jsonb;begin
  perform pg_temp.eq(to_jsonb(jsonb_array_length(p->'lastVisits')),'4','g2 lastVisits');
 
  -- g3: без визитов — пустой портрет, без ошибок и без долей.
- perform pg_temp.eq(pg_temp.p(g3)-'dayStart'-'metrics','{"came":0,"items":[],"loves":[],"tables":[],"arrivals":[],"checks12m":0,"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
+ perform pg_temp.eq(pg_temp.p(g3)-'dayStart'-'metrics','{"came":0,"visitDays":0,"items":[],"loves":[],"tables":[],"arrivals":[],"checks12m":0,"visits12m":0,"firstVisit":null,"lastVisits":[],"avgCheck12m":null}','g3 empty');
  -- Объединённая карточка — портрет оставшейся (не пустой).
  g3:=pg_temp.mk('QA PG merged');
  update private.crm_guests set merged_into=g1 where id=g3;
@@ -300,7 +300,7 @@ do $$
 declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;g1 uuid:=current_setting('test.g1')::uuid;
  g2 uuid:=current_setting('test.g2')::uuid;g uuid;r uuid;p jsonb;q jsonb;begin
  perform pg_temp.eq(pg_temp.p(g2)->'lastVisits'->3,jsonb_build_object('date',pg_temp.today()-400,'tables','["P1"]'::jsonb,'total',3000,
-  'items','[{"name":"QA Кальян Классика","quantity":1}]'::jsonb),'visit older than a year in lastVisits');
+  'items','[{"name":"QA Кальян Классика","quantity":1}]'::jsonb,'kind','check'),'visit older than a year in lastVisits');
  g:=pg_temp.mk('QA PG reseated');perform pg_temp.link(g,8706);
  r:=pg_temp.res(g,3,700,'P1');
  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active,since,released_at)
@@ -318,6 +318,78 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  perform pg_temp.eq(q->'lastVisits','[]','brief mode: no last visits');
  perform pg_temp.eq(q-'arrivals'-'lastVisits',p-'arrivals'-'lastVisits'-'dayStart'-'metrics','brief mode: rest as in the card');
  raise notice 'PASS: input window, reseated tables, brief mode and thresholds';
+end $$;
+
+-- 3а. Визиты — одно правило с метриками (493): чек накоплений Quick Resto, которого нет среди
+-- чеков 480, — визит (без стола, позиций, суммы); чек накоплений, который есть в 480, второй раз
+-- не считается; день чека накоплений совпал с резервом — один визит. «Последний визит» Notion —
+-- по правилу метрик: визит (came) только если раньше первого нашего и (или наших нет и карточка
+-- в заведении); в «Последних визитах» виден, если не совпал с днём чека. В каждом случае
+-- came/firstVisit/visits12m портрета сравниваются с metrics.visits_total/first_visit/visits_12m.
+create function pg_temp.notion(g uuid,days int) returns void language sql as $f$
+ delete from private.crm_guest_origins where guest_id=g;
+ insert into private.crm_guest_origins(account_id,guest_id,source,external_id,data)
+ select current_setting('test.a')::uuid,g,'notion','qa-one-rule-'||g,jsonb_build_object('fields',jsonb_build_object('Последний визит',to_char(pg_temp.today()-days,'YYYY-MM-DD')||'T12:00:00.000Z'))
+ where days is not null
+$f$;
+create function pg_temp.same_as_metrics(g uuid,what text) returns jsonb language plpgsql as $f$
+declare vb uuid:=current_setting('test.vb')::uuid;p jsonb;m private.crm_guest_metrics;begin
+ perform public.crm_guest_metrics_refresh(vb,array[g]);
+ p:=pg_temp.p(g);
+ select * into m from private.crm_guest_metrics x where x.venue_id=vb and x.guest_id=g;
+ perform pg_temp.eq(p->'came',to_jsonb(m.visits_total),what||': came = visits_total');
+ perform pg_temp.eq(p->'firstVisit',to_jsonb(m.first_visit),what||': firstVisit = first_visit');
+ perform pg_temp.eq(p->'visits12m',to_jsonb(m.visits_12m),what||': visits12m = visits_12m');
+ -- «Последний» карточки (crm_guest_seen) — самый поздний день списка.
+ perform pg_temp.eq(to_jsonb((select s.last_visit from private.crm_guest_seen(current_setting('test.a')::uuid,array[g],vb) s)),p->'lastVisits'->0->'date',what||': «Последний» = первая строка');
+ return p;
+end $f$;
+do $$
+declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;g uuid;p jsonb;lv jsonb;begin
+ g:=pg_temp.mk('QA PG one rule');perform pg_temp.link(g,8801);
+ perform pg_temp.chk(880101,8801,60,1000,jsonb_build_array(pg_temp.ln(9001,1,1000)));
+ perform pg_temp.res(g,30,700,'P1');
+ insert into private.crm_guest_qr_checks(account_id,venue_id,tran_id,order_id,qr_id,reg_time,total,approved)values
+  (a,vb,'qa-one-rule-1',880101,8801,pg_temp.at(60,600),1000,true),   -- он же в 480
+  (a,vb,'qa-one-rule-2',880102,8801,pg_temp.at(120,600),500,true),    -- только накопления
+  (a,vb,'qa-one-rule-3',880103,8801,pg_temp.at(30,650),700,true),     -- день резерва
+  (a,vb,'qa-one-rule-4',880104,8801,pg_temp.at(200,600),300,false);   -- не подтверждён — не визит
+ -- Без Notion: дни 120 (накопления), 60 (чек), 30 (резерв + накопления).
+ p:=pg_temp.same_as_metrics(g,'no notion');lv:=p->'lastVisits';
+ perform pg_temp.eq(p->'came','3','no notion: came');
+ perform pg_temp.eq(p->'visitDays','3','no notion: visitDays');
+ perform pg_temp.eq(p->'firstVisit',to_jsonb(pg_temp.today()-120),'no notion: firstVisit — чек накоплений');
+ perform pg_temp.eq(lv->0->'kind','"reservation"','one rule: день резерва и чека накоплений — один визит');
+ perform pg_temp.eq(lv->1->'kind','"check"','one rule: чек 480');
+ perform pg_temp.eq(lv->2,jsonb_build_object('date',pg_temp.today()-120,'tables','[]'::jsonb,'total',null,'items','[]'::jsonb,'kind','accrual'),'one rule: накопления');
+ -- Notion в день чека: тот же визит.
+ perform pg_temp.notion(g,60);
+ p:=pg_temp.same_as_metrics(g,'notion on a check day');
+ perform pg_temp.eq(p->'came','3','notion on a check day: came');perform pg_temp.eq(p->'visitDays','3','notion on a check day: visitDays');
+ -- Notion между визитами: в список входит, в счётчик нет.
+ perform pg_temp.notion(g,90);
+ p:=pg_temp.same_as_metrics(g,'notion between');
+ perform pg_temp.eq(p->'came','3','notion between: came');perform pg_temp.eq(p->'visitDays','4','notion between: visitDays');
+ -- Notion позже последнего: он «Последний» и первая строка списка, в счётчик не входит.
+ perform pg_temp.notion(g,10);
+ p:=pg_temp.same_as_metrics(g,'notion after last');lv:=p->'lastVisits';
+ perform pg_temp.eq(p->'came','3','notion after last: came');perform pg_temp.eq(p->'visitDays','4','notion after last: visitDays');
+ perform pg_temp.eq(lv->0,jsonb_build_object('date',pg_temp.today()-10,'tables','[]'::jsonb,'total',null,'items','[]'::jsonb,'kind','notion'),'notion after last: строка списка');
+ -- Notion раньше первого нашего визита: ещё один визит, и он же «Первый».
+ perform pg_temp.notion(g,300);
+ p:=pg_temp.same_as_metrics(g,'notion before first');
+ perform pg_temp.eq(p->'came','4','notion before first: came');perform pg_temp.eq(p->'firstVisit',to_jsonb(pg_temp.today()-300),'notion before first: firstVisit');
+ -- Гость только с Notion: визит, если карточка в этом заведении (mk — в заведении B).
+ g:=pg_temp.mk('QA PG notion only');perform pg_temp.notion(g,15);
+ p:=pg_temp.same_as_metrics(g,'notion only');
+ perform pg_temp.eq(p->'came','1','notion only: came');perform pg_temp.eq(p->'visitDays','1','notion only: visitDays');
+ -- Один чек и Notion на соседний день позже: «Приходили» 1 (и статус «Новый» по visits_total=1).
+ g:=pg_temp.mk('QA PG one check + notion');perform pg_temp.link(g,8802);
+ perform pg_temp.chk(880201,8802,6,900,jsonb_build_array(pg_temp.ln(9001,1,900)));
+ perform pg_temp.notion(g,5);
+ p:=pg_temp.same_as_metrics(g,'one check + notion next day');
+ perform pg_temp.eq(p->'came','1','one check + notion next day: came');
+ raise notice 'PASS: one rule';
 end $$;
 
 -- 4. Без права на подробности: позиции, категории, столы, время и визиты — есть; сумм нет.
@@ -356,10 +428,10 @@ declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.
  perform pg_temp.eq((select s.stats->'brief' from private.crm_guest_stats_many(a,array[current_setting('test.g3')::uuid]) s),'null','stats_many brief without visits');
  -- Карточка и список читают статус по-прежнему.
  if public.crm_guest_detail(vb,g1)->>'status' is null then raise exception 'FAIL: detail status';end if;
- -- «Приходили» и «Первый» сводки — из метрик (все источники), не из портрета.
+ -- Метрики — для статуса и порогов (rules — все пороги заведения, для пояснения статусов).
  perform pg_temp.eq(pg_temp.p(g1)->'metrics',(select jsonb_build_object('visitsTotal',m.visits_total,'firstVisit',m.first_visit,
    'visits12m',m.visits_12m,'visits90d',m.visits_90d,'visitsPrev90d',m.visits_prev_90d,'avgCheck12m',m.avg_check_12m,'avgCheck90d',m.avg_check_90d,
-   'trendDays',r->'trendDays','trendRatio',r->'trendRatio','trendMin',r->'trendMin')
+   'trendDays',r->'trendDays','trendRatio',r->'trendRatio','trendMin',r->'trendMin','rules',r)
   from private.crm_guest_metrics m cross join private.crm_guest_status_rules(vb) r where m.venue_id=vb and m.guest_id=g1),'portrait metrics');
  if pg_temp.p(g1)->'metrics'->'trendMin' is null then raise exception 'FAIL: portrait metrics without trend rules';end if;
  -- Без права на подробности — метрики без средних чеков.

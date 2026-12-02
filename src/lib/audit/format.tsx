@@ -629,7 +629,7 @@ const SPECS: Record<string, AuditEventSpec> = {
   "sales.statistics.refresh_requested": {
     icon: RotateCcw, iconClass: "text-brand bg-brand/10",
     buildHeadline: () => <>запросил(а) обновление месячной статистики</>,
-    buildDetails:e=><p className="text-xs text-muted-foreground">{String(e.details.month).slice(0,7)} · отчётов: {Number(e.details.reports??0)}</p>,
+    buildDetails:e=><p className="text-xs text-muted-foreground">{e.details.to&&e.details.to!==e.details.from?`${String(e.details.from).slice(0,7)} – ${String(e.details.to).slice(0,7)} · месяцев: ${Number(e.details.months??0)}`:String(e.details.month).slice(0,7)} · отчётов: {Number(e.details.reports??0)}</p>,
   },
   "sales.statistics.archive_imported": {
     icon: FilePlus2, iconClass: "text-brand bg-brand/10",
@@ -985,6 +985,16 @@ const SPECS: Record<string, AuditEventSpec> = {
       <>
         {e.details.required ? "включил(а)" : "выключил(а)"} требование
         медкнижки у должности <RoleName event={e} />
+      </>
+    ),
+  },
+  "role.checkin_changed": {
+    icon: FileEdit,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {e.details.marks ? "включил(а)" : "выключил(а)"} отметку прихода у должности{" "}
+        <RoleName event={e} />
       </>
     ),
   },

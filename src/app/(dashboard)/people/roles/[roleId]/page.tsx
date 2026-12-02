@@ -158,11 +158,22 @@ export default async function RoleDetailServerPage({
       .eq("venue_id", activeVenueId).eq("role_id", roleId).maybeSingle()
     : null;
   if (visibility?.error) throw new Error("Не удалось загрузить настройки расписания");
+  // «Отмечает приход»: последняя версия настройки; нет версий — отмечает (миграция 492).
+  const checkIn = activeVenueId
+    ? await asLooseDb(supabase).from<{ marks: boolean }[]>("role_attendance_rules").select("marks")
+      .eq("venue_id", activeVenueId).eq("role_id", roleId)
+      .order("valid_from", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false })
+      .limit(1)
+    : null;
+  if (checkIn?.error) throw new Error("Не удалось загрузить настройку отметки прихода");
   return (
     <RoleDetailPage
       role={role}
       showInSchedule={!visibility?.data}
       canEditSchedule={!!activeVenueId && can("people.manage_roles")}
+      marksAttendance={checkIn?.data?.[0]?.marks ?? true}
+      // Настройка меняет начисления — как и в базе, нужны права на должности и на зарплату.
+      canEditMarks={!!activeVenueId && can("people.manage_roles") && can("payroll.configure")}
       // Медкнижка решает про штрафы и компенсацию — как и в базе, нужно право на зарплату.
       canEditMedicalBook={can("payroll.configure")}
       initialCompensation={query.tab === "compensation"}

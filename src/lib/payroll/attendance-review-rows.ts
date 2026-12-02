@@ -32,7 +32,8 @@ export type AttendanceReviewInput = Pick<
 > & {
   /** Правила источника прихода и дата перехода на станцию — для подписи «нет отметки». */
   attendanceRules?: PayrollData["attendanceRules"];
-  settings?: { station_marks_from?: string | null } | null;
+  roleMarkRules?: PayrollData["roleMarkRules"];
+  settings?: { station_marks_from?: string | null; role_marks_from?: string | null } | null;
 };
 
 /** Подпись источника отметки для экрана. */
@@ -125,7 +126,7 @@ export function attendanceReviewRows(
       const included = reviewed?.decision === "include";
       // Откуда сотрудник должен был отметиться: с перехода заведения — рабочая станция.
       const expected = e
-        ? attendanceSourceAtDate(data.attendanceRules ?? [], e.id, day, data.settings?.station_marks_from)
+        ? attendanceSourceAtDate(data.attendanceRules ?? [], e.id, day, data.settings?.station_marks_from, { rules: data.roleMarkRules ?? [], from: data.settings?.role_marks_from })
         : data.settings?.station_marks_from && day >= data.settings.station_marks_from
           ? "workstation"
           : "quickresto";

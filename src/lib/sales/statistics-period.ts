@@ -9,7 +9,9 @@ export type MonthRange = { from: string | null; to: string | null };
 
 export const ALL_TIME: StatisticsPeriod = { preset: "all", from: "", to: "" };
 /** Не больше месяцев за один запрос обновления: ≈ 3 отчёта Quick Resto на месяц. */
-export const MAX_REFRESH_MONTHS = 72;
+export const MAX_REFRESH_MONTHS = 36;
+/** Очередь разбирает по одному отчёту за заход полосы — примерно раз в 12 минут. */
+const MINUTES_PER_REPORT = 12;
 
 export const presetLabels: Record<Exclude<PeriodPreset, "custom">, string> = {
   all: "Всё время",
@@ -86,4 +88,17 @@ export function refreshMonths(
   if (!from) return [];
   const to = !range.to || range.to > currentMonth ? currentMonth : range.to;
   return monthsBetween(from, to);
+}
+
+/** Сколько примерно ждать: отчётов в очереди — часы. */
+export const reportsWaitHours = (months: number) =>
+  Math.max(1, Math.ceil((months * 3 * MINUTES_PER_REPORT) / 60));
+
+/** Короткая часть имени CSV: «2024-03_2025-06»; пусто, если период не ограничен. */
+export function periodFileSuffix(period: StatisticsPeriod, currentMonth: string): string {
+  const { from, to } = periodRange(period, currentMonth);
+  if (from && to) return from === to ? from : `${from}_${to}`;
+  if (from) return `с-${from}`;
+  if (to) return `по-${to}`;
+  return "";
 }

@@ -5,7 +5,9 @@ import {
   addMonths,
   inRange,
   monthsBetween,
+  periodFileSuffix,
   periodLabel,
+  reportsWaitHours,
   periodRange,
   refreshMonths,
   type StatisticsPeriod,
@@ -69,4 +71,18 @@ test("refreshMonths: «всё время» начинается с самого 
 
 test("refreshMonths: период целиком в будущем — пусто", () => {
   assert.deepEqual(refreshMonths({ from: "2027-01", to: "2027-06" }, "2026-12", "2022-01"), []);
+});
+
+test("periodFileSuffix: короткое имя файла", () => {
+  assert.equal(periodFileSuffix(ALL_TIME, "2026-12"), "");
+  assert.equal(periodFileSuffix(custom("2024-03", "2025-06"), "2026-12"), "2024-03_2025-06");
+  assert.equal(periodFileSuffix(custom("2024-03", "2024-03"), "2026-12"), "2024-03");
+  assert.equal(periodFileSuffix({ ...ALL_TIME, preset: "year" }, "2026-12"), "2026-01_2026-12");
+  assert.equal(periodFileSuffix(custom("2024-03", ""), "2026-12"), "с-2024-03");
+});
+
+test("reportsWaitHours: три отчёта на месяц, по 12 минут, не меньше часа", () => {
+  assert.equal(reportsWaitHours(1), 1);
+  assert.equal(reportsWaitHours(10), 6);
+  assert.equal(reportsWaitHours(36), 22);
 });

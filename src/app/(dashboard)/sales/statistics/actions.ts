@@ -16,41 +16,40 @@ export type StatisticsData = SalesData & {
   reports: StatisticsReport[];
   reportsConfigured: boolean;
 };
+const reportColumns =
+  "id,venue_id,month,kind,metrics,period_start,period_end,through_date,synced_at,state,last_error";
+/** Все месячные отчёты заведения: PostgREST отдаёт не больше 1000 строк за раз. */
+async function fetchReports(
+  db: ReturnType<typeof asLooseDb>,
+  venueId: string,
+): Promise<StatisticsReport[]> {
+  const all: StatisticsReport[] = [];
+  for (let start = 0; ; start += 1000) {
+    const page = await db
+      .from<StatisticsReport[]>("sales_month_reports")
+      .select(reportColumns)
+      .eq("venue_id", venueId)
+      .order("month", { ascending: false })
+      .order("kind")
+      .range(start, start + 999);
+    if (page.error) throw new Error("Не удалось загрузить месячные отчёты");
+    all.push(...(page.data ?? []));
+    if ((page.data?.length ?? 0) < 1000) break;
+  }
+  return all;
+}
 async function loadStatisticsImpl(): Promise<StatisticsData> {
   const data = await loadSales();
   const db = asLooseDb(await createClient());
-  const [reports, config] = await Promise.all([
-    db
-      .from<StatisticsReport[]>("sales_month_reports")
-      .select(
-        "id,venue_id,month,kind,metrics,period_start,period_end,through_date,synced_at,state,last_error",
-      )
-      .eq("venue_id", data.venueId)
-      .order("month", { ascending: false })
-      .order("kind")
-      .range(0, 999),
+  const [allReports, config] = await Promise.all([
+    fetchReports(db, data.venueId),
     db
       .from<{ enabled: boolean }>("sales_statistics_sources")
       .select("enabled")
       .eq("venue_id", data.venueId)
       .maybeSingle(),
   ]);
-  if (reports.error || config.error)
-    throw new Error("Не удалось загрузить месячные отчёты");
-  const allReports = reports.data ?? [];
-  for (let start = 1000; allReports.length === start; start += 1000) {
-    const next = await db
-      .from<StatisticsReport[]>("sales_month_reports")
-      .select(
-        "id,venue_id,month,kind,metrics,period_start,period_end,through_date,synced_at,state,last_error",
-      )
-      .eq("venue_id", data.venueId)
-      .order("month", { ascending: false })
-      .order("kind")
-      .range(start, start + 999);
-    if (next.error) throw new Error("Не удалось загрузить все месячные отчёты");
-    allReports.push(...(next.data ?? []));
-  }
+  if (config.error) throw new Error("Не удалось загрузить месячные отчёты");
   const activeVenue = await db.rpc("get_active_venue_id");
   if (activeVenue.error || activeVenue.data !== data.venueId)
     throw new Error("Заведение изменилось. Обновите страницу");
@@ -60,6 +59,18 @@ async function loadStatisticsImpl(): Promise<StatisticsData> {
     reportsConfigured: config.data?.enabled ?? false,
   };
 }
+/** Только месячные отчёты — лёгкое перечитывание, пока очередь считает. */
+async function loadStatisticsReportsImpl(venueId: string) {
+  z.string().uuid().parse(venueId);
+  if (!(await getCachedPermissionChecker())("sales.view_shifts"))
+    throw new Error("Нет доступа к статистике");
+  const db = asLooseDb(await createClient());
+  const venue = await db.rpc("get_active_venue_id");
+  if (venue.error || venue.data !== venueId)
+    throw new Error("Заведение изменилось. Обновите страницу");
+  return fetchReports(db, venueId);
+}
+
 /** Отчёты Quick Resto за период: все месяцы ставятся в очередь одной командой. */
 async function requestStatisticsPeriodImpl(
   from: string,
@@ -91,17 +102,36 @@ async function requestStatisticsPeriodImpl(
     p_expected_venue: venueId,
   });
   if (r.error) throw new Error(r.error.message);
-  const queued = r.data as { months: number; reports: number } | null;
+  const queued = r.data as {
+    months: number;
+    reports: number;
+    skipped: number;
+  } | null;
   if (!queued || !queued.reports)
-    throw new Error("В этом периоде пока нет завершённых рабочих дней");
-  // Первые отчёты считаем сразу, остальные берёт очередь (cron), страница
-  // сама подтягивает результат.
-  const started = Date.now();
-  for (let i = 0; i < 3 && Date.now() - started < 8000; i++) {
-    const next = await processStatisticsReport(String(venue.data));
-    if (next.idle) break;
+    throw new Error(
+      queued?.skipped
+        ? "Отчёты за этот период уже обновляются или только что обновились"
+        : "В этом периоде пока нет завершённых рабочих дней",
+    );
+  // Очередь уже записана. Первые отчёты считаем сразу, но сбой этого шага
+  // (лимит запросов Quick Resto и т. п.) не отменяет запрос: остальное
+  // возьмёт очередь.
+  try {
+    const started = Date.now();
+    for (let i = 0; i < 3 && Date.now() - started < 8000; i++) {
+      const next = await processStatisticsReport(String(venue.data));
+      if (next.idle) break;
+    }
+  } catch (e) {
+    console.error(
+      `[sales] отчёты периода: сразу посчитать не вышло: ${e instanceof Error ? e.message : "ошибка"}`,
+    );
   }
-  return { months: Number(queued.months), reports: Number(queued.reports) };
+  return {
+    months: Number(queued.months),
+    reports: Number(queued.reports),
+    skipped: Number(queued.skipped ?? 0),
+  };
 }
 
 async function exportStatisticsImpl(
@@ -120,6 +150,12 @@ async function exportStatisticsImpl(
 // заменяет текст брошенного исключения английской заглушкой (см. lib/actions/result).
 export async function loadStatistics() {
   return actionResult(() => loadStatisticsImpl(), "Не удалось загрузить статистику");
+}
+export async function loadStatisticsReports(venueId: string) {
+  return actionResult(
+    () => loadStatisticsReportsImpl(venueId),
+    "Не удалось обновить отчёты",
+  );
 }
 export async function requestStatisticsPeriod(
   from: string,

@@ -51,6 +51,7 @@ import { businessDate } from "@/lib/sales/time";
 import { unwrapAction } from "@/lib/actions/result";
 import {
   loadStatistics,
+  loadStatisticsReports,
   exportStatistics,
   requestStatisticsPeriod,
   type StatisticsData,
@@ -60,12 +61,13 @@ import { MonthPlanDrawer } from "./_components/month-plan-drawer";
 import {
   RefreshReportsDialog,
   StatisticsPeriodButton,
+  StatisticsPeriodPin,
 } from "./_components/statistics-period";
 import {
   ALL_TIME,
   inRange,
   monthsBetween,
-  periodLabel,
+  periodFileSuffix,
   periodRange,
   type StatisticsPeriod,
 } from "@/lib/sales/statistics-period";
@@ -357,28 +359,48 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
   });
   const changeSorting = (next: SortingState) => st.setSorting(next);
 
-  // Отчёты Quick Resto считаются в очереди: пока хоть один ждёт или
-  // обновляется, страница сама перечитывает статистику — отдельная кнопка
-  // «обновить данные» не нужна.
+  // Отчёты Quick Resto считаются в очереди, большой период — часами. Пока хоть
+  // один ждёт или считается, страница перечитывает только отчёты (лёгкое
+  // действие), с растущей паузой 5 → 60 с, не в скрытой вкладке и не дольше
+  // получаса; дальше — по обновлению страницы.
   const reportsInFlight = data.reports.some(
     (r) => r.state === "pending" || r.state === "running",
   );
   useEffect(() => {
     if (!reportsInFlight) return;
     let alive = true;
-    const timer = window.setInterval(() => {
-      void loadStatistics()
+    let timer: number | undefined;
+    let delay = 5000;
+    const deadline = Date.now() + 30 * 60_000;
+    const schedule = () => {
+      if (!alive || Date.now() > deadline) return;
+      timer = window.setTimeout(tick, delay);
+      delay = Math.min(delay * 2, 60_000);
+    };
+    const tick = () => {
+      if (document.hidden) return; // вернёмся по visibilitychange
+      void loadStatisticsReports(initial.venueId)
         .then(unwrapAction)
-        .then((next) => {
-          if (alive && next.venueId === initial.venueId) setData(next);
+        .then((reports) => {
+          if (alive) setData((prev) => ({ ...prev, reports }));
         })
         .catch(() => {
           // Сбой фонового опроса не мешает работать: попробуем на следующем шаге.
-        });
-    }, 5000);
+        })
+        .finally(schedule);
+    };
+    const onVisible = () => {
+      if (document.hidden || !alive) return;
+      window.clearTimeout(timer);
+      delay = 5000;
+      tick();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    schedule();
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [reportsInFlight, initial.venueId]);
   async function requestReports(from: string, to: string) {
@@ -391,7 +413,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       setData(next);
       setRefreshOpen(false);
       toast.success(
-        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}`,
+        `Отчёты запрошены: ${countRu(queued.months, "месяц", "месяца", "месяцев")}${queued.skipped ? ` · ещё ${queued.skipped} уже обновляются` : ""}`,
       );
     } catch (e) {
       toast.error(salesErrorText(e instanceof Error ? e.message : null, "Не удалось запросить отчёты"));
@@ -449,7 +471,8 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       );
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Статистика${hasFilters ? `-${periodLabel(period, currentMonth, (m) => m)}` : ""}.csv`;
+      const suffix = periodFileSuffix(period, currentMonth);
+      a.download = `Статистика${suffix ? `-${suffix}` : ""}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
@@ -580,7 +603,7 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       <TableConditions
         label="Условия статистики"
         open={false}
-        hasFilters={false}
+        hasFilters={hasFilters}
         sorting={st.sorting}
         onSortingChange={changeSorting}
         sortFields={sortFields}
@@ -588,7 +611,15 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
         search={st.search}
         onSearchClear={() => st.setSearch("")}
         onReset={resetConditions}
-      />
+      >
+        <StatisticsPeriodPin
+          value={period}
+          onChange={setPeriod}
+          onClear={() => setPeriod(ALL_TIME)}
+          months={monthOptions}
+          currentMonth={currentMonth}
+        />
+      </TableConditions>
 
       {!data.reportsConfigured && (
         <p className="text-sm text-muted-foreground">

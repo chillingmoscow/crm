@@ -16,6 +16,7 @@ import { hotkeyEventFrom, hotkeyFromPopup, isConfirmHotkey } from "@/components/
 import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { TableControlPin } from "@/components/shared/table";
 import { cn } from "@/lib/utils";
 import { monthLabel } from "@/lib/sales/format";
 import { countRu } from "@/lib/format/plural";
@@ -25,6 +26,7 @@ import {
   periodRange,
   presetLabels,
   refreshMonths,
+  reportsWaitHours,
   type PeriodPreset,
   type StatisticsPeriod,
 } from "@/lib/sales/statistics-period";
@@ -156,6 +158,34 @@ export function StatisticsPeriodButton({
   );
 }
 
+/** Чип выбранного периода в строке условий: подпись, окно выбора и крестик сброса. */
+export function StatisticsPeriodPin({
+  value,
+  onChange,
+  onClear,
+  months,
+  currentMonth,
+}: {
+  value: StatisticsPeriod;
+  onChange: (next: StatisticsPeriod) => void;
+  onClear: () => void;
+  months: string[];
+  currentMonth: string;
+}) {
+  if (value.preset === "all") return null;
+  return (
+    <TableControlPin
+      active
+      icon={<CalendarRange />}
+      label={periodLabel(value, currentMonth, (m) => monthLabel(m))}
+      clearLabel="Сбросить период"
+      onClear={onClear}
+    >
+      <PeriodFields value={value} onChange={onChange} months={months} currentMonth={currentMonth} />
+    </TableControlPin>
+  );
+}
+
 /** «Обновить отчёты»: выбрать период и запросить отчёты Quick Resto за все его месяцы. */
 export function RefreshReportsDialog({
   open,
@@ -220,7 +250,7 @@ export function RefreshReportsDialog({
             ? `За один раз — не больше ${MAX_REFRESH_MONTHS} месяцев. Сузьте период.`
             : list.length === 0
               ? "В этом периоде ещё нет завершённых месяцев."
-              : `Будет запрошено: ${countRu(list.length, "месяц", "месяца", "месяцев")}. Отчёты считаются в очереди — страница обновится сама.`}
+              : `Будет запрошено: ${countRu(list.length, "месяц", "месяца", "месяцев")}. Отчёты считаются в очереди по одному и могут занять ${list.length > 1 ? `часы (примерно ${reportsWaitHours(list.length)} ч)` : "около часа"} — страницу можно закрыть, результат появится сам.`}
         </p>
         <DialogFooter hint={<DialogHotkeyHint keys={["⌘", "↵"]} label="обновить" />}>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>

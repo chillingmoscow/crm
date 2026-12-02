@@ -439,8 +439,10 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Неверный ПИН','fired: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8806','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Неверный ПИН','banned: '||r::text);
- -- Без доступа к станции (ответ noAccess) в счёт не идёт: два промаха добираем неверным ПИНом.
+ perform pg_temp.ok((r->>'noAccess')::boolean,'banned: '||r::text);
+ -- Без доступа к станции (ответ noAccess, в том числе заблокированная учётная запись) в счёт не идёт:
+ -- три промаха добираем неверным ПИНом.
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  -- Пятая неудача за 15 минут закрывает ввод, удачный вход между ними счёт не сбрасывает.

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { CheckInGreeting, GREETING_MS } from "@/components/shared/workstation/check-in-greeting";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-workstation-heartbeat";
 import { celebrate } from "@/lib/celebrate";
 import { cn } from "@/lib/utils";
@@ -10,10 +12,17 @@ import { writeArrival } from "@/lib/workstation/arrival";
 import { clearOfflineData } from "@/lib/workstation/offline-store";
 import { clearStationPages } from "@/lib/workstation/station-sw";
 import { clearDeployDrafts } from "@/lib/deploy/client";
-import { playCheckInTone, unlockCheckInSound } from "@/lib/workstation/check-in-sound";
+import { checkInTone, playCheckInTone, unlockCheckInSound } from "@/lib/workstation/check-in-sound";
+import {
+  checkInGreeting,
+  phraseSet,
+  pickCheckInPhrase,
+  type CheckInGreeting as Greeting,
+  type CheckInResult,
+} from "@/lib/workstation/check-in-text";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
 import { STATION_HOME } from "@/lib/workstation/station-paths";
-import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
+import { endStaleSession, loginWithPin, type StationLogin, type StationPerson } from "../actions";
 import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, entryHello, type EntryPhase } from "./entry-greeting";
 import { PIN_LENGTH, PinDots, PinKeypad } from "./pin-pad";
 import { StationScreen, StationSubtitle, StationTitle } from "./station-top";
@@ -99,6 +108,8 @@ export function PinScreen({
   const [leaving, setLeaving] = useState(false);
   const [person, setPerson] = useState<StationPerson | null>(null);
   const [phrase, setPhrase] = useState("");
+  // Доступа к станции нет, приход отмечен: приветствие вместо входа (станция остаётся на экране ПИНа).
+  const [marked, setMarked] = useState<{ data: CheckInResult; greeting: Greeting } | null>(null);
   const [gather, setGather] = useState<{ x: number; y: number }[] | null>(null);
 
   const dotsRef = useRef<HTMLDivElement>(null);
@@ -229,23 +240,44 @@ export function PinScreen({
     [later, leave, router, setPhase],
   );
 
+  const closeMarked = useCallback(() => {
+    clearTimers();
+    setMarked(null);
+    setPin("");
+    setBusy(false);
+  }, [clearTimers, setPin, setBusy]);
+
+  /** Приход отмечен без входа в станцию: приветствие на 4 с (или нажатие), затем снова ввод ПИНа. */
+  const showMarked = useCallback(
+    (data: CheckInResult & { sound: boolean }) => {
+      const phrase = pickCheckInPhrase(data.gender, phraseSet(data), readLastGreeting());
+      if (data.status === "marked") saveLastGreeting(phrase);
+      setMarked({ data, greeting: checkInGreeting(data, phrase) });
+      if (data.sound) playCheckInTone(checkInTone(data));
+      later(GREETING_MS, closeMarked);
+    },
+    [later, closeMarked],
+  );
+
   const submit = useCallback(
     async (value: string) => {
       setBusy(true);
       const started = Date.now();
-      let outcome: { ok: true; person: StationPerson } | { ok: false; error: string };
+      let outcome: { ok: true; login: StationLogin } | { ok: false; error: string };
       try {
         const result = await loginWithPin(value);
-        outcome = result.ok ? { ok: true, person: result.data } : { ok: false, error: result.error };
+        outcome = result.ok ? { ok: true, login: result.data } : { ok: false, error: result.error };
       } catch {
         outcome = { ok: false, error: "Не удалось войти по ПИНу. Проверьте соединение" };
       }
+      const final = outcome;
       later(Math.max(0, SUBMIT_PAUSE_MS - (Date.now() - started)), () => {
-        if (outcome.ok) {
-          enter(outcome.person);
+        if (final.ok) {
+          if (final.login.kind === "login") enter(final.login.person);
+          else showMarked(final.login.result);
           return;
         }
-        setError(outcome.error);
+        setError(final.error);
         setShake(true);
         later(SHAKE_MS, () => {
           setShake(false);
@@ -254,7 +286,7 @@ export function PinScreen({
         });
       });
     },
-    [enter, later, setBusy, setPin],
+    [enter, later, setBusy, setPin, showMarked],
   );
 
   const press = useCallback(
@@ -339,6 +371,11 @@ export function PinScreen({
           onKey={press}
         />
       </div>
+      <Dialog open={marked !== null} onOpenChange={(open) => !open && closeMarked()}>
+        <DialogContent>
+          {marked && <CheckInGreeting result={marked.data} greeting={marked.greeting} onClose={closeMarked} />}
+        </DialogContent>
+      </Dialog>
       {person && greeting && (
         <EntryGreeting phase={phase} leaving={leaving} person={person} phrase={phrase} />
       )}

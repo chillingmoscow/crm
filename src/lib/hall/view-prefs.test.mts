@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalizeHallIds, parseHallCalendarMode, parseHallColumns, parseHallIds, toggleHallId } from "./view-prefs.ts";
+import { normalizeHallIds, parseHallColumns, parseHallIds, toggleHallId } from "./view-prefs.ts";
 
 const halls = [{ id: "a" }, { id: "b" }, { id: "c" }];
 
@@ -28,9 +28,3 @@ test("toggle hall: from all, off and on again, never leaves none", () => {
   assert.equal(toggleHallId(ab, "c", halls), null);
 });
 
-test("calendar mode from cookie: week by default", () => {
-  assert.equal(parseHallCalendarMode("month"), "month");
-  assert.equal(parseHallCalendarMode("week"), "week");
-  assert.equal(parseHallCalendarMode(undefined), "week");
-  assert.equal(parseHallCalendarMode("year"), "week");
-});

@@ -10,6 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { shiftDayMinutes } from "@/lib/hall/booking";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall, type ReservationIntent } from "./hall-context";
@@ -25,15 +26,28 @@ export function useReservationMenu({ arrive, finish }: {
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   finish: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
 }) {
-  const { day, isToday, isPast, nowMin, selectReservation, canDelete, removeReservation } = useHall();
-  return useCallback((r: HallDayReservation, tables: HallTable[]): TableRowMenuAction[] => {
-    const open = (intent?: ReservationIntent) => () => selectReservation(r.id, intent);
+  const { day, today, nowMin, selectReservation, runOnDay, canDelete, removeReservation } = useHall();
+  /**
+   * `rowDate` — рабочая дата резерва, если он не в дне на экране (строка «Списка» за период):
+   * правила действий — по его дате, а «Пришли», «Закрыть стол» и «Удалить резерв» сначала
+   * переводят экран в этот день (`runOnDay`); шаги мини-карточки открываются там же.
+   */
+  return useCallback((r: HallDayReservation, tables: HallTable[], rowDate?: string): TableRowMenuAction[] => {
+    const date = rowDate ?? day.businessDate;
+    const foreign = date !== day.businessDate;
+    const isToday = date === today;
+    const isPast = date < today;
+    // «Сейчас» — минуты рабочего дня резерва: часы экрана считаются от дня на экране.
+    const now = shiftDayMinutes(nowMin, day.businessDate, date);
+    const open = (intent?: ReservationIntent) => () => selectReservation(r.id, intent, date);
+    const act = (fn: (r: HallDayReservation, tables: HallTable[]) => void) =>
+      foreign ? () => runOnDay(date, r.id, fn) : () => fn(r, tables);
     const items: TableRowMenuAction[] = [{ label: "Открыть", icon: <Eye />, onSelect: open() }];
     const canManage = day.canManage && !isPast;
     if (r.state === "booked") {
-      if (canManage && isToday) items.push({ label: "Пришли", icon: <Check />, onSelect: () => void arrive(r, tables) });
+      if (canManage && isToday) items.push({ label: "Пришли", icon: <Check />, onSelect: act((rr, tt) => void arrive(rr, tt)) });
       if (canManage) items.push({ label: "Изменить", icon: <Pencil />, onSelect: open("edit") });
-      const canNoShow = isPast ? day.canCancel : canManage && isToday && nowMin >= r.startMin;
+      const canNoShow = isPast ? day.canCancel : canManage && isToday && now >= r.startMin;
       if (canNoShow) items.push({ label: "Не пришли", icon: <UserX />, onSelect: open("no_show"), separatorBefore: true });
       if (isPast ? day.canCancel : canManage) {
         items.push({ label: "Отменить резерв", icon: <Ban />, destructive: true, onSelect: open("cancel"), separatorBefore: !canNoShow });
@@ -42,15 +56,15 @@ export function useReservationMenu({ arrive, finish }: {
       items.push(
         { label: "Пересадить", icon: <MoveRight />, onSelect: open("move") },
         { label: "Продлить", icon: <Clock />, onSelect: open("extend") },
-        { label: "Закрыть стол", icon: <DoorOpen />, onSelect: () => void finish(r, tables), separatorBefore: true },
+        { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },
       );
     }
     // Удалить совсем (право удалять резервы, по умолчанию — владелец): в любом состоянии.
     if (canDelete) {
-      items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: () => removeReservation(r, tables) });
+      items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
     }
     return items;
-  }, [day.canManage, day.canCancel, isToday, isPast, nowMin, selectReservation, arrive, finish, canDelete, removeReservation]);
+  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, canDelete, removeReservation]);
 }
 
 /** Действия свободного стола: «Разместить» (сегодня) и «Резерв». */

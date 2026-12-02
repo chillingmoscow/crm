@@ -6,11 +6,13 @@ import type { HallOpenOrder } from "@/lib/hall/open-orders";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
-import type { HallCalendarMode, HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
+import type { HallPeriod } from "@/lib/hall/period";
+import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
+import type { PeriodState } from "./use-hall-period";
 
-/** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». `calendar` — «Неделя / Месяц». */
-export type HallView = "cards" | "list" | "timeline" | "calendar";
-export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline", "calendar"];
+/** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
+export type HallView = "cards" | "list" | "timeline";
+export const HALL_VIEWS: readonly HallView[] = ["cards", "list", "timeline"];
 
 /** Условия «Подобрать стол» (панель `TableFinder`): подходящие столы подсвечиваются во всех видах. */
 export type FinderQuery = {
@@ -82,9 +84,21 @@ export type HallContextValue = HallDayState & {
   /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
   cardVariant: HallCardVariant;
   setCardVariant: (variant: HallCardVariant) => void;
-  /** «Неделя / Месяц»: какой период показывать (выбор в этом браузере); стрелки шапки двигают на него. */
-  calendarMode: HallCalendarMode;
-  setCalendarMode: (mode: HallCalendarMode) => void;
+  /**
+   * Период «Списка» (`?from=&to=`): неделя, месяц или свой диапазон; null — один день
+   * (`date`). Только в «Списке»: в «Столах» и «Таймлайне» всегда один день.
+   */
+  period: HallPeriod | null;
+  /** Выбрать период; `null` — вернуться к одному дню; период из одного дня — это день. */
+  setPeriod: (period: HallPeriod | null) => void;
+  /** Резервы периода (пока `period` не null). */
+  periodState: PeriodState;
+  /**
+   * Выполнить действие над резервом другой даты периода: экран переходит на эту дату, и когда
+   * она загрузится, зовёт `run` со свежим резервом и столами; период в «Списке» остаётся.
+   * Резерв уже в дне на экране — `run` сразу.
+   */
+  runOnDay: (date: string, id: string, run: (r: HallDayReservation, tables: HallTable[]) => void) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).
@@ -122,8 +136,12 @@ export type HallContextValue = HallDayState & {
    * своём дне: экран переходит туда и открывает бронь, когда день загрузится.
    */
   selectedReservationId: string | null;
-  /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
-  selectReservation: (id: string | null, intent?: ReservationIntent) => void;
+  /**
+   * `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки).
+   * `date` — рабочая дата резерва, если он не в дне на экране (список за период): экран
+   * переходит на эту дату и открывает резерв, когда день загрузится.
+   */
+  selectReservation: (id: string | null, intent?: ReservationIntent, date?: string) => void;
   /**
    * Стол, подсвеченный после действия (на ~1,4 с): синим — посадка и возврат,
    * зелёным — «Закрыть стол» (стол освободился). Ставят действия откуда угодно:

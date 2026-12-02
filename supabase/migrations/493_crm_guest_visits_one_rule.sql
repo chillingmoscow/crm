@@ -1,7 +1,7 @@
 begin;
 -- Правится одна функция; ждать чужих блокировок дольше 5 с незачем.
 set local lock_timeout='5s';
--- Гости: визиты карточки — одно правило с метриками (миграция 491, после 489).
+-- Гости: визиты карточки — одно правило с метриками (миграция 493, после 489).
 --
 -- Что было не так (замечания к карточке гостя, 02.12.2026): «Приходили 4» и «Чеков 4» в
 -- сводке, а в «Последних визитах» 2 строки; «Последний» — дата из Notion, которой в списке
@@ -9,20 +9,28 @@ set local lock_timeout='5s';
 -- (crm_guest_seen, 475) — ещё и чеки накоплений Quick Resto и «Последний визит» Notion.
 --
 -- Что делает: private.crm_guest_portrait берёт дни визита из тех же источников — чеки 480,
--- чеки накоплений, которых нет среди 480, резервы seated/finished, дата Notion — поэтому
--- came, firstVisit и «Последние визиты» совпадают с «Последним». У визита новое поле kind:
+-- чеки накоплений, которых нет среди 480, резервы seated/finished — и считает came,
+-- firstVisit и visits12m ПО ПРАВИЛУ МЕТРИК (481, CTE r пересчёта): «Последний визит» Notion
+-- добавляет визит (came) только если он раньше первого нашего визита или наших визитов нет
+-- (и карточка гостя заведена в этом заведении); firstVisit = least(наш первый, Notion);
+-- visits12m — только наши дни. Поэтому came = metrics.visits_total (от него считаются
+-- статус и «Новый»). День Notion при этом виден в «Последних визитах» (kind = notion), если
+-- он не совпал с днём чека или резерва: он же — «Последний» (crm_guest_seen, 475), но в
+-- счётчик не входит, если лежит между нашими визитами или позже последнего. visitDays — число
+-- дней в списке (для подписи «показаны последние 5 из N»). У визита поле kind:
 -- check | reservation | accrual | notion. Чек накоплений и Notion дают визит без стола,
 -- позиций и суммы. Выжимка brief (p_brief = true) не меняется: эти дни ей не нужны.
--- Статусы и metrics.visits_total не трогаем: у них своё чтение даты Notion (+1 только если
--- она раньше нашего первого визита), портрет считает её отдельным днём.
+-- Правило «Notion» живёт теперь в трёх местах — crm_guest_seen (475, только «Последний»),
+-- пересчёт метрик (481) и портрет; тест supabase/tests/guest-portrait.sql сверяет came с
+-- visits_total на каждом случае.
 --
 -- Тело — из 489 (в main и открытых PR другой версии нет). Накат на прод: от supabase_admin,
 -- без psql -1 (свои begin/commit), затем строка в реестр:
---   insert into supabase_migrations.schema_migrations(version,name) values('491','crm_guest_visits_one_rule');
+--   insert into supabase_migrations.schema_migrations(version,name) values('493','crm_guest_visits_one_rule');
 -- Ещё: crm_guest_portrait_get отдаёт в metrics пороги статусов заведения (rules) — для
 -- пояснения статусов у бейджа в карточке.
 -- Порядок: сначала миграция, потом приложение (kind новое приложение читает терпимо).
--- Номер 491 перепроверить перед мержем (490 — другая ветка).
+-- Номер 493 перепроверить перед мержем (490–492 и 494 заняты другими ветками).
 
 create or replace function private.crm_guest_portrait(p_account uuid,p_venue uuid,p_guests uuid[],p_brief boolean) returns table(guest_id uuid,portrait jsonb)
 language plpgsql stable set search_path='' as $$
@@ -70,19 +78,32 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
   where k.t is not null
  ),
  nt as (
-  select coalesce(g.merged_into,g.id) guest_id,private.crm_business_date(max(o.last_visit_at),tz,ds) d
+  select coalesce(g.merged_into,g.id) guest_id,private.crm_business_date(max(o.last_visit_at),tz,ds) d,
+   -- Карточка гостя заведена в этом заведении (иначе гость только с Notion в метрики не попадает).
+   bool_or(exists(select 1 from private.crm_guests h where h.account_id=p_account and h.id=coalesce(g.merged_into,g.id) and h.venue_id=p_venue)) card
   from private.crm_guest_origins o join private.crm_guests g on g.account_id=o.account_id and g.id=o.guest_id
   where not p_brief and o.account_id=p_account and o.last_visit_at is not null and (ids is null or o.guest_id=any(ids))
   group by 1
  ),
  vday as (
-  select x.guest_id,x.d,min(x.t) t from(
-   select c.guest_id,c.d,c.opened_at t from chk c union all select r.guest_id,r.d,r.t from res r
-   union all select a.guest_id,a.d,null::timestamptz from acc a union all select n.guest_id,n.d,null::timestamptz from nt n
+  select x.guest_id,x.d,min(x.t) t,bool_and(x.n) only_nt from(
+   select c.guest_id,c.d,c.opened_at t,false n from chk c union all select r.guest_id,r.d,r.t,false from res r
+   union all select a.guest_id,a.d,null::timestamptz,false from acc a union all select n.guest_id,n.d,null::timestamptz,true from nt n
   ) x group by x.guest_id,x.d
  ),
+ -- Счётчики — по правилу метрик (481): день Notion добавляет визит только если он раньше
+ -- нашего первого визита или наших визитов нет (и карточка заведена в этом заведении);
+ -- «Первый» — меньшее из нашего первого и Notion; визитов за год — только наши дни.
  base as (
-  select v.guest_id,count(*)::integer came,min(v.d) first_visit,count(*) filter(where v.d>y1)::integer v12 from vday v group by v.guest_id
+  select y.guest_id,
+   (y.own+case when y.nd is not null and (y.own>0 or y.card) and (y.f is null or y.nd<y.f) then 1 else 0 end)::integer came,
+   case when y.nd is not null and (y.own>0 or y.card) then least(y.f,y.nd) else y.f end first_visit,y.v12,y.days
+  from(
+   select v.guest_id,count(*) filter(where not v.only_nt)::integer own,min(v.d) filter(where not v.only_nt) f,
+    count(*) filter(where not v.only_nt and v.d>y1)::integer v12,count(*)::integer days,n.d nd,coalesce(n.card,false) card
+   from vday v left join nt n on n.guest_id=v.guest_id group by v.guest_id,n.d,n.card
+  ) y
+  where y.own>0 or (y.nd is not null and y.card)
  ),
  -- Пять последних визитов — для lastVisits; выжимке не нужны.
  lastd as (
@@ -205,7 +226,7 @@ declare tz text;ds integer;today date;y1 date;d90 date;m6 date;ids uuid[];begin
  select b.guest_id,jsonb_build_object(
   'visits12m',b.v12,'avgCheck12m',ac.a,'items',coalesce(it.j,'[]'::jsonb),'loves',coalesce(lo.j,'[]'::jsonb),
   'arrivals',coalesce(ar.j,'[]'::jsonb),'tables',coalesce(tb.j,'[]'::jsonb),'lastVisits',coalesce(lv.j,'[]'::jsonb),
-  'firstVisit',b.first_visit,'came',b.came,'checks12m',coalesce(ck.n,0))
+  'firstVisit',b.first_visit,'came',b.came,'visitDays',b.days,'checks12m',coalesce(ck.n,0))
  from base b
  left join(select y.guest_id,count(*) filter(where y.d>y1)::integer n from cday y group by y.guest_id) ck on ck.guest_id=b.guest_id
  left join ac on ac.guest_id=b.guest_id left join items it on it.guest_id=b.guest_id left join loves lo on lo.guest_id=b.guest_id
@@ -221,7 +242,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_pe
  if live is null then raise exception 'Гость недоступен';end if;
  select x.portrait into p from private.crm_guest_portrait(a,p_venue,array[live],false) x where x.guest_id=live;
  p:=coalesce(p,jsonb_build_object('visits12m',0,'avgCheck12m',null,'items','[]'::jsonb,'loves','[]'::jsonb,'arrivals','[]'::jsonb,
-  'tables','[]'::jsonb,'lastVisits','[]'::jsonb,'firstVisit',null,'came',0,'checks12m',0));
+  'tables','[]'::jsonb,'lastVisits','[]'::jsonb,'firstVisit',null,'came',0,'visitDays',0,'checks12m',0));
  if not detailed then
   p:=(p-'avgCheck12m')||jsonb_build_object('lastVisits',coalesce((select jsonb_agg(e-'total' order by n) from jsonb_array_elements(p->'lastVisits') with ordinality x(e,n)),'[]'::jsonb));
  end if;
@@ -234,7 +255,6 @@ declare a uuid:=private.crm_guest_scope(p_venue);detailed boolean:=public.has_pe
  if not detailed and mt is not null then mt:=mt-array['avgCheck12m','avgCheck90d'];end if;
  return p||jsonb_build_object('dayStart',ds,'metrics',mt);
 end $$;
-revoke all on function public.crm_guest_portrait_get(uuid,uuid) from public,anon,service_role;
 revoke all on function public.crm_guest_portrait_get(uuid,uuid) from public,anon,service_role;
 grant execute on function public.crm_guest_portrait_get(uuid,uuid) to authenticated;
 

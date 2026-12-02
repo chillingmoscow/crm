@@ -346,9 +346,9 @@ export function GuestVisitsTab({
             />
           ))}
         </ul>
-        {(portrait?.came ?? 0) > last.length && (
+        {(portrait?.visitDays ?? 0) > last.length && (
           <p className="px-1 text-[13px] text-muted-foreground">
-            Показаны последние {last.length} из {portrait?.came} визитов
+            Показаны последние {last.length} из {portrait?.visitDays} визитов
           </p>
         )}
       </section>

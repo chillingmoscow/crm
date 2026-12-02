@@ -42,6 +42,7 @@ const full = {
   ],
   firstVisit: "2025-03-01",
   came: 9,
+  visitDays: 11,
   checks12m: 4,
   dayStart: 14,
   metrics: {
@@ -83,6 +84,7 @@ test("parseGuestPortrait: полный ответ, кривые элементы
   assert.equal(p.lastVisits[1].total, null);
   assert.equal(p.firstVisit, "2025-03-01");
   assert.equal(p.came, 9);
+  assert.equal(p.visitDays, 11);
   assert.equal(p.checks12m, 4);
   assert.equal(p.dayStart, 14);
   assert.deepEqual(p.metrics, {
@@ -122,7 +124,7 @@ test("parseGuestPortrait: без права на подробности и бе�
     trendMin: 4,
     rules: defaultGuestStatusRules,
   });
-  // Пороги заведения (491): неполные и кривые — по умолчанию; kind визита — только известный.
+  // Пороги заведения (493): неполные и кривые — по умолчанию; kind визита — только известный.
   const r = parseGuestPortrait({
     metrics: { visitsTotal: 1, rules: { newDays: 20, lostFactor: 99, coolingMinDays: "x" } },
     lastVisits: [

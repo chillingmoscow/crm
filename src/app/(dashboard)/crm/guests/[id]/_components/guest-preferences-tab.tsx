@@ -238,7 +238,7 @@ export function GuestPreferencesTab({
         {habits}
         <p className="flex items-center gap-2 px-1 text-[13px] text-muted-foreground">
           <Lock className="size-3.5 shrink-0" aria-hidden />
-          Игры, кальян и пожелания к столу видны с правом просмотра подробностей гостей
+          Игры и кальян видны с правом просмотра подробностей гостей
         </p>
       </div>
     );

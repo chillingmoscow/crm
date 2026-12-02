@@ -13,7 +13,7 @@ export type GuestPortraitLove = { name: string; share: number };
 export type GuestPortraitTable = { name: string; title: string | null; hall: string | null; visits: number };
 export type GuestPortraitVisitItem = { name: string; quantity: number | null };
 /**
- * Откуда визит (миграция 491): чек заведения, только резерв, чек накоплений Quick Resto или
+ * Откуда визит (миграция 493): чек заведения, только резерв, чек накоплений Quick Resto или
  * «Последний визит» из Notion. У двух последних нет стола, позиций и суммы.
  */
 export type GuestPortraitVisitKind = "check" | "reservation" | "accrual" | "notion";
@@ -21,7 +21,7 @@ const VISIT_KINDS: readonly string[] = ["check", "reservation", "accrual", "noti
 export type GuestPortraitVisit = {
   /** Рабочая дата заведения `YYYY-MM-DD`. */
   date: string;
-  /** Нет (база раньше 491) — null: подпись как у визита с чеком. */
+  /** Нет (база раньше 493) — null: подпись как у визита с чеком. */
   kind: GuestPortraitVisitKind | null;
   tables: string[];
   total: number | null;
@@ -37,8 +37,13 @@ export type GuestPortrait = {
   lastVisits: GuestPortraitVisit[];
   /** Первый визит по чекам и резервам; рабочая дата `YYYY-MM-DD`. */
   firstVisit: string | null;
-  /** Визитов по чекам и резервам за всё время. */
+  /**
+   * Визитов за всё время по правилу метрик (миграция 493): чеки, чеки накоплений, резервы;
+   * дата Notion — только если она раньше первого нашего визита. Равно `metrics.visitsTotal`.
+   */
   came: number;
+  /** Дней в «Последних визитах» (с днём Notion, не вошедшим в `came`): для «показаны последние 5 из N». */
+  visitDays: number;
   /** Дней с чеками за 12 месяцев: 0 — «Пока нет визитов с чеками за год». */
   checks12m: number;
   /** Час начала рабочего дня заведения — для «Обычно приходит». */
@@ -64,7 +69,7 @@ export type GuestPortraitMetrics = {
   trendDays: number;
   trendRatio: number;
   trendMin: number;
-  /** Пороги статусов заведения (все ключи); нет (база раньше 491) — по умолчанию. */
+  /** Пороги статусов заведения (все ключи); нет (база раньше 493) — по умолчанию. */
   rules: GuestStatusRules;
 };
 
@@ -148,6 +153,7 @@ export function parseGuestPortrait(raw: unknown): GuestPortrait {
     }),
     firstVisit: date(o.firstVisit),
     came: count(o.came),
+    visitDays: count(o.visitDays),
     checks12m: count(o.checks12m),
     dayStart: dayStart != null && dayStart >= 0 && dayStart < 24 ? Math.floor(dayStart) : 0,
     metrics:

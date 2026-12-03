@@ -13,7 +13,7 @@ import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
 import { cashierText } from "@/lib/hall/open-orders";
 import { dateGroupTitle } from "@/lib/hall/period";
 import { periodRows } from "@/lib/hall/period-rows";
-import { LIST_GROUP_TITLE, listGroup, listVisible, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
+import { doneCount, LIST_GROUP_TITLE, listGroup, listVisible, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
@@ -357,7 +357,7 @@ export function ReservationsView() {
   );
   // Завершённые и отменённые скрыты, пока их не включили (один день и период — одно правило).
   const base = useMemo(() => listVisible(all, showDone), [all, showDone]);
-  const hiddenCount = all.length - base.length;
+  const hiddenCount = showDone ? 0 : doneCount(all);
   const dateOf = useCallback((r: ListRow) => r.listDate ?? day.businessDate, [day.businessDate]);
   const groupOf = useCallback((r: ListRow) => (period ? dateOf(r) : listGroup(r)), [period, dateOf]);
   const byDate = useMemo(() => {

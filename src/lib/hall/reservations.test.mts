@@ -78,4 +78,6 @@ test("done count: finished, cancelled and no-show; not booked or seated", () => 
 
 test("done toggle: count in brackets", () => {
   assert.equal(doneToggleLabel(3), "Завершены и отмены (3)");
+  // Включён, а показывать нечего — без «(0)».
+  assert.equal(doneToggleLabel(0), "Завершены и отмены");
 });

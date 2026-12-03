@@ -458,7 +458,10 @@ export function HallClient({
     return periodRows(periodState.data, day, period, hallIds);
   }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations]);
   const listCount = listAll === null ? null : listVisible(listAll, showDone).length;
-  const hiddenDone = listAll === null ? 0 : doneCount(listAll);
+  // Пока грузится период, переключатель держит прежнее число — не мигает при листании.
+  const lastDone = useRef(0);
+  if (listAll !== null) lastDone.current = doneCount(listAll);
+  const hiddenDone = lastDone.current;
 
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
   const occupancy = useMemo(() => dayOccupancy(day), [day]);
@@ -639,7 +642,7 @@ export function HallClient({
                   </TabsList>
                 }
                 aside={
-                  <div className="ml-auto flex flex-wrap items-end justify-end gap-1">
+                  <div className="ml-auto flex flex-wrap items-end justify-end gap-2">
                     {view === "list" && <DoneToggle count={hiddenDone} pressed={showDone} onChange={setShowDone} />}
                     <OverviewToggle
                       open={overviewOpen}

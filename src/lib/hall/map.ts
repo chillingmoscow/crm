@@ -21,8 +21,8 @@ export type HallGuest = {
    * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
    * ни визита в Notion (миграция 475); `visits` — только наши визиты. `status` — статус гостя
    * в активном заведении (миграция 481); null — визитов нет или ещё не посчитан. `brief` —
-   * выжимка портрета гостя в активном заведении (миграция 489) для подсказки «Любимый стол 5 ·
-   * Обычно: …»; null — портрета нет или ещё не посчитан.
+   * выжимка портрета гостя в активном заведении (миграция 489) для подсказки «Обычно: …»;
+   * null — портрета нет или ещё не посчитан.
    */
   stats: {
     visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean;
@@ -37,7 +37,7 @@ export type HallGuest = {
   prefs: GuestPref[];
   /** Номера машин гостя (с правом на подробности). */
   cars: string[];
-  /** Любимые столы заведения: от двух визитов, чаще — первыми. */
+  /** Любимые столы заведения по чекам и резервам (498): от двух визитов, до трёх, чаще — первыми. */
   favTableIds: string[];
   /** Фото гостя (постоянный адрес `/api/media`); только с правом на базу гостей (`withGuestExtras`). */
   photoUrl: string | null;
@@ -51,9 +51,10 @@ export type HallGuest = {
 
 /**
  * Выжимка портрета гостя (`crm_guest_portrait_brief`, миграция 489): до трёх позиций, которые
- * гость обычно заказывает, до трёх любимых категорий и код самого частого стола.
+ * гость обычно заказывает, и до трёх любимых категорий. Стол из выжимки экран не берёт:
+ * любимые столы — только `favTableIds` (498).
  */
-export type GuestBrief = { items: string[]; loves: string[]; table: string | null };
+export type GuestBrief = { items: string[]; loves: string[] };
 
 export { firstName } from "./guest-name.ts";
 export type GuestHit = HallGuest & {
@@ -160,30 +161,26 @@ export function guestVisitsText(stats: Pick<HallGuest["stats"], "visits" | "isNe
 const briefNames = (v: unknown): string[] =>
   strs(v).map((x) => x.trim()).filter(Boolean).slice(0, 3);
 
-/** Выжимка портрета из статистики гостя; пустая (ни позиций, ни стола) — null. */
+/** Выжимка портрета из статистики гостя; пустая (ни позиций, ни категорий) — null. */
 export function mapBrief(raw: unknown): GuestBrief | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const b = obj(raw);
   const items = briefNames(b.items);
   const loves = briefNames(b.loves);
-  const t = typeof b.table === "string" ? b.table.trim() : typeof b.table === "number" ? String(b.table) : "";
-  const table = t || null;
-  if (!items.length && !loves.length && !table) return null;
-  return { items, loves, table };
+  if (!items.length && !loves.length) return null;
+  return { items, loves };
 }
 
 /**
- * Подсказка о госте одной строкой в «Резервах» (поиск гостя, окно посадки, панель резерва):
- * «Любимый стол 5 · Обычно: Кальян / Классика, Молочный улун». Из выжимки портрета — по
- * чекам Quick Resto и резервам; нет ни стола, ни позиций — null (строку не показываем).
+ * Подсказка о госте в «Резервах», по строке на факт: «Любимые столы 3, V1» (`favCodes` — из
+ * `favTableIds`, одно правило с шагом «Стол», миграция 498) и «Обычно: …» из выжимки портрета.
+ * Нечего сказать — пустой список.
  */
-export function guestBriefText(brief: GuestBrief | null | undefined): string | null {
-  if (!brief) return null;
-  const parts = [
-    brief.table ? `Любимый стол ${brief.table}` : null,
-    brief.items.length ? `Обычно: ${brief.items.join(", ")}` : null,
+export function guestBriefLines(brief: GuestBrief | null | undefined, favCodes: readonly string[] = []): string[] {
+  return [
+    favCodes.length ? `${favCodes.length > 1 ? "Любимые столы" : "Любимый стол"} ${favCodes.join(", ")}` : null,
+    brief?.items.length ? `Обычно: ${brief.items.join(", ")}` : null,
   ].filter((x): x is string => !!x);
-  return parts.length ? parts.join(" · ") : null;
 }
 
 /**

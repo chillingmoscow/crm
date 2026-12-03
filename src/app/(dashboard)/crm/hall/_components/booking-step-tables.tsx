@@ -20,8 +20,8 @@ import { cn } from "@/lib/utils";
 import { firstName } from "./table-card";
 
 /**
- * Шаг «Стол»: свободные на весь промежуток столы (любимый и «по размеру» —
- * сверху), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
+ * Шаг «Стол»: свободные на весь промежуток столы (любимые гостя и «по размеру» —
+ * сверху, зал с любимым столом — первым), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
  * отметить несколько. Если один стол гостей не вмещает — пары соседних.
  * Неподходящие — свёрнуты под «Не подходят · N» с причиной. Строки разложены
  * по залам. Для мероприятия (несколько столов) можно отметить и «Не подходят»,
@@ -111,7 +111,7 @@ export function BookingStepTables({
             {[0, 1, 2].map((i) => <Skeleton key={i} className="h-[62px] w-full rounded-[10px]" />)}
           </div>
         ) : ranking.fit.length > 0 ? (
-          <ByHall rows={fitRows} halls={halls}>
+          <ByHall rows={fitRows} halls={halls} favouriteFirst>
             {(row) => (
               <FitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
             )}
@@ -169,14 +169,15 @@ export function BookingStepTables({
 }
 
 /** Строки столов подгруппами по залам; подпись зала — когда залов в заведении больше одного. */
-function ByHall<T extends { table: HallTable }>({
-  rows, halls, children,
+function ByHall<T extends { table: HallTable; favouriteRank?: number | null }>({
+  rows, halls, children, favouriteFirst = false,
 }: {
   rows: readonly T[];
   halls: readonly { id: string; name: string; sortOrder: number }[];
   children: (row: T) => ReactNode;
+  favouriteFirst?: boolean;
 }) {
-  const groups = groupByHall(rows, halls);
+  const groups = groupByHall(rows, halls, { favouriteFirst });
   const titled = halls.length > 1;
   return (
     <div className="flex flex-col gap-4">
@@ -346,6 +347,11 @@ function FriendMark({ friend }: { friend: FriendInHall }) {
   );
 }
 
+/** Каким по счёту любимым столом гостя идёт этот. */
+function FavouriteMark({ rank }: { rank: number }) {
+  return <StatusBadge tone="info">любимый №{rank}</StatusBadge>;
+}
+
 function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; onClick: () => void; friend?: FriendInHall }) {
   const t = row.table;
   return (
@@ -370,7 +376,7 @@ function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; o
       aside={
         <span className="flex shrink-0 flex-wrap justify-end gap-1">
           {friend && <FriendMark friend={friend} />}
-          {row.favourite && <StatusBadge tone="info">любимый стол</StatusBadge>}
+          {row.favouriteRank !== null && <FavouriteMark rank={row.favouriteRank} />}
           {row.fit === "sized" && <StatusBadge tone="success">по размеру</StatusBadge>}
           {row.fit === "crowded" && <StatusBadge tone="warning">тесно</StatusBadge>}
           {row.fit === "roomy" && <StatusBadge tone="neutral">большой стол</StatusBadge>}
@@ -430,7 +436,14 @@ function UnfitTableRow({ row, reservations, friend, on, onClick }: {
       code={t.code}
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
       sub={`${guestsOf(t)} · ${unfitText(row, reservations)}`}
-      aside={friend ? <FriendMark friend={friend} /> : undefined}
+      aside={
+        friend || row.favouriteRank !== null ? (
+          <span className="flex shrink-0 flex-wrap justify-end gap-1">
+            {friend && <FriendMark friend={friend} />}
+            {row.favouriteRank !== null && <FavouriteMark rank={row.favouriteRank} />}
+          </span>
+        ) : undefined
+      }
     />
   );
 }

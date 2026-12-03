@@ -85,7 +85,7 @@ test("rank: favourite first, then sized, crowded, roomy; busy/small/console/vip 
   const rs = [res("r5", ["t5"], 19 * 60, 120, { state: "seated" })];
   const r = rankTables(tables, rs, { ...q({ partySize: 3 }), nowMin: 19 * 60 + 30 }, ["t3"]);
   assert.deepEqual(r.fit.map((x) => x.table.code), ["3", "2", "8", "1"]);
-  assert.equal(r.fit[0].favourite, true);
+  assert.equal(r.fit[0].favouriteRank, 1);
   assert.deepEqual(r.fit.map((x) => x.fit), ["roomy", "sized", "crowded", "roomy"]);
   assert.deepEqual(r.unfit.map((x) => [x.table.code, x.reason]), [["4", "small"], ["5", "busy"]]);
   assert.deepEqual(r.unfit[1].busy, { reservationId: "r5", from: 19 * 60, to: 21 * 60, overstay: false });
@@ -94,6 +94,31 @@ test("rank: favourite first, then sized, crowded, roomy; busy/small/console/vip 
   const wants = rankTables([table("1", { console: "ps5" }), table("2"), table("3", { isVip: true })], [], q({ console: true }));
   assert.deepEqual(wants.fit.map((x) => x.table.code), ["1"]);
   assert.deepEqual(wants.unfit.map((x) => x.reason), ["no_console", "no_console"]);
+});
+
+test("favourite rank: guest's order, only tables that seat the party; busy keeps the mark", () => {
+  const tables = [
+    table("1", { comfortGuests: 2, maxGuests: 2 }),
+    table("2"),
+    table("3"),
+    table("4"),
+  ];
+  const favs = ["t1", "t2", "t3"];
+  const r = rankTables(tables, [res("x", ["t3"], 20 * 60, 60)], q({ partySize: 4 }), favs);
+  // Любимый на 2 места при 4 гостях — без метки, номера остальных не сдвигаются.
+  assert.deepEqual(r.fit.map((x) => [x.table.code, x.favouriteRank]), [["2", 2], ["4", null]]);
+  assert.deepEqual(r.unfit.map((x) => [x.table.code, x.reason, x.favouriteRank]), [["1", "small", null], ["3", "busy", 3]]);
+  // Двое — все три подходят, по порядку любимых.
+  const two = rankTables(tables, [], q({ partySize: 2 }), ["t3", "t1", "t2"]);
+  assert.deepEqual(two.fit.map((x) => [x.table.code, x.favouriteRank]), [["3", 1], ["1", 2], ["2", 3], ["4", null]]);
+});
+
+test("halls: the hall of the best favourite goes first only when asked", () => {
+  const halls = [{ id: "h1", name: "A", sortOrder: 1 }, { id: "h2", name: "B", sortOrder: 2 }, { id: "h3", name: "C", sortOrder: 3 }];
+  const row = (code: string, hallId: string, favouriteRank: number | null) => ({ table: table(code, { hallId }), favouriteRank });
+  const rows = [row("5", "h3", 1), row("3", "h2", 2), row("1", "h1", null)];
+  assert.deepEqual(groupByHall(rows, halls, { favouriteFirst: true }).map((g) => g.hall.id), ["h3", "h2", "h1"]);
+  assert.deepEqual(groupByHall(rows, halls).map((g) => g.hall.id), ["h1", "h2", "h3"]);
 });
 
 test("rank: next booking and tight gap", () => {

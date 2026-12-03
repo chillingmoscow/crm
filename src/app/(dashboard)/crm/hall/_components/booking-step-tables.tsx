@@ -305,7 +305,7 @@ function RowShell({
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5 font-semibold">{title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+        <span className="block break-words text-xs text-muted-foreground">{sub}</span>
       </span>
       {aside}
       {!disabled && (

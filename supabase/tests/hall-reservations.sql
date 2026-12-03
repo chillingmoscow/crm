@@ -168,16 +168,16 @@ declare r jsonb;g uuid;x jsonb;l1 uuid;l2 uuid;l3 uuid;begin
  if (pg_temp.cmd('seat',(r->>'id')::uuid,'{}')->>'lateMin')::integer is distinct from 0 then raise exception 'Seat within 15 minutes recorded lateness';end if;
  if (select late_min from public.reservations where id=(r->>'id')::uuid) is distinct from 0 then raise exception 'Seat within 15 minutes stored lateness';end if;
  g:=pg_temp.guest_of((r->>'id')::uuid);
- if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":0,"avgLate":0,"noshow":0,"cancel":0}'::jsonb then raise exception 'Stats count a 12-minute arrival: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',r->>'id','{}'),'Бронь уже');
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-array['lastVisit','isNew','status','brief']<>'{"visits":1,"late":0,"avgLate":0,"noshow":0,"cancel":0}'::jsonb then raise exception 'Stats count a 12-minute arrival: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',r->>'id','{}'),'Резерв уже');
  -- 23 minutes, the hostess confirms «Опоздали на 23 мин»: recorded, in the answer, stats and audit.
  r:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Really late'),'startsAt',now()-interval '23 minutes','durationMin',120,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('L1')),'channel','call'));
  l1:=(r->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',l1,'{"late":"yes"}'),'Проверьте поля брони');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',l1,'{"late":"yes"}'),'Проверьте поля резерва');
  if (pg_temp.cmd('seat',l1,'{"late":true}')->>'lateMin')::integer is distinct from 23 then raise exception 'Confirmed lateness missing from the seat answer';end if;
  if (select late_min||'/'||(arrived_at=now()) from public.reservations where id=l1)<>'23/true' then raise exception 'Confirmed lateness not stored';end if;
  g:=pg_temp.guest_of(l1);
- if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":1,"avgLate":23,"noshow":0,"cancel":0}'::jsonb then raise exception 'Late stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-array['lastVisit','isNew','status','brief']<>'{"visits":1,"late":1,"avgLate":23,"noshow":0,"cancel":0}'::jsonb then raise exception 'Late stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
  if (public.crm_guest_search(current_setting('test.va')::uuid,'QA Really late')->0->'stats'->>'late')::integer is distinct from 1 then raise exception 'crm_guest_search lost stats';end if;
  select details into x from public.audit_logs where entity_id=l1 and action_code='crm.reservation.seated';
  if x->'after'->>'late_min'<>'23' or x?'onTime' then raise exception 'Confirmed lateness audit: %',x;end if;
@@ -267,10 +267,10 @@ declare d date:=current_setting('test.d')::date;c1 uuid;c2 uuid;c3 uuid;g uuid;b
  -- The freed slot can be booked again.
  perform pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Replacement'),'startsAt',pg_temp.at(d,'17:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('5')),'channel','call'));
  -- No-show only once the booking has started.
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','no_show',c3,'{}'),'Неявку можно отметить после начала брони');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','no_show',c3,'{}'),'Неявку можно отметить после начала резерва');
  update public.reservations set starts_at=now()-interval '1 minute' where id=c3;
  perform pg_temp.cmd('no_show',c3,'{}');
- if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":0,"late":0,"avgLate":0,"noshow":1,"cancel":1}'::jsonb then raise exception 'Cancel stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-array['lastVisit','isNew','status','brief']<>'{"visits":0,"late":0,"avgLate":0,"noshow":1,"cancel":1}'::jsonb then raise exception 'Cancel stats wrong: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
  raise notice 'PASS: cancel needs cancel right; update is not a cancellation';
 end $$;
 
@@ -283,7 +283,7 @@ declare r jsonb;g uuid;begin
  r:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('6')),'partySize',3,'guest',jsonb_build_object('name','QA Walker')));
  if (select state||'/'||channel||'/'||late_min||'/'||duration_min||'/'||(starts_at=now() and arrived_at=now()) from public.reservations where id=(r->>'id')::uuid)<>'seated/walk_in/0/90/true' then raise exception 'Walk-in stored wrong: %',(select to_jsonb(x) from public.reservations x where id=(r->>'id')::uuid);end if;
  g:=pg_temp.guest_of((r->>'id')::uuid);
- if private.crm_guest_stats(current_setting('test.a')::uuid,g)-'lastVisit'<>'{"visits":1,"late":0,"avgLate":0,"noshow":0,"cancel":0}'::jsonb then raise exception 'Walk-in stats wrong';end if;
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-array['lastVisit','isNew','status','brief']<>'{"visits":1,"late":0,"avgLate":0,"noshow":0,"cancel":0}'::jsonb then raise exception 'Walk-in stats wrong';end if;
  -- Without a following booking the walk-in gets 3 hours; without a guest it stays anonymous.
  r:=pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('2')),'partySize',2));
  if (select duration_min::text||'/'||coalesce(guest_id::text,'none') from public.reservations where id=(r->>'id')::uuid)<>'180/none' then raise exception 'Anonymous walk-in wrong';end if;
@@ -319,7 +319,7 @@ do $$
 declare d date:=current_setting('test.d')::date;e uuid;t uuid;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  e:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Next week'),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('1')),'channel','call'))->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',e,'{}'),'Рано отмечать приход: бронь на '||to_char(d,'DD.MM')||' 16:00');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',e,'{}'),'Рано отмечать приход: резерв на '||to_char(d,'DD.MM')||' 16:00');
  t:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Tonight'),'startsAt',now()+interval '4 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',t,'{}'),'Рано отмечать приход');
  raise notice 'PASS: seat time window';
@@ -336,7 +336,7 @@ declare d date:=current_setting('test.d')::date;w jsonb;c jsonb;s uuid;g uuid;be
  c:=pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('id',g),'startsAt',pg_temp.at(d,'16:00'),'durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('3')),'channel','call'));
  if not exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,(select business_date from public.reservations where id=(c->>'id')::uuid))->'reservations')x where x->>'id'=c->>'id') then raise exception 'Booking missing from its own hall day';end if;
  perform pg_temp.cmd('revert',(c->>'id')::uuid,'{}');
- if private.crm_guest_stats(current_setting('test.a')::uuid,g)<>'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'::jsonb then raise exception 'Voided counted in stats: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
+ if private.crm_guest_stats(current_setting('test.a')::uuid,g)-array['isNew','status','brief']<>'{"visits":0,"late":0,"avgLate":0,"noshow":0,"cancel":0,"lastVisit":null}'::jsonb then raise exception 'Voided counted in stats: %',private.crm_guest_stats(current_setting('test.a')::uuid,g);end if;
  if exists(select 1 from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,(select business_date from public.reservations where id=(c->>'id')::uuid))->'reservations')x where x->>'id'=c->>'id') then raise exception 'Voided booking shown in the hall';end if;
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',c->>'id','{}'),'Отменить можно');
  -- Seat → revert by another user is refused; by the author within 5 minutes it restores the booking.
@@ -843,7 +843,7 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  perform pg_temp.cmd('cancel',x,'{}');
  delete from public.role_permissions rp using public.permissions p,public.user_venue_roles uvr
   where rp.permission_id=p.id and p.code='crm.cancel_reservation' and rp.role_id=uvr.role_id and uvr.user_id=current_setting('test.m')::uuid and uvr.venue_id=v;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',x,'{}'),'Нет права отменять брони');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',x,'{}'),'Нет права отменять резервы');
  if (select state from public.reservations where id=x)<>'cancelled' then raise exception 'Undo without the right changed the booking';end if;
  perform pg_temp.as_user(current_setting('test.u'));
  raise notice 'PASS: cancel and no-show undo';
@@ -944,7 +944,7 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y5')),'partySize',2)),'Стол Y5 ещё занят');
 
  -- The booking: no «Пришли», no «Изменить»; cancel and no-show work, and undo returns it.
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',bk,'{}'),'Бронь была на');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',bk,'{}'),'Резерв был на');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',bk,'{"partySize":3}'),'Этот день уже прошёл');
  perform pg_temp.cmd('cancel',bk,'{"reason":"Не дозвонились"}');
  if (select state from public.reservations where id=bk)<>'cancelled' then raise exception 'Past-day booking not cancelled';end if;
@@ -1140,8 +1140,8 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  insert into public.venues(account_id,name)values(ac,'QA foreign hall venue')returning id into vc;
  insert into private.crm_guests(account_id,venue_id,local_data)values(ac,vc,'{"name":"QA Foreign guest"}')returning id into gc;
  -- A reservation of the other venue, even by its own id.
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',rb,'{"partySize":3}'),'Бронь недоступна');
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',rb,'{}'),'Бронь недоступна');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',rb,'{"partySize":3}'),'Резерв недоступен');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','cancel',rb,'{}'),'Резерв недоступен');
  perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,1,gen_random_uuid(),%L)',vb,'update',rb,'{"partySize":3}'),'Заведение изменилось или недоступно');
  perform pg_temp.fails(format('select public.crm_hall_day(%L,null)',vb),'Заведение изменилось или недоступно');
  -- A table of the other venue: neither in a new booking nor in a move.

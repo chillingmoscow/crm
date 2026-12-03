@@ -1,4 +1,5 @@
-import { rankTables, type TableRanking, type TimeOption } from "./booking.ts";
+import { rankTables, type FitRow, type TableRanking, type TimeOption } from "./booking.ts";
+import { tableFit } from "./capacity.ts";
 import { formatTimer, seatedTimer } from "./card.ts";
 import { tableBounds } from "./table-period.ts";
 import type { GuestPrefKind } from "./map.ts";
@@ -134,9 +135,15 @@ export function moveRanking(
 ): TableRanking {
   const p = tableBounds(r, nowMin);
   const durationMin = r.state === "seated" ? Math.max(1, p.to - p.from) : p.to - p.from;
-  return rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
+  const ranking = rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
     startMin: p.from, durationMin, partySize: r.partySize, console: wants.console, vip: wants.vip, nowMin,
   }, favTableIds);
+  // Сидящих можно подсадить и за занятый стол (499): такие столы — в конце, с пометкой.
+  if (r.state !== "seated") return ranking;
+  const shared: FitRow[] = ranking.unfit.flatMap((u) => u.reason !== "busy" ? [] : [{
+    table: u.table, nextStartMin: null, favourite: false, fit: tableFit(u.table, r.partySize), tight: false, shared: u.busy,
+  }]);
+  return { ...ranking, fit: [...ranking.fit, ...shared], unfit: ranking.unfit.filter((u) => u.reason !== "busy") };
 }
 
 /**

@@ -51,6 +51,8 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   alert: "warning" | "danger" | null;
   /** Бронь в теле: сидят — текущая, ждём / скоро — ближайшая. */
   main: R | null;
+  /** Остальные компании за этим столом (499): сидят вместе с `main`. */
+  others: R[];
   /** Бронь нижней строки «Дальше …». */
   following: R | null;
   timer: SeatedTimer | null;
@@ -134,6 +136,7 @@ export function tableCard<R extends HallReservation>(
     tone: statusTone(state.status),
     alert: null,
     main: null,
+    others: [],
     following: null,
     timer: null,
     waitText: null,
@@ -146,6 +149,7 @@ export function tableCard<R extends HallReservation>(
     return { ...base, kind: "closed", label: statusLabel("closed", 0), cashier: null };
   }
 
+  const others = (main: R) => (state.seated as R[]).filter((r) => r.id !== main.id);
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
 
   if (current?.carriedFrom) {
@@ -157,6 +161,7 @@ export function tableCard<R extends HallReservation>(
       tone: "warning",
       alert: "warning",
       main: current,
+      others: others(current),
       following: next,
       waitText: `с ${d}.${m}, ${formatClock(current.arrivedMin ?? current.startMin)}`,
     };
@@ -172,6 +177,7 @@ export function tableCard<R extends HallReservation>(
       tone: "warning",
       alert: "warning",
       main,
+      others: main.state === "seated" ? others(main) : [],
       following: booked.find((r) => r !== main) ?? null,
       waitText: main.state === "seated"
         ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
@@ -184,7 +190,7 @@ export function tableCard<R extends HallReservation>(
     const label = statusLabel(state.status, Math.abs(minutes));
     return {
       ...base, kind: "seated", label, alert: alertOf(base.tone),
-      main: current, following: next, timer: seatedTimer(current, nowMin),
+      main: current, others: others(current), following: next, timer: seatedTimer(current, nowMin),
     };
   }
 

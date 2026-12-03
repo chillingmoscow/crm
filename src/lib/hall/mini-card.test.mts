@@ -70,15 +70,17 @@ test("move seated guests: new tables are checked from now, so a table freed duri
     res("n", { tableIds: ["t3"], startMin: 21 * 60 }),
   ];
   const out = moveRanking(tables, rs, r, 20 * 60 + 30);
-  assert.deepEqual(out.fit.map((f) => f.table.code), ["2"]);
-  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.reason]), [["3", "busy"], ["4", "small"]]);
-  // Засиделись до 22:40: стол нужен с «сейчас»; бронь стола 3 в 21:00 уже идёт — занят.
+  assert.deepEqual(out.fit.map((f) => [f.table.code, !!f.shared]), [["2", false], ["3", true]]);
+  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.reason]), [["4", "small"]]);
+  // Засиделись до 22:40: стол нужен с «сейчас»; бронь стола 3 в 21:00 уже идёт — только вместе.
   const late = moveRanking(tables, rs, r, 22 * 60 + 40);
-  assert.deepEqual(late.fit.map((f) => f.table.code), ["2"]);
+  assert.deepEqual(late.fit.map((f) => [f.table.code, !!f.shared]), [["2", false], ["3", true]]);
   // Стол, за которым засиделись другие гости, занят и сейчас.
   const over = res("o", { tableIds: ["t2"], state: "seated", startMin: 17 * 60, arrivedMin: 17 * 60, durationMin: 120 });
   const busy = moveRanking(tables, [r, over, rs[2]], r, 20 * 60 + 30);
-  assert.deepEqual(busy.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"], ["3", "busy"], ["4", "small"]]);
+  // 499: сидящих можно подсадить и туда — занятые столы в конце списка с пометкой `shared`.
+  assert.deepEqual(busy.fit.map((f) => [f.table.code, !!f.shared]), [["2", true], ["3", true]]);
+  assert.deepEqual(busy.unfit.map((u) => [u.table.code, u.reason]), [["4", "small"]]);
   // Бронь (ещё не пришли) — на всё её время.
   const booked = res("b", { startMin: 21 * 60 + 30, durationMin: 120, partySize: 2 });
   assert.deepEqual(moveRanking(tables, [booked, ...rs.slice(1)], booked, 17 * 60).unfit.map((u) => [u.table.code, u.reason]), [["3", "busy"]]);
@@ -107,8 +109,9 @@ test("move picker counts other tables the way the database does (stints)", () =>
   const early = res("e", { tableIds: ["t2"], state: "seated", startMin: 21 * 60, arrivedMin: 20 * 60 + 15, durationMin: 120,
     stints: [{ tableId: "t2", fromMin: 20 * 60 + 15, toMin: 23 * 60, current: true }] });
   const seatedMove = moveRanking(tables, [r, early], r, 20 * 60 + 30);
-  assert.deepEqual(seatedMove.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"]]);
-  assert.deepEqual(seatedMove.unfit[0].busy, { reservationId: "e", from: 20 * 60 + 15, to: 23 * 60, overstay: false });
+  const shared = seatedMove.fit.find((f) => f.shared)!;
+  assert.equal(shared.table.code, "2");
+  assert.deepEqual(shared.shared, { reservationId: "e", from: 20 * 60 + 15, to: 23 * 60, overstay: false });
 
   // Бронь на 20:00, гости опаздывают, сейчас 20:30. Стол 3: гости ушли в 20:15 — свободен.
   const late = res("b", { startMin: 20 * 60, durationMin: 120, tableIds: ["t1"],
@@ -117,7 +120,7 @@ test("move picker counts other tables the way the database does (stints)", () =>
     stints: [{ tableId: "t3", fromMin: 18 * 60, toMin: 20 * 60 + 15, current: true }] });
   const bookedMove = moveRanking(tables, [late, left, early], late, 20 * 60 + 30);
   assert.deepEqual(bookedMove.fit.map((f) => f.table.code), ["3"]);
-  // …а стол 2, где гости уже сидят раньше своей брони, — занят.
+  // …а стол 2, где гости уже сидят раньше своей брони, — занят (резерв туда не переносят).
   assert.deepEqual(bookedMove.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"]]);
 });
 
@@ -127,7 +130,7 @@ test("overstaying guests: the table is busy now, shown without a made-up end", (
   const over = res("o", { tableIds: ["t9"], state: "seated", startMin: 14 * 60 + 36, arrivedMin: 14 * 60 + 36, durationMin: 120,
     stints: [{ tableId: "t9", fromMin: 14 * 60 + 36, toMin: 16 * 60 + 36, current: true }] });
   const out = moveRanking(tables, [r, over], r, 17 * 60 + 58);
-  assert.deepEqual(out.unfit.map((u) => u.busy), [{ reservationId: "o", from: 14 * 60 + 36, to: 17 * 60 + 58, overstay: true }]);
+  assert.deepEqual(out.fit.map((f) => f.shared), [{ reservationId: "o", from: 14 * 60 + 36, to: 17 * 60 + 58, overstay: true }]);
 });
 
 test("moved overstaying guests still hold their new table (stint reported up to now)", () => {
@@ -137,7 +140,7 @@ test("moved overstaying guests still hold their new table (stint reported up to 
   const moved = res("o", { tableIds: ["t2"], state: "seated", startMin: 15 * 60, arrivedMin: 15 * 60, durationMin: 120,
     stints: [{ tableId: "t2", fromMin: 18 * 60, toMin: 18 * 60, current: true, overstay: true }], tableSinceMin: { t2: 18 * 60 } });
   const out = moveRanking(tables, [r, moved], r, 18 * 60);
-  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.busy?.overstay]), [["2", true]]);
+  assert.deepEqual(out.fit.map((f) => [f.table.code, f.shared?.overstay]), [["2", true]]);
 });
 
 test("edit: kept tables keep their period, new tables are taken from now", () => {
@@ -168,7 +171,7 @@ test("overstay comes from the server: a lagging device clock does not invent an 
   const over = res("o", { tableIds: ["t9"], state: "seated", startMin: 14 * 60, arrivedMin: 14 * 60, durationMin: 120,
     stints: [{ tableId: "t9", fromMin: 14 * 60, toMin: 18 * 60, current: true, overstay: true }] });
   const out = moveRanking(tables, [r, over], r, 17 * 60 + 58);
-  assert.deepEqual(out.unfit.map((u) => u.busy), [{ reservationId: "o", from: 14 * 60, to: 18 * 60, overstay: true }]);
+  assert.deepEqual(out.fit.map((f) => f.shared), [{ reservationId: "o", from: 14 * 60, to: 18 * 60, overstay: true }]);
 });
 
 test("edit to another day: kept tables keep their since as the same moment", () => {

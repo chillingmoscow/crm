@@ -197,3 +197,23 @@ test("closed table ignores an order", () => {
   const c = tableCard(table("t1", { closedToday: true }), [], 1215, true, false, order());
   assert.equal(c.kind, "closed");
 });
+
+test("several parties at one table: the first in the body, the rest listed", () => {
+  const a = res({ id: "a", state: "seated", startMin: 1200, arrivedMin: 1200 });
+  const b = res({ id: "b", state: "seated", startMin: 1190, arrivedMin: 1215 });
+  const c = res({ id: "c", state: "seated", startMin: 1220, arrivedMin: 1220 });
+  const card = tableCard(table(), [c, b, a], 1230, true);
+  assert.equal(card.kind, "seated");
+  assert.equal(card.main?.id, "a");
+  assert.deepEqual(card.others.map((r) => r.id), ["b", "c"]);
+  assert.deepEqual(tableCard(table(), [a], 1230, true).others, []);
+  assert.deepEqual(tableCard(table(), [res({ startMin: 1240 })], 1230, true).others, []);
+});
+
+test("left open from yesterday plus today's party: both are on the card", () => {
+  const old = res({ id: "old", state: "seated", startMin: -200, arrivedMin: -200, carriedFrom: "2026-11-28" });
+  const today = res({ id: "new", state: "seated", startMin: 1200, arrivedMin: 1200 });
+  const card = tableCard(table(), [today, old], 1230, true);
+  assert.equal(card.main?.id, "old");
+  assert.deepEqual(card.others.map((r) => r.id), ["new"]);
+});

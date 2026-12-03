@@ -7,7 +7,9 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { unwrapAction } from "@/lib/actions/result";
 import { venueBusinessDateNow } from "@/lib/hall/venue-clock";
 import { validDate } from "@/lib/sales/time";
+import { asLooseDb } from "@/lib/supabase/loose";
 import {
+  createClient,
   getCachedActiveVenueId,
   getCachedPermissionChecker,
   getCachedUser,
@@ -60,6 +62,11 @@ export default async function HallPage({
       : null;
     bookingGuest = (found?.ok ? found.data.find((g) => g.id === query.guest!.toLowerCase()) : undefined) ?? "missing";
   }
+  // На станции права из набора есть у каждого с доступом к ней, а удаление смотрит ещё и на
+  // должность — это знает только база (497). Ошибка или старая база — пункта нет.
+  const canDelete = can("crm.delete_reservations")
+    ? (await asLooseDb(await createClient()).rpc("crm_can_delete_reservations", { p_venue: venueId })).data === true
+    : false;
   return (
     <HallClient
       key={venueId}
@@ -72,7 +79,7 @@ export default async function HallPage({
       initialShowDone={parseHallShowDone(store.get(HALL_DONE_COOKIE)?.value)}
       canEditTables={Boolean(can("org.manage_venues"))}
       canViewGuests={Boolean(can("crm.view_guests"))}
-      canDelete={Boolean(can("crm.delete_reservations"))}
+      canDelete={canDelete}
       bookingGuest={bookingGuest}
     />
   );

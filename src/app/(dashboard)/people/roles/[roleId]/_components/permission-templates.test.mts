@@ -86,3 +86,10 @@ test("templateDiff не считает расхождением право, ко
   const id: TemplateId = "hostess";
   assert.deepEqual(templateDiff(id, templateCodes(id, available), available), []);
 });
+
+test("кто по шаблону отменяет резервы, тот и удаляет (миграция 497)", () => {
+  for (const t of PERMISSION_TEMPLATES) {
+    const codes = templateCodes(t.id, ALL);
+    assert.equal(codes.has("crm.delete_reservations"), codes.has("crm.cancel_reservation"), t.id);
+  }
+});

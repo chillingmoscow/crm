@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner";
 import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import {
-  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, Quote, ArrowLeftRight,
+  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
@@ -18,16 +18,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatPhoneDisplay } from "@/lib/format/phone";
-import { pluralRu } from "@/lib/format/plural";
-import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import { isEvent, type EventTerms } from "@/lib/hall/event";
 import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
-import { friendLine, friendsInHall } from "@/lib/hall/friends";
 import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
-import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { seatedSummary } from "@/lib/hall/mini-card";
 import { hookahMixText } from "@/lib/hall/hookah";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
@@ -35,6 +32,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
+import { GuestFacts } from "./guest-facts";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
@@ -114,8 +112,7 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
             <DrawerSection title="Гость">
               <GuestBlock guest={guest} r={r} onOpenGuest={onOpenGuest} />
             </DrawerSection>
-            <WhatToKnow guest={guest} r={r} />
-            {(hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
+            <GuestFacts guest={guest} reservationId={r.id} />
             {day.canSeeDetails && <ReservationNotes r={r} guestId={guest.id} />}
           </>
         ) : attach ? (
@@ -127,7 +124,6 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
             value={attach.value}
             onChange={attach.onChange}
             onContinue={() => {}}
-            tables={day.tables}
           />
         ) : (
           <DrawerSection title="Гость">
@@ -169,8 +165,8 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
             <p className="break-words text-base font-semibold">{g.name}</p>
           )}
           {line && <p className="truncate text-[13px] text-muted-foreground">{line}</p>}
-          {/* В панели места больше, чем в строке поиска: подсказка переносится, а не обрезается. */}
-          <GuestBriefLine guest={g} wrap className="text-[13px]" />
+          {/* Любимые столы — ниже, в «Что важно знать». */}
+          <GuestBriefLine guest={g} favourites={false} className="text-[13px]" />
         </div>
       </div>
       <GuestChips guest={g} />
@@ -579,10 +575,6 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
   return parts.join(" · ");
 }
 
-
-
-const hasHistory = (g: HallGuest) => g.stats.visits + g.stats.noshow + g.stats.cancel > 0;
-
 /** Метки гостя: статус (кроме «Активного» и «Разового»), постоянный, Face ID, часто опаздывает, день рождения. */
 function GuestChips({ guest }: { guest: HallGuest }) {
   const chips: ReactNode[] = [];
@@ -594,95 +586,4 @@ function GuestChips({ guest }: { guest: HallGuest }) {
   if (guest.flags.birthdayToday) chips.push(<StatusBadge key="bday" tone="info" icon={<Cake />}>День рождения сегодня</StatusBadge>);
   if (!chips.length) return null;
   return <div className="-mt-1 flex flex-wrap gap-2">{chips}</div>;
-}
-
-function TagChip({ children }: { children: ReactNode }) {
-  return <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[13px]">{children}</span>;
-}
-
-/** «Что важно знать»: заметка команды и анкета метками, любимые столы. */
-function WhatToKnow({ guest, r }: { guest: HallGuest; r: HallDayReservation }) {
-  const { day, occupancy, isToday } = useHall();
-  const tables = day.tables;
-  const fav = guest.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
-  // Знакомые, которые сейчас за столами: к кому подсадить при полной посадке (только сегодня).
-  // Привычки и знакомые — подробности гостя: без права на них сервер их и не отдаёт.
-  const details = day.canSeeDetails;
-  const friends = isToday && details ? friendsInHall(guest.friendIds, r.id, occupancy, tables) : [];
-  const rows = [
-    ...guest.prefs.map((p) => ({ key: p.kind, label: PREF_LABEL[p.kind], values: p.values })),
-    ...(fav.length ? [{ key: "fav", label: "Любит сидеть", values: fav.map((t) => `${t.code} · ${t.name}`) }] : []),
-    ...(details && guest.usualTime ? [{ key: "usual", label: "Обычно бывает", values: [guest.usualTime.replace(/^обычно /, "")] }] : []),
-    ...(friends.length
-      ? [{
-          key: "friends",
-          label: "Знакомые в зале",
-          values: friends.map(friendLine),
-        }]
-      : []),
-  ];
-  if (!guest.note && rows.length === 0) return null;
-  return (
-    <DrawerSection title="Что важно знать">
-      {guest.note && (
-        <blockquote className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm">
-          <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 whitespace-pre-wrap break-words">{guest.note}</span>
-        </blockquote>
-      )}
-      {rows.length > 0 && (
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2.5">
-          {rows.map((row) => (
-            <div key={row.key} className="contents">
-              <dt className="pt-0.5 text-[13px] text-muted-foreground">{row.label}</dt>
-              <dd className="flex min-w-0 flex-wrap gap-1.5">
-                {row.values.map((v) => <TagChip key={v}>{v}</TagChip>)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </DrawerSection>
-  );
-}
-
-/** «Визиты» гостя — одна полоса: визиты, опоздания (~ среднее), неявки, отмены; ниже — последний визит. */
-function HistoryStrip({ guest }: { guest: HallGuest }) {
-  const { today } = useHall();
-  const { visits, late, avgLate, noshow, cancel } = guest.stats;
-  // Повод для разговора у стола: «О, давно не были». Визит раньше дня на экране.
-  const last = guest.lastVisit ? lastVisitText(guest.lastVisit, today) : null;
-  const cells = [
-    { key: "visits", value: visits, label: pluralRu(visits, "визит", "визита", "визитов"), warn: false },
-    {
-      key: "late", value: late,
-      label: pluralRu(late, "опоздание", "опоздания", "опозданий"),
-      // Среднее — своей строкой: в четверти панели «опоздания, ~14 мин» не помещается.
-      sub: avgLate ? `~${Math.round(avgLate)} мин` : undefined,
-      warn: guest.flags.oftenLate,
-    },
-    { key: "noshow", value: noshow, label: pluralRu(noshow, "неявка", "неявки", "неявок"), warn: noshow > 0 },
-    { key: "cancel", value: cancel, label: pluralRu(cancel, "отмена", "отмены", "отмен"), warn: false },
-  ];
-  return (
-    <DrawerSection title="Визиты">
-      <dl className="grid grid-cols-4 divide-x rounded-lg border">
-        {cells.map((c) => (
-          <div key={c.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
-            <dt className="sr-only">{c.label}</dt>
-            <dd className={cn("text-xl font-semibold leading-tight tracking-tight tabular-nums", c.warn && "text-amber-700 dark:text-amber-400")}>
-              {c.value}
-            </dd>
-            <dd aria-hidden className="text-xs leading-snug text-muted-foreground">{c.label}</dd>
-            {"sub" in c && c.sub && <dd className="text-xs leading-snug tabular-nums text-muted-foreground">{c.sub}</dd>}
-          </div>
-        ))}
-      </dl>
-      {last && (
-        <p className="text-[13px] text-muted-foreground">
-          Последний визит: <span className="text-foreground">{last}</span>
-        </p>
-      )}
-    </DrawerSection>
-  );
 }

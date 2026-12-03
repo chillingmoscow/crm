@@ -58,6 +58,7 @@ import { formatQuantityAmount, signedAmountClass } from "@/lib/format/amount";
 import { Money, formatRub } from "@/components/shared/money";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
+import { PaymentOperation, usePaymentOperation } from "./payroll-payment-operation";
 import style from "./payroll-journal.module.css";
 import formStyle from "./payroll-payment-form.module.css";
 
@@ -208,6 +209,14 @@ export function PayrollJournal({
     ),
   ), [data.payments]);
   const selectedPaid = !!selected && paidBonuses.has(selected.id);
+  // Выплата премии: из неё берутся счёт списания и состояние отправки в Adesk.
+  const selectedPayment = selected
+    ? data.payments.find((p) => p.state === "posted" && p.bonus_adjustment_id === selected.id)
+    : undefined;
+  const operationId = data.permissions.includes("payroll.view")
+    ? (selectedPayment?.transaction_id ?? null)
+    : null;
+  const operation = usePaymentOperation(operationId);
   const canWrite = data.permissions.includes("payroll.review");
   const entryLive = canWrite && !!selected && !selected.deleted_at;
   const canEditSelected = entryLive && Object.hasOwn(editTitles, selected.kind);
@@ -604,6 +613,15 @@ export function PayrollJournal({
                   Чтобы изменить сумму или удалить премию, сначала отмените её в разделе «Выплаты».
                 </p>}
                 <p className="text-sm leading-relaxed whitespace-pre-wrap">{selected.reason}</p>
+                {operationId && <PaymentOperation
+                  details={operation.details}
+                  error={operation.error}
+                  transactionId={operationId}
+                  posted
+                  sync={data.adeskSync?.find((x) => x.payment_id === selectedPayment?.id)}
+                  canRetry={data.permissions.includes("payroll.pay")}
+                  timeZone={data.timezone}
+                />}
             {selected.kind === "warning" && (
               <p className="text-sm text-muted-foreground">
                 Предупреждений за месяц:{" "}

@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
   CreatedMismatchError,
+  adeskDescription,
   adeskRelatedDate,
   decideBeforeCreate,
   isExactMatch,
@@ -23,6 +24,8 @@ type Job = {
   employees: number | null;
   months: string[] | null;
   employee_name: string | null;
+  /** Read by the worker itself: the claim does not say whether the payout is a bonus. */
+  bonus: boolean;
   bank_adesk_id: number | null;
   category_adesk_id: number | null;
   project_adesk_id: number | null;
@@ -91,7 +94,8 @@ function expenseFor(job: Job): AdeskExpense | string {
     bankAccount: Number(job.bank_adesk_id),
     category: Number(job.category_adesk_id),
     project: Number(job.project_adesk_id),
-    description: job.employee_name.trim(),
+    description: adeskDescription(job.employee_name, job.bonus),
+    employee: job.employee_name.trim(),
   };
 }
 
@@ -181,6 +185,14 @@ export async function processAdeskSync(): Promise<{ idle: boolean; synced?: bool
 
   let outcome: Outcome;
   try {
+    const payment = await db
+      .from<{ bonus_adjustment_id: string | null }>("payroll_payments")
+      .select("bonus_adjustment_id")
+      .eq("account_id", job.account_id)
+      .eq("id", job.payment_id)
+      .single();
+    if (payment.error || !payment.data) throw new Error("Не удалось прочитать выплату");
+    job.bonus = payment.data.bonus_adjustment_id != null;
     outcome = job.payment_state === "cancelled" ? await removeCancelled(token, job) : await createOrLink(token, job);
   } catch (e) {
     outcome = { state: "error", adeskId: null, error: e instanceof Error && e.message ? e.message : "Ошибка обмена с Adesk" };

@@ -113,8 +113,8 @@ export function recordedLateness(rawMin: number, confirmed: boolean | null): num
 export type BusySpan = { reservationId: string; tableId: string; from: number; to: number; overstay: boolean; current: boolean };
 
 /**
- * Когда бронь занимает стол — так же, как база (ограничение пересечений и
- * «ещё занят»): по строкам `stints` из `crm_hall_day`, а без них — по тому же
+ * Когда бронь занимает стол — так же, как база (ограничение пересечений резервов):
+ * по строкам `stints` из `crm_hall_day`, а без них — по тому же
  * правилу `tableBounds` (`table-period.ts`, зеркало `crm_hall_table_bounds`;
  * отмена и неявка стол не занимают). С `nowMin` текущий стол
  * сидящих занят и после конца брони — до «сейчас» включительно (`overstay`):

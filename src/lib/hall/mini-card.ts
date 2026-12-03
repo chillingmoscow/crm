@@ -124,8 +124,8 @@ export function extendOptions(r: HallReservation, nowMin: number | null = null):
  * столе, — по тому же правилу, что и база (`tableBounds` с since = «сейчас»:
  * сидящих — с момента пересадки, бронь, время которой идёт, — тоже). Чужая
  * занятость — по строкам базы (`busySpans`). Сидящих пересаживают сейчас: стол
- * проверяется хотя бы на минуту «сейчас», чтобы занятый сидящими (и
- * засидевшимися) не предлагался — база откажет «ещё занят». Столы самой брони
+ * проверяется хотя бы на минуту «сейчас»: занятый сидящими (и засидевшимися) —
+ * в конце списка с пометкой `shared`, пересадка туда — с вопросом (499). Столы самой брони
  * не предлагаются. `wants` — пожелания к столу (PlayStation, VIP): по умолчанию
  * не проверяются (как у «Пересадить»); перенос резерва перетаскиванием их учитывает.
  */
@@ -164,6 +164,20 @@ export function editPeriodFor(
     const b = tableBounds(facts, kept && since !== null ? dayShift(since) : since);
     return { startMin: b.from, endMin: b.to };
   };
+}
+
+/**
+ * Чья занятость мешает «Изменить» (как в базе, 499): сидящим — ничья; резерву без
+ * нового времени — не мешают те, кого уже посадили за его столы; с новым временем
+ * — все, как новому резерву. Сам резерв сюда не входит.
+ */
+export function editOccupancy<R extends HallReservation>(
+  r: HallReservation, rs: readonly R[], next: { startMin: number; durationMin: number },
+): R[] {
+  if (r.state === "seated") return [];
+  const others = rs.filter((x) => x.id !== r.id);
+  if (next.startMin !== r.startMin || next.durationMin !== r.durationMin) return others;
+  return others.filter((x) => x.state !== "seated" || !x.tableIds.some((id) => r.tableIds.includes(id)));
 }
 
 /** Что правится в «Изменить»: шаги «Когда» и «Стол» новой брони. */

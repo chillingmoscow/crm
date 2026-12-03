@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRightLeft, Check, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { errorText } from "@/lib/actions/error-text";
@@ -11,8 +12,10 @@ import { dayLabel, keepSelection, rankTables, selectionProblem, shiftDayMinutes,
 import { eventTermsInput, isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE, rebaseTerms, type EventTerms, type EventTermsDraft } from "@/lib/hall/event";
 import { dayOccupancy, type HallDay, type HallDayReservation } from "@/lib/hall/map";
 import {
-  EDIT_FIELD_LABEL, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
+  EDIT_FIELD_LABEL, editOccupancy, editPeriodFor, moveRanking, rebaseEdit, updateInput, type EditField, type EditValue,
 } from "@/lib/hall/mini-card";
+import { cashierSeatQuestion } from "@/lib/hall/open-orders";
+import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { WizardSteps } from "./booking-drawer";
@@ -21,7 +24,7 @@ import { BookingStepTables, FooterNote, SelectionSummary, TablesFooter } from ".
 import { BookingStepWhen, type WhenValue } from "./booking-step-when";
 import { loadHallDay, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
-import { firstName, guestCount, NO_GUEST } from "./table-card";
+import { firstName, guestCount, NO_GUEST, partyName } from "./table-card";
 import { useRequestKeys } from "./use-reservation-actions";
 import { takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
@@ -282,7 +285,9 @@ export function useReservationEdit({
     // стола — по правилу базы (`tableBounds`): оставшиеся столы держат свой since,
     // новые база берёт не раньше «сейчас».
     const nowDay = sameDay ? hall.nowMin : dayData.nowMin;
-    return rankTables(dayData.tables, dayOccupancy(dayData).filter((x) => x.id !== r.id), {
+    return rankTables(dayData.tables, editOccupancy(r, dayOccupancy(dayData), {
+      startMin: sameDay ? when.startMin : Number.NaN, durationMin: when.durationMin,
+    }), {
       startMin: when.startMin, durationMin: when.durationMin, partySize: when.partySize,
       console: when.console, vip: when.vip, nowMin: nowDay,
       periodFor: editPeriodFor(r, { startMin: when.startMin, durationMin: when.durationMin }, nowDay,
@@ -572,6 +577,7 @@ export function useReservationMove({
   const selected = tablesOf(day, tableIds);
   const problem = selectionProblem(selected, ranking, r.partySize);
   const noteId = useId();
+  const { confirm, dialog: sharedDialog } = useConfirm();
   const seated = r.state === "seated";
   // Новый стол база занимает не раньше «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
   const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
@@ -579,6 +585,15 @@ export function useReservationMove({
   const submit = async () => {
     if (pending || problem || !base) return;
     const ids = [...tableIds].sort();
+    // Пересадка сидящих к другой компании или к резерву — сначала спросить (499).
+    if (seated) {
+      const question = seatWarning(
+        selected.map((t) => sharedAt(t, hall.occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
+        cashierSeatQuestion(selected.map((t) => ({ code: t.code, order: hall.cashier.get(t.id) })), hall.day.timezone, "пересадить"),
+        "пересадить",
+      );
+      if (question && !(await confirm({ tone: "warning", ...question, confirmLabel: "Пересадить" }))) return;
+    }
     const revision = base.revision;
     const key = `move:${r.id}:${revision}:${ids.join(",")}`;
     setPending(true);
@@ -619,6 +634,7 @@ export function useReservationMove({
           error={error}
           emptyText="Свободных столов на это время нет."
         />
+        {sharedDialog}
       </div>
     ),
     footer: (

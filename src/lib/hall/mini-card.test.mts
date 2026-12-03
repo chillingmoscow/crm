@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  departureWindow, editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
+  departureWindow, editOccupancy, editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
 import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -255,4 +255,19 @@ test("departure window: from arrival (or the move to this table) to now or the e
   assert.equal(departureWindow(r, 1300, 9)!.initial, 1300);
   // Закрыть можно только сидящих.
   assert.equal(departureWindow(res("b"), 2100, 9), null);
+});
+
+test("edit: guests sharing the table do not block saving what does not take new time or table", () => {
+  const r = res("r", { startMin: 20 * 60, durationMin: 120 });
+  const walk = res("w", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  const other = res("o", { tableIds: ["t2"], state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  const booked = res("b", { startMin: 23 * 60 });
+  const rs = [r, walk, other, booked];
+  const same = { startMin: 20 * 60, durationMin: 120 };
+  assert.deepEqual(editOccupancy(r, rs, same).map((x) => x.id), ["o", "b"]);
+  // Новое время — поверх сидящих нельзя, как новый резерв.
+  assert.deepEqual(editOccupancy(r, rs, { startMin: 21 * 60, durationMin: 120 }).map((x) => x.id), ["w", "o", "b"]);
+  // Сидящим продлевают и меняют сведения — соседи не мешают.
+  const mine = res("m", { state: "seated", startMin: 20 * 60, arrivedMin: 20 * 60 });
+  assert.deepEqual(editOccupancy(mine, [mine, walk, booked], same), []);
 });

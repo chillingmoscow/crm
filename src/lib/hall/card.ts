@@ -234,6 +234,3 @@ export function tableCard<R extends HallReservation>(
 export function walkInMinutes(gapMin: number | null): number {
   return Math.max(30, Math.min(180, gapMin ?? 180));
 }
-
-/** Разместить без брони нельзя: до следующей брони меньше 30 минут (база откажет). */
-export const WALK_IN_MIN_GAP = 30;

@@ -6,6 +6,7 @@ import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
+import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { lateNeedsChoice } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
@@ -13,7 +14,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { SeatedResult } from "./seat-popover";
-import { firstName } from "./table-card";
+import { firstName, partyName } from "./table-card";
 
 /** «Отменить» в уведомлении: база разрешает вернуть своё действие 5 минут, кнопка живёт 15 с. */
 export const UNDO_TOAST_MS = 15_000;
@@ -184,16 +185,14 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   const cashierAsking = useRef(false);
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
     if (inFlight.current.has(r.id) || settle.current || cashierAsking.current) return false;
-    // На столе открыт заказ на кассе — посадка только после «Посадить».
-    const question = cashierSeatQuestion(tables.map((t) => ({ code: t.code, order: hall.cashier.get(t.id) })), hall.day.timezone);
+    // Стол занят другой компанией, держит резерв или открыт заказ на кассе — посадка после «Посадить».
+    const question = seatWarning(
+      tables.map((t) => sharedAt(t, hall.occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
+      cashierSeatQuestion(tables.map((t) => ({ code: t.code, order: hall.cashier.get(t.id) })), hall.day.timezone),
+    );
     if (question) {
       cashierAsking.current = true;
-      const ok = await confirm({
-        tone: "warning",
-        title: tables.length > 1 ? "Столы заняты по кассе" : `Стол ${tables[0]?.code ?? ""} занят по кассе`,
-        description: question,
-        confirmLabel: "Посадить",
-      });
+      const ok = await confirm({ tone: "warning", ...question, confirmLabel: "Посадить" });
       cashierAsking.current = false;
       if (!ok) return false;
     }
@@ -203,7 +202,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       settle.current = resolve;
       setAsking({ r, tables, onError, lateMin });
     });
-  }, [hall.nowMin, hall.cashier, hall.day.timezone, confirm, seat]);
+  }, [hall.nowMin, hall.occupancy, hall.cashier, hall.day.timezone, confirm, seat]);
 
   const finishAsk = useCallback((ok: boolean) => {
     settle.current?.(ok);

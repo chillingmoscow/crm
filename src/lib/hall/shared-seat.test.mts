@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sharedAt, sharedSeatQuestion } from "./shared-seat.ts";
+import { seatWarning, sharedAt, sharedSeatQuestion } from "./shared-seat.ts";
 import type { HallReservation } from "./types.ts";
 
 const res = (id: string, over: Partial<HallReservation> = {}): HallReservation => ({
@@ -22,7 +22,7 @@ test("question: seated parties and a held table, in plain words", () => {
   assert.equal(sharedSeatQuestion([]), null);
 });
 
-test("who is at the table: seated by arrival, nameless as «гости», own reservation left out", () => {
+test("who is at the table: seated by arrival, nameless mentioned once, own reservation left out", () => {
   const rs = [
     res("b", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 }),
     res("a", { state: "seated", arrivedMin: 18 * 60 }),
@@ -31,7 +31,10 @@ test("who is at the table: seated by arrival, nameless as «гости», own re
     res("f", { state: "finished", arrivedMin: 15 * 60, finishedMin: 16 * 60 }),
     res("o", { state: "seated", tableIds: ["t9"] }),
   ];
-  assert.deepEqual(sharedAt(T, rs, 19 * 60 + 30, name, { excludeId: "me" }), { code: "2", seated: ["Анна", "Борис", "гости"], heldAt: null });
+  assert.deepEqual(sharedAt(T, rs, 19 * 60 + 30, name, { excludeId: "me" }), { code: "2", seated: ["Анна", "Борис", "ещё гости"], heldAt: null });
+  // Две посадки без гостя — не «гости, гости».
+  const nameless = [res("x", { state: "seated", arrivedMin: 1140 }), res("y", { state: "seated", arrivedMin: 1150 })];
+  assert.deepEqual(sharedAt(T, nameless, 19 * 60 + 30, name).seated, ["гости"]);
 });
 
 test("held: a booking within 30 minutes, or before the guests would leave", () => {
@@ -42,4 +45,20 @@ test("held: a booking within 30 minutes, or before the guests would leave", () =
   // Уже ждут (опаздывают) — тоже держит; время резерва вышло — нет.
   assert.equal(sharedAt(T, [later], 21 * 60 + 20, name).heldAt, "21:00");
   assert.equal(sharedAt(T, [later], 23 * 60 + 1, name).heldAt, null);
+});
+
+test("warning before «Пришли» or a move: shared table, held table, cashier order", () => {
+  const free = { code: "2", seated: [], heldAt: null };
+  const cash = "На столе 2 открыт заказ на кассе с 18:03. Всё равно посадить?";
+  assert.equal(seatWarning([free], null), null);
+  assert.deepEqual(seatWarning([free], cash), { title: "Стол 2 занят по кассе", description: cash });
+  // Сидящие и есть тот заказ на кассе — про кассу второй раз не говорим.
+  assert.deepEqual(seatWarning([{ ...free, seated: ["Анна"] }], cash), {
+    title: "За столом 2 уже сидят", description: "Стол 2: уже сидят Анна. Всё равно посадить?",
+  });
+  assert.deepEqual(seatWarning([{ ...free, heldAt: "19:00" }], cash), {
+    title: "Стол 2 держит резерв",
+    description: "На столе 2 открыт заказ на кассе с 18:03. Стол 2 держит резерв на 19:00. Всё равно посадить?",
+  });
+  assert.equal(seatWarning([{ ...free, seated: ["Анна"] }, { code: "3", seated: [], heldAt: null }], null, "пересадить")?.title, "За столами 2, 3 уже сидят");
 });

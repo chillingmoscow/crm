@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Ban, Check, DoorOpen, UserX,
+  Armchair, Ban, Check, DoorOpen, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -411,12 +411,21 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     title: header.title,
     description: header.description,
     body: (
+      <>
       <ReservationViewBody
         r={r}
         error={error}
         attach={attachable ? { value: attach, onChange: setAttach } : null}
         onOpenGuest={openGuestCard}
       />
+      {/* Ещё компания за этот стол (499): на планшете правой кнопки нет. */}
+      {canAct && isToday && r.state === "seated" && tables[0] && !tables[0].closedToday && (
+        <Button variant="ghost" size="sm" className="-ml-3 mt-4 self-start justify-self-start text-muted-foreground" onClick={() => hall.requestSeat(tables[0].id)}>
+          <Armchair />
+          Разместить ещё гостей за стол {tables[0].code}
+        </Button>
+      )}
+      </>
     ),
     footer: viewFooter,
     dirty: false,

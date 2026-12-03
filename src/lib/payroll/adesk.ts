@@ -24,8 +24,16 @@ export type AdeskExpense = {
   bankAccount: number;
   category: number;
   project: number;
+  /** Text written to Adesk: the employee name, with «(премия)» for a bonus. */
   description: string;
+  /** Bare employee name: bank imports are recognised by it. */
+  employee: string;
 };
+
+/** A bonus is named in the description, so it can be told from the salary in Adesk. */
+export function adeskDescription(employeeName: string, bonus: boolean): string {
+  return bonus ? `${employeeName.trim()} (премия)` : employeeName.trim();
+}
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -80,7 +88,7 @@ export function isExactMatch(t: AdeskTransaction, e: AdeskExpense): boolean {
  * recipient name contains every word of the employee's name. It is never linked automatically.
  */
 export function isPossibleBankImport(t: AdeskTransaction, e: AdeskExpense): boolean {
-  const employee = [...new Set(words(e.description))];
+  const employee = [...new Set(words(e.employee))];
   if (employee.length < 2) return false;
   const recipient = new Set(words(t.contractor?.name));
   return (

@@ -9,15 +9,14 @@ import { canChangeOfficialAccount, checkingBanks } from "@/lib/payroll/official-
 import { officialPaymentLabel } from "@/lib/payroll/official";
 import { countRu } from "@/lib/format/plural";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
-import type { AdeskSync, Payment, PayrollData } from "@/lib/payroll/types";
+import type { Payment, PayrollData } from "@/lib/payroll/types";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   AlertCircle,
   Check,
-  Loader2,
   Trash2,
   ArrowUpRight,
   Landmark,
@@ -27,8 +26,6 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { TransactionHistory } from "@/components/audit/transaction-history";
 import {
   changeOfficialPaymentsAccount,
-  loadPayrollTransactionDetails,
-  retryPayrollAdeskSync,
 } from "../actions";
 import { TableBulkBar } from "@/components/shared/table";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -39,6 +36,7 @@ import { Money } from "@/components/shared/money";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { PayrollTable, type PayrollTableFilters } from "./payroll-table";
 import { PayrollEmployeeCell } from "./payroll-employee-cell";
+import { DetailRow, DetailSection, PaymentOperation, usePaymentOperation } from "./payroll-payment-operation";
 const labels = {
   date: "Дата",
   employee: "Сотрудник",
@@ -311,94 +309,10 @@ function PaymentStatus({ posted }: { posted: boolean }) {
     </StatusBadge>
   );
 }
-const ADESK_MAX_ATTEMPTS = 10;
-function AdeskStatus({
-  sync,
-  posted,
-  canRetry,
-}: {
-  sync: AdeskSync | undefined;
-  posted: boolean;
-  canRetry: boolean;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [retried, setRetried] = useState(false);
-  // Historical payouts came from Glide and are already in Adesk; tips are not mirrored.
-  if (!sync) return null;
-  const waiting = retried || ["pending", "sending"].includes(sync.state);
-  const stopped =
-    sync.state === "review" ||
-    (sync.state === "error" && sync.attempts >= ADESK_MAX_ATTEMPTS);
-  const text = waiting
-    ? "Ждёт отправки"
-    : sync.state === "synced"
-      ? posted
-        ? `Отправлена · № ${sync.adesk_id}`
-        : "Удалена из Adesk"
-      : sync.state === "review"
-        ? "Нужна проверка"
-        : stopped
-          ? "Не отправлена"
-          : "Не отправлена, повторим автоматически";
-  return (
-    <div className="py-2.5">
-      <div className="flex items-baseline justify-between gap-4">
-        <dt className="text-muted-foreground">Adesk</dt>
-        <dd className="text-right font-medium">{text}</dd>
-      </div>
-      {!waiting && sync.state !== "synced" && sync.last_error && (
-        <p className="mt-1 text-xs text-muted-foreground">{sync.last_error}</p>
-      )}
-      {!waiting && stopped && canRetry && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="mt-2"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              unwrapAction(await retryPayrollAdeskSync(sync.payment_id));
-              setRetried(true);
-              toast.success("Выплата снова отправится в Adesk в течение минуты");
-            } catch (e) {
-              toast.error(e instanceof Error ? e.message : "Не удалось повторить отправку");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy && <Loader2 className="mr-2 size-3.5 animate-spin" />}
-          Отправить снова
-        </Button>
-      )}
-    </div>
-  );
-}
-
 const monthName = (m: string) =>
   new Date(`${m}T12:00:00Z`)
     .toLocaleDateString("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" })
     .replace(" г.", "");
-
-/** Подпись и значение одной строки в панели выплаты. */
-function DetailRow({ label, children, strong = false }: { label: string; children: React.ReactNode; strong?: boolean }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 py-2.5">
-      <dt className={strong ? "font-medium" : "text-muted-foreground"}>{label}</dt>
-      <dd className={`text-right tabular-nums ${strong ? "font-semibold" : "font-medium"}`}>{children}</dd>
-    </div>
-  );
-}
-
-function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <section>
-      <h3 className="mb-1 text-xs font-medium text-muted-foreground">{title}</h3>
-      <dl className="divide-y border-y text-sm">{children}</dl>
-    </section>
-  );
-}
 
 export function PaymentDetails({
   open = true,
@@ -416,29 +330,7 @@ export function PaymentDetails({
   onClose: () => void;
   onCancel: () => void;
 }) {
-  const [details, setDetails] = useState<Extract<
-    Awaited<ReturnType<typeof loadPayrollTransactionDetails>>,
-    { ok: true }
-  >["data"] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    if (row.transactionId)
-      loadPayrollTransactionDetails(row.transactionId)
-        .then(unwrapAction)
-        .then((value) => {
-          if (active) setDetails(value);
-        })
-        .catch((e) => {
-          if (active)
-            setError(
-              e instanceof Error ? e.message : "Не удалось загрузить выплату",
-            );
-        });
-    return () => {
-      active = false;
-    };
-  }, [row.transactionId]);
+  const { details, error } = usePaymentOperation(row.transactionId);
   const canDelete =
     !row.external &&
     row.posted &&
@@ -515,47 +407,15 @@ export function PaymentDetails({
               <DetailRow label="Закрыто по зарплате" strong><Money value={row.settledAmount} fraction /></DetailRow>
             </DetailSection>
           )}
-          {error ? (
-            <p className="text-sm text-destructive">{error}</p>
-          ) : details ? (
-            <DetailSection title="Операция">
-              <DetailRow label="Дата">
-                {new Date(details.date).toLocaleDateString("ru-RU", { timeZone: data.timezone })}
-              </DetailRow>
-              <DetailRow label="Счёт">{details.bankName}</DetailRow>
-              <DetailRow label="Статья">{details.categoryName}</DetailRow>
-              <DetailRow label="Транзакция">
-                <Link
-                  href={`/finance/transactions?id=${details.id}`}
-                  className="inline-flex items-center gap-1 text-brand hover:underline"
-                >
-                  № {details.public_id}
-                  <ArrowUpRight className="size-3.5" />
-                </Link>
-              </DetailRow>
-              <AdeskStatus
-                sync={adesk}
-                posted={row.posted}
-                canRetry={data.permissions.includes("payroll.pay")}
-              />
-            </DetailSection>
-          ) : row.transactionId ? (
-            <p
-              role="status"
-              className="flex gap-2 text-sm text-muted-foreground"
-            >
-              <Loader2 size={15} className="animate-spin" />
-              Загружаем реквизиты…
-            </p>
-          ) : adesk ? (
-            <DetailSection title="Операция">
-              <AdeskStatus
-                sync={adesk}
-                posted={row.posted}
-                canRetry={data.permissions.includes("payroll.pay")}
-              />
-            </DetailSection>
-          ) : null}
+          <PaymentOperation
+            details={details}
+            error={error}
+            transactionId={row.transactionId}
+            posted={row.posted}
+            sync={adesk}
+            canRetry={data.permissions.includes("payroll.pay")}
+            timeZone={data.timezone}
+          />
           {details?.description && (
             <section>
               <h3 className="mb-2 text-xs font-medium text-muted-foreground">Комментарий</h3>

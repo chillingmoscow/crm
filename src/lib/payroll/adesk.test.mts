@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CreatedMismatchError,
+  adeskDescription,
   adeskRelatedDate,
   decideBeforeCreate,
   verifyCreated,
@@ -17,6 +18,7 @@ const expense: AdeskExpense = {
   category: 274942,
   project: 268648,
   description: "Никита Волков",
+  employee: "Никита Волков",
 };
 const tx = (over: Partial<AdeskTransaction> = {}): AdeskTransaction => ({
   id: 100,
@@ -93,4 +95,24 @@ test("созданная операция сверяется со всеми п�
   assert.throws(() => verifyCreated(tx({ relatedDateIso: "2026-10-16" }), expense));
   assert.throws(() => verifyCreated(tx({ project: { id: 1 } }), expense));
   assert.throws(() => verifyCreated(undefined, expense));
+});
+
+const bonus: AdeskExpense = { ...expense, description: "Никита Волков (премия)" };
+
+test("описание: у премии приписка, у обычной выплаты только имя", () => {
+  assert.equal(adeskDescription(" Никита Волков ", true), "Никита Волков (премия)");
+  assert.equal(adeskDescription(" Никита Волков ", false), "Никита Волков");
+});
+
+test("премия не привязывается к зарплатной операции на ту же сумму", () => {
+  assert.deepEqual(decideBeforeCreate([tx()], bonus, null), { kind: "create" });
+  assert.deepEqual(decideBeforeCreate([tx(), tx({ id: 101, description: "Никита Волков (премия)" })], bonus, null), {
+    kind: "link",
+    id: 101,
+  });
+});
+
+test("банковский импорт блокирует и создание премии", () => {
+  const imported = tx({ id: 7, description: "Перевод", category: null, project: null, contractor: { name: "ВОЛКОВ НИКИТА ИВАНОВИЧ" } });
+  assert.equal(decideBeforeCreate([imported], bonus, null).kind, "review");
 });

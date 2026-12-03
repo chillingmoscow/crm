@@ -498,6 +498,14 @@ declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.v
  perform pg_temp.chk(88161,97806,5,100,'[]',9901);perform pg_temp.chk(88162,97807,6,100,'[]',9901);
  update private.crm_guests set merged_into=g where id=h;
  perform pg_temp.eq(pg_temp.fav(g),'["P1"]','fav: merged card visits');
+ -- Стол, освобождённый пересадкой, — не стол визита.
+ h:=pg_temp.mk('QA FAV reseated');
+ for i in 1..2 loop
+  r:=pg_temp.res(h,i+2,700,'P1');
+  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active,since,released_at)
+  values(a,r,pg_temp.tid('P2'),tstzrange(pg_temp.at(i+2,640),pg_temp.at(i+2,700)),false,pg_temp.at(i+2,640),pg_temp.at(i+2,700));
+ end loop;
+ perform pg_temp.eq(pg_temp.fav(h),'["P1"]','fav: released table is not a visit table');
  -- Поиск гостя: те же столы; заметка и анкета — только с подробностями.
  update private.crm_guests set local_data=local_data||'{"note":"QA заметка","alcohol":"Вино","hobbies":["Футбол"]}' where id=g;
  x:=public.crm_guest_search(vb,g::text)->0;

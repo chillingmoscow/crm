@@ -21,7 +21,7 @@ import { firstName } from "./table-card";
 
 /**
  * Шаг «Стол»: свободные на весь промежуток столы (любимые гостя и «по размеру» —
- * сверху, зал с любимым столом — первым), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
+ * сверху внутри своего зала, порядок залов не меняется), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
  * отметить несколько. Если один стол гостей не вмещает — пары соседних.
  * Неподходящие — свёрнуты под «Не подходят · N» с причиной. Строки разложены
  * по залам. Для мероприятия (несколько столов) можно отметить и «Не подходят»,
@@ -111,7 +111,7 @@ export function BookingStepTables({
             {[0, 1, 2].map((i) => <Skeleton key={i} className="h-[62px] w-full rounded-[10px]" />)}
           </div>
         ) : ranking.fit.length > 0 ? (
-          <ByHall rows={fitRows} halls={halls} favouriteFirst>
+          <ByHall rows={fitRows} halls={halls}>
             {(row) => (
               <FitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
             )}
@@ -169,15 +169,14 @@ export function BookingStepTables({
 }
 
 /** Строки столов подгруппами по залам; подпись зала — когда залов в заведении больше одного. */
-function ByHall<T extends { table: HallTable; favouriteRank?: number | null }>({
-  rows, halls, children, favouriteFirst = false,
+function ByHall<T extends { table: HallTable }>({
+  rows, halls, children,
 }: {
   rows: readonly T[];
   halls: readonly { id: string; name: string; sortOrder: number }[];
   children: (row: T) => ReactNode;
-  favouriteFirst?: boolean;
 }) {
-  const groups = groupByHall(rows, halls, { favouriteFirst });
+  const groups = groupByHall(rows, halls);
   const titled = halls.length > 1;
   return (
     <div className="flex flex-col gap-4">

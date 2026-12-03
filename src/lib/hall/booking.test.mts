@@ -113,14 +113,6 @@ test("favourite rank: guest's order, only tables that seat the party; busy keeps
   assert.deepEqual(two.fit.map((x) => [x.table.code, x.favouriteRank]), [["3", 1], ["1", 2], ["2", 3], ["4", null]]);
 });
 
-test("halls: the hall of the best favourite goes first only when asked", () => {
-  const halls = [{ id: "h1", name: "A", sortOrder: 1 }, { id: "h2", name: "B", sortOrder: 2 }, { id: "h3", name: "C", sortOrder: 3 }];
-  const row = (code: string, hallId: string, favouriteRank: number | null) => ({ table: table(code, { hallId }), favouriteRank });
-  const rows = [row("5", "h3", 1), row("3", "h2", 2), row("1", "h1", null)];
-  assert.deepEqual(groupByHall(rows, halls, { favouriteFirst: true }).map((g) => g.hall.id), ["h3", "h2", "h1"]);
-  assert.deepEqual(groupByHall(rows, halls).map((g) => g.hall.id), ["h1", "h2", "h3"]);
-});
-
 test("rank: next booking and tight gap", () => {
   const rs = [res("a", ["t1"], 23 * 60 + 30, 120), res("b", ["t2"], 25 * 60, 120)];
   const r = rankTables([table("1"), table("2"), table("3")], rs, q());

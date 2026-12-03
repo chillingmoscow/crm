@@ -22,6 +22,8 @@ set local lock_timeout='5s';
 -- Выжимка портрета (brief.table) остаётся в базе, но экран «Резервов» её стол больше не
 -- показывает: любимые столы он берёт только из favTables.
 --
+-- Новые зависимости crm_guest_fav_tables (чеки, гости) выполняются от имени владельца
+-- вызывающих security definer функций — миграция проверяет его права и иначе падает.
 -- Накат на прод: от supabase_admin, без psql -1 (свои begin/commit), затем строка в реестр:
 --   insert into supabase_migrations.schema_migrations(version,name) values('498','guest_fav_tables_one_rule');
 -- Порядок: сначала миграция, потом приложение (старое приложение лишние поля не читает).
@@ -37,6 +39,7 @@ language sql stable set search_path='' as $$
   union
   select g.id from private.crm_guests g where g.account_id=p_account and g.merged_into=any(p_guests)
  ),
+ -- Раньше года окно не заходит — старую историю не читаем.
  qt as (
   select distinct on(t.quickresto_table_id) t.quickresto_table_id qid,t.id
   from public.venue_tables t
@@ -48,6 +51,7 @@ language sql stable set search_path='' as $$
   select o.guest_id,c.business_date d,q.id table_id,coalesce(q.id::text,'qr:'||lower(c.table_title)) k
   from private.crm_guest_check_owner(p_account,p_venue,p_guests) o
   join private.crm_guest_checks c on c.venue_id=p_venue and c.order_id=o.order_id
+   and c.business_date>(select (k.today-interval '1 year')::date from clk k)
   left join qt q on q.qid=c.qr_table_id
   where q.id is not null or c.table_title is not null
   union
@@ -57,6 +61,7 @@ language sql stable set search_path='' as $$
   join public.reservation_tables rt on rt.account_id=r.account_id and rt.reservation_id=r.id and rt.released_at is null
   where r.account_id=p_account and r.venue_id=p_venue and r.guest_id in(select w.id from who w)
    and r.state in('seated','finished') and not r.voided
+   and r.business_date>(select (k.today-interval '1 year')::date from clk k)
  ),
  win as (
   select y.guest_id,case when count(distinct y.d) filter(where y.d>(k.today-interval '6 months')::date)>=3
@@ -70,6 +75,8 @@ language sql stable set search_path='' as $$
   group by x.guest_id,t.id,t.code
   having count(distinct x.d)>=2
  )
+ -- Визиты объединённой карточки считаются у оставшегося гостя; по id самой объединённой
+ -- ничего не отдаётся (экраны её не называют: резервы переносит объединение).
  select r.guest_id,jsonb_agg(r.id order by r.rn) from ranked r
  where r.rn<=3 and r.guest_id=any(p_guests) group by r.guest_id
 $$;
@@ -130,7 +137,21 @@ end $$;
 revoke all on function public.crm_guest_search(uuid,text) from public,anon,service_role;
 grant execute on function public.crm_guest_search(uuid,text) to authenticated;
 
-do $$ begin
+do $$
+declare o record;f text;t text;begin
+ for o in select distinct r.rolname from pg_proc p join pg_roles r on r.oid=p.proowner
+  where p.oid in('public.crm_hall_day(uuid,date)'::regprocedure,'public.crm_hall_period(uuid,date,date)'::regprocedure,
+   'public.crm_guest_search(uuid,text)'::regprocedure) and not r.rolsuper loop
+  foreach f in array array['private.crm_guest_fav_tables(uuid,uuid,uuid[])','private.crm_guest_check_owner(uuid,uuid,uuid[])',
+   'private.crm_hall_clock(uuid)','private.crm_business_date(timestamptz,text,integer)'] loop
+   if not has_function_privilege(o.rolname,f,'execute') then
+    raise exception 'Миграция 498: у % нет права на % — alter function … owner to supabase_admin',o.rolname,f;end if;
+  end loop;
+  foreach t in array array['private.crm_guest_checks','private.crm_guests','public.reservations','public.reservation_tables','public.venue_tables'] loop
+   if not has_table_privilege(o.rolname,t,'select') then
+    raise exception 'Миграция 498: у % нет права читать %',o.rolname,t;end if;
+  end loop;
+ end loop;
  if has_function_privilege('authenticated','private.crm_guest_fav_tables(uuid,uuid,uuid[])','execute')
   or has_function_privilege('anon','public.crm_guest_search(uuid,text)','execute')
   or has_function_privilege('service_role','public.crm_guest_search(uuid,text)','execute')

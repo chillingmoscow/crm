@@ -360,22 +360,15 @@ export function selectionProblem(selected: readonly HallTable[], r: TableRanking
   return seats < partySize ? `За выбранными столами ${seats} ${pluralRu(seats, "место", "места", "мест")} — гостей больше` : null;
 }
 
-/**
- * Строки шага «Стол» по залам: залы по порядку, пустые не отдаются; стол без известного зала — в
- * конце. `favouriteFirst` — залы с любимыми столами гостя поднимаются наверх (лучший — первым).
- */
-export function groupByHall<T extends { table: HallTable; favouriteRank?: number | null }>(
+/** Строки шага «Стол» по залам: залы по порядку, пустые не отдаются; стол без известного зала — в конце. */
+export function groupByHall<T extends { table: HallTable }>(
   rows: readonly T[], halls: readonly { id: string; name: string; sortOrder: number }[],
-  { favouriteFirst = false }: { favouriteFirst?: boolean } = {},
 ): { hall: { id: string; name: string }; rows: T[] }[] {
   const ordered = [...halls].sort((a, b) => a.sortOrder - b.sortOrder);
   const known = new Set(ordered.map((h) => h.id));
   const groups = ordered.map((h) => ({ hall: { id: h.id, name: h.name }, rows: rows.filter((x) => x.table.hallId === h.id) }));
   groups.push({ hall: { id: "other", name: "Другие столы" }, rows: rows.filter((x) => !known.has(x.table.hallId)) });
-  const shown = groups.filter((g) => g.rows.length > 0);
-  if (!favouriteFirst) return shown;
-  const best = (g: { rows: T[] }) => Math.min(...g.rows.map((x) => x.favouriteRank ?? Number.MAX_SAFE_INTEGER));
-  return shown.sort((a, b) => best(a) - best(b));
+  return groups.filter((g) => g.rows.length > 0);
 }
 
 /**

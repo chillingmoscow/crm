@@ -2,26 +2,58 @@
 --
 --  * право crm.delete_reservations входит в набор станции (permissions.station_only) и
 --    выдаётся всем должностям, у которых уже есть crm.cancel_reservation; новым должностям —
---    вручную на вкладке «Права доступа», снять можно у любой должности;
+--    их дают пресеты нового заведения и шаблоны «Хостес» и «Управляющий», остальным —
+--    вручную на вкладке «Права доступа»; снять можно у любой должности, и на станции тоже:
+--    там удаление дополнительно требует права у должности самого человека;
 --  * public.crm_reservation_delete получает p_reason (обязательна, до 500 знаков) — тело из
 --    484, причина попадает в details записи журнала crm.reservation.deleted;
 --  * прежняя четырёхаргументная функция остаётся только ради понятного отказа вкладкам
 --    старой сборки.
 --
 -- Порядок выкатки: миграция, сразу за ней деплой. Между ними удаление из старой сборки
--- отвечает «Укажите причину удаления — обновите страницу».
+-- отвечает «Удаление обновилось — обновите страницу».
 --
 -- Прод: под supabase_admin (функции «Резервов» принадлежат ему):
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 497_reservation_delete_reason.sql
 
 update public.permissions set station_only=true where code='crm.delete_reservations';
 
+-- Станция отдаёт весь набор каждому, у кого есть доступ к ней, не глядя на должность (455).
+-- Для удаления этого мало: на станции право должно быть и у должности самого человека, иначе
+-- снять его с должности было бы нельзя. Вне станции has_permission и так смотрит должность.
+create or replace function private.crm_delete_allowed(p_venue uuid) returns boolean
+language sql stable security definer set search_path=public,pg_catalog as $$
+ select public.has_permission('crm.delete_reservations')
+  and((private.ws_context()).station is null or private.ws_own(auth.uid(),p_venue,'crm.delete_reservations'));
+$$;
+revoke all on function private.crm_delete_allowed(uuid) from public,anon,authenticated,service_role;
+
+-- Показывать ли пункт «Удалить резерв».
+create or replace function public.crm_can_delete_reservations(p_venue uuid) returns boolean
+language sql stable security definer set search_path=public,pg_catalog as $$
+ select p_venue=public.get_active_venue_id() and coalesce(private.crm_delete_allowed(p_venue),false);
+$$;
+revoke all on function public.crm_can_delete_reservations(uuid) from public,anon,service_role;
+grant execute on function public.crm_can_delete_reservations(uuid) to authenticated;
+
+-- Предпросмотр — тело из 484, проверка права та же, что у удаления.
+create or replace function public.crm_reservation_delete_preview(p_venue uuid,p_id uuid) returns jsonb
+language plpgsql stable security definer set search_path=public,pg_catalog as $$
+declare a uuid;r public.reservations;begin
+ a:=private.crm_hall_access(p_venue,'crm.view_reservations');
+ if not private.crm_delete_allowed(p_venue) then raise exception 'Нет права удалять резервы';end if;
+ select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue;
+ if not found then raise exception 'Резерв недоступен. Обновите зал';end if;
+ return jsonb_build_object('notes',(select count(*) from private.crm_guest_notes n where n.account_id=a and n.reservation_id=r.id and n.deleted_at is null),
+  'guestDeletable',private.crm_reservation_guest_disposable(a,r.id,r.guest_id));
+end $$;
+
 create or replace function public.crm_reservation_delete(p_venue uuid,p_id uuid,p_revision integer,p_with_guest boolean,p_reason text) returns jsonb
 language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid;uid uuid:=auth.uid();r public.reservations;tz text;dsh integer;tables jsonb;guest text;notes integer;drop_guest boolean:=false;
  freed text;x uuid;why text:=regexp_replace(coalesce(p_reason,''),'^\s+|\s+$','','g');begin
  a:=private.crm_hall_access(p_venue,'crm.view_reservations');
- if not public.has_permission('crm.delete_reservations') then raise exception 'Нет права удалять резервы';end if;
+ if not private.crm_delete_allowed(p_venue) then raise exception 'Нет права удалять резервы';end if;
  if why='' then raise exception 'Укажите причину удаления';end if;
  if char_length(why)>500 then raise exception 'Причина слишком длинная';end if;
  select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue for update;
@@ -63,9 +95,9 @@ revoke all on function public.crm_reservation_delete(uuid,uuid,integer,boolean,t
 grant execute on function public.crm_reservation_delete(uuid,uuid,integer,boolean,text) to authenticated;
 
 create or replace function public.crm_reservation_delete(p_venue uuid,p_id uuid,p_revision integer,p_with_guest boolean) returns jsonb
-language plpgsql security definer set search_path=public,pg_catalog as $$
+language plpgsql set search_path=public,pg_catalog as $$
 begin
- raise exception 'Укажите причину удаления — обновите страницу';
+ raise exception 'Удаление обновилось — обновите страницу';
 end $$;
 revoke all on function public.crm_reservation_delete(uuid,uuid,integer,boolean) from public,anon,service_role;
 grant execute on function public.crm_reservation_delete(uuid,uuid,integer,boolean) to authenticated;
@@ -80,9 +112,22 @@ select c.role_id,d.id,true from public.role_permissions c
  where c.granted and d.code='crm.delete_reservations'
 on conflict(role_id,permission_id) do update set granted=true where not public.role_permissions.granted;
 
+-- Должности нового заведения: рядом с отменой резервов — удаление. Тело функции переименовано
+-- из ранней миграции (454), поэтому правим то, что стоит в базе, а не переписываем его.
+do $do$declare d text;n integer;begin
+ d:=pg_get_functiondef('public.seed_default_venue_roles_presets(uuid)'::regprocedure);
+ if position('crm.delete_reservations' in d)=0 then
+  n:=(length(d)-length(replace(d,$q$'crm.cancel_reservation'$q$,'')))/length($q$'crm.cancel_reservation'$q$);
+  if n<>3 then raise exception 'Пресеты должностей: ожидалось 3 должности с отменой резервов, найдено %',n;end if;
+  execute replace(d,$q$'crm.cancel_reservation'$q$,$q$'crm.cancel_reservation', 'crm.delete_reservations'$q$);
+ end if;
+end $do$;
+
 do $$declare f regprocedure;begin
  foreach f in array array['public.crm_reservation_delete(uuid,uuid,integer,boolean,text)'::regprocedure,
-   'public.crm_reservation_delete(uuid,uuid,integer,boolean)'::regprocedure] loop
+   'public.crm_reservation_delete(uuid,uuid,integer,boolean)'::regprocedure,
+   'public.crm_reservation_delete_preview(uuid,uuid)'::regprocedure,
+   'public.crm_can_delete_reservations(uuid)'::regprocedure] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then
    raise exception 'Права на % не применились',f;end if;
   if exists(select 1 from pg_proc where oid=f
@@ -90,6 +135,12 @@ do $$declare f regprocedure;begin
      or not coalesce(proconfig @> array['search_path=public, pg_catalog'],false))) then
    raise exception '%: не тот владелец или нет search_path (применяйте под supabase_admin)',f;end if;
  end loop;
+ if has_function_privilege('authenticated','private.crm_delete_allowed(uuid)','execute')
+  or has_function_privilege('anon','private.crm_delete_allowed(uuid)','execute') then
+  raise exception 'crm_delete_allowed доступна пользователям';end if;
+ if has_function_privilege('authenticated','public.seed_default_venue_roles_presets(uuid)','execute')
+  or has_function_privilege('anon','public.seed_default_venue_roles_presets(uuid)','execute') then
+  raise exception 'seed_default_venue_roles_presets доступна пользователям';end if;
  if not exists(select 1 from public.permissions where code='crm.delete_reservations' and station_only) then
   raise exception 'crm.delete_reservations не вошло в набор станции';end if;
  if exists(select 1 from public.role_permissions c join public.permissions pc on pc.id=c.permission_id and pc.code='crm.cancel_reservation'

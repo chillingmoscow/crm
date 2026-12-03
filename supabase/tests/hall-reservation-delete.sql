@@ -115,7 +115,7 @@ declare v jsonb;rid uuid;g uuid;rev integer;l jsonb;begin
  perform pg_temp.fails(format('select pg_temp.del(%L,false,null,%L)',rid,E'  \n\t '),'Укажите причину удаления');
  perform pg_temp.fails(format('select pg_temp.del(%L,false,null,%L)',rid,repeat('п',501)),'Причина слишком длинная');
  -- Старая вкладка, которая не спрашивает причину.
- perform pg_temp.fails(format('select public.crm_reservation_delete(%L,%L,%s,false)',current_setting('test.va'),rid,rev),'Укажите причину удаления — обновите страницу');
+ perform pg_temp.fails(format('select public.crm_reservation_delete(%L,%L,%s,false)',current_setting('test.va'),rid,rev),'Удаление обновилось — обновите страницу');
  perform pg_temp.fails(format('select pg_temp.del(%L,false,%s)',rid,rev-1),'Резерв уже изменился. Обновите зал');
  perform pg_temp.fails(format('select pg_temp.del(%L)',gen_random_uuid()),'Резерв недоступен. Обновите зал');
  if not exists(select 1 from public.reservations where id=rid) then raise exception 'Refused delete removed the reservation';end if;
@@ -134,7 +134,52 @@ declare v jsonb;rid uuid;g uuid;rev integer;l jsonb;begin
  raise notice 'PASS: reason required; seated deleted, guest kept; no right and stale revision refused';
 end $$;
 
--- Сотрудник с правом удаляет в обычной сессии, сессия станции — тоже.
+-- Станция отдаёт весь набор каждому с доступом к ней, но удаление смотрит ещё и на должность:
+-- без права у должности — отказ, и пункт меню не показывается.
+do $$
+declare rid uuid;s2 uuid:=gen_random_uuid();va uuid:=current_setting('test.va')::uuid;begin
+ insert into public.role_permissions(role_id,permission_id,granted)
+  select r.id,p.id,true from public.roles r,public.permissions p
+  where r.code='qa_hall_delete_mgr' and r.venue_id=va and p.code='workstation.access'
+  on conflict(role_id,permission_id)do update set granted=true;
+ insert into private.workstation_sessions(session_id,account_id,venue_id,workstation_id,user_id,business_date)
+  select s2,w.account_id,w.venue_id,w.id,current_setting('test.m')::uuid,private.crm_venue_today(va)
+  from private.workstations w where w.venue_id=va and w.name='QA delete station';
+ perform set_config('test.s2',s2::text,true);
+ perform pg_temp.as_user(current_setting('test.u'));
+ if not public.crm_can_delete_reservations(va) then raise exception 'Owner cannot delete';end if;
+ rid:=pg_temp.book('QA Delete NoRole','11:00',jsonb_build_array(pg_temp.tbl('DEL2')));
+ perform pg_temp.as_user(current_setting('test.m'),s2);
+ if not public.has_permission('crm.view_reservations') then raise exception 'Fixture: member has no station session';end if;
+ if public.crm_can_delete_reservations(va) then raise exception 'Menu offers deletion without the role grant';end if;
+ perform pg_temp.fails(format('select pg_temp.del(%L,true)',rid),'Нет права удалять резервы');
+ perform pg_temp.fails(format('select pg_temp.preview(%L)',rid),'Нет права удалять резервы');
+ perform pg_temp.as_user(current_setting('test.m'));
+ if public.crm_can_delete_reservations(va) then raise exception 'Menu offers deletion off station without the right';end if;
+ perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.del(rid);
+ if has_function_privilege('anon','public.crm_can_delete_reservations(uuid)','execute')
+  or has_function_privilege('authenticated','private.crm_delete_allowed(uuid)','execute') then raise exception 'grants wrong';end if;
+ raise notice 'PASS: station requires the role grant';
+end $$;
+
+-- Должности нового заведения: кто отменяет, тот и удаляет.
+do $$
+declare v uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ insert into public.venues(account_id,name,type)values(current_setting('test.a')::uuid,'QA delete presets','restaurant')returning id into v;
+ delete from public.roles where venue_id=v;
+ perform public.seed_default_venue_roles_presets(v);
+ if not exists(select 1 from public.role_permissions c join public.permissions p on p.id=c.permission_id and p.code='crm.delete_reservations'
+   join public.roles r on r.id=c.role_id where r.venue_id=v and c.granted) then raise exception 'Presets give no delete right';end if;
+ if exists(select 1 from public.role_permissions c join public.permissions pc on pc.id=c.permission_id and pc.code='crm.cancel_reservation'
+   join public.roles r on r.id=c.role_id where r.venue_id=v and c.granted and not exists(select 1 from public.role_permissions d
+    join public.permissions pd on pd.id=d.permission_id where d.role_id=c.role_id and pd.code='crm.delete_reservations' and d.granted)) then
+  raise exception 'A preset role cancels but cannot delete';end if;
+ raise notice 'PASS: new venue presets';
+end $$;
+
+-- Сотрудник с правом удаляет в обычной сессии и на станции, сессия станции владельца — тоже.
 do $$
 declare rid uuid;begin
  insert into public.role_permissions(role_id,permission_id,granted)
@@ -146,6 +191,12 @@ declare rid uuid;begin
  perform pg_temp.del(rid,false,null,repeat('п',500));
  perform pg_temp.gone(rid);
  if length(pg_temp.log(rid)->>'reason')<>500 then raise exception 'Long reason lost';end if;
+
+ perform pg_temp.as_user(current_setting('test.m'),current_setting('test.s2')::uuid);
+ if not public.crm_can_delete_reservations(current_setting('test.va')::uuid) then raise exception 'Station: member with the right sees no menu item';end if;
+ rid:=pg_temp.book('QA Delete Member Station','11:00',jsonb_build_array(pg_temp.tbl('DEL4')));
+ perform pg_temp.del(rid);
+ perform pg_temp.gone(rid);
 
  perform pg_temp.as_user(current_setting('test.u'),current_setting('test.s')::uuid);
  rid:=pg_temp.book('QA Delete Station','11:00',jsonb_build_array(pg_temp.tbl('DEL3')));

@@ -366,7 +366,7 @@ export async function deleteReservation(
     const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
     const rev = z.number().int().parse(revision);
     const guest = z.boolean().parse(withGuest);
-    const why = z.string().trim().min(1, "Укажите причину удаления").max(500, "Причина слишком длинная").parse(reason);
+    const why = z.string({ required_error: "Удаление обновилось — обновите страницу", invalid_type_error: "Удаление обновилось — обновите страницу" }).trim().min(1, "Укажите причину удаления").max(500, "Причина слишком длинная").parse(reason);
     const { supabase, venueId } = await activeVenue();
     const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete", {
       p_venue: venueId, p_id: rid, p_revision: rev, p_with_guest: guest, p_reason: why,

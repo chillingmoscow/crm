@@ -8,11 +8,12 @@ import type { TableCardModel } from "@/lib/hall/card";
 import { dragSource, dropTargets, pendingMoves, refusalText, withPending, type PendingMoves } from "@/lib/hall/drag";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
+import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
-import { firstName, guestCount, type CardDrag } from "./table-card";
+import { firstName, guestCount, type CardDrag, partyName } from "./table-card";
 import { UNDO_TOAST_MS, useRequestKeys } from "./use-reservation-actions";
 
 /** Тип данных переноса: чужое (файл, текст) карточка не принимает. */
@@ -187,7 +188,9 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
     const draggable = source !== null && !moving.has(source.id);
     const verdict = verdicts?.get(t.id);
     const isSource = dragging !== null && dragging.fromIds.includes(t.id);
-    const target = !dragging || !verdict || isSource ? null : verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused";
+    // Предупреждение: скоро чужой резерв или гостей подсадят к другой компании.
+    const warn = verdict?.ok === true && (verdict.soon !== undefined || verdict.shared === true);
+    const target = !dragging || !verdict || isSource ? null : verdict.ok ? (warn ? "soon" : "ok") : "refused";
     const seatedDrag = dragging?.r.state === "seated";
     let hover: CardDrag["hover"] = null;
     if (dragging && verdict && !isSource) {
@@ -196,9 +199,9 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
         ? seatedDrag ? `Пересадить за стол ${t.code}` : `Перенести резерв на стол ${t.code}`
         : refusalText(verdict);
       const notes = verdict.ok
-        ? [verdict.soon ? `в ${formatClock(verdict.soon.startMin)} резерв` : null, verdict.deposit ? "депозит пересчитается" : null].filter(Boolean)
+        ? [verdict.soon ? `в ${formatClock(verdict.soon.startMin)} резерв` : verdict.shared ? "стол занят" : null, verdict.deposit ? "депозит пересчитается" : null].filter(Boolean)
         : [];
-      if (text) hover = { tone: verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused", text: [text, ...notes].join(" · ") };
+      if (text) hover = { tone: verdict.ok ? (warn ? "soon" : "ok") : "refused", text: [text, ...notes].join(", ") };
     }
     const overlay: CardDrag["overlay"] = !dragging && failed?.tableId === t.id ? { tone: "error", text: failed.text } : null;
     return {
@@ -245,13 +248,19 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
           const seated = r.state === "seated";
           // Пересадка сидящих — это посадка сейчас: на столе открыт заказ на кассе — спросить.
           // Ждущих и перенос на другое время это не касается.
-          const cashier = seated
-            ? cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone, "пересадить")
+          // За столом уже сидят или он держит резерв — тоже (499).
+          const there = seated
+            ? seatWarning(
+              [sharedAt(t, occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })],
+              cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone, "пересадить"),
+              "пересадить",
+            )
             : null;
-          if (soon || deposit || cashier) {
+          if (soon || deposit || there) {
             const lines = [
-              cashier,
-              soon ? `За столом ${t.code} в ${formatClock(soon.startMin)} резерв: ${soon.guest ? `${firstName(soon.guest)}, ${guestCount(soon.partySize)}` : guestCount(soon.partySize)}.` : null,
+              there?.description.replace(" Всё равно пересадить?", ""),
+              // Про резерв стола уже сказано в `there`.
+              soon && !there ? `За столом ${t.code} в ${formatClock(soon.startMin)} резерв: ${soon.guest ? `${firstName(soon.guest)}, ${guestCount(soon.partySize)}` : guestCount(soon.partySize)}.` : null,
               deposit ? (t.isVip ? "Стол VIP: депозит пересчитается." : "Стол не VIP: депозит пересчитается.") : null,
             ].filter(Boolean);
             const ok = await confirm({

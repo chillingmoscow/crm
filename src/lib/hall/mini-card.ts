@@ -1,4 +1,5 @@
-import { rankTables, type TableRanking, type TimeOption } from "./booking.ts";
+import { rankTables, type FitRow, type TableRanking, type TimeOption } from "./booking.ts";
+import { tableFit } from "./capacity.ts";
 import { formatTimer, seatedTimer } from "./card.ts";
 import { tableBounds } from "./table-period.ts";
 import type { GuestPrefKind } from "./map.ts";
@@ -123,8 +124,8 @@ export function extendOptions(r: HallReservation, nowMin: number | null = null):
  * столе, — по тому же правилу, что и база (`tableBounds` с since = «сейчас»:
  * сидящих — с момента пересадки, бронь, время которой идёт, — тоже). Чужая
  * занятость — по строкам базы (`busySpans`). Сидящих пересаживают сейчас: стол
- * проверяется хотя бы на минуту «сейчас», чтобы занятый сидящими (и
- * засидевшимися) не предлагался — база откажет «ещё занят». Столы самой брони
+ * проверяется хотя бы на минуту «сейчас»: занятый сидящими (и засидевшимися) —
+ * в конце списка с пометкой `shared`, пересадка туда — с вопросом (499). Столы самой брони
  * не предлагаются. `wants` — пожелания к столу (PlayStation, VIP): по умолчанию
  * не проверяются (как у «Пересадить»); перенос резерва перетаскиванием их учитывает.
  */
@@ -134,9 +135,21 @@ export function moveRanking(
 ): TableRanking {
   const p = tableBounds(r, nowMin);
   const durationMin = r.state === "seated" ? Math.max(1, p.to - p.from) : p.to - p.from;
-  return rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
+  const rank = (occupancy: HallReservation[]) => rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), occupancy, {
     startMin: p.from, durationMin, partySize: r.partySize, console: wants.console, vip: wants.vip, nowMin,
   }, favTableIds);
+  const others = rs.filter((o) => o.id !== r.id);
+  const ranking = rank(others);
+  // Сидящих можно подсадить и за занятый стол (499): такие столы — в конце, с пометкой.
+  if (r.state !== "seated") return ranking;
+  // Следующий резерв и «тесно» считаются без сидящих — по одним резервам.
+  const calm = rank(others.filter((o) => o.state !== "seated")).fit;
+  const shared: FitRow[] = ranking.unfit.flatMap((u) => u.reason !== "busy" ? [] : [{
+    ...(calm.find((f) => f.table.id === u.table.id)
+      ?? { table: u.table, nextStartMin: null, favourite: false, fit: tableFit(u.table, r.partySize), tight: false }),
+    shared: u.busy,
+  }]);
+  return { ...ranking, fit: [...ranking.fit, ...shared], unfit: ranking.unfit.filter((u) => u.reason !== "busy") };
 }
 
 /**
@@ -157,6 +170,26 @@ export function editPeriodFor(
     const b = tableBounds(facts, kept && since !== null ? dayShift(since) : since);
     return { startMin: b.from, endMin: b.to };
   };
+}
+
+/**
+ * Чья занятость мешает «Изменить» (как в базе, 499): сидящим — ничья; резерву без
+ * нового времени — не мешают те, кого уже посадили за его столы; с новым временем
+ * — все, как новому резерву. Сам резерв сюда не входит.
+ */
+export function editOccupancy<R extends HallReservation>(
+  r: HallReservation, rs: readonly R[], next: { startMin: number; durationMin: number },
+): R[] {
+  if (r.state === "seated") return [];
+  const others = rs.filter((x) => x.id !== r.id);
+  if (next.startMin !== r.startMin || next.durationMin !== r.durationMin) return others;
+  // Сидящие за столами резерва не мешают только за этими столами: остальные их столы заняты.
+  const kept = (id: string) => r.tableIds.includes(id);
+  return others.flatMap((x) => {
+    if (x.state !== "seated" || !x.tableIds.some(kept)) return [x];
+    const tableIds = x.tableIds.filter((id) => !kept(id));
+    return tableIds.length ? [{ ...x, tableIds, stints: x.stints?.filter((s) => !kept(s.tableId)) }] : [];
+  });
 }
 
 /** Что правится в «Изменить»: шаги «Когда» и «Стол» новой брони. */

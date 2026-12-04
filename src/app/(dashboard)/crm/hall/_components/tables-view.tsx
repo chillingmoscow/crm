@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { CalendarPlus, RotateCcw } from "lucide-react";
+import { Armchair, CalendarPlus, RotateCcw } from "lucide-react";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard, type TableCardModel } from "@/lib/hall/card";
@@ -121,6 +121,18 @@ export function TablesView() {
     setSeatId(t.id);
   }, [confirm, hall.cashier, hall.day.timezone]);
 
+  // «Разместить ещё гостей» из мини-карточки: окно посадки у этого стола. Открывается
+  // после того, как панель закрылась и вернула фокус (иначе окно закрылось бы следом).
+  const { seatRequest, requestSeat } = hall;
+  useEffect(() => {
+    if (!seatRequest || !interactive) return;
+    const timer = window.setTimeout(() => {
+      setSeatId(seatRequest);
+      requestSeat(null);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [seatRequest, interactive, requestSeat]);
+
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
     // Из подбора — с его условиями: время, гости, продолжительность, PlayStation, VIP.
@@ -231,6 +243,7 @@ export function TablesView() {
                   onArrive={(r) => void arrive(r, [t])}
                   onOpen={(r) => hall.selectReservation(r.id)}
                   onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
+                  onRowMenu={interactive ? (e, r) => pointer.open(e, menuOf(r, [t])) : undefined}
                   variant={hall.cardVariant}
                   drag={drag.cardDrag(t, model)}
                   onReopen={() => void reopen(t)}
@@ -262,6 +275,10 @@ export function TablesView() {
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
                         ...(model.main ? menuOf(model.main, [t]) : []),
+                        // Занят или ждёт гостей — подсадить ещё компанию (499).
+                        ...(isToday
+                          ? [{ label: "Разместить ещё гостей", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
+                          : []),
                         // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
                         {
                           label: fits?.get(t.id)?.ok ? `Резерв на ${formatClock(finder.startMin)}` : "Новый резерв",
@@ -336,7 +353,8 @@ function SeatAnchor({
         align="center"
         sideOffset={8}
         collisionPadding={12}
-        className="w-[340px] max-w-[calc(100vw-24px)] p-0"
+        // С предупреждениями окно бывает выше места у карточки — тогда прокручивается.
+        className="max-h-[var(--radix-popover-content-available-height)] w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain p-0"
         // Клик по самой карточке не закрывает окно (иначе оно мигнёт: закрылось и открылось).
         onInteractOutside={(e) => {
           if (anchor.current?.contains(e.target as Node)) e.preventDefault();

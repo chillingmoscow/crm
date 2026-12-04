@@ -15,9 +15,10 @@ import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { tableFit } from "@/lib/hall/capacity";
 import { friendChipText, friendLine, friendsInHall, seatsText, type FriendInHall } from "@/lib/hall/friends";
-import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
+import { walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
 import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
+import { sharedAt, sharedSeatText } from "@/lib/hall/shared-seat";
 import { tableState } from "@/lib/hall/status";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -40,7 +41,7 @@ export type SeatDraft = {
   request: string;
 };
 import { useHall } from "./hall-context";
-import { firstName, GuestBriefLine, GuestHitBadges, GuestHitStatus, GuestMarks, guestCount } from "./table-card";
+import { firstName, GuestBriefLine, GuestHitBadges, GuestHitStatus, GuestMarks, guestCount, partyName } from "./table-card";
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
@@ -52,9 +53,10 @@ export type SeatedResult = { id: string; revision: number; lateMin?: number };
 /**
  * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
- * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Описания
- * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы
- * («Стол ещё занят…») — здесь же, над кнопками.
+ * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Стол, где уже
+ * сидят или ждут по резерву, тоже можно занять (499) — окно спрашивает. Описания
+ * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы —
+ * здесь же, над кнопками.
  */
 export function SeatPopover({
   table,
@@ -100,10 +102,10 @@ export function SeatPopover({
   const state = tableState(table, hall.occupancy, hall.nowMin);
   const next = state.next;
   const gap = next ? next.startMin - hall.nowMin : null;
-  // Пока окно открыто, стол могли занять с другого устройства — база всё равно откажет.
   const occupied = state.current !== null;
   const closed = state.status === "closed";
-  const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
+  // За столом уже сидят или он держит резерв (499): посадить можно — окно спрашивает.
+  const shared = closed ? null : sharedSeatText([sharedAt(table, hall.occupancy, hall.nowMin, partyName)]);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
   const order = hall.cashier.get(table.id) ?? null;
 
@@ -144,7 +146,7 @@ export function SeatPopover({
   };
 
   const submit = async () => {
-    if (pending || joining || blocked) return;
+    if (pending || joining || closed) return;
     setPending(true);
     setError(null);
     try {
@@ -214,32 +216,22 @@ export function SeatPopover({
           <FriendsToJoin guest={guest} party={party} onJoined={onClose} busy={pending || closing} joining={joining} setJoining={setJoining} />
         </div>
 
-        {occupied || closed ? (
+        {closed ? (
           <Note warn icon={<AlertTriangle />}>
-            {closed
-              ? "Стол закрыт на сегодня — разместить здесь нельзя."
-              : "За столом уже сидят гости — сначала закройте стол или выберите другой."}
+            Стол закрыт на сегодня — разместить здесь нельзя.
+          </Note>
+        ) : shared ? (
+          <Note warn icon={<AlertTriangle />}>
+            {shared} Всё равно посадить?
           </Note>
         ) : next ? (
-          gap !== null && gap <= 0 ? (
-            // Время брони уже наступило (гости опаздывают): стол ждёт их.
-            <Note warn icon={<AlertTriangle />}>
-              Здесь ждут гостей к {formatClock(next.startMin)}: {firstName(nextGuest)}, {guestCount(next.partySize)} — сначала
-              отметьте приход или неявку.
-            </Note>
-          ) : gap !== null && gap < WALK_IN_MIN_GAP ? (
-            <Note warn icon={<AlertTriangle />}>
-              В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. До него меньше{" "}
-              {WALK_IN_MIN_GAP} минут — без брони здесь не разместить.
-            </Note>
-          ) : (
-            <Note warn={gap !== null && gap < SHORT_VISIT_MIN} icon={<Clock />}>
-              В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. У гостей{" "}
-              {formatDuration(walkInMinutes(gap))}.
-            </Note>
-          )
+          <Note warn={gap !== null && gap < SHORT_VISIT_MIN} icon={<Clock />}>
+            В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. У гостей{" "}
+            {formatDuration(walkInMinutes(gap))}.
+          </Note>
         ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
-        {/* Открыт заказ на кассе: посадку уже подтвердили (вопрос перед окном) — здесь только сведения. */}
+        {/* Открыт заказ на кассе: посадку уже подтвердили (вопрос перед окном) — здесь только сведения.
+            За столом уже сидят — заказ их, о нём не говорим. */}
         {!occupied && !closed && order && (
           <Note warn icon={<ReceiptText />}>
             {cashierText(order, hall.day.timezone)}
@@ -297,12 +289,13 @@ export function SeatPopover({
         )}
       </div>
 
-      <div className="flex gap-2 border-t px-4 py-3">
+      {/* Прилипает к низу: окно с предупреждениями на невысоком экране прокручивается. */}
+      <div className="sticky bottom-0 flex gap-2 border-t bg-popover px-4 py-3">
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
           Резерв
         </Button>
-        <Button size="sm" className="flex-1" disabled={blocked || joining !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
-          Разместить
+        <Button size="sm" className="flex-1" disabled={closed || joining !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+          {shared ? "Всё равно разместить" : "Разместить"}
         </Button>
       </div>
     </div>

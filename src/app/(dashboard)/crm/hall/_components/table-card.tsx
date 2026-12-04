@@ -4,8 +4,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Mous
 import { Cake, Check, Clock, Flame, Gem, Hourglass, MessageSquare, SquareParking, PartyPopper, ReceiptText, ScanFace, Timer, UserRound } from "lucide-react";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { soonFree, type TableCardModel } from "@/lib/hall/card";
+import { seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
 import { cashierCaption } from "@/lib/hall/open-orders";
 import { firstName, guestBriefText, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
@@ -21,6 +22,9 @@ import type { TableFit } from "./hall-context";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 
 export const NO_GUEST = "Гость без резерва";
+
+/** Имя компании в вопросе «уже сидят …»; без гостя — null (скажется «гости»). */
+export const partyName = (r: { guest: { name: string } | null }) => (r.guest ? firstName(r.guest) : null);
 
 /** Напоминание о пропуске на парковку в нижней строке карточки (`showPassReminder`). */
 export type CardPass = {
@@ -116,6 +120,7 @@ export function TableCard({
   onArrive,
   onOpen,
   onOpenGuest,
+  onRowMenu,
   variant = "classic",
   drag,
   onReopen,
@@ -148,6 +153,8 @@ export function TableCard({
   onOpen: (r: HallDayReservation) => void;
   /** Открыть полную карточку гостя (клик по имени); нет — имя открывает резерв. */
   onOpenGuest?: (r: HallDayReservation) => void;
+  /** Правая кнопка по строке компании, когда их за столом несколько, — действия этой компании. */
+  onRowMenu?: (e: MouseEvent, r: HallDayReservation) => void;
   /** Вид карточки: «Классика» или «Акцент» (`HALL_CARD_VARIANTS`). */
   variant?: HallCardVariant;
   drag?: CardDrag;
@@ -196,13 +203,13 @@ export function TableCard({
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       {/* Подбор «Скоро освободятся» подсвечивает сидящих — у них своё время. */}
-      {kind === "seated" && model.timer ? <>Освободится в {model.timer.until}</> : <>Подходит на {fitRange}</>}
+      {kind === "seated" && model.freesAt ? <>Освободится в {model.freesAt.until}</> : <>Подходит на {fitRange}</>}
     </FooterLine>
   ) : null;
   // Сидят, до конца резерва ≤ 30 минут и дальше резервов нет — подсказать, что стол скоро свободен.
-  const soonLine = soon && model.timer && !following ? (
+  const soonLine = soon && model.freesAt && !following ? (
     <FooterLine icon={<Hourglass />} className="text-emerald-700 dark:text-emerald-400">
-      Освободится в {model.timer.until}
+      Освободится в {model.freesAt.until}
     </FooterLine>
   ) : null;
 
@@ -331,7 +338,11 @@ export function TableCard({
       </div>
 
       <div className="h-[92px] min-w-0 px-4 pt-3.5">
-        <CardBody model={model} onOpen={openName} reason={table.closedReason} />
+        {model.others.length > 0 ? (
+          <SharedBody model={model} nowMin={nowMin} onOpen={onOpen} onRowMenu={onRowMenu} />
+        ) : (
+          <CardBody model={model} onOpen={openName} reason={table.closedReason} />
+        )}
       </div>
 
       <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
@@ -430,6 +441,78 @@ function CardBody({ model, onOpen, reason }: {
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
           <span className="truncate">{main.wishes}</span>
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * За столом несколько компаний (499) — карточка той же высоты: две компании двумя
+ * короткими строками, три и больше — первая и «ещё 2 компании». Строка открывает
+ * резерв своей компании, правая кнопка — её действия.
+ */
+function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
+  model: TableCardModel<HallDayReservation>;
+  nowMin: number;
+  onOpen: (r: HallDayReservation) => void;
+  onRowMenu?: (e: MouseEvent, r: HallDayReservation) => void;
+}) {
+  const all = model.main ? [model.main, ...model.others] : model.others;
+  const shown = all.length > 2 ? all.slice(0, 1) : all;
+  const rest = all.slice(shown.length);
+  return (
+    <div className="-mt-1.5 flex min-w-0 flex-col gap-1">
+      {shown.map((r) => {
+        // Забытые гости прошлого дня — с датой, иначе их не отличить от сегодняшних.
+        const day = r.carriedFrom ? `${r.carriedFrom.slice(8)}.${r.carriedFrom.slice(5, 7)}, ` : "";
+        const since = `${day}${formatClock(r.arrivedMin ?? r.startMin)}`;
+        // Прошлый день и незакрытый стол — без «сейчас»: только с какого времени сидят.
+        const timer = model.kind === "seated" ? seatedTimer(r, nowMin) : null;
+        return (
+          <button
+            key={r.id}
+            type="button"
+            onClick={stop(() => onOpen(r))}
+            onContextMenu={onRowMenu ? (e) => onRowMenu(e, r) : undefined}
+            className="group/row relative z-[1] flex min-w-0 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="flex size-9 shrink-0 items-center justify-center">
+              <GuestAvatar guest={r.guest} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block break-words text-[13px] font-semibold leading-tight transition-colors group-hover/row:text-brand">
+                {r.guest ? firstName(r.guest) : NO_GUEST}
+              </span>
+              <span className="block text-xs leading-tight tabular-nums text-muted-foreground">
+                {guestCount(r.partySize)}, {timer ? (
+                  <span className={cn(timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
+                    {since}–{timer.until}
+                  </span>
+                ) : `с ${since}`}
+              </span>
+            </span>
+          </button>
+        );
+      })}
+      {rest.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              onClick={(e) => e.stopPropagation()}
+              className="relative z-[1] h-9 self-start rounded-md pl-12 text-[13px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              ещё {countRu(rest.length, "компания", "компании", "компаний")}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56" onClick={(e) => e.stopPropagation()}>
+            {rest.map((r) => (
+              <DropdownMenuItem key={r.id} onSelect={() => onOpen(r)}>
+                {r.guest ? firstName(r.guest) : NO_GUEST}, {guestCount(r.partySize)}, с {formatClock(r.arrivedMin ?? r.startMin)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   );

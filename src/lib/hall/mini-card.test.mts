@@ -112,6 +112,9 @@ test("move picker counts other tables the way the database does (stints)", () =>
   const shared = seatedMove.fit.find((f) => f.shared)!;
   assert.equal(shared.table.code, "2");
   assert.deepEqual(shared.shared, { reservationId: "e", from: 20 * 60 + 15, to: 23 * 60, overstay: false });
+  // У занятого стола видно, когда на нём следующий резерв.
+  const next = res("n2", { tableIds: ["t2"], startMin: 23 * 60 });
+  assert.equal(moveRanking(tables, [r, early, next], r, 20 * 60 + 30).fit.find((f) => f.shared)!.nextStartMin, 23 * 60);
 
   // Бронь на 20:00, гости опаздывают, сейчас 20:30. Стол 3: гости ушли в 20:15 — свободен.
   const late = res("b", { startMin: 20 * 60, durationMin: 120, tableIds: ["t1"],
@@ -267,6 +270,11 @@ test("edit: guests sharing the table do not block saving what does not take new 
   assert.deepEqual(editOccupancy(r, rs, same).map((x) => x.id), ["o", "b"]);
   // Новое время — поверх сидящих нельзя, как новый резерв.
   assert.deepEqual(editOccupancy(r, rs, { startMin: 21 * 60, durationMin: 120 }).map((x) => x.id), ["w", "o", "b"]);
+  // Компания на двух столах, один из них — наш: за вторым она по-прежнему мешает.
+  const wide = res("two", { tableIds: ["t1", "t2"], state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60,
+    stints: [{ tableId: "t1", fromMin: 19 * 60, toMin: 21 * 60, current: true }, { tableId: "t2", fromMin: 19 * 60, toMin: 21 * 60, current: true }] });
+  const kept = editOccupancy(r, [r, wide], same);
+  assert.deepEqual(kept.map((x) => [x.id, x.tableIds, x.stints?.map((s) => s.tableId)]), [["two", ["t2"], ["t2"]]]);
   // Сидящим продлевают и меняют сведения — соседи не мешают.
   const mine = res("m", { state: "seated", startMin: 20 * 60, arrivedMin: 20 * 60 });
   assert.deepEqual(editOccupancy(mine, [mine, walk, booked], same), []);

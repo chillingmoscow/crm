@@ -6,6 +6,10 @@
 -- (reservation_tables.holds: резерв «ждём», действующий отрезок).
 -- Тело crm_reservation_command — из 482 (последняя версия в main и открытых PR; 497 и 498
 -- команду не трогают). Отказ «Стол ещё занят: закройте стол» и crm_hall_occupied убраны.
+-- crm_hall_conflict — из 432, crm_hall_alerts — из 487 (последние версии).
+--
+-- Порядок выкатки: сначала эта миграция, потом приложение (старый экран с новой базой
+-- работает; новый экран со старой спросит «Всё равно посадить?» и получит отказ).
 --
 -- Прод: под supabase_admin (функции принадлежат ему), без psql -1 — свои begin/commit:
 --   psql -U supabase_admin -v ON_ERROR_STOP=1 -f 499_hall_shared_tables.sql
@@ -62,7 +66,7 @@ declare
  i jsonb:=coalesce(p_input,'{}');uid uuid:=auth.uid();a uuid;tz text;dsh integer;hash text;
  prior private.crm_reservation_requests;target private.crm_reservation_requests;
  r public.reservations;n public.reservations;bf public.reservations;
- old_tables uuid[];tables uuid[];tables_changed boolean:=false;act boolean;msg text;
+ old_tables uuid[];tables uuid[];tables_changed boolean:=false;act boolean;msg text;checked uuid[];
  nxt timestamptz;verb text;extra jsonb:='{}';result jsonb;actor text;
  k text;gg private.crm_guests;g_before jsonb;new_cars text[];amount numeric;reason text;other_name text;
  bj jsonb;aj jsonb;changed text[];tid uuid;seated_move boolean:=false;moved boolean:=false;recalc boolean:=false;dep jsonb;cn text;cars_dropped integer:=0;today date;raw_late integer;
@@ -390,7 +394,12 @@ begin
    or(p_action in('update','move','extend') and(tables_changed or(n.starts_at,n.duration_min) is distinct from(r.starts_at,r.duration_min)))) then
   -- Каждый стол — со своим периодом: после пересадки стол занят с момента пересадки,
   -- и прошлые гости этого стола (ушли до пересадки) не мешают.
-  msg:=private.crm_hall_tables_conflict(p_venue,n.id,tables,n.state,n.starts_at,n.duration_min,n.arrived_at,n.finished_at,moved,tz);
+  -- Время то же — проверяются только добавленные столы: оставшиеся резерв уже занимает.
+  checked:=tables;
+  if p_action in('update','move','extend') and(n.starts_at,n.duration_min) is not distinct from(r.starts_at,r.duration_min) then
+   checked:=array(select t from unnest(tables)t where t<>all(old_tables));
+  end if;
+  msg:=private.crm_hall_tables_conflict(p_venue,n.id,checked,n.state,n.starts_at,n.duration_min,n.arrived_at,n.finished_at,moved,tz);
   if msg is not null then raise exception '%',msg;end if;
  end if;
  if p_action in('create','walk_in') then
@@ -482,6 +491,79 @@ grant execute on function public.crm_reservation_command(uuid,text,uuid,integer,
 
 drop function private.crm_hall_occupied(uuid,uuid,uuid,uuid[]);
 
+-- Отказ называет сначала тот резерв, что держит время (при отказе ограничения таблицы
+-- сидящие рядом ни при чём).
+create or replace function private.crm_hall_conflict(v uuid,p_reservation uuid,tables uuid[],per tstzrange,tz text) returns text language sql stable set search_path=public,pg_catalog as $$
+ select format('Стол %s уже занят в это время: %s, %s–%s',t.code,
+   case when r.guest_id is null then 'гость без брони' else private.crm_guest_name(g,v) end,
+   to_char(lower(x.period) at time zone tz,'HH24:MI'),to_char(upper(x.period) at time zone tz,'HH24:MI'))
+ from public.reservation_tables x join public.venue_tables t on t.id=x.table_id join public.reservations r on r.id=x.reservation_id
+ left join private.crm_guests g on g.id=r.guest_id
+ where x.table_id=any(tables) and x.active and x.reservation_id is distinct from p_reservation and x.period&&per
+ order by x.holds desc,lower(x.period),t.sort_order,t.code limit 1
+$$;
+
+-- Станция «Похоже, пришёл …?»: заказ уже сидящей за столом компании резерву не приписывается.
+create or replace function public.crm_hall_alerts(p_venue uuid) returns jsonb
+language plpgsql stable security definer set search_path=public,pg_catalog as $$
+declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text;d date;hookah jsonb;matches jsonb;begin
+ select c.tz into tz from private.crm_hall_clock(p_venue)c;
+ d:=private.crm_venue_today(p_venue);
+ select coalesce(jsonb_agg(jsonb_build_object(
+   'reservationId',r.id,
+   'time',to_char(r.starts_at at time zone tz,'HH24:MI'),
+   'guest',(select nullif(trim(private.crm_guest_data(g,p_venue)->>'name'),'') from private.crm_guests g where g.id=r.guest_id),
+   'tables',(select coalesce(jsonb_agg(t.code order by t.sort_order,t.code),'[]') from public.reservation_tables x
+     join public.venue_tables t on t.id=x.table_id where x.reservation_id=r.id and x.released_at is null),
+   'mix',nullif(trim(r.hookah->>'mix'),''))
+  order by r.starts_at,r.id),'[]') into hookah
+ from public.reservations r
+ where r.account_id=a and r.venue_id=p_venue and r.business_date between d-1 and d+1 and r.state='booked' and not r.voided
+  and r.hookah->>'prepare'='true'
+  and now()>=r.starts_at-interval '15 minutes' and now()<r.starts_at+make_interval(mins=>r.duration_min)
+  and not exists(select 1 from private.crm_hall_alert_acks k where k.reservation_id=r.id and k.kind='hookah' and k.starts_at=r.starts_at);
+
+ -- 487: «это резерв?» — пары «заказ на текущем столе резерва — резерв» в окне, без «Нет».
+ with pairs as(
+  select r.id rid,r.revision,r.starts_at,r.guest_id,o.order_id,o.opened_at,t.code table_code
+  from public.reservations r
+  join public.reservation_tables x on x.reservation_id=r.id and x.released_at is null
+  join public.venue_table_orders o on o.account_id=a and o.venue_id=p_venue and o.table_id=x.table_id
+  join public.venue_tables t on t.id=o.table_id
+  where r.account_id=a and r.venue_id=p_venue and r.business_date between d-1 and d+1 and r.state='booked' and not r.voided
+   and o.opened_at>=r.starts_at-interval '30 minutes' and o.opened_at<r.starts_at+make_interval(mins=>r.duration_min)
+   and not exists(select 1 from private.crm_hall_alert_acks k where k.reservation_id=r.id and k.kind='order_match' and k.order_id=o.order_id)
+   -- 499: за столом уже сидят — заказ, открытый при них (или за 15 минут до отметки), их, а не
+   -- резерва. Только сегодняшние: забытые вчерашние посадки подсказку не глушат.
+   and not exists(select 1 from public.reservation_tables sx join public.reservations s on s.id=sx.reservation_id
+     where sx.table_id=o.table_id and sx.released_at is null and sx.active and s.state='seated' and not s.voided
+      and s.business_date=d and o.opened_at>=s.arrived_at-interval '15 minutes')),
+ -- Один заказ — ближайшему по началу резерву.
+ by_order as(
+  select distinct on(order_id) * from pairs
+  order by order_id,abs(extract(epoch from opened_at-starts_at)),starts_at,rid),
+ -- Одна подсказка на резерв — по самому раннему заказу.
+ by_res as(
+  select distinct on(rid) * from by_order order by rid,opened_at,order_id)
+ select coalesce(jsonb_agg(jsonb_build_object(
+   'reservationId',m.rid,
+   'revision',m.revision,
+   'orderId',m.order_id,
+   'guest',nullif(trim(gd->>'name'),''),
+   'gender',case lower(trim(gd->>'gender')) when 'мужской' then 'male' when 'женский' then 'female' end,
+   'time',to_char(m.starts_at at time zone tz,'HH24:MI'),
+   'startsAt',m.starts_at,
+   'tables',(select coalesce(jsonb_agg(t.code order by t.sort_order,t.code),'[]') from public.reservation_tables x
+     join public.venue_tables t on t.id=x.table_id where x.reservation_id=m.rid and x.released_at is null),
+   'tableCode',m.table_code)
+  order by m.opened_at,m.rid),'[]') into matches
+ from by_res m
+ left join lateral(select private.crm_guest_data(g,p_venue) gd from private.crm_guests g where g.id=m.guest_id) g on true;
+
+ -- now — «сейчас» базы: вопрос об опоздании на станции считается по нему, не по часам устройства.
+ return jsonb_build_object('hookah',hookah,'matches',matches,'now',now());
+end $$;
+
 do $$begin
  if has_function_privilege('anon','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','execute')
   or not has_function_privilege('authenticated','public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)','execute') then
@@ -493,6 +575,13 @@ do $$begin
   raise exception 'Функции триггеров «Резервов» доступны пользователям';end if;
  if exists(select 1 from pg_proc where oid in('public.crm_reservation_command(uuid,text,uuid,integer,uuid,jsonb)'::regprocedure,
    'private.crm_reservation_table_holds()'::regprocedure,'private.crm_reservation_holds_follow()'::regprocedure)
+   and not coalesce(proconfig @> array['search_path=public, pg_catalog'],false)) then raise exception 'Функции «Резервов» без search_path';end if;
+ if has_function_privilege('anon','public.crm_hall_alerts(uuid)','execute')
+  or not has_function_privilege('authenticated','public.crm_hall_alerts(uuid)','execute')
+  or has_function_privilege('authenticated','private.crm_hall_conflict(uuid,uuid,uuid[],tstzrange,text)','execute') then
+  raise exception 'Права на функции напоминаний и пересечений не применились';end if;
+ if exists(select 1 from pg_proc where oid in('public.crm_hall_alerts(uuid)'::regprocedure,
+   'private.crm_hall_conflict(uuid,uuid,uuid[],tstzrange,text)'::regprocedure)
    and not coalesce(proconfig @> array['search_path=public, pg_catalog'],false)) then raise exception 'Функции «Резервов» без search_path';end if;
  if not exists(select 1 from pg_constraint where conname='reservation_tables_no_overlap' and pg_get_constraintdef(oid) like '%holds%') then
   raise exception 'Ограничение пересечений не пересоздано';end if;

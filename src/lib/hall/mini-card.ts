@@ -135,13 +135,19 @@ export function moveRanking(
 ): TableRanking {
   const p = tableBounds(r, nowMin);
   const durationMin = r.state === "seated" ? Math.max(1, p.to - p.from) : p.to - p.from;
-  const ranking = rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), rs.filter((o) => o.id !== r.id), {
+  const rank = (occupancy: HallReservation[]) => rankTables(tables.filter((t) => !r.tableIds.includes(t.id)), occupancy, {
     startMin: p.from, durationMin, partySize: r.partySize, console: wants.console, vip: wants.vip, nowMin,
   }, favTableIds);
+  const others = rs.filter((o) => o.id !== r.id);
+  const ranking = rank(others);
   // Сидящих можно подсадить и за занятый стол (499): такие столы — в конце, с пометкой.
   if (r.state !== "seated") return ranking;
+  // Следующий резерв и «тесно» считаются без сидящих — по одним резервам.
+  const calm = rank(others.filter((o) => o.state !== "seated")).fit;
   const shared: FitRow[] = ranking.unfit.flatMap((u) => u.reason !== "busy" ? [] : [{
-    table: u.table, nextStartMin: null, favourite: false, fit: tableFit(u.table, r.partySize), tight: false, shared: u.busy,
+    ...(calm.find((f) => f.table.id === u.table.id)
+      ?? { table: u.table, nextStartMin: null, favourite: false, fit: tableFit(u.table, r.partySize), tight: false }),
+    shared: u.busy,
   }]);
   return { ...ranking, fit: [...ranking.fit, ...shared], unfit: ranking.unfit.filter((u) => u.reason !== "busy") };
 }
@@ -177,7 +183,13 @@ export function editOccupancy<R extends HallReservation>(
   if (r.state === "seated") return [];
   const others = rs.filter((x) => x.id !== r.id);
   if (next.startMin !== r.startMin || next.durationMin !== r.durationMin) return others;
-  return others.filter((x) => x.state !== "seated" || !x.tableIds.some((id) => r.tableIds.includes(id)));
+  // Сидящие за столами резерва не мешают только за этими столами: остальные их столы заняты.
+  const kept = (id: string) => r.tableIds.includes(id);
+  return others.flatMap((x) => {
+    if (x.state !== "seated" || !x.tableIds.some(kept)) return [x];
+    const tableIds = x.tableIds.filter((id) => !kept(id));
+    return tableIds.length ? [{ ...x, tableIds, stints: x.stints?.filter((s) => !kept(s.tableId)) }] : [];
+  });
 }
 
 /** Что правится в «Изменить»: шаги «Когда» и «Стол» новой брони. */

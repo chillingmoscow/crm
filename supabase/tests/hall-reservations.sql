@@ -326,6 +326,12 @@ declare w uuid;w2 uuid;b uuid;s uuid;x uuid;d date:=current_setting('test.d')::d
  if (select state from public.reservations where id=x)<>'booked' or not (select holds from public.reservation_tables where reservation_id=x) then raise exception 'Revert of seat';end if;
  -- Правка без смены времени и стола не спотыкается о соседей.
  perform pg_temp.cmd('update',x,'{"partySize":3}');
+ -- Добавили стол, оставив тот, за которым уже сидят другие: проверяется только новый.
+ perform pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2')),'partySize',1));
+ perform pg_temp.cmd('update',x,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'),pg_temp.tbl('S3'))));
+ perform pg_temp.cmd('update',x,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'))));
+ -- Добавить стол с сидящими — отказ.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',x,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'),pg_temp.tbl('S1')))),'занят в это время');
  -- Перенос времени на занятое сидящими — отказ, как новый резерв поверх них.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',x,jsonb_build_object('startsAt',now()+interval '20 minutes','durationMin',60)),'занят в это время');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA Over'),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('S2')),'channel','call')),'занят в это время');
@@ -340,7 +346,7 @@ end $$;
 
 -- «Отменить» посадку, возвращающую «ждём» на время, занятое другим резервом, — отказ
 do $$
-declare x uuid;y uuid;begin
+declare x uuid;y uuid;s uuid;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
  x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Revert'),'startsAt',now()+interval '2 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('S3')),'channel','call'))->>'id')::uuid;
  perform pg_temp.cmd('seat',x,'{}');
@@ -349,8 +355,13 @@ declare x uuid;y uuid;begin
   select gen_random_uuid(),account_id,venue_id,business_date,starts_at,60,2,'call','booked' from public.reservations where id=x returning id into y;
  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
   select account_id,y,pg_temp.tbl('S3'),tstzrange(starts_at,starts_at+interval '1 hour'),true from public.reservations where id=y;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',x,'{}'),'занят');
+ -- Отказ называет тот резерв, что держит время, а не сидящих без резерва.
+ s:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S3')),'partySize',2))->>'id')::uuid;
+ update public.reservations set guest_id=pg_temp.guest_of(x) where id=y;
+ update public.reservations set guest_id=null where id=x;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',x,'{}'),'QA Revert');
  delete from public.reservations where id=y;
+ perform pg_temp.cmd('finish',s,'{}');
  perform pg_temp.cmd('finish',x,'{}');
  raise notice 'PASS: undo of seating refused when another booking holds the time';
 end $$;

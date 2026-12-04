@@ -203,13 +203,13 @@ export function TableCard({
   const fitLine = fitOk ? (
     <FooterLine icon={<Check />} className="font-medium text-brand">
       {/* Подбор «Скоро освободятся» подсвечивает сидящих — у них своё время. */}
-      {kind === "seated" && model.timer ? <>Освободится в {model.timer.until}</> : <>Подходит на {fitRange}</>}
+      {kind === "seated" && model.freesAt ? <>Освободится в {model.freesAt.until}</> : <>Подходит на {fitRange}</>}
     </FooterLine>
   ) : null;
   // Сидят, до конца резерва ≤ 30 минут и дальше резервов нет — подсказать, что стол скоро свободен.
-  const soonLine = soon && model.timer && !following ? (
+  const soonLine = soon && model.freesAt && !following ? (
     <FooterLine icon={<Hourglass />} className="text-emerald-700 dark:text-emerald-400">
-      Освободится в {model.timer.until}
+      Освободится в {model.freesAt.until}
     </FooterLine>
   ) : null;
 
@@ -463,7 +463,9 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
   return (
     <div className="-mt-1.5 flex min-w-0 flex-col gap-1">
       {shown.map((r) => {
-        const since = formatClock(r.arrivedMin ?? r.startMin);
+        // Забытые гости прошлого дня — с датой, иначе их не отличить от сегодняшних.
+        const day = r.carriedFrom ? `${r.carriedFrom.slice(8)}.${r.carriedFrom.slice(5, 7)}, ` : "";
+        const since = `${day}${formatClock(r.arrivedMin ?? r.startMin)}`;
         // Прошлый день и незакрытый стол — без «сейчас»: только с какого времени сидят.
         const timer = model.kind === "seated" ? seatedTimer(r, nowMin) : null;
         return (

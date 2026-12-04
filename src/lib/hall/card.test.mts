@@ -147,14 +147,30 @@ test("today: a table still held by yesterday's open seating reads «Сидят �
   assert.equal(c.timer, null);
 });
 
+test("several parties: the table frees when the last of them leaves", async () => {
+  const { soonFree } = await import("./card.ts");
+  const seated = (id: string, startMin: number, durationMin: number) => res({ id, state: "seated", startMin, arrivedMin: startMin, durationMin });
+  const a = seated("a", 1080, 120); // до 20:00
+  const long = tableCard(table(), [a, seated("b", 1140, 180)], 1180, true); // до 22:00
+  assert.equal(long.timer?.until, "20:00");
+  assert.equal(long.freesAt?.until, "22:00");
+  assert.equal(soonFree(long), false);
+  const short = tableCard(table(), [a, seated("c", 1140, 75)], 1180, true); // до 20:15
+  assert.equal(short.freesAt?.until, "20:15");
+  // Кто-то уже сидит сверх резерва — когда освободится, неизвестно.
+  const over = tableCard(table(), [seated("o", 960, 120), seated("c", 1140, 75)], 1180, true);
+  assert.equal(over.freesAt, null);
+  assert.equal(soonFree(over), false);
+});
+
 test("soon free: seated with 30 minutes or less left, not over", async () => {
   const { soonFree } = await import("./card.ts");
   const timer = (remainingMin: number) => ({ elapsed: "", rest: "", until: "", overBy: null, over: remainingMin <= 0, ending: false, progress: 0, remainingMin });
-  assert.equal(soonFree({ kind: "seated", timer: timer(20) }), true);
-  assert.equal(soonFree({ kind: "seated", timer: timer(30) }), true);
-  assert.equal(soonFree({ kind: "seated", timer: timer(31) }), false);
-  assert.equal(soonFree({ kind: "seated", timer: timer(-5) }), false);
-  assert.equal(soonFree({ kind: "free", timer: null }), false);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(20) }), true);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(30) }), true);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(31) }), false);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(-5) }), false);
+  assert.equal(soonFree({ kind: "free", freesAt: null }), false);
 });
 
 const order = (extra: Partial<HallOpenOrder> = {}): HallOpenOrder => ({

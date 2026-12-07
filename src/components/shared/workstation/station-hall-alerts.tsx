@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { LateArrivalDialog, type LateArrivalAsk } from "@/app/(dashboard)/crm/hall/_components/late-arrival-dialog";
-import { ackHallAlert, finishFromAlert, loadHallAlerts, seatFromAlert } from "@/app/(dashboard)/station/actions";
+import { ackHallAlert, finishFromAlert, loadHallAlerts, seatFromAlert, undoFromAlert } from "@/app/(dashboard)/station/actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
 import { deploySafe } from "@/lib/deploy/client";
@@ -46,6 +46,12 @@ const seatMatch = deploySafe(async (m: OrderMatchAlert, late: boolean | undefine
 /** «Стол рассчитан»: «Закрыть стол» и «Ещё сидят». */
 const closePaid = deploySafe(async (a: PaidAlert) => unwrapAction(await finishFromAlert(a)));
 const keepPaid = deploySafe(async (a: PaidAlert) => unwrapAction(await ackHallAlert(a.reservationId, "paid")));
+
+/** «Отменить» после «Да, посадить» и «Закрыть стол». */
+const undoAlert = deploySafe(async (reservationId: string, revision: number) =>
+  unwrapAction(await undoFromAlert({ reservationId, revision })));
+/** Кнопка «Отменить» живёт столько же, сколько в «Резервах». */
+const UNDO_TOAST_MS = 15_000;
 
 const matchKey = (m: OrderMatchAlert) => hallAlertKey("order_match", m.reservationId, m.orderId);
 
@@ -176,6 +182,27 @@ export function StationHallAlerts({
     setFlag(setPending, key, false);
   };
 
+  /** Уведомление об удачном действии с «Отменить». */
+  const doneToast = (text: string, reservationId: string, revision: number, undone: string) =>
+    toast.success(text, {
+      duration: UNDO_TOAST_MS,
+      action: {
+        label: "Отменить",
+        onClick: () =>
+          void undoAlert(reservationId, revision)
+            .then(() => toast.success(undone))
+            .catch((e) => toast.error(stationSeatErrorText(errorText(e, "Не удалось отменить"))))
+            .finally(() => void reload()),
+      },
+    });
+
+  /** «Закрыть стол» из напоминания. */
+  const closeTable = async (a: PaidAlert) => {
+    const res = await closePaid(a);
+    const where = a.tables.length > 1 ? `Столы ${a.tables.join(", ")} свободны` : `Стол ${a.tables[0] ?? ""} свободен`;
+    doneToast(where, a.reservationId, res.revision, "Гости снова за столом");
+  };
+
   /** Ответ на «стол рассчитан»: карточка уходит сразу, при ошибке возвращается с текстом. */
   const answerPaid = async (a: PaidAlert, run: (a: PaidAlert) => Promise<unknown>, fallback: string) => {
     const key = hallAlertKey("paid", a.reservationId);
@@ -204,8 +231,9 @@ export function StationHallAlerts({
       const where = m.tables.length > 1 ? `столами ${m.tables.join(", ")}` : `столом ${m.tables[0] ?? m.tableCode}`;
       // Опоздание — то, что записала база; не записано — ни слова о нём.
       const lateMin = res.lateMin ?? 0;
-      toast.success(
+      doneToast(
         `${firstWord(m.guest) ?? "Гости"} за ${where}${lateMin > 0 ? ` · опоздание ${lateMin} мин записано в историю` : ""}`,
+        m.reservationId, res.revision, "Посадка отменена",
       );
       void reload();
       return true;
@@ -312,7 +340,7 @@ export function StationHallAlerts({
               {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
               {canAck && (
                 <div className="mt-2.5 flex gap-2 lg:mt-3">
-                  <Button type="button" size="sm" onClick={() => void answerPaid(a, closePaid, "Не удалось закрыть стол")}>
+                  <Button type="button" size="sm" onClick={() => void answerPaid(a, closeTable, "Не удалось закрыть стол")}>
                     Закрыть стол
                   </Button>
                   <Button type="button" size="sm" variant="outline" onClick={() => void answerPaid(a, keepPaid, "Не удалось отметить")}>

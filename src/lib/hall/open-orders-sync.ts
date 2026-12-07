@@ -12,6 +12,7 @@ import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
 import { getConnection, openOrderHistorySource, OpenOrdersReadError, readOpenOrders } from "@/lib/sales/quickresto";
 import { pauseProvider } from "@/lib/sales/provider-pause";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
+import { QuickRestoRateLimitError } from "@/lib/integrations/quickresto/request-queue";
 import {
   createOpenOrdersGate,
   openOrdersOutcome,
@@ -50,12 +51,14 @@ function failureKind(e: unknown): string {
 type PendingNumber = { venueId: string; number: string };
 /** Аккаунты, чьи истории читаются прямо сейчас. */
 const historyBusy = new Set<string>();
+const rateLimited = (e: unknown) => e instanceof SalesRateLimitError || e instanceof QuickRestoRateLimitError;
 /** Историй за один опрос — не больше: остальные дочитает следующий. */
 const HISTORY_PER_POLL = 5;
 
 /**
  * Истории новых заказов (509): откуда перенесён — переезжают и гости. Опрос столов этого не
- * ждёт. Не прочиталась — попытка засчитывается, после пяти номер не читается.
+ * ждёт. Не прочиталась — попытка засчитывается: пять подряд, дальше раз в пять минут (511).
+ * Ограничение частоты (429) попыткой не считается.
  */
 async function readHistories(
   db: LooseDb, accountId: string, connection: Parameters<typeof openOrderHistorySource>[0], pending: PendingNumber[],
@@ -69,7 +72,7 @@ async function readHistories(
       source = openOrderHistorySource(connection, accountId);
       ids = backOrderIds(await source.orders());
     } catch (e) {
-      if (e instanceof SalesRateLimitError) return;
+      if (rateLimited(e)) return;
       console.warn(`${TAG} аккаунт ${accountId}: бэк-офис не отдал открытые заказы`);
     }
     for (const { venueId, number } of pending.slice(0, HISTORY_PER_POLL)) {
@@ -78,7 +81,7 @@ async function readHistories(
         const id = ids?.get(number);
         if (source && id !== undefined) events = historyEvents(await source.history(id));
       } catch (e) {
-        if (e instanceof SalesRateLimitError) return;
+        if (rateLimited(e)) return;
         console.warn(`${TAG} аккаунт ${accountId}: история заказа не прочитана`);
       }
       const { error } = await db.rpc("crm_open_orders_history", {

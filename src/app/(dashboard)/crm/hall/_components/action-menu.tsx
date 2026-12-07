@@ -45,6 +45,11 @@ export function useReservationMenu({ arrive, finish }: {
       foreign ? () => runOnDay(date, r.id, fn) : () => fn(r, tables);
     const items: TableRowMenuAction[] = [{ label: "Открыть", icon: <Eye />, onSelect: open() }];
     const canManage = day.canManage && !isPast;
+    // Гости прошлого дня, стол которых не закрыли: закрыть его можно только в том дне («Открыть»).
+    if (r.carriedFrom) {
+      if (canDelete) items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
+      return items;
+    }
     // Посадка по кассе ещё не записана: всё делается в её панели; удалять нечего.
     if (isCashRow(r)) {
       if (canManage) {

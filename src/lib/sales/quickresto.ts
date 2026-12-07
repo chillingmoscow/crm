@@ -173,7 +173,8 @@ export function openOrderHistorySource(connection: QuickRestoConnection, account
   const admin = asLooseDb(createAdminClient());
   const layerName = backOfficeLayerOf(connection);
   const read = (path: string, query: Record<string, string | number>) =>
-    salesRead(accountId, () =>
+    // Своя очередь: чтение историй не задерживает минутный опрос столов.
+    salesRead(`${accountId}:history`, () =>
       withBackOfficeSession({
         connection,
         admin,

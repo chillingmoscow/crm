@@ -551,14 +551,14 @@ export function HallClient({
   const removeReservation = useCallback((r: HallDayReservation, tables: HallTable[]) => setDeleting({ r, tables }), []);
 
   const ctx = useMemo<HallContextValue>(() => ({
-    ...live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, manageBlockedOffline: offline && live.day.canManage,
+    ...live, day, venueId, canEditTables, canViewGuests, canDelete: canDelete && !venueChanged && !offline, removeReservation, manageBlockedOffline: offline && live.day.canManage,
     date, setDate, isToday: day.businessDate === today, isPast: day.businessDate < today,
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier, cash, matches, openCash,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable, seatRequest, requestSeat,
   }), [
-    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier, cash, matches, openCash,
+    live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, venueChanged, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier, cash, matches, openCash,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
     selectedReservationId, selectReservation, flash, flashTable, seatRequest, requestSeat,
   ]);

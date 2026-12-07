@@ -204,9 +204,14 @@ export function TableCard({
     setOver(false);
   }
   const shown = (over && drag?.hover) || drag?.overlay || null;
+  const asking = (kind === "waiting" || kind === "soon") && main && match !== null && model.others.length === 0;
+  // Компаний за столом несколько — спрашивают «Список» и станция: кнопке карточки некого назвать.
+  const paid = isToday && main?.state === "seated" && main.paid === true && model.others.length === 0;
+  // Вопрос с кнопками занимает карточку: нижняя строка скрыта.
+  const questioned = (asking || paid) && canAct;
   // Пропуск не заказан — карточка зовёт внимание, если её не выделяет что-то важнее
-  // (опоздание, подбор, перенос, открытое окно посадки, подсветка после действия).
-  const passAlert = pass !== null && !pass.ordered && model.alert === null && !fitOk && !selected && !dim && !flash && !dragging;
+  // (опоздание, вопрос, подбор, перенос, открытое окно посадки, подсветка после действия).
+  const passAlert = pass !== null && !pass.ordered && !questioned && model.alert === null && !fitOk && !selected && !dim && !flash && !dragging;
   // Пропуск отметили, пока карточка звала внимание: подсветка не обрывается, а гаснет
   // зелёным «выдохом».
   const exhale = usePassExhale(passAlert, pass?.ordered === true);
@@ -264,9 +269,6 @@ export function TableCard({
       </Button>
     );
   }
-  const asking = (kind === "waiting" || kind === "soon") && main && match !== null && model.others.length === 0;
-  // Компаний за столом несколько — спрашивают «Список» и станция: кнопке карточки некого назвать.
-  const paid = isToday && main?.state === "seated" && main.paid === true && model.others.length === 0;
   if (paid && canAct) {
     action = (
       <>
@@ -392,7 +394,7 @@ export function TableCard({
         )}
       </div>
 
-      <CardFooter info={(asking || paid) && canAct ? null : info} infoKey={infoKey} action={action} quiet={free} />
+      <CardFooter info={questioned ? null : info} infoKey={infoKey} action={action} quiet={free} />
       {shown && <DropOverlay {...shown} />}
     </div>
   );

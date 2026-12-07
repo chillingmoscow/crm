@@ -161,3 +161,31 @@ test("пояснение вкладки: изменённые пороги по�
   assert.match(guestTabExplanation("cooling", r)!, /не меньше 21 дня/);
   assert.match(guestTabExplanation("not_returned", r)!, /от 20 дней до 6 месяцев/);
 });
+
+test("пояснение вкладки: склонения сроков и кратностей", () => {
+  const ex = (tab: Parameters<typeof guestTabExplanation>[0], raw: Record<string, number>) =>
+    guestTabExplanation(tab, fullGuestStatusRules(raw));
+  // «Не вернулись»: от newDays до oneTimeDays, родительный падеж.
+  assert.equal(ex("not_returned", { newDays: 1, oneTimeDays: 2 }), "Был один раз, от 1 дня до 2 дней назад.");
+  assert.equal(ex("not_returned", { newDays: 5, oneTimeDays: 21 }), "Был один раз, от 5 дней до 21 дня назад.");
+  assert.equal(ex("not_returned", { newDays: 30, oneTimeDays: 60 }), "Был один раз, от 1 месяца до 2 месяцев назад.");
+  assert.equal(ex("not_returned", { newDays: 30, oneTimeDays: 630 }), "Был один раз, от 1 месяца до 21 месяца назад.");
+  assert.equal(ex("one_time", { oneTimeDays: 150, newDays: 30 }), "Был один раз, больше 5 месяцев назад.");
+  assert.equal(ex("cooling", { coolingMinDays: 21, lostMinDays: 100 }), "Не был вдвое дольше обычного для себя (не меньше 21 дня).");
+  assert.equal(ex("cooling", { coolingMinDays: 2, lostMinDays: 100 }), "Не был вдвое дольше обычного для себя (не меньше 2 дней).");
+  assert.equal(ex("lost", { lostMinDays: 30 }), "Не был дольше четырёх своих обычных перерывов (не меньше 30 дней).");
+  // Кратность.
+  assert.match(ex("cooling", { coolingFactor: 3, lostFactor: 5 })!, /дольше обычного в 3 раза /);
+  assert.match(ex("cooling", { coolingFactor: 5, lostFactor: 6 })!, /дольше обычного в 5 раз /);
+  assert.match(ex("cooling", { coolingFactor: 2.5, lostFactor: 6 })!, /в 2,5 раза /);
+  // «Ходят реже»: один месяц и доля не вдвое.
+  assert.equal(
+    ex("slowing", { trendDays: 30, trendRatio: 0.5, trendMin: 4 }),
+    "За последний месяц визитов вдвое меньше, чем за месяц до этого (было хотя бы 4).",
+  );
+  assert.equal(
+    ex("slowing", { trendDays: 60, trendRatio: 0.4, trendMin: 3 }),
+    "За последние 2 месяца визитов не больше 40% от числа визитов за 2 месяца до этого (было хотя бы 3).",
+  );
+  assert.equal(ex("new", { newDays: 1, oneTimeDays: 5 }), "Был один раз, в последний день.");
+});

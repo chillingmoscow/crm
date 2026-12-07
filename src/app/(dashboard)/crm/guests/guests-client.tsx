@@ -500,7 +500,8 @@ export function GuestsClient({
     firstPage();
   };
   const hasFilters = !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter;
-  const tabExplanation = guestTabExplanation(tab, tabRules ?? undefined);
+  // Пороги пришли вместе с числами вкладок; не пришли — строку не показываем, чтобы не писать чужие числа.
+  const tabExplanation = tabRules ? guestTabExplanation(tab, tabRules) : null;
   const isFiltered = hasFilters || !!st.search.trim();
   const resetConditions = () => {
     setGroup("");

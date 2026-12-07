@@ -246,27 +246,44 @@ export function guestTabQuery(tab: GuestTab): { status: (GuestStatus | "none")[]
   return { status: [tab], sort: "attention" };
 }
 
-/** Срок в днях для «за последние …» (винительный): кратное 30 — месяцами. */
-function periodAcc(days: number): string {
-  if (days % 30 === 0) {
-    const m = days / 30;
-    return `${num(m)} ${pluralRu(m, "месяц", "месяца", "месяцев")}`;
-  }
-  return `${num(days)} ${pluralRu(days, "день", "дня", "дней")}`;
+/** Единица срока: кратное 30 дней — месяцы, иначе дни. */
+function periodUnit(days: number): { n: number; one: string; few: string; many: string; gen1: string } {
+  return days % 30 === 0
+    ? { n: days / 30, one: "месяц", few: "месяца", many: "месяцев", gen1: "месяца" }
+    : { n: days, one: "день", few: "дня", many: "дней", gen1: "дня" };
 }
 
-/** Срок для «больше …», «от … до …» (родительный): 1 месяца, 6 месяцев, 1 дня, 14 дней. */
+/** «последний месяц», «последние 3 месяца», «последние 90 дней» (после «за» / «в»). */
+function lastPeriod(days: number): string {
+  const u = periodUnit(days);
+  return u.n === 1 ? `последний ${u.one}` : `последние ${num(u.n)} ${pluralRu(u.n, u.one, u.few, u.many)}`;
+}
+
+/** «месяц», «3 месяца», «90 дней» (после «за»). */
+function plainPeriod(days: number): string {
+  const u = periodUnit(days);
+  return u.n === 1 ? u.one : `${num(u.n)} ${pluralRu(u.n, u.one, u.few, u.many)}`;
+}
+
+/** Родительный падеж после «больше», «от», «до»: 1 месяца, 2 месяцев, 21 месяца, 14 дней. */
 function periodGen(days: number): string {
-  if (days % 30 === 0) {
-    const m = days / 30;
-    return `${num(m)} ${m === 1 ? "месяца" : "месяцев"}`;
-  }
-  return `${num(days)} ${days === 1 ? "дня" : "дней"}`;
+  const u = periodUnit(days);
+  return `${num(u.n)} ${u.n % 10 === 1 && u.n % 100 !== 11 ? u.gen1 : u.many}`;
 }
 
 /** Дни в родительном падеже после «не меньше»: 1 дня, 21 дня, 14 дней. */
 function daysGen(days: number): string {
   return `${num(days)} ${days % 10 === 1 && days % 100 !== 11 ? "дня" : "дней"}`;
+}
+
+/** «в 3 раза», «в 5 раз», «в 2,5 раза». */
+function timesText(n: number): string {
+  return `в ${num(n)} ${Number.isInteger(n) ? pluralRu(n, "раз", "раза", "раз") : "раза"}`;
+}
+
+/** «последний день», «последние 30 дней» — всегда днями. */
+function dayLast(days: number): string {
+  return days === 1 ? "последний день" : `последние ${num(days)} ${pluralRu(days, "день", "дня", "дней")}`;
 }
 
 const FACTOR_WORDS: Record<number, string> = { 2: "двух", 3: "трёх", 4: "четырёх", 5: "пяти" };
@@ -280,17 +297,20 @@ export function guestTabExplanation(tab: GuestTab, r: GuestStatusRules = default
     case "all":
       return null;
     case "new":
-      return `Был один раз, в последние ${num(r.newDays)} ${pluralRu(r.newDays, "день", "дня", "дней")}.`;
+      return `Был один раз, в ${dayLast(r.newDays)}.`;
     case "active":
       return "Ходит в своём обычном ритме.";
     case "returned":
-      return `Пришёл после долгого перерыва, в последние ${num(r.returnedDays)} ${pluralRu(r.returnedDays, "день", "дня", "дней")}.`;
+      return `Пришёл после долгого перерыва, в ${dayLast(r.returnedDays)}.`;
     case "slowing": {
-      const less = r.trendRatio === 0.5 ? "вдвое меньше" : `не больше ${Math.round(r.trendRatio * 100)}%`;
-      return `За последние ${periodAcc(r.trendDays)} визитов ${less}, чем за ${periodAcc(r.trendDays)} до этого (было хотя бы ${num(r.trendMin)}).`;
+      const less =
+        r.trendRatio === 0.5
+          ? "вдвое меньше, чем"
+          : `не больше ${Math.round(r.trendRatio * 100)}% от числа визитов`;
+      return `За ${lastPeriod(r.trendDays)} визитов ${less} за ${plainPeriod(r.trendDays)} до этого (было хотя бы ${num(r.trendMin)}).`;
     }
     case "cooling": {
-      const longer = r.coolingFactor === 2 ? "вдвое дольше обычного" : `дольше обычного в ${num(r.coolingFactor)} р.`;
+      const longer = r.coolingFactor === 2 ? "вдвое дольше обычного" : `дольше обычного ${timesText(r.coolingFactor)}`;
       return `Не был ${longer} для себя (не меньше ${daysGen(r.coolingMinDays)}).`;
     }
     case "not_returned":

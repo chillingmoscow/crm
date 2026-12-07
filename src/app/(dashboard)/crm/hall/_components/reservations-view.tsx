@@ -207,7 +207,8 @@ function StatusCell({ r }: { r: ListRow }) {
   const seatedNow = r.state === "seated" && isToday;
   const over = seatedNow && !isCashRow(r) && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
-  if (seatedNow && r.paid) {
+  // В списке за период заказы кассы не перечитываются — вопрос мог бы устареть.
+  if (seatedNow && r.paid && r.listDate === undefined) {
     return (
       <span className="block min-w-0 whitespace-normal" onClick={(e) => e.stopPropagation()}>
         <span className="block text-[13px] font-medium leading-snug">Стол рассчитан. Закрыть?</span>

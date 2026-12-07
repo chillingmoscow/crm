@@ -1,8 +1,8 @@
 -- 510. «Резервы»: «Стол рассчитан. Закрыть?».
 --
 -- Стол рассчитан, когда за сидящей сегодня компанией записан чек, ни один её чек на кассе не
--- открыт и на её столах нет ничьего открытого заказа. Пока у нового заказа не прочитана
--- история, это может быть переезд — не спрашиваем. Стол приложение само не закрывает.
+-- открыт и на её столах нет ничьего открытого заказа. Пока открыт заказ новее чека с непрочитанной
+-- историей, это может быть переезд — не спрашиваем. Стол приложение само не закрывает.
 -- «Ещё сидят» — подтверждение вида paid с временем открытия последнего чека: новый чек —
 -- новый вопрос.
 --
@@ -36,12 +36,15 @@ language sql stable security definer set search_path=public,pg_catalog as $$
      on o.venue_id=p_venue and o.table_id=x.table_id
    where x.reservation_id=r.id and x.released_at is null and not exists(select 1 from private.crm_reservation_orders z
      where z.venue_id=o.venue_id and z.table_id=o.table_id and z.opened_at=o.opened_at))
-  and not exists(select 1 from private.crm_order_numbers k join public.venue_table_orders o
-     on o.venue_id=k.venue_id and o.table_id=k.table_id and o.opened_at=k.opened_at
-   where k.venue_id=p_venue and not k.checked and k.attempts<5)
+  -- Опрос выключен — заказы и состояние удалены (486): пустота не значит «оплачено».
+  and exists(select 1 from private.crm_open_orders_state s where s.venue_id=p_venue and s.ok_at is not null)
  group by r.id
  having not exists(select 1 from private.crm_hall_alert_acks a
    where a.reservation_id=r.id and a.kind='paid' and a.starts_at>=max(l.opened_at))
+  -- Заказ новее чека с непрочитанной историей может быть этим же чеком после переезда.
+  and not exists(select 1 from private.crm_order_numbers k join public.venue_table_orders o
+     on o.venue_id=k.venue_id and o.table_id=k.table_id and o.opened_at=k.opened_at
+   where k.venue_id=p_venue and not k.checked and k.opened_at>max(l.opened_at))
 $$;
 revoke all on function private.crm_hall_paid(uuid,uuid) from public,anon,authenticated,service_role;
 
@@ -54,8 +57,8 @@ begin
  return null;
 end $$;
 revoke all on function private.crm_order_numbers_touch() from public,anon,authenticated,service_role;
-create trigger crm_order_numbers_touch after update of checked,attempts on private.crm_order_numbers
- for each row when((new.checked and not old.checked) or (new.attempts>=5 and old.attempts<5))
+create trigger crm_order_numbers_touch after update of checked on private.crm_order_numbers
+ for each row when(new.checked and not old.checked)
  execute function private.crm_order_numbers_touch();
 
 create or replace function public.crm_hall_day(p_venue uuid,p_date date) returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$

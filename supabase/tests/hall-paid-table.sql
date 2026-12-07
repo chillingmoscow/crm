@@ -163,6 +163,20 @@ declare r uuid;r2 uuid;begin
  perform pg_temp.eq(pg_temp.paid(r),'false','ждём историю');
  perform pg_temp.hist('C2',null);
  perform pg_temp.eq(pg_temp.paid(r),'true','не переезд');
+ -- История так и не прочиталась: новый заказ может быть переездом.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS5');
+ perform pg_temp.poll('{"CS5":["D1",10]}');perform pg_temp.hist('D1',null);
+ perform pg_temp.poll('{"CS5":["D1",10]}');
+ perform pg_temp.poll('{"CS6":["D2",1]}');
+ for i in 1..5 loop perform pg_temp.hist('D2',null,false);end loop;
+ perform pg_temp.eq(pg_temp.paid(r),'false','без истории молчим');
+ perform pg_temp.poll('{}');
+ perform pg_temp.eq(pg_temp.paid(r),'true','заказ закрыт');
+ -- Опрос кассы выключили (заказы и состояние удалены) — не спрашиваем.
+ delete from private.crm_open_orders_state where venue_id=current_setting('test.va')::uuid;
+ perform pg_temp.eq(pg_temp.paid(r),'false','опрос выключен');
+ perform pg_temp.poll('{}');
  -- Стол закрыли — вопроса нет, ответить «Ещё сидят» не на что.
  update public.reservations set state='finished',finished_at=now() where id=r;
  perform pg_temp.eq(pg_temp.asked(),'0','закрытый стол');

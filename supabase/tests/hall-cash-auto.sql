@@ -1,0 +1,366 @@
+-- Полная синхронизация «Резервов» с кассой (миграция 512). Всё откатывается.
+-- psql "postgresql://supabase_admin:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/hall-cash-auto.sql
+begin;
+create function pg_temp.as_user(u text) returns void language sql as $f$
+ select set_config('request.jwt.claim.sub',u,true),set_config('request.jwt.claims','',true),set_config('app.ctx_ready','0',true);
+$f$;
+create function pg_temp.fails(q text,pat text) returns void language plpgsql as $f$
+declare ok boolean:=false;begin
+ begin execute q;ok:=true;
+ exception when others then
+  if sqlerrm not like '%'||pat||'%' then raise exception 'Wrong error for %: % (expected %)',q,sqlerrm,pat;end if;
+ end;
+ if ok then raise exception 'Expected error "%" from %',pat,q;end if;
+end $f$;
+create function pg_temp.d(back integer) returns date language sql as $f$
+ select private.crm_business_date(now(),'Europe/Moscow',9)-back;
+$f$;
+create function pg_temp.at(back integer,hm text) returns timestamptz language sql as $f$
+ select ((pg_temp.d(back)::text||' '||hm)::timestamp at time zone 'Europe/Moscow');
+$f$;
+create function pg_temp.tbl(c text) returns uuid language sql as $f$
+ select id from public.venue_tables where venue_id=current_setting('test.va')::uuid and code=c and archived_at is null;
+$f$;
+create function pg_temp.guest(name text,card bigint default null) returns uuid language plpgsql as $f$
+declare g uuid;begin
+ insert into private.crm_guests(account_id,venue_id,local_data)
+  values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,jsonb_build_object('name',name))returning id into g;
+ if card is not null then insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)
+  values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,g,card);end if;
+ return g;
+end $f$;
+create function pg_temp.res(back integer,hm text,tcode text,g uuid default null,st text default 'booked',dur integer default 120) returns uuid language plpgsql as $f$
+declare rid uuid;s timestamptz:=pg_temp.at(back,hm);begin
+ insert into public.reservations(account_id,venue_id,guest_id,business_date,starts_at,duration_min,party_size,channel,state,arrived_at,finished_at,confirmed)
+  values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,g,pg_temp.d(back),s,dur,2,'call',st,
+   case when st='finished' then s end,case when st='finished' then s+make_interval(mins=>dur) end,true)returning id into rid;
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+  values(current_setting('test.a')::uuid,rid,pg_temp.tbl(tcode),tstzrange(s,s+make_interval(mins=>dur)),true);
+ return rid;
+end $f$;
+create function pg_temp.chk(oid bigint,back integer,tcode text,o text,c text,card bigint default null) returns void language sql as $f$
+ insert into private.crm_guest_checks(account_id,venue_id,order_id,business_date,opened_at,closed_at,qr_table_id,qr_id,total,times_read_at)
+ values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,oid,pg_temp.d(back),pg_temp.at(back,o),pg_temp.at(back,c),
+  (select quickresto_table_id from public.venue_tables where id=pg_temp.tbl(tcode)),card,1000,now());
+$f$;
+create function pg_temp.job(back integer) returns void language sql as $f$
+ insert into public.sales_sync_jobs(account_id,venue_id,business_date,status,phase,payload,finished_at)
+ values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,pg_temp.d(back),'success','commit','{}',now());
+$f$;
+create function pg_temp.ord(tcode text,mins integer,oid bigint) returns text language sql as $f$
+ insert into public.venue_table_orders(account_id,venue_id,table_id,order_id,opened_at,total,guests)
+ values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,pg_temp.tbl(tcode),oid,now()-make_interval(mins=>mins),500,2)
+ returning to_jsonb(opened_at)#>>'{}';
+$f$;
+create function pg_temp.seat(rq uuid,tcode text,opened text[],extra jsonb default '{}') returns jsonb language sql as $f$
+ select public.crm_hall_cash_seat(current_setting('test.va')::uuid,rq,
+  jsonb_build_object('tableId',pg_temp.tbl(tcode),'openedAt',to_jsonb(opened),'partySize',3,'durationMin',120)||extra);
+$f$;
+create function pg_temp.day() returns jsonb language sql as $f$ select public.crm_hall_day(current_setting('test.va')::uuid,pg_temp.d(0)) $f$;
+create function pg_temp.order_res(tcode text) returns text language sql as $f$
+ select o->>'reservationId' from jsonb_array_elements(pg_temp.day()->'openOrders')o where o->>'tableId'=pg_temp.tbl(tcode)::text limit 1;
+$f$;
+
+do $$
+declare u uuid;a uuid;va uuid;h uuid;begin
+ select id into u from auth.users where email='owner@test.com';
+ perform pg_temp.as_user(u::text);
+ a:=public.get_active_account_id();va:=public.get_active_venue_id();
+ -- Начало дня — три часа назад по Москве: чеки «минуты назад» всегда в сегодняшнем дне.
+ insert into public.sales_settings(account_id,venue_id,timezone,day_start_hour)
+  values(a,va,'Europe/Moscow',(extract(hour from now() at time zone 'Europe/Moscow')::integer+21)%24)
+  on conflict(venue_id)do update set timezone='Europe/Moscow',day_start_hour=excluded.day_start_hour;
+ delete from public.venue_table_orders where venue_id=va;
+ update public.reservations set voided=true where venue_id=va and state in('booked','seated');
+ insert into public.venue_halls(venue_id,name)values(va,'QA auto')returning id into h;
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order,quickresto_table_id)
+  select a,va,h,'A'||n,'QA auto '||n,1,6,n,992000+n from generate_series(1,20)n;
+ perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);
+end $$;
+
+-- Один опрос кассы: p = {"A1":[["N1", минут назад, гостей], …]}.
+create function pg_temp.poll(p jsonb,ok boolean default true) returns jsonb language sql as $f$
+ select public.crm_open_orders_save(current_setting('test.a')::uuid,array[current_setting('test.va')::uuid],
+  coalesce((select jsonb_agg(jsonb_build_object('venueId',current_setting('test.va'),'tableId',pg_temp.tbl(e.key),'number',c.value->>0,
+    'orderId',(hashtext(c.value->>0)::bigint&1000000)+1,'openedAt',date_trunc('minute',now())-make_interval(mins=>(c.value->>1)::int),
+    'total',100,'guests',coalesce((c.value->>2)::int,2)))
+   from jsonb_each(p)e cross join lateral jsonb_array_elements(e.value)c),'[]'),ok);
+$f$;
+create function pg_temp.hist(num text,frm text) returns text language sql as $f$
+ select public.crm_open_orders_history(current_setting('test.a')::uuid,current_setting('test.va')::uuid,num,frm,true);
+$f$;
+-- Опрос и чтение истории всех новых заказов (не переносы).
+create function pg_temp.run(p jsonb) returns void language plpgsql as $f$
+declare x record;res jsonb;begin
+ res:=pg_temp.poll(p);
+ for x in select e->>'number' n from jsonb_array_elements(res->'pending')e loop perform pg_temp.hist(x.n,null);end loop;
+end $f$;
+-- Заказ последний раз видели 10 минут назад: в одной транзакции время не идёт.
+create function pg_temp.gone(variadic nums text[]) returns void language sql as $f$
+ update private.crm_order_numbers set seen_at=now()-interval '10 minutes' where venue_id=current_setting('test.va')::uuid and number=any(nums);
+$f$;
+create function pg_temp.reset() returns void language plpgsql as $f$
+declare v uuid:=current_setting('test.va')::uuid;begin
+ delete from public.venue_table_orders where venue_id=v;
+ delete from private.crm_order_numbers where venue_id=v;
+ update public.reservations set voided=true where venue_id=v and state in('booked','seated','finished');
+ update public.reservation_tables x set active=false from public.reservations s where s.id=x.reservation_id and s.venue_id=v and s.voided;
+end $f$;
+create function pg_temp.at_table(tcode text,st text default 'seated') returns uuid[] language sql as $f$
+ select coalesce(array_agg(r.id order by r.created_at,r.arrived_at),'{}') from public.reservations r join public.reservation_tables x on x.reservation_id=r.id and x.released_at is null
+ where x.table_id=pg_temp.tbl(tcode) and r.state=st and not r.voided;
+$f$;
+create function pg_temp.one(tcode text,st text default 'seated') returns uuid language plpgsql as $f$
+declare ids uuid[]:=pg_temp.at_table(tcode,st);begin
+ if cardinality(ids)<>1 then raise exception 'FAIL: за столом % в состоянии % — % записей',tcode,st,cardinality(ids);end if;
+ return ids[1];
+end $f$;
+create function pg_temp.res_row(rid uuid) returns public.reservations language sql as $f$ select * from public.reservations where id=rid $f$;
+create function pg_temp.links(rid uuid) returns integer language sql as $f$
+ select count(*)::integer from private.crm_reservation_orders where reservation_id=rid;
+$f$;
+create function pg_temp.book(tcode text,mins integer) returns uuid language plpgsql as $f$
+declare rid uuid;s timestamptz:=date_trunc('minute',now())+make_interval(mins=>mins);a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.va')::uuid;begin
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state,confirmed)
+  values(a,v,private.crm_venue_today(v),s,120,4,'call','booked',true)returning id into rid;
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+  values(a,rid,pg_temp.tbl(tcode),tstzrange(s,s+interval '120 minutes'),true);
+ return rid;
+end $f$;
+create function pg_temp.cmd(act text,rid uuid,input jsonb default '{}') returns jsonb language sql as $f$
+ select public.crm_reservation_command(current_setting('test.va')::uuid,act,rid,
+  coalesce((select revision from public.reservations where id=rid),0),gen_random_uuid(),input);
+$f$;
+create function pg_temp.dayres(rid uuid) returns jsonb language sql as $f$
+ select x from jsonb_array_elements(public.crm_hall_day(current_setting('test.va')::uuid,private.crm_venue_today(current_setting('test.va')::uuid))->'reservations')x where x->>'id'=rid::text;
+$f$;
+create function pg_temp.eq(got anyelement,want anyelement,what text) returns void language plpgsql as $f$
+begin if got is distinct from want then raise exception 'FAIL %: % (ждали %)',what,got,want;end if;end $f$;
+
+do $$
+declare r uuid;r2 uuid;w uuid;x public.reservations;res jsonb;n integer;begin
+ -- 1. Открыли заказ на свободном столе: посадка записана сама, после прочтения истории.
+ perform pg_temp.poll('{"A1":[["N1",1,3]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A1')),0,'1: пока история не прочитана — не пишем');
+ perform pg_temp.hist('N1',null);
+ r:=pg_temp.one('A1');x:=pg_temp.res_row(r);
+ perform pg_temp.eq(x.channel,'walk_in','1: без резерва');
+ perform pg_temp.eq(x.party_size,3,'1: гости с кассы');
+ perform pg_temp.eq(x.guest_id is null,true,'1: гость не указан');
+ perform pg_temp.eq(pg_temp.links(r),1,'1: чек записан');
+ perform pg_temp.eq(pg_temp.dayres(r)->'cash'->>'kind','walk_in','1: пометка кассы');
+ perform pg_temp.run('{"A1":[["N1",1,3]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A1')),1,'1: повторный опрос не задваивает');
+
+ -- 2. Раздельный счёт: второй чек — той же компании; рассчитали один — сидят, оба — закрыто.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A2":[["B1",40]]}');
+ perform pg_temp.run('{"A2":[["B1",40],["B2",20]]}');
+ r:=pg_temp.one('A2');
+ perform pg_temp.eq(pg_temp.links(r),2,'2: два чека');
+ perform pg_temp.run('{"A2":[["B2",20]]}');perform pg_temp.run('{"A2":[["B2",20]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','2: один чек открыт');
+ perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','2: одной проверки мало');
+ perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','2: стол закрыт');
+
+ -- 3. Заказ мигнул и вернулся; сбой кассы: ничего не закрываем.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A3":[["C1",40]]}');r:=pg_temp.one('A3');
+ perform pg_temp.run('{}');perform pg_temp.run('{"A3":[["C1",40]]}');perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','3: счётчик сброшен');
+ perform pg_temp.poll('{}',false);perform pg_temp.poll('{}',false);
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','3: сбой не закрывает');
+
+ -- 4. Открыли по ошибке и удалили за 10 минут: посадки не было.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A4":[["D1",3]]}');r:=pg_temp.one('A4');
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq(exists(select 1 from public.reservations where id=r),false,'4: убрана из истории');
+
+ -- 5. Резерв ждёт: отмечаем приход сами, без опоздания; ошибочный чек возвращает в «Ждём».
+ perform pg_temp.reset();
+ r:=pg_temp.book('A5',-20);
+ perform pg_temp.run('{"A5":[["E1",3]]}');
+ x:=pg_temp.res_row(r);
+ perform pg_temp.eq(x.state,'seated','5: пришли');
+ perform pg_temp.eq(x.late_min is null,true,'5: без опоздания');
+ perform pg_temp.eq(pg_temp.dayres(r)->'cash'->>'kind','arrival','5: пометка');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A5')),1,'5: без второй посадки');
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'booked','5: ошибочный чек — снова «Ждём»');
+
+ -- 6. Рассчитались, новые открыли заказ раньше, чем стол закрылся: старым он не достаётся.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A6":[["F1",40]]}');r:=pg_temp.one('A6');
+ perform pg_temp.run('{}');perform pg_temp.gone('F1');
+ perform pg_temp.run('{"A6":[["F2",0]]}');perform pg_temp.run('{"A6":[["F2",0]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','6: прежние закрыты');
+ perform pg_temp.eq(pg_temp.links(r),1,'6: чужой чек не их');
+ perform pg_temp.eq(pg_temp.one('A6')<>r,true,'6: новая посадка');
+
+ -- 7. Перенесли весь заказ: до чтения истории ни новой посадки, ни закрытия.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A7":[["G1",40]]}');r:=pg_temp.one('A7');
+ perform pg_temp.poll('{"A8":[["G2",0]]}');perform pg_temp.poll('{"A8":[["G2",0]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','7: ждём историю');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A8')),0,'7: новой посадки нет');
+ perform pg_temp.eq(pg_temp.hist('G2','G1'),'moved','7: переезд');
+ perform pg_temp.eq(pg_temp.one('A8'),r,'7: те же гости');
+
+ -- 8. Два чека, перенесли ПЕРВЫЙ: компания остаётся, перенесённый — своя посадка.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A9":[["H1",40]]}');
+ perform pg_temp.run('{"A9":[["H1",40],["H2",20]]}');r:=pg_temp.one('A9');
+ perform pg_temp.poll('{"A9":[["H2",20]],"A10":[["H3",0]]}');
+ perform pg_temp.eq(pg_temp.hist('H3','H1'),'split','8: раздельный счёт');
+ perform pg_temp.eq(pg_temp.one('A9'),r,'8: гости остались');
+ perform pg_temp.eq(pg_temp.one('A10')<>r,true,'8: на новом столе своя посадка');
+
+ -- 9. Удалили посадку при открытом чеке — заново не появляется.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A11":[["I1",40]]}');r:=pg_temp.one('A11');
+ perform public.crm_reservation_delete(current_setting('test.va')::uuid,r,(pg_temp.res_row(r)).revision,false,'проверка');
+ perform pg_temp.run('{"A11":[["I1",40]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A11')),0,'9: не создана заново');
+
+ -- 10. Закрыли стол руками при открытом чеке — тоже не появляется.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A12":[["J1",40]]}');r:=pg_temp.one('A12');
+ perform pg_temp.cmd('finish',r);
+ perform pg_temp.run('{"A12":[["J1",40]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A12')),0,'10: не создана заново');
+
+ -- 11. «Отменить» своё «Пришли»: этот резерв по тому же чеку не отмечается снова.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A13',60);
+ perform pg_temp.cmd('seat',r);
+ perform pg_temp.run('{"A13":[["K1",1]]}');
+ update public.reservations set starts_at=date_trunc('minute',now()) where id=r;
+ perform public.crm_reservation_command(current_setting('test.va')::uuid,'revert',r,(pg_temp.res_row(r)).revision,gen_random_uuid(),'{}');
+ perform pg_temp.run('{"A13":[["K1",1]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'booked','11: не отмечен снова');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A13')),1,'11: чек — отдельная посадка');
+
+ -- 12. «Это другие гости» у отмеченного кассой резерва.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A14',10);
+ perform pg_temp.run('{"A14":[["L1",3]]}');
+ perform public.crm_hall_cash_split(current_setting('test.va')::uuid,r,(pg_temp.res_row(r)).revision);
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'booked','12: резерв ждёт');
+ w:=pg_temp.one('A14');
+ perform pg_temp.eq(pg_temp.links(w),1,'12: чек у новой посадки');
+ perform pg_temp.run('{"A14":[["L1",3]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'booked','12: по этому чеку не отмечается');
+
+ -- 13. «Это они же?»: приход по резерву забирает нетронутую посадку кассы.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A15',90);
+ perform pg_temp.run('{"A15":[["M1",5]]}');w:=pg_temp.one('A15');
+ perform pg_temp.cmd('seat',r);
+ perform public.crm_hall_cash_merge(current_setting('test.va')::uuid,r,w);
+ perform pg_temp.eq(pg_temp.one('A15'),r,'13: одна компания');
+ perform pg_temp.eq(pg_temp.links(r),1,'13: чек переехал');
+ perform pg_temp.eq((pg_temp.res_row(r)).arrived_at<now()-interval '3 minutes',true,'13: приход по кассе');
+ perform pg_temp.run('{"A15":[["M1",5]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A15')),1,'13: заново не создаётся');
+
+ -- 14. Отделить один чек из двух; всё отделить нельзя.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A16":[["P1",40],["P2",20]]}');r:=pg_temp.one('A16');
+ perform pg_temp.eq(pg_temp.links(r),2,'14: оба чека одной компании');
+ perform pg_temp.fails(format($q$select pg_temp.seat(gen_random_uuid(),'A16',array(select to_jsonb(opened_at)#>>'{}' from public.venue_table_orders where table_id=pg_temp.tbl('A16')))$q$),'хотя бы один чек');
+ perform pg_temp.seat(gen_random_uuid(),'A16',array(select to_jsonb(opened_at)#>>'{}' from public.venue_table_orders where table_id=pg_temp.tbl('A16') order by opened_at desc limit 1));
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A16')),2,'14: две компании');
+ perform pg_temp.eq(pg_temp.links(r),1,'14: у прежних один чек');
+
+ -- 15. Две компании за столом: новый чек ничей и сам не переходит.
+ perform pg_temp.run('{"A16":[["P1",40],["P2",20],["P3",0]]}');
+ perform pg_temp.eq((select count(*)::integer from private.crm_reservation_orders where table_id=pg_temp.tbl('A16')),2,'15: третий чек ничей');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A16')),2,'15: без новой посадки');
+
+ -- 16. Число гостей повторяет кассу, пока посадку не трогали.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A17":[["Q1",20,0]]}');r:=pg_temp.one('A17');
+ perform pg_temp.eq(pg_temp.dayres(r)->'cash'->>'guestsUnknown','true','16: гостей не указано');
+ perform pg_temp.run('{"A17":[["Q1",20,4]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).party_size,4,'16: с кассы');
+ perform pg_temp.cmd('update',r,'{"partySize":6}');
+ perform pg_temp.run('{"A17":[["Q1",20,2]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).party_size,6,'16: поправил человек');
+
+ -- 17. Подсказок «Это он?» и «Стол рассчитан» больше нет.
+ res:=public.crm_hall_alerts(current_setting('test.va')::uuid);
+ perform pg_temp.eq(jsonb_array_length(res->'matches')+jsonb_array_length(res->'paid'),0,'17: без вопросов');
+end $$;
+
+do $$
+declare r uuid;r2 uuid;res jsonb;a uuid:=current_setting('test.a')::uuid;begin
+ -- 18. Мероприятие на двух столах: приход по чеку на втором; чужой чек после расчёта не их.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A18',-5);
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+  select a,r,pg_temp.tbl('A19'),period,true from public.reservation_tables where reservation_id=r;
+ perform pg_temp.run('{"A19":[["V1",12]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','18: приход по второму столу');
+ perform pg_temp.run('{}');perform pg_temp.gone('V1');
+ perform pg_temp.run('{"A18":[["V2",0]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','18: мероприятие закрыто');
+ perform pg_temp.eq(pg_temp.links(r),1,'18: чужой чек не записан');
+
+ -- 19. Два резерва на стол: чек — ближайшему по началу.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A20',-10);
+ update public.reservations set duration_min=30 where id=r;
+ update public.reservation_tables set period=tstzrange(lower(period),lower(period)+interval '30 minutes') where reservation_id=r;
+ r2:=pg_temp.book('A20',25);
+ perform pg_temp.run('{"A20":[["W1",4]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','19: ближайший');
+ perform pg_temp.eq((pg_temp.res_row(r2)).state,'booked','19: следующий ждёт');
+
+ -- 20. Часть гостей перенесли: компания на месте, на новом столе своя посадка.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A1":[["X1",40]]}');r:=pg_temp.one('A1');
+ perform pg_temp.poll('{"A1":[["X1",40]],"A2":[["X2",0]]}');
+ perform pg_temp.eq(pg_temp.hist('X2','X1'),'partial','20: часть');
+ perform pg_temp.eq(pg_temp.one('A1'),r,'20: на месте');
+ perform pg_temp.eq(pg_temp.one('A2')<>r,true,'20: новая посадка');
+
+ -- 21. Перенесённый чек удалённой посадки заново не записывается.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A3":[["Y1",40]]}');r:=pg_temp.one('A3');
+ perform public.crm_reservation_delete(current_setting('test.va')::uuid,r,(pg_temp.res_row(r)).revision,false,'проверка');
+ perform pg_temp.poll('{"A4":[["Y2",0]]}');
+ perform pg_temp.hist('Y2','Y1');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A4')),0,'21: не записан');
+
+ -- 22. Пересадили на кассе после «Пришли»: «Отменить» не уносит резерв на новый стол.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A5',-5);
+ perform pg_temp.cmd('seat',r);
+ perform pg_temp.run('{"A5":[["Z1",2]]}');
+ perform pg_temp.poll('{"A6":[["Z2",0]]}');
+ perform pg_temp.eq(pg_temp.hist('Z2','Z1'),'moved','22: переезд');
+ perform pg_temp.fails(format('select public.crm_reservation_command(%L,%L,%L,%s,gen_random_uuid(),%L)',
+  current_setting('test.va'),'revert',r,(pg_temp.res_row(r)).revision,'{}'),'Отменить можно только');
+
+ -- 23. История не читается: после трёх минут записываем как обычный заказ; повтор чтения жив.
+ perform pg_temp.reset();
+ perform pg_temp.poll('{"A7":[["H1",1]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A7')),0,'23: ждём');
+ for i in 1..5 loop perform public.crm_open_orders_history(a,current_setting('test.va')::uuid,'H1',null,false);end loop;
+ res:=pg_temp.poll('{"A7":[["H1",4]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A7')),1,'23: записан');
+ update private.crm_order_numbers set tried_at=now()-interval '6 minutes' where venue_id=current_setting('test.va')::uuid and number='H1';
+ res:=pg_temp.poll('{"A7":[["H1",4]]}');
+ perform pg_temp.eq(jsonb_array_length(res->'pending'),1,'23: читаем снова');
+
+ -- 24. Переезд посадки кассы не мешает ей остаться «нетронутой» (число гостей, «Это они же?»).
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A8":[["T1",40]]}');r:=pg_temp.one('A8');
+ perform pg_temp.poll('{"A9":[["T2",0]]}');
+ perform pg_temp.hist('T2','T1');
+ perform pg_temp.eq(pg_temp.dayres(r)->'cash'->>'untouched','true','24: нетронута');
+end $$;
+rollback;

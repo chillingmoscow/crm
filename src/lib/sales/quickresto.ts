@@ -153,11 +153,25 @@ export async function readOpenOrders(
   return { raw, elapsedMs: Date.now() - startedAt };
 }
 /**
+ * Слой бэк-офиса из подключения. Логин и адрес проверяются до запроса: они задают хост, куда
+ * уходит токен.
+ */
+function backOfficeLayerOf(connection: QuickRestoConnection): string {
+  if (!isQuickRestoLogin(connection.login)) throw new Error(QUICK_RESTO_LOGIN_ERROR);
+  if (!connection.backoffice_base_url) return connection.login;
+  const origin = new URL(connection.backoffice_base_url);
+  if (origin.protocol !== "https:" || !/^[-a-z0-9]+\.quickresto\.ru$/.test(origin.hostname))
+    throw new Error("Некорректный адрес бэк-офиса Quick Resto");
+  return origin.hostname.split(".")[0];
+}
+
+/**
  * Бэк-офис: открытые заказы и история заказа (только чтение, «Резервы»). `id` из списка живёт
  * недолго — историю читают сразу после списка.
  */
 export function openOrderHistorySource(connection: QuickRestoConnection, accountId: string) {
   const admin = asLooseDb(createAdminClient());
+  const layerName = backOfficeLayerOf(connection);
   const read = (path: string, query: Record<string, string | number>) =>
     salesRead(accountId, () =>
       withBackOfficeSession({
@@ -165,8 +179,7 @@ export function openOrderHistorySource(connection: QuickRestoConnection, account
         admin,
         run: (authorization) =>
           callQuickRestoBackOfficeData<unknown>({
-            layerName: connection.login,
-            baseUrl: connection.backoffice_base_url,
+            layerName,
             authorization,
             path,
             query: { ...query, start: 0, count: 150, timeZone: 0 },
@@ -192,16 +205,7 @@ export function salesSource(
   const window = dayWindow(date, settings.timezone, settings.day_start_hour);
   if (snapshotAt) window.end = Math.min(window.end, Date.parse(snapshotAt));
   const admin = asLooseDb(createAdminClient());
-  let backOfficeLayer = connection.login;
-  if (connection.backoffice_base_url) {
-    const origin = new URL(connection.backoffice_base_url);
-    if (
-      origin.protocol !== "https:" ||
-      !/^[-a-z0-9]+\.quickresto\.ru$/.test(origin.hostname)
-    )
-      throw new Error("Некорректный адрес бэк-офиса Quick Resto");
-    backOfficeLayer = origin.hostname.split(".")[0];
-  }
+  const backOfficeLayer = backOfficeLayerOf(connection);
   const publicRead = async (
     module: string,
     id?: number,

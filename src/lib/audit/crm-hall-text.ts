@@ -19,6 +19,10 @@ export const CRM_RESERVATION_VERBS = [
   "pass_cleared",
   // Удаление резерва (`crm_reservation_delete`, миграции 484 и 497).
   "deleted",
+  // Забытый резерв по кассе и исправление человеком (миграция 504).
+  "cash_came",
+  "cash_absent",
+  "corrected",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
   "created",
@@ -259,6 +263,22 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (notes > 0) lines.push(`Удалены заметки к резерву: ${notes}`);
       if (d.guestDeleted === true) lines.push("Удалён и гость — его создал этот резерв");
       return { text: "удалил(а) резерв", lines };
+    }
+    case "cash_came":
+    case "cash_absent":
+    case "corrected": {
+      const date = str(d, "date");
+      if (date) lines.push(`Рабочий день ${dayMonth(date)}`);
+      const came = verb === "cash_came" || d.came === true;
+      const arrived = str(d, "arrived"), left = str(d, "left");
+      if (came) {
+        const t = tablesText(tables);
+        const visit = [t && t.charAt(0).toUpperCase() + t.slice(1), arrived && left ? `с ${arrived} до ${left}` : ""].filter(Boolean).join(", ");
+        if (visit) lines.push(visit);
+      }
+      if (verb === "cash_came") return { text: "резерв закрыт по кассе: гости пришли", lines };
+      if (verb === "cash_absent") return { text: "резерв закрыт по кассе: гости не пришли (в неявки гостя не идёт)", lines };
+      return { text: came ? "исправил(а): гости приходили" : "исправил(а): гости не приходили", lines };
     }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);

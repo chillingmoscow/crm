@@ -126,6 +126,17 @@ export async function POST(request: NextRequest) {
       hallAutocloseErrors++;
       console.error("[hall-autoclose] автозакрытие столов:", error instanceof Error ? error.message : error);
     }
+    // «Резервы»: забытые «ждём» прошедших дней разбираются по чекам кассы (миграция 504).
+    let hallForgotten: unknown = null,
+      hallForgottenErrors = 0;
+    try {
+      const r = await asLooseDb(createAdminClient()).rpc("crm_hall_resolve_forgotten");
+      if (r.error) throw new Error(r.error.message);
+      hallForgotten = r.data;
+    } catch (error) {
+      hallForgottenErrors++;
+      console.error("[hall-forgotten] разбор забытых резервов:", error instanceof Error ? error.message : error);
+    }
     let slices = 0,
       failed = 0,
       monthReports = 0,
@@ -492,6 +503,8 @@ export async function POST(request: NextRequest) {
       openOrdersChanged: orders.changed,
       openOrdersErrors: orders.errors,
       hallAutocloseErrors,
+      hallForgotten,
+      hallForgottenErrors,
       slices,
       failed,
       monthReports,

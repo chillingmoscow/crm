@@ -6,6 +6,7 @@ import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes"
 import {
   Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
+  Receipt,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { GuestFacts } from "./guest-facts";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
+import { CashFilled } from "./cash-filled";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
 import { GuestAvatar, GuestBriefLine, guestCount, PassBox } from "./table-card";
@@ -107,6 +109,7 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
           </p>
         )}
         <ReservationSummary r={r} />
+        {r.cashResolved && <CashFilled r={r} />}
         {guest ? (
           <>
             <DrawerSection title="Гость">
@@ -327,6 +330,9 @@ const HISTORY_ICON: Record<string, LucideIcon> = {
   finished: CircleCheck,
   cancelled: Ban,
   no_show: UserX,
+  cash_came: Receipt,
+  cash_absent: Receipt,
+  corrected: Pencil,
   reverted: Undo2,
 };
 

@@ -82,7 +82,7 @@ export function reservationBadge(
   switch (r.state) {
     case "finished": return { label: "Завершена", tone: "neutral" };
     case "cancelled": return { label: "Отменена", tone: "neutral" };
-    case "no_show": return { label: "Не пришли", tone: "neutral" };
+    case "no_show": return { label: r.cashResolved ? "Не пришли (автоматически)" : "Не пришли", tone: "neutral" };
     case "seated": {
       if (!isToday) return { label: statusLabel("seated", 0), tone: statusTone("seated") };
       // «Заканчивают» — только если за этими столами дальше есть бронь (как на карточке).

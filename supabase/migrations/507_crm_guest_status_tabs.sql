@@ -1,10 +1,10 @@
 begin;
 -- Только функции; ждать чужих блокировок дольше 5 с незачем.
 set local lock_timeout='5s';
--- Гости: вкладки по статусам вместо «Кого вернуть» — база (миграция 506).
+-- Гости: вкладки по статусам вместо «Кого вернуть» — база (миграция 507).
 -- Спека: docs/superpowers/specs/2026-12-07-guest-status-tabs-design.md.
 --
--- Номер: в origin/main последняя — 504, 505 занята открытым PR #880. Перепроверить прямо
+-- Номер: в origin/main последняя — 506 (номер сменён с 506 перед мержем). Перепроверить прямо
 -- перед мержем (второй из одинаковых номеров перенумеровывается).
 -- crm_guest_list: тело — из 481 (последняя версия в main; в открытых PR функцию никто не
 -- трогает — перепроверить `git grep -l "function public.crm_guest_list(" origin/<ветка>`).
@@ -12,9 +12,9 @@ set local lock_timeout='5s';
 -- Накат на прод (SSH, см. memory self_hosted_supabase / prod_migration_drift_122):
 -- 1. От supabase_admin — владельца функций гостей. У файла свои begin/commit — подавать
 --    через stdin БЕЗ psql -1:
---      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 506_crm_guest_status_tabs.sql
+--      docker exec -i <db> psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < 507_crm_guest_status_tabs.sql
 -- 2. Затем строка в реестр:
---      insert into supabase_migrations.schema_migrations(version,name) values('506','crm_guest_status_tabs');
+--      insert into supabase_migrations.schema_migrations(version,name) values('507','crm_guest_status_tabs');
 -- 3. Порядок: сначала миграция, потом приложение. Прежнее приложение с новой базой работает:
 --    сигнатура crm_guest_list та же, новые значения (p_status '{none}', p_sort attention /
 --    visits) и новые ключи строки оно не шлёт и не читает; функции «Кого вернуть» (500)
@@ -226,10 +226,10 @@ end $$;
 revoke all on function public.crm_guest_status_counts(uuid) from public,anon,service_role;
 grant execute on function public.crm_guest_status_counts(uuid) to authenticated;
 
--- 4. «Кого вернуть» (500) — без вызовов: выкаченное до 506 приложение зовёт их до выкатки нового.
-comment on function public.crm_guest_win_back(uuid,text,integer,integer) is 'Без вызовов с 506 (вкладки гостей): удалить следующей миграцией гостей.';
-comment on function public.crm_guest_win_back_count(uuid) is 'Без вызовов с 506 (вкладки гостей): удалить следующей миграцией гостей.';
-comment on function private.crm_guest_win_back_pool(uuid,uuid) is 'Без вызовов с 506 (вкладки гостей): удалить следующей миграцией гостей. Правило «тихого» гостя — private.crm_guest_quiet.';
+-- 4. «Кого вернуть» (500) — без вызовов: выкаченное до 507 приложение зовёт их до выкатки нового.
+comment on function public.crm_guest_win_back(uuid,text,integer,integer) is 'Без вызовов с 507 (вкладки гостей): удалить следующей миграцией гостей.';
+comment on function public.crm_guest_win_back_count(uuid) is 'Без вызовов с 507 (вкладки гостей): удалить следующей миграцией гостей.';
+comment on function private.crm_guest_win_back_pool(uuid,uuid) is 'Без вызовов с 507 (вкладки гостей): удалить следующей миграцией гостей. Правило «тихого» гостя — private.crm_guest_quiet.';
 
 -- 5. Проверка прав: REVOKE/GRANT от не-владельца объекта молча не меняют ничего;
 -- create or replace сохраняет прежние права — проверяем, что они такие, как задумано.

@@ -181,7 +181,7 @@ const allColumns = [
   { id: "birthday", defaultSize: 170 },
   { id: "since", defaultSize: 130 },
   { id: "updated", defaultSize: 150, defaultVisible: false },
-  // Всего визитов в заведении (506): по умолчанию скрыт, включается в настройке столбцов.
+  // Всего визитов в заведении (507): по умолчанию скрыт, включается в настройке столбцов.
   { id: "visits", defaultSize: 110, defaultVisible: false },
 ];
 // Меню строки («actions») — служебный столбец: в настройке столбцов его нет, таблица ставит его последним.
@@ -1020,7 +1020,7 @@ export function GuestsClient({
         }
       />
       {!archived && (
-        // Вкладки по статусам (506): пресет фильтра того же списка; числа — по всей живой базе
+        // Вкладки по статусам (507): пресет фильтра того же списка; числа — по всей живой базе
         // заведения, без поиска и фильтров. На телефоне ряд прокручивается.
         <Tabs value={tab} onValueChange={(v) => changeTab(v as GuestTab)} className={tabStyle.tabs}>
           <TabsList ref={tabsListRef} aria-label="Гости по статусам">

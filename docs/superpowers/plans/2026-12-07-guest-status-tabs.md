@@ -19,7 +19,7 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
 
 ## Global Constraints
 
-- Миграция `506_crm_guest_status_tabs.sql` (последняя в `origin/main` — 504; 505 занята
+- Миграция `507_crm_guest_status_tabs.sql` (последняя в `origin/main` — 506, перенумерована с 506 перед мержем; ранее 505 занята
   открытым PR #880; перепроверить перед PR и перед мержем). Свои `begin`/`commit`,
   `set lock_timeout='5s'` как в 500. `set search_path=''`; права — revoke/grant +
   проверка `has_function_privilege` → `raise exception`; тексты ошибок по-русски.
@@ -75,9 +75,9 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
 
 ---
 
-### Task 1: База (миграция 506)
+### Task 1: База (миграция 507)
 
-**Files:** Create `supabase/migrations/506_crm_guest_status_tabs.sql`,
+**Files:** Create `supabase/migrations/507_crm_guest_status_tabs.sql`,
 `supabase/tests/guest-status-tabs.sql`.
 
 **Produces:**
@@ -94,7 +94,7 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
 - [ ] Миграция, накат локально (`psql` в контейнере `supabase_db_crm`), PASS + прежние
   `guest-statuses.sql`, `guest-win-back.sql`, `guest-list-review.sql`.
 - [ ] Замер: `explain analyze` списка на вкладке с наибольшим числом гостей — записать в отчёт.
-- [ ] Commit `Гости: вкладки по статусам — база (506)`.
+- [ ] Commit `Гости: вкладки по статусам — база (507)`.
 
 ### Task 2: Экран
 

@@ -48,7 +48,7 @@ export type GuestStatusRules = {
   trendRatio: number;
   trendMin: number;
   returnedDays: number;
-  /** Сколько рабочих дней гость, с которым связались, стоит внизу вкладки статуса (500, 506). */
+  /** Сколько рабочих дней гость, с которым связались, стоит внизу вкладки статуса (500, 507). */
   contactSnoozeDays: number;
 };
 export type GuestStatusRuleKey = keyof GuestStatusRules;
@@ -194,7 +194,7 @@ export function guestStatusSinceText(since: string | null | undefined, today?: s
 }
 
 /**
- * Вкладки страницы «Гости» (миграция 506): «Все», восемь статусов в порядке жизни гостя и
+ * Вкладки страницы «Гости» (миграция 507): «Все», восемь статусов в порядке жизни гостя и
  * «Без визитов». Ключ — значение `?tab=` в адресе и ключ числа в `crm_guest_status_counts`.
  */
 export const GUEST_TABS = [

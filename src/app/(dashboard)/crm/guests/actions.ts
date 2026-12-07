@@ -88,7 +88,7 @@ async function loadGuestsImpl(
         regular: z.boolean().nullable().optional(),
         absent: z.enum(["", "30", "60", "90", "never"]).optional(),
         hasNotes: z.boolean().nullable().optional(),
-        // Вкладка: статусы или одна «Без визитов» (`none`, 506) — как проверяет база.
+        // Вкладка: статусы или одна «Без визитов» (`none`, 507) — как проверяет база.
         status: z
           .array(z.enum(["none", ...GUEST_STATUS_CODES] as const))
           .max(GUEST_STATUS_CODES.length)
@@ -112,14 +112,14 @@ async function loadGuestsImpl(
     ...(f.regular != null && { p_regular: f.regular }),
     ...(f.absent && { p_absent: f.absent }),
     ...(f.hasNotes != null && { p_has_notes: f.hasNotes }),
-    // Фильтр по статусу (481), вкладка «Без визитов» (506) — тоже только заданный.
+    // Фильтр по статусу (481), вкладка «Без визитов» (507) — тоже только заданный.
     ...(f.status && f.status.length > 0 && { p_status: f.status }),
   });
   if (r.error) throw Error(r.error.message);
   const data = r.data as GuestList;
   return {
     ...data,
-    // Поля вкладок статусов (506) — разобранными: кривое значение не роняет список.
+    // Поля вкладок статусов (507) — разобранными: кривое значение не роняет список.
     rows: await Promise.all(data.rows.map((g) => photo(s, { ...g, ...parseGuestRowExtras(g) }))),
   };
 }
@@ -688,7 +688,7 @@ export async function mergeGuests(input: {
   }, "Не удалось объединить карточки");
 }
 
-// ── Вкладки статусов (миграции 500, 506) ─────────────────────────────
+// ── Вкладки статусов (миграции 500, 507) ─────────────────────────────
 
 /**
  * Числа и пороги статусов для вкладок страницы «Гости»: вся живая база заведения, без поиска и фильтров.

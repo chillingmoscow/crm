@@ -24,7 +24,7 @@ const row = {
   dnd: false,
 };
 
-test("parseGuestRowExtras: поля строки списка (506)", () => {
+test("parseGuestRowExtras: поля строки списка (507)", () => {
   const r = parseGuestRowExtras(row);
   assert.equal(r.visitsTotal, 21);
   assert.equal(r.visits12m, 14);

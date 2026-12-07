@@ -2,7 +2,7 @@ import { mapBrief, type GuestBrief } from "../hall/map.ts";
 import { GUEST_TABS, fullGuestStatusRules, type GuestStatusRules, type GuestTab } from "./status.ts";
 
 /**
- * Работа с остывающими гостями на вкладках статусов страницы «Гости» (миграции 500, 506):
+ * Работа с остывающими гостями на вкладках статусов страницы «Гости» (миграции 500, 507):
  * каналы связи, разбор новых полей строки списка (`crm_guest_list`) и чисел вкладок
  * (`crm_guest_status_counts`), тексты пометок.
  */
@@ -37,7 +37,7 @@ export type GuestContact = {
   outcome: string | null;
 };
 
-/** Поля строки списка гостей для вкладок статусов (506). */
+/** Поля строки списка гостей для вкладок статусов (507). */
 export type GuestRowExtras = {
   /** Всего визитов в заведении; 0 — визитов нет. */
   visitsTotal: number;
@@ -87,7 +87,7 @@ function parseContact(raw: unknown): GuestContact | null {
 }
 
 /**
- * Новые поля строки `crm_guest_list` (506). Кривое значение — как «нет»: визитов 0,
+ * Новые поля строки `crm_guest_list` (507). Кривое значение — как «нет»: визитов 0,
  * остальное null, «тихий» — нет; список из-за него не падает.
  */
 export function parseGuestRowExtras(raw: unknown): GuestRowExtras {

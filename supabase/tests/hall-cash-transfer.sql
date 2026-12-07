@@ -140,4 +140,48 @@ declare r1 uuid;r2 uuid;res jsonb;begin
  perform pg_temp.eq(pg_temp.hist('F3','ZZZ'),'none','два переноса подряд');
  raise notice 'OK hall-cash-transfer';
 end $$;
+
+create function pg_temp.links(rid uuid) returns text language sql as $f$
+ select count(*)::text from private.crm_reservation_orders where reservation_id=rid;
+$f$;
+create function pg_temp.reset() returns void language plpgsql as $f$
+begin
+ delete from public.venue_table_orders where venue_id=current_setting('test.va')::uuid;
+ delete from private.crm_order_numbers where venue_id=current_setting('test.va')::uuid;
+ update public.reservations set voided=true where venue_id=current_setting('test.va')::uuid and state='seated';
+end $f$;
+
+do $$
+declare r uuid;r2 uuid;begin
+ -- На «Это он?» ответили «Нет» — этот чек резерву сам не достаётся.
+ perform pg_temp.reset();
+ perform pg_temp.poll('{"CS1":["N1",10]}');perform pg_temp.hist('N1',null);
+ r:=pg_temp.sit('CS1');
+ insert into private.crm_hall_alert_acks(account_id,venue_id,reservation_id,kind,order_id)
+  select account_id,venue_id,r,'order_match',order_id from public.venue_table_orders where table_id=pg_temp.tbl('CS1');
+ perform pg_temp.poll('{"CS1":["N1",10]}');
+ perform pg_temp.eq(pg_temp.links(r),'0','после «Нет»');
+ -- Одна из двух компаний ушла — её чек не достаётся оставшейся.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS2');r2:=pg_temp.sit('CS2');
+ perform pg_temp.poll('{"CS2":["T2",5]}');perform pg_temp.hist('T2',null);
+ update public.reservations set state='finished',finished_at=now() where id=r;
+ perform pg_temp.poll('{"CS2":["T2",5]}');
+ perform pg_temp.eq(pg_temp.links(r2),'0','чек ушедших');
+ -- Перенесённый, но не переехавший чек не записывается за теми, кто сидит на новом столе.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS3');
+ perform pg_temp.poll('{"CS1":["P1",5],"CS3":["P3",1]}');
+ perform pg_temp.eq(pg_temp.hist('P3','P1'),'partial','часть гостей на занятый стол');
+ perform pg_temp.poll('{"CS1":["P1",5],"CS3":["P3",1]}');
+ perform pg_temp.eq(pg_temp.links(r),'0','перенесённый чек');
+ -- Историю так и не прочитали — тоже не привязываем.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS4');
+ perform pg_temp.poll('{"CS4":["U4",1]}');
+ for i in 1..5 loop perform pg_temp.hist('U4',null,false);end loop;
+ perform pg_temp.poll('{"CS4":["U4",1]}');
+ perform pg_temp.eq(pg_temp.links(r),'0','без истории');
+ raise notice 'OK doubts';
+end $$;
 rollback;

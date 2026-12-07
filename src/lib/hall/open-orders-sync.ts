@@ -22,7 +22,7 @@ import {
   type OpenOrdersTarget,
   type OpenOrdersTotal,
 } from "./open-orders";
-import { backOrderIds, historyEvents, transferredFrom } from "./order-history";
+import { backOrderIds, historyEvents, transferOrigin } from "./order-history";
 
 const TAG = "[hall-open-orders]";
 
@@ -83,7 +83,7 @@ async function readHistories(
       }
       const { error } = await db.rpc("crm_open_orders_history", {
         p_account: accountId, p_venue: venueId, p_number: number,
-        p_from: events ? transferredFrom(events, number) : null, p_ok: events !== null,
+        p_from: events ? transferOrigin(events, number) : null, p_ok: events !== null,
       });
       if (error) console.error(`${TAG} аккаунт ${accountId}: перенос не записан: ${error.message}`);
     }

@@ -37,3 +37,8 @@ export function transferredFrom(events: readonly OrderEvent[], number: string): 
   }
   return null;
 }
+
+/** Что передать базе: старый номер; «?» — перенос, но номер не понят; null — не перенос. */
+export function transferOrigin(events: readonly OrderEvent[], number: string): string | null {
+  return transferredFrom(events, number) ?? (events.some((e) => e.type === "openTableOrderByTransfer") ? "?" : null);
+}

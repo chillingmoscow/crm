@@ -24,6 +24,8 @@ create table private.crm_order_numbers(
  order_id bigint not null,
  checked boolean not null default false,
  attempts integer not null default 0,
+ -- Заказ получен переносом: сам он ни за кем не записывается.
+ transferred boolean not null default false,
  seen_at timestamptz not null default now(),
  primary key(venue_id,number),
  foreign key(account_id,venue_id) references public.venues(account_id,id) on delete cascade,
@@ -36,7 +38,8 @@ revoke all on table private.crm_order_numbers from public,anon,authenticated,ser
 
 -- Чек сам записывается за компанией, когда на столе одна сидящая компания без чека и один
 -- ничей чек, открытый не раньше чем за 30 минут до неё. Пока история чека не прочитана, он
--- может оказаться перенесённым — не привязываем.
+-- может оказаться перенесённым — не привязываем; перенесённый тоже. Не привязываем и тот,
+-- про который ответили «Нет», и тот, при котором за столом была другая компания.
 create function private.crm_orders_autolink(p_account uuid,p_venues uuid[]) returns void
 language sql set search_path=public,pg_catalog as $$
  with seated as(
@@ -50,7 +53,7 @@ language sql set search_path=public,pg_catalog as $$
   join public.venue_table_orders o on o.venue_id=l.venue_id and o.table_id=l.table_id and o.opened_at=l.opened_at
   where l.venue_id=any(p_venues)
  ),free as(
-  select o.venue_id,o.table_id,o.opened_at from public.venue_table_orders o
+  select o.venue_id,o.table_id,o.opened_at,o.order_id from public.venue_table_orders o
   where o.venue_id=any(p_venues) and not exists(select 1 from private.crm_reservation_orders l
    where l.venue_id=o.venue_id and l.table_id=o.table_id and l.opened_at=o.opened_at)
  ),one as(
@@ -63,7 +66,11 @@ language sql set search_path=public,pg_catalog as $$
  join free f on f.venue_id=s.venue_id and f.table_id=s.table_id and f.opened_at>=s.since-interval '30 minutes'
  where(select count(*) from free z where z.venue_id=s.venue_id and z.table_id=s.table_id)=1
   and exists(select 1 from private.crm_order_numbers k where k.venue_id=s.venue_id and k.table_id=s.table_id
-   and k.opened_at=f.opened_at and(k.checked or k.attempts>=5))
+   and k.opened_at=f.opened_at and k.checked and not k.transferred)
+  and not exists(select 1 from private.crm_hall_alert_acks a where a.reservation_id=s.rid and a.kind='order_match' and a.order_id=f.order_id)
+  and not exists(select 1 from public.reservation_tables px join public.reservations p on p.id=px.reservation_id
+   where px.table_id=s.table_id and p.id<>s.rid and not p.voided and p.state in('seated','finished')
+    and p.business_date=private.crm_venue_today(s.venue_id) and coalesce(px.released_at,p.finished_at,now())>=f.opened_at)
  on conflict do nothing
 $$;
 revoke all on function private.crm_orders_autolink(uuid,uuid[]) from public,anon,authenticated,service_role;
@@ -125,6 +132,7 @@ declare vs uuid[];n integer:=0;v uuid;pending jsonb;begin
   order by t.venue_id,r.number,r."openedAt" desc
  on conflict(venue_id,number) do update set table_id=excluded.table_id,opened_at=excluded.opened_at,order_id=excluded.order_id,seen_at=now(),
   checked=k.checked and(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at),
+  transferred=k.transferred and(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at),
   attempts=case when(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at) then k.attempts else 0 end;
  perform private.crm_orders_autolink(p_account,vs);
  select coalesce(jsonb_agg(jsonb_build_object('venueId',k.venue_id,'number',k.number) order by k.opened_at desc),'[]') into pending
@@ -153,7 +161,7 @@ declare n private.crm_order_numbers;o private.crm_order_numbers;rid uuid;r publi
   update private.crm_order_numbers set attempts=attempts+1 where venue_id=p_venue and number=p_number;
   return 'retry';
  end if;
- update private.crm_order_numbers set checked=true where venue_id=p_venue and number=p_number;
+ update private.crm_order_numbers set checked=true,transferred=p_from is not null where venue_id=p_venue and number=p_number;
  select * into o from private.crm_order_numbers k where k.account_id=p_account and k.venue_id=p_venue and k.number=p_from;
  if not found then return 'none';end if;
  -- Прежний заказ ещё открыт — перенесли часть гостей.
@@ -168,6 +176,7 @@ declare n private.crm_order_numbers;o private.crm_order_numbers;rid uuid;r publi
  if not found then return 'none';end if;
  if exists(select 1 from private.crm_reservation_orders l where l.venue_id=p_venue and l.table_id=n.table_id and l.opened_at=n.opened_at) then
   return 'taken';end if;
+ select * into r from public.reservations x where x.id=rid for update;
  perform pg_advisory_xact_lock(hashtextextended('crm-hall-table:'||t::text,0)) from unnest(array[o.table_id,n.table_id])t order by t;
  -- Раздельный счёт: на прежнем столе остался другой чек компании.
  split:=exists(select 1 from private.crm_reservation_orders l join public.venue_table_orders v
@@ -177,7 +186,6 @@ declare n private.crm_order_numbers;o private.crm_order_numbers;rid uuid;r publi
  if split then return 'split';end if;
  insert into private.crm_reservation_orders(account_id,venue_id,reservation_id,table_id,opened_at)
   values(p_account,p_venue,rid,n.table_id,n.opened_at);
- select * into r from public.reservations x where x.id=rid for update;
  if r.state<>'seated' or r.voided then return 'closed';end if;
  -- Компанию уже пересадили в приложении — остаётся там.
  if not exists(select 1 from public.reservation_tables x where x.reservation_id=rid and x.released_at is null and x.table_id=o.table_id)

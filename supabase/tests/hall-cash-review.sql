@@ -250,4 +250,51 @@ declare r uuid;res jsonb;oid bigint;begin
   current_setting('test.va'),'revert',r,(select revision from public.reservations where id=r),'{}'),'Отменить можно только');
  raise notice 'OK review rest';
 end $$;
+-- Опрос с несколькими заказами на столе: [["CS1","A",минут назад],…].
+create function pg_temp.poll2(p jsonb) returns jsonb language sql as $f$
+ select public.crm_open_orders_save(current_setting('test.a')::uuid,array[current_setting('test.va')::uuid],
+  (select jsonb_agg(jsonb_build_object('venueId',current_setting('test.va'),'tableId',pg_temp.tbl(e.v->>0),'number',e.v->>1,
+    'orderId',(random()*1000000)::int+1,'openedAt',now()-make_interval(mins=>(e.v->>2)::int),'total',100,'guests',2)) from jsonb_array_elements(p)e(v)),true);
+$f$;
+
+do $$
+declare r uuid;begin
+ -- Закрытые компании прошлых случаев столам больше не мешают.
+ update public.reservations set voided=true where venue_id=current_setting('test.va')::uuid and state='finished';
+ -- 10. Раздельный счёт: первый оплатили, второй остаётся их и переезжает вместе с ними.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS1');
+ perform pg_temp.settle('{"CS1":["S1",15]}');
+ perform pg_temp.poll2('[["CS1","S1",15],["CS1","S2",10]]');
+ perform pg_temp.hist('S2',null);
+ perform pg_temp.poll2('[["CS1","S2",10]]');
+ perform pg_temp.eq(pg_temp.links(r),'2','второй счёт их');
+ perform pg_temp.eq(pg_temp.paid(r),'false','второй открыт');
+ perform pg_temp.poll('{"CS2":["S3",0]}');
+ perform pg_temp.eq(pg_temp.hist('S3','S2'),'moved','переезд второго счёта');
+ perform pg_temp.eq(pg_temp.at_tables(r),'CS2','гости переехали');
+ -- 11. Мероприятие на двух столах рассчиталось: чек новых гостей на втором столе не их.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS3');
+ insert into public.reservation_tables(account_id,reservation_id,table_id,since,period,active)
+  values(current_setting('test.a')::uuid,r,pg_temp.tbl('CS4'),now()-interval '20 minutes',tstzrange(now()-interval '20 minutes',now()+interval '100 minutes'),true);
+ perform pg_temp.settle('{"CS3":["V1",15]}');
+ perform pg_temp.poll('{}');perform pg_temp.gone('V1');
+ perform pg_temp.settle('{"CS4":["V2",1]}');
+ perform pg_temp.eq(pg_temp.links(r),'1','чужой чек мероприятию не записан');
+ perform pg_temp.eq(pg_temp.paid(r),'true','вопрос у мероприятия');
+ -- 12. «Ещё сидят», затем сразу два счёта: оба их, после оплаты спросим снова.
+ perform pg_temp.reset();
+ r:=pg_temp.sit('CS5');
+ perform pg_temp.settle('{"CS5":["K1",15]}');
+ perform pg_temp.poll('{}');perform pg_temp.gone('K1');
+ perform pg_temp.keep(r);
+ perform pg_temp.poll2('[["CS5","K2",3],["CS5","K3",2]]');
+ perform pg_temp.hist('K2',null);perform pg_temp.hist('K3',null);
+ perform pg_temp.poll2('[["CS5","K2",3],["CS5","K3",2]]');
+ perform pg_temp.eq(pg_temp.links(r),'3','оба новых счёта их');
+ perform pg_temp.poll('{}');
+ perform pg_temp.eq(pg_temp.paid(r),'true','спрашиваем снова');
+ raise notice 'OK review split';
+end $$;
 rollback;

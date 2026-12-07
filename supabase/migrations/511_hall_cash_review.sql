@@ -1,7 +1,7 @@
 -- 511. «Резервы»: исправления по ревью кассы.
 --
 -- • Чек новых гостей не записывается за теми, кто уже рассчитался (в том числе после позднего
---   закрытия стола): компании с чеком новый достаётся только после «Ещё сидят».
+--   закрытия стола): открытый после расчёта достаётся компании только после «Ещё сидят».
 -- • «Отменить» посадку отвязывает чек; «Отменить» после переезда по кассе отказывает.
 -- • «Нет» на «Это он?» учитывает ночной разбор (по столу и времени: номер открытого заказа и
 --   номер чека у кассы разные).
@@ -86,19 +86,28 @@ language sql set search_path=public,pg_catalog as $$
   where o.venue_id=any(p_venues) and not exists(select 1 from private.crm_reservation_orders l
    where l.venue_id=o.venue_id and l.table_id=o.table_id and l.opened_at=o.opened_at)
  ),one as(
-  select s.venue_id,s.table_id,s.rid,s.since,s.tables from seated s
+  select s.venue_id,s.table_id,s.rid,s.since,
+   -- До какого чека ответили «Ещё сидят» (пока после него ничего не записано).
+   (select a.starts_at from private.crm_hall_alert_acks a where a.reservation_id=s.rid and a.kind='paid'
+     and a.starts_at>=(select max(l.opened_at) from linked l where l.reservation_id=s.rid)) kept
+  from seated s
   where(select count(*) from seated z where z.venue_id=s.venue_id and z.table_id=s.table_id)=1
    and not exists(select 1 from linked l where l.reservation_id=s.rid and l.live and(l.table_id=s.table_id or s.tables=1))
  )
  insert into private.crm_reservation_orders(account_id,venue_id,reservation_id,table_id,opened_at)
  select p_account,s.venue_id,s.rid,s.table_id,f.opened_at from one s
  join free f on f.venue_id=s.venue_id and f.table_id=s.table_id and f.opened_at>=s.since
- where(select count(*) from free z where z.venue_id=s.venue_id and z.table_id=s.table_id)=1
-  -- Чек компании уже был: новый сам достаётся ей только после «Ещё сидят» — иначе это
-  -- могут быть уже другие гости.
-  and(not exists(select 1 from linked l where l.reservation_id=s.rid and(l.table_id=s.table_id or s.tables=1))
-   or exists(select 1 from private.crm_hall_alert_acks a where a.reservation_id=s.rid and a.kind='paid'
-     and a.starts_at>=(select max(l.opened_at) from linked l where l.reservation_id=s.rid)))
+ -- Один ничей чек на столе; после «Ещё сидят» — все, открытые позже оплаченного.
+ where(f.opened_at>s.kept or(select count(*) from free z where z.venue_id=s.venue_id and z.table_id=s.table_id)=1)
+  -- Первый чек компании; или открытый ещё при её чеке (раздельный счёт), когда нет заказа с
+  -- непрочитанной историей (возможного переезда); или после «Ещё сидят». Открытый после
+  -- расчёта сам не записывается: это могут быть уже другие гости.
+  and(s.kept is not null
+   or not exists(select 1 from linked l where l.reservation_id=s.rid)
+   or(not private.crm_hall_checks_gone(s.rid,f.opened_at) and not exists(
+     select 1 from private.crm_order_numbers u join public.venue_table_orders uo
+       on uo.venue_id=u.venue_id and uo.table_id=u.table_id and uo.opened_at=u.opened_at
+     where u.venue_id=s.venue_id and not u.checked and u.opened_at>now()-interval '10 minutes')))
   and exists(select 1 from private.crm_order_numbers k where k.venue_id=s.venue_id and k.table_id=s.table_id
    and k.opened_at=f.opened_at and k.checked and not k.transferred)
   and not exists(select 1 from private.crm_hall_alert_acks a where a.reservation_id=s.rid and a.kind='order_match'

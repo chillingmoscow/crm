@@ -12,7 +12,9 @@ export default async function GuestWinBackRedirect({
   searchParams: Promise<{ tab?: string | string[] }>;
 }) {
   const { tab } = await searchParams;
-  // guestTab отдаёт «Все» и на незнакомое значение: «Все» — только по явному `?tab=all`.
+  // guestTab отдаёт «Все» и на незнакомое значение: «Все» — только по явному `?tab=all`
+  // (у «Все» в адресе вкладки нет).
   const known = typeof tab === "string" && guestTab(tab) === tab;
+  if (known && tab === "all") redirect("/crm/guests");
   redirect(`/crm/guests?tab=${known ? tab : "cooling"}`);
 }

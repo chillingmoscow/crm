@@ -945,7 +945,7 @@ export function GuestsClient({
                   sorting={st.sorting}
                   onChange={changeSorting}
                   fields={tabSortFields as SortKey[]}
-                  labels={labels}
+                  labels={statusTab ? statusTabLabels : labels}
                 />
               ),
             }}

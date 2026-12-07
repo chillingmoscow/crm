@@ -27,7 +27,7 @@ const labels: Record<string, string> = {
   dnd_set: "отметил(а) «Не беспокоить» у гостя",
   dnd_cleared: "снял(а) «Не беспокоить» у гостя",
 };
-/** Канал «Связались» в журнале — как в окне «Кого вернуть». */
+/** Канал «Связались» в журнале — как в окне «Связались». */
 const contactChannels: Record<string, string> = {
   call: "Звонок",
   telegram: "Telegram",

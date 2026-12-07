@@ -1,4 +1,4 @@
-import { BookOpen, CalendarRange, Contact, House, LayoutGrid, ListTodo, UserRoundCheck, type LucideIcon } from "lucide-react";
+import { BookOpen, CalendarRange, Contact, House, LayoutGrid, ListTodo, type LucideIcon } from "lucide-react";
 
 /**
  * Меню станции: те же разделы, что в `station-paths.ts`, с иконками и правами.
@@ -17,7 +17,6 @@ export const STATION_NAV: { title: string; items: StationNavItem[] }[] = [
       { title: "Главная", href: "/station", icon: House },
       { title: "Резервы", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
       { title: "Гости", href: "/crm/guests", icon: Contact, permission: "crm.view_guests" },
-      { title: "Кого вернуть", href: "/crm/guests/return", icon: UserRoundCheck, permission: "crm.view_guest_details" },
     ],
   },
   {

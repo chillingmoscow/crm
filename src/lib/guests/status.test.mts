@@ -11,6 +11,8 @@ import {
   guestIntervalText,
   guestStatus,
   guestStatusExplanation,
+  guestTabExplanation,
+  GUEST_TABS,
   guestStatusRuleConflicts,
   guestStatusSinceText,
 } from "./status.ts";
@@ -82,11 +84,11 @@ test("compactGuestStatusRules: только отличия от значений
 });
 
 test("contactSnoozeDays (500): сохраняется вместе с порогами и читается в границах 1–90", () => {
-  // Без ключа в правилах сохранение порогов молча сбросило бы срок скрытия «Кого вернуть».
+  // Без ключа в правилах сохранение порогов молча сбросило бы срок после контакта.
   assert.deepEqual(compactGuestStatusRules(fullGuestStatusRules({ contactSnoozeDays: 30 })), { contactSnoozeDays: 30 });
   assert.equal(fullGuestStatusRules({ contactSnoozeDays: 91 }).contactSnoozeDays, 14);
   assert.equal(fullGuestStatusRules({ contactSnoozeDays: 7.5 }).contactSnoozeDays, 14);
-  assert.match(describeGuestStatusRulesChange(undefined, { contactSnoozeDays: 30 }), /скрывать после контакта 30 дн\./);
+  assert.match(describeGuestStatusRulesChange(undefined, { contactSnoozeDays: 30 }), /после контакта — внизу вкладки 30 дн\./);
 });
 
 test("describeGuestStatusRulesChange: изменённые пороги, значения по умолчанию не считаются изменением", () => {
@@ -132,4 +134,58 @@ test("несогласованные пороги — ошибка у второ
   };
   assert.equal(guestRulesSchema.safeParse(base).success, true);
   assert.equal(guestRulesSchema.safeParse({ ...base, statuses: { newDays: 200 } }).success, false);
+});
+
+test("пояснение вкладки: по умолчанию, «Все» без пояснения", () => {
+  assert.equal(guestTabExplanation("all"), null);
+  for (const t of GUEST_TABS.filter((x) => x !== "all")) {
+    const text = guestTabExplanation(t, defaultGuestStatusRules);
+    assert.ok(text && !text.includes(" · ") && !text.includes("…"), t);
+  }
+  assert.equal(guestTabExplanation("new"), "Был один раз, в последние 30 дней.");
+  assert.equal(
+    guestTabExplanation("slowing"),
+    "За последние 3 месяца визитов вдвое меньше, чем за 3 месяца до этого (было хотя бы 4).",
+  );
+  assert.equal(guestTabExplanation("cooling"), "Не был вдвое дольше обычного для себя (не меньше 14 дней).");
+  assert.equal(guestTabExplanation("not_returned"), "Был один раз, от 1 месяца до 6 месяцев назад.");
+  assert.equal(guestTabExplanation("lost"), "Не был дольше четырёх своих обычных перерывов (не меньше 90 дней).");
+  assert.equal(guestTabExplanation("one_time"), "Был один раз, больше полугода назад.");
+});
+
+test("пояснение вкладки: изменённые пороги попадают в текст", () => {
+  const r = fullGuestStatusRules({ newDays: 20, lostMinDays: 120, lostFactor: 3, trendRatio: 0.4, coolingMinDays: 21 });
+  assert.equal(guestTabExplanation("new", r), "Был один раз, в последние 20 дней.");
+  assert.equal(guestTabExplanation("lost", r), "Не был дольше трёх своих обычных перерывов (не меньше 120 дней).");
+  assert.match(guestTabExplanation("slowing", r)!, /не больше 40%/);
+  assert.match(guestTabExplanation("cooling", r)!, /не меньше 21 дня/);
+  assert.match(guestTabExplanation("not_returned", r)!, /от 20 дней до 6 месяцев/);
+});
+
+test("пояснение вкладки: склонения сроков и кратностей", () => {
+  const ex = (tab: Parameters<typeof guestTabExplanation>[0], raw: Record<string, number>) =>
+    guestTabExplanation(tab, fullGuestStatusRules(raw));
+  // «Не вернулись»: от newDays до oneTimeDays, родительный падеж.
+  assert.equal(ex("not_returned", { newDays: 1, oneTimeDays: 2 }), "Был один раз, от 1 дня до 2 дней назад.");
+  assert.equal(ex("not_returned", { newDays: 5, oneTimeDays: 21 }), "Был один раз, от 5 дней до 21 дня назад.");
+  assert.equal(ex("not_returned", { newDays: 30, oneTimeDays: 60 }), "Был один раз, от 1 месяца до 2 месяцев назад.");
+  assert.equal(ex("not_returned", { newDays: 30, oneTimeDays: 630 }), "Был один раз, от 1 месяца до 21 месяца назад.");
+  assert.equal(ex("one_time", { oneTimeDays: 150, newDays: 30 }), "Был один раз, больше 5 месяцев назад.");
+  assert.equal(ex("cooling", { coolingMinDays: 21, lostMinDays: 100 }), "Не был вдвое дольше обычного для себя (не меньше 21 дня).");
+  assert.equal(ex("cooling", { coolingMinDays: 2, lostMinDays: 100 }), "Не был вдвое дольше обычного для себя (не меньше 2 дней).");
+  assert.equal(ex("lost", { lostMinDays: 30 }), "Не был дольше четырёх своих обычных перерывов (не меньше 30 дней).");
+  // Кратность.
+  assert.match(ex("cooling", { coolingFactor: 3, lostFactor: 5 })!, /дольше обычного в 3 раза /);
+  assert.match(ex("cooling", { coolingFactor: 5, lostFactor: 6 })!, /дольше обычного в 5 раз /);
+  assert.match(ex("cooling", { coolingFactor: 2.5, lostFactor: 6 })!, /в 2,5 раза /);
+  // «Ходят реже»: один месяц и доля не вдвое.
+  assert.equal(
+    ex("slowing", { trendDays: 30, trendRatio: 0.5, trendMin: 4 }),
+    "За последний месяц визитов вдвое меньше, чем за месяц до этого (было хотя бы 4).",
+  );
+  assert.equal(
+    ex("slowing", { trendDays: 60, trendRatio: 0.4, trendMin: 3 }),
+    "За последние 2 месяца визитов не больше 40% от числа визитов за 2 месяца до этого (было хотя бы 3).",
+  );
+  assert.equal(ex("new", { newDays: 1, oneTimeDays: 5 }), "Был один раз, в последний день.");
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { defaultGuestStatusRules, guestStatusRuleConflicts, type GuestStatus } from "./status.ts";
+import type { GuestRowExtras } from "./win-back.ts";
 /** Игр в списке гостя — не больше, длина названия — до (как проверяет база, миграция 462). */
 export const GAMES_MAX = 50;
 export const GAME_MAX_LENGTH = 100;
@@ -152,7 +153,7 @@ export type GuestDetail = Guest & {
   /** Визитов за 12 месяцев в этом заведении. */
   visits12m?: number | null;
   /**
-   * «Не беспокоить» (миграция 500): гость не попадает в «Кого вернуть», с ним не отмечают
+   * «Не беспокоить» (миграция 500): гость внизу вкладки статуса, с ним не отмечают
    * контакты. Только с правом на подробности, иначе null.
    */
   dnd?: boolean | null;
@@ -188,7 +189,11 @@ export type GuestFilters = {
   archived: boolean;
   page: number;
   size: number;
-  sort: "name" | "group" | "birthday" | "updated" | "since" | "lastVisit" | "checks";
+  /**
+   * `attention` — «по вниманию» на вкладке статуса (507; направление не действует),
+   * `visits` — всего визитов в заведении.
+   */
+  sort: "name" | "group" | "birthday" | "updated" | "since" | "lastVisit" | "checks" | "attention" | "visits" | "avgCheck";
   desc: boolean;
   /** «Постоянный гость»: true — только постоянные, false — без отметки, null/не задано — все. */
   regular?: boolean | null;
@@ -196,11 +201,14 @@ export type GuestFilters = {
   absent?: GuestAbsent;
   /** «Есть заметки» (заметки сотрудников). Только с правом на подробности: без него база фильтр не применяет. */
   hasNotes?: boolean | null;
-  /** «Статус» (миграция 481): гости с любым из этих статусов; пусто или не задано — без фильтра. */
-  status?: GuestStatus[];
+  /**
+   * Вкладка статуса (миграции 481, 507): гости с этим статусом; `["none"]` — «Без визитов»
+   * (только одна, не вместе со статусами); пусто или не задано — без фильтра.
+   */
+  status?: (GuestStatus | "none")[];
 };
-/** Строка списка гостей: проекция без контактов и анкеты и столбцы списка. */
-export type GuestListRow = Guest & {
+/** Строка списка гостей: проекция без контактов и анкеты и столбцы списка (с 507 — и вкладок статусов). */
+export type GuestListRow = Guest & GuestRowExtras & {
   /** Первый номер гостя «+7XXXXXXXXXX»; null — номера нет или нет права на подробности. */
   phone: string | null;
   /** Чеки клиента Quick Resto связи этого заведения; null — связи нет или чеки ещё не прочитаны целиком. */

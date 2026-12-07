@@ -91,7 +91,7 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // (`crm.guest.notion_pref_removed`, `crm.guest.notion_games_moved`).
     ".notion_pref_removed",
     ".notion_games_moved",
-    // Гости: «Кого вернуть» — связались, «Не беспокоить» поставлено и снято
+    // Гости: вкладки статусов — связались, «Не беспокоить» поставлено и снято
     // (`crm.guest.contacted`, `crm.guest.dnd_set`, `crm.guest.dnd_cleared`).
     ".contacted",
     ".dnd_set",

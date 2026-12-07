@@ -423,7 +423,7 @@ export function GuestPage({
     try {
       await unwrap(guestContactCommand({ venue: venueId, action: "dnd_clear", guest: guest.id, request: dndClear }));
       setDndClear(null);
-      toast.success("Гость снова может попасть в «Кого вернуть»");
+      toast.success("Отметка «Не беспокоить» снята");
       try {
         await reload(false);
       } catch {
@@ -626,7 +626,7 @@ export function GuestPage({
           {birthday && !guest.archived && <StatusBadge tone="warning">{birthday}</StatusBadge>}
           {guest.canDetails && guest.dnd === true && (
             <span className="inline-flex items-center gap-1">
-              <StatusBadge icon={<BellOff />} tip="Гость не попадает в «Кого вернуть»">
+              <StatusBadge icon={<BellOff />} tip="С гостем не связываемся: во вкладках статусов он внизу">
                 Не беспокоить
               </StatusBadge>
               <Button
@@ -840,7 +840,7 @@ export function GuestPage({
           }
         }}
         title="Снять «Не беспокоить»?"
-        description="Гость снова сможет попасть в «Кого вернуть», с ним можно будет отмечать контакты"
+        description="Гость встанет на своё место во вкладке статуса, с ним можно будет отмечать контакты"
         confirmLabel="Снять отметку"
         pendingLabel="Сохраняем…"
         icon={BellRing}

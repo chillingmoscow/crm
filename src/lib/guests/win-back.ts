@@ -1,26 +1,11 @@
 import { mapBrief, type GuestBrief } from "../hall/map.ts";
-import { guestStatus, type GuestStatus } from "./status.ts";
+import { GUEST_TABS, fullGuestStatusRules, type GuestStatusRules, type GuestTab } from "./status.ts";
 
 /**
- * «Кого вернуть» (миграция 500): вкладки, каналы связи и разбор ответа
- * `crm_guest_win_back`. Порядок вкладок — как в базе и на экране.
+ * Работа с остывающими гостями на вкладках статусов страницы «Гости» (миграции 500, 507):
+ * каналы связи, разбор новых полей строки списка (`crm_guest_list`) и чисел вкладок
+ * (`crm_guest_status_counts`), тексты пометок.
  */
-export const WIN_BACK_TABS = ["cooling", "not_returned", "slowing", "lost"] as const;
-export type WinBackTab = (typeof WIN_BACK_TABS)[number];
-
-export const WIN_BACK_TAB_LABELS: Record<WinBackTab, string> = {
-  cooling: "Остывают",
-  not_returned: "Не вернулись",
-  slowing: "Ходят реже",
-  lost: "Пропали",
-};
-
-/** Вкладка из адреса (`?tab=`); незнакомое значение — «Остывают». */
-export function winBackTab(value: unknown): WinBackTab {
-  return typeof value === "string" && (WIN_BACK_TABS as readonly string[]).includes(value)
-    ? (value as WinBackTab)
-    : "cooling";
-}
 
 export const CONTACT_CHANNELS = ["call", "telegram", "whatsapp", "other"] as const;
 export type ContactChannel = (typeof CONTACT_CHANNELS)[number];
@@ -43,7 +28,7 @@ const CHANNEL_IN_TEXT: Record<ContactChannel, string> = {
 /** Итог разговора — до 300 знаков (как проверяет база). */
 export const CONTACT_OUTCOME_MAX = 300;
 
-export type WinBackContact = {
+export type GuestContact = {
   /** Момент контакта (timestamptz). */
   at: string;
   /** Рабочая дата заведения, в которую связались (`YYYY-MM-DD`): контакт в 01:00 — вечер накануне. */
@@ -52,35 +37,27 @@ export type WinBackContact = {
   outcome: string | null;
 };
 
-export type WinBackRow = {
-  id: string;
-  name: string | null;
-  photoPath: string | null;
-  /** Первый номер гостя, `+7…`; null — номера нет. */
-  phone: string | null;
-  status: GuestStatus;
-  /** С какой рабочей даты статус такой (`YYYY-MM-DD`). */
-  statusSince: string | null;
+/** Поля строки списка гостей для вкладок статусов (507). */
+export type GuestRowExtras = {
+  /** Всего визитов в заведении; 0 — визитов нет. */
+  visitsTotal: number;
+  /** Визитов за 12 месяцев в заведении; 0 — нет. */
+  visits12m: number;
+  /** Обычный перерыв между визитами, дней (медиана); null — не посчитан. */
   intervalDays: number | null;
-  /** Рабочая дата последнего визита (`YYYY-MM-DD`). */
-  lastVisit: string | null;
-  visits12m: number | null;
+  /** Средний чек за 12 месяцев; null — чеков нет. */
   avgCheck12m: number | null;
+  /** Выжимка портрета: любимые категории и позиции. */
   brief: GuestBrief | null;
-  /** Последний контакт (старше срока скрытия — иначе гостя в списке нет). */
-  lastContact: WinBackContact | null;
+  /** «Тихий»: «Не беспокоить» или недавний контакт — внизу вкладки статуса. */
+  quiet: boolean;
+  /** Последний контакт в заведении; null — не было или нет права на подробности. */
+  lastContact: GuestContact | null;
+  /** «Не беспокоить»; null — нет права на подробности. */
+  dnd: boolean | null;
 };
 
-export type WinBackCounts = Record<WinBackTab, number>;
-
-export type WinBackList = {
-  tab: WinBackTab;
-  total: number;
-  counts: WinBackCounts;
-  rows: WinBackRow[];
-  /** Рабочая дата заведения сейчас (`YYYY-MM-DD`, из базы); нет в ответе — null. */
-  today: string | null;
-};
+export type GuestStatusCounts = Record<GuestTab, number>;
 
 const obj = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
@@ -99,7 +76,7 @@ const date = (v: unknown): string | null => {
   return s && DATE.test(s.slice(0, 10)) ? s.slice(0, 10) : null;
 };
 
-function parseContact(raw: unknown): WinBackContact | null {
+function parseContact(raw: unknown): GuestContact | null {
   const c = obj(raw);
   const at = str(c.at);
   const day = date(c.date);
@@ -109,61 +86,50 @@ function parseContact(raw: unknown): WinBackContact | null {
   return { at, date: day, channel: channel as ContactChannel, outcome: str(c.outcome) };
 }
 
-/** Номер из базы — `+7…`; «+7» без цифр (номера нет) — null. */
-function phone(v: unknown): string | null {
-  const s = str(v);
-  return s && /^\+7\d+$/.test(s) ? s : null;
-}
-
-function parseRow(raw: unknown): WinBackRow | null {
+/**
+ * Новые поля строки `crm_guest_list` (507). Кривое значение — как «нет»: визитов 0,
+ * остальное null, «тихий» — нет; список из-за него не падает.
+ */
+export function parseGuestRowExtras(raw: unknown): GuestRowExtras {
   const r = obj(raw);
-  const id = str(r.id);
-  const status = guestStatus(r.status);
-  if (!id || !status) return null;
   return {
-    id,
-    name: str(r.name),
-    photoPath: str(r.photoPath),
-    phone: phone(r.phone),
-    status,
-    statusSince: date(r.statusSince),
+    visitsTotal: count(r.visitsTotal),
+    visits12m: count(r.visits12m),
     intervalDays: num(r.intervalDays),
-    lastVisit: date(r.lastVisit),
-    visits12m: num(r.visits12m),
     avgCheck12m: num(r.avgCheck12m),
     brief: mapBrief(r.brief),
+    quiet: r.quiet === true,
     lastContact: r.lastContact == null ? null : parseContact(r.lastContact),
+    dnd: typeof r.dnd === "boolean" ? r.dnd : null,
   };
 }
 
-/**
- * Ответ `crm_guest_win_back`: кривая строка пропускается, а не роняет список; число на
- * вкладке без значения — 0.
- */
-export function parseWinBack(raw: unknown): WinBackList {
-  const o = obj(raw);
-  const c = obj(o.counts);
-  const rows = (Array.isArray(o.rows) ? o.rows : []).flatMap((r) => {
-    const row = parseRow(r);
-    return row ? [row] : [];
-  });
+/** Вкладки страницы: числа и действующие пороги статусов заведения (нет в ответе — null). */
+export type GuestTabsData = { counts: GuestStatusCounts; rules: GuestStatusRules | null };
+
+/** Ответ `crm_guest_status_counts` целиком: числа вкладок и пороги `rules`. */
+export function parseGuestTabsData(raw: unknown): GuestTabsData {
+  const r = obj(raw).rules;
   return {
-    tab: winBackTab(o.tab),
-    total: count(o.total),
-    counts: Object.fromEntries(WIN_BACK_TABS.map((t) => [t, count(c[t])])) as WinBackCounts,
-    rows,
-    today: date(o.today),
+    counts: parseGuestStatusCounts(raw),
+    rules: r && typeof r === "object" && !Array.isArray(r) ? fullGuestStatusRules(r as Record<string, unknown>) : null,
   };
+}
+
+/** Ответ `crm_guest_status_counts`: число на вкладке без значения — 0. */
+export function parseGuestStatusCounts(raw: unknown): GuestStatusCounts {
+  const c = obj(raw);
+  return Object.fromEntries(GUEST_TABS.map((t) => [t, count(c[t])])) as GuestStatusCounts;
 }
 
 /** «Любит: Кальяны, Чай» — любимые категории из выжимки портрета; пусто — null. */
-export function winBackLovesText(brief: GuestBrief | null): string | null {
+export function guestLovesText(brief: GuestBrief | null): string | null {
   if (!brief?.loves.length) return null;
   return `Любит: ${brief.loves.join(", ")}`;
 }
 
 /** «Обычно: Классика, Молочный улун» — 2–3 позиции из выжимки; пусто — null. */
-export function winBackItemsText(brief: GuestBrief | null): string | null {
+export function guestItemsText(brief: GuestBrief | null): string | null {
   if (!brief?.items.length) return null;
   return `Обычно: ${brief.items.slice(0, 3).join(", ")}`;
 }
@@ -175,8 +141,13 @@ export function contactDateText(date: string, today?: string | null): string {
   return `${d}.${m}${sameYear ? "" : `.${y}`}`;
 }
 
-/** «Связывались 12.11: звонок, обещал прийти» — прошлый контакт в строке списка. */
-export function lastContactText(contact: WinBackContact, today?: string | null): string {
+/** «Связывались 12.11: звонок, обещал прийти» — прошлый контакт под именем гостя. */
+export function lastContactText(contact: GuestContact, today?: string | null): string {
   const what = [CHANNEL_IN_TEXT[contact.channel], contact.outcome].filter(Boolean).join(", ");
   return `Связывались ${contactDateText(contact.date, today)}: ${what}`;
+}
+
+/** «за год 14» — визиты за 12 месяцев под общим числом. */
+export function visitsYearText(visits12m: number): string {
+  return `за год ${visits12m.toLocaleString("ru-RU")}`;
 }

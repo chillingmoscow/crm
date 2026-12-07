@@ -38,7 +38,6 @@ import {
   Truck,
   User,
   UserPlus,
-  UserRoundCheck,
   Users,
   UtensilsCrossed,
   Wallet,
@@ -350,7 +349,6 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { title: "Резервы", href: "/crm/hall", icon: LayoutGrid, permission: "crm.view_reservations" },
       { title: "Гости", href: "/crm/guests", icon: Contact, permission: "crm.view_guests" },
-      { title: "Кого вернуть", href: "/crm/guests/return", icon: UserRoundCheck, permission: "crm.view_guest_details" },
     ],
   },
   {
@@ -424,7 +422,7 @@ export function navSectionVisible(
 
 /**
  * Активен ли пункт раздела на этой странице. Пункт, чей адрес вложен в адрес
- * другого («Кого вернуть» под «Гости»), забирает подсветку себе: у «Гостей» она
+ * другого (вложенный раздел под общим), забирает подсветку себе: у «Гостей» она
  * гаснет на его страницах.
  */
 export function isNavItemActive(items: readonly NavItem[], item: NavItem, pathname: string): boolean {

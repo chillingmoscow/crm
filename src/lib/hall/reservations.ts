@@ -51,6 +51,16 @@ export function listVisible<R extends Pick<HallReservation, "state">>(rs: R[], s
   return showDone ? rs : rs.filter((r) => !isDoneReservation(r));
 }
 
+/** Сколько резервов прячет «Список», пока завершённые и отмены выключены. */
+export function doneCount(rs: Pick<HallReservation, "state">[]): number {
+  return rs.filter(isDoneReservation).length;
+}
+
+/** Подпись переключателя в строке вкладок; при нуле — без скобок. */
+export function doneToggleLabel(n: number): string {
+  return n > 0 ? `Завершены и отмены (${n})` : "Завершены и отмены";
+}
+
 /** Строки таблицы по порядку групп и времени: подряд идущие строки одной группы — одна группа. */
 export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
   const order = (r: R) => LIST_GROUPS.indexOf(listGroup(r));

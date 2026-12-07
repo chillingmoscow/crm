@@ -511,7 +511,6 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
               value={guest}
               onChange={setGuest}
               onContinue={() => goStep(2)}
-              tables={day.tables}
               notFound={!!prefill.guestNotFound && guest === null}
             />
           )}

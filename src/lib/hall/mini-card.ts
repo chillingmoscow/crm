@@ -146,7 +146,7 @@ export function moveRanking(
   const calm = rank(others.filter((o) => o.state !== "seated")).fit;
   const shared: FitRow[] = ranking.unfit.flatMap((u) => u.reason !== "busy" ? [] : [{
     ...(calm.find((f) => f.table.id === u.table.id)
-      ?? { table: u.table, nextStartMin: null, favourite: false, fit: tableFit(u.table, r.partySize), tight: false }),
+      ?? { table: u.table, nextStartMin: null, favouriteRank: null, fit: tableFit(u.table, r.partySize), tight: false }),
     shared: u.busy,
   }]);
   return { ...ranking, fit: [...ranking.fit, ...shared], unfit: ranking.unfit.filter((u) => u.reason !== "busy") };

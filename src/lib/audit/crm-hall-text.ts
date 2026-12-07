@@ -17,7 +17,7 @@ export const CRM_RESERVATION_VERBS = [
   // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
   "pass_ordered",
   "pass_cleared",
-  // Удаление резерва владельцем (`crm_reservation_delete`, миграция 484).
+  // Удаление резерва (`crm_reservation_delete`, миграции 484 и 497).
   "deleted",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
@@ -254,6 +254,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const day = [date && dayMonthLong(date), start && end ? `${start}–${end}` : start].filter(Boolean).join(", ");
       const line = [str(d, "guest"), day, tablesText(tables)].filter(Boolean).join(" · ");
       if (line) lines.push(line);
+      if (reason) lines.push(`Причина: ${reason}`);
       const notes = typeof d.notes === "number" ? d.notes : 0;
       if (notes > 0) lines.push(`Удалены заметки к резерву: ${notes}`);
       if (d.guestDeleted === true) lines.push("Удалён и гость — его создал этот резерв");

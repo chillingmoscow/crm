@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
 import { cashierCaption } from "@/lib/hall/open-orders";
-import { firstName, guestBriefText, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { firstName, guestBriefLines, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { hookahMixText } from "@/lib/hall/hookah";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { passText } from "@/lib/hall/pass";
@@ -18,7 +18,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
 import type { HallCardVariant } from "@/lib/hall/view-prefs";
 import { cn } from "@/lib/utils";
-import type { TableFit } from "./hall-context";
+import { useHall, type TableFit } from "./hall-context";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 
 export const NO_GUEST = "Гость без резерва";
@@ -945,19 +945,24 @@ export function GuestHitStatus({ guest }: { guest: HallGuest }) {
 }
 
 /**
- * Подсказка о госте в «Резервах» — «Любимый стол 5 · Обычно: …» из выжимки портрета (поиск
- * гостя, окно посадки, панель резерва); пустая выжимка — строки нет.
+ * Подсказка о госте в «Резервах» (поиск гостя, окно посадки, панель резерва): любимые столы и
+ * «Обычно: …», каждая строка переносится, а не обрезается. `favourites={false}` — когда любимые
+ * столы уже показаны рядом в «Что важно знать». Сказать нечего — ничего не рисуем.
  */
-export function GuestBriefLine({ guest, wrap = false, className }: { guest: Pick<HallGuest, "stats">; wrap?: boolean; className?: string }) {
-  const text = guestBriefText(guest.stats.brief);
-  if (!text) return null;
-  // В одну строку — с полным текстом в подсказке (дизайн-система: многоточие — всегда с data-tip).
+export function GuestBriefLine({ guest, favourites = true, className }: {
+  guest: Pick<HallGuest, "stats" | "favTableIds">;
+  favourites?: boolean;
+  className?: string;
+}) {
+  const { day } = useHall();
+  const codes = favourites
+    ? guest.favTableIds.map((id) => day.tables.find((t) => t.id === id)?.code).filter((c): c is string => !!c)
+    : [];
+  const lines = guestBriefLines(guest.stats.brief, codes);
+  if (!lines.length) return null;
   return (
-    <span
-      className={cn("block text-xs text-muted-foreground", wrap ? "break-words" : "truncate", className)}
-      data-tip={wrap ? undefined : text}
-    >
-      {text}
+    <span className={cn("block break-words text-xs text-muted-foreground", className)}>
+      {lines.map((line) => <span key={line} className="block">{line}</span>)}
     </span>
   );
 }

@@ -2,10 +2,9 @@
 
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCoreRowModel, useReactTable, type ColumnDef, type RowSelectionState, type SortingState } from "@tanstack/react-table";
-import { Footprints, History, Instagram, MessageCircle, Phone, ReceiptText, Send } from "lucide-react";
-import { DataTable, ROW_MENU_COLUMN_SIZE, TableControlPin, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
+import { Footprints, Instagram, MessageCircle, Phone, ReceiptText, Send } from "lucide-react";
+import { DataTable, ROW_MENU_COLUMN_SIZE, TableRowMenu, useTableState, type TableRowMenuAction } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
@@ -14,7 +13,7 @@ import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
 import { cashierText } from "@/lib/hall/open-orders";
 import { dateGroupTitle } from "@/lib/hall/period";
 import { periodRows } from "@/lib/hall/period-rows";
-import { LIST_GROUP_TITLE, listGroup, listVisible, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
+import { doneCount, LIST_GROUP_TITLE, listGroup, listVisible, PAST_LIST_GROUP_TITLE, reservationBadge, reservationRows, type ListGroup } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import type { Channel, HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
@@ -358,7 +357,7 @@ export function ReservationsView() {
   );
   // Завершённые и отменённые скрыты, пока их не включили (один день и период — одно правило).
   const base = useMemo(() => listVisible(all, showDone), [all, showDone]);
-  const hiddenCount = all.length - base.length;
+  const hiddenCount = showDone ? 0 : doneCount(all);
   const dateOf = useCallback((r: ListRow) => r.listDate ?? day.businessDate, [day.businessDate]);
   const groupOf = useCallback((r: ListRow) => (period ? dateOf(r) : listGroup(r)), [period, dateOf]);
   const byDate = useMemo(() => {
@@ -439,7 +438,7 @@ export function ReservationsView() {
     <span className="flex flex-col items-center gap-2">
       <span>{period ? "В этом периоде нет ждущих и сидящих резервов" : "В этом дне нет ждущих и сидящих резервов"}</span>
       <Button variant="outline" size="sm" onClick={() => setShowDone(true)}>
-        Показать завершённые и отменённые · {hiddenCount}
+        Показать завершённые и отменённые ({hiddenCount})
       </Button>
     </span>
   ) : emptyText;
@@ -457,23 +456,6 @@ export function ReservationsView() {
           </Button>
         </div>
       )}
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <TableControlPin
-          active={showDone}
-          icon={<History />}
-          label="Завершённые и отменённые"
-          clearLabel="Скрыть завершённые и отменённые"
-          onClear={() => setShowDone(false)}
-          className="max-w-none"
-          contentClassName="w-80"
-        >
-          <label className="flex w-full cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-accent has-[:focus-visible]:bg-accent">
-            <Checkbox checked={showDone} onCheckedChange={(v) => setShowDone(v === true)} />
-            <span className="min-w-0 flex-1">Показывать завершённые и отменённые</span>
-            {!showDone && hiddenCount > 0 && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{hiddenCount}</span>}
-          </label>
-        </TableControlPin>
-      </div>
       <div
         ref={listRef}
         aria-busy={loadingPeriod || undefined}

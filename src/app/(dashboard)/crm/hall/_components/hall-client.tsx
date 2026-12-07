@@ -78,13 +78,14 @@ import { addDays, validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
 import { peekRestoredDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { DoneToggle } from "./done-toggle";
 import {
   HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type ReservationIntent, type TableFit,
 } from "./hall-context";
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
 import { periodRows } from "@/lib/hall/period-rows";
-import { listVisible } from "@/lib/hall/reservations";
+import { doneCount, listVisible } from "@/lib/hall/reservations";
 import { normalizePeriod, shiftPeriod, type HallPeriod } from "@/lib/hall/period";
 import { actionGate } from "./hall-actions";
 import { DeleteReservationDialog, type DeleteTarget } from "./delete-reservation-dialog";
@@ -457,12 +458,18 @@ export function HallClient({
     ...hallScope(day.tables, day.reservations, hallIds),
     carryOver: hallScope(day.tables, day.carryOver, hallIds).reservations,
   }), [day.tables, day.reservations, day.carryOver, hallIds]);
-  // «Список · N»: за период — число резервов периода (пока он не загружен — без числа).
-  const listCount = useMemo(() => {
-    if (!period) return listVisible(scope.reservations, showDone).length;
+  // «Список (N)»: за период — число резервов периода (пока он не загружен — без числа).
+  // Те же строки считает переключатель «Завершены и отмены (N)».
+  const listAll = useMemo(() => {
+    if (!period) return scope.reservations;
     if (!periodState.ready) return null;
-    return listVisible(periodRows(periodState.data, day, period, hallIds), showDone).length;
-  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations, showDone]);
+    return periodRows(periodState.data, day, period, hallIds);
+  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations]);
+  const listCount = listAll === null ? null : listVisible(listAll, showDone).length;
+  // Пока грузится период, переключатель держит прежнее число — не мигает при листании.
+  const lastDone = useRef(0);
+  if (listAll !== null) lastDone.current = doneCount(listAll);
+  const hiddenDone = lastDone.current;
 
   // Занятость столов — брони дня и гости прошлых дней, чей стол не закрыли (только сегодня).
   const occupancy = useMemo(() => dayOccupancy(day), [day]);
@@ -633,20 +640,25 @@ export function HallClient({
           ) : (
             <Tabs value={view} onValueChange={(v) => setView(v as HallView)} className={tabStyle.tabs}>
               <TabsRow
+                // На узком экране переключатели переносятся под вкладки.
+                className="flex-wrap"
                 tabs={
-                  <TabsList aria-label="Вид зала">
+                  <TabsList aria-label="Вид зала" className="w-auto flex-auto">
                     <TabsTrigger value="cards">Столы</TabsTrigger>
-                    <TabsTrigger value="list">Список{listCount === null ? "" : ` · ${listCount}`}</TabsTrigger>
+                    <TabsTrigger value="list">Список{listCount === null ? "" : ` (${listCount})`}</TabsTrigger>
                     <TabsTrigger value="timeline">Таймлайн</TabsTrigger>
                   </TabsList>
                 }
                 aside={
-                  <OverviewToggle
-                    open={overviewOpen}
-                    onOpenChange={setOverviewOpen}
-                    controls="hall-overview"
-                    ariaLabel="Обзор: показатели зала и загрузка по часам"
-                  />
+                  <div className="ml-auto flex flex-wrap items-end justify-end gap-2">
+                    {view === "list" && <DoneToggle count={hiddenDone} pressed={showDone} onChange={setShowDone} />}
+                    <OverviewToggle
+                      open={overviewOpen}
+                      onOpenChange={setOverviewOpen}
+                      controls="hall-overview"
+                      ariaLabel="Обзор: показатели зала и загрузка по часам"
+                    />
+                  </div>
                 }
               />
               <ExpandPanel id="hall-overview" open={overviewOpen} replayOnOpen className="mb-5">

@@ -29,9 +29,9 @@ create function pg_temp.grant_perm(r uuid,code text) returns void language sql a
  insert into public.role_permissions(role_id,permission_id,granted)select r,id,true from public.permissions where permissions.code=$2
  on conflict(role_id,permission_id)do update set granted=true;
 $f$;
--- Набор станции (455 + 463) и коды, которые проверяем.
+-- Набор станции (455 + 463 + 497) и коды, которые проверяем.
 create function pg_temp.set_codes() returns text[] language sql as $f$
- select array['crm.cancel_reservation','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
+ select array['crm.cancel_reservation','crm.delete_reservations','crm.manage_guests','crm.manage_reservations','crm.view_guest_details',
   'crm.view_guests','crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review']
 $f$;
 -- Коды crm.* из набора станции (455).
@@ -43,7 +43,7 @@ create function pg_temp.granted() returns text[] language sql as $f$
  select coalesce(array_agg(code order by code),'{}') from public.permissions where public.has_permission(code)
 $f$;
 
--- Реестр: набор станции ровно из 11 кодов, право доступа выдано системной роли владельца.
+-- Реестр: набор станции ровно из 12 кодов, право доступа выдано системной роли владельца.
 do $$begin
  perform pg_temp.ok((select array_agg(code order by code) from public.permissions where station_only)=pg_temp.set_codes(),
   'station set: '||(select array_agg(code order by code) from public.permissions where station_only)::text);
@@ -88,7 +88,7 @@ declare o uuid;a uuid;va uuid;vb uuid;ha uuid;hb uuid;hk uuid;dr uuid;uh uuid:=g
  perform pg_temp.grant_perm(r,c)from unnest(array[ha,hb])r,unnest(array['workstation.access','schedule.view_all'])c;
  perform pg_temp.grant_perm(hk,'schedule.view_all');
  perform pg_temp.grant_perm(dr,c)from unnest(array['crm.view_reservations','crm.manage_reservations','crm.cancel_reservation',
-  'crm.view_guests','crm.view_guest_details','crm.manage_guests','crm.view_loyalty','crm.manage_loyalty','crm.adjust_loyalty_balance',
+  'crm.delete_reservations','crm.view_guests','crm.view_guest_details','crm.manage_guests','crm.view_loyalty','crm.manage_loyalty','crm.adjust_loyalty_balance',
   'org.manage_venues','schedule.view_all'])c;
  insert into auth.users(id,aud,role,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
   select u,'authenticated','authenticated','ws-'||u||'@qa.invalid','{}','{}',now(),now()from unnest(array[uh,uk,ud])u;

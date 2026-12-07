@@ -11,8 +11,8 @@ import { unwrapAction } from "@/lib/actions/result";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { contactValid, newGuestFromQuery, type BookingGuest, type ContactKind } from "@/lib/hall/booking";
 import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
-import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
+import { GuestFacts } from "./guest-facts";
 import { searchGuests } from "./hall-actions";
 import { GuestBriefLine, GuestHitBadges, GuestHitStatus, GuestMarks } from "./table-card";
 
@@ -26,17 +26,6 @@ const CONTACTS: { kind: ContactKind; label: string; placeholder: string }[] = [
 ];
 
 /**
- * «любимый стол 3» / «любимые столы 3, V1» по резервам — коротко для строки подсказки. Если
- * выжимка портрета знает любимый стол (по чекам и резервам), он — во второй строке.
- */
-function favText(g: GuestHit, tables: HallTable[]): string | null {
-  if (g.stats.brief?.table) return null;
-  const codes = g.favTableIds.map((id) => tables.find((t) => t.id === id)?.code).filter((c): c is string => !!c);
-  if (!codes.length) return null;
-  return `${codes.length > 1 ? "любимые столы" : "любимый стол"} ${codes.join(", ")}`;
-}
-
-/**
  * Шаг «Гость»: поиск по имени, телефону или @логину; в подсказках всегда
  * есть «Новый гость» (Enter без находок — он же). Новый гость — имя и
  * необязательный контакт; телефон можно дописать после звонка в «Деталях».
@@ -45,7 +34,6 @@ export function BookingStepGuest({
   value,
   onChange,
   onContinue,
-  tables,
   notFound = false,
   title = "Кто резервирует",
   hint = "Начните вводить имя, телефон или логин. Если гостя нет в базе, в подсказках появится «Новый гость».",
@@ -55,8 +43,6 @@ export function BookingStepGuest({
   onChange: (guest: BookingGuest | null) => void;
   /** Enter в имени нового гостя — к следующему шагу. */
   onContinue: () => void;
-  /** Столы дня — подписи любимых столов. */
-  tables: HallTable[];
   /** Бронь открыли по ссылке на гостя, а его нет (удалён, в архиве, другой аккаунт). */
   notFound?: boolean;
   /** Заголовок раздела: «Кто резервирует», в панели посадки без гостя — «Гость». */
@@ -68,20 +54,12 @@ export function BookingStepGuest({
 }) {
   if (value?.kind === "existing") {
     const g = value.guest;
-    const fav = g.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
     return (
       <>
         <DrawerSection title={title}>
           <PickedGuest guest={g} onClear={() => onChange(null)} />
         </DrawerSection>
-        {fav.length > 0 && (
-          <DrawerSection title="Что важно знать">
-            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">Любимые столы</dt>
-              <dd>{fav.map((t) => `${t.code} · ${t.name}`).join(", ")}</dd>
-            </dl>
-          </DrawerSection>
-        )}
+        <GuestFacts guest={g} />
       </>
     );
   }
@@ -96,7 +74,6 @@ export function BookingStepGuest({
         <NewGuestFields value={value} onChange={onChange} onContinue={onContinue} />
       ) : (
         <GuestCombobox
-          tables={tables}
           onPick={(g) => onChange({ kind: "existing", guest: g })}
           onNew={(q) => onChange(newGuestFromQuery(q))}
           hint={hint}
@@ -113,13 +90,11 @@ export function BookingStepGuest({
  * поля не попадут в другой поиск на странице.
  */
 function GuestCombobox({
-  tables,
   onPick,
   onNew,
   hint,
   autoFocus,
 }: {
-  tables: HallTable[];
   onPick: (g: GuestHit) => void;
   onNew: (query: string) => void;
   hint: string;
@@ -236,8 +211,8 @@ function GuestCombobox({
                 <span className="line-clamp-2 break-words text-sm font-medium">{g.name}</span>
                 <GuestMarks guest={g} />
               </span>
-              <span className="block truncate text-xs text-muted-foreground">
-                {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats), favText(g, tables)].filter(Boolean).join(" · ")}
+              <span className="block break-words text-xs text-muted-foreground">
+                {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats)].filter(Boolean).join(" · ")}
               </span>
               <GuestBriefLine guest={g} />
             </span>
@@ -261,7 +236,7 @@ function GuestCombobox({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium">Новый гость</span>
-              <span className="block truncate text-xs text-muted-foreground">
+              <span className="block break-words text-xs text-muted-foreground">
                 {hits.length ? "никто не подошёл" : "в базе не найден"}: «{q}»
               </span>
             </span>
@@ -374,14 +349,14 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
           <GuestMarks guest={guest} />
           <GuestHitStatus guest={guest} />
         </div>
-        <div className="truncate text-xs text-muted-foreground">
+        <div className="break-words text-xs text-muted-foreground">
           {[
             guest.phone ? formatPhoneDisplay(guest.phone) : guest.hasPhone ? null : "контакт не указан",
             guestVisitsText(guest.stats),
             guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group,
           ].filter(Boolean).join(" · ")}
         </div>
-        <GuestBriefLine guest={guest} />
+        <GuestBriefLine guest={guest} favourites={false} />
         {guest.flags.oftenLate && visits > 0 && (
           <div className="text-xs text-amber-700 dark:text-amber-400">
             Опаздывает в {Math.round((late / visits) * 100)} % визитов

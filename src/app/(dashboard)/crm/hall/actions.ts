@@ -350,23 +350,26 @@ export async function reservationDeletePreview(id: string): Promise<ActionResult
 }
 
 /**
- * «Удалить резерв» (право `crm.delete_reservations`, по умолчанию только у владельца):
- * резерв удаляется совсем — его нет в истории и статистике гостя, заметки к нему удалены;
+ * «Удалить резерв» (право `crm.delete_reservations`): причина обязательна, резерв удаляется
+ * совсем — его нет в истории и статистике гостя, заметки к нему удалены;
  * `withGuest` — и гость, которого создал этот резерв, если у гостя ничего другого нет (база
- * проверяет заново). Журнал (одна строка `crm.reservation.deleted`) пишет база (миграция 484).
+ * проверяет заново). Журнал (одна строка `crm.reservation.deleted` с причиной) пишет база
+ * (миграции 484 и 497).
  */
 export async function deleteReservation(
   id: string,
   revision: number,
   withGuest: boolean,
+  reason: string,
 ): Promise<ActionResult<{ id: string; notes: number; guestDeleted: boolean }>> {
   return actionResult(async () => {
     const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
     const rev = z.number().int().parse(revision);
     const guest = z.boolean().parse(withGuest);
+    const why = z.string({ required_error: "Удаление обновилось — обновите страницу", invalid_type_error: "Удаление обновилось — обновите страницу" }).trim().min(1, "Укажите причину удаления").max(500, "Причина слишком длинная").parse(reason);
     const { supabase, venueId } = await activeVenue();
     const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_delete", {
-      p_venue: venueId, p_id: rid, p_revision: rev, p_with_guest: guest,
+      p_venue: venueId, p_id: rid, p_revision: rev, p_with_guest: guest, p_reason: why,
     });
     if (error) throw new Error(error.message);
     return z.object({ id: z.string(), notes: z.number().int(), guestDeleted: z.boolean() }).parse(data);

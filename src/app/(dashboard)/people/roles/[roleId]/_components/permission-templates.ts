@@ -37,7 +37,7 @@ export const PERMISSION_TEMPLATES: readonly PermissionTemplate[] = [
     id: "hostess",
     label: "Хостес",
     description: "Как «Сотрудник», плюс резервы, гости и рабочая станция",
-    levels: { ...EMPLOYEE, reservations: "work", guests: "work", workstation_access: "full" },
+    levels: { ...EMPLOYEE, reservations: "full", guests: "work", workstation_access: "full" },
   },
   {
     id: "senior",
@@ -69,7 +69,7 @@ export const PERMISSION_TEMPLATES: readonly PermissionTemplate[] = [
       inventory_acts: "full",
       catalog_items: "view",
       stores: "view",
-      reservations: "work",
+      reservations: "full",
       guests: "work",
       kb: "full",
       finance_operations: "view",

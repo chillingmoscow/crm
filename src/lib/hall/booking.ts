@@ -214,7 +214,8 @@ export type FitRow = {
   table: HallTable;
   /** Следующая бронь стола после ухода гостей; null — свободен до закрытия. */
   nextStartMin: number | null;
-  favourite: boolean;
+  /** Каким по счёту любимым столом гостя идёт этот (1–3); null — не любимый или гостям мал. */
+  favouriteRank: number | null;
   /** «Пересадить» сидящих: стол занят, гостей подсадят рядом (499) — чем занят. */
   shared?: UnfitRow["busy"];
   /** Как компания садится за стол: по размеру, большой стол, тесно (см. `tableFit`). */
@@ -225,6 +226,8 @@ export type FitRow = {
 export type UnfitRow = {
   table: HallTable;
   reason: "small" | "busy" | "no_console" | "not_vip";
+  /** Как у свободных: занятый, но подходящий по размеру любимый стол метку сохраняет. */
+  favouriteRank: number | null;
   /**
    * Бронь, с которой пересекается время (для «занят 19:00–22:00 · Марина»);
    * `overstay` — засиделись после конца брони: «занят с 19:00 · время вышло».
@@ -239,8 +242,8 @@ export type TableRanking = { fit: FitRow[]; pairs: TablePair[]; unfit: UnfitRow[
 const FIT_ORDER: Record<TableFit, number> = { sized: 0, crowded: 1, roomy: 2, over: 3 };
 
 /**
- * Столы на шаге «Стол»: свободные на весь промежуток (`fitsTable`) — любимый
- * стол гостя, потом «по размеру», «тесно», «большой стол», внутри — меньшие; закрытые в этот день и
+ * Столы на шаге «Стол»: свободные на весь промежуток (`fitsTable`) — любимые
+ * столы гостя по порядку (только вмещающие гостей), потом «по размеру», «тесно», «большой стол», внутри — меньшие; закрытые в этот день и
  * архивные не предлагаются вовсе. Если ни один свободный стол не вмещает
  * гостей — пары соседних столов зала (`tablePairs`). Остальные — «Не
  * подходят» с причиной.
@@ -252,6 +255,10 @@ export function rankTables(
   const end = q.startMin + q.durationMin;
   const fit: FitRow[] = [];
   const unfit: UnfitRow[] = [];
+  const rankOf = (table: HallTable) => {
+    const i = favTableIds.indexOf(table.id);
+    return i < 0 || tableFit(table, q.partySize) === "over" ? null : i + 1;
+  };
   for (const table of usable) {
     const tq = queryFor(q, table.id);
     const f = fitsTable(table, rs, tq);
@@ -259,14 +266,14 @@ export function rankTables(
       fit.push({
         table,
         nextStartMin: f.nextStartMin,
-        favourite: favTableIds.includes(table.id),
+        favouriteRank: rankOf(table),
         fit: tableFit(table, q.partySize),
         tight: f.nextStartMin !== null && f.nextStartMin - end < TIGHT_GAP_MIN,
       });
       continue;
     }
     if (f.reason === "closed") continue;
-    const row: UnfitRow = { table, reason: f.reason };
+    const row: UnfitRow = { table, reason: f.reason, favouriteRank: rankOf(table) };
     if (f.reason === "busy") {
       const b = rs
         .flatMap((x) => busySpans(x, table.id, q.nowMin))
@@ -276,12 +283,9 @@ export function rankTables(
     }
     unfit.push(row);
   }
-  const favRank = (id: string) => {
-    const i = favTableIds.indexOf(id);
-    return i < 0 ? favTableIds.length : i;
-  };
+  const favOrder = (row: FitRow) => row.favouriteRank ?? favTableIds.length + 1;
   fit.sort((a, b) =>
-    favRank(a.table.id) - favRank(b.table.id)
+    favOrder(a) - favOrder(b)
     || FIT_ORDER[a.fit] - FIT_ORDER[b.fit]
     || a.table.comfortGuests - b.table.comfortGuests
     || a.table.maxGuests - b.table.maxGuests

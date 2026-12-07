@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { StatusBadge } from "@/components/ui/status-badge";
 import { seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
-import { cashTotalText, isCashRow } from "@/lib/hall/cash-seating";
+import { checksText, partyText } from "@/lib/hall/cash-seating";
 import { cashierCaption } from "@/lib/hall/open-orders";
 import { firstName, guestBriefLines, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { hookahMixText } from "@/lib/hall/hookah";
@@ -23,6 +23,9 @@ import { useHall, type TableFit } from "./hall-context";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 
 export const NO_GUEST = "Гость без резерва";
+
+/** Имя вместо гостя: посадку записала касса — «Гость не указан». */
+export const noGuestText = (r: { cash?: HallDayReservation["cash"] }) => (r.cash?.kind === "walk_in" ? "Гость не указан" : NO_GUEST);
 
 /** Имя компании в вопросе «уже сидят …»; без гостя — null (скажется «гости»). */
 export const partyName = (r: { guest: { name: string } | null }) => (r.guest ? firstName(r.guest) : null);
@@ -130,10 +133,6 @@ export function TableCard({
   hookah = null,
   timezone,
   nowMin,
-  match = null,
-  onDecline,
-  onClose,
-  onKeep,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -174,12 +173,6 @@ export function TableCard({
   timezone: string;
   /** «Сейчас» экрана, минуты дня: строка кассы называет резерв стола в ближайшие 2 часа. */
   nowMin: number;
-  /** «Это он?»: на столе ждущего резерва открылся заказ. */
-  match?: { openedMin: number | null } | null;
-  onDecline?: (r: HallDayReservation) => void;
-  /** «Стол рассчитан. Закрыть?» — «Закрыть стол» и «Ещё сидят». */
-  onClose?: (r: HallDayReservation) => void;
-  onKeep?: (r: HallDayReservation) => void;
 }) {
   const { kind, main, following } = model;
   // «Занят по кассе» по резервам свободен: нажимается и сажает так же (с предупреждением).
@@ -204,14 +197,9 @@ export function TableCard({
     setOver(false);
   }
   const shown = (over && drag?.hover) || drag?.overlay || null;
-  const asking = (kind === "waiting" || kind === "soon") && main && match !== null && model.others.length === 0;
-  // Компаний за столом несколько — спрашивают «Список» и станция: кнопке карточки некого назвать.
-  const paid = isToday && main?.state === "seated" && main.paid === true && model.others.length === 0;
-  // Вопрос с кнопками занимает карточку: нижняя строка скрыта.
-  const questioned = (asking || paid) && canAct;
   // Пропуск не заказан — карточка зовёт внимание, если её не выделяет что-то важнее
   // (опоздание, вопрос, подбор, перенос, открытое окно посадки, подсветка после действия).
-  const passAlert = pass !== null && !pass.ordered && !questioned && model.alert === null && !fitOk && !selected && !dim && !flash && !dragging;
+  const passAlert = pass !== null && !pass.ordered && model.alert === null && !fitOk && !selected && !dim && !flash && !dragging;
   // Пропуск отметили, пока карточка звала внимание: подсветка не обрывается, а гаснет
   // зелёным «выдохом».
   const exhale = usePassExhale(passAlert, pass?.ordered === true);
@@ -245,15 +233,15 @@ export function TableCard({
   // Кальян к приходу — после пропуска (тот срочнее: гости уже у ворот).
   const hookahLine = hookah ? <HookahLine hookah={hookah} canToggle={canAct && interactive} /> : null;
   // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
-  // Посадка по кассе — только сумма: гости и время уже в теле карточки.
-  const cashRow = main && isCashRow(main) ? main : null;
-  const cashierLine = cashRow ? (
+  // За столом сидят — сколько открытых чеков и на какую сумму; гости и время уже в теле карточки.
+  const checks = model.cashier && main?.state === "seated" ? model.cashier : null;
+  const cashierLine = model.cashier ? (
     <FooterLine icon={<ReceiptText />} className="tabular-nums text-foreground/80">
-      <span data-tip={cashRow.cash.waiter ? `Официант: ${cashRow.cash.waiter}` : undefined}>{cashTotalText(cashRow.cash.total)}{following ? `, резерв ${formatClock(following.startMin)}` : ""}</span>
-    </FooterLine>
-  ) : model.cashier ? (
-    <FooterLine icon={<ReceiptText />} className="text-foreground/80">
-      <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>{cashierCaption(model.cashier, following, nowMin, timezone)}</span>
+      <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>
+        {checks
+          ? `${checksText(checks.count, checks.total)}${following ? `, резерв ${formatClock(following.startMin)}` : ""}`
+          : cashierCaption(model.cashier, following, nowMin, timezone)}
+      </span>
     </FooterLine>
   ) : null;
   const info: ReactNode = fitLine ?? passLine ?? hookahLine ?? cashierLine ?? soonLine ?? (following ? <NextLine r={following} free={free} onOpen={interactive ? onOpen : null} /> : null);
@@ -269,29 +257,7 @@ export function TableCard({
       </Button>
     );
   }
-  if (paid && canAct) {
-    action = (
-      <>
-        <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onClose?.(main))}>
-          Закрыть стол
-        </Button>
-        <Button size="sm" variant="ghost" className="ml-1 h-8 shrink-0" disabled={arriving} onClick={stop(() => onKeep?.(main))}>
-          Ещё сидят
-        </Button>
-      </>
-    );
-  } else if (asking && canAct) {
-    action = (
-      <>
-        <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
-          Да, пришёл
-        </Button>
-        <Button size="sm" variant="ghost" className="ml-1 h-8 shrink-0" disabled={arriving} onClick={stop(() => onDecline?.(main))}>
-          Нет
-        </Button>
-      </>
-    );
-  } else if (kind === "waiting" && main && canAct) {
+  if (kind === "waiting" && main && canAct) {
     action = (
       <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
         Пришли
@@ -389,12 +355,11 @@ export function TableCard({
             model={model}
             onOpen={openName}
             reason={table.closedReason}
-            question={paid ? "Стол рассчитан. Закрыть?" : asking ? `На кассе открыт заказ${match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?` : null}
           />
         )}
       </div>
 
-      <CardFooter info={questioned ? null : info} infoKey={infoKey} action={action} quiet={free} />
+      <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
       {shown && <DropOverlay {...shown} />}
     </div>
   );
@@ -429,13 +394,11 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen, reason, question }: {
+function CardBody({ model, onOpen, reason }: {
   model: TableCardModel<HallDayReservation>;
   onOpen: (() => void) | null;
   /** Почему стол сегодня не используется. */
   reason?: string | null;
-  /** «Это он?» — вместо пожеланий. */
-  question?: string | null;
 }) {
   const { kind, main, timer } = model;
   if (kind === "closed") {
@@ -461,10 +424,10 @@ function CardBody({ model, onOpen, reason, question }: {
     );
     meta = (
       <>
-        {isCashRow(main) ? (main.partySize > 0 ? `${guestCount(main.partySize)}, с ` : "гостей не указано, с ") : <>{guestCount(main.partySize)} ·{" "}</>}
+        {partyText(main)} ·{" "}
         <span className={cn("tabular-nums", timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
           {formatClock(main.arrivedMin ?? main.startMin)}
-          {!isCashRow(main) && <>–{timer.until}{timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}</>}
+          –{timer.until}{timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}
         </span>
       </>
     );
@@ -474,7 +437,7 @@ function CardBody({ model, onOpen, reason, question }: {
         <GuestAvatar guest={guest} />
       </span>
     );
-    meta = <>{model.waitText} · {guestCount(main.partySize)}</>;
+    meta = <>{model.waitText} · {partyText(main)}</>;
   }
 
   return (
@@ -482,7 +445,7 @@ function CardBody({ model, onOpen, reason, question }: {
       <div className="flex min-w-0 items-center gap-3">
         {avatar}
         <div className="min-w-0 flex-1">
-          {isCashRow(main) ? (
+          {main.cash?.kind === "walk_in" && !guest ? (
             <p className="text-[15px] font-semibold leading-tight">Гость не указан</p>
           ) : (
             <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} />
@@ -490,9 +453,7 @@ function CardBody({ model, onOpen, reason, question }: {
           <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
         </div>
       </div>
-      {question ? (
-        <p className="mt-1 pl-14 text-[13px] font-medium leading-snug">{question}</p>
-      ) : main.wishes && (
+      {main.wishes && (
         // Тесно: имя в две строки + строка гостей + пожелания должны уложиться в тело 92 px.
         <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-snug text-muted-foreground" data-tip={main.wishes}>
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />
@@ -538,10 +499,10 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block break-words text-[13px] font-semibold leading-tight transition-colors group-hover/row:text-brand">
-                {r.guest ? firstName(r.guest) : NO_GUEST}
+                {r.guest ? firstName(r.guest) : noGuestText(r)}
               </span>
               <span className="block text-xs leading-tight tabular-nums text-muted-foreground">
-                {guestCount(r.partySize)}, {timer ? (
+                {partyText(r)}, {timer ? (
                   <span className={cn(timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
                     {since}–{timer.until}
                   </span>
@@ -565,7 +526,7 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
           <DropdownMenuContent align="start" className="w-56" onClick={(e) => e.stopPropagation()}>
             {rest.map((r) => (
               <DropdownMenuItem key={r.id} onSelect={() => onOpen(r)}>
-                {r.guest ? firstName(r.guest) : NO_GUEST}, {guestCount(r.partySize)}, с {formatClock(r.arrivedMin ?? r.startMin)}
+                {r.guest ? firstName(r.guest) : noGuestText(r)}, {partyText(r)}, с {formatClock(r.arrivedMin ?? r.startMin)}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -863,7 +824,7 @@ function NextLine({ r, free, onOpen }: { r: HallDayReservation; free: boolean; o
   const text = (
     <FooterLine icon={<Clock />}>
       {free ? "Резерв в" : "Дальше"} <b className="font-semibold tabular-nums text-foreground">{formatClock(r.startMin)}</b> ·{" "}
-      {firstName(r.guest)}, {guestCount(r.partySize)}
+      {firstName(r.guest)}, {partyText(r)}
     </FooterLine>
   );
   const line = onOpen ? (

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
+import { Fragment, createElement, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
+import { useSameParty } from "./use-same-party";
 import { errorText } from "@/lib/actions/error-text";
 import type { TableCardModel } from "@/lib/hall/card";
 import { dragSource, dropTargets, pendingMoves, refusalText, withPending, type PendingMoves } from "@/lib/hall/drag";
@@ -65,6 +66,7 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
   const enabled = allowed && capable;
   const { requestFor, forget } = useRequestKeys();
   const { confirm, dialog } = useConfirm();
+  const { ask: askSameParty, merge: mergeCash, dialog: sameDialog } = useSameParty();
   const [dragging, setDragging] = useState<Dragging | null>(null);
   const [pending, dispatch] = useReducer(pendingMoves, new Map() as PendingMoves);
   const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set());
@@ -160,7 +162,7 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
     toast.success(seated ? `${who(r)} снова за столом ${from.map((t) => t.code).join(", ")}` : "Резерв вернули на прежний стол");
   }, [send, onDone]);
 
-  const move = useCallback(async (r: HallDayReservation, to: HallTable) => {
+  const move = useCallback(async (r: HallDayReservation, to: HallTable, join: readonly HallDayReservation[] = []) => {
     const from = day.tables.filter((t) => r.tableIds.includes(t.id));
     const key = `move:${r.id}:${r.revision}:${to.id}`;
     const seated = r.state === "seated";
@@ -171,15 +173,25 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
         seated ? "Нет связи с сервером. Проверьте, за каким столом гости" : "Нет связи с сервером. Проверьте, на каком столе резерв",
       ));
       if (!result) return;
+      // «Это они»: забрать посадку кассы на новом столе; «Отменить» — по ревизии после этого.
+      let done = result;
+      if (join.length) {
+        try {
+          const revision = await mergeCash(r.id, join);
+          if (revision !== null) done = { ...result, revision };
+        } catch (e) {
+          toast.error(`Гости пересажены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
+        }
+      }
       onDone(to.id);
       toast.success(seated ? `${who(r)} теперь за столом ${to.code}` : `Резерв перенесён на стол ${to.code}`, {
         duration: UNDO_TOAST_MS,
-        action: { label: "Отменить", onClick: () => void undo(r, result, from) },
+        action: { label: "Отменить", onClick: () => void undo(r, done, from) },
       });
     } finally {
       track(r.id, false);
     }
-  }, [day.tables, send, onDone, undo, fail, track]);
+  }, [day.tables, send, onDone, undo, fail, track, mergeCash]);
 
   /** Пропсы перетаскивания для карточки стола `t` с моделью `model`. */
   const cardDrag = (t: HallTable, model: TableCardModel<HallDayReservation>): CardDrag | undefined => {
@@ -246,13 +258,17 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
           // открыто, стол могли занять: тогда откажет база, и отказ появится на карточке.
           const { soon, deposit } = verdict;
           const seated = r.state === "seated";
+          // За новым столом посадка, записанная кассой, — «Это они же?»; о ней дальше не спрашиваем.
+          const party = seated ? await askSameParty([t], "Пересадить", r.id) : { cash: [], same: false };
+          if (!party) return;
+          const asked = new Set(party.cash.map((x) => x.id));
           // Пересадка сидящих — это посадка сейчас: на столе открыт заказ на кассе — спросить.
           // Ждущих и перенос на другое время это не касается.
           // За столом уже сидят или он держит резерв — тоже (499).
           const there = seated
             ? seatWarning(
-              [sharedAt(t, occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })],
-              cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone, "пересадить"),
+              [sharedAt(t, occupancy.filter((x) => !asked.has(x.id)), hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })],
+              asked.size ? null : cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone, "пересадить"),
               "пересадить",
             )
             : null;
@@ -271,11 +287,11 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
             });
             if (!ok) return;
           }
-          await move(r, t);
+          await move(r, t, party.same ? party.cash : []);
         })();
       },
     };
   };
 
-  return { cardDrag, dragging: dragging !== null, dialog, occupancy };
+  return { cardDrag, dragging: dragging !== null, dialog: createElement(Fragment, null, dialog, sameDialog), occupancy };
 }

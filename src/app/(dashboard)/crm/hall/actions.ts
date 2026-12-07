@@ -13,7 +13,6 @@ import {
 import {
   dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
 } from "@/lib/hall/map";
-import { parseHallAlerts } from "@/lib/hall/alerts";
 import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
@@ -41,22 +40,8 @@ export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> 
     const { data, error } = await supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: day });
     if (error) throw new Error(error.message);
     const hall = mapHallDay(data);
-    const [extras, matches] = await Promise.all([
-      guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate),
-      orderMatches(supabase, venueId, hall),
-    ]);
-    return { ...withGuestExtras(hall, extras), matches };
+    return withGuestExtras(hall, await guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate));
   }, "Не удалось загрузить зал");
-}
-
-/**
- * «Это он?» — заказы кассы на столах ждущих резервов. Заказы есть только у сегодняшнего дня.
- * Не получилось прочитать — день без подсказок, а не ошибка зала.
- */
-async function orderMatches(supabase: Awaited<ReturnType<typeof createClient>>, venueId: string, day: HallDay) {
-  if (day.openOrders.length === 0) return [];
-  const { data, error } = await asLooseDb(supabase).rpc("crm_hall_alerts", { p_venue: venueId });
-  return error ? [] : parseHallAlerts(data).matches;
 }
 
 /**
@@ -428,7 +413,7 @@ const cashSeatSchema = z.object({
   guest: z.object({ id: z.string().uuid() }).nullable(),
 });
 
-/** Первое сохранение посадки по кассе (`crm_hall_cash_seat`, миграция 505). */
+/** «Это другие гости»: часть чеков стола — отдельной посадкой (`crm_hall_cash_seat`). */
 export async function cashSeat(
   request: string,
   input: z.infer<typeof cashSeatSchema>,
@@ -446,25 +431,32 @@ export async function cashSeat(
   }, "Не удалось сохранить посадку");
 }
 
-/** «Стол рассчитан» — «Ещё сидят»: вопрос уходит на всех экранах до следующего оплаченного чека. */
-export async function keepPaidTable(reservationId: string): Promise<ActionResult> {
+/**
+ * «Это другие гости» у прихода, отмеченного кассой: резерв возвращается в «Ждём», чеки и время
+ * уходят в отдельную посадку без резерва (`crm_hall_cash_split`, миграция 512).
+ */
+export async function cashSplit(id: string, revision: number): Promise<ActionResult<{ id: string; revision: number; walkInId: string }>> {
   return actionResult(async () => {
     const { supabase, venueId } = await activeVenue();
-    const { error } = await asLooseDb(supabase).rpc("crm_hall_alert_ack", {
-      p_venue: venueId, p_reservation: z.string().uuid().parse(reservationId), p_kind: "paid", p_order: null,
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_cash_split", {
+      p_venue: venueId, p_id: z.string().uuid().parse(id), p_revision: z.number().int().parse(revision),
     });
     if (error) throw new Error(error.message);
-  }, "Не удалось сохранить ответ");
+    return z.object({ id: z.string(), revision: z.number(), walkInId: z.string() }).parse(data);
+  }, "Не удалось вернуть резерв в «Ждём»");
 }
 
-/** «Это он?» — «Нет»: подсказка по этому заказу уходит на всех экранах. */
-export async function declineOrderMatch(reservationId: string, orderId: number): Promise<ActionResult> {
+/** «Это они»: посаженные человеком забирают посадку, записанную кассой (`crm_hall_cash_merge`). */
+export async function cashMerge(
+  keepId: string, cashId: string,
+): Promise<ActionResult<{ merged: boolean; id?: string; revision: number | null }>> {
   return actionResult(async () => {
     const { supabase, venueId } = await activeVenue();
-    const { error } = await asLooseDb(supabase).rpc("crm_hall_alert_ack", {
-      p_venue: venueId, p_reservation: z.string().uuid().parse(reservationId), p_kind: "order_match",
-      p_order: z.number().int().parse(orderId),
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_cash_merge", {
+      p_venue: venueId, p_keep: z.string().uuid().parse(keepId), p_cash: z.string().uuid().parse(cashId),
     });
     if (error) throw new Error(error.message);
-  }, "Не удалось сохранить ответ");
+    const out = z.object({ merged: z.boolean(), id: z.string().optional(), revision: z.number().optional() }).parse(data);
+    return { merged: out.merged, id: out.id, revision: out.revision ?? null };
+  }, "Не удалось объединить с посадкой по кассе");
 }

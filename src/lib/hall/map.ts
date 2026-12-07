@@ -1,7 +1,6 @@
 import { countRu } from "../format/plural.ts";
 import type { EventTerms } from "./event.ts";
 import type { HookahState } from "./hookah.ts";
-import type { OrderMatchAlert } from "./alerts.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
 import { guestStatus, type GuestStatus } from "../guests/status.ts";
 import type { PassMark } from "./pass.ts";
@@ -117,8 +116,6 @@ export type HallDay = {
    * — `tableOrders`.
    */
   openOrders: HallOpenOrder[];
-  /** «Это он?» (сегодня, `crm_hall_alerts`): на столе ждущего резерва открылся заказ. */
-  matches?: OrderMatchAlert[];
   /** С какого момента опрос кассы не удаётся (null — касса отвечает); подпись — `ordersDownText`. */
   ordersDownSince: string | null;
 };
@@ -356,6 +353,13 @@ export function mapHallDay(raw: unknown): HallDay {
     };
   });
 
+  const mapCash = (x: unknown): Pick<HallDayReservation, "cash"> => {
+    const c = obj(x);
+    return c.kind === "walk_in" || c.kind === "arrival"
+      ? { cash: { kind: c.kind, untouched: c.untouched === true, guestsUnknown: c.guestsUnknown === true } }
+      : {};
+  };
+
   const mapReservation = (x: unknown): HallDayReservation => {
     const v = obj(x);
     const guest = mapGuest(v.guest, canSeeDetails);
@@ -374,8 +378,7 @@ export function mapHallDay(raw: unknown): HallDay {
       finishedMin: min(v.finishedAt),
       ...(v.autoFinished === true ? { autoFinished: true } : {}),
       ...(v.cashResolved === true ? { cashResolved: true } : {}),
-      ...(v.fromCash === true ? { fromCash: true } : {}),
-      ...(v.paid === true ? { paid: true } : {}),
+      ...mapCash(v.cash),
       channel: String(v.channel) as Channel,
       // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
       stints: Array.isArray(v.stints)

@@ -1,9 +1,8 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { CashRow } from "@/lib/hall/cash-seating";
 import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
-import type { HallOpenOrder } from "@/lib/hall/open-orders";
+import type { TableOrders } from "@/lib/hall/open-orders";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
@@ -119,16 +118,9 @@ export type HallContextValue = HallDayState & {
    * Только сведения: стол не свободен сейчас, резерв на другое время ставится, посадка —
    * с предупреждением.
    */
-  cashier: ReadonlyMap<string, HallOpenOrder>;
-  /**
-   * Посадки по кассе выбранного зала — ещё не записанные (`cashRows`): карточки, «Список» и
-   * таймлайн показывают их как «Сидят», в `occupancy` они не входят.
-   */
-  cash: CashRow[];
-  /** «Это он?»: ждущий резерв (id) → заказ, открывшийся на его столе. */
-  matches: ReadonlyMap<string, { orderId: number; openedMin: number | null }>;
-  /** Панель посадки по кассе у стола (и «Это другие гости»). */
-  openCash: (tableId: string, intent?: "move" | "finish" | "add") => void;
+  cashier: ReadonlyMap<string, TableOrders>;
+  /** «Это другие гости»: отделить чеки стола от этой компании (`SplitChecksPanel`). */
+  openSplit: (reservationId: string, tableId: string) => void;
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;

@@ -4,7 +4,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, ReceiptText, Search, Users, X } from "lucide-react";
 import { PartySizeInput } from "@/components/crm/party-size-input";
 import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
+import { cashWalkInsAt, checksText } from "@/lib/hall/cash-seating";
 import { cashierText } from "@/lib/hall/open-orders";
+import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
@@ -25,6 +27,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { cn } from "@/lib/utils";
 import { reservationCommand, searchGuests } from "./hall-actions";
+import { useSameParty } from "./use-same-party";
 import { repeatedSeat } from "@/lib/hall/repeated-seat";
 import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
@@ -104,8 +107,13 @@ export function SeatPopover({
   const gap = next ? next.startMin - hall.nowMin : null;
   const occupied = state.current !== null;
   const closed = state.status === "closed";
+  // Касса уже записала здесь гостей — «Это они же?»; о них дальше не говорим.
+  const cashHere = closed ? [] : cashWalkInsAt(hall.occupancy, [table.id]);
+  const cashChecks = hall.day.openOrders.filter((o) => cashHere.some((r) => r.id === o.reservationId));
+  const [same, setSame] = useState<"same" | "other" | "">("");
+  const { merge: mergeCash } = useSameParty();
   // За столом уже сидят или он держит резерв (499): посадить можно — окно спрашивает.
-  const shared = closed ? null : sharedSeatText([sharedAt(table, hall.occupancy, hall.nowMin, partyName)]);
+  const shared = closed ? null : sharedSeatText([sharedAt(table, hall.occupancy.filter((x) => !cashHere.includes(x)), hall.nowMin, partyName)]);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
   const order = hall.cashier.get(table.id) ?? null;
 
@@ -147,6 +155,11 @@ export function SeatPopover({
 
   const submit = async () => {
     if (pending || joining || closed) return;
+    if (cashHere.length > 0 && !same) {
+      setError("Ответьте, это те же гости или другая компания");
+      return;
+    }
+    const join = same === "same" ? cashHere : [];
     setPending(true);
     setError(null);
     try {
@@ -154,13 +167,23 @@ export function SeatPopover({
         request,
         input: { partySize: party, tableIds: [table.id], guest: guest ? { id: guest.id } : null },
       }));
+      // «Это они»: забрать посадку кассы; «Отменить» — по ревизии после этого.
+      let done: SeatedResult = result;
+      if (join.length) {
+        try {
+          const revision = await mergeCash(result.id, join);
+          if (revision !== null) done = { ...result, revision };
+        } catch (e) {
+          toast.error(`Гости размещены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
+        }
+      }
       // Гостей уже посадили этим окном (ответ потерялся), а потом поправили окно — второй
       // посадки нет. Подсветка и «Отменить» — по записанному в базе, не по окну.
       if (result.repeated) {
         toast.info("Гости уже были размещены до обновления приложения — проверьте число гостей");
         const stored = repeatedSeat(result, party, guest);
-        onSeated(result, stored.party, stored.guest);
-      } else onSeated(result, party, guest);
+        onSeated(done, stored.party, stored.guest);
+      } else onSeated(done, party, guest);
     } catch (e) {
       setError(errorText(e, "Не удалось разместить гостей. Проверьте соединение и повторите"));
       setPending(false);
@@ -232,6 +255,23 @@ export function SeatPopover({
         ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
         {/* Открыт заказ на кассе: посадку уже подтвердили (вопрос перед окном) — здесь только сведения.
             За столом уже сидят — заказ их, о нём не говорим. */}
+        {cashHere.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <Note warn icon={<ReceiptText />}>
+              Касса уже записала здесь гостей с {formatClock(Math.min(...cashHere.map((r) => r.arrivedMin ?? r.startMin)))}
+              {cashChecks.length ? `, ${checksText(cashChecks.length, cashChecks.reduce((sum, o) => sum + o.total, 0))}` : ""}. Это они же?
+            </Note>
+            <SegmentSwitch
+              ariaLabel="Это они же?"
+              className="flex w-full"
+              buttonClassName="flex-1 text-sm"
+              disabled={pending}
+              value={same}
+              onChange={setSame}
+              options={[{ value: "same", label: "Это они" }, { value: "other", label: "Другая компания" }]}
+            />
+          </div>
+        )}
         {!occupied && !closed && order && (
           <Note warn icon={<ReceiptText />}>
             {cashierText(order, hall.day.timezone)}

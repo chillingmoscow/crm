@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { isCashRow } from "@/lib/hall/cash-seating";
+import { partyText } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatTimer } from "@/lib/hall/card";
 import { cashierText } from "@/lib/hall/open-orders";
@@ -16,7 +16,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { useHall, type TableFit } from "./hall-context";
-import { EventMark, NO_GUEST, firstName, guestCount } from "./table-card";
+import { EventMark, NO_GUEST, firstName } from "./table-card";
 import { isEvent } from "@/lib/hall/event";
 import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
@@ -86,8 +86,8 @@ export function TimelineView() {
   // В режиме подбора бронирует только подходящий отрезок подбора.
   const pointerBooking = canBook && fits === null;
   const [hover, setHover] = useState<Hover | null>(null);
-  const { arrive, finish, lateAsk, cashierDialog } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish });
+  const { arrive, finish, otherGuests, lateAsk, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests });
   const pointer = usePointerMenu();
   // Правая кнопка по плашке — те же действия, что в «Списке» и на карточке стола.
   const onBarMenu = (e: MouseEvent<HTMLDivElement>) => {
@@ -100,7 +100,7 @@ export function TimelineView() {
 
   // Плашки по столам — на минуту «сейчас»; ось — по тем же броням, что нарисованы.
   // Посадки по кассе рисуются как «Сидят», но «куда поставить резерв» их не учитывает.
-  const drawnRows = useMemo(() => [...hall.occupancy, ...hall.cash], [hall.occupancy, hall.cash]);
+  const drawnRows = hall.occupancy;
   const barsByTable = useMemo(() => {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
@@ -264,7 +264,8 @@ export function TimelineView() {
                   interactive={wide}
                   selectedId={selectedReservationId}
                   nowMin={nowMin}
-                  cashierFrom={isToday && !hall.cash.some((r) => r.tableIds[0] === t.id) ? hall.cashier.get(t.id)?.openedMin ?? null : null}
+                  // Чеки сидящей компании — в её плашке; штриховка кассы — только когда за столом никто не записан.
+                  cashierFrom={isToday && !drawnRows.some((r) => r.state === "seated" && r.tableIds.includes(t.id)) ? hall.cashier.get(t.id)?.openedMin ?? null : null}
                   cashierLabel={isToday && hall.cashier.has(t.id) ? cashierText(hall.cashier.get(t.id)!, day.timezone) : null}
                   onMove={track}
                   onLeave={leave}
@@ -460,12 +461,13 @@ function Bar({
   const { r, kind, status } = bar;
   const box = barBox(bar, range);
   const event = isEvent(r);
-  const cash = isCashRow(r);
+  // Посадка по кассе без гостя.
+  const cash = r.cash?.kind === "walk_in" && !r.guest;
   const name = r.guest?.name ?? (cash ? "Гость не указан" : NO_GUEST);
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;
   const label = [
     r.guest ? firstName(r.guest) : cash ? "Касса" : "Без резерва",
-    r.partySize > 0 ? String(r.partySize) : null,
+    r.cash?.guestsUnknown ? null : String(r.partySize),
     kind === "seated" ? formatTimer(nowMin - (r.arrivedMin ?? r.startMin)) : null,
     kind === "late" ? "опаздывают" : null,
   ].filter(Boolean).join(" · ");
@@ -499,7 +501,7 @@ function Bar({
     </>
   );
   const tip = `${name}, ${times}`;
-  const sub = `${event ? "Мероприятие · " : ""}${r.partySize > 0 ? guestCount(r.partySize) : "гостей не указано"} · ${status}`;
+  const sub = `${event ? "Мероприятие · " : ""}${partyText(r)} · ${status}`;
   if (!interactive) {
     return (
       <div data-bar data-reservation-id={r.id} className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>

@@ -60,8 +60,8 @@ export function prefetchHallGuest(venueId: string, guestId: string) {
   prefetchGuest(guestCardActions, venueId, guestId);
 }
 export const cashSeat = track(deploySafe(server.cashSeat));
-export const declineOrderMatch = track(deploySafe(server.declineOrderMatch));
-export const keepPaidTable = track(deploySafe(server.keepPaidTable));
+export const cashSplit = track(deploySafe(server.cashSplit));
+export const cashMerge = track(deploySafe(server.cashMerge));
 export const reservationPass = track(deploySafe(server.reservationPass));
 export const reservationHookah = track(deploySafe(server.reservationHookah));
 export const deleteReservation = track(deploySafe(server.deleteReservation));

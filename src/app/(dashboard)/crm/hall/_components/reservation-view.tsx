@@ -6,7 +6,7 @@ import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes"
 import {
   Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
-  Receipt,
+  Receipt, ReceiptText,
 } from "lucide-react";
 import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,8 @@ import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import { isEvent, type EventTerms } from "@/lib/hall/event";
 import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
+import { checksText, partyText } from "@/lib/hall/cash-seating";
+import { cashierText } from "@/lib/hall/open-orders";
 import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import { seatedSummary } from "@/lib/hall/mini-card";
@@ -38,7 +40,7 @@ import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall
 import { CashFilled } from "./cash-filled";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
-import { GuestAvatar, GuestBriefLine, guestCount, PassBox } from "./table-card";
+import { GuestAvatar, GuestBriefLine, PassBox } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
 import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
@@ -195,17 +197,28 @@ function termsText(t: EventTerms | null): string | null {
  * пожелания, кальян к приходу.
  */
 function ReservationSummary({ r }: { r: HallDayReservation }) {
-  const { day, isToday, today } = useHall();
+  const { day, isToday, today, cashier } = useHall();
   const guest = r.guest;
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const cars = day.canSeeDetails ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
-  const channel = CHANNEL[r.channel];
+  // Посадку без резерва записала касса — «Откуда: Касса».
+  const channel = r.cash?.kind === "walk_in" ? { label: "Касса", icon: <ReceiptText /> } : CHANNEL[r.channel];
+  // Открытые чеки столов — только пока резерв ждут или гости сидят сегодня.
+  const checks = isToday && (r.state === "booked" || r.state === "seated")
+    ? tables.flatMap((t) => {
+      const o = cashier.get(t.id);
+      if (!o) return [];
+      const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
+      return [tables.length > 1 ? `Стол ${t.code}: ${text}` : text];
+    })
+    : [];
   const wants = [r.wants.console ? "PlayStation" : null, r.wants.vip ? "VIP" : null].filter(Boolean).join(" · ");
   const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
   // Время — всегда время резерва; когда пришли и ушли — своей строкой.
   const arrived = r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")
     ? [
       `пришли в ${formatClock(r.arrivedMin)}`,
+      r.cash?.kind === "arrival" ? "отмечено по кассе" : null,
       r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null,
       // Стол закрыл не человек, а конец рабочего дня: время ухода — оценка.
       r.state === "finished" && r.autoFinished ? "закрыт автоматически по закрытию заведения" : null,
@@ -227,9 +240,14 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
         </DrawerSummaryItem>
       )}
       <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
-        {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
+        {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${partyText(r)}` : partyText(r)}
         {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
       </DrawerSummaryItem>
+      {checks.length > 0 && (
+        <DrawerSummaryItem icon={<ReceiptText />} label="На кассе">
+          {checks.map((line) => <span key={line} className="block tabular-nums">{line}</span>)}
+        </DrawerSummaryItem>
+      )}
       {event && termsLine && (
         <DrawerSummaryItem icon={<HandCoins />} label="Условия">{termsLine}</DrawerSummaryItem>
       )}

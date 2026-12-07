@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNod
 import { ArrowRightLeft, Check, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
+import { useSameParty } from "./use-same-party";
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { errorText } from "@/lib/actions/error-text";
@@ -578,6 +579,7 @@ export function useReservationMove({
   const problem = selectionProblem(selected, ranking, r.partySize);
   const noteId = useId();
   const { confirm, dialog: sharedDialog } = useConfirm();
+  const sameParty = useSameParty();
   const seated = r.state === "seated";
   // Новый стол база занимает не раньше «сейчас»: строка «20:30–22:00 · 2 гостя» — то, на что нужен стол.
   const from = seated ? hall.nowMin : Math.max(r.startMin, hall.nowMin);
@@ -586,10 +588,18 @@ export function useReservationMove({
     if (pending || problem || !base) return;
     const ids = [...tableIds].sort();
     // Пересадка сидящих к другой компании или к резерву — сначала спросить (499).
+    let join: readonly HallDayReservation[] = [];
     if (seated) {
+      // За новым столом посадка, записанная кассой, — «Это они же?»; о ней дальше не спрашиваем.
+      const party = await sameParty.ask(selected.filter((t) => !r.tableIds.includes(t.id)), "Пересадить", r.id);
+      if (!party) return;
+      if (party.same) join = party.cash;
+      const asked = new Set(party.cash.map((x) => x.id));
+      const askedTables = new Set(party.cash.flatMap((x) => x.tableIds));
+      const rest = hall.occupancy.filter((x) => !asked.has(x.id));
       const question = seatWarning(
-        selected.map((t) => sharedAt(t, hall.occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
-        cashierSeatQuestion(selected.map((t) => ({ code: t.code, order: hall.cashier.get(t.id) })), hall.day.timezone, "пересадить"),
+        selected.map((t) => sharedAt(t, rest, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
+        cashierSeatQuestion(selected.map((t) => ({ code: t.code, order: askedTables.has(t.id) ? undefined : hall.cashier.get(t.id) })), hall.day.timezone, "пересадить"),
         "пересадить",
       );
       if (question && !(await confirm({ tone: "warning", ...question, confirmLabel: "Пересадить" }))) return;
@@ -600,6 +610,13 @@ export function useReservationMove({
     setError(null);
     try {
       await hall.apply(await reservationCommand("move", { id: r.id, revision, request: requestFor(key), input: { tableIds: ids } }));
+      if (join.length) {
+        try {
+          await sameParty.merge(r.id, join);
+        } catch (e) {
+          toast.error(`Гости пересажены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
+        }
+      }
       const where = selected.length > 1 ? `за столами ${selected.map((t) => t.code).join(", ")}` : `за столом ${selected[0].code}`;
       toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Резерв перенесён на ${tablesLabel(selected)}`);
       onMoved();
@@ -635,6 +652,7 @@ export function useReservationMove({
           emptyText="Свободных столов на это время нет."
         />
         {sharedDialog}
+        {sameParty.dialog}
       </div>
     ),
     footer: (

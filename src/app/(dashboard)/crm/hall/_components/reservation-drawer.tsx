@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Armchair, Ban, Check, DoorOpen, UserX,
+  Armchair, Ban, Check, DoorOpen, ReceiptText, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -18,6 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
+import { isCashArrival, splittableOrders } from "@/lib/hall/cash-seating";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
@@ -113,7 +114,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
-  const { arriving, arrive, decline, keepSeated, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
+  const { arriving, arrive, otherGuests, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
   // см. CLAUDE.md про запись адреса во время действия).
@@ -406,23 +407,16 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     );
   })();
 
-  // Те же вопросы кассы, что на карточке стола и в «Списке»: ответить можно и отсюда.
-  const match = canAct && isToday && r.state === "booked" ? hall.matches.get(r.id) : undefined;
-  const question = match
-    ? {
-      text: `На кассе открыт заказ${match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?`,
-      yes: "Да, пришёл", no: "Нет",
-      onYes: () => void arrive(r, tables, setError).then((ok) => ok && onClose()),
-      onNo: () => void decline(r),
-    }
-    : canAct && isToday && r.state === "seated" && r.paid
-      ? {
-        text: "Стол рассчитан. Закрыть?",
-        yes: "Закрыть стол", no: "Ещё сидят",
-        onYes: () => void finish(r, tables, setError).then((ok) => ok && onClose()),
-        onNo: () => void keepSeated(r),
-      }
-      : null;
+  // «Это другие гости» — те же действия, что в меню стола: на планшете правой кнопки нет.
+  // Приход, отмеченный кассой, откатывается и после расчёта — стол уже закрыт (`canAct` — нет).
+  const otherGuestsActions = !day.canManage || !wide || !isToday ? []
+    : isCashArrival(r)
+      ? [{ key: "arrival", label: "Это другие гости", run: () => void otherGuests(r, tables, setError).then((ok) => ok && onClose()) }]
+      : tables.filter((t) => splittableOrders(day.openOrders, r, t.id, day.dayStartHour * 60).length > 0).map((t) => ({
+        key: t.id,
+        label: tables.length > 1 ? `Это другие гости (стол ${t.code})` : "Это другие гости",
+        run: () => hall.openSplit(r.id, t.id),
+      }));
 
   const header = useReservationHeader(r, tables);
   const viewParts: PanelParts = {
@@ -430,21 +424,18 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     description: header.description,
     body: (
       <>
-      {question && (
-        <div role="status" className="mb-4 rounded-lg border px-4 py-3">
-          <p className="text-sm font-medium">{question.text}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={busy} onClick={question.onYes}>{question.yes}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={question.onNo}>{question.no}</Button>
-          </div>
-        </div>
-      )}
       <ReservationViewBody
         r={r}
         error={error}
         attach={attachable ? { value: attach, onChange: setAttach } : null}
         onOpenGuest={openGuestCard}
       />
+      {otherGuestsActions.map((x) => (
+        <Button key={x.key} variant="ghost" size="sm" disabled={busy} className="-ml-3 mt-4 self-start justify-self-start text-muted-foreground" onClick={x.run}>
+          <ReceiptText />
+          {x.label}
+        </Button>
+      ))}
       {/* Ещё компания за этот стол (499): на планшете правой кнопки нет. */}
       {canAct && isToday && r.state === "seated" && tables[0] && !tables[0].closedToday && (
         <Button variant="ghost" size="sm" className="-ml-3 mt-4 self-start justify-self-start text-muted-foreground" onClick={() => hall.requestSeat(tables[0].id)}>

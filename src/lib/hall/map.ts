@@ -1,6 +1,7 @@
 import { countRu } from "../format/plural.ts";
 import type { EventTerms } from "./event.ts";
 import type { HookahState } from "./hookah.ts";
+import type { OrderMatchAlert } from "./alerts.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
 import { guestStatus, type GuestStatus } from "../guests/status.ts";
 import type { PassMark } from "./pass.ts";
@@ -116,6 +117,8 @@ export type HallDay = {
    * — `tableOrders`.
    */
   openOrders: HallOpenOrder[];
+  /** «Это он?» (сегодня, `crm_hall_alerts`): на столе ждущего резерва открылся заказ. */
+  matches?: OrderMatchAlert[];
   /** С какого момента опрос кассы не удаётся (null — касса отвечает); подпись — `ordersDownText`. */
   ordersDownSince: string | null;
 };
@@ -371,6 +374,7 @@ export function mapHallDay(raw: unknown): HallDay {
       finishedMin: min(v.finishedAt),
       ...(v.autoFinished === true ? { autoFinished: true } : {}),
       ...(v.cashResolved === true ? { cashResolved: true } : {}),
+      ...(v.fromCash === true ? { fromCash: true } : {}),
       channel: String(v.channel) as Channel,
       // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
       stints: Array.isArray(v.stints)
@@ -407,7 +411,7 @@ export function mapHallDay(raw: unknown): HallDay {
     const o = obj(x);
     const openedMin = min(o.openedAt);
     return typeof o.tableId === "string" && typeof o.openedAt === "string" && openedMin !== null
-      ? [{ tableId: o.tableId, orderId: num(o.orderId), openedAt: o.openedAt, openedMin, total: num(o.total), guests: num(o.guests), waiter: str(o.waiter) }]
+      ? [{ tableId: o.tableId, orderId: num(o.orderId), openedAt: o.openedAt, openedMin, total: num(o.total), guests: num(o.guests), waiter: str(o.waiter), reservationId: str(o.reservationId) }]
       : [];
   });
   const carryOver = (Array.isArray(r.carryOver) ? r.carryOver : []).map(mapReservation);

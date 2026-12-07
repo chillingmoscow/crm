@@ -59,6 +59,8 @@ export type HallReservation = {
   autoFinished?: boolean;
   /** Исход забытого резерва заполнен по чекам кассы (миграция 504). */
   cashResolved?: boolean;
+  /** Посадка сделана из чека кассы (миграция 505). */
+  fromCash?: boolean;
   channel: Channel;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];

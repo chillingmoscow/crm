@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { shiftDayMinutes } from "@/lib/hall/booking";
+import { isCashRow } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall, type ReservationIntent } from "./hall-context";
@@ -44,6 +45,16 @@ export function useReservationMenu({ arrive, finish }: {
       foreign ? () => runOnDay(date, r.id, fn) : () => fn(r, tables);
     const items: TableRowMenuAction[] = [{ label: "Открыть", icon: <Eye />, onSelect: open() }];
     const canManage = day.canManage && !isPast;
+    // Посадка по кассе ещё не записана: всё делается в её панели; удалять нечего.
+    if (isCashRow(r)) {
+      if (canManage) {
+        items.push(
+          { label: "Пересадить", icon: <MoveRight />, onSelect: open() },
+          { label: "Закрыть стол", icon: <DoorOpen />, onSelect: open(), separatorBefore: true },
+        );
+      }
+      return items;
+    }
     if (r.state === "booked") {
       if (canManage && isToday) items.push({ label: "Пришли", icon: <Check />, onSelect: act((rr, tt) => void arrive(rr, tt)) });
       if (canManage) items.push({ label: "Изменить", icon: <Pencil />, onSelect: open("edit") });

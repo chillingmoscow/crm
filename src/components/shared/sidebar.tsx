@@ -63,6 +63,7 @@ import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { useActiveNavGlide } from "@/components/shared/nav-glide";
 import {
   NAV_SECTIONS,
+  isNavItemActive,
   navItemVisible,
   navSectionVisible,
   type NavItem,
@@ -332,7 +333,7 @@ function SidebarBody({
     const initial = new Set<string>();
     for (const section of visibleSections) {
       const hasActive = section.items.some((item) =>
-        item.exact ? pathname === item.href : pathname.startsWith(item.href),
+        isNavItemActive(section.items, item, pathname),
       );
       if (hasActive) initial.add(section.label);
     }
@@ -353,9 +354,7 @@ function SidebarBody({
 
   // Переход в другой раздел (⌘K, ссылка на странице) раскрывает его в меню.
   const activeSection = visibleSections.find((section) =>
-    section.items.some((item) =>
-      item.exact ? pathname === item.href : pathname.startsWith(item.href),
-    ),
+    section.items.some((item) => isNavItemActive(section.items, item, pathname)),
   )?.label;
   useEffect(() => {
     if (activeSection)
@@ -743,9 +742,7 @@ function ExpandedSection({
   onToggle: () => void;
 }) {
   const SectionIcon = section.icon;
-  const hasActiveChild = section.items.some((item) =>
-    item.exact ? pathname === item.href : pathname.startsWith(item.href),
-  );
+  const hasActiveChild = section.items.some((item) => isNavItemActive(section.items, item, pathname));
   // Сумма бейджей всех дочерних item'ов (числовых). Показываем рядом с
   // chevron'ом, когда секция СВЁРНУТА — иначе бейдж уже виден на самом
   // item'е. Это позволяет юзеру понять «там что-то ждёт меня», не
@@ -806,9 +803,7 @@ function ExpandedSection({
           {/* Items: 1px guide line + 8px left pad + 2px gap between items */}
           <div className="border-l border-sidebar-border pl-2 flex flex-col gap-0.5">
             {section.items.map((item) => {
-              const isActive = item.exact
-                ? pathname === item.href
-                : pathname.startsWith(item.href);
+              const isActive = isNavItemActive(section.items, item, pathname);
               return (
                 <Link
                   key={item.href}
@@ -849,9 +844,7 @@ function CollapsedSectionFlyout({
   const modern = useWorkspaceAppearance();
   const [open, setOpen] = useState(false);
   const SectionIcon = section.icon;
-  const hasActiveChild = section.items.some((item) =>
-    item.exact ? pathname === item.href : pathname.startsWith(item.href),
-  );
+  const hasActiveChild = section.items.some((item) => isNavItemActive(section.items, item, pathname));
   // В collapsed-режиме мы не показываем циферку (нет места), только
   // точку — чтобы юзер видел «в этой секции что-то ждёт» и кликнул.
   const hasAnyBadge = section.items.some(
@@ -897,9 +890,7 @@ function CollapsedSectionFlyout({
         </div>
         <div className="flex flex-col">
           {section.items.map((item) => {
-            const isActive = item.exact
-              ? pathname === item.href
-              : pathname.startsWith(item.href);
+            const isActive = isNavItemActive(section.items, item, pathname);
             const ItemIcon = item.icon;
             return (
               <Link

@@ -23,6 +23,16 @@ const labels: Record<string, string> = {
   notion_pref_removed: "удалил(а) отметку Notion у гостя",
   notion_games_moved: "перенёс(ла) игры гостей из Notion в анкету",
   deleted: "удалил(а) карточки гостей",
+  contacted: "отметил(а) контакт с гостем",
+  dnd_set: "отметил(а) «Не беспокоить» у гостя",
+  dnd_cleared: "снял(а) «Не беспокоить» у гостя",
+};
+/** Канал «Связались» в журнале — как в окне «Кого вернуть». */
+const contactChannels: Record<string, string> = {
+  call: "Звонок",
+  telegram: "Telegram",
+  whatsapp: "WhatsApp",
+  other: "Другое",
 };
 /** Числа пакета переноса из Notion — в порядке показа. */
 const notionCounts: [string, string][] = [
@@ -122,6 +132,12 @@ export const guestAuditSpecs: Record<string, AuditEventSpec> =
                     {text}: {(e.details[key] as number).toLocaleString("ru-RU")}
                   </p>
                 ))}
+            {e.action_code === "crm.guest.contacted" && typeof e.details.channel === "string" && (
+              <p>
+                {contactChannels[e.details.channel] ?? "Другое"}
+                {typeof e.details.outcome === "string" && e.details.outcome ? `: ${e.details.outcome}` : ""}
+              </p>
+            )}
             {typeof e.details.recipients === "number" && (
               <p>Получателей: {e.details.recipients}</p>
             )}

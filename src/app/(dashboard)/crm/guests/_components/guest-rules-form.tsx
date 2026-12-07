@@ -284,6 +284,23 @@ function GuestStatusRulesSection({
           </div>
         );
       })}
+      {/* «Кого вернуть»: порог лежит рядом со статусами (решение R3), на статус не влияет. */}
+      <div className="space-y-3">
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium">Кого вернуть</p>
+          <p className="text-xs text-muted-foreground">
+            Гость, с которым связались, не показывается в списке «Кого вернуть» столько дней
+            или до своего следующего визита — что наступит раньше.
+          </p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <StatusRuleField
+            field={{ key: "contactSnoozeDays", label: "Скрывать после контакта, дней", unit: "дн." }}
+            rules={values}
+            onChange={set}
+          />
+        </div>
+      </div>
     </DrawerSection>
   );
 }

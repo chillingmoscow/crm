@@ -61,6 +61,7 @@ test("пороги по умолчанию и в границах — как в 
     trendRatio: 0.5,
     trendMin: 4,
     returnedDays: 30,
+    contactSnoozeDays: 14,
   });
   for (const l of Object.values(GUEST_STATUS_RULE_LIMITS)) assert.ok(l.min <= l.def && l.def <= l.max);
 });
@@ -78,6 +79,14 @@ test("fullGuestStatusRules: нет ключа, не число, вне гран�
 test("compactGuestStatusRules: только отличия от значений по умолчанию", () => {
   assert.equal(compactGuestStatusRules(defaultGuestStatusRules), undefined);
   assert.deepEqual(compactGuestStatusRules({ ...defaultGuestStatusRules, lostMinDays: 120 }), { lostMinDays: 120 });
+});
+
+test("contactSnoozeDays (500): сохраняется вместе с порогами и читается в границах 1–90", () => {
+  // Без ключа в правилах сохранение порогов молча сбросило бы срок скрытия «Кого вернуть».
+  assert.deepEqual(compactGuestStatusRules(fullGuestStatusRules({ contactSnoozeDays: 30 })), { contactSnoozeDays: 30 });
+  assert.equal(fullGuestStatusRules({ contactSnoozeDays: 91 }).contactSnoozeDays, 14);
+  assert.equal(fullGuestStatusRules({ contactSnoozeDays: 7.5 }).contactSnoozeDays, 14);
+  assert.match(describeGuestStatusRulesChange(undefined, { contactSnoozeDays: 30 }), /скрывать после контакта 30 дн\./);
 });
 
 test("describeGuestStatusRulesChange: изменённые пороги, значения по умолчанию не считаются изменением", () => {

@@ -127,7 +127,7 @@ export const statusTabLabels: Record<StatusColKey, string> = {
   actions: "Действия",
 };
 /** Сортировка кликом по заголовку на вкладке статуса (id столбца = ключ сортировки). */
-export const statusTabSortable = ["name", "visits", "lastVisit"] as const;
+export const statusTabSortable = ["name", "visits", "lastVisit", "avgCheck"] as const;
 
 /** Столбцы вкладки статуса для `useTableState`; «Телефон» — только с правом на подробности. */
 const statusTabStateColumns = [
@@ -141,7 +141,7 @@ const statusTabStateColumns = [
   { id: "rhythm", defaultSize: 90 },
   { id: "lastVisit", defaultSize: 155 },
   { id: "taste", defaultSize: 90 },
-  { id: "avgCheck", defaultSize: 110 },
+  { id: "avgCheck", defaultSize: 130 },
 ];
 // Меню строки («actions») — служебный столбец: в настройке столбцов его нет, таблица ставит его последним.
 export const statusTabColumnsWithDetails = statusTabStateColumns;
@@ -246,8 +246,8 @@ export function statusTabColumns({
     {
       id: "avgCheck",
       header: statusTabLabels.avgCheck,
-      size: 110,
-      minSize: 110,
+      size: 130,
+      minSize: 130,
       cell: ({ row }) => (row.original.avgCheck12m != null ? formatRub(row.original.avgCheck12m) : EMPTY),
     },
     ...(canDetails ? [guestRowMenuColumn(menu)] : []),

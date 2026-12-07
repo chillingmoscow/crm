@@ -30,17 +30,22 @@ set local lock_timeout='5s';
 --   - p_status '{none}' — вкладка «Без визитов»: живые гости без статуса в заведении (нет
 --     строки метрик или статус не определён). Только одна, не вместе со статусами — иначе
 --     «Проверьте фильтры гостей».
---   - p_sort attention — «по вниманию» (по умолчанию на вкладке статуса): сначала не «тихие»;
---     затем cooling — визиты за год, средний чек за год (по убыванию); active, slowing —
---     визиты за год; none — имя; остальные — последний визит, свежие сверху; ничья — имя, id.
---     Без одного статуса в p_status — по имени. p_desc не действует.
+--   - p_sort attention — «по вниманию» (по умолчанию на вкладке статуса и «Без визитов»):
+--     сначала не «тихие» (только с crm.view_guest_details — без него «тихих» нет: пометка
+--     выдавала бы контакт и «Не беспокоить»); затем cooling — визиты за год, средний чек за
+--     год (по убыванию); active, slowing — визиты за год; none — имя; остальные — последний
+--     визит, свежие сверху; ничья — имя, id. Без одного статуса в p_status — по имени.
+--     p_desc не действует.
 --   - p_sort visits — всего визитов в заведении (p_desc), ничья — имя, id.
---   - Строка: visitsTotal, visits12m (0 без визитов), intervalDays, avgCheck12m, brief, quiet —
---     всем, кто видит список; lastContact {at, date, channel, outcome} и dnd — только с
---     crm.view_guest_details, иначе null. Даты — рабочие даты заведения.
+--   - p_sort avgCheck — средний чек за год в заведении (p_desc, без чека — в конце), ничья —
+--     имя, id.
+--   - Строка: visitsTotal, visits12m (0 без визитов), intervalDays, avgCheck12m, brief — всем,
+--     кто видит список; quiet, lastContact {at, date, channel, outcome} и dnd — только с
+--     crm.view_guest_details (без него quiet = false, остальное null). Даты — рабочие даты
+--     заведения.
 --   Метрики объединённой карточки (строка живёт до пересчёта) не используются нигде: у неё
 --   0 визитов и нет статуса, как у гостя без визитов (вкладка «Без визитов» в архиве).
---   Метрики и «тихих» для сортировки список читает только при attention / visits; на страницу
+--   Метрики и «тихих» для сортировки список читает только при attention / visits / avgCheck; на страницу
 --   (до 100 строк) — всегда, одним вызовом на страницу.
 -- * public.crm_guest_status_counts — числа вкладок: all (живые гости, как список без поиска и
 --   фильтров), none и восемь статусов заведения; сумма статусов и none = all. Доступ — как у
@@ -74,11 +79,11 @@ revoke all on function private.crm_guest_quiet(uuid,uuid,uuid[]) from public,ano
 create or replace function public.crm_guest_list(p_venue uuid,p_search text default '',p_group text default '',p_birthday text default '',p_archived boolean default false,p_page integer default 0,p_size integer default 25,p_sort text default 'name',p_desc boolean default false,
  p_regular boolean default null,p_absent text default '',p_has_notes boolean default null,p_status text[] default null) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups jsonb;today date;tz text;day_start integer;qr_full boolean;ids uuid[];absent_days integer;need_seen boolean;
- can_details boolean:=public.has_permission('crm.view_guest_details');one_status text;no_visits boolean;need_metrics boolean;snooze integer;begin
+ can_details boolean:=public.has_permission('crm.view_guest_details');one_status text;no_visits boolean;need_metrics boolean;need_quiet boolean;snooze integer;begin
  p_absent:=coalesce(p_absent,'');
  if cardinality(p_status)=0 then p_status:=null;end if;
  if length(p_search)>120 or length(p_group)>500 or p_birthday not in ('','today','upcoming') or p_page not between 0 and 100000 or p_size not in (25,50,100)
-  or p_sort not in ('name','birthday','group','updated','since','lastVisit','checks','attention','visits') or p_absent not in ('','30','60','90','never')
+  or p_sort not in ('name','birthday','group','updated','since','lastVisit','checks','attention','visits','avgCheck') or p_absent not in ('','30','60','90','never')
   or (p_status is not null and (array_position(p_status,null) is not null or not p_status<@array['new','not_returned','one_time','lost','cooling','returned','slowing','active','none']
    or ('none'=any(p_status) and cardinality(p_status)<>1))) then raise exception 'Проверьте фильтры гостей';end if;
  -- Вкладка: один статус или «Без визитов» ('{none}').
@@ -86,9 +91,12 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
  no_visits:=coalesce(one_status='none',false);
  -- «По вниманию» без одной вкладки — по имени.
  if p_sort='attention' and one_status is null then p_sort:='name';p_desc:=false;end if;
- need_metrics:=p_sort in('attention','visits');
+ need_metrics:=p_sort in('attention','visits','avgCheck');
+ -- «Тихие» вниз — только с правом на подробности: без него порядок выдавал бы контакт и
+ -- «Не беспокоить» (в строке quiet тогда тоже false).
+ need_quiet:=p_sort='attention' and can_details;
  -- Срок скрытия после контакта — для отбора недавних контактов в порядке «по вниманию».
- if p_sort='attention' then snooze:=(private.crm_guest_status_rules(p_venue)->>'contactSnoozeDays')::integer;end if;
+ if need_quiet then snooze:=(private.crm_guest_status_rules(p_venue)->>'contactSnoozeDays')::integer;end if;
  -- Заметки сотрудников видны только с правом на подробности: без него фильтр по ним
  -- молча не применяется (как поиск по контактам).
  if not can_details then p_has_notes:=null;end if;
@@ -150,17 +158,18 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
   -- дата контакта + snooze ≥ сегодня), то есть не старше snooze+1 суток; +1 сутки — запас на
   -- сдвиг рабочего дня и перевод часов. Само правило — в crm_guest_quiet.
   select q.guest_id,q.quiet q_quiet from private.crm_guest_quiet(a,p_venue,array(
-    select d.guest_id from private.crm_guest_dnd d where d.account_id=a
-    union select c.guest_id from private.crm_guest_contacts c where c.account_id=a and c.venue_id=p_venue
+    select d.guest_id from private.crm_guest_dnd d where d.account_id=a and need_quiet
+    union select c.guest_id from private.crm_guest_contacts c where c.account_id=a and c.venue_id=p_venue and need_quiet
      and c.created_at>=now()-make_interval(days=>snooze+2))) q
-  where p_sort='attention' and q.quiet
+  where need_quiet and q.quiet
  ),ordered as(
   select s.id,count(*)over() n,row_number()over(order by
-   case when p_sort='attention' then coalesce(q.q_quiet,false) end asc,
+   case when need_quiet then coalesce(q.q_quiet,false) end asc,
    case when p_sort='attention' and one_status in('cooling','active','slowing') then mt.m_visits_12m end desc nulls last,
    case when p_sort='attention' and one_status='cooling' then mt.m_avg_check end desc nulls last,
    case when p_sort='attention' and one_status in('new','not_returned','one_time','lost','returned') then mt.m_last_visit end desc nulls last,
    case when not p_desc and p_sort='visits' then coalesce(mt.m_visits_total,0) end asc,case when p_desc and p_sort='visits' then coalesce(mt.m_visits_total,0) end desc,
+   case when not p_desc and p_sort='avgCheck' then mt.m_avg_check end asc nulls last,case when p_desc and p_sort='avgCheck' then mt.m_avg_check end desc nulls last,
    case when not p_desc and p_sort='name' then lower(s.data->>'name') end asc nulls last,case when p_desc and p_sort='name' then lower(s.data->>'name') end desc nulls last,
    case when not p_desc and p_sort='group' then lower(s.data->>'groupTitle') end asc nulls last,case when p_desc and p_sort='group' then lower(s.data->>'groupTitle') end desc nulls last,
    case when not p_desc and p_sort='birthday' then s.next_birthday end asc nulls last,case when p_desc and p_sort='birthday' then s.next_birthday end desc nulls last,
@@ -168,7 +177,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
    case when not p_desc and p_sort='since' then s.since end asc nulls last,case when p_desc and p_sort='since' then s.since end desc nulls last,
    case when not p_desc and p_sort='lastVisit' then s.last_visit end asc nulls last,case when p_desc and p_sort='lastVisit' then s.last_visit end desc nulls last,
    case when not p_desc and p_sort='checks' then s.checks end asc nulls last,case when p_desc and p_sort='checks' then s.checks end desc nulls last,
-   case when p_sort in('lastVisit','checks','attention','visits') then lower(s.data->>'name') end,s.id) rn
+   case when p_sort in('lastVisit','checks','attention','visits','avgCheck') then lower(s.data->>'name') end,s.id) rn
   from selected s left join met mt on mt.guest_id=s.id left join quiet q on q.guest_id=s.id
  )select coalesce(max(o.n),0),coalesce(array_agg(o.id order by o.rn)filter(where o.rn>p_page*p_size and o.rn<=(p_page+1)*p_size),'{}') into total,ids from ordered o;
  -- Строки страницы.
@@ -179,7 +188,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
    'regular',case when jsonb_typeof(pj.p->'data'->'regular')='boolean' then (pj.p->'data'->>'regular')::boolean else false end,
    'status',st.status,'statusSince',st.status_since,
    'visitsTotal',coalesce(mt.visits_total,0),'visits12m',coalesce(mt.visits_12m,0),'intervalDays',st.interval_days,'avgCheck12m',mt.avg_check_12m,'brief',st.brief,
-   'quiet',coalesce(q.quiet,false),
+   'quiet',can_details and coalesce(q.quiet,false),
    'lastContact',case when can_details and q.contact_at is not null then jsonb_build_object('at',q.contact_at,'date',q.contact_date,'channel',q.contact_channel,'outcome',q.contact_outcome) end,
    'dnd',case when can_details then coalesce(q.dnd,false) end) order by x.n),'[]') into rows
  from unnest(ids) with ordinality x(id,n) join private.crm_guests g on g.id=x.id
@@ -187,7 +196,8 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
  left join private.crm_guest_seen(a,ids,p_venue) se on se.guest_id=g.id
  left join private.crm_guest_status_read(p_venue,ids) st on st.guest_id=g.id
  left join private.crm_guest_metrics mt on mt.venue_id=p_venue and mt.guest_id=g.id and mt.account_id=a and g.merged_into is null
- left join private.crm_guest_quiet(a,p_venue,ids) q on q.guest_id=g.id
+ -- Без права на подробности «тихий», контакт и «Не беспокоить» не нужны — не читаются.
+ left join private.crm_guest_quiet(a,p_venue,case when can_details then ids else '{}'::uuid[] end) q on q.guest_id=g.id
  left join lateral(select l.qr_id from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and l.venue_id=p_venue order by l.missing,l.updated_at desc,l.qr_id limit 1) vl on true
  left join private.crm_guest_qr_stats s on s.account_id=a and s.venue_id=p_venue and s.qr_id=vl.qr_id;
  select coalesce(jsonb_agg(title order by title),'[]') into groups from(select distinct l.source_data->>'groupTitle' title from private.crm_guest_links l join private.crm_guests g on g.id=l.guest_id where l.account_id=a and l.venue_id=p_venue and g.archived_at is null)q where title is not null;

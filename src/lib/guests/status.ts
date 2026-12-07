@@ -238,11 +238,12 @@ export function isGuestStatusTab(tab: GuestTab): tab is GuestStatus {
 
 /**
  * Фильтр списка для вкладки: статус (`none` — «Без визитов») и сортировка по умолчанию —
- * «по вниманию» на вкладке статуса, по имени на «Все» и «Без визитов».
+ * «по вниманию» на вкладке статуса и «Без визитов» (там: с кем связались — внизу, остальные
+ * по имени), по имени на «Все».
  */
 export function guestTabQuery(tab: GuestTab): { status: (GuestStatus | "none")[]; sort: "attention" | "name" } {
   if (tab === "all") return { status: [], sort: "name" };
-  if (tab === "none") return { status: ["none"], sort: "name" };
+  if (tab === "none") return { status: ["none"], sort: "attention" };
   return { status: [tab], sort: "attention" };
 }
 

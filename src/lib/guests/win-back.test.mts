@@ -90,7 +90,7 @@ test("вкладки: порядок, подписи, адрес и фильтр
   assert.equal(guestTab(undefined), "all");
   assert.equal(guestTab(["cooling"]), "all");
   assert.deepEqual(guestTabQuery("all"), { status: [], sort: "name" });
-  assert.deepEqual(guestTabQuery("none"), { status: ["none"], sort: "name" });
+  assert.deepEqual(guestTabQuery("none"), { status: ["none"], sort: "attention" });
   assert.deepEqual(guestTabQuery("lost"), { status: ["lost"], sort: "attention" });
   assert.equal(isGuestStatusTab("all"), false);
   assert.equal(isGuestStatusTab("none"), false);

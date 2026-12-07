@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { APP_NAVIGATE_EVENT, useAppRouter } from "@/hooks/use-app-router";
 import {
   getCoreRowModel,
   useReactTable,
@@ -261,6 +262,14 @@ export function GuestsClient({
     [baseTotal, setBaseTotal] = useState<{ active?: number; archive?: number }>(
       initialTab === "all" ? { active: initial.total } : {},
     );
+  // На телефоне ряд вкладок прокручивается: открытая по ссылке вкладка (`?tab=lost`) видна
+  // сразу, а не за краем экрана.
+  const tabsListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabsListRef.current
+      ?.querySelector<HTMLElement>('[data-state="active"]')
+      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, []);
   // В архиве вкладок нет: список — как на «Все».
   const shownTab: GuestTab = archived ? "all" : tab;
   // Вкладка выбрана (выбор сортировки), а строки на экране — ещё прежней вкладки, пока не
@@ -380,7 +389,9 @@ export function GuestsClient({
   }, []);
   const listSequence = useRef(0);
   const params = useSearchParams(),
-    router = useRouter();
+    // Переходы экрана (строка, меню строки, новый гость) объявляются (`app:navigate`): пока
+    // переход идёт, смена вкладки адрес не пишет (см. `changeTab`).
+    router = useAppRouter();
   const refresh = useCallback(
     async (f: GuestFilters) => {
       const seq = ++listSequence.current;
@@ -518,6 +529,55 @@ export function GuestsClient({
     firstPage();
   };
   /**
+   * Переход со страницы в полёте (строка или имя гостя, меню строки, сайдбар, палитра):
+   * `history.replaceState` в это время отменил бы его (CLAUDE.md, «Запись адреса…»), поэтому
+   * адрес вкладки ждёт. Переход закончился на этой же странице (сменился адрес) — ожидающая
+   * запись не нужна; не случился за 10 с — она пишется.
+   */
+  const navigating = useRef(false),
+    pendingTabUrl = useRef<URL | null>(null);
+  const writeTabUrl = (url: URL) => {
+    if (navigating.current) pendingTabUrl.current = url;
+    else window.history.replaceState(null, "", url);
+  };
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      navigating.current = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        navigating.current = false;
+        const url = pendingTabUrl.current;
+        pendingTabUrl.current = null;
+        if (url) window.history.replaceState(null, "", url);
+      }, 10000);
+    };
+    // Клик по ссылке внутри приложения (имя гостя) — переход Next без `app:navigate`.
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      start();
+    };
+    window.addEventListener(APP_NAVIGATE_EVENT, start);
+    window.addEventListener("popstate", start);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(APP_NAVIGATE_EVENT, start);
+      window.removeEventListener("popstate", start);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, []);
+  // Адрес сменился (переход закончился здесь же или запись вкладки): переход не в полёте.
+  useEffect(() => {
+    navigating.current = false;
+    pendingTabUrl.current = null;
+  }, [params]);
+  /**
    * Смена вкладки: первая страница и сортировка вкладки по умолчанию; поиск и фильтры
    * остаются. Адрес — `history.replaceState` (`?tab=`, у «Все» — без него): перехода Next нет,
    * данные читает сам экран.
@@ -532,7 +592,7 @@ export function GuestsClient({
     const url = new URL(window.location.href);
     if (next === "all") url.searchParams.delete("tab");
     else url.searchParams.set("tab", next);
-    window.history.replaceState(null, "", url);
+    writeTabUrl(url);
   };
   // «Добавить гостя» из палитры ⌘K ведёт сюда с ?create=1: открываем ту же
   // панель, что и кнопка, и убираем параметр из адреса.
@@ -963,7 +1023,7 @@ export function GuestsClient({
         // Вкладки по статусам (506): пресет фильтра того же списка; числа — по всей живой базе
         // заведения, без поиска и фильтров. На телефоне ряд прокручивается.
         <Tabs value={tab} onValueChange={(v) => changeTab(v as GuestTab)} className={tabStyle.tabs}>
-          <TabsList aria-label="Гости по статусам">
+          <TabsList ref={tabsListRef} aria-label="Гости по статусам">
             {GUEST_TABS.map((t) => (
               <TabsTrigger key={t} value={t} className="tabular-nums">
                 {counts ? `${GUEST_TAB_LABELS[t]} (${counts[t].toLocaleString("ru-RU")})` : GUEST_TAB_LABELS[t]}
@@ -983,7 +1043,7 @@ export function GuestsClient({
         sorting={st.sorting}
         onSortingChange={changeSorting}
         sortFields={tabSortFields as SortKey[]}
-        sortLabels={labels}
+        sortLabels={statusTab ? statusTabLabels : labels}
         search={st.search}
         onSearchClear={() => {
           st.setSearch("");
@@ -1168,8 +1228,13 @@ export function GuestsClient({
               stickyControls={initial.canDetails}
               numeric={rowsStatusTab ? ["visits", "avgCheck"] : ["discount", "checks", "visits"]}
               onRowClick={(row) => router.push(guestHref(row.original.id))}
-              // «Тихие» (недавний контакт или «Не беспокоить») стоят внизу вкладки — приглушённо.
-              rowClassName={rowsStatusTab ? (row) => (row.original.quiet ? "text-muted-foreground" : undefined) : undefined}
+              // «Тихие» (недавний контакт или «Не беспокоить») стоят внизу вкладки статуса и
+              // «Без визитов» — приглушённо.
+              rowClassName={
+                rowsStatusTab || dataTab === "none"
+                  ? (row) => (row.original.quiet ? "text-muted-foreground" : undefined)
+                  : undefined
+              }
               empty={null}
               mobile={{
                 label: "Карточки гостей",

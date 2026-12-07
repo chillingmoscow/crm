@@ -1,8 +1,9 @@
 -- Гости: вкладки по статусам (миграция 506): вкладка «Без визитов» (p_status '{none}'),
 -- числа вкладок (сумма статусов и «Без визитов» = «Все»), порядок «по вниманию» (cooling,
 -- lost, none), «тихий» гость (контакт в сроке, «Не беспокоить») внизу и снова на месте после
--- визита, «Пропали» старше 180 дней видны, сортировка «Визитов», новые поля строки, без права
--- на подробности — без телефона, контакта и «Не беспокоить», права. Всё откатывается.
+-- визита, «Пропали» старше 180 дней видны, сортировки «Визитов» и «Средний чек», новые поля
+-- строки, без права на подробности — без телефона, контакта, «Не беспокоить» и «тихих» (ни в
+-- строке, ни в порядке), права. Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-status-tabs.sql
 begin;
@@ -120,7 +121,14 @@ begin
  -- «Визитов» — всего визитов (c1 — 10, c2 и c3 — по 12), ничья — имя.
  if pg_temp.names('{cooling}','visits',true) is distinct from 'QA TAB c2,QA TAB c3,QA TAB c1' then raise exception 'FAIL: visits desc %',pg_temp.names('{cooling}','visits',true);end if;
  if pg_temp.names('{cooling}','visits',false) is distinct from 'QA TAB c1,QA TAB c2,QA TAB c3' then raise exception 'FAIL: visits asc %',pg_temp.names('{cooling}','visits',false);end if;
- raise notice 'PASS: attention order, lost without 180 days, visits sort';
+ -- «Средний чек» — за год (c3 — 500, c1 — 1000, c2 — 2000), без чека — в конце, ничья — имя.
+ perform pg_temp.g('QA TAB c4','cooling',30,1,null);
+ perform pg_temp.g('QA TAB c0','cooling',30,1,1000);
+ if pg_temp.names('{cooling}','avgCheck',true) is distinct from 'QA TAB c2,QA TAB c0,QA TAB c1,QA TAB c3,QA TAB c4' then raise exception 'FAIL: avgCheck desc %',pg_temp.names('{cooling}','avgCheck',true);end if;
+ if pg_temp.names('{cooling}','avgCheck',false) is distinct from 'QA TAB c3,QA TAB c0,QA TAB c1,QA TAB c2,QA TAB c4' then raise exception 'FAIL: avgCheck asc %',pg_temp.names('{cooling}','avgCheck',false);end if;
+ delete from private.crm_guest_metrics where guest_id in(pg_temp.gid('QA TAB c4'),pg_temp.gid('QA TAB c0'));
+ delete from private.crm_guests where id in(pg_temp.gid('QA TAB c4'),pg_temp.gid('QA TAB c0'));
+ raise notice 'PASS: attention order, lost without 180 days, visits and avgCheck sorts';
 end $$;
 
 -- 3. «Тихий» гость: контакт в сроке и «Не беспокоить» — внизу с пометкой; визит после
@@ -222,16 +230,19 @@ declare m uuid;r jsonb;x jsonb;y jsonb;begin
  raise notice 'PASS: merged card metrics unused';
 end $$;
 
--- 5. Без права на подробности: вкладки и числа есть, телефона, контакта и «Не беспокоить» — нет.
+-- 5. Без права на подробности: вкладки и числа есть, телефона, контакта и «Не беспокоить» — нет;
+-- «тихих» тоже нет — ни пометки в строке, ни места внизу (иначе порядок выдал бы контакт).
 do $$
 declare r jsonb;begin
+ perform pg_temp.as_user('test.u');
+ if pg_temp.names('{cooling}') is distinct from 'QA TAB c1,QA TAB c3,QA TAB c2' then raise exception 'FAIL: fixture quiet with details %',pg_temp.names('{cooling}');end if;
  perform pg_temp.as_user('test.m');
  if (public.crm_guest_status_counts(pg_temp.vb())->>'cooling')::int<>3 then raise exception 'FAIL: counts without details';end if;
- if pg_temp.names('{cooling}') is distinct from 'QA TAB c1,QA TAB c3,QA TAB c2' then raise exception 'FAIL: order without details %',pg_temp.names('{cooling}');end if;
+ if pg_temp.names('{cooling}') is distinct from 'QA TAB c3,QA TAB c2,QA TAB c1' then raise exception 'FAIL: order without details %',pg_temp.names('{cooling}');end if;
  r:=pg_temp.row('QA TAB c2','{cooling}');
- if r->'phone'<>'null' or r->'lastContact'<>'null' or r->'dnd'<>'null' or r->'quiet'<>'true' or r->'visitsTotal'<>'12' then raise exception 'FAIL: row without details %',r;end if;
+ if r->'phone'<>'null' or r->'lastContact'<>'null' or r->'dnd'<>'null' or r->'quiet'<>'false' or r->'visitsTotal'<>'12' then raise exception 'FAIL: row without details %',r;end if;
  r:=pg_temp.row('QA TAB c3','{cooling}');
- if r->'lastContact'<>'null' or r->'dnd'<>'null' or r->'quiet'<>'true' then raise exception 'FAIL: contacted row without details %',r;end if;
+ if r->'lastContact'<>'null' or r->'dnd'<>'null' or r->'quiet'<>'false' then raise exception 'FAIL: contacted row without details %',r;end if;
  raise notice 'PASS: without details';
 end $$;
 

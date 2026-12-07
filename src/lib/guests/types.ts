@@ -193,7 +193,7 @@ export type GuestFilters = {
    * `attention` — «по вниманию» на вкладке статуса (506; направление не действует),
    * `visits` — всего визитов в заведении.
    */
-  sort: "name" | "group" | "birthday" | "updated" | "since" | "lastVisit" | "checks" | "attention" | "visits";
+  sort: "name" | "group" | "birthday" | "updated" | "since" | "lastVisit" | "checks" | "attention" | "visits" | "avgCheck";
   desc: boolean;
   /** «Постоянный гость»: true — только постоянные, false — без отметки, null/не задано — все. */
   regular?: boolean | null;

@@ -60,21 +60,25 @@ test("«Задачи» видны проверяющему чек-листы", (
   assert.equal(navItemVisible(navItem("Задачи"), new Set(["schedule.review"]), "custom_senior"), true);
 });
 
-test("подсветка пунктов CRM: «Кого вернуть» вложен в «Гости» и забирает подсветку себе", () => {
+test("подсветка пунктов CRM: вкладки гостей — пункт «Гости», «Кого вернуть» в меню нет", () => {
   const crm = NAV_SECTIONS.find((s) => s.label === "CRM");
   assert.ok(crm);
-  const item = (href: string) => {
-    const found = crm.items.find((i) => i.href === href);
-    assert.ok(found, href);
-    return found;
-  };
+  assert.deepEqual(crm.items.map((i) => i.title), ["Резервы", "Гости"]);
   const active = (pathname: string) =>
     crm.items.filter((i) => isNavItemActive(crm.items, i, pathname)).map((i) => i.title);
-  // /crm/guests/return — только «Кого вернуть».
-  assert.deepEqual(active("/crm/guests/return"), ["Кого вернуть"]);
-  assert.equal(isNavItemActive(crm.items, item("/crm/guests"), "/crm/guests/return"), false);
-  // Карточка гостя и список гостей — «Гости».
+  // /crm/guests/return — переадресация на вкладку «Остывают» «Гостей».
+  assert.deepEqual(active("/crm/guests/return"), ["Гости"]);
   assert.deepEqual(active("/crm/guests/123"), ["Гости"]);
   assert.deepEqual(active("/crm/guests"), ["Гости"]);
   assert.deepEqual(active("/crm/hall"), ["Резервы"]);
+});
+
+test("isNavItemActive: вложенный пункт забирает подсветку у общего", () => {
+  const parent = { title: "Общий", href: "/a", icon: NAV_SECTIONS[0].icon };
+  const child = { title: "Вложенный", href: "/a/b", icon: NAV_SECTIONS[0].icon };
+  const items = [parent, child];
+  assert.equal(isNavItemActive(items, child, "/a/b"), true);
+  assert.equal(isNavItemActive(items, parent, "/a/b"), false);
+  assert.equal(isNavItemActive(items, parent, "/a/1"), true);
+  assert.equal(isNavItemActive(items, child, "/a/1"), false);
 });

@@ -78,9 +78,5 @@ export function isStationNavActive(href: string, pathname: string, view: string 
     const itemTasks = new URLSearchParams(query).get("view") === "tasks";
     return pathname === path && itemTasks === (view === "tasks");
   }
-  // «Кого вернуть» вложен в «Гости» и забирает подсветку себе.
-  if (path === "/crm/guests" && (pathname === RETURN_PATH || pathname.startsWith(`${RETURN_PATH}/`))) return false;
   return pathname === path || pathname.startsWith(`${path}/`);
 }
-
-const RETURN_PATH = "/crm/guests/return";

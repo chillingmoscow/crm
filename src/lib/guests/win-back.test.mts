@@ -2,93 +2,107 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   contactDateText,
+  guestItemsText,
+  guestLovesText,
   lastContactText,
-  parseWinBack,
-  winBackItemsText,
-  winBackLovesText,
-  winBackTab,
+  parseGuestRowExtras,
+  parseGuestStatusCounts,
+  visitsYearText,
 } from "./win-back.ts";
+import { GUEST_TABS, GUEST_TAB_LABELS, guestIntervalShort, guestTab, guestTabQuery, isGuestStatusTab } from "./status.ts";
 
 const row = {
   id: "11111111-1111-4111-8111-111111111111",
-  name: " Анна ",
-  photoPath: null,
-  phone: "+79851239876",
-  status: "cooling",
-  statusSince: "2026-11-20",
-  intervalDays: 9.5,
-  lastVisit: "2026-11-02",
+  visitsTotal: 21,
   visits12m: 14,
+  intervalDays: 9.5,
   avgCheck12m: 2620.5,
-  brief: { items: ["Классика", "Молочный улун", "Лимонад", "Лишнее"], loves: ["Кальяны"], table: "5" },
-  lastContact: { at: "2026-11-12T10:00:00Z", date: "2026-11-12", channel: "call", outcome: "обещал прийти" },
+  brief: { items: ["Классика", "Молочный улун", "Лимонад", "Лишнее"], loves: ["Кальяны"] },
+  quiet: true,
+  lastContact: { at: "2026-11-12T10:00:00Z", date: "2026-11-12", channel: "call", outcome: " обещал прийти " },
+  dnd: false,
 };
 
-test("parseWinBack: строки, числа вкладок и вкладка", () => {
-  const r = parseWinBack({
-    tab: "slowing",
-    total: "3",
-    today: "2026-12-07",
-    counts: { cooling: 2, not_returned: 0, slowing: 3 },
-    rows: [row, { ...row, id: null }, { ...row, id: "x", status: "active-ish" }],
-  });
-  assert.equal(r.tab, "slowing");
-  assert.equal(r.total, 3);
-  assert.equal(r.today, "2026-12-07");
-  assert.deepEqual(r.counts, { cooling: 2, not_returned: 0, slowing: 3, lost: 0 });
-  assert.equal(r.rows.length, 1);
-  const g = r.rows[0];
-  assert.equal(g.name, "Анна");
-  assert.equal(g.phone, "+79851239876");
-  assert.equal(g.status, "cooling");
-  assert.equal(g.statusSince, "2026-11-20");
-  assert.deepEqual(g.brief?.items, ["Классика", "Молочный улун", "Лимонад"]);
-  assert.deepEqual(g.lastContact, { at: "2026-11-12T10:00:00Z", date: "2026-11-12", channel: "call", outcome: "обещал прийти" });
+test("parseGuestRowExtras: поля строки списка (506)", () => {
+  const r = parseGuestRowExtras(row);
+  assert.equal(r.visitsTotal, 21);
+  assert.equal(r.visits12m, 14);
+  assert.equal(r.intervalDays, 9.5);
+  assert.equal(r.avgCheck12m, 2620.5);
+  // Выжимка — тремя позициями (`mapBrief`, как в «Резервах»).
+  assert.deepEqual(r.brief, { items: ["Классика", "Молочный улун", "Лимонад"], loves: ["Кальяны"] });
+  assert.equal(r.quiet, true);
+  assert.deepEqual(r.lastContact, { at: "2026-11-12T10:00:00Z", date: "2026-11-12", channel: "call", outcome: "обещал прийти" });
+  assert.equal(r.dnd, false);
 });
 
-test("parseWinBack: пустой и кривой ответ — пустой список «Остывают»", () => {
-  for (const raw of [null, "x", [], { rows: "x", counts: [] }]) {
-    const r = parseWinBack(raw);
-    assert.equal(r.tab, "cooling");
-    assert.equal(r.total, 0);
-    assert.deepEqual(r.rows, []);
-    assert.deepEqual(r.counts, { cooling: 0, not_returned: 0, slowing: 0, lost: 0 });
-    assert.equal(r.today, null);
+test("parseGuestRowExtras: без права на подробности и без визитов", () => {
+  const r = parseGuestRowExtras({ visitsTotal: 0, visits12m: 0, intervalDays: null, avgCheck12m: null, brief: null, quiet: false, lastContact: null, dnd: null });
+  assert.deepEqual(r, {
+    visitsTotal: 0,
+    visits12m: 0,
+    intervalDays: null,
+    avgCheck12m: null,
+    brief: null,
+    quiet: false,
+    lastContact: null,
+    dnd: null,
+  });
+});
+
+test("parseGuestRowExtras: кривые значения — как «нет», кривой контакт отбрасывается", () => {
+  for (const raw of [null, "x", [], {}]) {
+    const r = parseGuestRowExtras(raw);
+    assert.equal(r.visitsTotal, 0);
+    assert.equal(r.visits12m, 0);
+    assert.equal(r.quiet, false);
+    assert.equal(r.dnd, null);
+    assert.equal(r.lastContact, null);
   }
+  assert.equal(parseGuestRowExtras({ ...row, visitsTotal: -3, visits12m: "7" }).visitsTotal, 0);
+  assert.equal(parseGuestRowExtras({ ...row, visits12m: "7" }).visits12m, 7);
+  assert.equal(parseGuestRowExtras({ ...row, quiet: "true" }).quiet, false);
+  assert.equal(parseGuestRowExtras({ ...row, lastContact: { at: "вчера", date: "2026-11-12", channel: "call" } }).lastContact, null);
+  assert.equal(parseGuestRowExtras({ ...row, lastContact: { at: row.lastContact.at, channel: "call" } }).lastContact, null);
+  assert.equal(parseGuestRowExtras({ ...row, lastContact: { ...row.lastContact, channel: "sms" } }).lastContact, null);
 });
 
-test("parseWinBack: без телефона, контакта и выжимки — null; кривой контакт отбрасывается", () => {
-  const r = parseWinBack({
-    tab: "lost",
-    rows: [
-      { ...row, phone: "+7", brief: null, lastContact: null, visits12m: null },
-      { ...row, id: "22222222-2222-4222-8222-222222222222", lastContact: { at: "вчера", date: "2026-11-12", channel: "call" } },
-      { ...row, id: "44444444-4444-4444-8444-444444444444", lastContact: { at: row.lastContact.at, channel: "call" } },
-      { ...row, id: "33333333-3333-4333-8333-333333333333", lastContact: { at: row.lastContact.at, channel: "sms" } },
-    ],
-  });
-  assert.equal(r.rows[0].phone, null);
-  assert.equal(r.rows[0].brief, null);
-  assert.equal(r.rows[0].lastContact, null);
-  assert.equal(r.rows[0].visits12m, null);
-  assert.equal(r.rows[1].lastContact, null);
-  assert.equal(r.rows[2].lastContact, null);
-  assert.equal(r.rows[3].lastContact, null);
+test("parseGuestStatusCounts: все вкладки, нет значения — 0", () => {
+  const c = parseGuestStatusCounts({ all: 10, none: "3", cooling: 2, lost: -1, extra: 5 });
+  assert.deepEqual(Object.keys(c), [...GUEST_TABS]);
+  assert.equal(c.all, 10);
+  assert.equal(c.none, 3);
+  assert.equal(c.cooling, 2);
+  assert.equal(c.lost, 0);
+  assert.equal(c.new, 0);
+  assert.deepEqual(Object.values(parseGuestStatusCounts(null)), GUEST_TABS.map(() => 0));
 });
 
-test("winBackTab: незнакомое значение — «Остывают»", () => {
-  assert.equal(winBackTab("lost"), "lost");
-  assert.equal(winBackTab("active"), "cooling");
-  assert.equal(winBackTab(undefined), "cooling");
+test("вкладки: порядок, подписи, адрес и фильтр списка", () => {
+  assert.deepEqual(
+    GUEST_TABS.map((t) => GUEST_TAB_LABELS[t]),
+    ["Все", "Новые", "Активные", "Вернулись", "Ходят реже", "Остывают", "Не вернулись", "Пропали", "Разовые", "Без визитов"],
+  );
+  assert.equal(guestTab("cooling"), "cooling");
+  assert.equal(guestTab("none"), "none");
+  assert.equal(guestTab("Остывают"), "all");
+  assert.equal(guestTab(undefined), "all");
+  assert.equal(guestTab(["cooling"]), "all");
+  assert.deepEqual(guestTabQuery("all"), { status: [], sort: "name" });
+  assert.deepEqual(guestTabQuery("none"), { status: ["none"], sort: "name" });
+  assert.deepEqual(guestTabQuery("lost"), { status: ["lost"], sort: "attention" });
+  assert.equal(isGuestStatusTab("all"), false);
+  assert.equal(isGuestStatusTab("none"), false);
+  assert.equal(isGuestStatusTab("one_time"), true);
 });
 
 test("выжимка: «Любит» и 2–3 позиции", () => {
-  const brief = { items: ["Классика", "Улун"], loves: ["Кальяны", "Чай"], table: null };
-  assert.equal(winBackLovesText(brief), "Любит: Кальяны, Чай");
-  assert.equal(winBackItemsText(brief), "Обычно: Классика, Улун");
-  assert.equal(winBackLovesText({ ...brief, loves: [] }), null);
-  assert.equal(winBackItemsText({ ...brief, items: [] }), null);
-  assert.equal(winBackLovesText(null), null);
+  const brief = { items: ["Классика", "Улун"], loves: ["Кальяны", "Чай"] };
+  assert.equal(guestLovesText(brief), "Любит: Кальяны, Чай");
+  assert.equal(guestItemsText(brief), "Обычно: Классика, Улун");
+  assert.equal(guestLovesText({ ...brief, loves: [] }), null);
+  assert.equal(guestItemsText({ ...brief, items: [] }), null);
+  assert.equal(guestLovesText(null), null);
 });
 
 test("контакт: рабочая дата, канал и итог", () => {
@@ -100,3 +114,15 @@ test("контакт: рабочая дата, канал и итог", () => {
   assert.equal(lastContactText({ ...c, channel: "telegram", outcome: null }, "2026-12-07"), "Связывались 12.11: Telegram");
 });
 
+test("визиты за год под общим числом", () => {
+  assert.equal(visitsYearText(14), "за год 14");
+  assert.equal(visitsYearText(1200), "за год 1 200");
+});
+
+test("«Обычно»: раз в N дней", () => {
+  assert.equal(guestIntervalShort(9.4), "Раз в 9 дней");
+  assert.equal(guestIntervalShort(22), "Раз в 22 дня");
+  assert.equal(guestIntervalShort(1.2), "Каждый день");
+  assert.equal(guestIntervalShort(0.3), null);
+  assert.equal(guestIntervalShort(null), null);
+});

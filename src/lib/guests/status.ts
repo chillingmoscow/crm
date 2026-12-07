@@ -48,7 +48,7 @@ export type GuestStatusRules = {
   trendRatio: number;
   trendMin: number;
   returnedDays: number;
-  /** «Кого вернуть» (500): сколько дней гость, с которым связались, не показывается в списке. */
+  /** Сколько рабочих дней гость, с которым связались, стоит внизу вкладки статуса (500, 506). */
   contactSnoozeDays: number;
 };
 export type GuestStatusRuleKey = keyof GuestStatusRules;
@@ -153,7 +153,7 @@ const RULE_TEXT: Record<GuestStatusRuleKey, (r: GuestStatusRules) => string> = {
   trendDays: (r) => `«Ходит реже» — период ${num(r.trendDays)} дн.`,
   trendRatio: (r) => `«Ходит реже» — ${Math.round(r.trendRatio * 100)}% визитов`,
   trendMin: (r) => `«Ходит реже» — от ${num(r.trendMin)} визитов`,
-  contactSnoozeDays: (r) => `«Кого вернуть» — скрывать после контакта ${num(r.contactSnoozeDays)} дн.`,
+  contactSnoozeDays: (r) => `после контакта — внизу вкладки ${num(r.contactSnoozeDays)} дн.`,
 };
 
 /** Изменённые пороги для «Истории настроек»: «пороги статусов: «Новый» — 20 дн., …»; без изменений — "". */
@@ -176,10 +176,72 @@ export function guestIntervalText(intervalDays: number | null | undefined): stri
   return `Обычно раз в ${n} ${pluralRu(n, "день", "дня", "дней")}`;
 }
 
+/** «Раз в 9 дней» — ячейка «Обычно» списка гостей; меньше дня или нет — null. */
+export function guestIntervalShort(intervalDays: number | null | undefined): string | null {
+  if (intervalDays == null || !Number.isFinite(intervalDays)) return null;
+  const n = Math.round(intervalDays);
+  if (n < 1) return null;
+  if (n === 1) return "Каждый день";
+  return `Раз в ${n} ${pluralRu(n, "день", "дня", "дней")}`;
+}
+
 /** «с 12.11» — дата смены статуса (рабочая дата `YYYY-MM-DD`); другой год — «с 12.11.2025». */
 export function guestStatusSinceText(since: string | null | undefined, today?: string | null): string | null {
   const m = since ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(since) : null;
   if (!m) return null;
   const sameYear = !today || today.slice(0, 4) === m[1];
   return `с ${m[3]}.${m[2]}${sameYear ? "" : `.${m[1]}`}`;
+}
+
+/**
+ * Вкладки страницы «Гости» (миграция 506): «Все», восемь статусов в порядке жизни гостя и
+ * «Без визитов». Ключ — значение `?tab=` в адресе и ключ числа в `crm_guest_status_counts`.
+ */
+export const GUEST_TABS = [
+  "all",
+  "new",
+  "active",
+  "returned",
+  "slowing",
+  "cooling",
+  "not_returned",
+  "lost",
+  "one_time",
+  "none",
+] as const;
+export type GuestTab = (typeof GUEST_TABS)[number];
+
+export const GUEST_TAB_LABELS: Record<GuestTab, string> = {
+  all: "Все",
+  new: "Новые",
+  active: "Активные",
+  returned: "Вернулись",
+  slowing: "Ходят реже",
+  cooling: "Остывают",
+  not_returned: "Не вернулись",
+  lost: "Пропали",
+  one_time: "Разовые",
+  none: "Без визитов",
+};
+
+/** Вкладка из адреса (`?tab=`); нет или незнакомое значение — «Все». */
+export function guestTab(value: unknown): GuestTab {
+  return typeof value === "string" && (GUEST_TABS as readonly string[]).includes(value)
+    ? (value as GuestTab)
+    : "all";
+}
+
+/** Вкладка — статус гостя (не «Все» и не «Без визитов»). */
+export function isGuestStatusTab(tab: GuestTab): tab is GuestStatus {
+  return tab !== "all" && tab !== "none";
+}
+
+/**
+ * Фильтр списка для вкладки: статус (`none` — «Без визитов») и сортировка по умолчанию —
+ * «по вниманию» на вкладке статуса, по имени на «Все» и «Без визитов».
+ */
+export function guestTabQuery(tab: GuestTab): { status: (GuestStatus | "none")[]; sort: "attention" | "name" } {
+  if (tab === "all") return { status: [], sort: "name" };
+  if (tab === "none") return { status: ["none"], sort: "name" };
+  return { status: [tab], sort: "attention" };
 }

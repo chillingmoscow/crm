@@ -119,6 +119,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Гости (`/crm/guests`) — договорённости
 - «Последний визит» и «новый гость» — одно правило, `private.crm_guest_seen` (475): резервы seated/finished, чеки Quick Resto (`crm_guest_qr_stats`, `ever_checked`), «Последний визит» Notion (`crm_guest_origins.last_visit_at`). Его зовут список, карточка, «Резервы» и поиск гостя (`crm_guest_stats_many`, `crm_guest_visit_extras`) — своё правило рядом не заводить.
 - Все даты гостя — рабочие даты заведения (`crm_business_date` + `crm_hall_clock`): чек в 01:00 — вечер накануне.
+- Любимые столы — одно правило, `private.crm_guest_fav_tables` (498: те же источники и окно, что столы портрета 493); поиск гостя, панель резерва и шаг «Стол» берут только `favTables`, стол из выжимки `brief` экран не показывает.
 - Объединение, «Совпадения телефона», настройки и «Обновить базу» — только владелец, и проверяется это в базе (`is_account_owner`), а не только скрытой кнопкой.
 - Чтение Quick Resto идёт через общие полосы cron: 8 (гости) и 11 (статистика клиентов) плюс ручное «Обновить базу» вне ротации (`route.ts`, `docs/sales-shifts.md`). Своих воркеров и таймеров не заводить.
 - Клиенты Quick Resto без чеков гостями не заводятся; уже перенесённых удаляет только разовая команда `crm_guest_qr_cleanup(venue, p_expected)` по явному «да» владельца на число (порядок — `docs/sales-shifts.md`).

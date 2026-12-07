@@ -20,8 +20,8 @@ import { cn } from "@/lib/utils";
 import { firstName } from "./table-card";
 
 /**
- * Шаг «Стол»: свободные на весь промежуток столы (любимый и «по размеру» —
- * сверху), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
+ * Шаг «Стол»: свободные на весь промежуток столы (любимые гостя и «по размеру» —
+ * сверху внутри своего зала, порядок залов не меняется), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
  * отметить несколько. Если один стол гостей не вмещает — пары соседних.
  * Неподходящие — свёрнуты под «Не подходят · N» с причиной. Строки разложены
  * по залам. Для мероприятия (несколько столов) можно отметить и «Не подходят»,
@@ -304,7 +304,7 @@ function RowShell({
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5 font-semibold">{title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+        <span className="block break-words text-xs text-muted-foreground">{sub}</span>
       </span>
       {aside}
       {!disabled && (
@@ -346,6 +346,11 @@ function FriendMark({ friend }: { friend: FriendInHall }) {
   );
 }
 
+/** Каким по счёту любимым столом гостя идёт этот. */
+function FavouriteMark({ rank }: { rank: number }) {
+  return <StatusBadge tone="info">любимый №{rank}</StatusBadge>;
+}
+
 function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; onClick: () => void; friend?: FriendInHall }) {
   const t = row.table;
   return (
@@ -370,7 +375,7 @@ function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; o
       aside={
         <span className="flex shrink-0 flex-wrap justify-end gap-1">
           {friend && <FriendMark friend={friend} />}
-          {row.favourite && <StatusBadge tone="info">любимый стол</StatusBadge>}
+          {row.favouriteRank !== null && <FavouriteMark rank={row.favouriteRank} />}
           {row.fit === "sized" && <StatusBadge tone="success">по размеру</StatusBadge>}
           {row.fit === "crowded" && <StatusBadge tone="warning">тесно</StatusBadge>}
           {row.fit === "roomy" && <StatusBadge tone="neutral">большой стол</StatusBadge>}
@@ -430,7 +435,14 @@ function UnfitTableRow({ row, reservations, friend, on, onClick }: {
       code={t.code}
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
       sub={`${guestsOf(t)} · ${unfitText(row, reservations)}`}
-      aside={friend ? <FriendMark friend={friend} /> : undefined}
+      aside={
+        friend || row.favouriteRank !== null ? (
+          <span className="flex shrink-0 flex-wrap justify-end gap-1">
+            {friend && <FriendMark friend={friend} />}
+            {row.favouriteRank !== null && <FavouriteMark rank={row.favouriteRank} />}
+          </span>
+        ) : undefined
+      }
     />
   );
 }

@@ -443,6 +443,84 @@ declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.
  raise notice 'PASS: brief in metrics and hall stats, metrics in portrait';
 end $$;
 
+-- 5а. Любимые столы (миграция 498) — одно правило с портретом: чеки и резервы, рабочие дни,
+-- окно 6 месяцев (если в нём 3 дня и больше, иначе 12), от двух визитов, не больше трёх,
+-- чаще — первыми; архивный стол не называется. Поиск гостя отдаёт те же столы, а заметку и
+-- анкету — только с правом на подробности.
+create function pg_temp.fav(g uuid) returns jsonb language sql as $f$
+ select coalesce((select jsonb_agg(t.code order by x.n) from private.crm_guest_fav_tables(current_setting('test.a')::uuid,current_setting('test.vb')::uuid,array[g]) f
+   cross join lateral jsonb_array_elements_text(f.ids) with ordinality x(id,n) join public.venue_tables t on t.id=x.id::uuid where f.guest_id=g),'[]')
+$f$;
+do $$
+declare a uuid:=current_setting('test.a')::uuid;vb uuid:=current_setting('test.vb')::uuid;g uuid;h uuid;r uuid;x jsonb;i integer;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ insert into public.venue_tables(account_id,venue_id,hall_id,code,name,max_guests,quickresto_table_id)
+  select a,vb,t.hall_id,v.c,'QA '||v.c,4,v.q from public.venue_tables t,(values('P3',9903),('P4',9904))v(c,q) where t.id=pg_temp.tid('P1');
+ -- Только чеки, два дня.
+ g:=pg_temp.mk('QA FAV checks');perform pg_temp.link(g,97801);
+ perform pg_temp.chk(88101,97801,5,100,'[]',9901);
+ perform pg_temp.eq(pg_temp.fav(g),'[]','fav: one visit');
+ perform pg_temp.chk(88102,97801,5,100,'[]',9901);
+ perform pg_temp.eq(pg_temp.fav(g),'[]','fav: two checks of one day are one visit');
+ perform pg_temp.chk(88103,97801,10,100,'[]',9901);
+ perform pg_temp.eq(pg_temp.fav(g),'["P1"]','fav: two days by checks only');
+ -- Чек и резерв одного дня — один визит; чек и резерв разных дней — два.
+ g:=pg_temp.mk('QA FAV mixed');perform pg_temp.link(g,97802);
+ perform pg_temp.res(g,3,700,'P2');perform pg_temp.chk(88111,97802,3,100,'[]',9902);
+ perform pg_temp.eq(pg_temp.fav(g),'[]','fav: check and reservation of one day');
+ perform pg_temp.chk(88112,97802,9,100,'[]',9902);
+ perform pg_temp.eq(pg_temp.fav(g),'["P2"]','fav: check and reservation on different days');
+ -- Окно: в последних 6 месяцах меньше трёх дней — берётся 12 месяцев…
+ g:=pg_temp.mk('QA FAV window');perform pg_temp.link(g,97803);
+ perform pg_temp.chk(88121,97803,200,100,'[]',9902);perform pg_temp.chk(88122,97803,210,100,'[]',9902);
+ perform pg_temp.chk(88123,97803,5,100,'[]',9901);
+ perform pg_temp.eq(pg_temp.fav(g),'["P2"]','fav: 12 months when recent days are few');
+ -- …а с тремя днями — только 6 месяцев.
+ perform pg_temp.chk(88124,97803,6,100,'[]',9901);perform pg_temp.chk(88125,97803,7,100,'[]',9901);
+ perform pg_temp.eq(pg_temp.fav(g),'["P1"]','fav: 6 months when 3+ recent days');
+ -- Старше года не считается.
+ g:=pg_temp.mk('QA FAV old');perform pg_temp.link(g,97804);
+ perform pg_temp.chk(88131,97804,400,100,'[]',9901);perform pg_temp.chk(88132,97804,410,100,'[]',9901);
+ perform pg_temp.eq(pg_temp.fav(g),'[]','fav: older than a year');
+ -- Не больше трёх, чаще — первыми, при равенстве — по номеру.
+ g:=pg_temp.mk('QA FAV order');perform pg_temp.link(g,97805);i:=88140;
+ for x in select jsonb_build_array(q,d) from (values(9903,1),(9903,2),(9903,3),(9903,4),(9901,5),(9901,6),(9901,7),(9904,8),(9904,9),(9902,10),(9902,11))v(q,d) loop
+  i:=i+1;perform pg_temp.chk(i,97805,(x->>1)::integer,100,'[]',(x->>0)::bigint);
+ end loop;
+ perform pg_temp.eq(pg_temp.fav(g),'["P3","P1","P2"]','fav: top three by visits');
+ -- Тот же порядок, что у столов портрета.
+ perform pg_temp.eq(pg_temp.fav(g),(select jsonb_agg(e->'name' order by n) from jsonb_array_elements(pg_temp.p(g)->'tables') with ordinality y(e,n)),'fav: same order as portrait tables');
+ -- Архивный стол не называется.
+ update public.venue_tables set archived_at=now() where id=pg_temp.tid('P3');
+ perform pg_temp.eq(pg_temp.fav(g),'["P1","P2","P4"]','fav: archived table is skipped');
+ -- Объединённая карточка: визиты считаются у оставшегося гостя.
+ g:=pg_temp.mk('QA FAV kept');h:=pg_temp.mk('QA FAV dup');perform pg_temp.link(g,97806);perform pg_temp.link(h,97807);
+ perform pg_temp.chk(88161,97806,5,100,'[]',9901);perform pg_temp.chk(88162,97807,6,100,'[]',9901);
+ update private.crm_guests set merged_into=g where id=h;
+ perform pg_temp.eq(pg_temp.fav(g),'["P1"]','fav: merged card visits');
+ -- Стол, освобождённый пересадкой, — не стол визита.
+ h:=pg_temp.mk('QA FAV reseated');
+ for i in 1..2 loop
+  r:=pg_temp.res(h,i+2,700,'P1');
+  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active,since,released_at)
+  values(a,r,pg_temp.tid('P2'),tstzrange(pg_temp.at(i+2,640),pg_temp.at(i+2,700)),false,pg_temp.at(i+2,640),pg_temp.at(i+2,700));
+ end loop;
+ perform pg_temp.eq(pg_temp.fav(h),'["P1"]','fav: released table is not a visit table');
+ -- Поиск гостя: те же столы; заметка и анкета — только с подробностями.
+ update private.crm_guests set local_data=local_data||'{"note":"QA заметка","alcohol":"Вино","hobbies":["Футбол"]}' where id=g;
+ x:=public.crm_guest_search(vb,g::text)->0;
+ perform pg_temp.eq(x->'favTables',jsonb_build_array(pg_temp.tid('P1')),'search: favourite tables by checks');
+ perform pg_temp.eq(x->'note','"QA заметка"','search: note');
+ perform pg_temp.eq(x->'prefs','[{"kind":"hobbies","values":["Футбол"]},{"kind":"alcohol","values":["Вино"]}]','search: prefs');
+ perform pg_temp.as_user(current_setting('test.m'));
+ x:=public.crm_guest_search(vb,g::text)->0;
+ perform pg_temp.eq(x->'note','null','search without details: no note');
+ perform pg_temp.eq(x->'prefs','[]','search without details: no prefs');
+ perform pg_temp.eq(x->'favTables',jsonb_build_array(pg_temp.tid('P1')),'search without details: favourite tables stay');
+ perform pg_temp.as_user(current_setting('test.u'));
+ raise notice 'PASS: favourite tables one rule, search carries note and prefs';
+end $$;
+
 -- 6. Права.
 do $$
 declare f text;begin
@@ -451,7 +529,7 @@ declare f text;begin
    raise exception 'FAIL: права %',f;end if;
  end loop;
  foreach f in array array['private.crm_guest_portrait(uuid,uuid,uuid[],boolean)','private.crm_guest_portrait_brief(jsonb)','private.crm_guest_taste_seed(uuid)',
-  'private.crm_guest_taste_menu_groups(uuid)','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])'] loop
+  'private.crm_guest_fav_tables(uuid,uuid,uuid[])','private.crm_guest_taste_menu_groups(uuid)','private.crm_guest_status_read(uuid,uuid[])','private.crm_guest_stats_many(uuid,uuid[])'] loop
   if has_function_privilege('authenticated',f,'execute') or has_function_privilege('anon',f,'execute') or has_function_privilege('service_role',f,'execute') then
    raise exception 'FAIL: % доступна снаружи',f;end if;
  end loop;

@@ -7,7 +7,7 @@ import { hookahRightText } from "@/lib/hall/hookah";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient, getCachedUser } from "@/lib/supabase/server";
 import { seatAlertRequest } from "@/lib/hall/request-key";
-import { parseHallAlerts, type HallAlertKind, type HallAlerts, type OrderMatchAlert } from "@/lib/hall/alerts";
+import { parseHallAlerts, type HallAlertKind, type HallAlerts, type OrderMatchAlert, type PaidAlert } from "@/lib/hall/alerts";
 import { payoutRow, type StationPayoutRow } from "@/lib/workstation/home-payouts";
 import { stationVenue } from "@/lib/workstation/station-day";
 import type { ReservationsBlockData } from "@/lib/workstation/home-reservations";
@@ -126,4 +126,22 @@ export async function seatFromAlert(
     const out = z.object({ revision: z.number().int(), lateMin: z.number().int().nullable().optional() }).parse(data);
     return { revision: out.revision, lateMin: out.lateMin ?? null };
   }, "Не удалось посадить гостей");
+}
+
+/** «Закрыть стол» из напоминания «стол рассчитан» — обычное закрытие (`crm_reservation_command` 'finish'). */
+export async function finishFromAlert(m: Pick<PaidAlert, "reservationId" | "revision">): Promise<ActionResult> {
+  return actionResult(async () => {
+    const { reservationId, revision } = seatAlertSchema.parse({ reservationId: m.reservationId, revision: m.revision });
+    const [{ venueId }, user] = await Promise.all([stationVenue(), getCachedUser()]);
+    if (!user) throw new Error("Войдите заново");
+    const { error } = await (await createClient()).rpc("crm_reservation_command", {
+      p_venue: venueId,
+      p_action: "finish",
+      p_id: reservationId,
+      p_revision: revision,
+      p_request: seatAlertRequest(reservationId, revision, user.id, "finish"),
+      p_input: {},
+    });
+    if (error) throw new Error(error.message);
+  }, "Не удалось закрыть стол");
 }

@@ -375,6 +375,7 @@ export function mapHallDay(raw: unknown): HallDay {
       ...(v.autoFinished === true ? { autoFinished: true } : {}),
       ...(v.cashResolved === true ? { cashResolved: true } : {}),
       ...(v.fromCash === true ? { fromCash: true } : {}),
+      ...(v.paid === true ? { paid: true } : {}),
       channel: String(v.channel) as Channel,
       // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
       stints: Array.isArray(v.stints)

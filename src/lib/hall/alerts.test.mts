@@ -9,8 +9,7 @@ import {
   serverClockOffset,
   stationSeatErrorText,
   type HallAlerts,
-  type OrderMatchAlert,
-} from "./alerts.ts";
+  type OrderMatchAlert, paidAlertText } from "./alerts.ts";
 
 const base = { reservationId: "r1", time: "19:30", guest: "Анастасия Петрова", tables: ["8"], mix: "двойное яблоко" };
 
@@ -42,8 +41,8 @@ test("без столов — строки стола нет", () => {
 });
 
 test("разбор ответа базы: лишнее и битое отбрасывается", () => {
-  assert.deepEqual(parseHallAlerts(null), { hookah: [], matches: [], now: null });
-  assert.deepEqual(parseHallAlerts({ hookah: "x" }), { hookah: [], matches: [], now: null });
+  assert.deepEqual(parseHallAlerts(null), { hookah: [], matches: [], paid: [], now: null });
+  assert.deepEqual(parseHallAlerts({ hookah: "x" }), { hookah: [], matches: [], paid: [], now: null });
   const raw = {
     hookah: [
       { reservationId: "r1", time: "19:30", guest: "Анастасия", tables: ["8", 9, null], mix: null, extra: 1 },
@@ -56,6 +55,7 @@ test("разбор ответа базы: лишнее и битое отбра�
   assert.deepEqual(parseHallAlerts(raw), {
     hookah: [{ reservationId: "r1", time: "19:30", guest: "Анастасия", tables: ["8"], mix: null }],
     matches: [],
+    paid: [],
     now: "2026-12-01T19:30:00+00:00",
   });
 });
@@ -64,6 +64,7 @@ test("отмеченные «Передал(а)» не возвращаются 
   const alerts: HallAlerts = {
     hookah: [base, { ...base, reservationId: "r2" }],
     matches: [],
+    paid: [],
     now: null,
   };
   assert.deepEqual(hideAcked(alerts, new Set(["hookah:r1"])).hookah.map((a) => a.reservationId), ["r2"]);
@@ -114,7 +115,7 @@ test("разбор «это резерв?»: поля совпадения, по
 });
 
 test("«Нет» на одном заказе не скрывает другой заказ того же резерва", () => {
-  const alerts: HallAlerts = { hookah: [], matches: [match, { ...match, orderId: 502 }], now: null };
+  const alerts: HallAlerts = { hookah: [], matches: [match, { ...match, orderId: 502 }], paid: [], now: null };
   assert.deepEqual(hideAcked(alerts, new Set(["order_match:r1:501"])).matches.map((m) => m.orderId), [502]);
 });
 
@@ -139,4 +140,14 @@ test("отказ базы на станции: вместо «Обновите �
     "Резерв уже в другом состоянии — проверьте карточку ещё раз",
   );
   assert.equal(stationSeatErrorText("Нет права менять брони"), "Нет права менять брони");
+});
+
+test("«стол рассчитан»: разбор, текст и скрытие после ответа", () => {
+  const alerts = parseHallAlerts({
+    paid: [{ reservationId: "r1", revision: 3, guest: "Алексей Т.", tables: ["5"] }, { reservationId: "r2", tables: ["6"] }],
+  });
+  assert.deepEqual(alerts.paid, [{ reservationId: "r1", revision: 3, guest: "Алексей Т.", tables: ["5"] }]);
+  assert.equal(paidAlertText(alerts.paid[0]), "Стол 5 рассчитан (Алексей). Закрыть?");
+  assert.equal(paidAlertText({ guest: null, tables: ["5", "6"] }), "Столы 5, 6 рассчитаны. Закрыть?");
+  assert.deepEqual(hideAcked(alerts, new Set(["paid:r1"])).paid, []);
 });

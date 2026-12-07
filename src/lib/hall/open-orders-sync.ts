@@ -9,7 +9,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
-import { getConnection, OpenOrdersReadError, readOpenOrders } from "@/lib/sales/quickresto";
+import { getConnection, openOrderHistorySource, OpenOrdersReadError, readOpenOrders } from "@/lib/sales/quickresto";
 import { pauseProvider } from "@/lib/sales/provider-pause";
 import { SalesRateLimitError } from "@/lib/sales/rate-limit";
 import {
@@ -23,6 +23,7 @@ import {
   type OpenOrdersTotal,
 } from "./open-orders";
 import { probeRows } from "./open-orders-probe";
+import { backOrderIds, historyEvents, newestNumbers, transferredFrom } from "./order-history";
 
 const TAG = "[hall-open-orders]";
 
@@ -44,13 +45,45 @@ function failureKind(e: unknown): string {
   return "ошибка";
 }
 
+/** Номера, чью историю проба уже прочитала (в этом процессе). */
+const historyProbed = new Set<string>();
+let historyProbing = false;
+
+/**
+ * Временная проба: пускает ли Quick Resto учётную запись интеграции к истории заказа. Один
+ * новый номер за опрос, сами тексты событий не пишутся. Опрос её не ждёт.
+ */
+async function probeHistory(db: LooseDb, accountId: string, connection: Parameters<typeof openOrderHistorySource>[0], raw: unknown) {
+  const number = newestNumbers(raw).find((n) => !historyProbed.has(`${accountId}:${n}`));
+  if (!number || historyProbing) return;
+  historyProbing = true;
+  historyProbed.add(`${accountId}:${number}`);
+  let result: Record<string, unknown>;
+  try {
+    const source = openOrderHistorySource(connection, accountId);
+    const id = backOrderIds(await source.orders())?.get(number);
+    const events = id === undefined ? null : historyEvents(await source.history(id));
+    result = events
+      ? { ok: true, types: events.map((e) => e.type), from: transferredFrom(events, number) }
+      : { ok: false, error: id === undefined ? "заказ не найден в бэк-офисе" : "ответ не понят" };
+  } catch (e) {
+    result = { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "ошибка" };
+  }
+  try {
+    await db.rpc("crm_open_orders_probe", { p_account: accountId, p_rows: [{ history: number, ...result }] });
+  } finally {
+    historyProbing = false;
+  }
+}
+
 /** Один аккаунт: подключение, запрос, решение «верим ли», запись. */
 async function pollAccount(
   db: LooseDb, target: OpenOrdersTarget, deadline: number | undefined,
 ): Promise<{ changed: number; distrusted: boolean; error: boolean }> {
   let read: { raw: unknown; elapsedMs: number };
+  let connection: Awaited<ReturnType<typeof getConnection>>;
   try {
-    const connection = await getConnection(target.accountId);
+    connection = await getConnection(target.accountId);
     // Подключение выключили между списком и запросом: в следующем тике заведение выбудет
     // из опроса, а его заказы снимет crm_open_orders_targets.
     if (!connection) return { changed: 0, distrusted: false, error: false };
@@ -75,6 +108,7 @@ async function pollAccount(
   // Временная проба (506): её сбой опросу не мешает.
   const probe = await db.rpc("crm_open_orders_probe", { p_account: target.accountId, p_rows: probeRows(read.raw) });
   if (probe.error) console.warn(`${TAG} проба не записана`);
+  void probeHistory(db, target.accountId, connection, read.raw).catch(() => console.warn(`${TAG} проба истории не записана`));
   return { changed, distrusted: false, error: false };
 }
 

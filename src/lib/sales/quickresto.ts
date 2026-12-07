@@ -152,6 +152,37 @@ export async function readOpenOrders(
   }
   return { raw, elapsedMs: Date.now() - startedAt };
 }
+/**
+ * Бэк-офис: открытые заказы и история заказа (только чтение, «Резервы»). `id` из списка живёт
+ * недолго — историю читают сразу после списка.
+ */
+export function openOrderHistorySource(connection: QuickRestoConnection, accountId: string) {
+  const admin = asLooseDb(createAdminClient());
+  const read = (path: string, query: Record<string, string | number>) =>
+    salesRead(accountId, () =>
+      withBackOfficeSession({
+        connection,
+        admin,
+        run: (authorization) =>
+          callQuickRestoBackOfficeData<unknown>({
+            layerName: connection.login,
+            baseUrl: connection.backoffice_base_url,
+            authorization,
+            path,
+            query: { ...query, start: 0, count: 150, timeZone: 0 },
+          }),
+      }),
+    );
+  return {
+    orders: () => read("front.openorders/select", {}),
+    history: (id: number) =>
+      read("front.openorders.history/select", {
+        ownerContextId: id,
+        ownerContextClassName: "ru.edgex.quickresto.modules.front.openorders.OpenOrderInfo",
+      }),
+  };
+}
+
 export function salesSource(
   connection: QuickRestoConnection,
   settings: SalesSettings,

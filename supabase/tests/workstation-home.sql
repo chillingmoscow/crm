@@ -28,10 +28,10 @@ create function pg_temp.audits(code text) returns bigint language sql as $f$
  select count(*) from public.audit_logs where action_code=code and venue_id=pg_temp.id('vh')
 $f$;
 
--- Реестр: набор станции ровно из 11 кодов, права на функции.
+-- Реестр: набор станции ровно из 12 кодов, права на функции.
 do $$declare f text;begin
  perform pg_temp.ok((select array_agg(code order by code) from public.permissions where station_only)=
-  array['crm.cancel_reservation','crm.manage_guests','crm.manage_reservations','crm.view_guest_details','crm.view_guests',
+  array['crm.cancel_reservation','crm.delete_reservations','crm.manage_guests','crm.manage_reservations','crm.view_guest_details','crm.view_guests',
    'crm.view_loyalty','crm.view_reservations','kb.comment_pages','kb.view_pages','payroll.hand_out','schedule.review'],
   'station set: '||(select array_agg(code order by code) from public.permissions where station_only)::text);
  perform pg_temp.ok(exists(select 1 from public.permissions where code='payroll.hand_out' and module='workstation'

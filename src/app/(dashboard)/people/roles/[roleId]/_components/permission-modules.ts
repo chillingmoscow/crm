@@ -421,7 +421,7 @@ const CRM: PermissionGroupDef = {
       levels: levels(
         { id: "view", description: "Видит резервы и столы", add: ["crm.view_reservations"] },
         { id: "work", description: "Создаёт, меняет и отменяет резервы", add: ["crm.manage_reservations", "crm.cancel_reservation"] },
-        { id: "full", description: "Удаляет резервы без следа у гостя (для тестов)", add: ["crm.delete_reservations"] },
+        { id: "full", description: "Удаляет резервы без следа в истории гостя, с причиной", add: ["crm.delete_reservations"] },
       ),
     },
     {

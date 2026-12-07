@@ -248,6 +248,12 @@ test("удаление резерва: гость, день, часы и сто�
     reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8", "9"], notes: 2, guestDeleted: true }).lines,
     ["Анастасия · 1 декабря, 19:30–22:30 · столы 8 и 9", "Удалены заметки к резерву: 2", "Удалён и гость — его создал этот резерв"],
   );
-  const sql = read("supabase/migrations/484_reservation_delete.sql");
-  assert.ok(sql.includes("'crm.reservation.deleted'"), "484 не пишет crm.reservation.deleted");
+  // Причина (497) — отдельной строкой; у записей до 497 её нет.
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8"], reason: "Записали дважды" }).lines,
+    ["Анастасия · 1 декабря, 19:30–22:30 · стол 8", "Причина: Записали дважды"],
+  );
+  for (const file of ["484_reservation_delete.sql", "497_reservation_delete_reason.sql"]) {
+    assert.ok(read(`supabase/migrations/${file}`).includes("'crm.reservation.deleted'"), `${file} не пишет crm.reservation.deleted`);
+  }
 });

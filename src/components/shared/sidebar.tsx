@@ -49,6 +49,7 @@ import { VenueSwitcher } from "@/components/shared/venue-switcher";
 import {
   StationSidebarFooter,
   StationSidebarHeader,
+  StationSidebarNews,
 } from "@/components/shared/workstation/station-person";
 import { isStationNavActive } from "@/lib/workstation/station-paths";
 import { STATION_NAV, type StationNavItem } from "@/lib/workstation/station-nav";
@@ -476,6 +477,8 @@ function SidebarBody({
           );
         })}
       </SidebarContent>
+
+      {workstation && <StationSidebarNews collapsed={collapsed} />}
 
       {/* h-16 (64px) лочим явно — без этого высота footer'а зависит от
           контента (button + paddings ≈ 64px expanded, ≈ 48px collapsed

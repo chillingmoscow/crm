@@ -4484,6 +4484,8 @@ export type Database = {
         }
         Returns: Json
       }
+      station_news_state: { Args: never; Returns: Json }
+      station_news_mark: { Args: { p_ids: string[]; p_event: string }; Returns: undefined }
       station_home_blocks: { Args: { p_venue?: string | null }; Returns: Json }
       station_home_set: { Args: { p_blocks: Json; p_venue: string }; Returns: Json }
       station_check_in_sound: { Args: { p_venue?: string | null }; Returns: boolean }

@@ -180,6 +180,48 @@ declare g1 uuid;g2 uuid;g3 uuid;dup uuid;card uuid;tb uuid;split uuid;two uuid;n
  raise notice 'PASS: correction by a person';
 end $$;
 
+-- Замечания ревью: чеки задачи не записаны; мероприятие; второй резерв гостя; плановый стол;
+-- страница гостя; очередь пустых чеков.
+do $$
+declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;j uuid;g uuid;lost uuid;ev uuid;one uuid;two uuid;moved uuid;v jsonb;begin
+ perform pg_temp.as_user(current_setting('test.u'));
+ -- Задача продаж дня успешна, а её чеки в гостевые не записались: ждём, а не «не пришли».
+ lost:=pg_temp.res(5,'19:00','FG1');
+ insert into public.sales_sync_jobs(account_id,venue_id,business_date,status,phase,payload,finished_at)
+  values(a,va,pg_temp.d(5),'success','commit','{}',now())returning id into j;
+ insert into public.sales_sync_receipts(job_id,order_id,order_data,detail_data)values(j,9900100,
+  '{"id":9900100,"gross":500,"returned":false,"deleted":false,"status":"CLOSED"}','{"id":9900100,"lines":[]}');
+ perform public.crm_hall_resolve_forgotten();
+ perform pg_temp.expect(lost,'booked','checks of the job are not stored yet');
+ -- Мероприятие: чеки разных столов в разное время — одна компания.
+ perform pg_temp.job(6);
+ ev:=pg_temp.res(6,'19:00','FG2',null,'booked',240);
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+  values(a,ev,pg_temp.tbl('FG3'),tstzrange(pg_temp.at(6,'19:00'),pg_temp.at(6,'23:00')),true);
+ perform pg_temp.chk(9900101,6,'FG2','19:00','20:00');perform pg_temp.chk(9900102,6,'FG3','20:30','22:30');
+ -- Два «ждём» одного гостя, на обоих столах чеки: визит один.
+ g:=pg_temp.guest('QA FG twice');
+ one:=pg_temp.res(6,'13:00','FG4',g);two:=pg_temp.res(6,'19:00','FG5',g);
+ perform pg_temp.chk(9900103,6,'FG4','13:00','14:00');perform pg_temp.chk(9900104,6,'FG5','19:00','20:00');
+ moved:=pg_temp.res(6,'16:00','FG6',pg_temp.guest('QA FG moved',960002));
+ perform pg_temp.chk(9900105,6,'FG7','16:00','17:00',960002);
+ perform public.crm_hall_resolve_forgotten();
+ perform pg_temp.expect(ev,'finished','event');
+ perform pg_temp.expect(one,'finished','first visit of the guest');
+ perform pg_temp.expect(two,'no_show','second visit of the same day');
+ if pg_temp.on_table(moved)<>'FG7' then raise exception 'FAIL: not moved';end if;
+ perform pg_temp.fix(moved,false);
+ if pg_temp.on_table(moved)<>'FG6' then raise exception 'FAIL: planned table not restored: %',pg_temp.on_table(moved);end if;
+ v:=public.crm_guest_visits(va,g);
+ if not(v->'visits' @> jsonb_build_array(jsonb_build_object('id',two,'cashResolved',true))) then raise exception 'FAIL: guest visits %',v;end if;
+ -- Пустой чек сегодняшнего дня не перечитывается каждый час.
+ insert into private.crm_guest_checks(account_id,venue_id,order_id,business_date,total,times_read_at,times_attempts)
+  values(a,va,9900106,pg_temp.d(0),500,now()-interval '2 hours',1);
+ perform pg_temp.res(0,'20:00','FG8');
+ if 9900106=any(public.crm_guest_check_times_next(va,200)) then raise exception 'FAIL: today empty check retried hourly';end if;
+ raise notice 'PASS: review findings';
+end $$;
+
 -- Права: разбор — только cron; исправление — с правом менять резервы.
 do $$
 declare m uuid:=gen_random_uuid();rm uuid;va uuid:=current_setting('test.va')::uuid;rid uuid;begin

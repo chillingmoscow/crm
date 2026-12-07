@@ -10,7 +10,7 @@
 --
 -- Пересозданы: private.crm_guest_stats_many (тело 489), public.crm_guest_check_times_next
 -- (тело 480: дни с одними «ждём» тоже читаются, их пустые чеки — повтор через час),
--- public.crm_hall_day (тело 486 + cashResolved).
+-- public.crm_hall_day (тело 486 + cashResolved), public.crm_guest_visits (тело 449 + cashResolved).
 --
 -- Прод: под supabase_admin, файл целиком в одной транзакции, затем строка в реестр:
 --   psql -U supabase_admin -1 -v ON_ERROR_STOP=1 -f 504_hall_forgotten_by_cash.sql
@@ -30,6 +30,11 @@ grant select(cash_resolved) on public.reservations to authenticated;
 -- ждёт стола и времени (пустой после трёх повторов не ждём).
 create function private.crm_hall_cash_ready(p_venue uuid,p_day date,p_end timestamptz) returns boolean language sql stable set search_path='' as $$
  select exists(select 1 from public.sales_sync_jobs j where j.venue_id=p_venue and j.business_date=p_day and j.status='success' and j.finished_at>=p_end)
+  -- Чеки пишутся отдельным шагом после публикации задачи и могут не записаться: без них
+  -- «чека нет» означало бы неявку всем.
+  and not exists(select 1 from private.crm_guest_check_rows((select j.id from public.sales_sync_jobs j
+    where j.venue_id=p_venue and j.business_date=p_day and j.status='success' order by j.created_at desc,j.id desc limit 1)) w
+   where w.valid and not exists(select 1 from private.crm_guest_checks c where c.venue_id=p_venue and c.order_id=w.order_id))
   and not exists(select 1 from private.crm_guest_checks c where c.venue_id=p_venue and c.business_date=p_day and not c.staff
    and(c.times_read_at is null or(c.opened_at is null and c.closed_at is null and c.qr_table_id is null and c.times_attempts<3)))
 $$;
@@ -83,7 +88,7 @@ end $$;
 
 -- «Пришли» по чекам p_orders (первый — главный: по нему стол).
 create function private.crm_hall_cash_came(p_id uuid,p_orders bigint[]) returns void language plpgsql set search_path=public,pg_catalog as $$
-declare r public.reservations;arrived timestamptz;gone timestamptz;tid uuid;tables uuid[];cnt integer;begin
+declare r public.reservations;arrived timestamptz;gone timestamptz;tid uuid;tables uuid[];planned uuid[];cnt integer;begin
  select * into r from public.reservations where id=p_id;
  select min(coalesce(c.opened_at,c.closed_at)),max(coalesce(c.closed_at,c.opened_at)) into arrived,gone
   from private.crm_guest_checks c where c.venue_id=r.venue_id and c.order_id=any(p_orders);
@@ -94,16 +99,20 @@ declare r public.reservations;arrived timestamptz;gone timestamptz;tid uuid;tabl
    join public.venue_tables t on t.account_id=c.account_id and t.venue_id=c.venue_id and t.quickresto_table_id=c.qr_table_id
    where c.venue_id=r.venue_id and c.order_id=p_orders[1]
    order by(t.archived_at is null) desc,exists(select 1 from public.reservation_tables x where x.reservation_id=r.id and x.table_id=t.id) desc,t.id limit 1;
-  if tid is not null then tables:=array[tid];end if;
+  if tid is not null then
+   planned:=array(select x.table_id from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null);
+   tables:=array[tid];
+  end if;
  end if;
  r:=private.crm_hall_cash_apply(r.id,true,arrived,greatest(gone,arrived),tables,true);
  update private.crm_guest_checks set reservation_id=r.id,updated_at=now()
   where venue_id=r.venue_id and order_id=any(p_orders) and qr_id is null and reservation_id is null;
- perform private.crm_hall_cash_log(r,'crm.reservation.cash_came',null);
+ perform private.crm_hall_cash_log(r,'crm.reservation.cash_came',null,
+  case when planned is not null and planned<>tables then jsonb_build_object('plannedTables',to_jsonb(planned)) else '{}' end);
 end $$;
 
 create function public.crm_hall_resolve_forgotten() returns jsonb language plpgsql security definer set search_path=public,pg_catalog as $$
-declare v record;tz text;dsh integer;today date;d date;r record;came integer:=0;absent integer:=0;waiting integer:=0;n integer;ids uuid[];orders bigint[];companies integer;
+declare v record;tz text;dsh integer;today date;d date;r record;came integer:=0;absent integer:=0;waiting integer:=0;n integer;ids uuid[];orders bigint[];companies integer;errors integer:=0;day_came integer;day_absent integer;day_waiting integer;
 begin
  for v in select distinct x.account_id,x.venue_id from public.reservations x
    where x.state='booked' and not x.voided and x.business_date>=current_date-9 loop
@@ -112,16 +121,22 @@ begin
   for d in select distinct x.business_date from public.reservations x
     where x.account_id=v.account_id and x.venue_id=v.venue_id and x.state='booked' and not x.voided
      and x.business_date between today-7 and today-1 order by 1 loop
-   -- Резервы дня, которые разбираются в этот проход (занятые чужой правкой — в следующий).
+   -- Сбой одного дня откатывает только его: остальные дни и заведения разбираются.
+   day_came:=came;day_absent:=absent;day_waiting:=waiting;
+   begin
+   select count(*) into n from public.reservations x
+    where x.account_id=v.account_id and x.venue_id=v.venue_id and x.business_date=d and x.state='booked' and not x.voided;
+   if not private.crm_hall_cash_ready(v.venue_id,d,private.crm_business_day_end(d,tz,dsh)) then
+    waiting:=waiting+n;continue;
+   end if;
    select coalesce(array_agg(q.id),'{}') into ids from(select x.id from public.reservations x
      where x.account_id=v.account_id and x.venue_id=v.venue_id and x.business_date=d and x.state='booked' and not x.voided
      for update skip locked)q;
-   if not private.crm_hall_cash_ready(v.venue_id,d,private.crm_business_day_end(d,tz,dsh)) then
-    waiting:=waiting+cardinality(ids);continue;
-   end if;
-   select count(*) into n from unnest(ids)i(id) where not private.crm_hall_cash_tables(i.id);
-   waiting:=waiting+n;
+   -- Хотя бы один резерв дня сейчас правят — разбираем день целиком в следующий раз: иначе
+   -- чек занятого резерва достался бы соседнему.
+   if cardinality(ids)<>n then waiting:=waiting+n;continue;end if;
    ids:=array(select i.id from unnest(ids)i(id) where private.crm_hall_cash_tables(i.id));
+   waiting:=waiting+n-cardinality(ids);
    if cardinality(ids)=0 then continue;end if;
    perform private.crm_guest_checks_lock(v.venue_id,array[d]);
    perform private.crm_guest_checks_link_core(v.venue_id,d,d,null);
@@ -178,19 +193,28 @@ begin
     -- Компании: пересекающиеся по времени чеки — одна.
     marked as(select m.*,case when m.lo<=max(m.hi) over(partition by m.rid order by m.lo,m.order_id rows between unbounded preceding and 1 preceding) then 0 else 1 end fresh from mine m),
     agg as(select rid,sum(fresh) companies,array_agg(order_id order by lo,order_id) orders from marked group by rid)
-    select x.id,agg.companies,agg.orders from public.reservations x left join agg on agg.rid=x.id
+    select x.id,x.guest_id,x.account_id,x.venue_id,
+     -- У мероприятия чеки всех его столов — одна компания.
+     case when agg.companies>0 and private.crm_reservation_is_event(x.channel,(select count(*)::integer from public.reservation_tables t
+       where t.reservation_id=x.id and t.released_at is null)) then 1 else agg.companies end companies,agg.orders
+    from public.reservations x left join agg on agg.rid=x.id
     where x.id=any(ids) and x.state='booked' order by x.starts_at,x.id
    loop
-    if r.companies=1 then
+    if r.companies=1 and not exists(select 1 from public.reservations o where o.account_id=r.account_id and o.venue_id=r.venue_id
+      and o.business_date=d and o.guest_id=r.guest_id and o.id<>r.id and o.state in('seated','finished') and not o.voided) then
      perform private.crm_hall_cash_came(r.id,r.orders);came:=came+1;
     else
      perform private.crm_hall_cash_log(private.crm_hall_cash_apply(r.id,false,null,null,null,true),'crm.reservation.cash_absent',null);
      absent:=absent+1;
     end if;
    end loop;
+   exception when others then
+    came:=day_came;absent:=day_absent;waiting:=day_waiting;errors:=errors+1;
+    raise warning 'Разбор забытых резервов: заведение %, день %: %',v.venue_id,d,sqlerrm;
+   end;
   end loop;
  end loop;
- return jsonb_build_object('came',came,'absent',absent,'waiting',waiting);
+ return jsonb_build_object('came',came,'absent',absent,'waiting',waiting,'errors',errors);
 end $$;
 
 -- Исправление человеком того, что заполнила касса: «Гости не приходили» / «Гости приходили».
@@ -219,7 +243,11 @@ declare a uuid;r public.reservations;tz text;dsh integer;arrived timestamptz;gon
   if gone<arrived then raise exception 'Время ухода раньше времени прихода';end if;
   r:=private.crm_hall_cash_apply(r.id,true,arrived,gone,tables,false);
  else
-  r:=private.crm_hall_cash_apply(r.id,false,null,null,null,false);
+  -- Касса пересадила резерв на стол чека — «не приходили» возвращает плановый.
+  select array(select t.id from jsonb_array_elements_text(l.details->'plannedTables')e join public.venue_tables t on t.id=e::uuid and t.account_id=a)
+   into tables from public.audit_logs l where l.account_id=a and l.entity_id=r.id and l.action_code='crm.reservation.cash_came'
+   order by l.created_at desc limit 1;
+  r:=private.crm_hall_cash_apply(r.id,false,null,null,nullif(tables,'{}'),false);
   update private.crm_guest_checks set reservation_id=null,updated_at=now() where account_id=a and reservation_id=r.id;
  end if;
  perform private.crm_hall_cash_log(r,'crm.reservation.corrected',auth.uid(),jsonb_build_object('came',p_came));
@@ -260,6 +288,10 @@ create or replace function public.crm_guest_check_times_next(p_venue uuid,p_limi
   select distinct r.business_date from public.reservations r
   where r.account_id=(select v.account_id from public.venues v where v.id=p_venue) and r.venue_id=p_venue
    and r.state='booked' and not r.voided and r.business_date between current_date-9 and current_date
+   -- День закончился и его продажи загружены: ждёт только чтения чеков.
+   and exists(select 1 from public.sales_sync_jobs j cross join lateral private.crm_hall_clock(p_venue)c
+    where j.venue_id=p_venue and j.business_date=r.business_date and j.status='success'
+     and j.finished_at>=private.crm_business_day_end(r.business_date,c.tz,c.day_start))
  ),
  q as (
   -- По дню резервов — поиск по crm_guest_checks_times_unread: читаются только
@@ -407,6 +439,30 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
   'openOrders',orders,'ordersDownSince',down);
 end $$;
 
+create or replace function public.crm_guest_visits(p_venue uuid,p_id uuid) returns jsonb language plpgsql stable security definer set search_path=public,pg_catalog as $$
+declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;begin
+ if p_id is null or not exists(select 1 from private.crm_guests g where g.account_id=a and g.id=p_id) then raise exception 'Гость недоступен';end if;
+ if not public.has_permission('crm.view_reservations') then
+  return jsonb_build_object('canView',false,'visits','[]'::jsonb);
+ end if;
+ select coalesce(jsonb_agg(v order by v->>'startsAt' desc),'[]') into rows from(
+  select jsonb_build_object(
+   'id',r.id,'venueId',r.venue_id,'venueName',ven.name,'businessDate',r.business_date,'startsAt',r.starts_at,
+   'time',to_char(r.starts_at at time zone c.tz,'HH24:MI'),'durationMin',r.duration_min,'partySize',r.party_size,
+   'state',r.state,'cashResolved',r.cash_resolved,'confirmed',r.confirmed,'lateMin',r.late_min,'channel',r.channel,'wishes',r.wishes,
+   'wants',r.wants,'hookah',r.hookah,'deposit',(r.deposit->>'final')::numeric,
+   'tables',coalesce((select jsonb_agg(t.name order by t.sort_order,t.code) from public.reservation_tables x
+     join public.venue_tables t on t.id=x.table_id where x.reservation_id=r.id and x.active and x.released_at is null),'[]'::jsonb)
+  ) v
+  from public.reservations r
+  join public.venues ven on ven.id=r.venue_id and ven.account_id=a
+  cross join lateral private.crm_hall_clock(r.venue_id) c
+  where r.account_id=a and r.guest_id=p_id and not r.voided
+   and public.has_venue_permission(r.venue_id,'crm.view_reservations')
+  order by r.starts_at desc limit 500)q;
+ return jsonb_build_object('canView',true,'visits',rows,'today',private.crm_venue_today(p_venue));
+end $$;
+
 -- Права и владельцы: функции — того же владельца, что и команда резервов.
 revoke all on function private.crm_hall_cash_ready(uuid,date,timestamptz) from public,anon,authenticated,service_role;
 revoke all on function private.crm_hall_cash_tables(uuid) from public,anon,authenticated,service_role;
@@ -424,7 +480,7 @@ do $$declare o text:=(select pg_get_userbyid(proowner) from pg_proc where oid='p
   'private.crm_hall_cash_came(uuid,bigint[])','public.crm_hall_resolve_forgotten()','public.crm_reservation_correct(uuid,uuid,integer,boolean,jsonb)'] loop
   execute format('alter function %s owner to %I',f,o);
  end loop;
- foreach f in array array['private.crm_guest_checks_link_core(uuid,date,date,bigint[])','private.crm_guest_checks_lock(uuid,date[])','private.crm_reservation_is_event(text,integer)'] loop
+ foreach f in array array['private.crm_guest_checks_link_core(uuid,date,date,bigint[])','private.crm_guest_checks_lock(uuid,date[])','private.crm_guest_check_rows(uuid)','private.crm_reservation_is_event(text,integer)'] loop
   if not has_function_privilege(o,f,'execute') then raise exception 'Владелец функций резервов (%) не может выполнять %',o,f;end if;
  end loop;
  if not has_table_privilege(o,'private.crm_guest_checks','update') or not has_table_privilege(o,'private.crm_hall_alert_acks','select')
@@ -446,6 +502,8 @@ do $$declare f text;begin
  if not has_column_privilege('authenticated','public.reservations','cash_resolved','select') then raise exception 'Нет права на колонку cash_resolved';end if;
  if has_function_privilege('anon','public.crm_hall_day(uuid,date)','execute') or not has_function_privilege('authenticated','public.crm_hall_day(uuid,date)','execute') then
   raise exception 'Права на crm_hall_day изменились';end if;
+ if has_function_privilege('anon','public.crm_guest_visits(uuid,uuid)','execute') or not has_function_privilege('authenticated','public.crm_guest_visits(uuid,uuid)','execute') then
+  raise exception 'Права на визиты гостя изменились';end if;
  if has_function_privilege('authenticated','public.crm_guest_check_times_next(uuid,integer)','execute')
   or not has_function_privilege('service_role','public.crm_guest_check_times_next(uuid,integer)','execute') then
   raise exception 'Права на очередь чеков изменились';end if;

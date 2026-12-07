@@ -133,6 +133,8 @@ export async function POST(request: NextRequest) {
       const r = await asLooseDb(createAdminClient()).rpc("crm_hall_resolve_forgotten");
       if (r.error) throw new Error(r.error.message);
       hallForgotten = r.data;
+      // Сбой одного дня база не бросает, а считает: остальные дни разобраны.
+      hallForgottenErrors += Number((r.data as { errors?: number } | null)?.errors ?? 0);
     } catch (error) {
       hallForgottenErrors++;
       console.error("[hall-forgotten] разбор забытых резервов:", error instanceof Error ? error.message : error);

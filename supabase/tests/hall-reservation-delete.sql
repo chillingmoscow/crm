@@ -134,8 +134,8 @@ declare v jsonb;rid uuid;g uuid;rev integer;l jsonb;begin
  raise notice 'PASS: reason required; seated deleted, guest kept; no right and stale revision refused';
 end $$;
 
--- Станция отдаёт весь набор каждому с доступом к ней, но удаление смотрит ещё и на должность:
--- без права у должности — отказ, и пункт меню не показывается.
+-- Станция отдаёт весь набор каждому с доступом к ней: удаляет и тот, у чьей должности этого
+-- права нет. Вне станции без права у должности — отказ.
 do $$
 declare rid uuid;s2 uuid:=gen_random_uuid();va uuid:=current_setting('test.va')::uuid;begin
  insert into public.role_permissions(role_id,permission_id,granted)
@@ -147,20 +147,15 @@ declare rid uuid;s2 uuid:=gen_random_uuid();va uuid:=current_setting('test.va'):
   from private.workstations w where w.venue_id=va and w.name='QA delete station';
  perform set_config('test.s2',s2::text,true);
  perform pg_temp.as_user(current_setting('test.u'));
- if not public.crm_can_delete_reservations(va) then raise exception 'Owner cannot delete';end if;
  rid:=pg_temp.book('QA Delete NoRole','11:00',jsonb_build_array(pg_temp.tbl('DEL2')));
- perform pg_temp.as_user(current_setting('test.m'),s2);
- if not public.has_permission('crm.view_reservations') then raise exception 'Fixture: member has no station session';end if;
- if public.crm_can_delete_reservations(va) then raise exception 'Menu offers deletion without the role grant';end if;
- perform pg_temp.fails(format('select pg_temp.del(%L,true)',rid),'Нет права удалять резервы');
- perform pg_temp.fails(format('select pg_temp.preview(%L)',rid),'Нет права удалять резервы');
  perform pg_temp.as_user(current_setting('test.m'));
- if public.crm_can_delete_reservations(va) then raise exception 'Menu offers deletion off station without the right';end if;
- perform pg_temp.as_user(current_setting('test.u'));
+ perform pg_temp.fails(format('select pg_temp.del(%L,true)',rid),'Нет права удалять резервы');
+ perform pg_temp.as_user(current_setting('test.m'),s2);
+ if not public.has_permission('crm.delete_reservations') then raise exception 'Station: no delete right without the role grant';end if;
+ perform pg_temp.preview(rid);
  perform pg_temp.del(rid);
- if has_function_privilege('anon','public.crm_can_delete_reservations(uuid)','execute')
-  or has_function_privilege('authenticated','private.crm_delete_allowed(uuid)','execute') then raise exception 'grants wrong';end if;
- raise notice 'PASS: station requires the role grant';
+ perform pg_temp.gone(rid);
+ raise notice 'PASS: station lets everyone with access delete';
 end $$;
 
 -- Должности нового заведения: кто отменяет, тот и удаляет.
@@ -193,7 +188,6 @@ declare rid uuid;begin
  if length(pg_temp.log(rid)->>'reason')<>500 then raise exception 'Long reason lost';end if;
 
  perform pg_temp.as_user(current_setting('test.m'),current_setting('test.s2')::uuid);
- if not public.crm_can_delete_reservations(current_setting('test.va')::uuid) then raise exception 'Station: member with the right sees no menu item';end if;
  rid:=pg_temp.book('QA Delete Member Station','11:00',jsonb_build_array(pg_temp.tbl('DEL4')));
  perform pg_temp.del(rid);
  perform pg_temp.gone(rid);

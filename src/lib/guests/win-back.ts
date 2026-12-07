@@ -46,6 +46,8 @@ export const CONTACT_OUTCOME_MAX = 300;
 export type WinBackContact = {
   /** Момент контакта (timestamptz). */
   at: string;
+  /** Рабочая дата заведения, в которую связались (`YYYY-MM-DD`): контакт в 01:00 — вечер накануне. */
+  date: string;
   channel: ContactChannel;
   outcome: string | null;
 };
@@ -98,10 +100,11 @@ const date = (v: unknown): string | null => {
 function parseContact(raw: unknown): WinBackContact | null {
   const c = obj(raw);
   const at = str(c.at);
+  const day = date(c.date);
   const channel = c.channel;
-  if (!at || Number.isNaN(Date.parse(at))) return null;
+  if (!at || Number.isNaN(Date.parse(at)) || !day) return null;
   if (typeof channel !== "string" || !(CONTACT_CHANNELS as readonly string[]).includes(channel)) return null;
-  return { at, channel: channel as ContactChannel, outcome: str(c.outcome) };
+  return { at, date: day, channel: channel as ContactChannel, outcome: str(c.outcome) };
 }
 
 /** Номер из базы — `+7…`; «+7» без цифр (номера нет) — null. */
@@ -162,25 +165,17 @@ export function winBackItemsText(brief: GuestBrief | null): string | null {
   return `Обычно: ${brief.items.slice(0, 3).join(", ")}`;
 }
 
-/** «12.11» — день и месяц момента в поясе заведения; другой год — «12.11.2025». */
-export function contactDateText(at: string, timeZone: string, today?: string | null): string {
-  const d = new Date(at);
-  let parts: Intl.DateTimeFormatPart[];
-  try {
-    parts = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).formatToParts(d);
-  } catch {
-    parts = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Europe/Moscow" }).formatToParts(d);
-  }
-  const part = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  const year = part("year");
-  const sameYear = !today || today.slice(0, 4) === year;
-  return `${part("day")}.${part("month")}${sameYear ? "" : `.${year}`}`;
+/** «12.11» — рабочая дата (`YYYY-MM-DD`) днём и месяцем; другой год — «12.11.2025». */
+export function contactDateText(date: string, today?: string | null): string {
+  const [y, m, d] = date.split("-");
+  const sameYear = !today || today.slice(0, 4) === y;
+  return `${d}.${m}${sameYear ? "" : `.${y}`}`;
 }
 
 /** «Связывались 12.11: звонок, обещал прийти» — прошлый контакт в строке списка. */
-export function lastContactText(contact: WinBackContact, timeZone: string, today?: string | null): string {
+export function lastContactText(contact: WinBackContact, today?: string | null): string {
   const what = [CHANNEL_IN_TEXT[contact.channel], contact.outcome].filter(Boolean).join(", ");
-  return `Связывались ${contactDateText(contact.at, timeZone, today)}: ${what}`;
+  return `Связывались ${contactDateText(contact.date, today)}: ${what}`;
 }
 
 /** Сегодняшняя календарная дата в поясе заведения, `YYYY-MM-DD`. */

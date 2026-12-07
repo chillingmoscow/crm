@@ -147,6 +147,11 @@ declare g uuid:=pg_temp.gid('QA WB c1');g2 uuid:=pg_temp.gid('QA WB c3');req uui
  perform pg_temp.cmd('contacted',pg_temp.gid('QA WB n1'),'other',null);
  if not exists(select 1 from private.crm_guest_notes n where n.guest_id=pg_temp.gid('QA WB s1') and n.body='Связались (WhatsApp): ок')
   or not exists(select 1 from private.crm_guest_notes n where n.guest_id=pg_temp.gid('QA WB n1') and n.body='Связались (другое)') then raise exception 'FAIL: channel labels';end if;
+ -- Ключи старше 30 дней команда удаляет сама; свежие остаются.
+ update private.crm_guest_contact_requests set created_at=now()-interval '31 days' where id=req;
+ perform pg_temp.cmd('contacted',pg_temp.gid('QA WB s2'),'call',null);
+ if exists(select 1 from private.crm_guest_contact_requests where id=req) then raise exception 'FAIL: old request key kept';end if;
+ if (select count(*) from private.crm_guest_contact_requests where created_at>now()-interval '1 hour')<4 then raise exception 'FAIL: fresh request keys removed';end if;
  -- Проверки ввода.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L::uuid,%L)','contacted',g,'sms'),'Выберите, как связались с гостем');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L::uuid)','contacted',g),'Выберите, как связались с гостем');
@@ -173,6 +178,9 @@ declare g uuid:=pg_temp.gid('QA WB c1');c timestamptz;r jsonb;t timestamptz;bd d
  select e into r from jsonb_array_elements(pg_temp.wb('cooling')->'rows') e where e->>'id'=g::text;
  if r is null or (r->'lastContact'->>'at')::timestamptz is distinct from c or r->'lastContact'->>'channel'<>'call' or r->'lastContact'->>'outcome'<>'обещал прийти' then
   raise exception 'FAIL: visible after snooze with last contact %',r;end if;
+ -- Дата контакта — рабочая дата заведения (как остальные даты гостя).
+ select private.crm_business_date(c,k.tz,k.day_start) into bd from private.crm_hall_clock(pg_temp.vb()) k;
+ if r->'lastContact'->>'date' is distinct from bd::text then raise exception 'FAIL: contact business date %',r;end if;
  if public.crm_guest_win_back_count(pg_temp.vb())<>(pg_temp.wb('cooling')->'counts'->>'cooling')::int then raise exception 'FAIL: count differs from tab';end if;
  -- Порог в правилах: 20 дней — снова скрыт. Сохранение одного порога контакта статусы не пересчитывает.
  select m.computed_at into t from private.crm_guest_metrics m where m.venue_id=pg_temp.vb() and m.guest_id=g;

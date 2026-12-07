@@ -208,11 +208,16 @@ export function WinBackClient({
     setContactError(null);
   };
   async function saveContact() {
-    if (!contact || contactBusy || !view) return;
+    if (!contact || contactBusy) return;
+    // Окно восстановлено после обновления, а список не загрузился: заведения экрана нет.
+    if (!view) {
+      setContactError("Список не загрузился — нажмите «Повторить»");
+      return;
+    }
     setContactBusy(true);
     setContactError(null);
     try {
-      unwrapAction(
+      const done = unwrapAction(
         await guestContactCommand({
           venue: view.venueId,
           action: "contacted",
@@ -222,9 +227,9 @@ export function WinBackClient({
           request: contact.request,
         }),
       );
-      // Повтор после обновления (`repeated`) — контакт уже записан: тот же успех.
+      // Повтор после обновления с поправленным вводом (`repeated`): записан прежний контакт.
       setContact(null);
-      toast.success("Отмечено");
+      toast.success(done.repeated ? "Контакт уже был отмечен" : "Отмечено");
       await reload();
     } catch (e) {
       setContactError(e instanceof Error ? e.message : "Не удалось отметить контакт");
@@ -256,7 +261,6 @@ export function WinBackClient({
   }
 
   const guestHref = (id: string) => `/crm/guests/${id}`;
-  const timezone = view?.timezone ?? "Europe/Moscow";
   const today = view?.today ?? null;
   const columns: ColumnDef<WinBackViewRow>[] = [
     {
@@ -273,10 +277,10 @@ export function WinBackClient({
       minSize: 160,
       enableHiding: false,
       cell: ({ row }) => (
+        // Имя переносится, а не обрезается многоточием (дизайн-система, «Имена и длинный текст»).
         <Link
           href={guestHref(row.original.id)}
-          className="block max-w-full truncate font-medium transition-colors duration-200 hover:text-brand"
-          data-tip={nameOf(row.original)}
+          className="line-clamp-2 break-words font-medium transition-colors duration-200 hover:text-brand"
         >
           {nameOf(row.original)}
         </Link>
@@ -378,7 +382,7 @@ export function WinBackClient({
       cell: ({ row }) => {
         const c = row.original.lastContact;
         if (!c) return EMPTY;
-        const text = lastContactText(c, timezone, today);
+        const text = lastContactText(c, today);
         return (
           <span className="block break-words text-[13px] text-muted-foreground sm:truncate" data-tip={text}>
             {text}

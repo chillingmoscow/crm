@@ -104,6 +104,9 @@ create table if not exists private.crm_guest_contact_requests(
 create index if not exists crm_guest_contact_requests_venue on private.crm_guest_contact_requests(account_id,venue_id);
 create index if not exists crm_guest_contact_requests_guest on private.crm_guest_contact_requests(account_id,guest_id);
 create index if not exists crm_guest_contact_requests_actor on private.crm_guest_contact_requests(actor_id);
+-- Старые ключи запросов удаляет сама команда (created_at старше 30 дней): форма с ключом живёт
+-- минуты, а не недели; индекс делает проверку дешёвой (обычно — ни одной строки).
+create index if not exists crm_guest_contact_requests_created on private.crm_guest_contact_requests(created_at);
 alter table private.crm_guest_contact_requests enable row level security;
 revoke all on private.crm_guest_contact_requests from public,anon,authenticated,service_role;
 
@@ -147,7 +150,8 @@ revoke all on function private.crm_guest_win_back_pool(uuid,uuid) from public,an
 -- 4. Список «Кого вернуть»: вкладка, число на каждой вкладке, страница строк.
 create or replace function public.crm_guest_win_back(p_venue uuid,p_tab text,p_page integer default 0,p_size integer default 50) returns jsonb
 language plpgsql security definer set search_path='' as $$
-declare a uuid:=private.crm_guest_scope(p_venue,false,true);counts jsonb;total integer;page jsonb;ids uuid[];rows jsonb;begin
+declare a uuid:=private.crm_guest_scope(p_venue,false,true);counts jsonb;total integer;page jsonb;ids uuid[];rows jsonb;tz text;dsh integer;begin
+ select c.tz,c.day_start into tz,dsh from private.crm_hall_clock(p_venue) c;
  if p_tab is null or p_tab not in('cooling','not_returned','slowing','lost') or p_page is null or p_page not between 0 and 100000
   or p_size is null or p_size not in(25,50,100) then raise exception 'Проверьте вкладку и страницу';end if;
  with p as(select * from private.crm_guest_win_back_pool(a,p_venue)),
@@ -169,7 +173,7 @@ declare a uuid:=private.crm_guest_scope(p_venue,false,true);counts jsonb;total i
    'phone','+7'||coalesce(g.phone_key,private.crm_guest_phone_of(g.id)),
    'status',x.status,'statusSince',st.status_since,'intervalDays',st.interval_days,
    'lastVisit',x.last_visit,'visits12m',x.visits_12m,'avgCheck12m',x.avg_check_12m,'brief',st.brief,
-   'lastContact',case when x.contact_at is not null then jsonb_build_object('at',x.contact_at,'channel',x.contact_channel,'outcome',x.contact_outcome) end)
+   'lastContact',case when x.contact_at is not null then jsonb_build_object('at',x.contact_at,'date',private.crm_business_date(x.contact_at,tz,dsh),'channel',x.contact_channel,'outcome',x.contact_outcome) end)
   order by x.rn),'[]') into rows
  from jsonb_to_recordset(page) x(guest_id uuid,status text,last_visit date,visits_12m integer,avg_check_12m numeric,contact_at timestamptz,contact_channel text,contact_outcome text,rn bigint)
  join private.crm_guests g on g.account_id=a and g.id=x.guest_id
@@ -204,6 +208,8 @@ declare a uuid:=private.crm_guest_scope(p_venue,false,true);uid uuid:=auth.uid()
  elsif p_channel is not null or v_outcome is not null then raise exception 'Проверьте действие с гостем';end if;
  hash:=md5(jsonb_build_object('action',p_action,'guest',p_guest,'channel',p_channel,'outcome',v_outcome)::text);
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-contact-request:'||p_request,0));
+ -- Ключи старше 30 дней больше не нужны (повтор формы — минуты): чистим здесь, по индексу.
+ delete from private.crm_guest_contact_requests where created_at<now()-interval '30 days';
  select * into prior from private.crm_guest_contact_requests where id=p_request;
  if found then
   if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from uid then raise exception 'Запрос уже использован для другого изменения';end if;
@@ -370,7 +376,8 @@ do $$declare f text;o oid;begin
     'crm_guest_detail','crm_guest_win_back_pool','crm_guest_win_back_merge','crm_guest_merge','crm_guest_merge_core') loop
   if not has_table_privilege(o,'private.crm_guest_metrics','select') or not has_table_privilege(o,'private.crm_guest_contacts','insert')
    or not has_table_privilege(o,'private.crm_guest_contacts','update') or not has_table_privilege(o,'private.crm_guest_dnd','delete')
-   or not has_table_privilege(o,'private.crm_guest_contact_requests','insert') or not has_table_privilege(o,'private.crm_guest_notes','insert')
+   or not has_table_privilege(o,'private.crm_guest_contact_requests','insert') or not has_table_privilege(o,'private.crm_guest_contact_requests','delete')
+   or not has_table_privilege(o,'private.crm_guest_notes','insert')
    or not has_table_privilege(o,'public.audit_logs','insert')
    or not has_function_privilege(o,'private.crm_guest_win_back_pool(uuid,uuid)','execute')
    or not has_function_privilege(o,'private.crm_guest_status_read(uuid,uuid[])','execute') then

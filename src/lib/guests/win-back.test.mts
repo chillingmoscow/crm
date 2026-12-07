@@ -22,7 +22,7 @@ const row = {
   visits12m: 14,
   avgCheck12m: 2620.5,
   brief: { items: ["Классика", "Молочный улун", "Лимонад", "Лишнее"], loves: ["Кальяны"], table: "5" },
-  lastContact: { at: "2026-11-12T10:00:00Z", channel: "call", outcome: "обещал прийти" },
+  lastContact: { at: "2026-11-12T10:00:00Z", date: "2026-11-12", channel: "call", outcome: "обещал прийти" },
 };
 
 test("parseWinBack: строки, числа вкладок и вкладка", () => {
@@ -42,7 +42,7 @@ test("parseWinBack: строки, числа вкладок и вкладка", 
   assert.equal(g.status, "cooling");
   assert.equal(g.statusSince, "2026-11-20");
   assert.deepEqual(g.brief?.items, ["Классика", "Молочный улун", "Лимонад"]);
-  assert.deepEqual(g.lastContact, { at: "2026-11-12T10:00:00Z", channel: "call", outcome: "обещал прийти" });
+  assert.deepEqual(g.lastContact, { at: "2026-11-12T10:00:00Z", date: "2026-11-12", channel: "call", outcome: "обещал прийти" });
 });
 
 test("parseWinBack: пустой и кривой ответ — пустой список «Остывают»", () => {
@@ -60,7 +60,8 @@ test("parseWinBack: без телефона, контакта и выжимки 
     tab: "lost",
     rows: [
       { ...row, phone: "+7", brief: null, lastContact: null, visits12m: null },
-      { ...row, id: "22222222-2222-4222-8222-222222222222", lastContact: { at: "вчера", channel: "call" } },
+      { ...row, id: "22222222-2222-4222-8222-222222222222", lastContact: { at: "вчера", date: "2026-11-12", channel: "call" } },
+      { ...row, id: "44444444-4444-4444-8444-444444444444", lastContact: { at: row.lastContact.at, channel: "call" } },
       { ...row, id: "33333333-3333-4333-8333-333333333333", lastContact: { at: row.lastContact.at, channel: "sms" } },
     ],
   });
@@ -70,6 +71,7 @@ test("parseWinBack: без телефона, контакта и выжимки 
   assert.equal(r.rows[0].visits12m, null);
   assert.equal(r.rows[1].lastContact, null);
   assert.equal(r.rows[2].lastContact, null);
+  assert.equal(r.rows[3].lastContact, null);
 });
 
 test("winBackTab: незнакомое значение — «Остывают»", () => {
@@ -87,20 +89,13 @@ test("выжимка: «Любит» и 2–3 позиции", () => {
   assert.equal(winBackLovesText(null), null);
 });
 
-test("контакт: дата в поясе заведения, канал и итог", () => {
-  // 22:30 UTC 11 ноября — уже 12 ноября в Москве.
-  assert.equal(contactDateText("2026-11-11T22:30:00Z", "Europe/Moscow", "2026-12-07"), "12.11");
-  assert.equal(contactDateText("2025-11-11T10:00:00Z", "Europe/Moscow", "2026-12-07"), "11.11.2025");
-  assert.equal(
-    lastContactText({ at: "2026-11-12T10:00:00Z", channel: "call", outcome: "обещал прийти" }, "Europe/Moscow", "2026-12-07"),
-    "Связывались 12.11: звонок, обещал прийти",
-  );
-  assert.equal(
-    lastContactText({ at: "2026-11-12T10:00:00Z", channel: "telegram", outcome: null }, "Europe/Moscow", "2026-12-07"),
-    "Связывались 12.11: Telegram",
-  );
-  // Незнакомый пояс — не падает.
-  assert.equal(contactDateText("2026-11-12T10:00:00Z", "Нет/Пояса", "2026-12-07"), "12.11");
+test("контакт: рабочая дата, канал и итог", () => {
+  // Дату считает база (рабочая дата заведения): здесь только вид.
+  assert.equal(contactDateText("2026-11-12", "2026-12-07"), "12.11");
+  assert.equal(contactDateText("2025-11-11", "2026-12-07"), "11.11.2025");
+  const c = { at: "2026-11-12T22:30:00Z", date: "2026-11-12", channel: "call" as const, outcome: "обещал прийти" };
+  assert.equal(lastContactText(c, "2026-12-07"), "Связывались 12.11: звонок, обещал прийти");
+  assert.equal(lastContactText({ ...c, channel: "telegram", outcome: null }, "2026-12-07"), "Связывались 12.11: Telegram");
 });
 
 test("todayIn: календарная дата в поясе", () => {

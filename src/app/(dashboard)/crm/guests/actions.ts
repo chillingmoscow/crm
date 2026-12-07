@@ -691,7 +691,7 @@ export async function mergeGuests(input: {
 export type WinBackViewRow = WinBackRow & { photoUrl: string | null };
 export type WinBackView = Omit<WinBackList, "rows"> & {
   venueId: string;
-  /** Пояс заведения: дата контакта «Связывались 12.11» — по нему, одинаково на сервере и в браузере. */
+  /** Пояс заведения (по нему — `today`). */
   timezone: string;
   /** Сегодня в поясе заведения (`YYYY-MM-DD`): год в датах показывается, только если он другой. */
   today: string;
@@ -745,9 +745,10 @@ export async function loadWinBack(
  */
 export async function guestWinBackCount(expectedVenue?: string): Promise<ActionResult<number>> {
   return actionResult(async () => {
-    const s = await scope(expectedVenue);
+    // Сначала право (кэш запроса): без него ни заведения, ни подсчёта не читаем.
     const perms = await getCachedPermissions();
     if (!perms.includes("crm.view_guest_details")) return 0;
+    const s = await scope(expectedVenue);
     const r = await s.db.rpc("crm_guest_win_back_count", { p_venue: s.venueId });
     if (r.error) throw Error(r.error.message);
     return typeof r.data === "number" ? r.data : 0;
@@ -775,7 +776,8 @@ export async function guestContactCommand(input: {
           action: z.enum(["contacted", "dnd_set", "dnd_clear"]),
           guest: z.string().uuid(),
           channel: z.enum(CONTACT_CHANNELS).nullable().optional(),
-          outcome: z.string().max(CONTACT_OUTCOME_MAX * 2).nullable().optional(),
+          // Как в базе: до 300 знаков после обрезки пробелов.
+          outcome: z.string().trim().max(CONTACT_OUTCOME_MAX).nullable().optional(),
           request: z.string().uuid(),
         })
         .strict(),
@@ -787,7 +789,7 @@ export async function guestContactCommand(input: {
       p_action: f.action,
       p_guest: f.guest,
       p_channel: contacted ? (f.channel ?? null) : null,
-      p_outcome: contacted ? f.outcome?.trim() || null : null,
+      p_outcome: contacted ? f.outcome || null : null,
       p_request: f.request,
     });
     if (r.error) throw Error(r.error.message);

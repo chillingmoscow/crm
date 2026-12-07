@@ -7,6 +7,7 @@ import {
   lastContactText,
   parseGuestRowExtras,
   parseGuestStatusCounts,
+  parseGuestTabsData,
   visitsYearText,
 } from "./win-back.ts";
 import { GUEST_TABS, GUEST_TAB_LABELS, guestIntervalShort, guestTab, guestTabQuery, isGuestStatusTab } from "./status.ts";
@@ -125,4 +126,13 @@ test("«Обычно»: раз в N дней", () => {
   assert.equal(guestIntervalShort(1.2), "Каждый день");
   assert.equal(guestIntervalShort(0.3), null);
   assert.equal(guestIntervalShort(null), null);
+});
+
+test("parseGuestTabsData: пороги из ответа, нет — null, мусор — по умолчанию", () => {
+  const d = parseGuestTabsData({ all: 5, rules: { newDays: 20, lostMinDays: 5000 } });
+  assert.equal(d.counts.all, 5);
+  assert.equal(d.rules?.newDays, 20);
+  assert.equal(d.rules?.lostMinDays, 90);
+  assert.equal(parseGuestTabsData({ all: 5 }).rules, null);
+  assert.equal(parseGuestTabsData(null).rules, null);
 });

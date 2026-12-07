@@ -84,6 +84,7 @@ import {
 import {
   GUEST_TABS,
   GUEST_TAB_LABELS,
+  type GuestStatusRules,
   guestTabExplanation,
   compactGuestStatusRules,
   fullGuestStatusRules,
@@ -221,6 +222,7 @@ export function GuestsClient({
   initial,
   initialTab,
   initialCounts,
+  initialStatusRules,
   phoneMatches: initialPhoneMatches = 0,
 }: {
   initial: GuestList;
@@ -228,6 +230,7 @@ export function GuestsClient({
   initialTab: GuestTab;
   /** Числа на вкладках; null — не узнали (вкладки без чисел). */
   initialCounts: GuestStatusCounts | null;
+  initialStatusRules: GuestStatusRules | null;
   phoneMatches?: number;
 }) {
   // Право на подробности не меняется, пока открыт список: набор столбцов — постоянная ссылка.
@@ -243,7 +246,8 @@ export function GuestsClient({
   });
   // Вкладка — в состоянии, в адрес пишется `history.replaceState` (без перехода Next).
   const [tab, setTab] = useState<GuestTab>(initialTab),
-    [counts, setCounts] = useState<GuestStatusCounts | null>(initialCounts);
+    [counts, setCounts] = useState<GuestStatusCounts | null>(initialCounts),
+    [tabRules, setTabRules] = useState<GuestStatusRules | null>(initialStatusRules);
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
     [regularFilter, setRegularFilter] = useState<YesNo>(""),
@@ -337,7 +341,10 @@ export function GuestsClient({
     const seq = ++countsSequence.current;
     try {
       const r = await loadGuestStatusCountsAction(initial.venueId);
-      if (r.ok && seq === countsSequence.current) setCounts(r.data);
+      if (r.ok && seq === countsSequence.current) {
+        setCounts(r.data.counts);
+        setTabRules(r.data.rules);
+      }
     } catch {
       // Нет связи — числа прежние, список сообщит об ошибке сам.
     }
@@ -493,7 +500,7 @@ export function GuestsClient({
     firstPage();
   };
   const hasFilters = !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter;
-  const tabExplanation = guestTabExplanation(tab);
+  const tabExplanation = guestTabExplanation(tab, tabRules ?? undefined);
   const isFiltered = hasFilters || !!st.search.trim();
   const resetConditions = () => {
     setGroup("");
@@ -965,8 +972,7 @@ export function GuestsClient({
         </Tabs>
       )}
       {!archived && tabExplanation && (
-        // Правила статусов заведения на этом экране не приходят (их читает только настройка владельца) —
-        // пояснение по значениям по умолчанию; полная справка — «?» в верхней панели.
+        // Пороги — действующие у заведения (приходят с числами вкладок); полная справка — «?» в верхней панели.
         <p className="text-sm text-muted-foreground">{tabExplanation}</p>
       )}
       <TableConditions

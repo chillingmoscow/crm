@@ -197,7 +197,8 @@ revoke all on function public.crm_guest_list(uuid,text,text,text,boolean,integer
 grant execute on function public.crm_guest_list(uuid,text,text,text,boolean,integer,integer,text,boolean,boolean,text,boolean,text[]) to authenticated;
 
 -- 3. Числа вкладок: живая база (как список без поиска и фильтров), статусы заведения и «Без
--- визитов». Сумма статусов и none = all по построению.
+-- визитов». Сумма статусов и none = all по построению. `rules` — действующие пороги статусов
+-- заведения (с подставленными значениями по умолчанию) для пояснений под вкладками.
 create or replace function public.crm_guest_status_counts(p_venue uuid) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);r jsonb;begin
@@ -205,7 +206,8 @@ declare a uuid:=private.crm_guest_scope(p_venue);r jsonb;begin
    'new',count(*)filter(where m.status='new'),'active',count(*)filter(where m.status='active'),
    'returned',count(*)filter(where m.status='returned'),'slowing',count(*)filter(where m.status='slowing'),
    'cooling',count(*)filter(where m.status='cooling'),'not_returned',count(*)filter(where m.status='not_returned'),
-   'lost',count(*)filter(where m.status='lost'),'one_time',count(*)filter(where m.status='one_time')) into r
+   'lost',count(*)filter(where m.status='lost'),'one_time',count(*)filter(where m.status='one_time'),
+   'rules',private.crm_guest_status_rules(p_venue)) into r
  from private.crm_guests g
  left join private.crm_guest_metrics m on m.venue_id=p_venue and m.guest_id=g.id and m.account_id=a and g.merged_into is null
  where g.account_id=a and g.archived_at is null;

@@ -89,8 +89,8 @@ declare x jsonb;k text;s bigint:=0;m uuid;begin
  m:=pg_temp.g('QA TAB archived none');update private.crm_guests set archived_at=now() where id=m;
  if pg_temp.names('{none}','name') is distinct from 'QA TAB w none,QA TAB x none,QA TAB y none,QA TAB z none' then raise exception 'FAIL: none tab %',pg_temp.names('{none}','name');end if;
  x:=public.crm_guest_status_counts(pg_temp.vb());
- if (select array_agg(j order by j) from jsonb_object_keys(x) j) is distinct from array['active','all','cooling','lost','new','none','not_returned','one_time','returned','slowing'] then raise exception 'FAIL: counts keys %',x;end if;
- for k in select jsonb_object_keys(x) loop
+ if (select array_agg(j order by j) from jsonb_object_keys(x) j) is distinct from array['active','all','cooling','lost','new','none','not_returned','one_time','returned','rules','slowing'] then raise exception 'FAIL: counts keys %',x;end if;
+ for k in select jsonb_object_keys(x-'rules') loop
   if jsonb_typeof(x->k)<>'number' then raise exception 'FAIL: count % not a number %',k,x;end if;
   if k<>'all' then s:=s+(x->>k)::bigint;end if;
  end loop;
@@ -169,7 +169,9 @@ declare c3 uuid:=pg_temp.gid('QA TAB c3');c2 uuid:=pg_temp.gid('QA TAB c2');r js
  if (private.crm_guest_status_rules(pg_temp.vb())->>'contactSnoozeDays')::int<>30 then raise exception 'FAIL: fixture snooze rule';end if;
  update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-30) where guest_id=c3;
  if pg_temp.row('QA TAB c3','{cooling}')->'quiet'<>'true' or pg_temp.names('{cooling}') is distinct from 'QA TAB c1,QA TAB c3,QA TAB c2' then raise exception 'FAIL: venue snooze rule %',pg_temp.names('{cooling}');end if;
+ if (public.crm_guest_status_counts(pg_temp.vb())->'rules'->>'contactSnoozeDays')::int<>30 or (public.crm_guest_status_counts(pg_temp.vb())->'rules'->>'newDays')::int<>30 then raise exception 'FAIL: counts rules %',public.crm_guest_status_counts(pg_temp.vb())->'rules';end if;
  delete from private.crm_guest_rules where venue_id=pg_temp.vb() and reason='QA tabs';
+ if (public.crm_guest_status_counts(pg_temp.vb())->'rules'->>'contactSnoozeDays')::int<>14 then raise exception 'FAIL: counts rules default';end if;
  update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-sn) where guest_id=c3;
  -- «Без визитов»: контакт — внизу вкладки.
  perform pg_temp.cmd('contacted',pg_temp.gid('QA TAB w none'),'telegram',null);

@@ -1,5 +1,5 @@
 import { mapBrief, type GuestBrief } from "../hall/map.ts";
-import { GUEST_TABS, type GuestTab } from "./status.ts";
+import { GUEST_TABS, fullGuestStatusRules, type GuestStatusRules, type GuestTab } from "./status.ts";
 
 /**
  * Работа с остывающими гостями на вкладках статусов страницы «Гости» (миграции 500, 506):
@@ -101,6 +101,18 @@ export function parseGuestRowExtras(raw: unknown): GuestRowExtras {
     quiet: r.quiet === true,
     lastContact: r.lastContact == null ? null : parseContact(r.lastContact),
     dnd: typeof r.dnd === "boolean" ? r.dnd : null,
+  };
+}
+
+/** Вкладки страницы: числа и действующие пороги статусов заведения (нет в ответе — null). */
+export type GuestTabsData = { counts: GuestStatusCounts; rules: GuestStatusRules | null };
+
+/** Ответ `crm_guest_status_counts` целиком: числа вкладок и пороги `rules`. */
+export function parseGuestTabsData(raw: unknown): GuestTabsData {
+  const r = obj(raw).rules;
+  return {
+    counts: parseGuestStatusCounts(raw),
+    rules: r && typeof r === "object" && !Array.isArray(r) ? fullGuestStatusRules(r as Record<string, unknown>) : null,
   };
 }
 

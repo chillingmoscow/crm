@@ -54,7 +54,8 @@ export default async function GuestsPage({
       key={data.venueId}
       initial={data}
       initialTab={tab}
-      initialCounts={counts.ok ? counts.data : null}
+      initialCounts={counts.ok ? counts.data.counts : null}
+      initialStatusRules={counts.ok ? counts.data.rules : null}
       phoneMatches={phoneMatches}
     />
   );

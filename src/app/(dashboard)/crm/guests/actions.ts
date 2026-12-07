@@ -32,9 +32,9 @@ import {
   CONTACT_CHANNELS,
   CONTACT_OUTCOME_MAX,
   parseGuestRowExtras,
-  parseGuestStatusCounts,
+  parseGuestTabsData,
   type ContactChannel,
-  type GuestStatusCounts,
+  type GuestTabsData,
 } from "@/lib/guests/win-back";
 function readValue<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
@@ -691,15 +691,15 @@ export async function mergeGuests(input: {
 // ── Вкладки статусов (миграции 500, 506) ─────────────────────────────
 
 /**
- * Числа на вкладках страницы «Гости»: вся живая база заведения, без поиска и фильтров.
+ * Числа и пороги статусов для вкладок страницы «Гости»: вся живая база заведения, без поиска и фильтров.
  * `expectedVenue` — заведение экрана.
  */
-export async function loadGuestStatusCounts(expectedVenue?: string): Promise<ActionResult<GuestStatusCounts>> {
+export async function loadGuestStatusCounts(expectedVenue?: string): Promise<ActionResult<GuestTabsData>> {
   return actionResult(async () => {
     const s = await scope(expectedVenue);
     const r = await s.db.rpc("crm_guest_status_counts", { p_venue: s.venueId });
     if (r.error) throw Error(r.error.message);
-    return parseGuestStatusCounts(r.data);
+    return parseGuestTabsData(r.data);
   }, "Не удалось посчитать гостей на вкладках");
 }
 /**

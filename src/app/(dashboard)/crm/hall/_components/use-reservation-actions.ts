@@ -12,7 +12,7 @@ import { lateNeedsChoice } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
-import { declineOrderMatch, reservationCommand } from "./hall-actions";
+import { declineOrderMatch, keepPaidTable, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { SeatedResult } from "./seat-popover";
 import { firstName, partyName } from "./table-card";
@@ -297,5 +297,18 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [hall, track]);
 
-  return { decline, arriving, arrive, lateAsk, finish, undo, requestFor, forget, cashierDialog };
+  /** «Стол рассчитан» — «Ещё сидят». */
+  const keepSeated = useCallback(async (r: HallDayReservation) => {
+    if (inFlight.current.has(r.id)) return;
+    track(r.id, true);
+    try {
+      await hall.apply(await keepPaidTable(r.id));
+    } catch (e) {
+      toast.error(errorText(e, "Не удалось сохранить ответ"));
+    } finally {
+      track(r.id, false);
+    }
+  }, [hall, track]);
+
+  return { keepSeated, decline, arriving, arrive, lateAsk, finish, undo, requestFor, forget, cashierDialog };
 }

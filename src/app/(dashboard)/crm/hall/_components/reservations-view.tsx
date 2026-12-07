@@ -86,6 +86,9 @@ type ListActions = {
   /** «Это он?» — «Да, пришёл» и «Нет». */
   arrive: (r: HallDayReservation) => void;
   decline: (r: HallDayReservation) => void;
+  /** «Стол рассчитан» — «Закрыть стол» и «Ещё сидят». */
+  close: (r: HallDayReservation) => void;
+  keep: (r: HallDayReservation) => void;
 };
 
 /**
@@ -194,7 +197,7 @@ function TablesCell({ r }: { r: ListRow }) {
 /** Статус и таймер сидящих — от часов экрана (`useHall`), обновляется раз в минуту. */
 function StatusCell({ r }: { r: ListRow }) {
   const { day, nowMin: screenNow, today, matches } = useHall();
-  const { sameDay, canAct, wide, arriving, arrive, decline } = useListActions();
+  const { sameDay, canAct, wide, arriving, arrive, decline, close, keep } = useListActions();
   const match = r.state === "booked" ? matches.get(r.id) : undefined;
   // Дата строки и «сейчас» в минутах её рабочего дня (часы экрана считаются от дня на экране).
   const date = r.listDate ?? day.businessDate;
@@ -204,6 +207,23 @@ function StatusCell({ r }: { r: ListRow }) {
   const seatedNow = r.state === "seated" && isToday;
   const over = seatedNow && !isCashRow(r) && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
+  if (seatedNow && r.paid) {
+    return (
+      <span className="block min-w-0 whitespace-normal" onClick={(e) => e.stopPropagation()}>
+        <span className="block text-[13px] font-medium leading-snug">Стол рассчитан. Закрыть?</span>
+        {canAct && wide && (
+          <span className="mt-1 flex flex-wrap gap-1">
+            <Button size="sm" variant="outline" className="h-7" status={arriving.has(r.id) ? "pending" : undefined} onClick={() => close(r)}>
+              Закрыть стол
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7" disabled={arriving.has(r.id)} onClick={() => keep(r)}>
+              Ещё сидят
+            </Button>
+          </span>
+        )}
+      </span>
+    );
+  }
   if (match) {
     return (
       <span className="block min-w-0 whitespace-normal" onClick={(e) => e.stopPropagation()}>
@@ -367,7 +387,7 @@ export function ReservationsView() {
   const { scope, day, today, isToday, isPast, selectedReservationId, selectReservation, period, periodState, hallIds } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arriving, arrive, decline, finish, lateAsk, cashierDialog } = useReservationActions();
+  const { arriving, arrive, decline, keepSeated, finish, lateAsk, cashierDialog } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
@@ -420,8 +440,10 @@ export function ReservationsView() {
       wide, canAct, arriving, tablesOf, menuFor, sameDay,
       arrive: (r: HallDayReservation) => void arrive(r, tablesOf(r), undefined, true),
       decline: (r: HallDayReservation) => void decline(r),
+      close: (r: HallDayReservation) => void finish(r, tablesOf(r)),
+      keep: (r: HallDayReservation) => void keepSeated(r),
     }),
-    [wide, canAct, arriving, tablesOf, menuFor, sameDay, arrive, decline],
+    [wide, canAct, arriving, tablesOf, menuFor, sameDay, arrive, decline, finish, keepSeated],
   );
 
   const rowSelection = useMemo<RowSelectionState>(

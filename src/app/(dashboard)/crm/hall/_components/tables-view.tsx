@@ -94,7 +94,7 @@ export function TablesView() {
   // Подсветка стола — общая (`hall.flashTable`): её ставят и действия из мини-карточки.
   const highlight = hall.flashTable;
 
-  const { arriving, arrive, decline, finish, lateAsk, undo, cashierDialog } = useReservationActions();
+  const { arriving, arrive, decline, keepSeated, finish, lateAsk, undo, cashierDialog } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   const passMark = usePassMark();
@@ -251,6 +251,8 @@ export function TablesView() {
                   drag={drag.cardDrag(t, model.main && isCashRow(model.main) ? { ...model, main: null } : model)}
                   match={model.main ? hall.matches.get(model.main.id) ?? null : null}
                   onDecline={(r) => void decline(r)}
+                  onClose={(r) => void finish(r, [t])}
+                  onKeep={(r) => void keepSeated(r)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
                   pass={pass}

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { LateArrivalDialog, type LateArrivalAsk } from "@/app/(dashboard)/crm/hall/_components/late-arrival-dialog";
-import { ackHallAlert, loadHallAlerts, seatFromAlert } from "@/app/(dashboard)/station/actions";
+import { ackHallAlert, finishFromAlert, loadHallAlerts, seatFromAlert } from "@/app/(dashboard)/station/actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { errorText } from "@/lib/actions/error-text";
 import { deploySafe } from "@/lib/deploy/client";
@@ -16,10 +16,12 @@ import {
   hideAcked,
   hookahAlertItems,
   orderMatchText,
+  paidAlertText,
   serverClockOffset,
   stationSeatErrorText,
   type HallAlerts,
   type OrderMatchAlert,
+  type PaidAlert,
 } from "@/lib/hall/alerts";
 import { firstWord } from "@/lib/hall/guest-name";
 import { lateNeedsChoice } from "@/lib/hall/status";
@@ -41,6 +43,10 @@ const declineMatch = deploySafe(async (m: OrderMatchAlert) =>
 /** «Да, посадить»: обычная посадка резерва. */
 const seatMatch = deploySafe(async (m: OrderMatchAlert, late: boolean | undefined) => unwrapAction(await seatFromAlert(m, late)));
 
+/** «Стол рассчитан»: «Закрыть стол» и «Ещё сидят». */
+const closePaid = deploySafe(async (a: PaidAlert) => unwrapAction(await finishFromAlert(a)));
+const keepPaid = deploySafe(async (a: PaidAlert) => unwrapAction(await ackHallAlert(a.reservationId, "paid")));
+
 const matchKey = (m: OrderMatchAlert) => hallAlertKey("order_match", m.reservationId, m.orderId);
 
 /** «HH:MM» → минуты дня (для текста окна опоздания). */
@@ -49,7 +55,7 @@ function clockMin(time: string): number {
   return (h || 0) * 60 + (m || 0);
 }
 
-const EMPTY: HallAlerts = { hookah: [], matches: [], now: null };
+const EMPTY: HallAlerts = { hookah: [], matches: [], paid: [], now: null };
 
 /**
  * Напоминания станции из «Резервов» — карточки стопкой в правом нижнем углу, над
@@ -170,6 +176,22 @@ export function StationHallAlerts({
     setFlag(setPending, key, false);
   };
 
+  /** Ответ на «стол рассчитан»: карточка уходит сразу, при ошибке возвращается с текстом. */
+  const answerPaid = async (a: PaidAlert, run: (a: PaidAlert) => Promise<unknown>, fallback: string) => {
+    const key = hallAlertKey("paid", a.reservationId);
+    setFlag(setPending, key, true);
+    clearError(key);
+    try {
+      await run(a);
+      setAlerts((x) => ({ ...x, paid: x.paid.filter((p) => p.reservationId !== a.reservationId) }));
+      void reload();
+    } catch (e) {
+      setErrors((prev) => ({ ...prev, [key]: stationSeatErrorText(errorText(e, fallback)) }));
+      void reload();
+    }
+    setFlag(setPending, key, false);
+  };
+
   /** Посадка; `late` — ответ на вопрос об опоздании (без вопроса — не передаётся). */
   const seat = async (m: OrderMatchAlert, late: boolean | undefined): Promise<boolean> => {
     const key = matchKey(m);
@@ -239,7 +261,7 @@ export function StationHallAlerts({
   const shown = visible.hookah;
   const matches = visible.matches;
   const dialog = <LateArrivalDialog ask={lateAsk} />;
-  if (hidden || (shown.length === 0 && matches.length === 0)) return dialog;
+  if (hidden || (shown.length === 0 && matches.length === 0 && visible.paid.length === 0)) return dialog;
 
   return (
     <>
@@ -268,6 +290,33 @@ export function StationHallAlerts({
                   </Button>
                   <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void decline(m)}>
                     Нет
+                  </Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+        {visible.paid.map((a) => {
+          const error = errors[hallAlertKey("paid", a.reservationId)];
+          return (
+            <li
+              key={`paid:${a.reservationId}`}
+              role="status"
+              className="motion-float-up pointer-events-auto rounded-lg border bg-card p-3 shadow-md lg:p-4"
+            >
+              <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <ReceiptText className="size-3.5 shrink-0 text-brand" aria-hidden />
+                Оплачено на кассе
+              </p>
+              <p className="mt-1.5 text-[13px] leading-snug lg:text-sm">{paidAlertText(a)}</p>
+              {error && <p className="mt-1 text-xs text-destructive lg:mt-1.5">{error}</p>}
+              {canAck && (
+                <div className="mt-2.5 flex gap-2 lg:mt-3">
+                  <Button type="button" size="sm" onClick={() => void answerPaid(a, closePaid, "Не удалось закрыть стол")}>
+                    Закрыть стол
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void answerPaid(a, keepPaid, "Не удалось отметить")}>
+                    Ещё сидят
                   </Button>
                 </div>
               )}

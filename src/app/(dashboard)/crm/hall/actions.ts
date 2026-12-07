@@ -446,6 +446,17 @@ export async function cashSeat(
   }, "Не удалось сохранить посадку");
 }
 
+/** «Стол рассчитан» — «Ещё сидят»: вопрос уходит на всех экранах до следующего оплаченного чека. */
+export async function keepPaidTable(reservationId: string): Promise<ActionResult> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { error } = await asLooseDb(supabase).rpc("crm_hall_alert_ack", {
+      p_venue: venueId, p_reservation: z.string().uuid().parse(reservationId), p_kind: "paid", p_order: null,
+    });
+    if (error) throw new Error(error.message);
+  }, "Не удалось сохранить ответ");
+}
+
 /** «Это он?» — «Нет»: подсказка по этому заказу уходит на всех экранах. */
 export async function declineOrderMatch(reservationId: string, orderId: number): Promise<ActionResult> {
   return actionResult(async () => {

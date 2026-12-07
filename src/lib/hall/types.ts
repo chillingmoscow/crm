@@ -61,6 +61,8 @@ export type HallReservation = {
   cashResolved?: boolean;
   /** Посадка сделана из чека кассы (миграция 505). */
   fromCash?: boolean;
+  /** Чеки компании на кассе оплачены, а стол не закрыт (миграция 510). */
+  paid?: boolean;
   channel: Channel;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];

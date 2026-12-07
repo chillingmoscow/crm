@@ -132,6 +132,8 @@ export function TableCard({
   nowMin,
   match = null,
   onDecline,
+  onClose,
+  onKeep,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -175,6 +177,9 @@ export function TableCard({
   /** «Это он?»: на столе ждущего резерва открылся заказ. */
   match?: { openedMin: number | null } | null;
   onDecline?: (r: HallDayReservation) => void;
+  /** «Стол рассчитан. Закрыть?» — «Закрыть стол» и «Ещё сидят». */
+  onClose?: (r: HallDayReservation) => void;
+  onKeep?: (r: HallDayReservation) => void;
 }) {
   const { kind, main, following } = model;
   // «Занят по кассе» по резервам свободен: нажимается и сажает так же (с предупреждением).
@@ -260,7 +265,20 @@ export function TableCard({
     );
   }
   const asking = (kind === "waiting" || kind === "soon") && main && match !== null && model.others.length === 0;
-  if (asking && canAct) {
+  // Компаний за столом несколько — спрашивают «Список» и станция: кнопке карточки некого назвать.
+  const paid = isToday && main?.state === "seated" && main.paid === true && model.others.length === 0;
+  if (paid && canAct) {
+    action = (
+      <>
+        <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onClose?.(main))}>
+          Закрыть стол
+        </Button>
+        <Button size="sm" variant="ghost" className="ml-1 h-8 shrink-0" disabled={arriving} onClick={stop(() => onKeep?.(main))}>
+          Ещё сидят
+        </Button>
+      </>
+    );
+  } else if (asking && canAct) {
     action = (
       <>
         <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
@@ -369,12 +387,12 @@ export function TableCard({
             model={model}
             onOpen={openName}
             reason={table.closedReason}
-            question={asking ? `На кассе открыт заказ${match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?` : null}
+            question={paid ? "Стол рассчитан. Закрыть?" : asking ? `На кассе открыт заказ${match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?` : null}
           />
         )}
       </div>
 
-      <CardFooter info={asking && canAct ? null : info} infoKey={infoKey} action={action} quiet={free} />
+      <CardFooter info={(asking || paid) && canAct ? null : info} infoKey={infoKey} action={action} quiet={free} />
       {shown && <DropOverlay {...shown} />}
     </div>
   );

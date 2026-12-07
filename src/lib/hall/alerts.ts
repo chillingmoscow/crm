@@ -42,16 +42,25 @@ export type OrderMatchAlert = {
   tableCode: string;
 };
 
+/** «Стол рассчитан» (миграция 510): чеки компании оплачены, стол ещё не закрыт. */
+export type PaidAlert = {
+  reservationId: string;
+  revision: number;
+  guest: string | null;
+  tables: string[];
+};
+
 export type HallAlerts = {
   hookah: HookahAlert[];
   matches: OrderMatchAlert[];
+  paid: PaidAlert[];
   /** «Сейчас» базы на момент ответа (ISO) — опоздание считается по нему, не по часам устройства. */
   now: string | null;
 };
 
-export type HallAlertKind = "hookah" | "order_match";
+export type HallAlertKind = "hookah" | "order_match" | "paid";
 
-const EMPTY: HallAlerts = { hookah: [], matches: [], now: null };
+const EMPTY: HallAlerts = { hookah: [], matches: [], paid: [], now: null };
 
 function obj(x: unknown): Record<string, unknown> | null {
   return x && typeof x === "object" && !Array.isArray(x) ? (x as Record<string, unknown>) : null;
@@ -91,7 +100,14 @@ export function parseHallAlerts(raw: unknown): HallAlerts {
       reservationId, revision, orderId, guest: str(a.guest), gender, time, startsAt, tables: strings(a.tables), tableCode,
     });
   }
-  return { hookah, matches, now: str(o.now) };
+  const paid: PaidAlert[] = [];
+  for (const a of list(o.paid)) {
+    const reservationId = str(a.reservationId);
+    const revision = typeof a.revision === "number" && Number.isSafeInteger(a.revision) ? a.revision : null;
+    if (!reservationId || revision === null) continue;
+    paid.push({ reservationId, revision, guest: str(a.guest), tables: strings(a.tables) });
+  }
+  return { hookah, matches, paid, now: str(o.now) };
 }
 
 
@@ -119,6 +135,13 @@ export function orderMatchText(m: Pick<OrderMatchAlert, "guest" | "gender" | "ti
   return `Похоже, ${who} (резерв на ${m.time}, стол ${m.tableCode})?`;
 }
 
+/** «Стол 5 рассчитан (Алексей). Закрыть?» — имя различает компании за одним столом. */
+export function paidAlertText(a: Pick<PaidAlert, "guest" | "tables">): string {
+  const name = firstWord(a.guest);
+  const where = a.tables.length > 1 ? `Столы ${a.tables.join(", ")} рассчитаны` : `Стол ${a.tables[0] ?? ""} рассчитан`;
+  return `${where}${name ? ` (${name})` : ""}. Закрыть?`;
+}
+
 /** Ключ напоминания: вид, резерв и заказ. */
 export function hallAlertKey(kind: HallAlertKind, reservationId: string, orderId?: number | null): string {
   return orderId == null ? `${kind}:${reservationId}` : `${kind}:${reservationId}:${orderId}`;
@@ -134,6 +157,7 @@ export function hideAcked(alerts: HallAlerts, hidden: ReadonlySet<string>): Hall
     ...alerts,
     hookah: alerts.hookah.filter((a) => !hidden.has(hallAlertKey("hookah", a.reservationId))),
     matches: alerts.matches.filter((a) => !hidden.has(hallAlertKey("order_match", a.reservationId, a.orderId))),
+    paid: alerts.paid.filter((a) => !hidden.has(hallAlertKey("paid", a.reservationId))),
   };
 }
 

@@ -252,11 +252,14 @@ export function GuestsClient({
     [filtersOpen, setFiltersOpen] = useState(false),
     // Сколько гостей в разделе без условий: счётчик у заголовка «N из M».
     // Сервер считает только выборку, поэтому запоминаем ответ без условий.
-    [baseTotal, setBaseTotal] = useState<{ active?: number; archive?: number }>({
-      active: initial.total,
-    });
+    // Первая страница пришла с вкладки из адреса: без условий это число всех — только на «Все».
+    [baseTotal, setBaseTotal] = useState<{ active?: number; archive?: number }>(
+      initialTab === "all" ? { active: initial.total } : {},
+    );
   // В архиве вкладок нет: список — как на «Все».
   const shownTab: GuestTab = archived ? "all" : tab;
+  // Вкладка выбрана (выбор сортировки), а строки на экране — ещё прежней вкладки, пока не
+  // пришёл ответ: столбцы, приглушение и пустое состояние — по вкладке строк (`dataTab`).
   const statusTab = isGuestStatusTab(shownTab);
   const tabQuery = useMemo(() => guestTabQuery(shownTab), [shownTab]);
   // Сервер сортирует по одному полю; пусто — сортировка вкладки по умолчанию («по вниманию»
@@ -297,6 +300,7 @@ export function GuestsClient({
     ],
   );
   const [data, setData] = useState(initial),
+    [dataTab, setDataTab] = useState<GuestTab>(initialTab),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
@@ -377,6 +381,7 @@ export function GuestsClient({
         const next = await loadGuests(f, initial.venueId);
         if (seq === listSequence.current) {
           setData(next);
+          setDataTab(f.archived ? "all" : ((f.status?.[0] as GuestTab | undefined) ?? "all"));
           setError("");
           if (!f.search.trim() && !f.group && !f.birthday && f.regular == null && !f.absent && f.hasNotes == null && !f.status?.length)
             setBaseTotal((old) => ({
@@ -512,6 +517,8 @@ export function GuestsClient({
     setTab(next);
     st.setSorting([]);
     firstPage();
+    // Список прежней вкладки приглушён сразу, а не через 250 мс до запроса.
+    setLoading(true);
     const url = new URL(window.location.href);
     if (next === "all") url.searchParams.delete("tab");
     else url.searchParams.set("tab", next);
@@ -819,9 +826,12 @@ export function GuestsClient({
     getRowId: (g) => g.id,
     getCoreRowModel: getCoreRowModel(),
   });
-  const table = statusTab ? statusTable : allTable;
-  const columnState = statusTab ? stStatus : st;
-  const tableLabels: Record<string, string> = statusTab ? statusTabLabels : labels;
+  const rowsStatusTab = isGuestStatusTab(dataTab);
+  const table = rowsStatusTab ? statusTable : allTable;
+  const columnState = rowsStatusTab ? stStatus : st;
+  const tableLabels: Record<string, string> = rowsStatusTab ? statusTabLabels : labels;
+  // Сортировки вкладки: на вкладке статуса — только её столбцы («по вниманию» — без выбора, это умолчание).
+  const tabSortFields: readonly string[] = statusTab ? statusTabSortable : sortFields;
   // Счётчик у заголовка: всего в разделе — на вкладке её число (база без поиска и фильтров).
   const base = archived
     ? baseTotal.archive
@@ -864,7 +874,7 @@ export function GuestsClient({
                 <TableSortPicker
                   sorting={st.sorting}
                   onChange={changeSorting}
-                  fields={sortFields}
+                  fields={tabSortFields as SortKey[]}
                   labels={labels}
                 />
               ),
@@ -958,7 +968,7 @@ export function GuestsClient({
         hasFilters={hasFilters}
         sorting={st.sorting}
         onSortingChange={changeSorting}
-        sortFields={sortFields}
+        sortFields={tabSortFields as SortKey[]}
         sortLabels={labels}
         search={st.search}
         onSearchClear={() => {
@@ -1064,7 +1074,9 @@ export function GuestsClient({
         </div>
       )}
       {data.rows.length === 0 ? (
-        isFiltered ? (
+        // Пока идёт запрос (смена вкладки, условия), пустое состояние прежнего ответа приглушено.
+        <div aria-busy={loading} className={cn("transition-opacity duration-200", loading && "opacity-60")}>
+        {isFiltered ? (
           <EmptyState
             icon={SearchX}
             title="Гости не найдены"
@@ -1075,11 +1087,18 @@ export function GuestsClient({
               </Button>
             }
           />
-        ) : shownTab !== "all" ? (
+        ) : dataTab === "none" ? (
           <EmptyState
             icon={HeartHandshake}
             illustration="empty"
-            title={`«${GUEST_TAB_LABELS[shownTab]}» — никого`}
+            title="Гостей без визитов нет"
+            description="У каждого гостя в базе есть визит в этом заведении — по чеку или резерву"
+          />
+        ) : dataTab !== "all" ? (
+          <EmptyState
+            icon={HeartHandshake}
+            illustration="empty"
+            title={`«${GUEST_TAB_LABELS[dataTab]}» — никого`}
             description="Гости попадают на вкладку сами, по своим визитам в этом заведении"
           />
         ) : archived ? (
@@ -1112,7 +1131,8 @@ export function GuestsClient({
               ) : undefined
             }
           />
-        )
+        )}
+        </div>
       ) : (
         <>
           <div
@@ -1124,18 +1144,18 @@ export function GuestsClient({
           >
             <DataTable
               table={table}
-              label={archived ? "Гости в архиве" : shownTab === "all" ? "Гости" : GUEST_TAB_LABELS[shownTab]}
+              label={archived ? "Гости в архиве" : dataTab === "all" ? "Гости" : GUEST_TAB_LABELS[dataTab]}
               labels={tableLabels}
               onColumnSizingChange={columnState.setColumnSizing}
               sorting={st.sorting}
               onSortingChange={changeSorting}
-              sortable={statusTab ? statusTabSortable : sortFields}
+              sortable={rowsStatusTab ? statusTabSortable : sortFields}
               // Меню строки видно и при горизонтальной прокрутке широкого списка.
               stickyControls={initial.canDetails}
-              numeric={statusTab ? ["visits", "avgCheck"] : ["discount", "checks", "visits"]}
+              numeric={rowsStatusTab ? ["visits", "avgCheck"] : ["discount", "checks", "visits"]}
               onRowClick={(row) => router.push(guestHref(row.original.id))}
               // «Тихие» (недавний контакт или «Не беспокоить») стоят внизу вкладки — приглушённо.
-              rowClassName={statusTab ? (row) => (row.original.quiet ? "text-muted-foreground" : undefined) : undefined}
+              rowClassName={rowsStatusTab ? (row) => (row.original.quiet ? "text-muted-foreground" : undefined) : undefined}
               empty={null}
               mobile={{
                 label: "Карточки гостей",

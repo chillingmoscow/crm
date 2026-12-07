@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BellOff, PhoneCall } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -128,6 +128,11 @@ export function useGuestContactActions({
   const [dnd, setDnd] = useState<{ guestId: string; name: string; request: string } | null>(null);
   const [dndBusy, setDndBusy] = useState(false);
   const [dndError, setDndError] = useState<string | null>(null);
+  // Имена в заголовках держатся, пока окна закрываются (анимация), а не мигают пустыми.
+  const contactName = useRef("");
+  if (contact) contactName.current = contact.name;
+  const dndName = useRef("");
+  if (dnd) dndName.current = dnd.name;
   const askDnd = (g: ContactGuest) => {
     setDndError(null);
     setDnd({ guestId: g.id, name: g.name, request: randomUuid() });
@@ -164,7 +169,7 @@ export function useGuestContactActions({
             <DialogIcon tone="default" icon={PhoneCall} />
             <DialogTitle>Связались с гостем</DialogTitle>
             <DialogDescription className="break-words">
-              {contact?.name}. На вкладке статуса гость опустится вниз с пометкой, пока не пройдёт
+              {contactName.current}. На вкладке статуса гость опустится вниз с пометкой, пока не пройдёт
               срок или он не придёт
             </DialogDescription>
           </DialogHeader>
@@ -226,7 +231,7 @@ export function useGuestContactActions({
             setDndError(null);
           }
         }}
-        title={`Не беспокоить гостя «${dnd?.name ?? ""}»?`}
+        title={`Не беспокоить гостя «${dndName.current}»?`}
         description="Во всех заведениях гость будет внизу вкладок статусов с пометкой, контакты с ним не отмечают. Снять отметку можно в карточке гостя"
         confirmLabel="Не беспокоить"
         pendingLabel="Сохраняем…"

@@ -123,7 +123,7 @@ export const statusTabLabels: Record<StatusColKey, string> = {
   rhythm: "Обычно",
   lastVisit: "Последний визит",
   taste: "Любит",
-  avgCheck: "Средний чек за год",
+  avgCheck: "Средний чек",
   actions: "Действия",
 };
 /** Сортировка кликом по заголовку на вкладке статуса (id столбца = ключ сортировки). */
@@ -131,15 +131,17 @@ export const statusTabSortable = ["name", "visits", "lastVisit"] as const;
 
 /** Столбцы вкладки статуса для `useTableState`; «Телефон» — только с правом на подробности. */
 const statusTabStateColumns = [
+  // Сумма с меню строки (56) — около 1100 px: при 1440 столбцы не сжимаются и заголовки
+  // не режутся. Минимум столбца — не уже своего заголовка со значком сортировки.
   { id: "photo", defaultSize: 72 },
-  { id: "name", defaultSize: 240 },
-  { id: "phone", defaultSize: 180 },
-  { id: "status", defaultSize: 170 },
-  { id: "visits", defaultSize: 110 },
-  { id: "rhythm", defaultSize: 150 },
-  { id: "lastVisit", defaultSize: 150 },
-  { id: "taste", defaultSize: 220 },
-  { id: "avgCheck", defaultSize: 150 },
+  { id: "name", defaultSize: 140 },
+  { id: "phone", defaultSize: 170 },
+  { id: "status", defaultSize: 115 },
+  { id: "visits", defaultSize: 100 },
+  { id: "rhythm", defaultSize: 90 },
+  { id: "lastVisit", defaultSize: 155 },
+  { id: "taste", defaultSize: 90 },
+  { id: "avgCheck", defaultSize: 110 },
 ];
 // Меню строки («actions») — служебный столбец: в настройке столбцов его нет, таблица ставит его последним.
 export const statusTabColumnsWithDetails = statusTabStateColumns;
@@ -165,8 +167,8 @@ export function statusTabColumns({
     {
       id: "name",
       header: statusTabLabels.name,
-      size: 240,
-      minSize: 150,
+      size: 140,
+      minSize: 140,
       enableHiding: false,
       cell: ({ row }) => <GuestNameCell g={row.original} today={today} />,
     },
@@ -175,7 +177,7 @@ export function statusTabColumns({
           {
             id: "phone",
             header: statusTabLabels.phone,
-            size: 180,
+            size: 170,
             minSize: 170,
             cell: ({ row }) =>
               row.original.phone ? (
@@ -195,29 +197,29 @@ export function statusTabColumns({
     {
       id: "status",
       header: statusTabLabels.status,
-      size: 170,
+      size: 115,
       minSize: 110,
       cell: ({ row }) => <GuestStatusCell g={row.original} today={today} />,
     },
     {
       id: "visits",
       header: statusTabLabels.visits,
-      size: 110,
-      minSize: 90,
+      size: 100,
+      minSize: 100,
       cell: ({ row }) => <GuestVisitsCell g={row.original} />,
     },
     {
       id: "rhythm",
       header: statusTabLabels.rhythm,
-      size: 150,
-      minSize: 100,
+      size: 90,
+      minSize: 80,
       cell: ({ row }) => guestIntervalShort(row.original.intervalDays) ?? EMPTY,
     },
     {
       id: "lastVisit",
       header: statusTabLabels.lastVisit,
-      size: 150,
-      minSize: 120,
+      size: 155,
+      minSize: 152,
       cell: ({ row }) => {
         const value = formatDateCell(row.original.lastVisitAt);
         return value ? <span className="tabular-nums">{value}</span> : EMPTY;
@@ -226,8 +228,8 @@ export function statusTabColumns({
     {
       id: "taste",
       header: statusTabLabels.taste,
-      size: 220,
-      minSize: 100,
+      size: 90,
+      minSize: 80,
       cell: ({ row }) => {
         const brief = row.original.brief;
         const loves = brief?.loves.length ? brief.loves.join(", ") : null;
@@ -244,7 +246,7 @@ export function statusTabColumns({
     {
       id: "avgCheck",
       header: statusTabLabels.avgCheck,
-      size: 150,
+      size: 110,
       minSize: 110,
       cell: ({ row }) => (row.original.avgCheck12m != null ? formatRub(row.original.avgCheck12m) : EMPTY),
     },

@@ -62,4 +62,5 @@ export function prefetchHallGuest(venueId: string, guestId: string) {
 export const reservationPass = track(deploySafe(server.reservationPass));
 export const reservationHookah = track(deploySafe(server.reservationHookah));
 export const deleteReservation = track(deploySafe(server.deleteReservation));
+export const correctReservation = track(deploySafe(server.correctReservation));
 export const reservationDeletePreview = track(server.reservationDeletePreview);

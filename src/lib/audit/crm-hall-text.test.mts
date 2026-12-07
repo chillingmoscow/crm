@@ -257,3 +257,24 @@ test("удаление резерва: гость, день, часы и сто�
     assert.ok(read(`supabase/migrations/${file}`).includes("'crm.reservation.deleted'"), `${file} не пишет crm.reservation.deleted`);
   }
 });
+
+test("разбор забытого резерва по кассе и исправление", () => {
+  const d = { guest: "Анастасия", date: "2026-12-01", start: "19:00", tables: ["8"], arrived: "19:10", left: "21:00" };
+  assert.deepEqual(reservationPhrase("crm.reservation.cash_came", d), {
+    text: "резерв закрыт по кассе: гости пришли",
+    lines: ["Рабочий день 01.12", "Стол 8, с 19:10 до 21:00"],
+  });
+  assert.deepEqual(reservationPhrase("crm.reservation.cash_absent", d), {
+    text: "резерв закрыт по кассе: гости не пришли (в неявки гостя не идёт)",
+    lines: ["Рабочий день 01.12"],
+  });
+  assert.equal(reservationPhrase("crm.reservation.corrected", { ...d, came: false }).text, "исправил(а): гости не приходили");
+  assert.deepEqual(reservationPhrase("crm.reservation.corrected", { ...d, came: true }), {
+    text: "исправил(а): гости приходили",
+    lines: ["Рабочий день 01.12", "Стол 8, с 19:10 до 21:00"],
+  });
+  for (const code of ["cash_came", "cash_absent", "corrected"]) {
+    assert.ok(CRM_HALL_AUDIT_CODES.includes(`crm.reservation.${code}`));
+    assert.ok(read("supabase/migrations/504_hall_forgotten_by_cash.sql").includes(`'crm.reservation.${code}'`));
+  }
+});

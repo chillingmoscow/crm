@@ -57,6 +57,8 @@ export type HallReservation = {
   finishedMin: number | null;
   /** Стол закрыт автоматически в конце рабочего дня (миграция 453): время ухода — закрытие заведения. */
   autoFinished?: boolean;
+  /** Исход забытого резерва заполнен по чекам кассы (миграция 504). */
+  cashResolved?: boolean;
   channel: Channel;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];

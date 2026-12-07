@@ -81,3 +81,8 @@ test("done toggle: count in brackets", () => {
   // Включён, а показывать нечего — без «(0)».
   assert.equal(doneToggleLabel(0), "Завершены и отмены");
 });
+
+test("badge: no-show filled in by the cash register is marked", () => {
+  const r = res({ state: "no_show", cashResolved: true });
+  assert.equal(reservationBadge(r, [r], 0, false, true).label, "Не пришли (автоматически)");
+});

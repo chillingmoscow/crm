@@ -30,7 +30,7 @@ export function visitStatus(v: GuestVisit, today: string | null): { label: strin
     case "seated":
       return { label: "В зале", tone: "accent" };
     case "no_show":
-      return { label: "Не пришли", tone: "danger" };
+      return v.cashResolved ? { label: "Не пришли (автоматически)", tone: "neutral" } : { label: "Не пришли", tone: "danger" };
     case "cancelled":
       return { label: "Отменён", tone: "neutral" };
     default:

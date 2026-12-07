@@ -98,3 +98,12 @@ test("months: группы по рабочей дате, свежие первы
   assert.deepEqual(g.map((x) => x.title), ["Декабрь 2026", "Ноябрь 2026", "Октябрь 2026"]);
   assert.equal(g[1].visits.length, 3);
 });
+
+test("неявка, заполненная кассой, гостю не считается", () => {
+  const data = parseGuestVisits({ canView: true, visits: [
+    { id: "a", state: "no_show", cashResolved: true },
+    { id: "b", state: "no_show" },
+  ] });
+  assert.equal(data.visits[0].cashResolved, true);
+  assert.deepEqual(filterVisits(data.visits, "no_show", null).map((v) => v.id), ["b"]);
+});

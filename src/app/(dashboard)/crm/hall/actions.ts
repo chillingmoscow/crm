@@ -338,6 +338,35 @@ export async function reservationHookah(id: string, handed: boolean): Promise<Ac
   }, "Не удалось сохранить отметку кальяна");
 }
 
+/**
+ * «Гости приходили» / «Гости не приходили» у резерва, заполненного по кассе (право менять
+ * резервы, 7 рабочих дней). Проверки и журнал — в базе (`crm_reservation_correct`).
+ */
+export async function correctReservation(
+  id: string,
+  revision: number,
+  came: boolean,
+  input: { tableIds?: string[]; arrivedAt?: string; finishedAt?: string },
+): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const rid = z.string().uuid("Резерв недоступен. Обновите экран").parse(id);
+    const rev = z.number().int().parse(revision);
+    const did = z.boolean().parse(came);
+    const data = z.object({
+      tableIds: z.array(z.string().uuid()).min(1).max(20),
+      arrivedAt: z.string().datetime({ offset: true }),
+      finishedAt: z.string().datetime({ offset: true }),
+    });
+    const body = did ? data.parse(input) : {};
+    const { supabase, venueId } = await activeVenue();
+    const res = await asLooseDb(supabase).rpc("crm_reservation_correct", {
+      p_venue: venueId, p_id: rid, p_revision: rev, p_came: did, p_input: body,
+    });
+    if (res.error) throw new Error(res.error.message);
+    return z.object({ id: z.string(), revision: z.number().int() }).parse(res.data);
+  }, "Не удалось исправить резерв");
+}
+
 /** Что удалится вместе с резервом: заметки к нему и гость, которого создал сам резерв (миграция 484). */
 export async function reservationDeletePreview(id: string): Promise<ActionResult<{ notes: number; guestDeletable: boolean }>> {
   return actionResult(async () => {

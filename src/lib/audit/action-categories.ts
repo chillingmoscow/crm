@@ -127,6 +127,10 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Пропуск на парковку у резерва (`crm.reservation.pass_ordered` / `pass_cleared`).
     ".pass_ordered",
     ".pass_cleared",
+    // Забытый резерв по кассе и исправление (`crm.reservation.cash_*` / `corrected`).
+    ".cash_came",
+    ".cash_absent",
+    ".corrected",
     // Рабочая станция: блокировка, вход и выход, 5 неверных ПИНов (`org.workstation.*`).
     ".blocked",
     ".login",

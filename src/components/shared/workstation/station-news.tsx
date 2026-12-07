@@ -28,7 +28,8 @@ const today = () => new Date().toLocaleDateString("en-CA");
 /** Отметка просмотра. Не записалась — окно покажется ещё раз, работе это не мешает. */
 function mark(ids: string[], event: "shown" | "done") {
   void createClient()
-    .rpc("station_news_mark", { p_ids: ids, p_event: event })
+    // База берёт не больше 50 за раз; ids идут по порядку выхода — оставляем свежие.
+    .rpc("station_news_mark", { p_ids: ids.slice(-50), p_event: event })
     .then(({ error }) => {
       if (error) console.warn("station_news_mark", error.message);
     });
@@ -45,7 +46,7 @@ export function StationNews({ request, onCheckIn }: { request: number; onCheckIn
   const [open, setOpen] = useState(false);
   const due = useRef<boolean | null>(null);
   const handled = useRef(request);
-  const touchX = useRef<number | null>(null);
+  const touch = useRef<{ x: number; y: number } | null>(null);
 
   const show = useCallback((deck: NewsDeck, fromMenu: boolean) => {
     setShown({ deck, index: 0, fromMenu });
@@ -127,10 +128,13 @@ export function StationNews({ request, onCheckIn }: { request: number; onCheckIn
     else if (e.key === "ArrowLeft") go(index - 1);
   };
   const onTouchEnd = (e: TouchEvent) => {
-    if (touchX.current === null) return;
-    const dx = e.changedTouches[0].clientX - touchX.current;
-    touchX.current = null;
-    if (Math.abs(dx) >= SWIPE_PX) go(index + (dx < 0 ? 1 : -1));
+    const from = touch.current;
+    if (!from) return;
+    touch.current = null;
+    const dx = e.changedTouches[0].clientX - from.x;
+    const dy = e.changedTouches[0].clientY - from.y;
+    // Прокрутка текста с уводом вбок — не листание.
+    if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(dy) * 1.5) go(index + (dx < 0 ? 1 : -1));
   };
 
   return (
@@ -146,7 +150,7 @@ export function StationNews({ request, onCheckIn }: { request: number; onCheckIn
           key={index}
           className="motion-step-in -mx-1 min-h-0 flex-1 overflow-y-auto px-1"
           onTouchStart={(e) => {
-            touchX.current = e.touches[0].clientX;
+            touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
           }}
           onTouchEnd={onTouchEnd}
         >

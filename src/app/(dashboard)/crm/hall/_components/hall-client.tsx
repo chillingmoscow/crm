@@ -343,8 +343,8 @@ export function HallClient({
   const [cashTable, setCashTable] = useState<string | null>(null);
   const [cashSeq, setCashSeq] = useState(0);
   // «Пересадить» и «Закрыть стол» из меню — панель сразу на этом действии.
-  const [cashIntent, setCashIntent] = useState<"move" | "finish" | undefined>(undefined);
-  const openCash = useCallback((tableId: string, intent?: "move" | "finish") => {
+  const [cashIntent, setCashIntent] = useState<"move" | "finish" | "add" | undefined>(undefined);
+  const openCash = useCallback((tableId: string, intent?: "move" | "finish" | "add") => {
     setCashIntent(intent);
     setSelectedId(null);
     setCashSeq((n) => n + 1);

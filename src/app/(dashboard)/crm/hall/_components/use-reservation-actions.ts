@@ -5,6 +5,7 @@ import { isCashRow } from "@/lib/hall/cash-seating";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
+import { shiftDayMinutes } from "@/lib/hall/booking";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
@@ -187,10 +188,25 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   // `matched` — «Да, пришёл» на «Это он?»: заказ на столе — этих гостей, о нём не спрашиваем.
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void, matched = false) => {
     if (inFlight.current.has(r.id) || settle.current || cashierAsking.current) return false;
+    // «Сейчас» в минутах сегодняшнего дня: действие из «Списка» за период начинается на другом дне.
+    const now = shiftDayMinutes(hall.nowMin, hall.day.businessDate, hall.today);
+    // Время резерва вышло — база не посадит; говорим сразу, а не после вопросов.
+    if (now >= r.startMin + r.durationMin) {
+      const text = "Время резерва уже закончилось — продлите его через «Изменить»";
+      if (onError) onError(text);
+      else toast.error(text);
+      return false;
+    }
     // Стол занят другой компанией, держит резерв или открыт заказ на кассе — посадка после «Посадить».
+    // Заказ из «Это он?» — этих гостей, откуда бы ни нажали «Пришли»: про его стол не спрашиваем,
+    // про чужие заказы на остальных столах резерва — спрашиваем.
+    const match = hall.matches.get(r.id);
+    const own = match ? hall.day.openOrders.find((o) => o.orderId === match.orderId)?.tableId : undefined;
     const question = seatWarning(
       tables.map((t) => sharedAt(t, hall.occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
-      matched ? null : cashierSeatQuestion(tables.map((t) => ({ code: t.code, order: hall.cashier.get(t.id) })), hall.day.timezone),
+      matched && !own ? null : cashierSeatQuestion(
+        tables.map((t) => ({ code: t.code, order: t.id === own ? undefined : hall.cashier.get(t.id) })), hall.day.timezone,
+      ),
     );
     if (question) {
       cashierAsking.current = true;
@@ -198,13 +214,13 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       cashierAsking.current = false;
       if (!ok) return false;
     }
-    const lateMin = Math.max(0, hall.nowMin - r.startMin);
+    const lateMin = Math.max(0, now - r.startMin);
     if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
     return new Promise<boolean>((resolve) => {
       settle.current = resolve;
       setAsking({ r, tables, onError, lateMin });
     });
-  }, [hall.nowMin, hall.occupancy, hall.cashier, hall.day.timezone, confirm, seat]);
+  }, [hall.nowMin, hall.today, hall.day.businessDate, hall.occupancy, hall.cashier, hall.matches, hall.day.openOrders, hall.day.timezone, confirm, seat]);
 
   const finishAsk = useCallback((ok: boolean) => {
     settle.current?.(ok);

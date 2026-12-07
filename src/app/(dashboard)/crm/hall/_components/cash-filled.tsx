@@ -14,6 +14,7 @@ import type { HallDayReservation } from "@/lib/hall/map";
 import { dayMinutesToIso, formatClock } from "@/lib/hall/time";
 import { correctReservation } from "./hall-actions";
 import { useHall } from "./hall-context";
+import { useWideScreen } from "./use-reservation-actions";
 
 /**
  * Пометка «Заполнено по кассе» у забытого резерва, который разобрала касса, и исправление:
@@ -22,7 +23,9 @@ import { useHall } from "./hall-context";
 export function CashFilled({ r }: { r: HallDayReservation }) {
   const hall = useHall();
   const { day, today } = hall;
-  const fix = day.canManage ? cashCorrection(r, day.businessDate, today) : null;
+  // На телефоне «Резервы» — только просмотр.
+  const wide = useWideScreen();
+  const fix = day.canManage && wide ? cashCorrection(r, day.businessDate, today) : null;
   const times = correctionTimes(r, day.dayStartHour);
   const [open, setOpen] = useState(false);
   const [tableId, setTableId] = useState(r.tableIds[0] ?? "");

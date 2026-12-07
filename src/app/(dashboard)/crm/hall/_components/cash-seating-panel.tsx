@@ -20,7 +20,7 @@ import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import { cashSeat, reservationCommand } from "./hall-actions";
-import { useWideScreen } from "./use-reservation-actions";
+import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useHall } from "./hall-context";
 import { GuestSearch } from "./seat-popover";
 import { guestCount, partyName } from "./table-card";
@@ -52,10 +52,11 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
 }) {
   const hall = useHall();
   const { day, nowMin } = hall;
+  const { undo } = useReservationActions();
   const table = day.tables.find((t) => t.id === tableId);
-  const canEdit = day.canManage;
-  // Окно посадки живёт в «Столах» только на планшете и компьютере.
+  // На телефоне — только просмотр: действия и окно посадки есть на планшете и компьютере.
   const wide = useWideScreen();
+  const canEdit = day.canManage && wide;
   const [restored] = useState(() => {
     const d = peekRestoredDraft<CashDraft>(CASH_DRAFT_FORM);
     return d && d.tableId === tableId ? d : null;
@@ -152,9 +153,12 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
         hall.flashTable(target.id);
         toast.success(`Гости теперь за столом ${target.code}`);
       } else if (kind === "finish") {
-        await hall.apply(await reservationCommand("finish", { ...at, request: moveKeys.finish, input: {} }));
+        const done = await hall.apply(await reservationCommand("finish", { ...at, request: moveKeys.finish, input: {} }));
         hall.flashTable(tableId, "success");
-        toast.success(`Стол ${table.code} свободен`);
+        toast.success(`Стол ${table.code} свободен`, {
+          duration: UNDO_TOAST_MS,
+          action: { label: "Отменить", onClick: () => void undo(done, tableId, "finish") },
+        });
       } else {
         hall.flashTable(tableId);
         toast.success(`Стол ${table.code} занят · ${guestCount(party)}`);
@@ -269,7 +273,7 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
           </>
         )}
         {/* Ещё компания за этот стол (499): на планшете правой кнопки нет. */}
-        {canEdit && wide && table && !table.closedToday && (
+        {canEdit && table && !table.closedToday && (
           <Button
             variant="ghost" size="sm" className="-ml-3 self-start justify-self-start text-muted-foreground"
             disabled={busy !== null} status={busy === "add" ? "pending" : undefined}

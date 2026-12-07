@@ -96,6 +96,9 @@ export function TablesView() {
 
   const { arriving, arrive, decline, keepSeated, finish, lateAsk, undo, cashierDialog } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
+  /** Все столы резерва (у мероприятия их несколько), стол карточки — первым: его подсвечивают. */
+  const tablesOf = (r: { tableIds: string[] }, t: HallTable) =>
+    [t, ...day.tables.filter((x) => x.id !== t.id && r.tableIds.includes(x.id))];
   const pointer = usePointerMenu();
   const passMark = usePassMark();
   const hookahMark = useHookahMark();
@@ -242,16 +245,16 @@ export function TablesView() {
                   arriving={model.main !== null && arriving.has(model.main.id)}
                   onSeat={() => void openSeat(t)}
                   onBook={() => book(t)}
-                  onArrive={(r) => void arrive(r, [t], undefined, hall.matches.has(r.id))}
+                  onArrive={(r) => void arrive(r, tablesOf(r, t))}
                   onOpen={(r) => hall.selectReservation(r.id)}
                   onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
-                  onRowMenu={interactive ? (e, r) => pointer.open(e, menuOf(r, [t])) : undefined}
+                  onRowMenu={interactive ? (e, r) => pointer.open(e, menuOf(r, tablesOf(r, t))) : undefined}
                   variant={hall.cardVariant}
                   // Несохранённую посадку по кассе не перетащить: пересадка — из её панели.
                   drag={drag.cardDrag(t, model.main && isCashRow(model.main) ? { ...model, main: null } : model)}
                   match={model.main ? hall.matches.get(model.main.id) ?? null : null}
                   onDecline={(r) => void decline(r)}
-                  onClose={(r) => void finish(r, [t])}
+                  onClose={(r) => void finish(r, tablesOf(r, t))}
                   onKeep={(r) => void keepSeated(r)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
@@ -281,10 +284,10 @@ export function TablesView() {
                     : model.kind === "closed"
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
-                        ...(model.main ? menuOf(model.main, [t]) : []),
+                        ...(model.main ? menuOf(model.main, tablesOf(model.main, t)) : []),
                         // После «Нет» стол занят по кассе, а ждущий резерв — действиями отсюда.
                         ...(model.main && isCashRow(model.main) && model.following?.state === "booked"
-                          ? menuOf(model.following, [t])
+                          ? menuOf(model.following, tablesOf(model.following, t))
                             .filter((a) => a.label === "Открыть" || a.label === "Пришли" || a.label === "Не пришли")
                             .map((a, n) => ({ ...a, label: `${a.label}: резерв ${formatClock(model.following!.startMin)}`, separatorBefore: n === 0 }))
                           : []),

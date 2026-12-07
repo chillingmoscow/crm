@@ -129,12 +129,14 @@ export async function seatFromAlert(
 }
 
 /** «Закрыть стол» из напоминания «стол рассчитан» — обычное закрытие (`crm_reservation_command` 'finish'). */
-export async function finishFromAlert(m: Pick<PaidAlert, "reservationId" | "revision">): Promise<ActionResult> {
+export async function finishFromAlert(
+  m: Pick<PaidAlert, "reservationId" | "revision">,
+): Promise<ActionResult<{ revision: number }>> {
   return actionResult(async () => {
     const { reservationId, revision } = seatAlertSchema.parse({ reservationId: m.reservationId, revision: m.revision });
     const [{ venueId }, user] = await Promise.all([stationVenue(), getCachedUser()]);
     if (!user) throw new Error("Войдите заново");
-    const { error } = await (await createClient()).rpc("crm_reservation_command", {
+    const { data, error } = await (await createClient()).rpc("crm_reservation_command", {
       p_venue: venueId,
       p_action: "finish",
       p_id: reservationId,
@@ -143,5 +145,24 @@ export async function finishFromAlert(m: Pick<PaidAlert, "reservationId" | "revi
       p_input: {},
     });
     if (error) throw new Error(error.message);
+    return z.object({ revision: z.number().int() }).parse(data);
   }, "Не удалось закрыть стол");
+}
+
+/** «Отменить» в уведомлении после «Да, посадить» и «Закрыть стол» — как в «Резервах» (`revert`). */
+export async function undoFromAlert(m: { reservationId: string; revision: number }): Promise<ActionResult> {
+  return actionResult(async () => {
+    const { reservationId, revision } = seatAlertSchema.parse(m);
+    const [{ venueId }, user] = await Promise.all([stationVenue(), getCachedUser()]);
+    if (!user) throw new Error("Войдите заново");
+    const { error } = await (await createClient()).rpc("crm_reservation_command", {
+      p_venue: venueId,
+      p_action: "revert",
+      p_id: reservationId,
+      p_revision: revision,
+      p_request: seatAlertRequest(reservationId, revision, user.id, "revert"),
+      p_input: {},
+    });
+    if (error) throw new Error(error.message);
+  }, "Не удалось отменить");
 }

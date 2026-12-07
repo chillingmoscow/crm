@@ -113,7 +113,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
-  const { arriving, arrive, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
+  const { arriving, arrive, decline, keepSeated, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
   // см. CLAUDE.md про запись адреса во время действия).
@@ -406,12 +406,39 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     );
   })();
 
+  // Те же вопросы кассы, что на карточке стола и в «Списке»: ответить можно и отсюда.
+  const match = canAct && isToday && r.state === "booked" ? hall.matches.get(r.id) : undefined;
+  const question = match
+    ? {
+      text: `На кассе открыт заказ${match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?`,
+      yes: "Да, пришёл", no: "Нет",
+      onYes: () => void arrive(r, tables, setError).then((ok) => ok && onClose()),
+      onNo: () => void decline(r),
+    }
+    : canAct && isToday && r.state === "seated" && r.paid
+      ? {
+        text: "Стол рассчитан. Закрыть?",
+        yes: "Закрыть стол", no: "Ещё сидят",
+        onYes: () => void finish(r, tables, setError).then((ok) => ok && onClose()),
+        onNo: () => void keepSeated(r),
+      }
+      : null;
+
   const header = useReservationHeader(r, tables);
   const viewParts: PanelParts = {
     title: header.title,
     description: header.description,
     body: (
       <>
+      {question && (
+        <div role="status" className="mb-4 rounded-lg border px-4 py-3">
+          <p className="text-sm font-medium">{question.text}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" disabled={busy} onClick={question.onYes}>{question.yes}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={question.onNo}>{question.no}</Button>
+          </div>
+        </div>
+      )}
       <ReservationViewBody
         r={r}
         error={error}

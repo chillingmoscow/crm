@@ -95,8 +95,9 @@ declare g1 uuid;g2 uuid;g3 uuid;dup uuid;card uuid;tb uuid;split uuid;two uuid;n
  split:=pg_temp.res(2,'19:00','FG6');perform pg_temp.chk(9900003,2,'FG6','19:05','20:00');perform pg_temp.chk(9900004,2,'FG6','19:20','21:10');
  two:=pg_temp.res(2,'19:00','FG7',g3,'booked',240);perform pg_temp.chk(9900005,2,'FG7','19:00','19:40');perform pg_temp.chk(9900006,2,'FG7','21:00','22:00');
  no:=pg_temp.res(2,'19:00','FG8');perform pg_temp.chk(9900007,2,'FG8','19:00','20:00');
- insert into private.crm_hall_alert_acks(account_id,venue_id,reservation_id,kind,order_id)
-  values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,no,'order_match',9900007);
+ -- «Нет» помнит стол и время: номер открытого заказа у кассы другой, чем у чека (511).
+ insert into private.crm_hall_alert_acks(account_id,venue_id,reservation_id,kind,order_id,table_id,opened_at)
+  values(current_setting('test.a')::uuid,current_setting('test.va')::uuid,no,'order_match',555,pg_temp.tbl('FG8'),pg_temp.at(2,'19:01'));
  other:=pg_temp.res(2,'12:00','FG9',null,'finished');taken:=pg_temp.res(2,'19:00','FG9');perform pg_temp.chk(9900008,2,'FG9','19:00','20:00');
  update private.crm_guest_checks set reservation_id=other where venue_id=current_setting('test.va')::uuid and order_id=9900008;
  unlinked:=pg_temp.res(2,'19:00','FG0');

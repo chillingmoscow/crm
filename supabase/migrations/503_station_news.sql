@@ -43,6 +43,11 @@ begin
   on conflict(user_id,release_id) do update set
    shows=least(s.shows+excluded.shows,100),
    done_at=coalesce(s.done_at,excluded.done_at);
+ -- Списка обновлений в базе нет (иначе каждое — миграция), поэтому ограничены строки человека:
+ -- выдуманными id таблицу не раздуть. Уходят самые старые (id начинается с даты).
+ delete from private.station_news_seen d where d.user_id=(select auth.uid()) and d.release_id in(
+  select o.release_id from private.station_news_seen o where o.user_id=(select auth.uid())
+  order by o.release_id desc offset 500);
 end $$;
 
 revoke all on function public.station_news_state() from public,anon,authenticated,service_role;

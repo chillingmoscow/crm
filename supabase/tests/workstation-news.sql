@@ -68,6 +68,11 @@ do $$declare o uuid;a uuid;v uuid;r uuid;u1 uuid:=gen_random_uuid();u2 uuid:=gen
  perform pg_temp.fails('select public.station_news_mark(array[null]::text[],''shown'')','Неверный список обновлений');
  perform pg_temp.fails(format('select public.station_news_mark(array[%L],%L)',id1,'other'),'Неверная отметка');
 
+ for i in 0..11 loop
+  perform public.station_news_mark(array(select '2027-01-01-x-'||(i*50+g) from generate_series(1,50) g),'shown');
+ end loop;
+ perform pg_temp.ok(jsonb_array_length(public.station_news_state())=500,'row cap');
+
  perform pg_temp.as_(u2,s2);
  perform pg_temp.ok(public.station_news_state()='[]'::jsonb,'second user sees only own');
  raise notice 'PASS: marks';

@@ -119,7 +119,10 @@ export function StationNews({ request, onCheckIn }: { request: number; onCheckIn
     if (/^\d$/.test(e.key)) {
       e.preventDefault();
       setOpen(false);
-      onCheckIn(e.key);
+      // Отметку открываем после этого нажатия: иначе её окно успевает подписаться
+      // на то же событие, и цифра набирается дважды.
+      const digit = e.key;
+      window.setTimeout(() => onCheckIn(digit), 0);
     } else if (e.key === "ArrowRight") go(index + 1);
     else if (e.key === "ArrowLeft") go(index - 1);
   };

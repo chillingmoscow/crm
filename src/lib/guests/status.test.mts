@@ -11,6 +11,8 @@ import {
   guestIntervalText,
   guestStatus,
   guestStatusExplanation,
+  guestTabExplanation,
+  GUEST_TABS,
   guestStatusRuleConflicts,
   guestStatusSinceText,
 } from "./status.ts";
@@ -132,4 +134,30 @@ test("несогласованные пороги — ошибка у второ
   };
   assert.equal(guestRulesSchema.safeParse(base).success, true);
   assert.equal(guestRulesSchema.safeParse({ ...base, statuses: { newDays: 200 } }).success, false);
+});
+
+test("пояснение вкладки: по умолчанию, «Все» без пояснения", () => {
+  assert.equal(guestTabExplanation("all"), null);
+  for (const t of GUEST_TABS.filter((x) => x !== "all")) {
+    const text = guestTabExplanation(t, defaultGuestStatusRules);
+    assert.ok(text && !text.includes(" · ") && !text.includes("…"), t);
+  }
+  assert.equal(guestTabExplanation("new"), "Был один раз, в последние 30 дней.");
+  assert.equal(
+    guestTabExplanation("slowing"),
+    "За последние 3 месяца визитов вдвое меньше, чем за 3 месяца до этого (было хотя бы 4).",
+  );
+  assert.equal(guestTabExplanation("cooling"), "Не был вдвое дольше обычного для себя (не меньше 14 дней).");
+  assert.equal(guestTabExplanation("not_returned"), "Был один раз, от 1 месяца до 6 месяцев назад.");
+  assert.equal(guestTabExplanation("lost"), "Не был дольше четырёх своих обычных перерывов (не меньше 90 дней).");
+  assert.equal(guestTabExplanation("one_time"), "Был один раз, больше полугода назад.");
+});
+
+test("пояснение вкладки: изменённые пороги попадают в текст", () => {
+  const r = fullGuestStatusRules({ newDays: 20, lostMinDays: 120, lostFactor: 3, trendRatio: 0.4, coolingMinDays: 21 });
+  assert.equal(guestTabExplanation("new", r), "Был один раз, в последние 20 дней.");
+  assert.equal(guestTabExplanation("lost", r), "Не был дольше трёх своих обычных перерывов (не меньше 120 дней).");
+  assert.match(guestTabExplanation("slowing", r)!, /не больше 40%/);
+  assert.match(guestTabExplanation("cooling", r)!, /не меньше 21 дня/);
+  assert.match(guestTabExplanation("not_returned", r)!, /от 20 дней до 6 месяцев/);
 });

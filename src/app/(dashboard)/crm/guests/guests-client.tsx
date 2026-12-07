@@ -84,6 +84,7 @@ import {
 import {
   GUEST_TABS,
   GUEST_TAB_LABELS,
+  guestTabExplanation,
   compactGuestStatusRules,
   fullGuestStatusRules,
   guestTabQuery,
@@ -492,6 +493,7 @@ export function GuestsClient({
     firstPage();
   };
   const hasFilters = !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter;
+  const tabExplanation = guestTabExplanation(tab);
   const isFiltered = hasFilters || !!st.search.trim();
   const resetConditions = () => {
     setGroup("");
@@ -962,6 +964,11 @@ export function GuestsClient({
           </TabsList>
         </Tabs>
       )}
+      {!archived && tabExplanation && (
+        // Правила статусов заведения на этом экране не приходят (их читает только настройка владельца) —
+        // пояснение по значениям по умолчанию; полная справка — «?» в верхней панели.
+        <p className="text-sm text-muted-foreground">{tabExplanation}</p>
+      )}
       <TableConditions
         label="Условия списка гостей"
         open={filtersOpen}
@@ -1076,62 +1083,62 @@ export function GuestsClient({
       {data.rows.length === 0 ? (
         // Пока идёт запрос (смена вкладки, условия), пустое состояние прежнего ответа приглушено.
         <div aria-busy={loading} className={cn("transition-opacity duration-200", loading && "opacity-60")}>
-        {isFiltered ? (
-          <EmptyState
-            icon={SearchX}
-            title="Гости не найдены"
-            description="Измените условия поиска или сбросьте фильтры"
-            action={
-              <Button variant="outline" onClick={resetConditions}>
-                Очистить все
-              </Button>
-            }
-          />
-        ) : dataTab === "none" ? (
-          <EmptyState
-            icon={HeartHandshake}
-            illustration="empty"
-            title="Гостей без визитов нет"
-            description="У каждого гостя в базе есть визит в этом заведении — по чеку или резерву"
-          />
-        ) : dataTab !== "all" ? (
-          <EmptyState
-            icon={HeartHandshake}
-            illustration="empty"
-            title={`«${GUEST_TAB_LABELS[dataTab]}» — никого`}
-            description="Гости попадают на вкладку сами, по своим визитам в этом заведении"
-          />
-        ) : archived ? (
-          <EmptyState
-            icon={Archive}
-            title="Архив пуст"
-            description="Сюда попадают карточки гостей, убранные из базы"
-            action={
-              <Button variant="outline" onClick={toggleArchive}>
-                К активным гостям
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            icon={Users}
-            illustration="empty"
-            title="Гостей пока нет"
-            description={
-              data.canConfigure
-                ? "Добавьте карточку гостя или загрузите базу из Quick Resto в настройках"
-                : "Добавьте карточку гостя или попросите владельца загрузить базу из Quick Resto"
-            }
-            action={
-              data.canManage ? (
-                <Button onClick={startCreate}>
-                  <Plus className="mr-2 size-4" />
-                  Добавить гостя
+          {isFiltered ? (
+            <EmptyState
+              icon={SearchX}
+              title="Гости не найдены"
+              description="Измените условия поиска или сбросьте фильтры"
+              action={
+                <Button variant="outline" onClick={resetConditions}>
+                  Очистить все
                 </Button>
-              ) : undefined
-            }
-          />
-        )}
+              }
+            />
+          ) : dataTab === "none" ? (
+            <EmptyState
+              icon={HeartHandshake}
+              illustration="empty"
+              title="Гостей без визитов нет"
+              description="У каждого гостя в базе есть визит в этом заведении — по чеку или резерву"
+            />
+          ) : dataTab !== "all" ? (
+            <EmptyState
+              icon={HeartHandshake}
+              illustration="empty"
+              title={`«${GUEST_TAB_LABELS[dataTab]}» — никого`}
+              description="Гости попадают на вкладку сами, по своим визитам в этом заведении"
+            />
+          ) : archived ? (
+            <EmptyState
+              icon={Archive}
+              title="Архив пуст"
+              description="Сюда попадают карточки гостей, убранные из базы"
+              action={
+                <Button variant="outline" onClick={toggleArchive}>
+                  К активным гостям
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Users}
+              illustration="empty"
+              title="Гостей пока нет"
+              description={
+                data.canConfigure
+                  ? "Добавьте карточку гостя или загрузите базу из Quick Resto в настройках"
+                  : "Добавьте карточку гостя или попросите владельца загрузить базу из Quick Resto"
+              }
+              action={
+                data.canManage ? (
+                  <Button onClick={startCreate}>
+                    <Plus className="mr-2 size-4" />
+                    Добавить гостя
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       ) : (
         <>

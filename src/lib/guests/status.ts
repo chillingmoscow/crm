@@ -245,3 +245,65 @@ export function guestTabQuery(tab: GuestTab): { status: (GuestStatus | "none")[]
   if (tab === "none") return { status: ["none"], sort: "name" };
   return { status: [tab], sort: "attention" };
 }
+
+/** Срок в днях для «за последние …» (винительный): кратное 30 — месяцами. */
+function periodAcc(days: number): string {
+  if (days % 30 === 0) {
+    const m = days / 30;
+    return `${num(m)} ${pluralRu(m, "месяц", "месяца", "месяцев")}`;
+  }
+  return `${num(days)} ${pluralRu(days, "день", "дня", "дней")}`;
+}
+
+/** Срок для «больше …», «от … до …» (родительный): 1 месяца, 6 месяцев, 1 дня, 14 дней. */
+function periodGen(days: number): string {
+  if (days % 30 === 0) {
+    const m = days / 30;
+    return `${num(m)} ${m === 1 ? "месяца" : "месяцев"}`;
+  }
+  return `${num(days)} ${days === 1 ? "дня" : "дней"}`;
+}
+
+/** Дни в родительном падеже после «не меньше»: 1 дня, 21 дня, 14 дней. */
+function daysGen(days: number): string {
+  return `${num(days)} ${days % 10 === 1 && days % 100 !== 11 ? "дня" : "дней"}`;
+}
+
+const FACTOR_WORDS: Record<number, string> = { 2: "двух", 3: "трёх", 4: "четырёх", 5: "пяти" };
+
+/**
+ * Пояснение вкладки под рядом вкладок: что значит статус при порогах заведения (по умолчанию —
+ * `defaultGuestStatusRules`). «Все» — без пояснения (null).
+ */
+export function guestTabExplanation(tab: GuestTab, r: GuestStatusRules = defaultGuestStatusRules): string | null {
+  switch (tab) {
+    case "all":
+      return null;
+    case "new":
+      return `Был один раз, в последние ${num(r.newDays)} ${pluralRu(r.newDays, "день", "дня", "дней")}.`;
+    case "active":
+      return "Ходит в своём обычном ритме.";
+    case "returned":
+      return `Пришёл после долгого перерыва, в последние ${num(r.returnedDays)} ${pluralRu(r.returnedDays, "день", "дня", "дней")}.`;
+    case "slowing": {
+      const less = r.trendRatio === 0.5 ? "вдвое меньше" : `не больше ${Math.round(r.trendRatio * 100)}%`;
+      return `За последние ${periodAcc(r.trendDays)} визитов ${less}, чем за ${periodAcc(r.trendDays)} до этого (было хотя бы ${num(r.trendMin)}).`;
+    }
+    case "cooling": {
+      const longer = r.coolingFactor === 2 ? "вдвое дольше обычного" : `дольше обычного в ${num(r.coolingFactor)} р.`;
+      return `Не был ${longer} для себя (не меньше ${daysGen(r.coolingMinDays)}).`;
+    }
+    case "not_returned":
+      return `Был один раз, от ${periodGen(r.newDays)} до ${periodGen(r.oneTimeDays)} назад.`;
+    case "lost": {
+      const f = FACTOR_WORDS[r.lostFactor] ?? num(r.lostFactor);
+      return `Не был дольше ${f} своих обычных перерывов (не меньше ${daysGen(r.lostMinDays)}).`;
+    }
+    case "one_time":
+      return r.oneTimeDays === 180
+        ? "Был один раз, больше полугода назад."
+        : `Был один раз, больше ${periodGen(r.oneTimeDays)} назад.`;
+    case "none":
+      return "В базе есть, но визитов в этом заведении по чекам и резервам нет.";
+  }
+}

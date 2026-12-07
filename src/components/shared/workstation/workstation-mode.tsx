@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
+import { STATION_RELEASES } from "@/content/station-news";
 import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { unlockCheckInSound } from "@/lib/workstation/check-in-sound";
 import { assumeOffline, isNetworkOffline, onReconnect, startNetworkWatch, useNetworkOffline } from "@/lib/workstation/network";
@@ -14,6 +15,7 @@ import { useVenuePulse, type VenuePulse } from "@/lib/workstation/use-venue-puls
 import { CheckInDialog } from "./check-in-dialog";
 import { StationCorner } from "./station-corner";
 import { StationHallAlerts } from "./station-hall-alerts";
+import { StationNews } from "./station-news";
 
 /** Открытый вход рабочей станции: где мы и кто вошёл. */
 export type WorkstationInfo = {
@@ -90,6 +92,7 @@ function useStationOffline(userId: string | null): void {
 }
 const CheckInContext = createContext<((firstDigit?: string) => void) | null>(null);
 const StationPulseContext = createContext<VenuePulse | null>(null);
+const NewsContext = createContext<(() => void) | null>(null);
 
 /**
  * Сессия рабочей станции для глубоких частей оболочки (меню, колокольчик,
@@ -101,6 +104,7 @@ const StationPulseContext = createContext<VenuePulse | null>(null);
  * - звук отметки будится на первом нажатии (политика автозапуска браузера);
  * - угол экрана — напоминания «Резервов» (`StationHallAlerts`), под ними подсказка
  *   «Наберите свой ПИН» и «А вы знали?» (`StationCorner`);
+ * - «Что нового» после входа по ПИНу и из меню (`StationNews`, `useOpenStationNews`);
  * - одна подписка на пульс заведения на всю станцию (`useStationVenuePulse`): realtime-js
  *   отдаёт на одну тему один канал, вторая подписка на ту же тему его бы делила и,
  *   отписавшись, закрыла бы у первой.
@@ -129,6 +133,8 @@ export function WorkstationModeProvider({
   }, []);
   const onOpenChange = useCallback((open: boolean) => setCheckIn((c) => ({ ...c, open })), []);
   const station = value !== null;
+  const [newsRequest, setNewsRequest] = useState(0);
+  const openNews = useCallback(() => setNewsRequest((n) => n + 1), []);
   useStationOffline(value?.userId ?? null);
   const pulse = useVenuePulse(value?.venueId ?? null);
 
@@ -157,6 +163,7 @@ export function WorkstationModeProvider({
     <WorkstationModeContext.Provider value={value}>
       <CheckInContext.Provider value={value ? openCheckIn : null}>
         <StationPulseContext.Provider value={value ? pulse : null}>
+        <NewsContext.Provider value={value && STATION_RELEASES.length ? openNews : null}>
           {children}
           {value && (
             <>
@@ -166,6 +173,8 @@ export function WorkstationModeProvider({
                 firstDigit={checkIn.firstDigit}
                 onOpenChange={onOpenChange}
               />
+              {/* Вошёл другой человек — его окно с чистого листа. */}
+              <StationNews key={`news:${value.userId}`} request={newsRequest} onCheckIn={openCheckIn} />
               {/* Правый нижний угол: напоминания стопкой, под ними — подсказки. */}
               <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex w-[320px] max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
                 {value.hallAlerts.view && (
@@ -176,6 +185,7 @@ export function WorkstationModeProvider({
               </div>
             </>
           )}
+        </NewsContext.Provider>
         </StationPulseContext.Provider>
       </CheckInContext.Provider>
     </WorkstationModeContext.Provider>
@@ -205,4 +215,9 @@ export function useWorkstationInfo(): WorkstationInfo | null {
 /** Открыть «Отметить приход» (с первой цифрой ПИНа или пустым); `null` — не станция. */
 export function useOpenCheckIn(): ((firstDigit?: string) => void) | null {
   return useContext(CheckInContext);
+}
+
+/** Открыть «Что нового»; `null` — не станция или обновлений нет. */
+export function useOpenStationNews(): (() => void) | null {
+  return useContext(NewsContext);
 }

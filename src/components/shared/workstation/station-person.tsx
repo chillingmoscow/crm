@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { LogOut, MonitorSmartphone, UserCheck } from "lucide-react";
+import { LogOut, MonitorSmartphone, Sparkles, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
@@ -10,7 +10,7 @@ import { useSidebar } from "@/components/ui/sidebar";
 import { takeArrival, type WorkstationArrival } from "@/lib/workstation/arrival";
 import { useEndWork } from "./use-end-work";
 import { useWorkstationHeartbeat } from "./use-workstation-heartbeat";
-import { useOpenCheckIn, useWorkstationInfo } from "./workstation-mode";
+import { useOpenCheckIn, useOpenStationNews, useWorkstationInfo } from "./workstation-mode";
 
 /** Полёт аватара с экрана приветствия в аватар меню (макет `toHall()`). */
 const FLIGHT_MS = 700;
@@ -95,6 +95,39 @@ export function StationSidebarHeader({ collapsed }: { collapsed: boolean }) {
       >
         <UserCheck className="size-4" />
         Отметить приход
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * «Что нового» — отдельной строкой над подвалом (высота подвала не меняется).
+ * Нет обновлений — нет и кнопки.
+ */
+export function StationSidebarNews({ collapsed }: { collapsed: boolean }) {
+  const openNews = useOpenStationNews();
+  const { isMobile, setOpenMobile } = useSidebar();
+  if (!openNews) return null;
+  const start = () => {
+    if (isMobile) setOpenMobile(false);
+    openNews();
+  };
+  if (collapsed) {
+    return (
+      <div className="flex justify-center pb-2">
+        <IconTooltip label="Что нового" side="right">
+          <Button type="button" variant="ghost" size="icon" aria-label="Что нового" onClick={start}>
+            <Sparkles className="size-[18px]" />
+          </Button>
+        </IconTooltip>
+      </div>
+    );
+  }
+  return (
+    <div className="px-2 pb-2">
+      <Button type="button" variant="ghost" size="sm" className="w-full justify-start text-muted-foreground" onClick={start}>
+        <Sparkles className="size-4" />
+        Что нового
       </Button>
     </div>
   );

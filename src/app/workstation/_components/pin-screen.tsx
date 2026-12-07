@@ -21,6 +21,7 @@ import {
   type CheckInResult,
 } from "@/lib/workstation/check-in-text";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
+import { markNewsDue } from "@/lib/workstation/news-flag";
 import { STATION_HOME } from "@/lib/workstation/station-paths";
 import { endStaleSession, loginWithPin, type StationLogin, type StationPerson } from "../actions";
 import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, entryHello, type EntryPhase } from "./entry-greeting";
@@ -273,8 +274,10 @@ export function PinScreen({
       const final = outcome;
       later(Math.max(0, SUBMIT_PAUSE_MS - (Date.now() - started)), () => {
         if (final.ok) {
-          if (final.login.kind === "login") enter(final.login.person);
-          else showMarked(final.login.result);
+          if (final.login.kind === "login") {
+            markNewsDue();
+            enter(final.login.person);
+          } else showMarked(final.login.result);
           return;
         }
         setError(final.error);

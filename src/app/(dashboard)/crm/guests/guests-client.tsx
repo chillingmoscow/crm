@@ -9,7 +9,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem, Snowflake } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -63,6 +63,7 @@ import {
   loadGuests as loadGuestsAction,
   guestConfiguration as guestConfigurationAction,
   guestPhoneMatchCount as guestPhoneMatchCountAction,
+  guestWinBackCount as guestWinBackCountAction,
   saveGuestRules as saveGuestRulesAction,
   readGuests as readGuestsAction,
   loadGuestTaste as loadGuestTasteAction,
@@ -194,7 +195,16 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }: { initial: GuestList; phoneMatches?: number }) {
+export function GuestsClient({
+  initial,
+  phoneMatches: initialPhoneMatches = 0,
+  cooling: initialCooling = 0,
+}: {
+  initial: GuestList;
+  phoneMatches?: number;
+  /** Гостей на вкладке «Остывают» в «Кого вернуть» (0 — кнопки нет: нет гостей, права или не узнали). */
+  cooling?: number;
+}) {
   // Право на подробности не меняется, пока открыт список: набор столбцов — постоянная ссылка.
   const st = useTableState({
     tableId: "crm.guests",
@@ -277,6 +287,17 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       })
       .catch(() => {});
   }, [initial.canConfigure, initial.venueId]);
+  // Число «Остывают» для кнопки «Кого вернуть» — перечитывается вместе со списком (раз в
+  // 4 минуты); не получилось — остаётся прежним.
+  const [cooling, setCooling] = useState(initialCooling);
+  const refreshCooling = useCallback(() => {
+    if (!initial.canDetails) return;
+    void guestWinBackCountAction(initial.venueId)
+      .then((r) => {
+        if (r.ok) setCooling(r.data);
+      })
+      .catch(() => {});
+  }, [initial.canDetails, initial.venueId]);
   /** Свежее состояние чтения из Quick Resto — в настройки, не трогая форму правил. */
   const patchConfig = useCallback((next: GuestConfiguration) => {
     setConfig((old) =>
@@ -374,6 +395,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refresh(filters);
+      refreshCooling();
       if (initial.canConfigure) {
         refreshPhoneMatches();
         void guestConfiguration(initial.venueId)
@@ -385,7 +407,7 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
       }
     }, 240000);
     return () => clearInterval(timer);
-  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches]);
+  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches, refreshCooling]);
   const savedConfig = config ? config.versions[0]?.config ?? defaultGuestRules : null;
   // Сравнение полной формы до нормализации: недопустимый ввод («1000» в поле со значением по
   // умолчанию) тоже «изменение» — закрытие панели спросит, а не потеряет набранное молча.
@@ -802,6 +824,15 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                 >
                   <Archive />
                 </TableIconButton>
+                {data.canDetails && cooling > 0 && (
+                  // Кнопка-счётчик «Кого вернуть»: гости, которые остывают (с правом на подробности).
+                  <ToolbarCountButton
+                    href="/crm/guests/return"
+                    icon={<Snowflake />}
+                    count={cooling}
+                    label="Остывают"
+                  />
+                )}
                 {data.canConfigure && phoneMatches > 0 && (
                   // Кнопка-счётчик «Совпадения телефона» (только владельцу, пока есть пары).
                   <ToolbarCountButton

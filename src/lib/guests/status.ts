@@ -48,6 +48,8 @@ export type GuestStatusRules = {
   trendRatio: number;
   trendMin: number;
   returnedDays: number;
+  /** «Кого вернуть» (500): сколько дней гость, с которым связались, не показывается в списке. */
+  contactSnoozeDays: number;
 };
 export type GuestStatusRuleKey = keyof GuestStatusRules;
 
@@ -65,6 +67,7 @@ export const GUEST_STATUS_RULE_LIMITS: Record<
   trendRatio: { def: 0.5, min: 0.1, max: 0.9, whole: false },
   trendMin: { def: 4, min: 1, max: 50, whole: true },
   returnedDays: { def: 30, min: 1, max: 730, whole: true },
+  contactSnoozeDays: { def: 14, min: 1, max: 90, whole: true },
 };
 const RULE_KEYS = Object.keys(GUEST_STATUS_RULE_LIMITS) as GuestStatusRuleKey[];
 
@@ -150,6 +153,7 @@ const RULE_TEXT: Record<GuestStatusRuleKey, (r: GuestStatusRules) => string> = {
   trendDays: (r) => `«Ходит реже» — период ${num(r.trendDays)} дн.`,
   trendRatio: (r) => `«Ходит реже» — ${Math.round(r.trendRatio * 100)}% визитов`,
   trendMin: (r) => `«Ходит реже» — от ${num(r.trendMin)} визитов`,
+  contactSnoozeDays: (r) => `«Кого вернуть» — скрывать после контакта ${num(r.contactSnoozeDays)} дн.`,
 };
 
 /** Изменённые пороги для «Истории настроек»: «пороги статусов: «Новый» — 20 дн., …»; без изменений — "". */

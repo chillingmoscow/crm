@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { NAV_SECTIONS, navItemVisible } from "./nav-sections.ts";
+import { NAV_SECTIONS, isNavItemActive, navItemVisible } from "./nav-sections.ts";
 
 test("иконки разделов и пунктов меню не повторяются", () => {
   const seen = new Map<unknown, string>();
@@ -58,4 +58,23 @@ test("в меню нет допуска по коду должности — т�
 
 test("«Задачи» видны проверяющему чек-листы", () => {
   assert.equal(navItemVisible(navItem("Задачи"), new Set(["schedule.review"]), "custom_senior"), true);
+});
+
+test("подсветка пунктов CRM: «Кого вернуть» вложен в «Гости» и забирает подсветку себе", () => {
+  const crm = NAV_SECTIONS.find((s) => s.label === "CRM");
+  assert.ok(crm);
+  const item = (href: string) => {
+    const found = crm.items.find((i) => i.href === href);
+    assert.ok(found, href);
+    return found;
+  };
+  const active = (pathname: string) =>
+    crm.items.filter((i) => isNavItemActive(crm.items, i, pathname)).map((i) => i.title);
+  // /crm/guests/return — только «Кого вернуть».
+  assert.deepEqual(active("/crm/guests/return"), ["Кого вернуть"]);
+  assert.equal(isNavItemActive(crm.items, item("/crm/guests"), "/crm/guests/return"), false);
+  // Карточка гостя и список гостей — «Гости».
+  assert.deepEqual(active("/crm/guests/123"), ["Гости"]);
+  assert.deepEqual(active("/crm/guests"), ["Гости"]);
+  assert.deepEqual(active("/crm/hall"), ["Резервы"]);
 });

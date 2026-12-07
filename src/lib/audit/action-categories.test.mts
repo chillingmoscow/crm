@@ -48,6 +48,13 @@ test("гости: удаление отметки Notion и перенос иг�
   assert.ok(!matches("moved", "crm.guest.notion_games_moved"));
 });
 
+test("гости: «Кого вернуть» — связались и «Не беспокоить» — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.contacted"));
+  assert.ok(matches("changed", "crm.guest.dnd_set"));
+  assert.ok(matches("changed", "crm.guest.dnd_cleared"));
+  assert.ok(!matches("deleted", "crm.guest.dnd_cleared"));
+});
+
 test("гости: перенос из Glide и Notion — «Создание»", () => {
   assert.ok(matches("created", "crm.guest.legacy_imported"));
   assert.ok(matches("created", "crm.guest.notion_imported"));

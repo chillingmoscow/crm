@@ -216,7 +216,7 @@ end $$;
 do $$
 declare vb uuid:=current_setting('test.vb')::uuid;r jsonb;g uuid;m private.crm_guest_metrics;begin
  r:=private.crm_guest_status_rules(vb);
- if r is distinct from '{"coolingFactor":2,"coolingMinDays":14,"lostFactor":4,"lostMinDays":90,"newDays":30,"oneTimeDays":180,"trendDays":90,"trendRatio":0.5,"trendMin":4,"returnedDays":30}'::jsonb then
+ if r is distinct from '{"coolingFactor":2,"coolingMinDays":14,"lostFactor":4,"lostMinDays":90,"newDays":30,"oneTimeDays":180,"trendDays":90,"trendRatio":0.5,"trendMin":4,"returnedDays":30,"contactSnoozeDays":14}'::jsonb then
   raise exception 'FAIL: default rules %',r;end if;
  -- Визиты 50, 27, 24, 20 дней назад: перерывы 23, 3, 4 → I=4, d=20 > max(14, 8) — cooling;
  -- окно 90: за последние 90 — 4, за прошлые — 0.
@@ -305,7 +305,7 @@ create function pg_temp.save(statuses jsonb default null,hour int default 0) ret
 $f$;
 do $$
 declare vb uuid:=current_setting('test.vb')::uuid;a uuid:=current_setting('test.a')::uuid;va uuid;u uuid;g uuid;g5 uuid;x jsonb;d jsonb;c jsonb;r jsonb;n integer;v integer;t timestamptz;
- defaults jsonb:='{"coolingFactor":2,"coolingMinDays":14,"lostFactor":4,"lostMinDays":90,"newDays":30,"oneTimeDays":180,"trendDays":90,"trendRatio":0.5,"trendMin":4,"returnedDays":30}';begin
+ defaults jsonb:='{"coolingFactor":2,"coolingMinDays":14,"lostFactor":4,"lostMinDays":90,"newDays":30,"oneTimeDays":180,"trendDays":90,"trendRatio":0.5,"trendMin":4,"returnedDays":30,"contactSnoozeDays":14}';begin
  select id into u from auth.users where email='owner@test.com';
  va:=public.get_active_venue_id();
  insert into public.user_venue_roles(user_id,venue_id,role_id,status)values(u,vb,'00000000-0000-0000-0000-000000000001','active');

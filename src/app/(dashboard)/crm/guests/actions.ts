@@ -28,6 +28,16 @@ import { refreshGuestMetricsQuietly } from "@/lib/guests/metrics";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { mediaUrl } from "@/lib/storage/media";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
+import {
+  CONTACT_CHANNELS,
+  CONTACT_OUTCOME_MAX,
+  WIN_BACK_TABS,
+  parseWinBack,
+  type ContactChannel,
+  type WinBackList,
+  type WinBackRow,
+  type WinBackTab,
+} from "@/lib/guests/win-back";
 function readValue<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success)
@@ -672,4 +682,104 @@ export async function mergeGuests(input: {
     after(() => refreshGuestMetricsQuietly(venueId, [f.keep, f.drop]));
     return { id: String(d?.id ?? f.keep), revision: typeof d?.revision === "number" ? d.revision : 0 };
   }, "Не удалось объединить карточки");
+}
+
+// ── «Кого вернуть» (миграция 500) ───────────────────────────────────────
+
+/** Строка «Кого вернуть» с готовым адресом фото (как у списка гостей). */
+export type WinBackViewRow = WinBackRow & { photoUrl: string | null };
+export type WinBackView = Omit<WinBackList, "rows"> & {
+  venueId: string;
+  page: number;
+  size: 25 | 50 | 100;
+  rows: WinBackViewRow[];
+};
+const winBackQuerySchema = z
+  .object({
+    tab: z.enum(WIN_BACK_TABS),
+    page: z.number().int().min(0).max(100000),
+    size: z.union([z.literal(25), z.literal(50), z.literal(100)]),
+  })
+  .strict();
+/** Список «Кого вернуть»: вкладка, страница и числа на всех вкладках. `expectedVenue` — заведение экрана. */
+export async function loadWinBack(
+  query: { tab: WinBackTab; page: number; size: 25 | 50 | 100 },
+  expectedVenue?: string,
+): Promise<ActionResult<WinBackView>> {
+  return actionResult(async () => {
+    const s = await scope(expectedVenue);
+    const q = readValue(winBackQuerySchema, query);
+    const r = await s.db.rpc("crm_guest_win_back", { p_venue: s.venueId, p_tab: q.tab, p_page: q.page, p_size: q.size });
+    if (r.error) throw Error(r.error.message);
+    const list = parseWinBack(r.data);
+    return {
+      ...list,
+      venueId: s.venueId,
+      page: q.page,
+      size: q.size,
+      rows: list.rows.map((g) => ({
+        ...g,
+        // Фото — только из хранилища этого аккаунта, как у списка гостей (`photo`).
+        photoUrl: g.photoPath?.startsWith(`${s.account}/`) ? mediaUrl("crm-guest-photos", g.photoPath) : null,
+      })),
+    };
+  }, "Не удалось загрузить список «Кого вернуть»");
+}
+/**
+ * Сколько гостей на вкладке «Остывают» — для кнопки в списке гостей. Без права на
+ * подробности гостей — 0 без запроса (база такому и не ответит).
+ */
+export async function guestWinBackCount(expectedVenue?: string): Promise<ActionResult<number>> {
+  return actionResult(async () => {
+    // Сначала право (кэш запроса): без него ни заведения, ни подсчёта не читаем.
+    const perms = await getCachedPermissions();
+    if (!perms.includes("crm.view_guest_details")) return 0;
+    const s = await scope(expectedVenue);
+    const r = await s.db.rpc("crm_guest_win_back_count", { p_venue: s.venueId });
+    if (r.error) throw Error(r.error.message);
+    return typeof r.data === "number" ? r.data : 0;
+  }, "Не удалось узнать, сколько гостей остывает");
+}
+/**
+ * «Связались», «Не беспокоить» и снятие отметки. `request` — ключ запроса на открытую форму
+ * (окно «Связались», подтверждение): повтор с тем же ключом — прежний ответ, «Связались» с
+ * поправленным вводом — записанный контакт с `repeated: true`.
+ */
+export async function guestContactCommand(input: {
+  venue: string;
+  action: "contacted" | "dnd_set" | "dnd_clear";
+  guest: string;
+  channel?: ContactChannel | null;
+  outcome?: string | null;
+  request: string;
+}): Promise<ActionResult<{ guestId: string; repeated: boolean }>> {
+  return actionResult(async () => {
+    const s = await scope(input.venue);
+    const f = readValue(
+      z
+        .object({
+          venue: z.string(),
+          action: z.enum(["contacted", "dnd_set", "dnd_clear"]),
+          guest: z.string().uuid(),
+          channel: z.enum(CONTACT_CHANNELS).nullable().optional(),
+          // Как в базе: до 300 знаков после обрезки пробелов.
+          outcome: z.string().trim().max(CONTACT_OUTCOME_MAX).nullable().optional(),
+          request: z.string().uuid(),
+        })
+        .strict(),
+      input,
+    );
+    const contacted = f.action === "contacted";
+    const r = await s.db.rpc("crm_guest_contact_command", {
+      p_venue: s.venueId,
+      p_action: f.action,
+      p_guest: f.guest,
+      p_channel: contacted ? (f.channel ?? null) : null,
+      p_outcome: contacted ? f.outcome || null : null,
+      p_request: f.request,
+    });
+    if (r.error) throw Error(r.error.message);
+    const d = r.data as { guestId?: unknown; repeated?: unknown };
+    return { guestId: typeof d?.guestId === "string" ? d.guestId : f.guest, repeated: d?.repeated === true };
+  }, input.action === "contacted" ? "Не удалось отметить контакт" : "Не удалось сохранить «Не беспокоить»");
 }

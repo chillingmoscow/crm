@@ -113,7 +113,7 @@ export function BookingStepTables({
         ) : ranking.fit.length > 0 ? (
           <ByHall rows={fitRows} halls={halls}>
             {(row) => (
-              <FitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
+              <FitTableRow key={row.table.id} row={row} reservations={reservations} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
             )}
           </ByHall>
         ) : ranking.pairs.length === 0 ? (
@@ -351,7 +351,20 @@ function FavouriteMark({ rank }: { rank: number }) {
   return <StatusBadge tone="info">любимый №{rank}</StatusBadge>;
 }
 
-function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; onClick: () => void; friend?: FriendInHall }) {
+/** Чем занят стол, за который всё равно можно подсадить. */
+function sharedRowText(busy: NonNullable<FitRow["shared"]>, reservations: HallDayReservation[]): string {
+  const r = reservations.find((x) => x.id === busy.reservationId);
+  if (r?.state === "booked") return `резерв в ${formatClock(r.startMin)}`;
+  return r?.guest ? `уже сидят: ${firstName(r.guest)}` : "уже сидят гости";
+}
+
+function FitTableRow({ row, reservations, on, onClick, friend }: {
+  row: FitRow;
+  reservations: HallDayReservation[];
+  on: boolean;
+  onClick: () => void;
+  friend?: FriendInHall;
+}) {
   const t = row.table;
   return (
     <RowShell
@@ -362,10 +375,18 @@ function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; o
       sub={
         <>
           {guestsOf(t)}
-          {vipPrice(t)} ·{" "}
-          <span className={cn(row.tight && "text-amber-700 dark:text-amber-400")}>
-            {row.nextStartMin !== null ? `дальше резерв в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
-          </span>
+          {vipPrice(t)}
+          {row.shared ? (
+            // Пересадка сидящих за занятый стол (499): гости сядут рядом отдельной компанией.
+            <span className="block text-amber-700 dark:text-amber-400">{sharedRowText(row.shared, reservations)}</span>
+          ) : (
+            <>
+              {" · "}
+              <span className={cn(row.tight && "text-amber-700 dark:text-amber-400")}>
+                {row.nextStartMin !== null ? `дальше резерв в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
+              </span>
+            </>
+          )}
           {/* Тесно — подсказка стола: «подставить стул», «развернуть диван с Камина». */}
           {row.fit === "crowded" && t.seatingNote ? (
             <span className="block text-amber-700 dark:text-amber-400">{t.seatingNote}</span>

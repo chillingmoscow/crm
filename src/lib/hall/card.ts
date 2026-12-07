@@ -51,9 +51,16 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   alert: "warning" | "danger" | null;
   /** Бронь в теле: сидят — текущая, ждём / скоро — ближайшая. */
   main: R | null;
+  /** Остальные компании за этим столом (499): сидят вместе с `main`. */
+  others: R[];
   /** Бронь нижней строки «Дальше …». */
   following: R | null;
   timer: SeatedTimer | null;
+  /**
+   * Когда стол освободится: по той из сидящих компаний, чей резерв кончается позже всех
+   * (499). null — не сидят или кто-то уже сидит сверх резерва.
+   */
+  freesAt: SeatedTimer | null;
   /** Ждём — «резерв на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, резерв до 23:00». */
   waitText: string | null;
   /** Свободен: крупная строка и подпись (у другого дня подписи нет — `dayCount`). */
@@ -74,8 +81,8 @@ export const CASHIER_LABEL = "Занят по кассе";
 export const SOON_FREE_MIN = 30;
 
 /** Стол освободится в ближайшие `SOON_FREE_MIN` минут (сидят, время ещё не вышло). */
-export function soonFree(model: Pick<TableCardModel, "kind" | "timer">): boolean {
-  return model.kind === "seated" && model.timer !== null && model.timer.remainingMin > 0 && model.timer.remainingMin <= SOON_FREE_MIN;
+export function soonFree(model: Pick<TableCardModel, "kind" | "freesAt">): boolean {
+  return model.kind === "seated" && model.freesAt !== null && model.freesAt.remainingMin > 0 && model.freesAt.remainingMin <= SOON_FREE_MIN;
 }
 
 /** Длительность таймером: 105 → «1:45». */
@@ -134,8 +141,10 @@ export function tableCard<R extends HallReservation>(
     tone: statusTone(state.status),
     alert: null,
     main: null,
+    others: [],
     following: null,
     timer: null,
+    freesAt: null,
     waitText: null,
     free: null,
     gapMin: null,
@@ -146,6 +155,7 @@ export function tableCard<R extends HallReservation>(
     return { ...base, kind: "closed", label: statusLabel("closed", 0), cashier: null };
   }
 
+  const others = (main: R) => (state.seated as R[]).filter((r) => r.id !== main.id);
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
 
   if (current?.carriedFrom) {
@@ -157,6 +167,7 @@ export function tableCard<R extends HallReservation>(
       tone: "warning",
       alert: "warning",
       main: current,
+      others: others(current),
       following: next,
       waitText: `с ${d}.${m}, ${formatClock(current.arrivedMin ?? current.startMin)}`,
     };
@@ -172,6 +183,7 @@ export function tableCard<R extends HallReservation>(
       tone: "warning",
       alert: "warning",
       main,
+      others: main.state === "seated" ? others(main) : [],
       following: booked.find((r) => r !== main) ?? null,
       waitText: main.state === "seated"
         ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
@@ -182,9 +194,11 @@ export function tableCard<R extends HallReservation>(
   if (current) {
     const minutes = current.startMin + current.durationMin - nowMin;
     const label = statusLabel(state.status, Math.abs(minutes));
+    const timers = (state.seated as R[]).map((r) => seatedTimer(r, nowMin));
+    const freesAt = timers.some((t) => t.over) ? null : timers.reduce((a, b) => (b.remainingMin > a.remainingMin ? b : a));
     return {
       ...base, kind: "seated", label, alert: alertOf(base.tone),
-      main: current, following: next, timer: seatedTimer(current, nowMin),
+      main: current, others: others(current), following: next, timer: seatedTimer(current, nowMin), freesAt,
     };
   }
 
@@ -228,6 +242,3 @@ export function tableCard<R extends HallReservation>(
 export function walkInMinutes(gapMin: number | null): number {
   return Math.max(30, Math.min(180, gapMin ?? 180));
 }
-
-/** Разместить без брони нельзя: до следующей брони меньше 30 минут (база откажет). */
-export const WALK_IN_MIN_GAP = 30;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { barBox, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange } from "./timeline.ts";
+import { barBox, barLanes, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange } from "./timeline.ts";
 import { fitsTable } from "./status.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
@@ -228,4 +228,19 @@ test("overstay tail is clipped at the next booking's start on the same table", (
   const alone = tableBars(t, [a], 22 * 60, true)[0];
   assert.equal(alone.to, 20 * 60 + 40);
   assert.equal(alone.cut, false);
+});
+
+test("overlapping parties split the row height into lanes", () => {
+  const seated = (id: string, from: number, durationMin = 120) => res({ id, state: "seated", startMin: from, arrivedMin: from, durationMin });
+  const bars = tableBars(table(), [seated("a", 1140), seated("b", 1170), res({ id: "c", startMin: 1320 })], 1200, true);
+  assert.deepEqual(barLanes(bars), [{ lane: 0, lanes: 2 }, { lane: 1, lanes: 2 }, { lane: 0, lanes: 1 }]);
+  assert.deepEqual(barLanes([]), []);
+});
+
+test("overstay tail is cut by the next booking, not by guests sharing the table", () => {
+  const over = res({ id: "a", state: "seated", startMin: 1000, arrivedMin: 1000, durationMin: 120 });
+  const joined = res({ id: "b", state: "seated", startMin: 1150, arrivedMin: 1150 });
+  const bars = tableBars(table(), [over, joined], 1200, true);
+  assert.equal(bars[0].cut, false);
+  assert.equal(bars[0].to, 1200);
 });

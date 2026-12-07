@@ -3237,6 +3237,7 @@ export type Database = {
         Row: {
           account_id: string
           active: boolean
+          holds: boolean
           id: string
           period: unknown
           released_at: string | null
@@ -3247,6 +3248,7 @@ export type Database = {
         Insert: {
           account_id: string
           active?: boolean
+          holds?: boolean
           id?: string
           period: unknown
           released_at?: string | null
@@ -3257,6 +3259,7 @@ export type Database = {
         Update: {
           account_id?: string
           active?: boolean
+          holds?: boolean
           id?: string
           period?: unknown
           released_at?: string | null

@@ -36,19 +36,22 @@ export function reservationStatus(
 
 export function tableState(
   t: HallTable, rs: HallReservation[], nowMin: number,
-): { status: DisplayStatus; current: HallReservation | null; next: HallReservation | null; freeUntilMin: number | null } {
-  if (t.closedToday) return { status: "closed", current: null, next: null, freeUntilMin: null };
+): { status: DisplayStatus; current: HallReservation | null; seated: HallReservation[]; next: HallReservation | null; freeUntilMin: number | null } {
+  if (t.closedToday) return { status: "closed", current: null, seated: [], next: null, freeUntilMin: null };
   const mine = rs.filter((r) => isActive(r) && r.tableIds.includes(t.id))
     .sort((a, b) => a.startMin - b.startMin);
-  const current = mine.find((r) => r.state === "seated") ?? null;
+  // За столом может сидеть несколько компаний (499) — по приходу; первая — в карточке.
+  const seated = mine.filter((r) => r.state === "seated")
+    .sort((a, b) => (a.arrivedMin ?? a.startMin) - (b.arrivedMin ?? b.startMin));
+  const current = seated[0] ?? null;
   const next = mine.find((r) => r.state === "booked") ?? null;
   if (current) {
-    return { status: reservationStatus(current, nowMin, next !== null).status, current, next, freeUntilMin: null };
+    return { status: reservationStatus(current, nowMin, next !== null).status, current, seated, next, freeUntilMin: null };
   }
   if (next) {
-    return { status: reservationStatus(next, nowMin, false).status, current: null, next, freeUntilMin: next.startMin };
+    return { status: reservationStatus(next, nowMin, false).status, current: null, seated, next, freeUntilMin: next.startMin };
   }
-  return { status: "free", current: null, next: null, freeUntilMin: null };
+  return { status: "free", current: null, seated, next: null, freeUntilMin: null };
 }
 
 export function statusTone(s: DisplayStatus): StatusTone {
@@ -110,8 +113,8 @@ export function recordedLateness(rawMin: number, confirmed: boolean | null): num
 export type BusySpan = { reservationId: string; tableId: string; from: number; to: number; overstay: boolean; current: boolean };
 
 /**
- * Когда бронь занимает стол — так же, как база (ограничение пересечений и
- * «ещё занят»): по строкам `stints` из `crm_hall_day`, а без них — по тому же
+ * Когда бронь занимает стол — так же, как база (ограничение пересечений резервов):
+ * по строкам `stints` из `crm_hall_day`, а без них — по тому же
  * правилу `tableBounds` (`table-period.ts`, зеркало `crm_hall_table_bounds`;
  * отмена и неявка стол не занимают). С `nowMin` текущий стол
  * сидящих занят и после конца брони — до «сейчас» включительно (`overstay`):

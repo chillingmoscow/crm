@@ -248,6 +248,11 @@ declare va uuid:=current_setting('test.va')::uuid;r20 uuid;r40 uuid;rp uuid;rs u
  perform pg_temp.as_user(current_setting('test.m'));
  if pg_temp.match(r20) is null then raise exception 'Viewer does not see the match';end if;
  perform pg_temp.fails(format('select public.crm_hall_alert_ack(%L,%L,%L,%s)',va,r20,'order_match',9013),'Нет права менять брони');
+ -- За столом резерва уже сидят другие (499): их заказ — не повод спрашивать о госте резерва.
+ perform pg_temp.as_user(current_setting('test.u'));
+ if pg_temp.match(r20) is null then raise exception 'Match for r20 expected before the walk-in';end if;
+ perform pg_temp.cmd('walk_in',null,jsonb_build_object('partySize',2,'tableIds',jsonb_build_array((select id from public.venue_tables where venue_id=va and code='HK13'))));
+ if pg_temp.match(r20) is not null then raise exception 'Order of seated guests matched to a booking';end if;
  raise notice 'PASS: order match window, seated hidden, event any table, nearest reservation, decline keeps order';
 end $$;
 

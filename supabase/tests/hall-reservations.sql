@@ -291,27 +291,79 @@ declare r jsonb;g uuid;begin
  raise notice 'PASS: walk_in not counted as late';
 end $$;
 
--- seat refused while previous guests overstay
+-- Свои столы блока, чтобы не зависеть от резервов соседних проверок.
 do $$
-declare w uuid;b uuid;s uuid;begin
+declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;c text;begin
+ select hall_id into h from public.venue_tables where id=pg_temp.tbl('1');
+ foreach c in array array['S1','S2','S3'] loop
+  insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order)values(a,v,h,c,'QA shared '||c,1,4,40);
+ end loop;
+end $$;
+
+-- несколько компаний за столом (499): фактическая посадка пересекается, резервы — нет
+do $$
+declare w uuid;w2 uuid;b uuid;s uuid;x uuid;d date:=current_setting('test.d')::date;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
- w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')),'partySize',2))->>'id')::uuid;
- -- Their time ran out an hour ago, the table is not closed: the period no longer holds the table.
+ -- Засидевшиеся не закрыты: рядом садятся ещё гости — без резерва, «Пришли» и пересадка.
+ w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S1')),'partySize',2))->>'id')::uuid;
  update public.reservations set starts_at=now()-interval '4 hours',arrived_at=now()-interval '4 hours',duration_min=180 where id=w;
  update public.reservation_tables set period=tstzrange(now()-interval '4 hours',now()-interval '1 hour') where reservation_id=w;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')),'partySize',2)),'Стол 9 ещё занят: закройте стол предыдущих гостей');
- -- A booking after their planned end is still allowed; seating it is not.
- b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA After overstay'),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('9')),'channel','call'))->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',b,'{}'),'Стол 9 ещё занят');
- -- Moving seated guests there is refused too.
- s:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('5')),'partySize',2))->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','move',s,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('9')))),'Стол 9 ещё занят');
- -- Closing the overstayed table frees it.
- perform pg_temp.cmd('finish',w,'{}');
- perform pg_temp.cmd('seat',b,'{}');
- if (select state from public.reservations where id=b)<>'seated' then raise exception 'Seat after closing the table failed';end if;
+ w2:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S1')),'partySize',2))->>'id')::uuid;
+ b:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Shared'),'startsAt',now()+interval '4 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('S1')),'channel','call'))->>'id')::uuid;
+ if not (select holds from public.reservation_tables where reservation_id=b) then raise exception 'Booked row must hold the table';end if;
+ if (select bool_or(holds) from public.reservation_tables where reservation_id in(w,w2)) then raise exception 'Seated rows must not hold';end if;
+ -- Посадка без резерва за стол, который держит резерв.
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Held'),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('S2')),'channel','call'))->>'id')::uuid;
+ s:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2')),'partySize',2))->>'id')::uuid;
+ -- Пересадка сидящих к другим сидящим и «Пришли» за занятый стол.
+ perform pg_temp.cmd('move',s,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S1'))));
+ perform pg_temp.cmd('move',s,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'))));
+ perform pg_temp.cmd('seat',x,'{}');
+ if (select count(*) from public.reservation_tables t join public.reservations r on r.id=t.reservation_id
+   where t.table_id=pg_temp.tbl('S2') and t.released_at is null and r.state='seated')<>2 then raise exception 'Two parties expected at table 5';end if;
+ -- «Отменить» «Пришли» возвращает резерв, хотя за столом уже сидят другие.
+ perform pg_temp.cmd('revert',x,'{}');
+ if (select state from public.reservations where id=x)<>'booked' or not (select holds from public.reservation_tables where reservation_id=x) then raise exception 'Revert of seat';end if;
+ -- Правка без смены времени и стола не спотыкается о соседей.
+ perform pg_temp.cmd('update',x,'{"partySize":3}');
+ -- Добавили стол, оставив тот, за которым уже сидят другие: проверяется только новый.
+ perform pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2')),'partySize',1));
+ perform pg_temp.cmd('update',x,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'),pg_temp.tbl('S3'))));
+ perform pg_temp.cmd('update',x,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'))));
+ -- Добавить стол с сидящими — отказ.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',x,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S2'),pg_temp.tbl('S1')))),'занят в это время');
+ -- Перенос времени на занятое сидящими — отказ, как новый резерв поверх них.
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',x,jsonb_build_object('startsAt',now()+interval '20 minutes','durationMin',60)),'занят в это время');
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','create',jsonb_build_object('guest',jsonb_build_object('name','QA Over'),'startsAt',now()+interval '10 minutes','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('S2')),'channel','call')),'занят в это время');
+ -- Закрыть одну компанию, пока вторая сидит.
  perform pg_temp.cmd('finish',s,'{}');
- raise notice 'PASS: seat refused while previous guests overstay';
+ perform pg_temp.cmd('finish',w2,'{}');
+ perform pg_temp.cmd('finish',w,'{}');
+ perform pg_temp.cmd('cancel',x,'{}');
+ perform pg_temp.cmd('cancel',b,'{}');
+ raise notice 'PASS: several parties share a table; bookings still exclusive';
+end $$;
+
+-- «Отменить» посадку, возвращающую «ждём» на время, занятое другим резервом, — отказ
+do $$
+declare x uuid;y uuid;s uuid;begin
+ perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
+ x:=(pg_temp.cmd('create',null,jsonb_build_object('guest',jsonb_build_object('name','QA Revert'),'startsAt',now()+interval '2 hours','durationMin',60,'partySize',2,'tableIds',jsonb_build_array(pg_temp.tbl('S3')),'channel','call'))->>'id')::uuid;
+ perform pg_temp.cmd('seat',x,'{}');
+ -- Пока гости сидят, на то же время записали другой резерв напрямую (строки сидящих не держат стол).
+ insert into public.reservations(id,account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state)
+  select gen_random_uuid(),account_id,venue_id,business_date,starts_at,60,2,'call','booked' from public.reservations where id=x returning id into y;
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+  select account_id,y,pg_temp.tbl('S3'),tstzrange(starts_at,starts_at+interval '1 hour'),true from public.reservations where id=y;
+ -- Отказ называет тот резерв, что держит время, а не сидящих без резерва.
+ s:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('S3')),'partySize',2))->>'id')::uuid;
+ update public.reservations set guest_id=pg_temp.guest_of(x) where id=y;
+ update public.reservations set guest_id=null where id=x;
+ perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','revert',x,'{}'),'QA Revert');
+ delete from public.reservations where id=y;
+ perform pg_temp.cmd('finish',s,'{}');
+ perform pg_temp.cmd('finish',x,'{}');
+ raise notice 'PASS: undo of seating refused when another booking holds the time';
 end $$;
 
 -- seat only today and not earlier than 3 hours before the start
@@ -652,10 +704,11 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  if r->'tableIds'<>jsonb_build_array(tb) then raise exception 'Hall day still shows the old table: %',r->'tableIds';end if;
  w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(ta),'partySize',2))->>'id')::uuid;
  perform pg_temp.cmd('revert',w,'{}');
- -- A third table: still refused while other guests sit there.
+ -- A third table with other guests: both parties sit there (499).
  w:=(pg_temp.cmd('walk_in',null,jsonb_build_object('tableIds',jsonb_build_array(tc),'partySize',2))->>'id')::uuid;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','move',x,jsonb_build_object('tableIds',jsonb_build_array(tc))),'Стол 13 ещё занят');
- perform pg_temp.cmd('revert',w,'{}');
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(tc)));
+ perform pg_temp.cmd('move',x,jsonb_build_object('tableIds',jsonb_build_array(tb)));
+ perform pg_temp.cmd('finish',w,'{}');
  -- Extend after the move: only the current table grows; the closed one keeps its period.
  perform pg_temp.cmd('extend',x,'{"durationMin":300}');
  if (select period from public.reservation_tables where reservation_id=x and table_id=tb and released_at is null)<>tstzrange(now(),now()+interval '4 hours')
@@ -777,7 +830,7 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
  raise notice 'PASS: deposit after a move off VIP does not depend on arrival';
 end $$;
 
--- overstaying guests moved to another table still hold it in the hall day (as «ещё занят» does)
+-- overstaying guests moved to another table still hold it in the hall day
 do $$
 declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a')::uuid;h uuid;t1 uuid;t2 uuid;x uuid;r jsonb;begin
  perform pg_temp.as_user(current_setting('test.u'));perform pg_temp.clock(true);
@@ -798,7 +851,6 @@ declare v uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.a
   then raise exception 'Released table flagged as overstay: %',r->'stints';end if;
  if (r->'tableSince'->>t2::text)::timestamptz is distinct from (select since from public.reservation_tables where reservation_id=x and table_id=t2 and released_at is null)
   or r->'tableSince'->>t2::text is null then raise exception 'tableSince missing for the current table: %',r->'tableSince';end if;
- perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(t2),'partySize',2)),'Стол 21 ещё занят');
  raise notice 'PASS: moved overstaying guests hold their table in the stints';
 end $$;
 
@@ -933,16 +985,6 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
   then raise exception 'carryOver entries lack the day or the held stint: %',x->'carryOver';end if;
  if not exists(select 1 from jsonb_array_elements(x->'tables')e where (e->>'id')::uuid=pg_temp.tbl('Y5')) then raise exception 'carryOver table missing from the day tables';end if;
  if jsonb_array_length(public.crm_hall_day(va,y)->'carryOver')<>0 then raise exception 'carryOver on a past day';end if;
- -- crm_hall_occupied agrees with carryOver: exactly those tables are «ещё занят».
- if (select array_agg(c order by c) from(select jsonb_array_elements_text(e->'tableIds')::uuid c from jsonb_array_elements(x->'carryOver')e)q)
-  is distinct from (select array_agg(o.table_id order by o.table_id) from private.crm_hall_open_seats(a,va)o where o.business_date<today)
-  then raise exception 'carryOver and open seats disagree';end if;
- if private.crm_hall_occupied(a,va,null,array[pg_temp.tbl('Y5')]) is distinct from 'Y5' or private.crm_hall_occupied(a,va,null,array[pg_temp.tbl('Y6'),pg_temp.tbl('Y3')]) is not null
-  then raise exception 'crm_hall_occupied disagrees with carryOver';end if;
- -- Yesterday's (and the 9-day-old) open table still holds it today: nobody is seated there.
- perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y2')),'partySize',2)),'Стол Y2 ещё занят');
- perform pg_temp.fails(format('select pg_temp.cmd(%L,null,%L)','walk_in',jsonb_build_object('tableIds',jsonb_build_array(pg_temp.tbl('Y5')),'partySize',2)),'Стол Y5 ещё занят');
-
  -- The booking: no «Пришли», no «Изменить»; cancel and no-show work, and undo returns it.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','seat',bk,'{}'),'Резерв был на');
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L,%L)','update',bk,'{"partySize":3}'),'Этот день уже прошёл');
@@ -1001,7 +1043,7 @@ declare va uuid:=current_setting('test.va')::uuid;a uuid:=current_setting('test.
  insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state)values(a,vb,private.crm_venue_today(vb)+1,now()+interval '30 hours',60,2,'call','booked');
  delete from public.venues where id=vb;
  if exists(select 1 from public.reservations where venue_id=vb) then raise exception 'Future bookings stayed after the venue delete';end if;
- raise notice 'PASS: left-over bookings and tables of past days; carryOver and occupied agree; booking history blocks a venue delete';
+ raise notice 'PASS: left-over bookings and tables of past days; carryOver and open seats agree; booking history blocks a venue delete';
 end $$;
 
 -- an edit without a new time keeps the business date (day start changed meanwhile)

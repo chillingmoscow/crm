@@ -152,6 +152,10 @@ export type HallContextValue = HallDayState & {
    */
   flash: { tableId: string; tone: "brand" | "success" } | null;
   flashTable: (tableId: string, tone?: "brand" | "success") => void;
+  /** Стол, у которого надо открыть окно посадки («Разместить ещё гостей» из мини-карточки). */
+  seatRequest: string | null;
+  /** Попросить окно посадки: переводит на вид «Столы» и закрывает мини-карточку; null — выполнено. */
+  requestSeat: (tableId: string | null) => void;
 };
 
 export const HallContext = createContext<HallContextValue | null>(null);

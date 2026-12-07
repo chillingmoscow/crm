@@ -356,6 +356,14 @@ export function HallClient({
     if (id !== null) setSelectSeq((n) => n + 1);
     setSelectedId(id);
   }, [carryOver, openOnDay, day.businessDate, day.reservations]);
+  // «Разместить ещё гостей» из мини-карточки: окно посадки живёт в виде «Столы».
+  const [seatRequest, setSeatRequest] = useState<string | null>(null);
+  const requestSeat = useCallback((tableId: string | null) => {
+    setSeatRequest(tableId);
+    if (!tableId) return;
+    setSelectedId(null);
+    setView("cards");
+  }, [setView]);
   const runOnDay = useCallback((rowDate: string, id: string, run: (r: HallDayReservation, tables: HallTable[]) => void) => {
     const here = day.businessDate === rowDate && !live.loading ? day.reservations.find((r) => r.id === id) : undefined;
     if (here) {
@@ -494,11 +502,11 @@ export function HallClient({
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation, flash, flashTable,
+    selectedReservationId, selectReservation, flash, flashTable, seatRequest, requestSeat,
   }), [
     live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation, flash, flashTable,
+    selectedReservationId, selectReservation, flash, flashTable, seatRequest, requestSeat,
   ]);
 
   const noTables = day.tables.length === 0;

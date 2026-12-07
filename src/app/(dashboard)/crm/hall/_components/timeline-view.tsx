@@ -8,7 +8,7 @@ import { hallGroups } from "@/lib/hall/overview";
 import { reservationBadge } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import {
-  barBox, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange,
+  barBox, barLanes, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange,
   type BarKind, type TimelineBar, type TimelineRange,
 } from "@/lib/hall/timeline";
 import type { HallTable } from "@/lib/hall/types";
@@ -58,7 +58,7 @@ const HALL_ROW_STYLE: CSSProperties = {
 type Hover = { tableId: string; pointerMin: number; startMin: number; endMin: number };
 
 /** Плашка с подписью статуса (для подсказки) — считается один раз на минуту, а не в каждой строке. */
-type ViewBar = TimelineBar<HallDayReservation> & { status: string };
+type ViewBar = TimelineBar<HallDayReservation> & { status: string; lane: number; lanes: number };
 
 const NO_BARS: ViewBar[] = [];
 
@@ -101,8 +101,10 @@ export function TimelineView() {
   const barsByTable = useMemo(() => {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
-      map.set(t.id, tableBars(t, hall.occupancy, nowMin, isToday).map((b) => ({
-        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, hall.occupancy, nowMin, isToday, isPast).label,
+      const bars = tableBars(t, hall.occupancy, nowMin, isToday);
+      const lanes = barLanes(bars);
+      map.set(t.id, bars.map((b, i) => ({
+        ...b, ...lanes[i], status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, hall.occupancy, nowMin, isToday, isPast).label,
       })));
     }
     return map;
@@ -469,8 +471,14 @@ function Bar({
     BAR_KIND[kind],
     interactive && "cursor-pointer outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring",
     selected && "ring-2 ring-brand ring-offset-1 ring-offset-card",
+    bar.lanes > 2 && "text-[11px] leading-none",
   );
+  // Несколько компаний за столом (499): пересекающиеся плашки делят высоту строки (44 из 52 px).
+  const split: CSSProperties | undefined = bar.lanes > 1
+    ? { top: 4 + bar.lane * (44 / bar.lanes), height: 44 / bar.lanes - 1, bottom: "auto" }
+    : undefined;
   const style: CSSProperties = {
+    ...split,
     left: `${box.left}%`,
     width: `${box.width}%`,
     animationDelay: `${Math.min(delay, 20) * 20}ms`,

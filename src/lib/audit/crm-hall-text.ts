@@ -216,6 +216,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: `посадил(а) гостей ${za(tables)}`.trim() + tail, lines };
     }
     case "moved": {
+      // 509: перенесли заказ на кассе — гости переехали за ним, пользователя нет.
+      if (d.fromCash === true) {
+        return { text: `гости пересажены по кассе ${[from(before), za(tables)].filter(Boolean).join(" ")}`.trim(), lines };
+      }
       const target = seated ? za(tables) : tables.length ? `на ${tablesText(tables)}` : "";
       const text = seated
         ? `пересадил(а) гостей ${[from(before), target].filter(Boolean).join(" ")}`

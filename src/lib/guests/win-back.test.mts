@@ -4,7 +4,6 @@ import {
   contactDateText,
   lastContactText,
   parseWinBack,
-  todayIn,
   winBackItemsText,
   winBackLovesText,
   winBackTab,
@@ -29,11 +28,13 @@ test("parseWinBack: строки, числа вкладок и вкладка", 
   const r = parseWinBack({
     tab: "slowing",
     total: "3",
+    today: "2026-12-07",
     counts: { cooling: 2, not_returned: 0, slowing: 3 },
     rows: [row, { ...row, id: null }, { ...row, id: "x", status: "active-ish" }],
   });
   assert.equal(r.tab, "slowing");
   assert.equal(r.total, 3);
+  assert.equal(r.today, "2026-12-07");
   assert.deepEqual(r.counts, { cooling: 2, not_returned: 0, slowing: 3, lost: 0 });
   assert.equal(r.rows.length, 1);
   const g = r.rows[0];
@@ -52,6 +53,7 @@ test("parseWinBack: пустой и кривой ответ — пустой с�
     assert.equal(r.total, 0);
     assert.deepEqual(r.rows, []);
     assert.deepEqual(r.counts, { cooling: 0, not_returned: 0, slowing: 0, lost: 0 });
+    assert.equal(r.today, null);
   }
 });
 
@@ -98,7 +100,3 @@ test("контакт: рабочая дата, канал и итог", () => {
   assert.equal(lastContactText({ ...c, channel: "telegram", outcome: null }, "2026-12-07"), "Связывались 12.11: Telegram");
 });
 
-test("todayIn: календарная дата в поясе", () => {
-  assert.equal(todayIn("Europe/Moscow", new Date("2026-12-06T22:00:00Z")), "2026-12-07");
-  assert.equal(todayIn("UTC", new Date("2026-12-06T22:00:00Z")), "2026-12-06");
-});

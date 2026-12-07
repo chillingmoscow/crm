@@ -33,7 +33,6 @@ import {
   CONTACT_OUTCOME_MAX,
   WIN_BACK_TABS,
   parseWinBack,
-  todayIn,
   type ContactChannel,
   type WinBackList,
   type WinBackRow,
@@ -691,10 +690,6 @@ export async function mergeGuests(input: {
 export type WinBackViewRow = WinBackRow & { photoUrl: string | null };
 export type WinBackView = Omit<WinBackList, "rows"> & {
   venueId: string;
-  /** Пояс заведения (по нему — `today`). */
-  timezone: string;
-  /** Сегодня в поясе заведения (`YYYY-MM-DD`): год в датах показывается, только если он другой. */
-  today: string;
   page: number;
   size: 25 | 50 | 100;
   rows: WinBackViewRow[];
@@ -706,10 +701,6 @@ const winBackQuerySchema = z
     size: z.union([z.literal(25), z.literal(50), z.literal(100)]),
   })
   .strict();
-async function venueTimezone(s: Awaited<ReturnType<typeof scope>>) {
-  const r = await s.db.from<{ timezone: string | null }>("venues").select("timezone").eq("id", s.venueId).maybeSingle();
-  return (!r.error && r.data?.timezone) || "Europe/Moscow";
-}
 /** Список «Кого вернуть»: вкладка, страница и числа на всех вкладках. `expectedVenue` — заведение экрана. */
 export async function loadWinBack(
   query: { tab: WinBackTab; page: number; size: 25 | 50 | 100 },
@@ -718,17 +709,12 @@ export async function loadWinBack(
   return actionResult(async () => {
     const s = await scope(expectedVenue);
     const q = readValue(winBackQuerySchema, query);
-    const [r, timezone] = await Promise.all([
-      s.db.rpc("crm_guest_win_back", { p_venue: s.venueId, p_tab: q.tab, p_page: q.page, p_size: q.size }),
-      venueTimezone(s),
-    ]);
+    const r = await s.db.rpc("crm_guest_win_back", { p_venue: s.venueId, p_tab: q.tab, p_page: q.page, p_size: q.size });
     if (r.error) throw Error(r.error.message);
     const list = parseWinBack(r.data);
     return {
       ...list,
       venueId: s.venueId,
-      timezone,
-      today: todayIn(timezone),
       page: q.page,
       size: q.size,
       rows: list.rows.map((g) => ({

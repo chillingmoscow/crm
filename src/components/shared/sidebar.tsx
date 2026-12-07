@@ -739,9 +739,7 @@ function ExpandedSection({
   onToggle: () => void;
 }) {
   const SectionIcon = section.icon;
-  const hasActiveChild = section.items.some((item) =>
-    item.exact ? pathname === item.href : pathname.startsWith(item.href),
-  );
+  const hasActiveChild = section.items.some((item) => isNavItemActive(section.items, item, pathname));
   // Сумма бейджей всех дочерних item'ов (числовых). Показываем рядом с
   // chevron'ом, когда секция СВЁРНУТА — иначе бейдж уже виден на самом
   // item'е. Это позволяет юзеру понять «там что-то ждёт меня», не
@@ -843,9 +841,7 @@ function CollapsedSectionFlyout({
   const modern = useWorkspaceAppearance();
   const [open, setOpen] = useState(false);
   const SectionIcon = section.icon;
-  const hasActiveChild = section.items.some((item) =>
-    item.exact ? pathname === item.href : pathname.startsWith(item.href),
-  );
+  const hasActiveChild = section.items.some((item) => isNavItemActive(section.items, item, pathname));
   // В collapsed-режиме мы не показываем циферку (нет места), только
   // точку — чтобы юзер видел «в этой секции что-то ждёт» и кликнул.
   const hasAnyBadge = section.items.some(

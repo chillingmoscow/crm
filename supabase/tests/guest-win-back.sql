@@ -38,6 +38,10 @@ declare u uuid;a uuid;vb uuid;r uuid;m uuid;begin
 end $$;
 create function pg_temp.today() returns date language sql as $f$ select current_setting('test.today')::date $f$;
 create function pg_temp.vb() returns uuid language sql as $f$ select current_setting('test.vb')::uuid $f$;
+-- Начало рабочего дня заведения B в рабочую дату d.
+create function pg_temp.bd_start(d date) returns timestamptz language sql as $f$
+ select (d::timestamp+make_interval(hours=>k.day_start)) at time zone k.tz from private.crm_hall_clock(pg_temp.vb()) k
+$f$;
 -- Гость B со строкой метрик: статус, последний визит (дней назад), визиты за 12 месяцев, средний чек.
 create function pg_temp.g(name text,status text,days int,v12 int,avg numeric default null,phone text default null) returns uuid language plpgsql as $f$
 declare id uuid;begin
@@ -109,12 +113,15 @@ declare x jsonb;r jsonb;g uuid;m uuid;begin
  perform pg_temp.fails($q$select pg_temp.wb('active')$q$,'Проверьте вкладку и страницу');
  perform pg_temp.fails($q$select pg_temp.wb('cooling',0,10)$q$,'Проверьте вкладку и страницу');
  perform pg_temp.fails($q$select pg_temp.wb(null)$q$,'Проверьте вкладку и страницу');
- raise notice 'PASS: tabs, order, counts, row';
+ -- today ответа — рабочая дата заведения сейчас.
+ if pg_temp.wb('cooling')->>'today' is distinct from pg_temp.today()::text then raise exception 'FAIL: today is not venue business date';end if;
+ raise notice 'PASS: tabs, order, counts, row, today';
 end $$;
 
 -- 2. «Связались»: контакт, заметка, журнал, скрытие, повтор ключа.
 do $$
-declare g uuid:=pg_temp.gid('QA WB c1');g2 uuid:=pg_temp.gid('QA WB c3');req uuid:=gen_random_uuid();x jsonb;y jsonb;n int;begin
+declare g uuid:=pg_temp.gid('QA WB c1');g2 uuid:=pg_temp.gid('QA WB c3');req uuid:=gen_random_uuid();x jsonb;y jsonb;n int;
+ oa uuid;ov uuid;og uuid;oreq uuid:=gen_random_uuid();begin
  perform pg_temp.as_user('test.u');
  x:=pg_temp.cmd('contacted',g,'call','  обещал прийти  ',req);
  if x->>'guestId' is distinct from g::text or x->>'channel'<>'call' or x->>'outcome'<>'обещал прийти' or x->>'id' is null then raise exception 'FAIL: contacted answer %',x;end if;
@@ -147,10 +154,16 @@ declare g uuid:=pg_temp.gid('QA WB c1');g2 uuid:=pg_temp.gid('QA WB c3');req uui
  perform pg_temp.cmd('contacted',pg_temp.gid('QA WB n1'),'other',null);
  if not exists(select 1 from private.crm_guest_notes n where n.guest_id=pg_temp.gid('QA WB s1') and n.body='Связались (WhatsApp): ок')
   or not exists(select 1 from private.crm_guest_notes n where n.guest_id=pg_temp.gid('QA WB n1') and n.body='Связались (другое)') then raise exception 'FAIL: channel labels';end if;
- -- Ключи старше 30 дней команда удаляет сама; свежие остаются.
+ -- Ключи старше 30 дней команда удаляет сама, только своего аккаунта; свежие остаются.
  update private.crm_guest_contact_requests set created_at=now()-interval '31 days' where id=req;
+ insert into public.accounts(name,owner_id)values('QA win back other',current_setting('test.m')::uuid)returning id into oa;
+ insert into public.venues(account_id,name)values(oa,'QA win back other')returning id into ov;
+ insert into private.crm_guests(account_id,venue_id,local_data)values(oa,ov,'{"name":"QA WB other"}')returning id into og;
+ insert into private.crm_guest_contact_requests(id,account_id,venue_id,guest_id,actor_id,action,input_hash,result,created_at)
+  values(oreq,oa,ov,og,null,'dnd_set','x','{}',now()-interval '31 days');
  perform pg_temp.cmd('contacted',pg_temp.gid('QA WB s2'),'call',null);
  if exists(select 1 from private.crm_guest_contact_requests where id=req) then raise exception 'FAIL: old request key kept';end if;
+ if not exists(select 1 from private.crm_guest_contact_requests where id=oreq) then raise exception 'FAIL: other account request key removed';end if;
  if (select count(*) from private.crm_guest_contact_requests where created_at>now()-interval '1 hour')<4 then raise exception 'FAIL: fresh request keys removed';end if;
  -- Проверки ввода.
  perform pg_temp.fails(format('select pg_temp.cmd(%L,%L::uuid,%L)','contacted',g,'sms'),'Выберите, как связались с гостем');
@@ -171,10 +184,17 @@ end $$;
 do $$
 declare g uuid:=pg_temp.gid('QA WB c1');c timestamptz;r jsonb;t timestamptz;bd date;begin
  perform pg_temp.as_user('test.u');
- -- Контакт 13 дней назад — ещё скрыт; 15 — виден, в строке последний контакт.
- update private.crm_guest_contacts set created_at=now()-interval '13 days' where guest_id=g;
- if pg_temp.names('cooling') like '%QA WB c1%' then raise exception 'FAIL: visible before snooze ends';end if;
- update private.crm_guest_contacts set created_at=now()-interval '15 days' where guest_id=g returning created_at into c;
+ -- Срок — по рабочим датам: контакт в рабочий день D скрывает гостя по D+14 включительно
+ -- (14 дней со следующего рабочего дня), с D+15 — виден. Контакт в первую секунду рабочего
+ -- дня сегодня−14 — ещё скрыт (по моменту было бы «прошло 14 суток» — виден); в последнюю
+ -- секунду рабочего дня сегодня−15 — уже виден, в строке последний контакт.
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-14) where guest_id=g;
+ if pg_temp.names('cooling') like '%QA WB c1%' then raise exception 'FAIL: visible on contact date + snooze (start of day)';end if;
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-13)-interval '1 second' where guest_id=g;
+ if pg_temp.names('cooling') like '%QA WB c1%' then raise exception 'FAIL: visible on contact date + snooze (end of day)';end if;
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-14)-interval '1 second' where guest_id=g returning created_at into c;
+ select private.crm_business_date(c,k.tz,k.day_start) into bd from private.crm_hall_clock(pg_temp.vb()) k;
+ if bd<>pg_temp.today()-15 then raise exception 'FAIL: fixture contact date %',bd;end if;
  select e into r from jsonb_array_elements(pg_temp.wb('cooling')->'rows') e where e->>'id'=g::text;
  if r is null or (r->'lastContact'->>'at')::timestamptz is distinct from c or r->'lastContact'->>'channel'<>'call' or r->'lastContact'->>'outcome'<>'обещал прийти' then
   raise exception 'FAIL: visible after snooze with last contact %',r;end if;

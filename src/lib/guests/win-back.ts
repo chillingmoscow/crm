@@ -78,6 +78,8 @@ export type WinBackList = {
   total: number;
   counts: WinBackCounts;
   rows: WinBackRow[];
+  /** Рабочая дата заведения сейчас (`YYYY-MM-DD`, из базы); нет в ответе — null. */
+  today: string | null;
 };
 
 const obj = (v: unknown): Record<string, unknown> =>
@@ -150,6 +152,7 @@ export function parseWinBack(raw: unknown): WinBackList {
     total: count(o.total),
     counts: Object.fromEntries(WIN_BACK_TABS.map((t) => [t, count(c[t])])) as WinBackCounts,
     rows,
+    today: date(o.today),
   };
 }
 
@@ -176,13 +179,4 @@ export function contactDateText(date: string, today?: string | null): string {
 export function lastContactText(contact: WinBackContact, today?: string | null): string {
   const what = [CHANNEL_IN_TEXT[contact.channel], contact.outcome].filter(Boolean).join(", ");
   return `Связывались ${contactDateText(contact.date, today)}: ${what}`;
-}
-
-/** Сегодняшняя календарная дата в поясе заведения, `YYYY-MM-DD`. */
-export function todayIn(timeZone: string, now = new Date()): string {
-  try {
-    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  } catch {
-    return now.toISOString().slice(0, 10);
-  }
 }

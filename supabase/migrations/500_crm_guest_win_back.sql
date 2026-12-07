@@ -3,8 +3,9 @@ begin;
 set local lock_timeout='5s';
 -- Гости, этап 2, часть 4: «Кого вернуть» — база (миграция 500).
 --
--- Номер: 497–499 заняты открытыми PR (497_reservation_delete_reason, 498_guest_fav_tables_one_rule,
--- 499_hall_shared_tables) — эта миграция 500. Перепроверить прямо перед мержем.
+-- Номер: проверен по origin/main 397d3db4 — последняя там 499 (497_reservation_delete_reason,
+-- 498_guest_fav_tables_one_rule, 499_hall_shared_tables), открытый PR #877 занимает 503.
+-- Перепроверить прямо перед мержем.
 --
 -- Накат на прод (SSH, см. memory self_hosted_supabase / prod_migration_drift_122):
 -- 1. От supabase_admin — владельца функций гостей. У файла свои begin/commit — подавать
@@ -29,10 +30,13 @@ set local lock_timeout='5s';
 --   тем же ключом — прежний ответ; поправленный ввод у «Связались» — та же запись с
 --   repeated: true и записанными значениями).
 -- * Порог скрытия — ключ contactSnoozeDays правил статусов (481; по умолчанию 14, 1–90,
---   целое, решение R3). Скрыт гость, с которым связались, пока не прошло contactSnoozeDays
---   дней с контакта И его последний визит (метрики заведения) не позже рабочей даты
---   контакта — что наступит раньше: срок или следующий визит.
--- * public.crm_guest_win_back — вкладки «Остывают» (cooling: визиты за 12 месяцев, затем
+--   целое, решение R3). Скрыт гость, с которым связались, в рабочий день контакта и ещё
+--   contactSnoozeDays рабочих дней со следующего (контакт D, срок 14 — скрыт по D+14
+--   включительно, виден с начала рабочего дня D+15), И пока его последний визит (метрики
+--   заведения) не позже рабочей даты контакта — что наступит раньше: срок или следующий
+--   визит. Срок — по рабочим датам заведения (crm_business_date + crm_hall_clock), как все
+--   даты гостя.
+-- * public.crm_guest_win_back — today (рабочая дата заведения сейчас) и вкладки «Остывают» (cooling: визиты за 12 месяцев, затем
 --   средний чек за год — по убыванию), «Не вернулись» (not_returned: последний визит,
 --   недавние сначала), «Ходят реже» (slowing: визиты за 12 месяцев по убыванию), «Пропали»
 --   (lost: последний визит не старше 180 дней, недавние сначала). Ничья — по id гостя.
@@ -104,9 +108,12 @@ create table if not exists private.crm_guest_contact_requests(
 create index if not exists crm_guest_contact_requests_venue on private.crm_guest_contact_requests(account_id,venue_id);
 create index if not exists crm_guest_contact_requests_guest on private.crm_guest_contact_requests(account_id,guest_id);
 create index if not exists crm_guest_contact_requests_actor on private.crm_guest_contact_requests(actor_id);
--- Старые ключи запросов удаляет сама команда (created_at старше 30 дней): форма с ключом живёт
--- минуты, а не недели; индекс делает проверку дешёвой (обычно — ни одной строки).
-create index if not exists crm_guest_contact_requests_created on private.crm_guest_contact_requests(created_at);
+-- Старые ключи запросов аккаунта удаляет сама команда (created_at старше 30 дней): форма с
+-- ключом живёт минуты, а не недели; индекс (account_id, created_at) делает проверку дешёвой
+-- (обычно — ни одной строки). Чистка — только своего аккаунта: чужие ключи команда не трогает.
+-- Глобальный индекс по created_at из ранней версии файла (локальные стенды) не нужен.
+drop index if exists private.crm_guest_contact_requests_created;
+create index if not exists crm_guest_contact_requests_account_created on private.crm_guest_contact_requests(account_id,created_at);
 alter table private.crm_guest_contact_requests enable row level security;
 revoke all on private.crm_guest_contact_requests from public,anon,authenticated,service_role;
 
@@ -142,7 +149,7 @@ language sql stable set search_path='' as $$
  where m.account_id=p_account and m.venue_id=p_venue and m.status in('cooling','not_returned','slowing','lost')
   and(m.status<>'lost' or m.last_visit>=k.today-180)
   and not exists(select 1 from private.crm_guest_dnd d where d.account_id=p_account and d.guest_id=m.guest_id)
-  and not(lc.created_at is not null and now()<lc.created_at+make_interval(days=>k.snooze)
+  and not(lc.created_at is not null and k.today<=private.crm_business_date(lc.created_at,k.tz,k.day_start)+k.snooze
    and(m.last_visit is null or m.last_visit<=private.crm_business_date(lc.created_at,k.tz,k.day_start)))
 $$;
 revoke all on function private.crm_guest_win_back_pool(uuid,uuid) from public,anon,authenticated,service_role;
@@ -179,7 +186,8 @@ declare a uuid:=private.crm_guest_scope(p_venue,false,true);counts jsonb;total i
  join private.crm_guests g on g.account_id=a and g.id=x.guest_id
  cross join lateral(select private.crm_guest_data(g,p_venue) data offset 0) d
  left join private.crm_guest_status_read(p_venue,ids) st on st.guest_id=g.id;
- return jsonb_build_object('tab',p_tab,'total',total,'counts',counts,'rows',rows);
+ -- today — рабочая дата заведения сейчас (по ней экран решает, показывать ли год в датах).
+ return jsonb_build_object('tab',p_tab,'total',total,'counts',counts,'rows',rows,'today',private.crm_business_date(now(),tz,dsh));
 end $$;
 revoke all on function public.crm_guest_win_back(uuid,text,integer,integer) from public,anon,service_role;
 grant execute on function public.crm_guest_win_back(uuid,text,integer,integer) to authenticated;
@@ -208,8 +216,9 @@ declare a uuid:=private.crm_guest_scope(p_venue,false,true);uid uuid:=auth.uid()
  elsif p_channel is not null or v_outcome is not null then raise exception 'Проверьте действие с гостем';end if;
  hash:=md5(jsonb_build_object('action',p_action,'guest',p_guest,'channel',p_channel,'outcome',v_outcome)::text);
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-contact-request:'||p_request,0));
- -- Ключи старше 30 дней больше не нужны (повтор формы — минуты): чистим здесь, по индексу.
- delete from private.crm_guest_contact_requests where created_at<now()-interval '30 days';
+ -- Ключи аккаунта старше 30 дней больше не нужны (повтор формы — минуты): чистим здесь, по
+ -- индексу (account_id, created_at). Только свой аккаунт — ключи других аккаунтов не трогаем.
+ delete from private.crm_guest_contact_requests where account_id=a and created_at<now()-interval '30 days';
  select * into prior from private.crm_guest_contact_requests where id=p_request;
  if found then
   if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from uid then raise exception 'Запрос уже использован для другого изменения';end if;
@@ -373,7 +382,7 @@ do $$declare f text;o oid;begin
  -- упадёт с «permission denied» уже после наката — накатывать от supabase_admin.
  for o in select distinct p.proowner from pg_proc p join pg_roles r on r.oid=p.proowner join pg_namespace n on n.oid=p.pronamespace
    where not r.rolsuper and n.nspname in('public','private') and p.proname in('crm_guest_win_back','crm_guest_win_back_count','crm_guest_contact_command',
-    'crm_guest_detail','crm_guest_win_back_pool','crm_guest_win_back_merge','crm_guest_merge','crm_guest_merge_core') loop
+    'crm_guest_detail','crm_guest_win_back_pool','crm_guest_win_back_merge','crm_guest_merge','crm_guest_merge_core','crm_guest_dup_decide') loop
   if not has_table_privilege(o,'private.crm_guest_metrics','select') or not has_table_privilege(o,'private.crm_guest_contacts','insert')
    or not has_table_privilege(o,'private.crm_guest_contacts','update') or not has_table_privilege(o,'private.crm_guest_dnd','delete')
    or not has_table_privilege(o,'private.crm_guest_contact_requests','insert') or not has_table_privilege(o,'private.crm_guest_contact_requests','delete')

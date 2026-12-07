@@ -21,8 +21,9 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
 
 ## Global Constraints
 
-- Миграция `497_crm_guest_win_back.sql` (main заканчивается на 496; перепроверить в
-  `origin/main` и открытых PR перед PR). `set search_path=''`; revoke/grant +
+- Миграция `500_crm_guest_win_back.sql` (номер проверен по `origin/main` 397d3db4 — последняя
+  499; открытый PR #877 занимает 503; перепроверить в `origin/main` и открытых PR перед мержем;
+  в заголовке PR указывать 500). `set search_path=''`; revoke/grant +
   `has_function_privilege`; тексты по-русски; журнал — одна строка на команду, коды
   `crm.guest.contacted`, `crm.guest.dnd_set`, `crm.guest.dnd_cleared` с фразами в
   `src/lib/audit/guests.tsx`.
@@ -35,7 +36,9 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
   4. «Пропали» (`lost`) — последний визит не старше 180 дней, сначала самые недавние.
   Гость с «Не беспокоить» не попадает ни в одну вкладку. Гость, с которым связались, скрыт
   `contactSnoozeDays` дней (по умолчанию 14, порог в правилах статусов, 1–90) **или** до своего
-  следующего визита после контакта — что раньше.
+  следующего визита после контакта — что раньше. Срок — по рабочим датам: контакт в рабочий
+  день D скрывает гостя по D + `contactSnoozeDays` включительно (дни считаются со следующего
+  рабочего дня после контакта).
 - Строка: имя (ссылка на гостя), телефон (первый номер, как в списке гостей), статус и с какого
   дня (`statusSince`, если показывается), «обычно раз в N дней», последний визит, «любит …» и
   2–3 позиции из выжимки, средний чек за год. Если с гостем связывались раньше (контакт старше
@@ -69,9 +72,9 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
 
 ---
 
-### Task 1: База (миграция 497)
+### Task 1: База (миграция 500)
 
-**Files:** Create `supabase/migrations/497_crm_guest_win_back.sql`,
+**Files:** Create `supabase/migrations/500_crm_guest_win_back.sql`,
 `supabase/tests/guest-win-back.sql`; Modify `src/lib/audit/guests.tsx` (фразы).
 
 **Produces:**
@@ -94,7 +97,7 @@ React 19 по `docs/design-system.md`, `node:test`, SQL-тесты.
   (`authenticated` без `crm.view_guest_details` — отказ «Нет доступа к гостям» через проверку
   в функции; `anon` — нет EXECUTE).
 - [ ] Миграция, накат локально, PASS (+ `guest-statuses.sql`, `guest-portrait.sql`).
-- [ ] Commit `"Гости: «Кого вернуть» — база (497)"`.
+- [ ] Commit `"Гости: «Кого вернуть» — база (500)"` (фактический коммит назывался «(497)», номер потом сменён на 500).
 
 ### Task 2: Экран, действия, счётчик, карточка
 

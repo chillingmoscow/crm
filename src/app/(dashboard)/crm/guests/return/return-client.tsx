@@ -141,10 +141,15 @@ export function WinBackClient({
           setError(r.error);
           return;
         }
-        // Последнюю строку страницы убрали действием — на предыдущую страницу.
+        // Последнюю строку страницы убрали действием — на последнюю непустую страницу. Если
+        // пересчитанная страница — эта же (гонка с чужим действием), смена страницы ничего не
+        // перечитает: показываем ответ как есть.
         if (r.data.rows.length === 0 && q.page > 0 && r.data.total > 0) {
-          st.setPagination((p) => ({ ...p, pageIndex: Math.max(0, Math.ceil(r.data.total / q.size) - 1) }));
-          return;
+          const last = Math.max(0, Math.ceil(r.data.total / q.size) - 1);
+          if (last !== q.page) {
+            st.setPagination((p) => ({ ...p, pageIndex: last }));
+            return;
+          }
         }
         setError(null);
         setView(r.data);
@@ -509,7 +514,7 @@ export function WinBackClient({
         <TabsList aria-label="Кого вернуть">
           {WIN_BACK_TABS.map((t) => (
             <TabsTrigger key={t} value={t} className="tabular-nums">
-              {counts ? `${WIN_BACK_TAB_LABELS[t]} · ${counts[t].toLocaleString("ru-RU")}` : WIN_BACK_TAB_LABELS[t]}
+              {counts ? `${WIN_BACK_TAB_LABELS[t]} (${counts[t].toLocaleString("ru-RU")})` : WIN_BACK_TAB_LABELS[t]}
             </TabsTrigger>
           ))}
         </TabsList>

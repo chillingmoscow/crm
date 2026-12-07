@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tableCard } from "./card.ts";
-import { cashDurationMin, cashRows, cashSeatings, cashTotalText, isCashRow } from "./cash-seating.ts";
+import { cashDurationMin, cashRows, cashSeatings, cashTotalText, isCashRow, otherOrders } from "./cash-seating.ts";
 import { reservationBadge } from "./reservations.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -76,4 +76,24 @@ test("карточка и «Список» посадки по кассе — п
 
 test("сумма кассы", () => {
   assert.equal(cashTotalText(21962.4), "Касса: 21\u00a0962 ₽");
+});
+
+test("«Это другие гости»: чек самой сидящей компании не считается чужим", () => {
+  const seated = { ...res("seated", ["t1"], 1100), arrivedMin: 1105 };
+  assert.deepEqual(otherOrders([order("t1", 1103)], [seated], "t1", 540), []);
+  assert.deepEqual(otherOrders([order("t1", 1103), order("t1", 1150)], [seated], "t1", 540).map((o) => o.openedMin), [1150]);
+  // ранняя компания по кассе, пока ждали резерв, остаётся «другими»
+  assert.deepEqual(otherOrders([order("t1", 1000), order("t1", 1095)], [seated], "t1", 540).map((o) => o.openedMin), [1000]);
+});
+
+test("«Это другие гости»: у посадки с записанным чеком любой новый — чужой; без сидящих — ничего", () => {
+  const seated = { ...res("seated", ["t1"], 1100), arrivedMin: 1100 };
+  const linked = order("t1", 1100, { reservationId: seated.id });
+  assert.deepEqual(otherOrders([linked, order("t1", 1150)], [seated], "t1", 540).map((o) => o.openedMin), [1150]);
+  assert.deepEqual(otherOrders([order("t1", 1150)], [], "t1", 540), []);
+});
+
+test("давно открытый чек не выглядит просроченной посадкой", () => {
+  const [r] = cashRows(run([order("t1", 600)]), [], 1000);
+  assert.ok(r.startMin + r.durationMin >= 1000 + 60);
 });

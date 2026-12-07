@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { toast } from "sonner";
 import { PartySizeInput } from "@/components/crm/party-size-input";
@@ -12,7 +12,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { errorText } from "@/lib/actions/error-text";
 import { takeRestoredDraft, useDeployDraft, peekRestoredDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
-import { cashDurationMin, cashTotalText } from "@/lib/hall/cash-seating";
+import { cashDurationMin, cashTotalText, otherOrders } from "@/lib/hall/cash-seating";
 import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import type { GuestHit } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
@@ -29,7 +29,7 @@ export const CASH_DRAFT_FORM = "hall.cash";
 export type CashDraft = {
   tableId: string;
   /** Снятые галочки чеков (открытия) — новые чеки по умолчанию входят в компанию. */
-  skipped: string[];
+  skipped: string[] | null;
   /** null — как на кассе. */
   party: number | null;
   guest: GuestHit | null;
@@ -43,7 +43,12 @@ export type CashDraft = {
  * «до скольки», пересадка и закрытие. Первое сохранение — включая пересадку и закрытие —
  * сначала создаёт посадку (`crm_hall_cash_seat`), дальше это обычная посадка.
  */
-export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; tableId: string; onClose: () => void }) {
+export function CashSeatingPanel({ open, tableId, intent, onClose }: {
+  open: boolean;
+  tableId: string;
+  intent?: "move" | "finish";
+  onClose: () => void;
+}) {
   const hall = useHall();
   const { day, nowMin } = hall;
   const table = day.tables.find((t) => t.id === tableId);
@@ -55,25 +60,29 @@ export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; ta
   useEffect(() => {
     if (restored) takeRestoredDraft(CASH_DRAFT_FORM);
   }, [restored]);
-  const [skipped, setSkipped] = useState<string[]>(restored?.skipped ?? []);
+  const [skippedEdit, setSkipped] = useState<string[] | null>(restored?.skipped ?? null);
   const [partyEdit, setParty] = useState<number | null>(restored?.party ?? null);
   const [guest, setGuest] = useState<GuestHit | null>(restored?.guest ?? null);
   const [durationEdit, setDuration] = useState<number | null>(restored?.durationMin ?? null);
   const [moveTo, setMoveTo] = useState("");
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState(intent === "move");
   const [busy, setBusy] = useState<"save" | "move" | "finish" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Один ключ на открытую панель: повтор после сбоя не посадит гостей дважды.
   const [request] = useState(() => restored?.request ?? randomUuid());
   const [moveKeys] = useState(() => ({ move: randomUuid(), finish: randomUuid() }));
   useDeployDraft(CASH_DRAFT_FORM, open && canEdit, {
-    tableId, skipped, party: partyEdit, guest, durationMin: durationEdit, request,
+    tableId, skipped: skippedEdit, party: partyEdit, guest, durationMin: durationEdit, request,
   } satisfies CashDraft);
   const { confirm, dialog } = useConfirm();
 
   const orders = day.openOrders
     .filter((o) => o.tableId === tableId && !o.reservationId && o.openedMin >= day.dayStartHour * 60)
     .sort((a, b) => a.openedMin - b.openedMin);
+  // За столом уже сидят — заранее отмечены только чеки не их компании.
+  const others = otherOrders(day.openOrders, day.reservations, tableId, day.dayStartHour * 60);
+  const seatedHere = day.reservations.some((r) => r.state === "seated" && r.tableIds.includes(tableId));
+  const skipped = skippedEdit ?? (seatedHere ? orders.filter((o) => !others.some((x) => x.openedAt === o.openedAt)).map((o) => o.openedAt) : []);
   const chosen = orders.filter((o) => !skipped.includes(o.openedAt));
   // Заказ закрыли на кассе (или посадку записали с другого устройства) — записывать нечего.
   const gone = orders.length === 0;
@@ -90,12 +99,15 @@ export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; ta
   const nextStart = hall.occupancy
     .filter((r) => r.state === "booked" && r.tableIds.includes(tableId) && r.startMin > openedMin)
     .reduce<number | null>((min, r) => (min === null || r.startMin < min ? r.startMin : min), null);
-  const durationMin = durationEdit ?? cashDurationMin(openedMin, nextStart);
+  // Давно открытый чек: «до скольки» по умолчанию не в прошлом.
+  const planned = cashDurationMin(openedMin, nextStart);
+  const durationMin = durationEdit
+    ?? (openedMin + planned > nowMin ? planned : Math.min(900, Math.ceil((nowMin + 30) / 30) * 30 - openedMin));
   // «До скольки»: получасовые отметки и значение по умолчанию.
   const ends = new Set<number>([openedMin + durationMin]);
   for (let end = Math.ceil((openedMin + 30) / 30) * 30; end <= openedMin + 900; end += 30) ends.add(end);
   const untilOptions = [...ends].sort((a, b) => a - b).map((end) => ({ value: String(end - openedMin), label: formatClock(end) }));
-  const targets = day.tables.filter((t) => t.id !== tableId && t.closedReason == null);
+  const targets = day.tables.filter((t) => t.id !== tableId && !t.closedToday && !t.archived);
 
   const run = async (kind: "save" | "move" | "finish") => {
     if (busy || !table) return;
@@ -119,7 +131,7 @@ export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; ta
     }
     setBusy(kind);
     setError(null);
-    let saved: { id: string; revision: number };
+    let saved: { id: string; revision: number; repeated?: boolean };
     try {
       saved = await hall.apply(await cashSeat(request, {
         tableId, openedAt: chosen.map((o) => o.openedAt), partySize: party, durationMin, guest: guest ? { id: guest.id } : null,
@@ -129,13 +141,15 @@ export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; ta
       setBusy(null);
       return;
     }
+    if (saved.repeated) toast.info("Посадка уже была записана раньше — проверьте гостя, число гостей и время");
+    const at = { id: saved.id, revision: saved.revision };
     try {
       if (kind === "move" && target) {
-        await hall.apply(await reservationCommand("move", { ...saved, request: moveKeys.move, input: { tableIds: [target.id] } }));
+        await hall.apply(await reservationCommand("move", { ...at, request: moveKeys.move, input: { tableIds: [target.id] } }));
         hall.flashTable(target.id);
         toast.success(`Гости теперь за столом ${target.code}`);
       } else if (kind === "finish") {
-        await hall.apply(await reservationCommand("finish", { ...saved, request: moveKeys.finish, input: {} }));
+        await hall.apply(await reservationCommand("finish", { ...at, request: moveKeys.finish, input: {} }));
         hall.flashTable(tableId, "success");
         toast.success(`Стол ${table.code} свободен`);
       } else {
@@ -149,6 +163,14 @@ export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; ta
     }
     onClose();
   };
+
+  // «Закрыть стол» из меню: сразу, один раз; без числа гостей панель спросит его.
+  const autoFinished = useRef(false);
+  useEffect(() => {
+    if (intent !== "finish" || autoFinished.current || !canEdit || gone) return;
+    autoFinished.current = true;
+    void run("finish");
+  });
 
   return (
     <>
@@ -184,7 +206,7 @@ export function CashSeatingPanel({ open, tableId, onClose }: { open: boolean; ta
               <label key={o.openedAt} className="flex items-center gap-3 rounded-lg border px-3 py-2 text-sm tabular-nums">
                 <Checkbox
                   checked={!skipped.includes(o.openedAt)}
-                  onCheckedChange={(on) => setSkipped((s) => (on === true ? s.filter((x) => x !== o.openedAt) : [...s, o.openedAt]))}
+                  onCheckedChange={(on) => setSkipped(on === true ? skipped.filter((x) => x !== o.openedAt) : [...skipped, o.openedAt])}
                 />
                 <span>с {formatClock(o.openedMin)}</span>
                 <span className="text-muted-foreground">{guestCount(o.guests)}</span>

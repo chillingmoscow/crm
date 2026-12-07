@@ -77,7 +77,7 @@ import { toast } from "sonner";
 import { addDays, validDate } from "@/lib/sales/time";
 import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
 import { cn } from "@/lib/utils";
-import { peekRestoredDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { peekRestoredDraft, takeRestoredDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { DoneToggle } from "./done-toggle";
 import {
   HALL_VIEWS, HallContext, type BookingPrefill, type FinderQuery, type HallContextValue, type HallView, type ReservationIntent, type TableFit,
@@ -342,7 +342,10 @@ export function HallClient({
   }, [goToDay]);
   const [cashTable, setCashTable] = useState<string | null>(null);
   const [cashSeq, setCashSeq] = useState(0);
-  const openCash = useCallback((tableId: string) => {
+  // «Пересадить» и «Закрыть стол» из меню — панель сразу на этом действии.
+  const [cashIntent, setCashIntent] = useState<"move" | "finish" | undefined>(undefined);
+  const openCash = useCallback((tableId: string, intent?: "move" | "finish") => {
+    setCashIntent(intent);
     setSelectedId(null);
     setCashSeq((n) => n + 1);
     setCashTable(tableId);
@@ -352,7 +355,7 @@ export function HallClient({
   const selectReservation = useCallback((id: string | null, intent?: ReservationIntent, rowDate?: string) => {
     // Посадка по кассе ещё не записана — вместо мини-карточки резерва своя панель.
     if (id?.startsWith(CASH_ROW_PREFIX)) {
-      openCash(id.slice(CASH_ROW_PREFIX.length));
+      openCash(id.slice(CASH_ROW_PREFIX.length), intent === "move" ? "move" : undefined);
       return;
     }
     setSelectIntent(intent);
@@ -447,11 +450,14 @@ export function HallClient({
   const restoreEditChecked = useRef(false);
   const restoreCashChecked = useRef(false);
   useEffect(() => {
-    if (restoreCashChecked.current || live.loading) return;
+    // Чеки есть только у сегодняшнего дня — черновик ждёт его.
+    if (restoreCashChecked.current || live.loading || day.businessDate !== today) return;
     restoreCashChecked.current = true;
     const d = peekRestoredDraft<CashDraft>(CASH_DRAFT_FORM);
-    if (d && canManage && isWideScreen()) openCash(d.tableId);
-  }, [live.loading, canManage, openCash]);
+    if (!d) return;
+    if (canManage && isWideScreen()) openCash(d.tableId);
+    else takeRestoredDraft(CASH_DRAFT_FORM);
+  }, [live.loading, day.businessDate, today, canManage, openCash]);
 
   // Резерв по ссылке с главной станции: /crm/hall?reservation=<id>&date=<день> —
   // открыть его мини-карточку, когда день загружен, и убрать параметр из адреса.
@@ -490,14 +496,17 @@ export function HallClient({
       if (!r) continue;
       const order = day.openOrders.find((o) => o.orderId === m.orderId);
       matches.set(r.id, { orderId: m.orderId, openedMin: order?.openedMin ?? null });
-      if (order) held.add(order.tableId);
+      // Мероприятие: пока не ответили, ни один его стол не показывается отдельной посадкой.
+      if (order) r.tableIds.forEach((id) => held.add(id));
     }
     return { matches, held };
   }, [day.matches, day.reservations, day.openOrders]);
   const allCash = useMemo(() => {
+    // Копия дня из кэша соседних дней приходит без «Это он?» — ждём свежую, чтобы не мигало.
+    if (day.matches === undefined) return [];
     const rs = dayOccupancy(day);
-    return cashRows(cashSeatings(day.openOrders, rs, held, day.businessDate === today, day.dayStartHour * 60), rs);
-  }, [day, held, today]);
+    return cashRows(cashSeatings(day.openOrders, rs, held, day.businessDate === today, day.dayStartHour * 60), rs, nowMin);
+  }, [day, held, today, nowMin]);
   const cash = useMemo(() => {
     const shown = new Set(scope.tables.map((t) => t.id));
     return allCash.filter((r) => shown.has(r.tableIds[0]));
@@ -507,8 +516,9 @@ export function HallClient({
   const listAll = useMemo(() => {
     if (!period) return [...scope.reservations, ...cash];
     if (!periodState.ready) return null;
-    return periodRows(periodState.data, day, period, hallIds);
-  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations, cash]);
+    const rows = periodRows(periodState.data, day, period, hallIds);
+    return period.from <= today && today <= period.to ? [...rows, ...cash] : rows;
+  }, [period, periodState.ready, periodState.data, day, hallIds, scope.reservations, cash, today]);
   const listCount = listAll === null ? null : listVisible(listAll, showDone).length;
   // Пока грузится период, переключатель держит прежнее число — не мигает при листании.
   const lastDone = useRef(0);
@@ -731,7 +741,7 @@ export function HallClient({
           onClose={closeReservation}
         />
       )}
-      {shownCash && <CashSeatingPanel key={cashSeq} open={cashTable !== null} tableId={shownCash} onClose={closeCash} />}
+      {shownCash && <CashSeatingPanel key={cashSeq} open={cashTable !== null} tableId={shownCash} intent={cashIntent} onClose={closeCash} />}
       <DeleteReservationDialog target={deleting} onClose={() => setDeleting(null)} />
     </HallContext.Provider>
   );

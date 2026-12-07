@@ -432,7 +432,7 @@ const cashSeatSchema = z.object({
 export async function cashSeat(
   request: string,
   input: z.infer<typeof cashSeatSchema>,
-): Promise<ActionResult<{ id: string; revision: number }>> {
+): Promise<ActionResult<{ id: string; revision: number; repeated?: boolean }>> {
   return actionResult(async () => {
     const { guest, ...rest } = cashSeatSchema.parse(input);
     const { supabase, venueId } = await activeVenue();
@@ -440,7 +440,7 @@ export async function cashSeat(
       p_venue: venueId, p_request: z.string().uuid().parse(request), p_input: guest ? { ...rest, guest } : rest,
     });
     if (error) throw new Error(error.message);
-    const out = z.object({ id: z.string(), revision: z.number() }).parse(data);
+    const out = z.object({ id: z.string(), revision: z.number(), repeated: z.boolean().optional() }).parse(data);
     if (guest) after(() => refreshGuestMetricsQuietly(venueId, [guest.id]));
     return out;
   }, "Не удалось сохранить посадку");

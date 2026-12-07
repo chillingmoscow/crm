@@ -202,7 +202,7 @@ function StatusCell({ r }: { r: ListRow }) {
   const nowMin = shiftDayMinutes(screenNow, day.businessDate, date);
   const badge = reservationBadge(r, sameDay(r), nowMin, isToday, date < today);
   const seatedNow = r.state === "seated" && isToday;
-  const over = seatedNow && nowMin > r.startMin + r.durationMin;
+  const over = seatedNow && !isCashRow(r) && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
   if (match) {
     return (
@@ -386,8 +386,14 @@ export function ReservationsView() {
   // Строки: период — по датам; день — как есть (`listDate` нет).
   const { showDone, setShowDone } = hall;
   const all = useMemo<ListRow[]>(
-    () => (period ? periodRows(periodState.data, day, period, hallIds) : reservationRows([...scope.reservations, ...hall.cash])),
-    [period, periodState.data, day, hallIds, scope.reservations, hall.cash],
+    () => {
+      if (!period) return reservationRows([...scope.reservations, ...hall.cash]);
+      const rows: ListRow[] = periodRows(periodState.data, day, period, hallIds);
+      // Посадки по кассе есть только у сегодняшнего дня.
+      return period.from <= today && today <= period.to ? [...rows, ...hall.cash.map((r) => ({ ...r, listDate: today }))]
+        .sort((a, b) => (a.listDate ?? "").localeCompare(b.listDate ?? "")) : rows;
+    },
+    [period, periodState.data, day, hallIds, scope.reservations, hall.cash, today],
   );
   // Завершённые и отменённые скрыты, пока их не включили (один день и период — одно правило).
   const base = useMemo(() => listVisible(all, showDone), [all, showDone]);

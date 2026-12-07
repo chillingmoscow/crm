@@ -249,7 +249,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   ) => {
     // Посадка по кассе ещё не записана — закрывают из её панели (там же число гостей).
     if (isCashRow(r)) {
-      hall.openCash(r.tableIds[0]);
+      hall.openCash(r.tableIds[0], "finish");
       return false;
     }
     if (inFlight.current.has(r.id)) return false;

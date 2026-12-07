@@ -46,6 +46,11 @@ declare i jsonb:=coalesce(p_input,'{}');a uuid;prior private.crm_reservation_req
  if found then
   if prior.account_id<>a or prior.venue_id<>p_venue or prior.actor_id is distinct from auth.uid() or prior.action<>'walk_in' then
    raise exception 'Запрос уже использован для другого изменения';end if;
+  -- Ввод успели поправить — говорим, что записано прежнее (правило 479).
+  select * into r from public.reservations where id=(prior.result->>'id')::uuid;
+  if found and(r.party_size::text is distinct from i->>'partySize' or r.duration_min::text is distinct from i->>'durationMin'
+    or r.guest_id::text is distinct from i#>>'{guest,id}') then
+   return prior.result||jsonb_build_object('repeated',true);end if;
   return prior.result;
  end if;
  begin
@@ -80,7 +85,10 @@ declare i jsonb:=coalesce(p_input,'{}');a uuid;prior private.crm_reservation_req
  delete from private.crm_reservation_orders l where l.venue_id=p_venue and l.table_id=tid and l.opened_at=any(opened);
  insert into private.crm_reservation_orders(account_id,venue_id,reservation_id,table_id,opened_at)
   select a,p_venue,r.id,tid,e from unnest(opened)e;
- update public.audit_logs set details=details||jsonb_build_object('fromCash',true,
+ update public.audit_logs set details=details
+   ||case when jsonb_typeof(details->'after')='object' then jsonb_build_object('after',(details->'after')
+     ||jsonb_build_object('starts_at',r.starts_at,'arrived_at',r.arrived_at,'duration_min',r.duration_min)) else '{}' end
+   ||jsonb_build_object('fromCash',true,
    'start',to_char(r.starts_at at time zone tz,'HH24:MI'),'end',to_char((r.starts_at+make_interval(mins=>r.duration_min)) at time zone tz,'HH24:MI'))
   where account_id=a and entity_id=r.id and action_code='crm.reservation.seated';
  return result;
@@ -115,6 +123,7 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
        where l.venue_id=p_venue and l.table_id=o.table_id and l.opened_at=o.opened_at and not lr.voided),
      (select f.id from public.reservation_tables fx join public.reservations f on f.id=fx.reservation_id
        where fx.table_id=o.table_id and f.business_date=today and f.state='finished' and not f.voided
+        and(fx.released_at is null or o.opened_at<=fx.released_at)
         and o.opened_at>=least(f.arrived_at,f.starts_at)-interval '30 minutes' and o.opened_at<=f.finished_at limit 1))) order by o.opened_at,o.table_id),'[]') into orders
   from public.venue_table_orders o where o.account_id=a and o.venue_id=p_venue;
   -- Опрос давно не приходил (обработчик стоит, пауза после 429) — тоже сбой: с последнего
@@ -245,6 +254,11 @@ declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');tz text
    -- 505: чек, уже записанный в посадку, резерву не предлагается.
    and not exists(select 1 from private.crm_reservation_orders l join public.reservations lr on lr.id=l.reservation_id
      where l.venue_id=p_venue and l.table_id=o.table_id and l.opened_at=o.opened_at and not lr.voided)
+   -- 505: чек компании, стол которой уже закрыли, — тоже не резерву (как в crm_hall_day).
+   and not exists(select 1 from public.reservation_tables fx join public.reservations f on f.id=fx.reservation_id
+     where fx.table_id=o.table_id and f.id<>r.id and f.business_date=d and f.state='finished' and not f.voided
+      and(fx.released_at is null or o.opened_at<=fx.released_at)
+      and o.opened_at>=least(f.arrived_at,f.starts_at)-interval '30 minutes' and o.opened_at<=f.finished_at)
    -- 499: за столом уже сидят — заказ, открытый при них (или за 15 минут до отметки), их, а не
    -- резерва. Только сегодняшние: забытые вчерашние посадки подсказку не глушат.
    and not exists(select 1 from public.reservation_tables sx join public.reservations s on s.id=sx.reservation_id

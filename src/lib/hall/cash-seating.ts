@@ -58,19 +58,41 @@ export function cashDurationMin(openedMin: number, nextStartMin: number | null):
  * Посадки по кассе строками дня — для карточек, «Списка» и таймлайна. В проверки занятости
  * (`dayOccupancy`) не входят: несохранённая посадка резерв на другое время не блокирует.
  */
-export function cashRows(seatings: readonly CashSeating[], rs: readonly HallReservation[]): CashRow[] {
+export function cashRows(seatings: readonly CashSeating[], rs: readonly HallReservation[], nowMin = 0): CashRow[] {
   return seatings.map((s) => {
     const next = rs
       .filter((r) => r.state === "booked" && r.tableIds.includes(s.tableId) && r.startMin > s.openedMin)
       .reduce<number | null>((min, r) => (min === null || r.startMin < min ? r.startMin : min), null);
     return {
       id: `${CASH_ROW_PREFIX}${s.tableId}`, revision: 0, tableIds: [s.tableId], guestId: null, guest: null,
-      startMin: s.openedMin, durationMin: cashDurationMin(s.openedMin, next), partySize: s.guests,
+      startMin: s.openedMin,
+      // «До скольки» у несохранённой посадки — предположение: «время вышло» она не показывает.
+      durationMin: Math.max(cashDurationMin(s.openedMin, next), nowMin - s.openedMin + 60), partySize: s.guests,
       state: "seated", confirmed: true, arrivedMin: s.openedMin, finishedMin: null, channel: "walk_in",
       wishes: null, cars: [], deposit: null, eventTerms: null, hookah: null, rulesAck: false,
       needsPass: false, pass: null, wants: { console: null, vip: false }, cash: s,
     };
   });
+}
+
+/**
+ * Чеки стола, не похожие на чеки сидящих за ним компаний («Это другие гости»). Компании без
+ * записанного чека отдаётся самый ранний, открытый от «приход или начало − 30 мин».
+ */
+export function otherOrders(
+  orders: readonly HallOpenOrder[], rs: readonly HallReservation[], tableId: string, dayStartMin: number,
+): HallOpenOrder[] {
+  const seated = rs.filter((r) => r.state === "seated" && !isCashRow(r) && r.tableIds.includes(tableId));
+  if (seated.length === 0) return [];
+  const rest = orders
+    .filter((o) => o.tableId === tableId && !o.reservationId && o.openedMin >= dayStartMin)
+    .sort((a, b) => a.openedMin - b.openedMin);
+  for (const r of [...seated].sort((a, b) => (a.arrivedMin ?? a.startMin) - (b.arrivedMin ?? b.startMin))) {
+    if (orders.some((o) => o.reservationId === r.id)) continue;
+    const own = rest.findIndex((o) => o.openedMin >= Math.min(r.arrivedMin ?? r.startMin, r.startMin) - 30);
+    if (own >= 0) rest.splice(own, 1);
+  }
+  return rest;
 }
 
 /** «Касса: 21 962 ₽». */

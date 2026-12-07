@@ -259,7 +259,7 @@ export function TableCard({
       </Button>
     );
   }
-  const asking = kind === "waiting" && main && match !== null && model.others.length === 0;
+  const asking = (kind === "waiting" || kind === "soon") && main && match !== null && model.others.length === 0;
   if (asking && canAct) {
     action = (
       <>

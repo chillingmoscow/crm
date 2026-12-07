@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { Armchair, CalendarPlus, ReceiptText, RotateCcw } from "lucide-react";
+import { Armchair, CalendarPlus, RotateCcw } from "lucide-react";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard, type TableCardModel } from "@/lib/hall/card";
@@ -280,10 +280,11 @@ export function TablesView() {
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
                         ...(model.main ? menuOf(model.main, [t]) : []),
-                        // За столом сидят, а на кассе есть ещё не записанный чек — это другая компания.
-                        ...(isToday && hall.day.canManage && model.kind === "seated" && model.main && !isCashRow(model.main)
-                          && hall.day.openOrders.some((o) => o.tableId === t.id && !o.reservationId && o.openedMin >= hall.day.dayStartHour * 60)
-                          ? [{ label: "Это другие гости", icon: <ReceiptText />, onSelect: () => hall.openCash(t.id), separatorBefore: true }]
+                        // После «Нет» стол занят по кассе, а ждущий резерв — действиями отсюда.
+                        ...(model.main && isCashRow(model.main) && model.following?.state === "booked"
+                          ? menuOf(model.following, [t])
+                            .filter((a) => a.label === "Открыть" || a.label === "Пришли" || a.label === "Не пришли")
+                            .map((a, n) => ({ ...a, label: `${a.label}: резерв ${formatClock(model.following!.startMin)}`, separatorBefore: n === 0 }))
                           : []),
                         // Занят или ждёт гостей — подсадить ещё компанию (499).
                         ...(isToday

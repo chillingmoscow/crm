@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, Trash2, UserX } from "lucide-react";
+import { Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
 import type { TableRowMenuAction } from "@/components/shared/table";
 import {
   DropdownMenu,
@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { shiftDayMinutes } from "@/lib/hall/booking";
-import { isCashRow } from "@/lib/hall/cash-seating";
+import { isCashRow, otherOrders } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall, type ReservationIntent } from "./hall-context";
@@ -27,7 +27,7 @@ export function useReservationMenu({ arrive, finish }: {
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   finish: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
 }) {
-  const { day, today, nowMin, selectReservation, runOnDay, canDelete, removeReservation } = useHall();
+  const { day, today, nowMin, openCash, selectReservation, runOnDay, canDelete, removeReservation } = useHall();
   /**
    * `rowDate` — рабочая дата резерва, если он не в дне на экране (строка «Списка» за период):
    * правила действий — по его дате, а «Пришли», «Закрыть стол» и «Удалить резерв» сначала
@@ -49,8 +49,8 @@ export function useReservationMenu({ arrive, finish }: {
     if (isCashRow(r)) {
       if (canManage) {
         items.push(
-          { label: "Пересадить", icon: <MoveRight />, onSelect: open() },
-          { label: "Закрыть стол", icon: <DoorOpen />, onSelect: open(), separatorBefore: true },
+          { label: "Пересадить", icon: <MoveRight />, onSelect: open("move") },
+          { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },
         );
       }
       return items;
@@ -69,13 +69,23 @@ export function useReservationMenu({ arrive, finish }: {
         { label: "Продлить", icon: <Clock />, onSelect: open("extend") },
         { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },
       );
+      // За столом сидят, а на кассе есть ещё не записанный чек другой компании.
+      if (isToday && !foreign) {
+        for (const t of tables) {
+          if (otherOrders(day.openOrders, day.reservations, t.id, day.dayStartHour * 60).length === 0) continue;
+          items.push({
+            label: tables.length > 1 ? `Это другие гости (стол ${t.code})` : "Это другие гости",
+            icon: <ReceiptText />, onSelect: () => openCash(t.id),
+          });
+        }
+      }
     }
     // Удалить совсем (право удалять резервы, по умолчанию — владелец): в любом состоянии.
     if (canDelete) {
       items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
     }
     return items;
-  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, canDelete, removeReservation]);
+  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, canDelete, removeReservation, openCash, day.openOrders, day.reservations, day.dayStartHour]);
 }
 
 /** Действия свободного стола: «Разместить» (сегодня) и «Резерв». */

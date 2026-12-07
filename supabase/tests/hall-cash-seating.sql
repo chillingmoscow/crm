@@ -93,6 +93,8 @@ declare va uuid:=current_setting('test.va')::uuid;o1 text;o2 text;o3 text;rq uui
  if (select lower(period) from public.reservation_tables where reservation_id=rid)<>o1::timestamptz then raise exception 'FAIL table period';end if;
  again:=pg_temp.seat(rq,'CS1',array[o1,o2]);
  if again->>'id'<>res->>'id' then raise exception 'FAIL repeat: %',again;end if;
+ again:=pg_temp.seat(rq,'CS1',array[o1,o2],'{"partySize":5}');
+ if not coalesce((again->>'repeated')::boolean,false) or again->>'id'<>res->>'id' then raise exception 'FAIL changed repeat: %',again;end if;
  perform pg_temp.fails(format('select pg_temp.seat(gen_random_uuid(),''CS1'',array[%L])',o1),'Этот чек уже записан');
  perform pg_temp.fails(format('select pg_temp.seat(gen_random_uuid(),''CS2'',array[%L])',o1),'Чек на кассе уже закрыт');
  if pg_temp.order_res('CS1')<>rid::text then raise exception 'FAIL order is not linked in the day';end if;
@@ -113,6 +115,9 @@ declare va uuid:=current_setting('test.va')::uuid;o1 text;o2 text;o3 text;rq uui
  if pg_temp.order_res('CS3') is not null then raise exception 'FAIL seated manual company hides «other guests»';end if;
  perform public.crm_reservation_command(va,'finish',(res->>'id')::uuid,1,gen_random_uuid(),'{}');
  if pg_temp.order_res('CS3') is distinct from res->>'id' then raise exception 'FAIL check of a closed seating';end if;
+ -- Компанию пересадили: чек, открытый на прежнем столе после этого, — не их.
+ update public.reservation_tables set released_at=now()-interval '5 minutes 30 seconds' where reservation_id=(res->>'id')::uuid;
+ if pg_temp.order_res('CS3') is not null then raise exception 'FAIL check opened after the move';end if;
  raise notice 'PASS: seating from the cash register';
 end $$;
 

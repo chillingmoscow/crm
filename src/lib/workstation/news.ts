@@ -11,7 +11,7 @@ export const NEWS_MAX_SHOWS = 2;
 export type SeenRow = { releaseId: string; shows: number; done: boolean };
 
 export type NewsPage =
-  | { kind: "slide"; releaseId: string; title: string; text: string; media?: StationMedia }
+  | { kind: "slide"; releaseId: string; title: string; text: string; media: StationMedia }
   | { kind: "minor"; items: string[] };
 
 export type NewsDeck = { ids: string[]; pages: NewsPage[] };

@@ -1,9 +1,10 @@
 "use client";
 
+import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type TouchEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent } from "@/components/ui/dialog";
 import { STATION_RELEASES } from "@/content/station-news";
 import { anyLayerOpen, isEditableTarget } from "@/lib/dom/editable-target";
 import { createClient } from "@/lib/supabase/client";
@@ -140,15 +141,24 @@ export function StationNews({ request, onCheckIn }: { request: number; onCheckIn
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent
-        className="flex max-h-[calc(100dvh-2rem)] max-w-[min(480px,calc(100vw-1rem))] flex-col rounded-xl"
+        hideClose
+        className="flex max-h-[calc(100dvh-2rem)] max-w-[min(640px,calc(100vw-1rem))] flex-col gap-0 overflow-hidden rounded-xl p-0"
         onInteractOutside={(e) => e.preventDefault()}
         onCloseAutoFocus={(e) => e.preventDefault()}
         onKeyDown={onKeyDown}
       >
-        <p className="text-xs font-medium text-muted-foreground">Что нового</p>
+        <span className="pointer-events-none absolute left-4 top-4 z-10 rounded-full bg-black/45 px-3 py-1 text-xs font-semibold text-white backdrop-blur">
+          Что нового
+        </span>
+        <DialogClose
+          aria-label="Закрыть"
+          className="touch-target absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-full bg-black/45 text-white outline-none backdrop-blur transition-colors hover:bg-black/65 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X className="size-4" />
+        </DialogClose>
         <div
           key={index}
-          className="motion-step-in -mx-1 min-h-0 flex-1 overflow-y-auto px-1"
+          className="motion-step-in min-h-0 flex-1 overflow-y-auto pb-4"
           onTouchStart={(e) => {
             touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
           }}
@@ -163,7 +173,7 @@ export function StationNews({ request, onCheckIn }: { request: number; onCheckIn
             ))}
           </div>
         )}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 px-6 pb-5 pt-3">
           {!onLast && (
             <Button type="button" variant="ghost" className="-ml-2" onClick={() => setOpen(false)}>
               {fromMenu ? "Закрыть" : "Позже"}

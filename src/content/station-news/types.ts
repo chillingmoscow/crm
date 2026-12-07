@@ -10,7 +10,8 @@ export type StationMedia =
   /** MP4 (H.264) без звука, до 15 с и 1,5 МБ; `poster` — WebP-заставка. */
   | { type: "video"; src: string; poster: string; alt: string };
 
-export type StationSlide = { title: string; text: string; media?: StationMedia };
+/** Заметное изменение показывается только с картинкой или анимацией; без них — строкой в `minor`. */
+export type StationSlide = { title: string; text: string; media: StationMedia };
 
 export type StationRelease = {
   /** Имя файла без `.ts`: `ГГГГ-ММ-ДД-коротко`. После выхода не меняется. */

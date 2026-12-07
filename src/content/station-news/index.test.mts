@@ -27,7 +27,7 @@ test("id, дата и содержимое", () => {
 
 test("картинки и анимации на месте и в пределах лимитов", () => {
   for (const r of STATION_RELEASES) {
-    for (const m of (r.slides ?? []).flatMap((s) => (s.media ? [s.media] : []))) {
+    for (const m of (r.slides ?? []).map((s) => s.media)) {
       const files: [string, string, number][] =
         m.type === "image"
           ? [[m.src, ".webp", 200]]

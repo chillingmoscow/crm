@@ -8,7 +8,7 @@ const TODAY = "2026-12-31";
 const rel = (id: string, extra: Partial<StationRelease> = {}): StationRelease => ({
   id,
   date: id.slice(0, 10),
-  slides: [{ title: id, text: "текст" }],
+  slides: [{ title: id, text: "текст", media: { type: "image", src: "a.webp", alt: "a" } }],
   ...extra,
 });
 const seen = (releaseId: string, shows = 0, done = false): SeenRow => ({ releaseId, shows, done });

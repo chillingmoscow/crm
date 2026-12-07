@@ -70,6 +70,10 @@ test("посадка: стол и опоздание; без резерва — 
 
 test("пересадка сидящих и перенос брони", () => {
   assert.equal(
+    reservationPhrase("crm.reservation.moved", { state: "seated", fromCash: true, tables: ["7"], tablesBefore: ["6"] }).text,
+    "гости пересажены по кассе со стола 6 за стол 7",
+  );
+  assert.equal(
     reservationPhrase("crm.reservation.moved", { state: "seated", tables: ["5"], tablesBefore: ["2"] }).text,
     "пересадил(а) гостей со стола 2 за стол 5",
   );

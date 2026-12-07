@@ -18,6 +18,8 @@ export type OpenOrder = {
   total: number;
   guests: number;
   waiter: string | null;
+  /** «Номер заказа на терминале»: при переносе на другой стол он новый (509). */
+  number: string | null;
 };
 
 /** Заказ на столе экрана (`crm_hall_day.openOrders`). */
@@ -49,7 +51,7 @@ const finite = (v: unknown): number => (typeof v === "number" && Number.isFinite
 /**
  * Список `front.openorders` → заказы на столах. Не массив — null (ответ не понят: ему не
  * верим). Заказ без стола (с собой), на удалённом столе, без `id` или времени открытия —
- * пропускается. `identifierForClient` и прочее не берём.
+ * пропускается. Прочее не берём.
  */
 export function parseOpenOrders(raw: unknown): OpenOrder[] | null {
   if (!Array.isArray(raw)) return null;
@@ -71,6 +73,7 @@ export function parseOpenOrders(raw: unknown): OpenOrder[] | null {
       total: Math.round(finite(r.tableOrderTotalMinusPayment) * 100) / 100,
       guests: Math.max(0, Math.min(500, Math.trunc(finite(r.openGuestCount)))),
       waiter: name ? name.slice(0, 120) : null,
+      number: typeof r.identifierForClient === "string" && r.identifierForClient.length <= 32 ? r.identifierForClient || null : null,
     });
   }
   return out;
@@ -136,6 +139,7 @@ export type OpenOrderRow = {
   total: number;
   guests: number;
   waiter: string | null;
+  number: string | null;
 };
 
 /** Ответ `crm_open_orders_targets` → цели опроса; кривые записи отбрасываются. */
@@ -186,7 +190,7 @@ export function openOrdersOutcome(
     }
     const [hit] = hits;
     if (!hit) continue;
-    rows.push({ venueId: hit.venueId, tableId: hit.tableId, orderId: o.orderId, openedAt: o.openedAt, total: o.total, guests: o.guests, waiter: o.waiter });
+    rows.push({ venueId: hit.venueId, tableId: hit.tableId, orderId: o.orderId, openedAt: o.openedAt, total: o.total, guests: o.guests, waiter: o.waiter, number: o.number });
   }
   return { ok: true, rows, ambiguous: ambiguous.size };
 }

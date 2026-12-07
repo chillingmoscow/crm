@@ -22,12 +22,13 @@ import {
   type OpenOrdersTarget,
   type OpenOrdersTotal,
 } from "./open-orders";
-import { probeRows } from "./open-orders-probe";
-import { backOrderIds, historyEvents, newestNumbers, transferredFrom } from "./order-history";
+import { backOrderIds, historyEvents, transferOrigin } from "./order-history";
 
 const TAG = "[hall-open-orders]";
 
-async function save(db: LooseDb, target: OpenOrdersTarget, rows: OpenOrderRow[], ok: boolean): Promise<number> {
+async function save(
+  db: LooseDb, target: OpenOrdersTarget, rows: OpenOrderRow[], ok: boolean,
+): Promise<{ changed: number; pending: PendingNumber[] }> {
   const { data, error } = await db.rpc("crm_open_orders_save", {
     p_account: target.accountId,
     p_venues: target.venues.map((v) => v.venueId),
@@ -35,7 +36,8 @@ async function save(db: LooseDb, target: OpenOrdersTarget, rows: OpenOrderRow[],
     p_ok: ok,
   });
   if (error) throw new Error(error.message);
-  return Number((data as { changed?: number } | null)?.changed ?? 0);
+  const out = data as { changed?: number; pending?: PendingNumber[] } | null;
+  return { changed: Number(out?.changed ?? 0), pending: out?.pending ?? [] };
 }
 
 /** Вид сбоя для лога — без данных ответа. */
@@ -45,34 +47,48 @@ function failureKind(e: unknown): string {
   return "ошибка";
 }
 
-/** Номера, чью историю проба уже прочитала (в этом процессе). */
-const historyProbed = new Set<string>();
-let historyProbing = false;
+type PendingNumber = { venueId: string; number: string };
+/** Аккаунты, чьи истории читаются прямо сейчас. */
+const historyBusy = new Set<string>();
+/** Историй за один опрос — не больше: остальные дочитает следующий. */
+const HISTORY_PER_POLL = 5;
 
 /**
- * Временная проба: пускает ли Quick Resto учётную запись интеграции к истории заказа. Один
- * новый номер за опрос, сами тексты событий не пишутся. Опрос её не ждёт.
+ * Истории новых заказов (509): откуда перенесён — переезжают и гости. Опрос столов этого не
+ * ждёт. Не прочиталась — попытка засчитывается, после пяти номер не читается.
  */
-async function probeHistory(db: LooseDb, accountId: string, connection: Parameters<typeof openOrderHistorySource>[0], raw: unknown) {
-  const number = newestNumbers(raw).find((n) => !historyProbed.has(`${accountId}:${n}`));
-  if (!number || historyProbing) return;
-  historyProbing = true;
-  historyProbed.add(`${accountId}:${number}`);
-  let result: Record<string, unknown>;
+async function readHistories(
+  db: LooseDb, accountId: string, connection: Parameters<typeof openOrderHistorySource>[0], pending: PendingNumber[],
+) {
+  if (pending.length === 0 || historyBusy.has(accountId)) return;
+  historyBusy.add(accountId);
   try {
-    const source = openOrderHistorySource(connection, accountId);
-    const id = backOrderIds(await source.orders())?.get(number);
-    const events = id === undefined ? null : historyEvents(await source.history(id));
-    result = events
-      ? { ok: true, types: events.map((e) => e.type), from: transferredFrom(events, number) }
-      : { ok: false, error: id === undefined ? "заказ не найден в бэк-офисе" : "ответ не понят" };
-  } catch (e) {
-    result = { ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "ошибка" };
-  }
-  try {
-    await db.rpc("crm_open_orders_probe", { p_account: accountId, p_rows: [{ history: number, ...result }] });
+    let source: ReturnType<typeof openOrderHistorySource> | null = null;
+    let ids: Map<string, number> | null = null;
+    try {
+      source = openOrderHistorySource(connection, accountId);
+      ids = backOrderIds(await source.orders());
+    } catch (e) {
+      if (e instanceof SalesRateLimitError) return;
+      console.warn(`${TAG} аккаунт ${accountId}: бэк-офис не отдал открытые заказы`);
+    }
+    for (const { venueId, number } of pending.slice(0, HISTORY_PER_POLL)) {
+      let events: ReturnType<typeof historyEvents> = null;
+      try {
+        const id = ids?.get(number);
+        if (source && id !== undefined) events = historyEvents(await source.history(id));
+      } catch (e) {
+        if (e instanceof SalesRateLimitError) return;
+        console.warn(`${TAG} аккаунт ${accountId}: история заказа не прочитана`);
+      }
+      const { error } = await db.rpc("crm_open_orders_history", {
+        p_account: accountId, p_venue: venueId, p_number: number,
+        p_from: events ? transferOrigin(events, number) : null, p_ok: events !== null,
+      });
+      if (error) console.error(`${TAG} аккаунт ${accountId}: перенос не записан: ${error.message}`);
+    }
   } finally {
-    historyProbing = false;
+    historyBusy.delete(accountId);
   }
 }
 
@@ -104,11 +120,8 @@ async function pollAccount(
   }
   if (out.ambiguous > 0)
     console.warn(`${TAG} аккаунт ${target.accountId}: столов Quick Resto, связанных в нескольких заведениях, — ${out.ambiguous}; их заказы пропущены`);
-  const changed = await save(db, target, out.rows, true);
-  // Временная проба (506): её сбой опросу не мешает.
-  const probe = await db.rpc("crm_open_orders_probe", { p_account: target.accountId, p_rows: probeRows(read.raw) });
-  if (probe.error) console.warn(`${TAG} проба не записана`);
-  void probeHistory(db, target.accountId, connection, read.raw).catch(() => console.warn(`${TAG} проба истории не записана`));
+  const { changed, pending } = await save(db, target, out.rows, true);
+  void readHistories(db, target.accountId, connection, pending).catch(() => console.warn(`${TAG} истории заказов не прочитаны`));
   return { changed, distrusted: false, error: false };
 }
 

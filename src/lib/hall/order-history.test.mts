@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backOrderIds, historyEvents, newestNumbers, transferredFrom } from "./order-history.ts";
+import { backOrderIds, historyEvents, transferOrigin, transferredFrom } from "./order-history.ts";
 
 const ds = (...objects: unknown[]) => ({ ds: objects.map((object) => ({ object })) });
 const moved = "Открыт заказ 7 (QDR786) после переноса с 6 (ENQ382) гостей:\nГость 1 (был Гость 1):";
@@ -30,14 +30,8 @@ test("не перенос, чужой номер или непонятный т�
   assert.equal(historyEvents({ error: 1 }), null);
 });
 
-test("номера открытых заказов публичного ответа — новые первыми", () => {
-  assert.deepEqual(
-    newestNumbers([
-      { identifierForClient: "A", openTime: "2026-12-07T10:00:00Z" },
-      { identifierForClient: "B", openTime: "2026-12-07T12:00:00Z" },
-      { openTime: "2026-12-07T13:00:00Z" },
-    ]),
-    ["B", "A"],
-  );
-  assert.deepEqual(newestNumbers(null), []);
+test("перенос с непонятным текстом всё равно перенос", () => {
+  assert.equal(transferOrigin(historyEvents(ds({ historyType: "openTableOrderByTransfer", summary: "Открыт заказ" }))!, "QDR786"), "?");
+  assert.equal(transferOrigin(historyEvents(ds({ historyType: "openTableOrderByTransfer", summary: moved }))!, "QDR786"), "ENQ382");
+  assert.equal(transferOrigin(historyEvents(ds({ historyType: "openTableOrder", summary: "" }))!, "QDR786"), null);
 });

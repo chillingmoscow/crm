@@ -22,7 +22,7 @@ import {
 
 const sample = {
   id: 901,
-  identifierForClient: "secret-ish",
+  identifierForClient: "ABC123",
   openTime: "2026-12-01T14:42:00Z",
   tableOrderTotalMinusPayment: 3690,
   openGuestCount: 1,
@@ -33,7 +33,7 @@ const sample = {
 
 test("parseOpenOrders maps a Quick Resto row", () => {
   assert.deepEqual(parseOpenOrders([sample]), [
-    { orderId: 901, qrTableId: 12, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 1, waiter: "Лена" },
+    { orderId: 901, qrTableId: 12, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 1, waiter: "Лена", number: "ABC123" },
   ]);
 });
 
@@ -60,7 +60,7 @@ test("parseOpenOrders: not an array — null (answer not understood)", () => {
 
 test("parseOpenOrders: missing money, guests, waiter fall back to 0 / null", () => {
   const [o] = parseOpenOrders([{ id: 5, openTime: "2026-12-01T10:00:00Z", table: { id: 3 } }])!;
-  assert.deepEqual(o, { orderId: 5, qrTableId: 3, openedAt: "2026-12-01T10:00:00.000Z", total: 0, guests: 0, waiter: null });
+  assert.deepEqual(o, { orderId: 5, qrTableId: 3, openedAt: "2026-12-01T10:00:00.000Z", total: 0, guests: 0, waiter: null, number: null });
 });
 
 test("trustOpenOrders: slow or empty after a long wait is not trusted", () => {
@@ -129,8 +129,8 @@ test("openOrdersOutcome: trusted answer — rows by linked tables of each venue,
   const out = openOrdersOutcome(target, { raw, elapsedMs: 400 });
   assert.equal(out.ok && out.ambiguous, 0);
   assert.deepEqual(out.ok && out.rows, [
-    { venueId: "v1", tableId: "t-8", orderId: 901, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 1, waiter: "Лена" },
-    { venueId: "v2", tableId: "t-40", orderId: 902, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 3, waiter: "Лена" },
+    { venueId: "v1", tableId: "t-8", orderId: 901, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 1, waiter: "Лена", number: "ABC123" },
+    { venueId: "v2", tableId: "t-40", orderId: 902, openedAt: "2026-12-01T14:42:00.000Z", total: 3690, guests: 3, waiter: "Лена", number: "ABC123" },
   ]);
 });
 

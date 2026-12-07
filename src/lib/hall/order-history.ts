@@ -38,14 +38,7 @@ export function transferredFrom(events: readonly OrderEvent[], number: string): 
   return null;
 }
 
-/** Номера открытых заказов из ответа публичного `front.openorders`, новые первыми. */
-export function newestNumbers(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .flatMap((v) => {
-      const o = obj(v);
-      return o && str(o.identifierForClient) ? [{ number: str(o.identifierForClient), at: str(o.openTime) }] : [];
-    })
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .map((o) => o.number);
+/** Что передать базе: старый номер; «?» — перенос, но номер не понят; null — не перенос. */
+export function transferOrigin(events: readonly OrderEvent[], number: string): string | null {
+  return transferredFrom(events, number) ?? (events.some((e) => e.type === "openTableOrderByTransfer") ? "?" : null);
 }

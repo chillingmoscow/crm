@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Archive, ArchiveRestore, CalendarPlus, Camera, Combine, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, BellOff, BellRing, CalendarPlus, Camera, Combine, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
@@ -40,6 +40,7 @@ import type { GuestPortrait } from "@/lib/guests/portrait";
 import { randomUuid } from "@/lib/hall/uuid";
 import {
   findGuests as findGuestsAction,
+  guestContactCommand as guestContactCommandRaw,
   guestFriendCommand as guestFriendCommandAction,
   guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
@@ -66,6 +67,7 @@ import { GuestVisitsTab } from "./guest-visits-tab";
 const unwrap = async <T,>(p: Promise<ActionResult<T>>) => unwrapAction(await p);
 // Сбой из-за выкатки — перезагрузка с черновиком правки (src/lib/deploy/client.ts).
 const saveGuestAction = deploySafe(saveGuestActionRaw);
+const guestContactCommand = deploySafe(guestContactCommandRaw);
 
 export type GuestTab = "main" | "about" | "preferences" | "visits" | "history" | "danger";
 
@@ -150,6 +152,10 @@ export function GuestPage({
   const resetPending = useRef(false);
   const [gameSuggestions, setGameSuggestions] = useState<GuestGameSuggestions | undefined>();
   const [mergeOpen, setMergeOpen] = useState(false);
+  // Снятие «Не беспокоить» (миграция 500): ключ запроса — на открытое подтверждение.
+  const [dndClear, setDndClear] = useState<string | null>(null);
+  const [dndBusy, setDndBusy] = useState(false);
+  const [dndError, setDndError] = useState<string | null>(null);
   const router = useRouter();
 
   const canEdit = guest.canManage && !guest.archived;
@@ -410,6 +416,26 @@ export function GuestPage({
     }
   }
 
+  async function clearDnd() {
+    if (!dndClear || dndBusy) return;
+    setDndBusy(true);
+    setDndError(null);
+    try {
+      await unwrap(guestContactCommand({ venue: venueId, action: "dnd_clear", guest: guest.id, request: dndClear }));
+      setDndClear(null);
+      toast.success("Гость снова может попасть в «Кого вернуть»");
+      try {
+        await reload(false);
+      } catch {
+        toast.error("Не удалось обновить карточку. Обновите страницу");
+      }
+    } catch (e) {
+      setDndError(e instanceof Error ? e.message : "Не удалось снять «Не беспокоить»");
+    } finally {
+      setDndBusy(false);
+    }
+  }
+
   // Объединение (только владелец, живой гость). Оставили эту карточку — перечитываем её;
   // оставили выбранную — переходим на неё: эта ушла в архив. Страница адрес сама не пишет,
   // переход — после того как действие закончилось (CLAUDE.md, «Запись адреса…»).
@@ -598,6 +624,25 @@ export function GuestPage({
             </StatusBadge>
           )}
           {birthday && !guest.archived && <StatusBadge tone="warning">{birthday}</StatusBadge>}
+          {guest.canDetails && guest.dnd === true && (
+            <span className="inline-flex items-center gap-1">
+              <StatusBadge icon={<BellOff />} tip="Гость не попадает в «Кого вернуть»">
+                Не беспокоить
+              </StatusBadge>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[13px] text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  setDndError(null);
+                  setDndClear(randomUuid());
+                }}
+              >
+                Снять
+              </Button>
+            </span>
+          )}
         </ProfileHeader>
         <input
           ref={file}
@@ -785,6 +830,24 @@ export function GuestPage({
           onMerge={merge}
         />
       )}
+
+      <ConfirmDialog
+        open={!!dndClear}
+        onOpenChange={(o) => {
+          if (!o && !dndBusy) {
+            setDndClear(null);
+            setDndError(null);
+          }
+        }}
+        title="Снять «Не беспокоить»?"
+        description="Гость снова сможет попасть в «Кого вернуть», с ним можно будет отмечать контакты"
+        confirmLabel="Снять отметку"
+        pendingLabel="Сохраняем…"
+        icon={BellRing}
+        busy={dndBusy}
+        error={dndError}
+        onConfirm={() => void clearDnd()}
+      />
 
       <ConfirmDialog
         open={!!confirm}

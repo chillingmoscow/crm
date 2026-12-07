@@ -4,7 +4,7 @@ import {
   getCachedUser,
   getCachedPermissionChecker,
 } from "@/lib/supabase/server";
-import { guestPhoneMatchCount, loadGuests } from "./actions";
+import { guestPhoneMatchCount, guestWinBackCount, loadGuests } from "./actions";
 import { unwrapAction } from "@/lib/actions/result";
 import { GuestsClient } from "./guests-client";
 import { CrmNoAccess } from "../_components/crm-no-access";
@@ -26,8 +26,9 @@ export default async function GuestsPage({
   if (!can("crm.view_guests")) return <CrmNoAccess title="Нет доступа к гостям" can={can} />;
   // Список и число пар в «Совпадениях телефона» — параллельно. Владельца (только ему кнопка)
   // заранее не знаем: подсчёт проверяет его сам и не владельцу отвечает 0 без подсчёта пар.
-  // Не получилось узнать — кнопки просто нет.
-  const [list, matches] = await Promise.all([
+  // Не получилось узнать — кнопки просто нет. Так же — число «Остывают» для кнопки «Кого
+  // вернуть» (только с правом на подробности гостей; без него подсчёт отвечает 0).
+  const [list, matches, coolingCount] = await Promise.all([
     loadGuests({
       search: "",
       group: "",
@@ -39,8 +40,10 @@ export default async function GuestsPage({
       desc: false,
     }),
     guestPhoneMatchCount(),
+    guestWinBackCount(),
   ]);
   const data = unwrapAction(list);
   const phoneMatches = data.canConfigure && matches.ok ? matches.data : 0;
-  return <GuestsClient key={data.venueId} initial={data} phoneMatches={phoneMatches} />;
+  const cooling = data.canDetails && coolingCount.ok ? coolingCount.data : 0;
+  return <GuestsClient key={data.venueId} initial={data} phoneMatches={phoneMatches} cooling={cooling} />;
 }

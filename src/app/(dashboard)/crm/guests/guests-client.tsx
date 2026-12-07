@@ -9,7 +9,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem, Snowflake } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -194,7 +194,16 @@ function SettingsSkeleton() {
     </div>
   );
 }
-export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }: { initial: GuestList; phoneMatches?: number }) {
+export function GuestsClient({
+  initial,
+  phoneMatches: initialPhoneMatches = 0,
+  cooling = 0,
+}: {
+  initial: GuestList;
+  phoneMatches?: number;
+  /** Гостей на вкладке «Остывают» в «Кого вернуть» (0 — кнопки нет: нет гостей, права или не узнали). */
+  cooling?: number;
+}) {
   // Право на подробности не меняется, пока открыт список: набор столбцов — постоянная ссылка.
   const st = useTableState({
     tableId: "crm.guests",
@@ -802,6 +811,15 @@ export function GuestsClient({ initial, phoneMatches: initialPhoneMatches = 0 }:
                 >
                   <Archive />
                 </TableIconButton>
+                {data.canDetails && cooling > 0 && (
+                  // Кнопка-счётчик «Кого вернуть»: гости, которые остывают (с правом на подробности).
+                  <ToolbarCountButton
+                    href="/crm/guests/return"
+                    icon={<Snowflake />}
+                    count={cooling}
+                    label="Остывают"
+                  />
+                )}
                 {data.canConfigure && phoneMatches > 0 && (
                   // Кнопка-счётчик «Совпадения телефона» (только владельцу, пока есть пары).
                   <ToolbarCountButton

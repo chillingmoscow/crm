@@ -151,6 +151,11 @@ export type GuestDetail = Guest & {
   intervalDays?: number | null;
   /** Визитов за 12 месяцев в этом заведении. */
   visits12m?: number | null;
+  /**
+   * «Не беспокоить» (миграция 500): гость не попадает в «Кого вернуть», с ним не отмечают
+   * контакты. Только с правом на подробности, иначе null.
+   */
+  dnd?: boolean | null;
 };
 /**
  * Регистрация и чеки клиента Quick Resto. Даты — рабочие даты заведения (`YYYY-MM-DD`, миграция 475: чек в 01:00 — вечер накануне).
@@ -236,6 +241,7 @@ export const guestStatusRulesSchema = z
     trendRatio: z.number().min(0.1).max(0.9),
     trendMin: z.number().int().min(1).max(50),
     returnedDays: z.number().int().min(1).max(730),
+    contactSnoozeDays: z.number().int().min(1).max(90),
   })
   .partial()
   .strict()

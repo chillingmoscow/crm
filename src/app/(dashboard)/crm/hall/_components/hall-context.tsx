@@ -128,7 +128,7 @@ export type HallContextValue = HallDayState & {
   /** «Это он?»: ждущий резерв (id) → заказ, открывшийся на его столе. */
   matches: ReadonlyMap<string, { orderId: number; openedMin: number | null }>;
   /** Панель посадки по кассе у стола (и «Это другие гости»). */
-  openCash: (tableId: string, intent?: "move" | "finish") => void;
+  openCash: (tableId: string, intent?: "move" | "finish" | "add") => void;
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;

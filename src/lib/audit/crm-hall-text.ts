@@ -203,6 +203,9 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: "создал(а) резерв", lines };
     }
     case "seated": {
+      if (d.fromCash === true) {
+        return { text: `посадил(а) гостей по кассе ${za(tables)}`.trim(), lines };
+      }
       if (d.walkIn === true) {
         return { text: `посадил(а) гостей без резерва ${za(tables)}`.trim(), lines };
       }

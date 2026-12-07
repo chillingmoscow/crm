@@ -278,3 +278,10 @@ test("разбор забытого резерва по кассе и испра
     assert.ok(read("supabase/migrations/504_hall_forgotten_by_cash.sql").includes(`'crm.reservation.${code}'`));
   }
 });
+
+test("посадка по кассе — так и пишем", () => {
+  assert.equal(
+    reservationPhrase("crm.reservation.seated", { action: "walk_in", walkIn: true, fromCash: true, tables: ["2"] }).text,
+    "посадил(а) гостей по кассе за стол 2",
+  );
+});

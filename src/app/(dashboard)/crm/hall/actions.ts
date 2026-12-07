@@ -13,6 +13,7 @@ import {
 import {
   dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
 } from "@/lib/hall/map";
+import { parseHallAlerts } from "@/lib/hall/alerts";
 import {
   reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
@@ -40,8 +41,22 @@ export async function loadHallDay(date: string): Promise<ActionResult<HallDay>> 
     const { data, error } = await supabase.rpc("crm_hall_day", { p_venue: venueId, p_date: day });
     if (error) throw new Error(error.message);
     const hall = mapHallDay(data);
-    return withGuestExtras(hall, await guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate));
+    const [extras, matches] = await Promise.all([
+      guestExtras(supabase, venueId, dayGuestIds(hall), hall.businessDate),
+      orderMatches(supabase, venueId, hall),
+    ]);
+    return { ...withGuestExtras(hall, extras), matches };
   }, "Не удалось загрузить зал");
+}
+
+/**
+ * «Это он?» — заказы кассы на столах ждущих резервов. Заказы есть только у сегодняшнего дня.
+ * Не получилось прочитать — день без подсказок, а не ошибка зала.
+ */
+async function orderMatches(supabase: Awaited<ReturnType<typeof createClient>>, venueId: string, day: HallDay) {
+  if (day.openOrders.length === 0) return [];
+  const { data, error } = await asLooseDb(supabase).rpc("crm_hall_alerts", { p_venue: venueId });
+  return error ? [] : parseHallAlerts(data).matches;
 }
 
 /**
@@ -403,4 +418,42 @@ export async function deleteReservation(
     if (error) throw new Error(error.message);
     return z.object({ id: z.string(), notes: z.number().int(), guestDeleted: z.boolean() }).parse(data);
   }, "Не удалось удалить резерв");
+}
+
+const cashSeatSchema = z.object({
+  tableId: z.string().uuid("Стол не найден"),
+  openedAt: z.array(z.string().max(40)).min(1).max(20),
+  partySize: z.number().int().min(1, "Укажите число гостей").max(60, "Для одного стола — не больше 60 гостей"),
+  durationMin: z.number().int().min(30).max(900),
+  guest: z.object({ id: z.string().uuid() }).nullable(),
+});
+
+/** Первое сохранение посадки по кассе (`crm_hall_cash_seat`, миграция 505). */
+export async function cashSeat(
+  request: string,
+  input: z.infer<typeof cashSeatSchema>,
+): Promise<ActionResult<{ id: string; revision: number; repeated?: boolean }>> {
+  return actionResult(async () => {
+    const { guest, ...rest } = cashSeatSchema.parse(input);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_cash_seat", {
+      p_venue: venueId, p_request: z.string().uuid().parse(request), p_input: guest ? { ...rest, guest } : rest,
+    });
+    if (error) throw new Error(error.message);
+    const out = z.object({ id: z.string(), revision: z.number(), repeated: z.boolean().optional() }).parse(data);
+    if (guest) after(() => refreshGuestMetricsQuietly(venueId, [guest.id]));
+    return out;
+  }, "Не удалось сохранить посадку");
+}
+
+/** «Это он?» — «Нет»: подсказка по этому заказу уходит на всех экранах. */
+export async function declineOrderMatch(reservationId: string, orderId: number): Promise<ActionResult> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { error } = await asLooseDb(supabase).rpc("crm_hall_alert_ack", {
+      p_venue: venueId, p_reservation: z.string().uuid().parse(reservationId), p_kind: "order_match",
+      p_order: z.number().int().parse(orderId),
+    });
+    if (error) throw new Error(error.message);
+  }, "Не удалось сохранить ответ");
 }

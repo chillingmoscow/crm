@@ -1,3 +1,4 @@
+import { CASH_ROW_PREFIX } from "./cash-seating.ts";
 import type { HallOpenOrder } from "./open-orders.ts";
 import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
@@ -188,6 +189,14 @@ export function tableCard<R extends HallReservation>(
       waitText: main.state === "seated"
         ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
         : `резерв на ${formatClock(main.startMin)}`,
+    };
+  }
+
+  // Посадка по кассе (505) — просто «Сидят»: «до скольки» у неё предположение, не резерв.
+  if (current?.id.startsWith(CASH_ROW_PREFIX)) {
+    return {
+      ...base, kind: "seated", status: "seated", tone: statusTone("seated"), label: statusLabel("seated", 0),
+      main: current, following: next, timer: seatedTimer(current, nowMin),
     };
   }
 

@@ -30,6 +30,8 @@ export type HallOpenOrder = {
   total: number;
   guests: number;
   waiter: string | null;
+  /** Чек уже записан в посадку (505): второй раз посадкой не показывается. */
+  reservationId?: string | null;
 };
 
 /** Ответ дольше этого — не верим ему (прод 01.12.2026: ~15 с с пустым списком при открытых заказах). */

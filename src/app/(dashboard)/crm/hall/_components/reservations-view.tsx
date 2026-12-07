@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
+import { cashTotalText, isCashRow } from "@/lib/hall/cash-seating";
 import { shiftDayMinutes } from "@/lib/hall/booking";
 import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
 import { cashierText } from "@/lib/hall/open-orders";
@@ -82,6 +83,9 @@ type ListActions = {
   menuFor: (r: ListRow) => TableRowMenuAction[];
   /** Резервы той же даты — для «Заканчивают» в статусе. */
   sameDay: (r: ListRow) => HallDayReservation[];
+  /** «Это он?» — «Да, пришёл» и «Нет». */
+  arrive: (r: HallDayReservation) => void;
+  decline: (r: HallDayReservation) => void;
 };
 
 /**
@@ -127,6 +131,7 @@ function GuestNameCell({ r }: { r: ListRow }) {
   const g = r.guest;
   const prefetch = useGuestPrefetch(g?.id);
   const className = cn("truncate font-medium", r.state === "cancelled" && "text-muted-foreground line-through");
+  if (isCashRow(r)) return <span className="font-medium">Гость не указан</span>;
   if (!g || !canViewGuests) return <span className={className} data-tip={g?.name}>{g?.name ?? NO_GUEST}</span>;
   return (
     <button
@@ -155,6 +160,15 @@ function TablesCell({ r }: { r: ListRow }) {
   const { cashier, day, today } = useHall();
   if (ts.length === 0) return <>—</>;
   const names = ts.map((t) => t.name).join(", ");
+  // Посадка по кассе — сумма под номером стола, целиком.
+  if (isCashRow(r)) {
+    return (
+      <span className="block min-w-0">
+        <span className="block font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
+        <span className="block whitespace-normal text-xs tabular-nums text-foreground/80">{cashTotalText(r.cash.total)}</span>
+      </span>
+    );
+  }
   // Открытые заказы кассы — только у сегодняшнего дня.
   const active = (r.state === "booked" || r.state === "seated") && (r.listDate ?? day.businessDate) === today;
   const orders = active ? ts.flatMap((t) => {
@@ -179,16 +193,36 @@ function TablesCell({ r }: { r: ListRow }) {
 
 /** Статус и таймер сидящих — от часов экрана (`useHall`), обновляется раз в минуту. */
 function StatusCell({ r }: { r: ListRow }) {
-  const { day, nowMin: screenNow, today } = useHall();
-  const { sameDay } = useListActions();
+  const { day, nowMin: screenNow, today, matches } = useHall();
+  const { sameDay, canAct, wide, arriving, arrive, decline } = useListActions();
+  const match = r.state === "booked" ? matches.get(r.id) : undefined;
   // Дата строки и «сейчас» в минутах её рабочего дня (часы экрана считаются от дня на экране).
   const date = r.listDate ?? day.businessDate;
   const isToday = date === today;
   const nowMin = shiftDayMinutes(screenNow, day.businessDate, date);
   const badge = reservationBadge(r, sameDay(r), nowMin, isToday, date < today);
   const seatedNow = r.state === "seated" && isToday;
-  const over = seatedNow && nowMin > r.startMin + r.durationMin;
+  const over = seatedNow && !isCashRow(r) && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
+  if (match) {
+    return (
+      <span className="block min-w-0 whitespace-normal" onClick={(e) => e.stopPropagation()}>
+        <span className="block text-[13px] font-medium leading-snug">
+          На кассе открыт заказ{match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?
+        </span>
+        {canAct && wide && (
+          <span className="mt-1 flex flex-wrap gap-1">
+            <Button size="sm" variant="outline" className="h-7" status={arriving.has(r.id) ? "pending" : undefined} onClick={() => arrive(r)}>
+              Да, пришёл
+            </Button>
+            <Button size="sm" variant="ghost" className="h-7" disabled={arriving.has(r.id)} onClick={() => decline(r)}>
+              Нет
+            </Button>
+          </span>
+        )}
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 items-center gap-2">
       <StatusBadge tone={badge.tone} className="min-w-0 truncate">{badge.label}</StatusBadge>
@@ -267,7 +301,7 @@ const COLUMN_DEFS: ColumnDef<ListRow>[] = [
     id: "party",
     header: LABELS.party,
     minSize: MIN_SIZE.party,
-    cell: ({ row }) => row.original.partySize,
+    cell: ({ row }) => row.original.partySize || "—",
   },
   {
     id: "tables",
@@ -286,7 +320,7 @@ const COLUMN_DEFS: ColumnDef<ListRow>[] = [
     header: LABELS.channel,
     minSize: MIN_SIZE.channel,
     cell: ({ row }) => {
-      const c = CHANNEL[row.original.channel] ?? CHANNEL.call;
+      const c = isCashRow(row.original) ? { label: "Касса", icon: <ReceiptText /> } : CHANNEL[row.original.channel] ?? CHANNEL.call;
       return (
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
           {c.icon}
@@ -333,7 +367,7 @@ export function ReservationsView() {
   const { scope, day, today, isToday, isPast, selectedReservationId, selectReservation, period, periodState, hallIds } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arriving, arrive, finish, lateAsk, cashierDialog } = useReservationActions();
+  const { arriving, arrive, decline, finish, lateAsk, cashierDialog } = useReservationActions();
   const menuOf = useReservationMenu({ arrive, finish });
   const pointer = usePointerMenu();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
@@ -352,8 +386,14 @@ export function ReservationsView() {
   // Строки: период — по датам; день — как есть (`listDate` нет).
   const { showDone, setShowDone } = hall;
   const all = useMemo<ListRow[]>(
-    () => (period ? periodRows(periodState.data, day, period, hallIds) : reservationRows(scope.reservations)),
-    [period, periodState.data, day, hallIds, scope.reservations],
+    () => {
+      if (!period) return reservationRows([...scope.reservations, ...hall.cash]);
+      const rows: ListRow[] = periodRows(periodState.data, day, period, hallIds);
+      // Посадки по кассе есть только у сегодняшнего дня.
+      return period.from <= today && today <= period.to ? [...rows, ...hall.cash.map((r) => ({ ...r, listDate: today }))]
+        .sort((a, b) => (a.listDate ?? "").localeCompare(b.listDate ?? "")) : rows;
+    },
+    [period, periodState.data, day, hallIds, scope.reservations, hall.cash, today],
   );
   // Завершённые и отменённые скрыты, пока их не включили (один день и период — одно правило).
   const base = useMemo(() => listVisible(all, showDone), [all, showDone]);
@@ -376,8 +416,12 @@ export function ReservationsView() {
   );
   const menuFor = useCallback((r: ListRow) => menuOf(r, tablesOf(r), r.listDate), [menuOf, tablesOf]);
   const actions = useMemo<ListActions>(
-    () => ({ wide, canAct, arriving, tablesOf, menuFor, sameDay }),
-    [wide, canAct, arriving, tablesOf, menuFor, sameDay],
+    () => ({
+      wide, canAct, arriving, tablesOf, menuFor, sameDay,
+      arrive: (r: HallDayReservation) => void arrive(r, tablesOf(r), undefined, true),
+      decline: (r: HallDayReservation) => void decline(r),
+    }),
+    [wide, canAct, arriving, tablesOf, menuFor, sameDay, arrive, decline],
   );
 
   const rowSelection = useMemo<RowSelectionState>(
@@ -519,7 +563,7 @@ function sortWithinGroups<R extends HallDayReservation>(
       case "party": return r.partySize;
       case "tables": return tablesOf(r).map((t) => t.code).join(", ");
       case "status": return statusOf(r);
-      case "channel": return CHANNEL[r.channel]?.label ?? "";
+      case "channel": return isCashRow(r) ? "Касса" : CHANNEL[r.channel]?.label ?? "";
       default: return 0;
     }
   };

@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { isCashRow } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatTimer } from "@/lib/hall/card";
 import { cashierText } from "@/lib/hall/open-orders";
@@ -92,23 +93,25 @@ export function TimelineView() {
   const onBarMenu = (e: MouseEvent<HTMLDivElement>) => {
     if (!wide) return;
     const id = (e.target as Element).closest<HTMLElement>("[data-reservation-id]")?.dataset.reservationId;
-    const r = id ? hall.occupancy.find((x) => x.id === id) : undefined;
+    const r = id ? drawnRows.find((x) => x.id === id) : undefined;
     if (!r || r.carriedFrom) return;
     pointer.open(e, menuOf(r, day.tables.filter((t) => r.tableIds.includes(t.id))));
   };
 
   // Плашки по столам — на минуту «сейчас»; ось — по тем же броням, что нарисованы.
+  // Посадки по кассе рисуются как «Сидят», но «куда поставить резерв» их не учитывает.
+  const drawnRows = useMemo(() => [...hall.occupancy, ...hall.cash], [hall.occupancy, hall.cash]);
   const barsByTable = useMemo(() => {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
-      const bars = tableBars(t, hall.occupancy, nowMin, isToday);
+      const bars = tableBars(t, drawnRows, nowMin, isToday);
       const lanes = barLanes(bars);
       map.set(t.id, bars.map((b, i) => ({
-        ...b, ...lanes[i], status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, hall.occupancy, nowMin, isToday, isPast).label,
+        ...b, ...lanes[i], status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, drawnRows, nowMin, isToday, isPast).label,
       })));
     }
     return map;
-  }, [scope.tables, hall.occupancy, nowMin, isToday, isPast]);
+  }, [scope.tables, drawnRows, nowMin, isToday, isPast]);
   const range = useMemo(() => {
     const drawn = new Map<string, HallDayReservation>();
     for (const bars of barsByTable.values()) for (const b of bars) drawn.set(b.r.id, b.r);
@@ -261,7 +264,7 @@ export function TimelineView() {
                   interactive={wide}
                   selectedId={selectedReservationId}
                   nowMin={nowMin}
-                  cashierFrom={isToday ? hall.cashier.get(t.id)?.openedMin ?? null : null}
+                  cashierFrom={isToday && !hall.cash.some((r) => r.tableIds[0] === t.id) ? hall.cashier.get(t.id)?.openedMin ?? null : null}
                   cashierLabel={isToday && hall.cashier.has(t.id) ? cashierText(hall.cashier.get(t.id)!, day.timezone) : null}
                   onMove={track}
                   onLeave={leave}
@@ -457,11 +460,12 @@ function Bar({
   const { r, kind, status } = bar;
   const box = barBox(bar, range);
   const event = isEvent(r);
-  const name = r.guest?.name ?? NO_GUEST;
+  const cash = isCashRow(r);
+  const name = r.guest?.name ?? (cash ? "Гость не указан" : NO_GUEST);
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;
   const label = [
-    r.guest ? firstName(r.guest) : "Без резерва",
-    String(r.partySize),
+    r.guest ? firstName(r.guest) : cash ? "Касса" : "Без резерва",
+    r.partySize > 0 ? String(r.partySize) : null,
     kind === "seated" ? formatTimer(nowMin - (r.arrivedMin ?? r.startMin)) : null,
     kind === "late" ? "опаздывают" : null,
   ].filter(Boolean).join(" · ");
@@ -495,7 +499,7 @@ function Bar({
     </>
   );
   const tip = `${name}, ${times}`;
-  const sub = `${event ? "Мероприятие · " : ""}${guestCount(r.partySize)} · ${status}`;
+  const sub = `${event ? "Мероприятие · " : ""}${r.partySize > 0 ? guestCount(r.partySize) : "гостей не указано"} · ${status}`;
   if (!interactive) {
     return (
       <div data-bar data-reservation-id={r.id} className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>

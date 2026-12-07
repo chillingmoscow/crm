@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import type { CashRow } from "@/lib/hall/cash-seating";
 import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
 import type { HallOpenOrder } from "@/lib/hall/open-orders";
 import type { fitsTable } from "@/lib/hall/status";
@@ -119,6 +120,15 @@ export type HallContextValue = HallDayState & {
    * с предупреждением.
    */
   cashier: ReadonlyMap<string, HallOpenOrder>;
+  /**
+   * Посадки по кассе выбранного зала — ещё не записанные (`cashRows`): карточки, «Список» и
+   * таймлайн показывают их как «Сидят», в `occupancy` они не входят.
+   */
+  cash: CashRow[];
+  /** «Это он?»: ждущий резерв (id) → заказ, открывшийся на его столе. */
+  matches: ReadonlyMap<string, { orderId: number; openedMin: number | null }>;
+  /** Панель посадки по кассе у стола (и «Это другие гости»). */
+  openCash: (tableId: string, intent?: "move" | "finish") => void;
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;

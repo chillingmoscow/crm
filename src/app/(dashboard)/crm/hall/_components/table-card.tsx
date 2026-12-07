@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { StatusBadge } from "@/components/ui/status-badge";
 import { seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
+import { cashTotalText, isCashRow } from "@/lib/hall/cash-seating";
 import { cashierCaption } from "@/lib/hall/open-orders";
 import { firstName, guestBriefLines, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { hookahMixText } from "@/lib/hall/hookah";
@@ -129,6 +130,8 @@ export function TableCard({
   hookah = null,
   timezone,
   nowMin,
+  match = null,
+  onDecline,
 }: {
   table: HallTable;
   model: TableCardModel<HallDayReservation>;
@@ -169,6 +172,9 @@ export function TableCard({
   timezone: string;
   /** «Сейчас» экрана, минуты дня: строка кассы называет резерв стола в ближайшие 2 часа. */
   nowMin: number;
+  /** «Это он?»: на столе ждущего резерва открылся заказ. */
+  match?: { openedMin: number | null } | null;
+  onDecline?: (r: HallDayReservation) => void;
 }) {
   const { kind, main, following } = model;
   // «Занят по кассе» по резервам свободен: нажимается и сажает так же (с предупреждением).
@@ -229,7 +235,13 @@ export function TableCard({
   // Кальян к приходу — после пропуска (тот срочнее: гости уже у ворот).
   const hookahLine = hookah ? <HookahLine hookah={hookah} canToggle={canAct && interactive} /> : null;
   // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
-  const cashierLine = model.cashier ? (
+  // Посадка по кассе — только сумма: гости и время уже в теле карточки.
+  const cashRow = main && isCashRow(main) ? main : null;
+  const cashierLine = cashRow ? (
+    <FooterLine icon={<ReceiptText />} className="tabular-nums text-foreground/80">
+      <span data-tip={cashRow.cash.waiter ? `Официант: ${cashRow.cash.waiter}` : undefined}>{cashTotalText(cashRow.cash.total)}{following ? `, резерв ${formatClock(following.startMin)}` : ""}</span>
+    </FooterLine>
+  ) : model.cashier ? (
     <FooterLine icon={<ReceiptText />} className="text-foreground/80">
       <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>{cashierCaption(model.cashier, following, nowMin, timezone)}</span>
     </FooterLine>
@@ -247,7 +259,19 @@ export function TableCard({
       </Button>
     );
   }
-  if (kind === "waiting" && main && canAct) {
+  const asking = (kind === "waiting" || kind === "soon") && main && match !== null && model.others.length === 0;
+  if (asking && canAct) {
+    action = (
+      <>
+        <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
+          Да, пришёл
+        </Button>
+        <Button size="sm" variant="ghost" className="ml-1 h-8 shrink-0" disabled={arriving} onClick={stop(() => onDecline?.(main))}>
+          Нет
+        </Button>
+      </>
+    );
+  } else if (kind === "waiting" && main && canAct) {
     action = (
       <Button size="sm" variant="outline" className="h-8 shrink-0" status={arriving ? "pending" : undefined} onClick={stop(() => onArrive(main))}>
         Пришли
@@ -341,11 +365,16 @@ export function TableCard({
         {model.others.length > 0 ? (
           <SharedBody model={model} nowMin={nowMin} onOpen={onOpen} onRowMenu={onRowMenu} />
         ) : (
-          <CardBody model={model} onOpen={openName} reason={table.closedReason} />
+          <CardBody
+            model={model}
+            onOpen={openName}
+            reason={table.closedReason}
+            question={asking ? `На кассе открыт заказ${match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?` : null}
+          />
         )}
       </div>
 
-      <CardFooter info={info} infoKey={infoKey} action={action} quiet={free} />
+      <CardFooter info={asking && canAct ? null : info} infoKey={infoKey} action={action} quiet={free} />
       {shown && <DropOverlay {...shown} />}
     </div>
   );
@@ -380,11 +409,13 @@ function stop(fn: () => void) {
   };
 }
 
-function CardBody({ model, onOpen, reason }: {
+function CardBody({ model, onOpen, reason, question }: {
   model: TableCardModel<HallDayReservation>;
   onOpen: (() => void) | null;
   /** Почему стол сегодня не используется. */
   reason?: string | null;
+  /** «Это он?» — вместо пожеланий. */
+  question?: string | null;
 }) {
   const { kind, main, timer } = model;
   if (kind === "closed") {
@@ -410,10 +441,10 @@ function CardBody({ model, onOpen, reason }: {
     );
     meta = (
       <>
-        {guestCount(main.partySize)} ·{" "}
+        {isCashRow(main) ? (main.partySize > 0 ? `${guestCount(main.partySize)}, с ` : "гостей не указано, с ") : <>{guestCount(main.partySize)} ·{" "}</>}
         <span className={cn("tabular-nums", timer.ending && "text-amber-700 dark:text-amber-400", timer.over && "text-destructive")}>
-          {formatClock(main.arrivedMin ?? main.startMin)}–{timer.until}
-          {timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}
+          {formatClock(main.arrivedMin ?? main.startMin)}
+          {!isCashRow(main) && <>–{timer.until}{timer.overBy && <b className="font-semibold"> {timer.overBy}</b>}</>}
         </span>
       </>
     );
@@ -431,11 +462,17 @@ function CardBody({ model, onOpen, reason }: {
       <div className="flex min-w-0 items-center gap-3">
         {avatar}
         <div className="min-w-0 flex-1">
-          <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} />
+          {isCashRow(main) ? (
+            <p className="text-[15px] font-semibold leading-tight">Гость не указан</p>
+          ) : (
+            <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} />
+          )}
           <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
         </div>
       </div>
-      {main.wishes && (
+      {question ? (
+        <p className="mt-1 pl-14 text-[13px] font-medium leading-snug">{question}</p>
+      ) : main.wishes && (
         // Тесно: имя в две строки + строка гостей + пожелания должны уложиться в тело 92 px.
         <p className="mt-1 flex min-w-0 items-center gap-1.5 pl-14 text-[13px] leading-snug text-muted-foreground" data-tip={main.wishes}>
           <MessageSquare className="size-3.5 shrink-0" aria-label="Пожелания" />

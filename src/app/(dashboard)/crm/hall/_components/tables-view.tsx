@@ -288,7 +288,8 @@ export function TablesView() {
                           : []),
                         // Занят или ждёт гостей — подсадить ещё компанию (499).
                         ...(isToday
-                          ? [{ label: "Разместить ещё гостей", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
+                          ? [{ label: "Разместить ещё гостей", icon: <Armchair />, // Гости по кассе сначала записываются — иначе вторая компания встала бы вместо них.
+                            onSelect: () => (model.main && isCashRow(model.main) ? hall.openCash(t.id, "add") : setSeatId(t.id)), separatorBefore: true }]
                           : []),
                         // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
                         {

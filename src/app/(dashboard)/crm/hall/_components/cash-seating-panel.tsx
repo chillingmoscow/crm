@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { Armchair, X } from "lucide-react";
 import { toast } from "sonner";
 import { PartySizeInput } from "@/components/crm/party-size-input";
 import { useConfirm } from "@/components/shared/confirm-dialog";
@@ -20,6 +20,7 @@ import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import { cashSeat, reservationCommand } from "./hall-actions";
+import { useWideScreen } from "./use-reservation-actions";
 import { useHall } from "./hall-context";
 import { GuestSearch } from "./seat-popover";
 import { guestCount, partyName } from "./table-card";
@@ -46,13 +47,15 @@ export type CashDraft = {
 export function CashSeatingPanel({ open, tableId, intent, onClose }: {
   open: boolean;
   tableId: string;
-  intent?: "move" | "finish";
+  intent?: "move" | "finish" | "add";
   onClose: () => void;
 }) {
   const hall = useHall();
   const { day, nowMin } = hall;
   const table = day.tables.find((t) => t.id === tableId);
   const canEdit = day.canManage;
+  // Окно посадки живёт в «Столах» только на планшете и компьютере.
+  const wide = useWideScreen();
   const [restored] = useState(() => {
     const d = peekRestoredDraft<CashDraft>(CASH_DRAFT_FORM);
     return d && d.tableId === tableId ? d : null;
@@ -66,7 +69,7 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
   const [durationEdit, setDuration] = useState<number | null>(restored?.durationMin ?? null);
   const [moveTo, setMoveTo] = useState("");
   const [moving, setMoving] = useState(intent === "move");
-  const [busy, setBusy] = useState<"save" | "move" | "finish" | null>(null);
+  const [busy, setBusy] = useState<"save" | "move" | "finish" | "add" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Один ключ на открытую панель: повтор после сбоя не посадит гостей дважды.
   const [request] = useState(() => restored?.request ?? randomUuid());
@@ -109,7 +112,7 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
   const untilOptions = [...ends].sort((a, b) => a - b).map((end) => ({ value: String(end - openedMin), label: formatClock(end) }));
   const targets = day.tables.filter((t) => t.id !== tableId && !t.closedToday && !t.archived);
 
-  const run = async (kind: "save" | "move" | "finish") => {
+  const run = async (kind: "save" | "move" | "finish" | "add") => {
     if (busy || !table) return;
     if (party < 1) {
       setError("Укажите число гостей");
@@ -155,6 +158,8 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
       } else {
         hall.flashTable(tableId);
         toast.success(`Стол ${table.code} занят · ${guestCount(party)}`);
+        // Гости по кассе записаны — теперь вторая компания встанет рядом, а не вместо них.
+        if (kind === "add") hall.requestSeat(table.id);
       }
     } catch (e) {
       // Посадка уже записана — дальше она обычная: повторить можно из неё.
@@ -164,12 +169,12 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
     onClose();
   };
 
-  // «Закрыть стол» из меню: сразу, один раз; без числа гостей панель спросит его.
-  const autoFinished = useRef(false);
+  // «Закрыть стол» и «Разместить ещё гостей» из меню: сразу, один раз; без числа гостей панель спросит его.
+  const autoRun = useRef(false);
   useEffect(() => {
-    if (intent !== "finish" || autoFinished.current || !canEdit || gone) return;
-    autoFinished.current = true;
-    void run("finish");
+    if ((intent !== "finish" && intent !== "add") || autoRun.current || !canEdit || gone) return;
+    autoRun.current = true;
+    void run(intent);
   });
 
   return (
@@ -262,6 +267,17 @@ export function CashSeatingPanel({ open, tableId, intent, onClose }: {
               )}
             </div>
           </>
+        )}
+        {/* Ещё компания за этот стол (499): на планшете правой кнопки нет. */}
+        {canEdit && wide && table && !table.closedToday && (
+          <Button
+            variant="ghost" size="sm" className="-ml-3 self-start justify-self-start text-muted-foreground"
+            disabled={busy !== null} status={busy === "add" ? "pending" : undefined}
+            onClick={() => void run("add")}
+          >
+            <Armchair />
+            Разместить ещё гостей за стол {table.code}
+          </Button>
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </EditDrawer>

@@ -22,6 +22,7 @@ import {
   type OpenOrdersTarget,
   type OpenOrdersTotal,
 } from "./open-orders";
+import { probeRows } from "./open-orders-probe";
 
 const TAG = "[hall-open-orders]";
 
@@ -70,7 +71,11 @@ async function pollAccount(
   }
   if (out.ambiguous > 0)
     console.warn(`${TAG} аккаунт ${target.accountId}: столов Quick Resto, связанных в нескольких заведениях, — ${out.ambiguous}; их заказы пропущены`);
-  return { changed: await save(db, target, out.rows, true), distrusted: false, error: false };
+  const changed = await save(db, target, out.rows, true);
+  // Временная проба (506): её сбой опросу не мешает.
+  const probe = await db.rpc("crm_open_orders_probe", { p_account: target.accountId, p_rows: probeRows(read.raw) });
+  if (probe.error) console.warn(`${TAG} проба не записана`);
+  return { changed, distrusted: false, error: false };
 }
 
 /** Один опрос всех аккаунтов (параллельно: у каждого своя очередь запросов Quick Resto). */

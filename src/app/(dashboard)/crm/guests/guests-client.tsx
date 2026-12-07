@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
-import { useSearchParams, useRouter } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+import { APP_NAVIGATE_EVENT, useAppRouter } from "@/hooks/use-app-router";
 import {
   getCoreRowModel,
   useReactTable,
@@ -9,7 +9,7 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { arrayMove } from "@dnd-kit/sortable";
-import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem, Snowflake } from "lucide-react";
+import { Plus, Settings2, RefreshCw, Archive, SearchX, Users, Combine, Gem, HeartHandshake } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
@@ -30,7 +30,8 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ProfileTabsList, Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
+import { ProfileTabsList, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import tabStyle from "@/components/shared/workspace-tabs.module.css";
 import {
   DrawerAvatar,
   DrawerSection,
@@ -63,7 +64,7 @@ import {
   loadGuests as loadGuestsAction,
   guestConfiguration as guestConfigurationAction,
   guestPhoneMatchCount as guestPhoneMatchCountAction,
-  guestWinBackCount as guestWinBackCountAction,
+  loadGuestStatusCounts as loadGuestStatusCountsAction,
   saveGuestRules as saveGuestRulesAction,
   readGuests as readGuestsAction,
   loadGuestTaste as loadGuestTasteAction,
@@ -81,16 +82,33 @@ import {
   tasteSavePayload,
   type TasteConfig,
 } from "@/lib/guests/taste";
-import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
 import {
-  GUEST_STATUS_CODES,
-  GUEST_STATUSES,
+  GUEST_TABS,
+  GUEST_TAB_LABELS,
+  type GuestStatusRules,
+  guestTabExplanation,
   compactGuestStatusRules,
   fullGuestStatusRules,
-  guestStatus,
-  guestStatusSinceText,
-  type GuestStatus,
+  guestTabQuery,
+  isGuestStatusTab,
+  type GuestTab,
 } from "@/lib/guests/status";
+import type { GuestStatusCounts } from "@/lib/guests/win-back";
+import { useGuestContactActions } from "./_components/guest-contact-dialog";
+import {
+  GuestNameCell,
+  GuestStatusCell,
+  GuestVisitsCell,
+  guestHref,
+  guestName,
+  guestRowMenuColumn,
+  statusTabColumns,
+  statusTabColumnsWithDetails,
+  statusTabColumnsWithoutDetails,
+  statusTabLabels,
+  statusTabSortable,
+  type GuestRowMenu,
+} from "./_components/guest-status-columns";
 // Действия возвращают ошибку текстом (см. actions.ts); здесь она снова
 // становится исключением с русским текстом для прежних try/catch.
 const loadGuests = async (...a: Parameters<typeof loadGuestsAction>) =>
@@ -128,7 +146,9 @@ type ColKey =
   | "regular"
   | "birthday"
   | "since"
-  | "updated";
+  | "updated"
+  | "visits"
+  | "actions";
 type SortKey = GuestFilters["sort"];
 
 const labels: Record<ColKey, string> = {
@@ -144,6 +164,8 @@ const labels: Record<ColKey, string> = {
   birthday: "День рождения",
   since: "С нами с",
   updated: "Обновлено",
+  visits: "Визитов",
+  actions: "Действия",
 };
 /** Столбцы списка; «Телефон» — только с правом на подробности (без него номера нет в ответе). */
 const allColumns = [
@@ -159,15 +181,17 @@ const allColumns = [
   { id: "birthday", defaultSize: 170 },
   { id: "since", defaultSize: 130 },
   { id: "updated", defaultSize: 150, defaultVisible: false },
+  // Всего визитов в заведении (507): по умолчанию скрыт, включается в настройке столбцов.
+  { id: "visits", defaultSize: 110, defaultVisible: false },
 ];
+// Меню строки («actions») — служебный столбец: в настройке столбцов его нет, таблица ставит его последним.
 const columnsWithoutPhone = allColumns.filter((c) => c.id !== "phone");
 /** Столбцы, по которым сортирует сервер (id столбца = ключ сортировки). */
-const sortFields: SortKey[] = ["name", "group", "checks", "lastVisit", "birthday", "since", "updated"];
+const sortFields: SortKey[] = ["name", "group", "checks", "lastVisit", "birthday", "since", "updated", "visits"];
 const pageSizes = [25, 50, 100] as const;
 /** «Да / нет / все» фильтров-отметок: значение чипа ↔ параметр списка. */
 type YesNo = "" | "yes" | "no";
 const yesNo = (v: YesNo): boolean | null => (v === "yes" ? true : v === "no" ? false : null);
-const statusOptions = GUEST_STATUS_CODES.map((c) => ({ value: c, label: GUEST_STATUSES[c].label }));
 /**
  * Правила в форме настроек: пороги статусов — целиком (действующие, с подставленными
  * значениями по умолчанию), чтобы поля показывали числа.
@@ -197,33 +221,64 @@ function SettingsSkeleton() {
 }
 export function GuestsClient({
   initial,
+  initialTab,
+  initialCounts,
+  initialStatusRules,
   phoneMatches: initialPhoneMatches = 0,
-  cooling: initialCooling = 0,
 }: {
   initial: GuestList;
+  /** Вкладка из адреса (`?tab=`), с ней пришла первая страница. */
+  initialTab: GuestTab;
+  /** Числа на вкладках; null — не узнали (вкладки без чисел). */
+  initialCounts: GuestStatusCounts | null;
+  initialStatusRules: GuestStatusRules | null;
   phoneMatches?: number;
-  /** Гостей на вкладке «Остывают» в «Кого вернуть» (0 — кнопки нет: нет гостей, права или не узнали). */
-  cooling?: number;
 }) {
   // Право на подробности не меняется, пока открыт список: набор столбцов — постоянная ссылка.
+  // Поиск, сортировка и страница — общие для всех вкладок (`st`); у вкладок статусов свой
+  // набор столбцов и их настройка (`stStatus`, от него берутся только столбцы).
   const st = useTableState({
     tableId: "crm.guests",
     columns: initial.canDetails ? allColumns : columnsWithoutPhone,
   });
+  const stStatus = useTableState({
+    tableId: "crm.guests.status",
+    columns: initial.canDetails ? statusTabColumnsWithDetails : statusTabColumnsWithoutDetails,
+  });
+  // Вкладка — в состоянии, в адрес пишется `history.replaceState` (без перехода Next).
+  const [tab, setTab] = useState<GuestTab>(initialTab),
+    [counts, setCounts] = useState<GuestStatusCounts | null>(initialCounts),
+    [tabRules, setTabRules] = useState<GuestStatusRules | null>(initialStatusRules);
   const [group, setGroup] = useState(""),
     [birthdayFilter, setBirthdayFilter] = useState<GuestFilters["birthday"]>(""),
     [regularFilter, setRegularFilter] = useState<YesNo>(""),
     [absentFilter, setAbsentFilter] = useState<GuestAbsent>(""),
     [notesFilter, setNotesFilter] = useState<YesNo>(""),
-    [statusFilter, setStatusFilter] = useState<GuestStatus[]>([]),
     [archived, setArchived] = useState(false),
     [filtersOpen, setFiltersOpen] = useState(false),
     // Сколько гостей в разделе без условий: счётчик у заголовка «N из M».
     // Сервер считает только выборку, поэтому запоминаем ответ без условий.
-    [baseTotal, setBaseTotal] = useState<{ active?: number; archive?: number }>({
-      active: initial.total,
-    });
-  // Сервер сортирует по одному полю; пусто — по имени, это не активная сортировка.
+    // Первая страница пришла с вкладки из адреса: без условий это число всех — только на «Все».
+    [baseTotal, setBaseTotal] = useState<{ active?: number; archive?: number }>(
+      initialTab === "all" ? { active: initial.total } : {},
+    );
+  // На телефоне ряд вкладок прокручивается: открытая по ссылке вкладка (`?tab=lost`) видна
+  // сразу, а не за краем экрана.
+  const tabsListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tabsListRef.current
+      ?.querySelector<HTMLElement>('[data-state="active"]')
+      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, []);
+  // В архиве вкладок нет: список — как на «Все».
+  const shownTab: GuestTab = archived ? "all" : tab;
+  // Вкладка выбрана (выбор сортировки), а строки на экране — ещё прежней вкладки, пока не
+  // пришёл ответ: столбцы, приглушение и пустое состояние — по вкладке строк (`dataTab`).
+  const statusTab = isGuestStatusTab(shownTab);
+  const tabQuery = useMemo(() => guestTabQuery(shownTab), [shownTab]);
+  // Сервер сортирует по одному полю; пусто — сортировка вкладки по умолчанию («по вниманию»
+  // на вкладке статуса, по имени на остальных), это не активная сортировка. У «по вниманию»
+  // направления нет — поэтому её и нет среди сортировок с направлением.
   const sort = st.sorting[0];
   const pageSize = pageSizes.find((n) => n === st.pagination.pageSize) ?? 25;
   const filters = useMemo<GuestFilters>(
@@ -234,13 +289,13 @@ export function GuestsClient({
       archived,
       page: st.pagination.pageIndex,
       size: pageSize,
-      sort: (sort?.id as SortKey | undefined) ?? "name",
+      sort: (sort?.id as SortKey | undefined) ?? tabQuery.sort,
       desc: sort?.desc ?? false,
       regular: yesNo(regularFilter),
       absent: absentFilter,
       // Без права на подробности фильтра нет (база его и не применит).
       hasNotes: initial.canDetails ? yesNo(notesFilter) : null,
-      status: statusFilter,
+      ...(tabQuery.status.length > 0 && { status: tabQuery.status }),
     }),
     [
       st.search,
@@ -254,11 +309,12 @@ export function GuestsClient({
       regularFilter,
       absentFilter,
       notesFilter,
-      statusFilter,
+      tabQuery,
       initial.canDetails,
     ],
   );
   const [data, setData] = useState(initial),
+    [dataTab, setDataTab] = useState<GuestTab>(initialTab),
     [loading, setLoading] = useState(false),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false),
@@ -287,17 +343,21 @@ export function GuestsClient({
       })
       .catch(() => {});
   }, [initial.canConfigure, initial.venueId]);
-  // Число «Остывают» для кнопки «Кого вернуть» — перечитывается вместе со списком (раз в
-  // 4 минуты); не получилось — остаётся прежним.
-  const [cooling, setCooling] = useState(initialCooling);
-  const refreshCooling = useCallback(() => {
-    if (!initial.canDetails) return;
-    void guestWinBackCountAction(initial.venueId)
-      .then((r) => {
-        if (r.ok) setCooling(r.data);
-      })
-      .catch(() => {});
-  }, [initial.canDetails, initial.venueId]);
+  // Числа на вкладках — серверным действием в состояние: вместе со списком (раз в 4 минуты,
+  // после действий над гостем и сохранения порогов); не получилось — остаются прежними.
+  const countsSequence = useRef(0);
+  const refreshCounts = useCallback(async () => {
+    const seq = ++countsSequence.current;
+    try {
+      const r = await loadGuestStatusCountsAction(initial.venueId);
+      if (r.ok && seq === countsSequence.current) {
+        setCounts(r.data.counts);
+        setTabRules(r.data.rules);
+      }
+    } catch {
+      // Нет связи — числа прежние, список сообщит об ошибке сам.
+    }
+  }, [initial.venueId]);
   /** Свежее состояние чтения из Quick Resto — в настройки, не трогая форму правил. */
   const patchConfig = useCallback((next: GuestConfiguration) => {
     setConfig((old) =>
@@ -329,7 +389,9 @@ export function GuestsClient({
   }, []);
   const listSequence = useRef(0);
   const params = useSearchParams(),
-    router = useRouter();
+    // Переходы экрана (строка, меню строки, новый гость) объявляются (`app:navigate`): пока
+    // переход идёт, смена вкладки адрес не пишет (см. `changeTab`).
+    router = useAppRouter();
   const refresh = useCallback(
     async (f: GuestFilters) => {
       const seq = ++listSequence.current;
@@ -338,6 +400,7 @@ export function GuestsClient({
         const next = await loadGuests(f, initial.venueId);
         if (seq === listSequence.current) {
           setData(next);
+          setDataTab(f.archived ? "all" : ((f.status?.[0] as GuestTab | undefined) ?? "all"));
           setError("");
           if (!f.search.trim() && !f.group && !f.birthday && f.regular == null && !f.absent && f.hasNotes == null && !f.status?.length)
             setBaseTotal((old) => ({
@@ -373,7 +436,23 @@ export function GuestsClient({
   // (`useGuestCard`) здесь — только для нового гостя: после создания — его страница.
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
-  const guestHref = (id: string) => `/crm/guests/${id}`;
+  /**
+   * После записи (контакт, «Не беспокоить», карточка, пороги) — список и числа вкладок
+   * серверными действиями в состояние: `revalidatePath` и `router.refresh()` здесь не годятся,
+   * экран пишет адрес через `history.replaceState` (CLAUDE.md, «Запись адреса…»).
+   */
+  const reloadAll = useCallback(
+    async () => {
+      await Promise.all([refresh(filtersRef.current), refreshCounts()]);
+    },
+    [refresh, refreshCounts],
+  );
+  const contactActions = useGuestContactActions({ venueId: initial.venueId, onDone: reloadAll });
+  const rowMenu: GuestRowMenu = {
+    onContact: (g) => contactActions.openContact({ id: g.id, name: guestName(g) }),
+    onDnd: (g) => contactActions.askDnd({ id: g.id, name: guestName(g) }),
+    onOpen: (g) => router.push(guestHref(g.id)),
+  };
   const card = useGuestCard({
     venueId: initial.venueId,
     onChanged: (change, id) => {
@@ -382,7 +461,7 @@ export function GuestsClient({
         router.push(guestHref(id));
         return;
       }
-      return refresh(filtersRef.current);
+      return reloadAll();
     },
     canBenefitsNew: initial.canConfigure,
     draftForm: "guest.create",
@@ -395,7 +474,7 @@ export function GuestsClient({
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refresh(filters);
-      refreshCooling();
+      void refreshCounts();
       if (initial.canConfigure) {
         refreshPhoneMatches();
         void guestConfiguration(initial.venueId)
@@ -407,7 +486,7 @@ export function GuestsClient({
       }
     }, 240000);
     return () => clearInterval(timer);
-  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches, refreshCooling]);
+  }, [refresh, filters, initial.canConfigure, initial.venueId, patchConfig, noticeJob, refreshPhoneMatches, refreshCounts]);
   const savedConfig = config ? config.versions[0]?.config ?? defaultGuestRules : null;
   // Сравнение полной формы до нормализации: недопустимый ввод («1000» в поле со значением по
   // умолчанию) тоже «изменение» — закрытие панели спросит, а не потеряет набранное молча.
@@ -431,8 +510,9 @@ export function GuestsClient({
     st.setSorting(next.slice(-1));
     firstPage();
   };
-  const hasFilters =
-    !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter || statusFilter.length > 0;
+  const hasFilters = !!group || !!birthdayFilter || !!regularFilter || !!absentFilter || !!notesFilter;
+  // Пороги пришли вместе с числами вкладок; не пришли — строку не показываем, чтобы не писать чужие числа.
+  const tabExplanation = tabRules ? guestTabExplanation(tab, tabRules) : null;
   const isFiltered = hasFilters || !!st.search.trim();
   const resetConditions = () => {
     setGroup("");
@@ -440,7 +520,6 @@ export function GuestsClient({
     setRegularFilter("");
     setAbsentFilter("");
     setNotesFilter("");
-    setStatusFilter([]);
     st.setSearch("");
     st.setSorting([]);
     firstPage();
@@ -449,14 +528,80 @@ export function GuestsClient({
     setArchived((v) => !v);
     firstPage();
   };
+  /**
+   * Переход со страницы в полёте (строка или имя гостя, меню строки, сайдбар, палитра):
+   * `history.replaceState` в это время отменил бы его (CLAUDE.md, «Запись адреса…»), поэтому
+   * адрес вкладки ждёт. Переход закончился на этой же странице (сменился адрес) — ожидающая
+   * запись не нужна; не случился за 10 с — она пишется.
+   */
+  const navigating = useRef(false),
+    pendingTabUrl = useRef<URL | null>(null);
+  const writeTabUrl = (url: URL) => {
+    if (navigating.current) pendingTabUrl.current = url;
+    else window.history.replaceState(null, "", url);
+  };
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const start = () => {
+      navigating.current = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        navigating.current = false;
+        const url = pendingTabUrl.current;
+        pendingTabUrl.current = null;
+        if (url) window.history.replaceState(null, "", url);
+      }, 10000);
+    };
+    // Клик по ссылке внутри приложения (имя гостя) — переход Next без `app:navigate`.
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      const url = new URL(link.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      start();
+    };
+    window.addEventListener(APP_NAVIGATE_EVENT, start);
+    window.addEventListener("popstate", start);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(APP_NAVIGATE_EVENT, start);
+      window.removeEventListener("popstate", start);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, []);
+  // Адрес сменился (переход закончился здесь же или запись вкладки): переход не в полёте.
+  useEffect(() => {
+    navigating.current = false;
+    pendingTabUrl.current = null;
+  }, [params]);
+  /**
+   * Смена вкладки: первая страница и сортировка вкладки по умолчанию; поиск и фильтры
+   * остаются. Адрес — `history.replaceState` (`?tab=`, у «Все» — без него): перехода Next нет,
+   * данные читает сам экран.
+   */
+  const changeTab = (next: GuestTab) => {
+    if (next === tab) return;
+    setTab(next);
+    st.setSorting([]);
+    firstPage();
+    // Список прежней вкладки приглушён сразу, а не через 250 мс до запроса.
+    setLoading(true);
+    const url = new URL(window.location.href);
+    if (next === "all") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", next);
+    writeTabUrl(url);
+  };
   // «Добавить гостя» из палитры ⌘K ведёт сюда с ?create=1: открываем ту же
   // панель, что и кнопка, и убираем параметр из адреса.
   const createRequested = params.get("create") === "1";
   useEffect(() => {
     if (!createRequested) return;
-    router.replace("/crm/guests", { scroll: false });
+    router.replace(tab === "all" ? "/crm/guests" : `/crm/guests?tab=${tab}`, { scroll: false });
     if (data.canManage) startCreate();
-  }, [createRequested, data.canManage, router, startCreate]);
+  }, [createRequested, data.canManage, router, startCreate, tab]);
   /** Вкусовые категории — из свежего ответа; сбой — в теле вкладки с повтором. */
   // Ответ прошлого открытия панели, пришедший позже нового, форму не трогает.
   const tasteRequest = useRef(0);
@@ -541,7 +686,7 @@ export function GuestsClient({
           applyJob(next);
           return schedule(next.job);
         }
-        void refresh(filtersRef.current);
+        void reloadAll();
         refreshPhoneMatches();
         if (!settingsOpenRef.current) {
           if (next.job?.state === "done") toast.success("База гостей обновлена");
@@ -560,7 +705,7 @@ export function GuestsClient({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [jobLive, initial.venueId, refresh, applyJob, refreshPhoneMatches]);
+  }, [jobLive, initial.venueId, reloadAll, applyJob, refreshPhoneMatches]);
   const progress = guestReadProgress(config?.job, config?.timezone);
   const qrLines = config?.checkedAt ? guestQrStatsLines(config.qrStats, config.rows, config.timezone) : [];
 
@@ -578,21 +723,7 @@ export function GuestsClient({
       size: 300,
       minSize: 200,
       enableHiding: false,
-      cell: ({ row }) => {
-        const g = row.original;
-        return (
-          <div className="min-w-0">
-            {/* Настоящая ссылка в ячейке имени: страницу гостя можно открыть с клавиатуры и в новой вкладке. */}
-            <Link
-              href={guestHref(g.id)}
-              className="block max-w-full truncate text-left font-medium transition-colors duration-200 hover:text-brand"
-              data-tip={g.data.name}
-            >
-              {g.data.name}
-            </Link>
-          </div>
-        );
-      },
+      cell: ({ row }) => <GuestNameCell g={row.original} today={data.today} />,
     },
     {
       // Статус по визитам в этом заведении; пусто — визитов нет или ещё не посчитан.
@@ -600,17 +731,7 @@ export function GuestsClient({
       header: labels.status,
       size: 140,
       minSize: 120,
-      cell: ({ row }) => {
-        const s = guestStatus(row.original.status);
-        if (!s) return EMPTY;
-        const since = guestStatusSinceText(row.original.statusSince, data.today);
-        return (
-          <GuestStatusBadge
-            status={s}
-            tip={since ? `${GUEST_STATUSES[s].hint} · ${since}` : undefined}
-          />
-        );
-      },
+      cell: ({ row }) => <GuestStatusCell g={row.original} today={data.today} />,
     },
     ...(initial.canDetails
       ? [
@@ -730,13 +851,22 @@ export function GuestsClient({
         return value ? <span className="tabular-nums">{value}</span> : EMPTY;
       },
     },
+    {
+      id: "visits",
+      header: labels.visits,
+      size: 110,
+      minSize: 100,
+      cell: ({ row }) => <GuestVisitsCell g={row.original} />,
+    },
+    // Меню строки («Связались», «Не беспокоить») — с правом на подробности гостей.
+    ...(initial.canDetails ? [guestRowMenuColumn(rowMenu)] : []),
   ];
-  const table = useReactTable({
+  const allTable = useReactTable({
     data: data.rows,
     columns,
     state: {
       sorting: st.sorting,
-      columnVisibility: { ...st.columnVisibility, name: true },
+      columnVisibility: { ...st.columnVisibility, name: true, actions: true },
       columnOrder: st.columnOrder,
       columnSizing: st.columnSizing,
     },
@@ -748,7 +878,38 @@ export function GuestsClient({
     getRowId: (g) => g.id,
     getCoreRowModel: getCoreRowModel(),
   });
-  const base = archived ? baseTotal.archive : baseTotal.active;
+  // Вкладка статуса: свои столбцы и их настройка (`stStatus`), сортировка — общая.
+  const statusTable = useReactTable({
+    data: data.rows,
+    columns: statusTabColumns({ canDetails: initial.canDetails, today: data.today, menu: rowMenu }),
+    state: {
+      sorting: st.sorting,
+      columnVisibility: { ...stStatus.columnVisibility, name: true, actions: true },
+      columnOrder: stStatus.columnOrder,
+      columnSizing: stStatus.columnSizing,
+    },
+    manualSorting: true,
+    manualPagination: true,
+    onSortingChange: st.setSorting,
+    onColumnVisibilityChange: stStatus.setColumnVisibility,
+    onColumnSizingChange: stStatus.setColumnSizing,
+    getRowId: (g) => g.id,
+    getCoreRowModel: getCoreRowModel(),
+  });
+  const rowsStatusTab = isGuestStatusTab(dataTab);
+  const table = rowsStatusTab ? statusTable : allTable;
+  const columnState = rowsStatusTab ? stStatus : st;
+  const tableLabels: Record<string, string> = rowsStatusTab ? statusTabLabels : labels;
+  // Сортировки вкладки: на вкладке статуса — только её столбцы («по вниманию» — без выбора, это умолчание).
+  const tabSortFields: readonly string[] = statusTab ? statusTabSortable : sortFields;
+  // Счётчик у заголовка: всего в разделе — на вкладке её число (база без поиска и фильтров).
+  const base = archived
+    ? baseTotal.archive
+    : counts
+      ? counts[shownTab]
+      : shownTab === "all"
+        ? baseTotal.active
+        : undefined;
   const count = isFiltered
     ? base != null
       ? `${data.total.toLocaleString("ru-RU")} из ${base.toLocaleString("ru-RU")}`
@@ -783,32 +944,36 @@ export function GuestsClient({
                 <TableSortPicker
                   sorting={st.sorting}
                   onChange={changeSorting}
-                  fields={sortFields}
-                  labels={labels}
+                  fields={tabSortFields as SortKey[]}
+                  labels={statusTab ? statusTabLabels : labels}
                 />
               ),
             }}
             columns={{
               content: (
                 <TableColumnManager
-                  columns={st.columnOrder.map((id) => {
-                    const c = table.getColumn(id)!;
-                    return {
-                      id,
-                      label: labels[id as ColKey],
-                      visible: c.getIsVisible(),
-                      canHide: c.getCanHide(),
-                    };
+                  columns={columnState.columnOrder.flatMap((id) => {
+                    const c = table.getColumn(id);
+                    return c
+                      ? [
+                          {
+                            id,
+                            label: tableLabels[id] ?? id,
+                            visible: c.getIsVisible(),
+                            canHide: c.getCanHide(),
+                          },
+                        ]
+                      : [];
                   })}
                   onVisibilityChange={(id, v) =>
                     table.getColumn(id)?.toggleVisibility(v)
                   }
                   onMoveColumn={(a, b) =>
-                    st.setColumnOrder((order) =>
+                    columnState.setColumnOrder((order) =>
                       arrayMove(order, order.indexOf(a), order.indexOf(b)),
                     )
                   }
-                  onReset={st.resetColumns}
+                  onReset={columnState.resetColumns}
                 />
               ),
             }}
@@ -824,15 +989,6 @@ export function GuestsClient({
                 >
                   <Archive />
                 </TableIconButton>
-                {data.canDetails && cooling > 0 && (
-                  // Кнопка-счётчик «Кого вернуть»: гости, которые остывают (с правом на подробности).
-                  <ToolbarCountButton
-                    href="/crm/guests/return"
-                    icon={<Snowflake />}
-                    count={cooling}
-                    label="Остывают"
-                  />
-                )}
                 {data.canConfigure && phoneMatches > 0 && (
                   // Кнопка-счётчик «Совпадения телефона» (только владельцу, пока есть пары).
                   <ToolbarCountButton
@@ -863,14 +1019,31 @@ export function GuestsClient({
           />
         }
       />
+      {!archived && (
+        // Вкладки по статусам (507): пресет фильтра того же списка; числа — по всей живой базе
+        // заведения, без поиска и фильтров. На телефоне ряд прокручивается.
+        <Tabs value={tab} onValueChange={(v) => changeTab(v as GuestTab)} className={tabStyle.tabs}>
+          <TabsList ref={tabsListRef} aria-label="Гости по статусам">
+            {GUEST_TABS.map((t) => (
+              <TabsTrigger key={t} value={t} className="tabular-nums">
+                {counts ? `${GUEST_TAB_LABELS[t]} (${counts[t].toLocaleString("ru-RU")})` : GUEST_TAB_LABELS[t]}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      )}
+      {!archived && tabExplanation && (
+        // Пороги — действующие у заведения (приходят с числами вкладок); полная справка — «?» в верхней панели.
+        <p className="text-sm text-muted-foreground">{tabExplanation}</p>
+      )}
       <TableConditions
         label="Условия списка гостей"
         open={filtersOpen}
         hasFilters={hasFilters}
         sorting={st.sorting}
         onSortingChange={changeSorting}
-        sortFields={sortFields}
-        sortLabels={labels}
+        sortFields={tabSortFields as SortKey[]}
+        sortLabels={statusTab ? statusTabLabels : labels}
         search={st.search}
         onSearchClear={() => {
           st.setSearch("");
@@ -878,18 +1051,6 @@ export function GuestsClient({
         }}
         onReset={resetConditions}
       >
-        {(filtersOpen || statusFilter.length > 0) && (
-          <TableFilterChip
-            label="Статус"
-            multiple
-            value={statusFilter}
-            onChange={(v) => {
-              setStatusFilter(v as GuestStatus[]);
-              firstPage();
-            }}
-            options={statusOptions}
-          />
-        )}
         {(filtersOpen || !!group) && (
           <TableFilterChip
             label="Группа"
@@ -987,48 +1148,65 @@ export function GuestsClient({
         </div>
       )}
       {data.rows.length === 0 ? (
-        isFiltered ? (
-          <EmptyState
-            icon={SearchX}
-            title="Гости не найдены"
-            description="Измените условия поиска или сбросьте фильтры"
-            action={
-              <Button variant="outline" onClick={resetConditions}>
-                Очистить все
-              </Button>
-            }
-          />
-        ) : archived ? (
-          <EmptyState
-            icon={Archive}
-            title="Архив пуст"
-            description="Сюда попадают карточки гостей, убранные из базы"
-            action={
-              <Button variant="outline" onClick={toggleArchive}>
-                К активным гостям
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            icon={Users}
-            illustration="empty"
-            title="Гостей пока нет"
-            description={
-              data.canConfigure
-                ? "Добавьте карточку гостя или загрузите базу из Quick Resto в настройках"
-                : "Добавьте карточку гостя или попросите владельца загрузить базу из Quick Resto"
-            }
-            action={
-              data.canManage ? (
-                <Button onClick={startCreate}>
-                  <Plus className="mr-2 size-4" />
-                  Добавить гостя
+        // Пока идёт запрос (смена вкладки, условия), пустое состояние прежнего ответа приглушено.
+        <div aria-busy={loading} className={cn("transition-opacity duration-200", loading && "opacity-60")}>
+          {isFiltered ? (
+            <EmptyState
+              icon={SearchX}
+              title="Гости не найдены"
+              description="Измените условия поиска или сбросьте фильтры"
+              action={
+                <Button variant="outline" onClick={resetConditions}>
+                  Очистить все
                 </Button>
-              ) : undefined
-            }
-          />
-        )
+              }
+            />
+          ) : dataTab === "none" ? (
+            <EmptyState
+              icon={HeartHandshake}
+              illustration="empty"
+              title="Гостей без визитов нет"
+              description="У каждого гостя в базе есть визит в этом заведении — по чеку или резерву"
+            />
+          ) : dataTab !== "all" ? (
+            <EmptyState
+              icon={HeartHandshake}
+              illustration="empty"
+              title={`«${GUEST_TAB_LABELS[dataTab]}» — никого`}
+              description="Гости попадают на вкладку сами, по своим визитам в этом заведении"
+            />
+          ) : archived ? (
+            <EmptyState
+              icon={Archive}
+              title="Архив пуст"
+              description="Сюда попадают карточки гостей, убранные из базы"
+              action={
+                <Button variant="outline" onClick={toggleArchive}>
+                  К активным гостям
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={Users}
+              illustration="empty"
+              title="Гостей пока нет"
+              description={
+                data.canConfigure
+                  ? "Добавьте карточку гостя или загрузите базу из Quick Resto в настройках"
+                  : "Добавьте карточку гостя или попросите владельца загрузить базу из Quick Resto"
+              }
+              action={
+                data.canManage ? (
+                  <Button onClick={startCreate}>
+                    <Plus className="mr-2 size-4" />
+                    Добавить гостя
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+        </div>
       ) : (
         <>
           <div
@@ -1040,19 +1218,30 @@ export function GuestsClient({
           >
             <DataTable
               table={table}
-              label={archived ? "Гости в архиве" : "Гости"}
-              labels={labels}
-              onColumnSizingChange={st.setColumnSizing}
+              label={archived ? "Гости в архиве" : dataTab === "all" ? "Гости" : GUEST_TAB_LABELS[dataTab]}
+              labels={tableLabels}
+              onColumnSizingChange={columnState.setColumnSizing}
               sorting={st.sorting}
               onSortingChange={changeSorting}
-              sortable={sortFields}
-              numeric={["discount", "checks"]}
+              sortable={rowsStatusTab ? statusTabSortable : sortFields}
+              // Меню строки видно и при горизонтальной прокрутке широкого списка.
+              stickyControls={initial.canDetails}
+              numeric={rowsStatusTab ? ["visits", "avgCheck"] : ["discount", "checks", "visits"]}
               onRowClick={(row) => router.push(guestHref(row.original.id))}
+              // «Тихие» (недавний контакт или «Не беспокоить») стоят внизу вкладки статуса и
+              // «Без визитов» — приглушённо.
+              rowClassName={
+                rowsStatusTab || dataTab === "none"
+                  ? (row) => (row.original.quiet ? "text-muted-foreground" : undefined)
+                  : undefined
+              }
               empty={null}
               mobile={{
                 label: "Карточки гостей",
                 nameColumn: "name",
                 photoColumn: "photo",
+                statusColumn: "status",
+                actionsPlacement: "header",
               }}
             />
           </div>
@@ -1083,6 +1272,7 @@ export function GuestsClient({
         {card.body}
       </EditDrawer>
       {card.dialogs}
+      {contactActions.dialogs}
       {settingsGuard.dialog}
       <EditDrawer
         open={settingsOpen}
@@ -1169,8 +1359,8 @@ export function GuestsClient({
                     const c = await guestConfiguration(initial.venueId);
                     setConfig(c);
                     setRules(formRules(c.versions[0]?.config ?? defaultGuestRules, c.statusRules));
-                    // Новые пороги пересчитали статусы сразу — список с ними.
-                    void refresh(filtersRef.current);
+                    // Новые пороги пересчитали статусы сразу — список и числа вкладок с ними.
+                    void reloadAll();
                     setWatchJob(c.job);
                     toast.success("Настройки сохранены");
                   } catch (e) {

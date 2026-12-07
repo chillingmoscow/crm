@@ -85,14 +85,9 @@ test("пункт меню станции: График и Задачи разл�
   assert.equal(isStationNavActive("/station", "/crm/hall", null), false);
 });
 
-test("пункт меню станции: «Кого вернуть» забирает подсветку у «Гостей»", () => {
-  // /crm/guests/return — активен «Кого вернуть», «Гости» — нет.
-  assert.equal(isStationNavActive("/crm/guests/return", "/crm/guests/return", null), true);
-  assert.equal(isStationNavActive("/crm/guests", "/crm/guests/return", null), false);
-  // Карточка гостя — «Гости».
+test("пункт меню станции: старый адрес «Кого вернуть» — под «Гостями»", () => {
+  // /crm/guests/return переадресует на вкладку «Остывают»; подсвечен «Гости».
+  assert.equal(isStationNavActive("/crm/guests", "/crm/guests/return", null), true);
   assert.equal(isStationNavActive("/crm/guests", "/crm/guests/123", null), true);
-  assert.equal(isStationNavActive("/crm/guests/return", "/crm/guests/123", null), false);
-  // Список гостей — «Гости».
   assert.equal(isStationNavActive("/crm/guests", "/crm/guests", null), true);
-  assert.equal(isStationNavActive("/crm/guests/return", "/crm/guests", null), false);
 });

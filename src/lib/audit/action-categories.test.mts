@@ -48,7 +48,7 @@ test("гости: удаление отметки Notion и перенос иг�
   assert.ok(!matches("moved", "crm.guest.notion_games_moved"));
 });
 
-test("гости: «Кого вернуть» — связались и «Не беспокоить» — «Изменение»", () => {
+test("гости: вкладки статусов — связались и «Не беспокоить» — «Изменение»", () => {
   assert.ok(matches("changed", "crm.guest.contacted"));
   assert.ok(matches("changed", "crm.guest.dnd_set"));
   assert.ok(matches("changed", "crm.guest.dnd_cleared"));

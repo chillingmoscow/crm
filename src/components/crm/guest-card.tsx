@@ -170,7 +170,7 @@ function previewGuest(p: GuestPreview): Guest {
 }
 
 export function GuestAvatar({ guest, large = false, zoom = false }: {
-  /** Нужны только имя и фото: строка «Кого вернуть» — не полная карточка гостя. */
+  /** Нужны только имя и фото: превью и строка списка — не полная карточка гостя. */
   guest: Pick<Guest, "photoUrl"> & { data: Pick<Guest["data"], "name"> };
   large?: boolean;
   /** С фото: наведение и фокус открывают крупное фото (как `PersonAvatar`). */

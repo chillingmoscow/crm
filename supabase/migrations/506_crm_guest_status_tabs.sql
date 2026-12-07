@@ -38,6 +38,8 @@ set local lock_timeout='5s';
 --   - Строка: visitsTotal, visits12m (0 без визитов), intervalDays, avgCheck12m, brief, quiet —
 --     всем, кто видит список; lastContact {at, date, channel, outcome} и dnd — только с
 --     crm.view_guest_details, иначе null. Даты — рабочие даты заведения.
+--   Метрики объединённой карточки (строка живёт до пересчёта) не используются нигде: у неё
+--   0 визитов и нет статуса, как у гостя без визитов (вкладка «Без визитов» в архиве).
 --   Метрики и «тихих» для сортировки список читает только при attention / visits; на страницу
 --   (до 100 строк) — всегда, одним вызовом на страницу.
 -- * public.crm_guest_status_counts — числа вкладок: all (живые гости, как список без поиска и
@@ -59,7 +61,9 @@ language sql stable set search_path='' as $$
   d.guest_id is not null,lc.created_at,lc.cd,lc.channel,lc.outcome
  from k cross join(select distinct u.id from unnest(p_guests) u(id) where u.id is not null) x
  left join private.crm_guest_dnd d on d.account_id=p_account and d.guest_id=x.id
+ -- Метрики объединённой карточки не используются нигде (как у гостя без визитов).
  left join private.crm_guest_metrics m on m.venue_id=p_venue and m.guest_id=x.id and m.account_id=p_account
+  and exists(select 1 from private.crm_guests h where h.account_id=p_account and h.id=x.id and h.merged_into is null)
  left join lateral(select c.created_at,c.channel,c.outcome,private.crm_business_date(c.created_at,k.tz,k.day_start) cd from private.crm_guest_contacts c
    where c.account_id=p_account and c.venue_id=p_venue and c.guest_id=x.id order by c.created_at desc,c.id limit 1)lc on true
 $$;
@@ -70,7 +74,7 @@ revoke all on function private.crm_guest_quiet(uuid,uuid,uuid[]) from public,ano
 create or replace function public.crm_guest_list(p_venue uuid,p_search text default '',p_group text default '',p_birthday text default '',p_archived boolean default false,p_page integer default 0,p_size integer default 25,p_sort text default 'name',p_desc boolean default false,
  p_regular boolean default null,p_absent text default '',p_has_notes boolean default null,p_status text[] default null) returns jsonb language plpgsql security definer set search_path='' as $$
 declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups jsonb;today date;tz text;day_start integer;qr_full boolean;ids uuid[];absent_days integer;need_seen boolean;
- can_details boolean:=public.has_permission('crm.view_guest_details');one_status text;no_visits boolean;need_metrics boolean;begin
+ can_details boolean:=public.has_permission('crm.view_guest_details');one_status text;no_visits boolean;need_metrics boolean;snooze integer;begin
  p_absent:=coalesce(p_absent,'');
  if cardinality(p_status)=0 then p_status:=null;end if;
  if length(p_search)>120 or length(p_group)>500 or p_birthday not in ('','today','upcoming') or p_page not between 0 and 100000 or p_size not in (25,50,100)
@@ -83,6 +87,8 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
  -- «По вниманию» без одной вкладки — по имени.
  if p_sort='attention' and one_status is null then p_sort:='name';p_desc:=false;end if;
  need_metrics:=p_sort in('attention','visits');
+ -- Срок скрытия после контакта — для отбора недавних контактов в порядке «по вниманию».
+ if p_sort='attention' then snooze:=(private.crm_guest_status_rules(p_venue)->>'contactSnoozeDays')::integer;end if;
  -- Заметки сотрудников видны только с правом на подробности: без него фильтр по ним
  -- молча не применяется (как поиск по контактам).
  if not can_details then p_has_notes:=null;end if;
@@ -118,9 +124,11 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
   select m.guest_id from private.crm_guest_metrics m join private.crm_guests g on g.account_id=m.account_id and g.id=m.guest_id and g.merged_into is null
   where m.account_id=a and m.venue_id=p_venue and p_status is not null and (m.status=any(p_status) or (no_visits and m.status is not null))
  ),met as(
-  -- Метрики заведения — только для сортировок по ним.
+  -- Метрики заведения — только для сортировок по ним; объединённая карточка метрик не имеет
+  -- (как статуса в stat и crm_guest_status_read).
   select m.guest_id,m.visits_total m_visits_total,m.visits_12m m_visits_12m,m.avg_check_12m m_avg_check,m.last_visit m_last_visit
-  from private.crm_guest_metrics m where m.account_id=a and m.venue_id=p_venue and need_metrics
+  from private.crm_guest_metrics m join private.crm_guests g on g.account_id=m.account_id and g.id=m.guest_id and g.merged_into is null
+  where m.account_id=a and m.venue_id=p_venue and need_metrics
  ),filtered as(
   select c.*,se.last_visit,se.is_new,vc.checks,private.crm_next_birthday((c.data->>'day')::integer,(c.data->>'month')::integer,today) next_birthday
   from candidates c left join seen se on se.guest_id=c.id left join vchecks vc on vc.guest_id=c.id
@@ -138,9 +146,13 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
   -- «Тихие» — только для порядка «по вниманию». Тихим может быть лишь гость с «Не беспокоить»
   -- или с контактом в этом заведении: правило считается одним вызовом для них, а не для всей
   -- вкладки (и selected не читается дважды — иначе он материализуется на каждой сортировке).
+  -- Контакты — только недавние: тихим делает лишь контакт, срок скрытия которого идёт (рабочая
+  -- дата контакта + snooze ≥ сегодня), то есть не старше snooze+1 суток; +1 сутки — запас на
+  -- сдвиг рабочего дня и перевод часов. Само правило — в crm_guest_quiet.
   select q.guest_id,q.quiet q_quiet from private.crm_guest_quiet(a,p_venue,array(
     select d.guest_id from private.crm_guest_dnd d where d.account_id=a
-    union select c.guest_id from private.crm_guest_contacts c where c.account_id=a and c.venue_id=p_venue)) q
+    union select c.guest_id from private.crm_guest_contacts c where c.account_id=a and c.venue_id=p_venue
+     and c.created_at>=now()-make_interval(days=>snooze+2))) q
   where p_sort='attention' and q.quiet
  ),ordered as(
   select s.id,count(*)over() n,row_number()over(order by
@@ -174,7 +186,7 @@ declare a uuid:=private.crm_guest_scope(p_venue);rows jsonb;total bigint;groups 
  cross join lateral(select private.crm_guest_projection(g,p_venue,false) p offset 0) pj
  left join private.crm_guest_seen(a,ids,p_venue) se on se.guest_id=g.id
  left join private.crm_guest_status_read(p_venue,ids) st on st.guest_id=g.id
- left join private.crm_guest_metrics mt on mt.venue_id=p_venue and mt.guest_id=g.id and mt.account_id=a
+ left join private.crm_guest_metrics mt on mt.venue_id=p_venue and mt.guest_id=g.id and mt.account_id=a and g.merged_into is null
  left join private.crm_guest_quiet(a,p_venue,ids) q on q.guest_id=g.id
  left join lateral(select l.qr_id from private.crm_guest_links l where l.account_id=a and l.guest_id=g.id and l.venue_id=p_venue order by l.missing,l.updated_at desc,l.qr_id limit 1) vl on true
  left join private.crm_guest_qr_stats s on s.account_id=a and s.venue_id=p_venue and s.qr_id=vl.qr_id;

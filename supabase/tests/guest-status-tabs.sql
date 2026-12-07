@@ -126,7 +126,8 @@ end $$;
 -- 3. «Тихий» гость: контакт в сроке и «Не беспокоить» — внизу с пометкой; визит после
 -- контакта — снова на своём месте.
 do $$
-declare c3 uuid:=pg_temp.gid('QA TAB c3');c2 uuid:=pg_temp.gid('QA TAB c2');r jsonb;c timestamptz;bd date;begin
+declare c3 uuid:=pg_temp.gid('QA TAB c3');c2 uuid:=pg_temp.gid('QA TAB c2');r jsonb;c timestamptz;bd date;
+ sn int:=(private.crm_guest_status_rules(pg_temp.vb())->>'contactSnoozeDays')::int;begin
  perform pg_temp.as_user('test.u');
  perform pg_temp.cmd('contacted',c3,'call','обещал прийти');
  if pg_temp.names('{cooling}') is distinct from 'QA TAB c2,QA TAB c1,QA TAB c3' then raise exception 'FAIL: contacted to bottom %',pg_temp.names('{cooling}');end if;
@@ -147,12 +148,29 @@ declare c3 uuid:=pg_temp.gid('QA TAB c3');c2 uuid:=pg_temp.gid('QA TAB c2');r js
  r:=pg_temp.row('QA TAB c3','{cooling}');
  if r->'quiet'<>'false' or r->'lastContact' is null or r->'lastContact'='null' then raise exception 'FAIL: visit after contact %',r;end if;
  if pg_temp.names('{cooling}') is distinct from 'QA TAB c3,QA TAB c1,QA TAB c2' then raise exception 'FAIL: back in place after visit %',pg_temp.names('{cooling}');end if;
- -- Срок прошёл — не тихий.
+ -- Срок (порог заведения): контакт в рабочий день сегодня−snooze — ещё тихий (и в строке, и в
+ -- порядке), сегодня−snooze−1 и старше — нет. Начало рабочего дня — самый старый момент дня D.
  update private.crm_guest_metrics set last_visit=pg_temp.today()-30 where guest_id=c3;
- update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-15) where guest_id=c3;
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-sn-1) where guest_id=c3;
  if pg_temp.row('QA TAB c3','{cooling}')->'quiet'<>'false' then raise exception 'FAIL: quiet after snooze';end if;
- update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-14) where guest_id=c3;
+ if pg_temp.names('{cooling}') is distinct from 'QA TAB c3,QA TAB c1,QA TAB c2' then raise exception 'FAIL: order after snooze %',pg_temp.names('{cooling}');end if;
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-sn) where guest_id=c3;
  if pg_temp.row('QA TAB c3','{cooling}')->'quiet'<>'true' then raise exception 'FAIL: not quiet on last snooze day';end if;
+ if pg_temp.names('{cooling}') is distinct from 'QA TAB c1,QA TAB c3,QA TAB c2' then raise exception 'FAIL: order on last snooze day %',pg_temp.names('{cooling}');end if;
+ -- Давний контакт (год назад) тихим не делает ни в строке, ни в порядке.
+ update private.crm_guest_contacts set created_at=now()-interval '1 year' where guest_id=c3;
+ if pg_temp.row('QA TAB c3','{cooling}')->'quiet'<>'false' or pg_temp.names('{cooling}') is distinct from 'QA TAB c3,QA TAB c1,QA TAB c2' then raise exception 'FAIL: old contact quiets %',pg_temp.names('{cooling}');end if;
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-sn) where guest_id=c3;
+ -- Порог из правил заведения: 30 дней — контакт сегодня−30 снова тихий (в порядке тоже).
+ insert into private.crm_guest_rules(account_id,venue_id,version,config,reason,actor_id,actor_name)
+  values(current_setting('test.a')::uuid,pg_temp.vb(),coalesce((select max(version) from private.crm_guest_rules where venue_id=pg_temp.vb()),0)+1,
+   '{"autoRead":false,"intervalMinutes":60,"birthdayToday":false,"birthdayUpcoming":false,"leadDays":14,"groupTransitions":false,"groupId":4,"birthdayHour":0,"birthdayMinute":0,"groupHour":0,"groupMinute":0,"statuses":{"contactSnoozeDays":30}}',
+   'QA tabs',current_setting('test.u')::uuid,'QA');
+ if (private.crm_guest_status_rules(pg_temp.vb())->>'contactSnoozeDays')::int<>30 then raise exception 'FAIL: fixture snooze rule';end if;
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-30) where guest_id=c3;
+ if pg_temp.row('QA TAB c3','{cooling}')->'quiet'<>'true' or pg_temp.names('{cooling}') is distinct from 'QA TAB c1,QA TAB c3,QA TAB c2' then raise exception 'FAIL: venue snooze rule %',pg_temp.names('{cooling}');end if;
+ delete from private.crm_guest_rules where venue_id=pg_temp.vb() and reason='QA tabs';
+ update private.crm_guest_contacts set created_at=pg_temp.bd_start(pg_temp.today()-sn) where guest_id=c3;
  -- «Без визитов»: контакт — внизу вкладки.
  perform pg_temp.cmd('contacted',pg_temp.gid('QA TAB w none'),'telegram',null);
  if pg_temp.names('{none}') is distinct from 'QA TAB x none,QA TAB y none,QA TAB z none,QA TAB w none' then raise exception 'FAIL: none quiet %',pg_temp.names('{none}');end if;
@@ -178,6 +196,28 @@ declare r jsonb;begin
  r:=(select e from jsonb_array_elements(pg_temp.list(null,'name')->'rows') e where e->'data'->>'name'='QA TAB c3');
  if r->'quiet'<>'true' or r->'lastContact'='null' or r->'visitsTotal'<>'12' then raise exception 'FAIL: all-tab row %',r;end if;
  raise notice 'PASS: row fields';
+end $$;
+
+-- 4б. Объединённая карточка: строка метрик живёт до пересчёта, но не используется нигде —
+-- 0 визитов, без статуса, «Без визитов» в архиве, не в статусе, в числах «Все» её нет.
+do $$
+declare m uuid;r jsonb;x jsonb;y jsonb;begin
+ perform pg_temp.as_user('test.u');
+ x:=public.crm_guest_status_counts(pg_temp.vb());
+ m:=pg_temp.g('QA TAB merged2','cooling',30,40,5000,40);
+ update private.crm_guests set merged_into=pg_temp.gid('QA TAB c1'),archived_at=now() where id=m;
+ if not exists(select 1 from private.crm_guest_metrics where guest_id=m) then raise exception 'FAIL: fixture merged metrics row';end if;
+ y:=public.crm_guest_status_counts(pg_temp.vb());
+ if y is distinct from x then raise exception 'FAIL: merged card in counts % %',x,y;end if;
+ r:=(select e from jsonb_array_elements(public.crm_guest_list(p_venue=>pg_temp.vb(),p_search=>'QA TAB merged2',p_archived=>true,p_status=>'{none}')->'rows') e);
+ if r is null or r->'visitsTotal'<>'0' or r->'visits12m'<>'0' or r->'avgCheck12m'<>'null' or r->'status'<>'null' or r->'brief'<>'null' then raise exception 'FAIL: merged row in archive none %',r;end if;
+ if (public.crm_guest_list(p_venue=>pg_temp.vb(),p_search=>'QA TAB merged2',p_archived=>true,p_status=>'{cooling}')->>'total')::int<>0 then raise exception 'FAIL: merged card in status tab';end if;
+ r:=(select e from jsonb_array_elements(public.crm_guest_list(p_venue=>pg_temp.vb(),p_search=>'QA TAB merged2',p_archived=>true)->'rows') e);
+ if r->'visitsTotal'<>'0' or r->'status'<>'null' then raise exception 'FAIL: merged row in archive %',r;end if;
+ -- Сортировка «Визитов» в архиве: объединённая — как 0 визитов (после архивного с визитами).
+ if (select string_agg(e->'data'->>'name',',' order by n) from jsonb_array_elements(public.crm_guest_list(p_venue=>pg_temp.vb(),p_search=>'QA TAB',p_archived=>true,p_sort=>'visits',p_desc=>true,p_size=>100)->'rows') with ordinality t(e,n))
+  is distinct from 'QA TAB archived,QA TAB archived none,QA TAB merged,QA TAB merged2' then raise exception 'FAIL: merged visits sort';end if;
+ raise notice 'PASS: merged card metrics unused';
 end $$;
 
 -- 5. Без права на подробности: вкладки и числа есть, телефона, контакта и «Не беспокоить» — нет.

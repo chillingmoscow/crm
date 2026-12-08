@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cashWalkInsAt, checksText, isCashArrival, partyText, splitDurationMin, splittableOrders, otherGuestsChoices } from "./cash-seating.ts";
-import { cashierText, tableOrders, type HallOpenOrder } from "./open-orders.ts";
+import { cashierText, checksCount, tableOrders, type HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation } from "./types.ts";
 
 const order = (tableId: string, openedMin: number, extra: Partial<HallOpenOrder> = {}): HallOpenOrder => ({
@@ -21,9 +21,16 @@ test("«2 чека, 21 962 ₽»", () => {
   assert.equal(plain(checksText(5, 0)), "5 чеков, 0 ₽");
 });
 
+test("каждый гость заказа — отдельный чек; гости не указаны — один чек на заказ", () => {
+  assert.equal(checksCount([order("t1", 1000, { guests: 2 })]), 2);
+  assert.equal(checksCount([order("t1", 1000, { guests: 0 })]), 1);
+  assert.equal(checksCount([order("t1", 1000, { guests: 3 }), order("t1", 1030, { guests: 0 })]), 4);
+  assert.equal(checksCount([]), 0);
+});
+
 test("чеки стола считаются: сколько и на какую сумму", () => {
-  const t = tableOrders([order("t1", 1030), order("t1", 1000), order("t2", 1000)]);
-  assert.deepEqual([t.get("t1")?.count, t.get("t1")?.total, t.get("t2")?.count], [2, 200, 1]);
+  const t = tableOrders([order("t1", 1030), order("t1", 1000, { guests: 0 }), order("t2", 1000, { guests: 1 })]);
+  assert.deepEqual([t.get("t1")?.count, t.get("t1")?.total, t.get("t2")?.count], [3, 200, 1]);
 });
 
 test("«Занят по кассе» называет число чеков, когда их несколько", () => {

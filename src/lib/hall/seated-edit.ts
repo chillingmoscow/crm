@@ -1,40 +1,84 @@
 /**
- * «Изменить» у тех, кто уже сидит: число гостей, когда уйдут (позже или раньше), гость и
- * пожелания — команда `update`. Начало и стол здесь не меняются (стол — «Пересадить»).
+ * «Изменить» у тех, кто уже сидит: число гостей, когда уйдут (позже или раньше), гости и
+ * пожелания. Главный гость и остальное — команда `update`, список «с ним за столом» —
+ * `crm_reservation_companions_set`. Начало и стол здесь не меняются (стол — «Пересадить»).
  * Форма хранит только то, что поменял человек: нетронутое всегда берётся из живого резерва,
  * поэтому чужая правка (или касса) не откатывается.
  */
 
-import { guestInput, type BookingGuest, type TimeOption } from "./booking.ts";
+import { contactValid, guestInput, type BookingGuest, type TimeOption } from "./booking.ts";
 import { MAX_DURATION_MIN } from "./mini-card.ts";
 import { formatClock, formatDuration, parseClock } from "./time.ts";
+
+/** Гость в списке посадки: из базы (id и имя) или новый, ещё не заведённый. */
+export type SeatedPerson =
+  | { kind: "existing"; guest: { id: string; name: string } }
+  | Extract<BookingGuest, { kind: "new" }>;
 
 export type SeatedEditSource = {
   startMin: number;
   durationMin: number;
   partySize: number;
-  guestId: string | null;
+  /** Главный гость и те, кто с ним за столом. */
+  guest: { id: string; name: string } | null;
+  companions: { id: string; name: string }[];
+  channel: string;
   wishes: string | null;
 };
 
-/** Изменённое человеком; `endMin` — «Уйдут в», минуты рабочего дня. */
-export type SeatedChanges = { party?: number; endMin?: number; guest?: BookingGuest; wishes?: string };
+/**
+ * Изменённое человеком; `endMin` — «Уйдут в», минуты рабочего дня. `guests` — весь список,
+ * первый в нём главный; `adding` — тот, кого сейчас выбирают в поиске.
+ */
+export type SeatedChanges = { party?: number; endMin?: number; guests?: SeatedPerson[]; adding?: SeatedPerson; wishes?: string };
 
 /** Короче база резерв не примет. */
 const MIN_DURATION_MIN = 30;
 const STEP_MIN = 30;
 
-/** Вход команды `update`: только то, что отличается от живого резерва. */
-export function seatedEditInput(r: SeatedEditSource, c: SeatedChanges): Record<string, unknown> {
-  const input: Record<string, unknown> = {};
-  if (c.party !== undefined && c.party !== r.partySize) input.partySize = c.party;
-  if (c.endMin !== undefined && c.endMin - r.startMin !== r.durationMin) input.durationMin = c.endMin - r.startMin;
-  if (c.guest && !(c.guest.kind === "existing" && c.guest.guest.id === r.guestId)) input.guest = guestInput(c.guest);
+const live = (r: SeatedEditSource): SeatedPerson[] =>
+  (r.guest ? [r.guest, ...r.companions] : []).map((g) => ({ kind: "existing", guest: g }));
+
+/** Кто за столом по форме: список без повторов; нетронутый — из живого резерва. */
+export function seatedPeople(r: SeatedEditSource, c: SeatedChanges): SeatedPerson[] {
+  const seen = new Set<string>();
+  return [...(c.guests ?? live(r)), ...(c.adding ? [c.adding] : [])].filter((p) => {
+    if (p.kind !== "existing") return true;
+    if (seen.has(p.guest.id)) return false;
+    seen.add(p.guest.id);
+    return true;
+  });
+}
+
+/**
+ * Что сохранить: вход команды `update` (только то, что отличается от живого резерва) и новый
+ * список «с главным за столом» (`companions`; null — не менялся). `ok` — так сохранить можно.
+ */
+export function seatedEditInput(r: SeatedEditSource, c: SeatedChanges): {
+  update: Record<string, unknown>;
+  companions: ReturnType<typeof guestInput>[] | null;
+  ok: boolean;
+} {
+  const update: Record<string, unknown> = {};
+  if (c.party !== undefined && c.party !== r.partySize) update.partySize = c.party;
+  if (c.endMin !== undefined && c.endMin - r.startMin !== r.durationMin) update.durationMin = c.endMin - r.startMin;
   if (c.wishes !== undefined) {
     const wishes = c.wishes.trim() || null;
-    if (wishes !== (r.wishes?.trim() || null)) input.wishes = wishes;
+    if (wishes !== (r.wishes?.trim() || null)) update.wishes = wishes;
   }
-  return input;
+  const people = seatedPeople(r, c);
+  const [main, ...rest] = people;
+  const mainId = main?.kind === "existing" ? main.guest.id : null;
+  if (main ? mainId !== (r.guest?.id ?? null) : r.guest !== null) update.guest = main ? guestInput(main) : null;
+  // Что останется в базе после `update`: новый главный из списка уходит, без главного списка нет.
+  const kept = main ? r.companions.filter((g) => g.id !== mainId).map((g) => g.id) : [];
+  const same = rest.length === kept.length && rest.every((p, i) => p.kind === "existing" && p.guest.id === kept[i]);
+  const named = people.every((p) => p.kind === "existing" || (p.name.trim() !== "" && contactValid(p.contactKind, p.contact)));
+  return {
+    update,
+    companions: same ? null : rest.map(guestInput),
+    ok: named && (main !== undefined || r.guest === null || r.channel === "walk_in"),
+  };
 }
 
 /** «Уйдут в» подходит: ещё не прошло, не меньше получаса и не больше 15 часов от начала. */

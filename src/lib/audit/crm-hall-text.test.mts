@@ -306,3 +306,12 @@ test("откаты автоматики человеком: «Это други�
     "объединил(а) гостей с посадкой по кассе за столом 2",
   );
 });
+
+test("список гостей за столом: кого добавили и убрали", () => {
+  const added = reservationPhrase("crm.reservation.updated", { action: "companions", added: ["Борис"], removed: [], tables: ["2"] });
+  assert.equal(added.text, "записал(а), кто ещё за столом 2");
+  assert.deepEqual(added.lines, ["Добавили: Борис"]);
+  const both = reservationPhrase("crm.reservation.updated", { action: "companions", added: ["Борис", "Вера"], removed: ["Глеб"], tables: [] });
+  assert.equal(both.text, "изменил(а) список гостей резерва");
+  assert.deepEqual(both.lines, ["Добавили: Борис, Вера", "Убрали: Глеб"]);
+});

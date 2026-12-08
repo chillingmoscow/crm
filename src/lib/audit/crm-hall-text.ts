@@ -343,6 +343,13 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (action === "merge") {
         return { text: `объединил(а) гостей с посадкой по кассе ${zaSat(tables)}`.trim(), lines };
       }
+      if (action === "companions") {
+        const added = codes(d.added), removed = codes(d.removed);
+        if (added.length) lines.push(`Добавили: ${added.join(", ")}`);
+        if (removed.length) lines.push(`Убрали: ${removed.join(", ")}`);
+        const where = zaSat(tables);
+        return { text: where ? `записал(а), кто ещё ${where}` : "изменил(а) список гостей резерва", lines };
+      }
       if (action === "terms") {
         lines.push(...termsLines(d));
         return { text: "изменил(а) условия мероприятия", lines };

@@ -4,8 +4,9 @@ import cashAuto from "./2026-12-08-cash-auto.ts";
 import hallFixes from "./2026-12-08-hall-fixes.ts";
 import editSeated from "./2026-12-08-edit-seated.ts";
 import cashTable from "./2026-12-08-cash-table.ts";
+import seatGuests from "./2026-12-08-seat-guests.ts";
 import guestChecks from "./2026-12-08-guest-checks.ts";
 import type { StationRelease } from "./types.ts";
 
 /** Все обновления станции. Новый файл — строка импорта и строка здесь (проверяет index.test.mts). */
-export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable];
+export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests];

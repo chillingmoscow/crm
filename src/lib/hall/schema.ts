@@ -30,6 +30,8 @@ const guestRef = z.union([
     contact: z.string().max(200).nullable().optional(),
   }).strict(),
 ]);
+/** Кто сидит вместе с главным гостем: список целиком (`crm_reservation_companions_set`). */
+export const companionsSchema = z.array(guestRef).max(19, "Проверьте список гостей");
 const startsAt = z.string({ message: "Проверьте время резерва" }).min(1, "Проверьте время резерва");
 /** Рабочая дата, которую видел клиент: база откажет, если время в неё не попадает. */
 const businessDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Проверьте дату резерва");

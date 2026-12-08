@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
 import { otherGuestsChoices } from "@/lib/hall/cash-seating";
-import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import type { HallDayReservation } from "@/lib/hall/map";
 import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
 } from "@/lib/hall/mini-card";
@@ -31,7 +31,7 @@ import { guestCardActions, reservationCommand } from "./hall-actions";
 import { useHall, type ReservationIntent } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
-import { ReservationViewBody, useReservationHeader } from "./reservation-view";
+import { ReservationViewBody, useReservationHeader, type GuestRef } from "./reservation-view";
 import { firstName } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useSeatedEdit } from "./use-seated-edit";
@@ -129,9 +129,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     allowArchive: false,
   });
   // Шапка карточки гостя — сразу из резерва (имя, фото, группа), тело — заглушкой до ответа.
-  const openGuestCard = (g: HallGuest) => {
+  const openGuestCard = (g: GuestRef) => {
     setMode("guest");
-    void card.openGuest(g.id, { name: g.name, photoUrl: g.photoUrl, group: g.group, discount: g.discount });
+    void card.openGuest(g.id, { name: g.name, photoUrl: g.photoUrl ?? null, group: g.group ?? null, discount: g.discount ?? null });
   };
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);

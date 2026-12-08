@@ -8,6 +8,7 @@ import {
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
   Receipt, ReceiptText,
 } from "lucide-react";
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
 import {
@@ -91,8 +92,11 @@ type ViewProps = {
   /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
   attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
   /** Открыть полную карточку гостя в этой же панели. */
-  onOpenGuest: (g: HallGuest) => void;
+  onOpenGuest: (g: GuestRef) => void;
 };
+
+/** Чего хватает, чтобы открыть карточку гостя: у сидящих вместе известны только имя и id. */
+export type GuestRef = Pick<HallGuest, "id" | "name"> & Partial<Pick<HallGuest, "photoUrl" | "group" | "discount">>;
 
 export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps) {
   const { day } = useHall();
@@ -116,6 +120,7 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
           <>
             <DrawerSection title="Гость">
               <GuestBlock guest={guest} r={r} onOpenGuest={onOpenGuest} />
+              {r.companions.length > 0 && <Companions people={r.companions} onOpenGuest={onOpenGuest} />}
             </DrawerSection>
             <GuestFacts guest={guest} reservationId={r.id} />
             {day.canSeeDetails && <ReservationNotes r={r} guestId={guest.id} />}
@@ -147,7 +152,36 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
 }
 
 /** Гость резерва: аватар (фото по наведению), имя — в полную карточку гостя, телефон и группа, метки. */
-function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDayReservation; onOpenGuest: (g: HallGuest) => void }) {
+/** Остальные за этим столом — по именам под главным гостем; нажатие открывает карточку. */
+function Companions({ people, onOpenGuest }: { people: HallDayReservation["companions"]; onOpenGuest: (g: GuestRef) => void }) {
+  const { canViewGuests } = useHall();
+  return (
+    <div className="rounded-lg border p-3">
+      <p className="mb-2 text-xs text-muted-foreground">Вместе с гостем</p>
+      <ul className="flex flex-col gap-2">
+        {people.map((p) => (
+          <li key={p.id} className="flex items-center gap-3">
+            <PersonAvatar name={p.name} size="sm" interactive={false} />
+            {canViewGuests ? (
+              <button
+                type="button"
+                data-tip="Открыть карточку гостя"
+                className="min-w-0 break-words rounded-sm text-left text-sm outline-none transition-colors duration-200 hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => onOpenGuest(p)}
+              >
+                {p.name}
+              </button>
+            ) : (
+              <span className="min-w-0 break-words text-sm">{p.name}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDayReservation; onOpenGuest: (g: GuestRef) => void }) {
   const { day, canViewGuests } = useHall();
   const prefetch = useGuestPrefetch(g.id);
   const line = headerLine(r, day.canSeeDetails);

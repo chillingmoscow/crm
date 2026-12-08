@@ -3,7 +3,9 @@
 -- Авторизованных в открытом заказе сервер читает из его истории («Авторизованы гости <имя>
 -- (<группа> N%)») и передаёт сюда: клиент ищется по имени и группе, подходит ровно один. После
 -- расчёта по оплаченному чеку добавляется тот, чьей картой платили (чек совпадает с открытым
--- заказом по столу и времени открытия). Убранного человеком касса не возвращает.
+-- заказом по столу и времени открытия).
+-- Касса отвечает только за тех, кого записала сама (crm_reservation_cash_guests): переавторизовали,
+-- унесли чек или вернули резерв в «Ждём» — они уходят. Убранного человеком не возвращает.
 -- Пересозданы из тел прода: private.crm_hall_cash_sync (шаг 4), public.crm_open_orders_save
 -- (перечитывание историй); public.crm_open_orders_history получает шестой аргумент.
 --
@@ -12,19 +14,23 @@
 
 set local lock_timeout='5s';
 
-alter table private.crm_order_numbers add column read_at timestamptz,add column clients uuid[] not null default '{}';
+-- clients: null — историю ещё не читали (после переноса — снова).
+alter table private.crm_order_numbers add column read_at timestamptz,add column clients uuid[];
+create index crm_order_numbers_order on private.crm_order_numbers(venue_id,table_id,opened_at);
+create index crm_guest_checks_table_opened on private.crm_guest_checks(venue_id,qr_table_id,opened_at);
 
--- Кого касса записала в посадку по имени: плательщик-тёзка такого заменяет.
-create table private.crm_reservation_cash_names(
+-- Кого в посадку записала касса: только за них она отвечает. paid — по оплаченному чеку.
+create table private.crm_reservation_cash_guests(
  account_id uuid not null,
  reservation_id uuid not null,
  guest_id uuid not null,
+ paid boolean not null default false,
  primary key(reservation_id,guest_id),
  foreign key(account_id,reservation_id) references public.reservations(account_id,id) on delete cascade,
  foreign key(account_id,guest_id) references private.crm_guests(account_id,id) on delete cascade
 );
-create index crm_reservation_cash_names_reservation on private.crm_reservation_cash_names(account_id,reservation_id);
-create index crm_reservation_cash_names_guest on private.crm_reservation_cash_names(account_id,guest_id);
+create index crm_reservation_cash_guests_reservation on private.crm_reservation_cash_guests(account_id,reservation_id);
+create index crm_reservation_cash_guests_guest on private.crm_reservation_cash_guests(account_id,guest_id);
 -- Кого человек убрал из посадки: касса его в эту посадку не возвращает.
 create table private.crm_reservation_removed_guests(
  account_id uuid not null,
@@ -36,24 +42,31 @@ create table private.crm_reservation_removed_guests(
 );
 create index crm_reservation_removed_guests_reservation on private.crm_reservation_removed_guests(account_id,reservation_id);
 create index crm_reservation_removed_guests_guest on private.crm_reservation_removed_guests(account_id,guest_id);
-alter table private.crm_reservation_cash_names enable row level security;
+alter table private.crm_reservation_cash_guests enable row level security;
 alter table private.crm_reservation_removed_guests enable row level security;
-revoke all on table private.crm_reservation_cash_names,private.crm_reservation_removed_guests from public,anon,authenticated,service_role;
+revoke all on table private.crm_reservation_cash_guests,private.crm_reservation_removed_guests from public,anon,authenticated,service_role;
 
--- «Убрал человек» — только у сидящих и ушедших и только когда пишет пользователь (касса — без него).
+-- «Убрал человек» — только у сидящих и ушедших последних дней (дальше касса не пишет) и только
+-- когда пишет пользователь (касса — без него). Ставший главным не убран.
 create function private.crm_reservation_guest_gone(p_res uuid,p_guest uuid) returns void
-language sql set search_path=public,pg_catalog as $$
+language plpgsql set search_path=public,pg_catalog as $$
+begin
+ if auth.uid() is null or not exists(select 1 from public.reservations r where r.id=p_res and r.state in('seated','finished')
+    and r.business_date>=current_date-3 and r.guest_id is distinct from p_guest)
+   or not exists(select 1 from private.crm_guests g where g.id=p_guest) then return;end if;
  insert into private.crm_reservation_removed_guests(account_id,reservation_id,guest_id)
-  select r.account_id,r.id,p_guest from public.reservations r
-  where r.id=p_res and r.state in('seated','finished') and auth.uid() is not null
-   and exists(select 1 from private.crm_guests g where g.id=p_guest)
-  on conflict do nothing
-$$;
+  select r.account_id,r.id,p_guest from public.reservations r where r.id=p_res on conflict do nothing;
+ delete from private.crm_reservation_cash_guests where reservation_id=p_res and guest_id=p_guest;
+end $$;
 create function private.crm_reservation_companion_removed() returns trigger
 language plpgsql security definer set search_path=public,pg_catalog as $$
 begin
  if tg_op='INSERT' then
-  delete from private.crm_reservation_removed_guests where reservation_id=new.reservation_id and guest_id=new.guest_id;
+  -- Записал человек — это его гость: касса его не уберёт и не заменит.
+  if auth.uid() is not null then
+   delete from private.crm_reservation_removed_guests where reservation_id=new.reservation_id and guest_id=new.guest_id;
+   delete from private.crm_reservation_cash_guests where reservation_id=new.reservation_id and guest_id=new.guest_id;
+  end if;
  else perform private.crm_reservation_guest_gone(old.reservation_id,old.guest_id);
  end if;
  return null;
@@ -73,13 +86,51 @@ end $$;
 create trigger crm_reservation_main_removed after update of guest_id on public.reservations
  for each row when(old.guest_id is distinct from new.guest_id)
  execute function private.crm_reservation_main_removed();
+-- Резерв вернулся в «Ждём» (отмена прихода, «Это другие гости», открыли по ошибке): записанные
+-- кассой в него не переезжают.
+create function private.crm_reservation_cash_unseated() returns trigger
+language plpgsql security definer set search_path=public,pg_catalog as $$
+begin
+ if new.guest_id is not distinct from old.guest_id
+   and exists(select 1 from private.crm_reservation_cash_guests c where c.reservation_id=new.id and c.guest_id=old.guest_id) then
+  new.guest_id:=null;
+  update private.crm_guest_metrics_runs set refreshed_at=now()-interval '1 day' where venue_id=new.venue_id;
+ end if;
+ delete from private.crm_reservation_companions m where m.reservation_id=new.id
+  and exists(select 1 from private.crm_reservation_cash_guests c where c.reservation_id=new.id and c.guest_id=m.guest_id);
+ delete from private.crm_reservation_cash_guests where reservation_id=new.id;
+ delete from private.crm_reservation_removed_guests where reservation_id=new.id;
+ return new;
+end $$;
+create trigger crm_reservation_cash_unseated before update of state on public.reservations
+ for each row when(old.state in('seated','finished') and new.state='booked')
+ execute function private.crm_reservation_cash_unseated();
+-- Объединили карточки — отметки переезжают к оставшейся.
+create function private.crm_guest_cash_merged() returns trigger
+language plpgsql security definer set search_path=public,pg_catalog as $$
+begin
+ insert into private.crm_reservation_removed_guests(account_id,reservation_id,guest_id)
+  select x.account_id,x.reservation_id,new.merged_into from private.crm_reservation_removed_guests x where x.guest_id=new.id
+   and not exists(select 1 from public.reservations r where r.id=x.reservation_id and r.guest_id=new.merged_into)
+   and not exists(select 1 from private.crm_reservation_companions m where m.reservation_id=x.reservation_id and m.guest_id=new.merged_into)
+  on conflict do nothing;
+ insert into private.crm_reservation_cash_guests(account_id,reservation_id,guest_id,paid)
+  select x.account_id,x.reservation_id,new.merged_into,x.paid from private.crm_reservation_cash_guests x where x.guest_id=new.id
+  on conflict do nothing;
+ delete from private.crm_reservation_removed_guests where guest_id=new.id;
+ delete from private.crm_reservation_cash_guests where guest_id=new.id;
+ return null;
+end $$;
+create trigger crm_guest_cash_merged after update of merged_into on private.crm_guests
+ for each row when(new.merged_into is not null and old.merged_into is distinct from new.merged_into)
+ execute function private.crm_guest_cash_merged();
 
 create function private.crm_name_key(t text) returns text language sql immutable set search_path='' as $$
  select lower(regexp_replace(btrim(coalesce(t,'')),'\s+',' ','g'))
 $$;
 
 -- Клиент по строке кассы «<имя> (<группа> N%)»: ровно один гость заведения, иначе никого.
--- Группа не вырезается из строки — в названиях групп бывают скобки.
+-- Группа не вырезается из строки — в названиях групп бывают скобки; после неё только скидка.
 create function private.crm_cash_client(p_venue uuid,p_label text) returns uuid language sql stable set search_path='' as $$
  with s as(select private.crm_name_key(p_label) l),
  hit as(
@@ -88,85 +139,127 @@ create function private.crm_cash_client(p_venue uuid,p_label text) returns uuid 
   cross join lateral(select private.crm_name_key(l.source_data->>'name')||' ('||private.crm_name_key(l.source_data->>'groupTitle') head,
     private.crm_name_key(l.source_data->>'name') n,private.crm_name_key(l.source_data->>'groupTitle') gr)k
   where l.venue_id=p_venue and not l.missing and k.n<>'' and k.gr not in('','staff')
-   and left(s.l,length(k.head))=k.head and substr(s.l,length(k.head)+1,1) in(' ',')')
+   and left(s.l,length(k.head))=k.head and substr(s.l,length(k.head)+1)~'^( -?[0-9]+([.,][0-9]+)? ?%)?\)$'
  )
  select case when(select count(*) from hit)=1 then(select guest_id from hit) end
 $$;
 
--- Авторизованные в открытых заказах посадки и плательщики её оплаченных чеков — в посадку.
+-- Посадки: авторизованные в её открытых заказах и плательщики оплаченных чеков — в список;
+-- записанные кассой, которых в заказах посадки больше нет, — из списка.
 create function private.crm_hall_cash_guests(p_account uuid,p_venue uuid) returns void
 language plpgsql set search_path=public,pg_catalog as $$
-declare today date;r public.reservations;c record;list uuid[];was uuid[];payers uuid[];added uuid[];removed uuid[];
- changed uuid[]:='{}';nm text;same uuid;rev integer;begin
+declare today date;rid uuid;r public.reservations;c record;known boolean;names uuid[];payers uuid[];
+ list uuid[];was uuid[];mine uuid[];gone uuid[];dropped uuid[];by_name uuid[];by_card uuid[];added uuid[];removed uuid[];
+ changed uuid[]:='{}';nm text;same uuid;rev integer;undo boolean;begin
  select private.crm_business_date(now(),k.tz,k.day_start) into today from private.crm_hall_clock(p_venue)k;
- for r in select x.* from public.reservations x
+ for rid in select x.id from public.reservations x
    where x.account_id=p_account and x.venue_id=p_venue and not x.voided and x.state in('seated','finished') and x.business_date>=today-1
-    and exists(select 1 from private.crm_reservation_orders l where l.reservation_id=x.id)
-   for update skip locked loop
-  list:=case when r.guest_id is null then '{}'::uuid[] else array[r.guest_id] end
-   ||array(select m.guest_id from private.crm_reservation_companions m where m.reservation_id=r.id order by m.position,m.guest_id);
-  was:=list;
-  payers:=array(select gl.guest_id from private.crm_reservation_orders o
-    join public.venue_tables t on t.id=o.table_id
-    join private.crm_guest_checks ch on ch.venue_id=o.venue_id and ch.business_date>=today-1 and ch.qr_table_id=t.quickresto_table_id
-     and ch.opened_at=o.opened_at and not ch.staff and ch.qr_id is not null
-    join private.crm_guest_links gl on gl.venue_id=o.venue_id and gl.qr_id=ch.qr_id and private.crm_name_key(gl.source_data->>'groupTitle')<>'staff'
-   where o.reservation_id=r.id order by ch.closed_at,ch.order_id);
-  -- Сначала по имени из открытых заказов (только сидящим), затем плательщики.
-  for c in select s.id,s.paid from(
-     select u.id,false paid,o.opened_at at_,u.n ord from private.crm_reservation_orders o
+    and exists(select 1 from private.crm_reservation_orders l where l.reservation_id=x.id) loop
+  begin
+   -- Сначала считаем без блокировки; есть что менять — блокируем резерв и считаем заново.
+   for attempt in 1..2 loop
+    select * into r from public.reservations where id=rid and not voided and state in('seated','finished');
+    exit when not found;
+    list:=case when r.guest_id is null then '{}'::uuid[] else array[r.guest_id] end
+     ||array(select m.guest_id from private.crm_reservation_companions m where m.reservation_id=r.id order by m.position,m.guest_id);
+    was:=list;
+    mine:=array(select x.guest_id from private.crm_reservation_cash_guests x where x.reservation_id=r.id);
+    -- Все истории заказов посадки прочитаны — тогда можно и убирать.
+    select coalesce(bool_and(exists(select 1 from private.crm_order_numbers k where k.venue_id=o.venue_id and k.table_id=o.table_id and k.opened_at=o.opened_at)
+      and not exists(select 1 from private.crm_order_numbers k where k.venue_id=o.venue_id and k.table_id=o.table_id and k.opened_at=o.opened_at and k.clients is null)),false)
+     into known from private.crm_reservation_orders o where o.reservation_id=r.id;
+    names:=array(select coalesce(g.merged_into,g.id) from private.crm_reservation_orders o
       join private.crm_order_numbers k on k.venue_id=o.venue_id and k.table_id=o.table_id and k.opened_at=o.opened_at
       cross join lateral unnest(k.clients)with ordinality u(id,n)
-     where o.reservation_id=r.id and r.state='seated'
-     union all
-     select p.id,true,null,p.n from unnest(payers)with ordinality p(id,n)
-    )s join private.crm_guests g on g.account_id=p_account and g.id=s.id and g.archived_at is null
-    order by s.paid,s.at_,s.ord loop
-   continue when c.id=any(list);
-   continue when exists(select 1 from private.crm_reservation_removed_guests x join private.crm_guests g on g.id=x.guest_id
-     where x.reservation_id=r.id and(g.id=c.id or g.merged_into=c.id));
-   select private.crm_name_key(private.crm_guest_name(g,p_venue)) into nm from private.crm_guests g where g.id=c.id;
-   same:=null;
-   if c.paid then
-    -- Подвязанный по имени тёзка плательщика (сам не плативший) заменяется на плательщика.
-    select g.id into same from private.crm_guests g join private.crm_reservation_cash_names n on n.reservation_id=r.id and n.guest_id=g.id
-     where g.id=any(list) and g.id<>all(payers) and private.crm_name_key(private.crm_guest_name(g,p_venue))=nm limit 1;
-   end if;
-   if same is not null then
-    list:=array_replace(list,same,c.id);
-    delete from private.crm_reservation_cash_names where reservation_id=r.id and guest_id=same;
-    insert into private.crm_reservation_removed_guests(account_id,reservation_id,guest_id) values(p_account,r.id,same) on conflict do nothing;
-    continue;
-   end if;
-   -- Уже записана карточка с тем же именем без Quick Resto — это тот же человек.
-   continue when exists(select 1 from private.crm_guests g where g.id=any(list) and private.crm_name_key(private.crm_guest_name(g,p_venue))=nm
-     and not exists(select 1 from private.crm_guest_links gl where gl.venue_id=p_venue and gl.guest_id=g.id));
-   continue when cardinality(list)>=20;
-   list:=list||c.id;
-   if not c.paid then
-    insert into private.crm_reservation_cash_names(account_id,reservation_id,guest_id) values(p_account,r.id,c.id) on conflict do nothing;
-   end if;
-  end loop;
-  continue when list=was;
-  added:=array(select x from unnest(list)x where x<>all(was));
-  removed:=array(select x from unnest(was)x where x<>all(list));
-  delete from private.crm_reservation_companions where reservation_id=r.id and guest_id=any(removed);
-  if list[1] is distinct from r.guest_id then update public.reservations set guest_id=list[1] where id=r.id;end if;
-  insert into private.crm_reservation_companions(account_id,reservation_id,guest_id,position)
-   select p_account,r.id,x.id,coalesce((select max(m.position) from private.crm_reservation_companions m where m.reservation_id=r.id),0)+x.n
-   from unnest(list[2:])with ordinality x(id,n)
-   where not exists(select 1 from private.crm_reservation_companions m where m.reservation_id=r.id and m.guest_id=x.id);
-  if r.state='seated' then
-   -- Ревизия растёт: открытая у сотрудника форма не должна молча стереть записанного кассой.
-   update public.reservations set revision=revision+1,updated_at=now() where id=r.id returning revision into rev;
-   update private.crm_cash_records set revision=rev where reservation_id=r.id and revision=rev-1;
-  else
-   update public.reservations set updated_at=now() where id=r.id;
-  end if;
-  perform private.crm_hall_cash_audit(r.id,'updated',jsonb_build_object('action','companions',
-   'added',(select coalesce(jsonb_agg(private.crm_guest_name(g,p_venue)),'[]') from private.crm_guests g where g.id=any(added)),
-   'removed',(select coalesce(jsonb_agg(private.crm_guest_name(g,p_venue)),'[]') from private.crm_guests g where g.id=any(removed))));
-  changed:=changed||added||removed;
+      join private.crm_guests g on g.account_id=p_account and g.id=u.id
+     where o.reservation_id=r.id order by o.opened_at,u.n);
+    payers:=array(select gl.guest_id from private.crm_reservation_orders o
+      join public.venue_tables t on t.id=o.table_id
+      join private.crm_guest_checks ch on ch.venue_id=o.venue_id and ch.qr_table_id=t.quickresto_table_id
+       and ch.opened_at=o.opened_at and not ch.staff and ch.qr_id is not null
+      join private.crm_guest_links gl on gl.venue_id=o.venue_id and gl.qr_id=ch.qr_id and private.crm_name_key(gl.source_data->>'groupTitle')<>'staff'
+     where o.reservation_id=r.id order by ch.closed_at,ch.order_id);
+    gone:='{}';dropped:='{}';by_name:='{}';by_card:='{}';
+    if known then
+     gone:=array(select x from unnest(list)x where x=any(mine) and x<>all(names) and x<>all(payers));
+     list:=array(select x from unnest(list)with ordinality u(x,n) where x<>all(gone) order by n);
+    end if;
+    -- Сначала по имени из открытых заказов (только сидящим), затем плательщики.
+    for c in select s.id,s.paid from(
+       select u.id,false paid,u.n ord from unnest(names)with ordinality u(id,n) where r.state='seated'
+       union all select p.id,true,p.n from unnest(payers)with ordinality p(id,n)
+      )s join private.crm_guests g on g.account_id=p_account and g.id=s.id and g.archived_at is null
+      order by s.paid,s.ord loop
+     if c.id=any(list) then
+      if c.paid and c.id=any(mine) then by_card:=by_card||c.id;end if;
+      continue;
+     end if;
+     continue when exists(select 1 from private.crm_reservation_removed_guests x where x.reservation_id=r.id and x.guest_id=c.id) or c.id=any(dropped);
+     select private.crm_name_key(private.crm_guest_name(g,p_venue)) into nm from private.crm_guests g where g.id=c.id;
+     same:=null;
+     if c.paid then
+      -- Подвязанный по имени тёзка плательщика (сам не плативший) заменяется на плательщика.
+      select g.id into same from private.crm_guests g
+       where g.id=any(list) and g.id<>all(payers) and private.crm_name_key(private.crm_guest_name(g,p_venue))=nm
+        and(g.id=any(by_name) or exists(select 1 from private.crm_reservation_cash_guests x where x.reservation_id=r.id and x.guest_id=g.id and not x.paid))
+       limit 1;
+     end if;
+     if same is not null then
+      list:=array_replace(list,same,c.id);dropped:=dropped||same;by_card:=by_card||c.id;
+      continue;
+     end if;
+     -- Уже записана карточка с тем же именем без Quick Resto — это тот же человек.
+     continue when exists(select 1 from private.crm_guests g where g.id=any(list) and private.crm_name_key(private.crm_guest_name(g,p_venue))=nm
+       and not exists(select 1 from private.crm_guest_links gl where gl.venue_id=p_venue and gl.guest_id=g.id));
+     continue when cardinality(list)>=20;
+     list:=list||c.id;
+     if c.paid then by_card:=by_card||c.id;else by_name:=by_name||c.id;end if;
+    end loop;
+    exit when list=was and not exists(select 1 from private.crm_reservation_cash_guests x
+      where x.reservation_id=r.id and x.guest_id=any(by_card) and not x.paid);
+    if attempt=1 then
+     perform 1 from public.reservations where id=rid for update skip locked;
+     exit when not found;
+     continue;
+    end if;
+    added:=array(select x from unnest(list)x where x<>all(was));
+    removed:=array(select x from unnest(was)x where x<>all(list));
+    delete from private.crm_reservation_companions where reservation_id=r.id and guest_id=any(removed);
+    if list[1] is distinct from r.guest_id then update public.reservations set guest_id=list[1] where id=r.id;end if;
+    insert into private.crm_reservation_companions(account_id,reservation_id,guest_id,position)
+     select p_account,r.id,x.id,coalesce((select max(m.position) from private.crm_reservation_companions m where m.reservation_id=r.id),0)+x.n
+     from unnest(list[2:])with ordinality x(id,n)
+     where not exists(select 1 from private.crm_reservation_companions m where m.reservation_id=r.id and m.guest_id=x.id);
+    delete from private.crm_reservation_cash_guests where reservation_id=r.id and guest_id=any(removed);
+    insert into private.crm_reservation_cash_guests(account_id,reservation_id,guest_id,paid)
+     select p_account,r.id,x,x=any(by_card) from unnest(added)x on conflict do nothing;
+    update private.crm_reservation_cash_guests set paid=true where reservation_id=r.id and guest_id=any(by_card);
+    -- Замененный тёзка не возвращается, даже когда плательщика потом уберут.
+    insert into private.crm_reservation_removed_guests(account_id,reservation_id,guest_id)
+     select p_account,r.id,x from unnest(dropped)x on conflict do nothing;
+    exit when list=was;
+    if r.state='seated' then
+     -- Ревизия растёт: открытая у сотрудника форма не должна молча стереть записанного кассой.
+     -- Но пока посадку можно «Отменить», не растёт — иначе отмена откажет.
+     undo:=exists(select 1 from private.crm_reservation_requests q where q.reservation_id=r.id and q.reverted_at is null
+       and q.action in('create','walk_in','seat') and q.created_at>now()-interval '5 minutes');
+     if undo then
+      update public.reservations set updated_at=now() where id=r.id;
+     else
+      update public.reservations set revision=revision+1,updated_at=now() where id=r.id returning revision into rev;
+      update private.crm_cash_records set revision=rev where reservation_id=r.id and revision=rev-1;
+     end if;
+    else
+     update public.reservations set updated_at=now() where id=r.id;
+    end if;
+    perform private.crm_hall_cash_audit(r.id,'updated',jsonb_build_object('action','companions',
+     'added',(select coalesce(jsonb_agg(private.crm_guest_name(g,p_venue)),'[]') from private.crm_guests g where g.id=any(added)),
+     'removed',(select coalesce(jsonb_agg(private.crm_guest_name(g,p_venue)),'[]') from private.crm_guests g where g.id=any(removed))));
+    changed:=changed||added||removed;
+   end loop;
+  -- Один резерв не должен останавливать гостей остальных.
+  exception when others then raise warning 'Гости из кассы, резерв %: %',rid,sqlerrm;
+  end;
  end loop;
  if cardinality(changed)>0 then
   begin perform public.crm_guest_metrics_refresh(p_venue,changed);
@@ -174,6 +267,52 @@ declare today date;r public.reservations;c record;list uuid[];was uuid[];payers 
   end;
  end if;
 end $$;
+
+-- Стол рассчитан, а касса записала не того: кого она записала и крестик. Сегодня и вчера.
+create function public.crm_hall_cash_added(p_venue uuid,p_id uuid) returns jsonb
+language plpgsql security definer set search_path=public,pg_catalog as $$
+declare a uuid;begin
+ a:=private.crm_hall_access(p_venue,'crm.manage_reservations');
+ if not private.crm_hall_device_allowed(p_venue) then return '[]';end if;
+ return(select coalesce(jsonb_agg(jsonb_build_object('id',g.id,'name',private.crm_guest_name(g,p_venue)) order by p.n),'[]')
+  from public.reservations r
+  cross join lateral(select r.guest_id id,0 n where r.guest_id is not null
+    union all select m.guest_id,m.position from private.crm_reservation_companions m where m.reservation_id=r.id)p
+  join private.crm_reservation_cash_guests x on x.reservation_id=r.id and x.guest_id=p.id
+  join private.crm_guests g on g.account_id=a and g.id=p.id
+  where r.id=p_id and r.account_id=a and r.venue_id=p_venue and not r.voided and r.state='finished'
+   and r.business_date>=private.crm_venue_today(p_venue)-1);
+end $$;
+create function public.crm_hall_cash_remove(p_venue uuid,p_id uuid,p_guest uuid) returns jsonb
+language plpgsql security definer set search_path=public,pg_catalog as $$
+declare a uuid;r public.reservations;nm text;begin
+ a:=private.crm_hall_access(p_venue,'crm.manage_reservations');
+ if not private.crm_hall_device_allowed(p_venue) then raise exception 'Резервы меняются только с рабочей станции заведения';end if;
+ select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue for update;
+ if not found or r.voided then raise exception 'Резерв недоступен. Обновите зал';end if;
+ if r.state<>'finished' or r.business_date<private.crm_venue_today(p_venue)-1 then
+  raise exception 'Так гостя убирают только после расчёта, за сегодня и вчера. Обновите зал';end if;
+ -- Уже убран (повтор после потерянного ответа или второе устройство).
+ if r.guest_id is distinct from p_guest and not exists(select 1 from private.crm_reservation_companions m where m.reservation_id=r.id and m.guest_id=p_guest) then
+  return jsonb_build_object('changed','[]'::jsonb);end if;
+ if not exists(select 1 from private.crm_reservation_cash_guests x where x.reservation_id=r.id and x.guest_id=p_guest) then
+  raise exception 'Этого гостя записала не касса';end if;
+ select private.crm_guest_name(g,p_venue) into nm from private.crm_guests g where g.id=p_guest;
+ if r.guest_id=p_guest then
+  update public.reservations set guest_id=(select m.guest_id from private.crm_reservation_companions m
+    where m.reservation_id=r.id order by m.position,m.guest_id limit 1),updated_at=now() where id=r.id;
+ else
+  delete from private.crm_reservation_companions where reservation_id=r.id and guest_id=p_guest;
+  update public.reservations set updated_at=now() where id=r.id;
+ end if;
+ delete from private.crm_reservation_cash_guests where reservation_id=r.id and guest_id=p_guest;
+ insert into private.crm_reservation_removed_guests(account_id,reservation_id,guest_id) values(a,r.id,p_guest) on conflict do nothing;
+ perform private.crm_hall_cash_audit(r.id,'updated',jsonb_build_object('action','companions','fromCash',false,
+  'added','[]'::jsonb,'removed',jsonb_build_array(nm)));
+ return jsonb_build_object('changed',jsonb_build_array(p_guest));
+end $$;
+revoke all on function public.crm_hall_cash_added(uuid,uuid),public.crm_hall_cash_remove(uuid,uuid,uuid) from public,anon,service_role;
+grant execute on function public.crm_hall_cash_added(uuid,uuid),public.crm_hall_cash_remove(uuid,uuid,uuid) to authenticated;
 
 CREATE OR REPLACE FUNCTION private.crm_hall_cash_sync(p_account uuid, p_venue uuid)
  RETURNS void
@@ -421,7 +560,7 @@ declare vs uuid[];n integer:=0;v uuid;pending jsonb;begin
   transferred=k.transferred and(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at),
   attempts=case when(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at) then k.attempts else 0 end,
   read_at=case when(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at) then k.read_at end,
-  clients=case when(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at) then k.clients else '{}'::uuid[] end,
+  clients=case when(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at) then k.clients end,
   tried_at=case when(k.table_id,k.opened_at)=(excluded.table_id,excluded.opened_at) then k.tried_at end;
 -- 512: сколько проверок подряд записанного чека нет на кассе.
  update private.crm_reservation_orders l set missed=0,gone_at=null where l.venue_id=any(vs) and l.missed>0
@@ -429,14 +568,21 @@ declare vs uuid[];n integer:=0;v uuid;pending jsonb;begin
  update private.crm_reservation_orders l set missed=l.missed+1,gone_at=coalesce(l.gone_at,now()) where l.venue_id=any(vs) and l.missed<2
   and not exists(select 1 from public.venue_table_orders v where v.venue_id=l.venue_id and v.table_id=l.table_id and v.opened_at=l.opened_at);
  delete from private.crm_ignored_orders g where g.venue_id=any(vs) and g.opened_at<now()-interval '3 days';
- select coalesce(jsonb_agg(jsonb_build_object('venueId',k.venue_id,'number',k.number) order by k.checked,k.read_at nulls first,k.opened_at desc),'[]') into pending
+ select coalesce(jsonb_agg(jsonb_build_object('venueId',q.venue_id,'number',q.number,'again',q.again)
+   order by q.again,q.read_at nulls first,q.opened_at desc),'[]') into pending
+ from(
+ select k.venue_id,k.number,k.read_at,k.opened_at,k.checked again,
+   row_number() over(partition by k.checked order by k.read_at nulls first,k.opened_at desc) pos
   from private.crm_order_numbers k join public.venue_table_orders o on o.venue_id=k.venue_id and o.table_id=k.table_id and o.opened_at=k.opened_at
   where k.venue_id=any(vs) and(
    -- Пять раз подряд, дальше раз в пять минут: касса могла быть занята.
    (not k.checked and(k.attempts<5 or(k.attempts<20 and k.tried_at<now()-interval '5 minutes')))
-   -- 515: открытый заказ перечитываем — гостей авторизуют не сразу.
+   -- 515: заказы сидящих перечитываем — гостей авторизуют не сразу. Не больше двух за опрос.
    or(k.checked and(k.read_at is null or k.read_at<now()-case when o.updated_at>k.read_at then interval '1 minute'
-     when o.first_seen>now()-interval '20 minutes' then interval '2 minutes' else interval '5 minutes' end)));
+      when o.first_seen>now()-interval '20 minutes' then interval '2 minutes' else interval '5 minutes' end)
+    and exists(select 1 from private.crm_reservation_orders l join public.reservations x on x.id=l.reservation_id
+      where l.venue_id=k.venue_id and l.table_id=k.table_id and l.opened_at=k.opened_at and x.state='seated' and not x.voided)))
+ )q where not q.again or q.pos<=2;
  -- Конец сбоя — пульс (пометка «касса не отвечает» уходит с экрана).
  for v in select s.venue_id from private.crm_open_orders_state s where s.venue_id=any(vs) and s.down_since is not null loop
   perform private.station_pulse_send(v,'orders');
@@ -478,7 +624,7 @@ end $$;
 revoke all on function public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb) from public,anon,authenticated;
 grant execute on function public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb) to service_role;
 revoke all on function private.crm_reservation_guest_gone(uuid,uuid),private.crm_reservation_companion_removed(),
- private.crm_reservation_main_removed(),private.crm_name_key(text),private.crm_cash_client(uuid,text),
+ private.crm_reservation_main_removed(),private.crm_reservation_cash_unseated(),private.crm_guest_cash_merged(),private.crm_name_key(text),private.crm_cash_client(uuid,text),
  private.crm_hall_cash_guests(uuid,uuid) from public,anon,authenticated,service_role;
 
 -- Владельцам прежних функций — доступ к новому (на проде это один supabase_admin).
@@ -487,7 +633,7 @@ do $$declare o name;begin
    where n.nspname in('public','private') and p.proname in('crm_open_orders_save','crm_hall_cash_sync','crm_reservation_companions_set',
     'crm_reservation_command','crm_guest_merge','crm_reservation_delete')
     and pg_get_userbyid(p.proowner)<>current_user loop
-  execute format('grant select,insert,update,delete on private.crm_reservation_cash_names,private.crm_reservation_removed_guests to %I',o);
+  execute format('grant select,insert,update,delete on private.crm_reservation_cash_guests,private.crm_reservation_removed_guests to %I',o);
   execute format('grant execute on function private.crm_hall_cash_guests(uuid,uuid),private.crm_name_key(text),private.crm_cash_client(uuid,text),private.crm_reservation_guest_gone(uuid,uuid) to %I',o);
  end loop;
 end $$;
@@ -500,7 +646,12 @@ do $$begin
   or has_function_privilege('authenticated','public.crm_open_orders_save(uuid,uuid[],jsonb,boolean)','execute') then
   raise exception 'Права чтения кассы не выставлены';
  end if;
- if has_table_privilege('authenticated','private.crm_reservation_cash_names','select')
+ if not has_function_privilege('authenticated','public.crm_hall_cash_remove(uuid,uuid,uuid)','execute')
+  or has_function_privilege('anon','public.crm_hall_cash_remove(uuid,uuid,uuid)','execute')
+  or has_function_privilege('anon','public.crm_hall_cash_added(uuid,uuid)','execute') then
+  raise exception 'Права исправления гостей кассы не выставлены';
+ end if;
+ if has_table_privilege('authenticated','private.crm_reservation_cash_guests','select')
   or has_table_privilege('authenticated','private.crm_reservation_removed_guests','select') then
   raise exception 'Гости из кассы открыты напрямую';
  end if;

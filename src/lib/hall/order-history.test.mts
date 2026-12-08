@@ -77,3 +77,19 @@ test("длинная история читается страницами; не�
   await allHistoryEvents(async () => (calls++, page(150)));
   assert.equal(calls, 5);
 });
+
+test("время строкой тоже задаёт порядок авторизаций", () => {
+  const at = (label: string, time: string) => ({ ...auth(label, [1]), time });
+  assert.deepEqual(clients(at("Б Б (Gold 5%)", "2026-12-08T20:00:00Z"), at("А А (Gold 5%)", "2026-12-08T19:00:00Z")), ["Б Б (Gold 5%)"]);
+});
+
+test("касса отдаёт страницы короче запрошенных — читаем дальше; короткую историю — один раз", async () => {
+  const page = (n: number) => ds(...Array.from({ length: n }, () => ({ historyType: "addProduct", summary: "" })));
+  const starts: number[] = [];
+  const capped = await allHistoryEvents(async (start) => (starts.push(start), page(start < 200 ? 100 : 7)));
+  assert.deepEqual(starts, [0, 100, 200]);
+  assert.equal(capped!.length, 207);
+  let calls = 0;
+  await allHistoryEvents(async () => (calls++, page(12)));
+  assert.equal(calls, 1);
+});

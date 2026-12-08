@@ -212,10 +212,92 @@ declare anna uuid;boris uuid;vera uuid;twin uuid;staff uuid;manual uuid;r public
  perform pg_temp.person();
  perform pg_temp.eq((select cardinality(clients)>0 and read_at>now()-interval '1 second' from private.crm_order_numbers where venue_id=current_setting('test.va')::uuid and number='G4'),true,'9: сбой чтения');
 
+ -- 11. Переавторизовали на другую карту — прежний, записанный кассой, уходит и может вернуться.
+ perform pg_temp.poll('{"K6":[["G6",7,2]]}');perform pg_temp.read('G6','Кассова Анна (Steel 2%)');
+ r:=pg_temp.sit('K6');
+ perform pg_temp.read('G6','Кассов Борис (Heritage (20%) 7%)');
+ perform pg_temp.eq(pg_temp.list(r.id),array[boris],'11: заменён');
+ perform pg_temp.read('G6','Кассова Анна (Steel 2%)');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna],'11: вернулся');
+ -- История не прочитана (новый номер того же заказа) — записанных не трогаем.
+ update private.crm_order_numbers set clients=null where venue_id=current_setting('test.va')::uuid and number='G6';
+ perform pg_temp.poll('{"K6":[["G6",7,2]]}');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna],'11: без истории');
+
+ -- 12. После расчёта записанного кассой убирают; чужого — нет; касса не возвращает.
+ perform pg_temp.poll('{"K7":[["G7",9,2]]}');perform pg_temp.read('G7','Кассова Анна (Steel 2%)');
+ r:=pg_temp.sit('K7');
+ perform pg_temp.paid(880020,'K7',9,99003);
+ update public.reservations set state='finished',finished_at=now() where id=r.id;
+ perform pg_temp.poll('{}');
+ perform pg_temp.eq((select array_agg((e->>'id')::uuid order by o) from jsonb_array_elements(
+   public.crm_hall_cash_added(current_setting('test.va')::uuid,r.id))with ordinality x(e,o)),array[anna,vera],'12: кого записала касса');
+ perform public.crm_hall_cash_remove(current_setting('test.va')::uuid,r.id,anna);
+ perform pg_temp.eq(pg_temp.list(r.id),array[vera],'12: главный убран, следующий главный');
+ perform pg_temp.eq(jsonb_array_length(public.crm_hall_cash_added(current_setting('test.va')::uuid,r.id)),1,'12: отметка осталась');
+ perform public.crm_hall_cash_remove(current_setting('test.va')::uuid,r.id,vera);
+ perform pg_temp.poll('{}');
+ perform pg_temp.eq(pg_temp.list(r.id),'{}'::uuid[],'12: не вернулись');
+ rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K13',manual,'finished');
+ perform pg_temp.fails(format('select public.crm_hall_cash_remove(%L,%L,%L)',current_setting('test.va'),rid,manual),'записала не касса');
+
+ -- 13. «Это другие гости»: гость кассы не остаётся в ждущем резерве.
+ rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K8');
+ perform pg_temp.poll('{"K8":[["G8",2,2]]}');perform pg_temp.read('G8','Кассова Анна (Steel 2%)');
+ r:=pg_temp.sit('K8');perform pg_temp.eq(r.id,rid,'13: приход по резерву');perform pg_temp.eq(r.guest_id,anna,'13: гость кассы');
+ res:=public.crm_hall_cash_split(current_setting('test.va')::uuid,r.id,r.revision);
+ perform pg_temp.eq((select guest_id from public.reservations where id=rid),null::uuid,'13: резерв снова пустой');
+ perform pg_temp.poll('{"K8":[["G8",2,2]]}');
+ perform pg_temp.eq(pg_temp.list((res->>'walkInId')::uuid),array[anna],'13: гость — у посадки');
+ perform pg_temp.eq(pg_temp.list(rid),'{}'::uuid[],'13: не дважды');
+
+ -- 14. Чек унесли в другую компанию — его гость уходит из прежней.
+ perform pg_temp.poll('{"K9":[["G9",8,1],["G10",3,1]]}');
+ perform pg_temp.read('G9','Кассова Анна (Steel 2%)');perform pg_temp.read('G10','Кассов Борис (Heritage (20%) 7%)');
+ r:=pg_temp.sit('K9');perform pg_temp.eq(pg_temp.list(r.id),array[anna,boris],'14: двое');
+ res:=pg_temp.seat(gen_random_uuid(),'K9',array(select to_jsonb(k.opened_at)#>>'{}' from private.crm_order_numbers k
+  where k.venue_id=current_setting('test.va')::uuid and k.number='G10'));
+ perform pg_temp.poll('{"K9":[["G9",8,1],["G10",3,1]]}');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna],'14: прежняя без него');
+ perform pg_temp.eq(pg_temp.list((res->>'id')::uuid),array[boris],'14: у новой');
+
+ -- 15. Группа с тем же началом названия — чужая карточка.
+ perform pg_temp.poll('{"K10":[["G11",4,2]]}');perform pg_temp.read('G11','Кассова Вера (Gold Plus 5%)');
+ perform pg_temp.eq((pg_temp.sit('K10')).guest_id,null::uuid,'15: чужая группа');
+
+ -- 16. Пока приход можно «Отменить», касса не меняет ревизию.
+ rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K11',pg_temp.guest('Отменова Оля'));
+ res:=public.crm_reservation_command(current_setting('test.va')::uuid,'seat',rid,1,gen_random_uuid(),'{}');
+ perform pg_temp.poll('{"K11":[["G12",1,2]]}');perform pg_temp.read('G12','Кассова Анна (Steel 2%)');
+ perform pg_temp.eq(cardinality(pg_temp.list(rid)),2,'16: гость записан');
+ perform public.crm_reservation_command(current_setting('test.va')::uuid,'revert',rid,(res->>'revision')::int,gen_random_uuid(),'{}');
+ perform pg_temp.eq(cardinality(pg_temp.list(rid)),1,'16: отменили — остался гость резерва');
+
+ -- 17. Объединили карточки — отметки кассы переезжают.
+ twin:=pg_temp.card('Слиянов Сева','Steel',99020);manual:=pg_temp.guest('Слиянов Всеволод');
+ perform pg_temp.poll('{"K12":[["G13",4,2]]}');perform pg_temp.read('G13','Кассова Анна (Steel 2%)','Слиянов Сева (Steel 2%)');
+ r:=pg_temp.sit('K12');
+ perform public.crm_guest_merge(current_setting('test.va')::uuid,manual,twin,gen_random_uuid());
+ perform pg_temp.poll('{"K12":[["G13",4,2]]}');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna,manual],'17: после объединения');
+ perform pg_temp.eq(exists(select 1 from private.crm_reservation_cash_guests where reservation_id=r.id and guest_id=manual),true,'17: отметка переехала');
+
+ -- 18. Перечитываем только заказы сидящих и не больше двух за опрос.
+ p:='{"K31":[["R1",30,1]],"K32":[["R2",31,1]],"K33":[["R3",32,1]]}';
+ perform pg_temp.poll(p);perform pg_temp.read('R1');perform pg_temp.read('R2');perform pg_temp.read('R3');
+ update private.crm_order_numbers set read_at=now()-interval '1 hour' where venue_id=current_setting('test.va')::uuid;
+ res:=pg_temp.poll(p);
+ perform pg_temp.eq((select count(*) from jsonb_array_elements(res->'pending')e where(e->>'again')::boolean),2::bigint,'18: два перечитывания');
+ update public.reservations set state='finished',finished_at=now() where id in((pg_temp.sit('K31')).id,(pg_temp.sit('K32')).id,(pg_temp.sit('K33')).id);
+ res:=pg_temp.poll(p);
+ perform pg_temp.eq((select count(*) from jsonb_array_elements(res->'pending')e where e->>'number' like 'R_'),0::bigint,'18: закрытые не читаем');
+
  -- 10. Права.
  perform pg_temp.eq(has_function_privilege('service_role','public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb)','execute'),true,'10: сервер');
  perform pg_temp.eq(has_function_privilege('authenticated','public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb)','execute'),false,'10: не пользователь');
  perform pg_temp.eq(has_table_privilege('authenticated','private.crm_reservation_removed_guests','select'),false,'10: таблица');
- perform pg_temp.eq(has_table_privilege('authenticated','private.crm_reservation_cash_names','select'),false,'10: таблица по имени');
+ perform pg_temp.eq(has_table_privilege('authenticated','private.crm_reservation_cash_guests','select'),false,'10: отметки кассы');
+ perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_cash_remove(uuid,uuid,uuid)','execute'),false,'10: аноним');
+ perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_cash_added(uuid,uuid)','execute'),false,'10: аноним 2');
 end $$;
 rollback;

@@ -48,7 +48,10 @@ function failureKind(e: unknown): string {
   return "ошибка";
 }
 
-type PendingNumber = { venueId: string; number: string };
+type PendingNumber = { venueId: string; number: string; again?: boolean };
+/** После 429 бэк-офиса перечитывания (`again`) ждут: первые чтения нужны переносам. */
+const rereadPausedUntil = new Map<string, number>();
+const REREAD_PAUSE_MS = 5 * 60_000;
 /** Аккаунты, чьи истории читаются прямо сейчас. */
 const historyBusy = new Set<string>();
 const rateLimited = (e: unknown) => e instanceof SalesRateLimitError || e instanceof QuickRestoRateLimitError;
@@ -64,7 +67,13 @@ const HISTORY_PER_POLL = 5;
 async function readHistories(
   db: LooseDb, accountId: string, connection: Parameters<typeof openOrderHistorySource>[0], pending: PendingNumber[],
 ) {
+  if ((rereadPausedUntil.get(accountId) ?? 0) > Date.now()) pending = pending.filter((p) => !p.again);
   if (pending.length === 0 || historyBusy.has(accountId)) return;
+  const limited = (e: unknown) => {
+    if (!rateLimited(e)) return false;
+    rereadPausedUntil.set(accountId, Date.now() + REREAD_PAUSE_MS);
+    return true;
+  };
   historyBusy.add(accountId);
   try {
     let source: ReturnType<typeof openOrderHistorySource> | null = null;
@@ -73,7 +82,7 @@ async function readHistories(
       source = openOrderHistorySource(connection, accountId);
       ids = backOrderIds(await source.orders());
     } catch (e) {
-      if (rateLimited(e)) return;
+      if (limited(e)) return;
       console.warn(`${TAG} аккаунт ${accountId}: бэк-офис не отдал открытые заказы`);
     }
     for (const { venueId, number } of pending.slice(0, HISTORY_PER_POLL)) {
@@ -83,7 +92,7 @@ async function readHistories(
         const from = source;
         if (from && id !== undefined) events = await allHistoryEvents((start) => from.history(id, start));
       } catch (e) {
-        if (rateLimited(e)) return;
+        if (limited(e)) return;
         console.warn(`${TAG} аккаунт ${accountId}: история заказа не прочитана`);
       }
       const { error } = await db.rpc("crm_open_orders_history", {

@@ -39,6 +39,7 @@ import { BookingStepGuest } from "./booking-step-guest";
 import { GuestFacts } from "./guest-facts";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
 import { CashFilled } from "./cash-filled";
+import { CashGuests } from "./cash-guests";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
 import { GuestAvatar, GuestBriefLine, PassBox } from "./table-card";
@@ -116,6 +117,7 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
         )}
         <ReservationSummary r={r} />
         {r.cashResolved && <CashFilled r={r} />}
+        <CashGuests r={r} />
         {guest ? (
           <>
             <DrawerSection title="Гость">

@@ -495,6 +495,30 @@ export async function reservationCompanions(
   }, "Не удалось сохранить список гостей");
 }
 
+/** Кого касса записала в уже рассчитанную посадку (`crm_hall_cash_added`, миграция 515). */
+export async function cashAddedGuests(id: string): Promise<ActionResult<{ id: string; name: string }[]>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_cash_added", { p_venue: venueId, p_id: z.string().uuid().parse(id) });
+    if (error) throw new Error(error.message);
+    return z.array(z.object({ id: z.string(), name: z.string() })).parse(data);
+  }, "Не удалось прочитать гостей с кассы");
+}
+
+/** Крестик у записанного кассой после расчёта (`crm_hall_cash_remove`, миграция 515). */
+export async function cashRemoveGuest(id: string, guest: string): Promise<ActionResult<{ changed: string[] }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_cash_remove", {
+      p_venue: venueId, p_id: z.string().uuid().parse(id), p_guest: z.string().uuid().parse(guest),
+    });
+    if (error) throw new Error(error.message);
+    const out = z.object({ changed: z.array(z.string()) }).parse(data);
+    if (out.changed.length) after(() => refreshGuestMetricsQuietly(venueId, out.changed));
+    return out;
+  }, "Не удалось убрать гостя");
+}
+
 /** «Это они»: посаженные человеком забирают посадку, записанную кассой (`crm_hall_cash_merge`). */
 export async function cashMerge(
   keepId: string, cashId: string,

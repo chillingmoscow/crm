@@ -25,8 +25,11 @@ export function backOrderIds(raw: unknown): Map<string, number> | null {
   );
 }
 
+/** Время события: миллисекунды или строка даты. */
+const eventTime = (v: unknown): number => (typeof v === "number" ? v : Date.parse(str(v)) || 0);
+
 export function historyEvents(raw: unknown): OrderEvent[] | null {
-  return rows(raw)?.map((o) => ({ type: str(o.historyType), summary: str(o.summary), time: typeof o.time === "number" ? o.time : 0 })) ?? null;
+  return rows(raw)?.map((o) => ({ type: str(o.historyType), summary: str(o.summary), time: eventTime(o.time) })) ?? null;
 }
 
 /** Номер заказа, из которого перенесли заказ `number`; не перенос или текст не понят — null. */
@@ -71,15 +74,20 @@ export function authorizedClients(events: readonly OrderEvent[]): string[] {
 /** Событий в одной странице бэк-офиса и сколько страниц читаем у одного заказа. */
 export const HISTORY_PAGE = 150;
 const HISTORY_PAGES = 5;
+/** Первая страница короче — это вся история, второй запрос не нужен. */
+const HISTORY_SHORT = 50;
 
 /** Вся история заказа постранично: гостя могут авторизовать и в конце долгого вечера. */
 export async function allHistoryEvents(read: (start: number) => Promise<unknown>): Promise<OrderEvent[] | null> {
   const all: OrderEvent[] = [];
+  // Касса может отдавать меньше, чем просили, — размер страницы берём из первого ответа.
+  let size = 0;
   for (let page = 0; page < HISTORY_PAGES; page++) {
-    const events = historyEvents(await read(page * HISTORY_PAGE));
+    const events = historyEvents(await read(all.length));
     if (!events) return null;
     all.push(...events);
-    if (events.length < HISTORY_PAGE) break;
+    size ||= events.length;
+    if (events.length < size || size < HISTORY_SHORT) break;
   }
   return all;
 }

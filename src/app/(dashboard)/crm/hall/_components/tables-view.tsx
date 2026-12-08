@@ -272,9 +272,9 @@ export function TablesView() {
                             .filter((a) => a.label === "Открыть" || a.label === "Пришли" || a.label === "Не пришли")
                             .map((a, n) => ({ ...a, label: `${a.label}: резерв ${formatClock(model.following!.startMin)}`, separatorBefore: n === 0 }))
                           : []),
-                        // Стол ждёт резерв, а за ним пусто — гостей можно посадить до него. Сидящим
-                        // число гостей меняют в «Изменить».
-                        ...(isToday && model.main?.state !== "seated"
+                        // Стол ждёт резерв, а за ним пусто (или остался незакрытым с прошлого дня) —
+                        // гостей можно посадить. Сидящим число гостей меняют в «Изменить».
+                        ...(isToday && (model.main?.state !== "seated" || model.main.carriedFrom)
                           ? [{ label: "Разместить", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
                           : []),
                         // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».

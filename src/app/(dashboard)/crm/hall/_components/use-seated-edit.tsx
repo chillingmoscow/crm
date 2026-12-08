@@ -24,7 +24,7 @@ import { FooterNote, TablesFooter } from "./booking-step-tables";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { PanelParts } from "./reservation-edit";
-import { firstName, GuestAvatar, partyName } from "./table-card";
+import { firstName, GuestAvatar, noGuestText } from "./table-card";
 import { useRequestKeys } from "./use-reservation-actions";
 
 /** Имя черновика «Изменить» у сидящих (безопасная выкатка, src/lib/deploy/client.ts). */
@@ -107,7 +107,7 @@ export function useSeatedEdit({
 
   const parts: PanelParts = {
     title: "Правка посадки",
-    description: `${partyName(r)} · с ${formatClock(r.startMin)}`,
+    description: `${r.guest?.name ?? noGuestText(r)} · с ${formatClock(r.startMin)}`,
     body: (
       <div className="flex flex-col gap-5">
         {restored && (

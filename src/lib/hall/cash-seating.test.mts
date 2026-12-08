@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cashSumText, cashWalkInsAt, isCashArrival, partyText, splitDurationMin, splittableOrders, otherGuestsChoices } from "./cash-seating.ts";
-import type { HallOpenOrder } from "./open-orders.ts";
+import { cashWalkInsAt, checksText, isCashArrival, partyText, splitDurationMin, splittableOrders, otherGuestsChoices } from "./cash-seating.ts";
+import { cashierText, checksCount, tableOrders, type HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation } from "./types.ts";
 
 const order = (tableId: string, openedMin: number, extra: Partial<HallOpenOrder> = {}): HallOpenOrder => ({
@@ -15,9 +15,28 @@ const plain = (s: string) => s.replace(/\s/g, " ");
 const walkIn = { kind: "walk_in", untouched: true, guestsUnknown: false } as const;
 const arrival = { kind: "arrival", untouched: true, guestsUnknown: false } as const;
 
-test("под столом — только сумма с кассы: гости видны своим числом", () => {
-  assert.equal(plain(cashSumText(500)), "500 ₽");
-  assert.equal(plain(cashSumText(21962.4)), "21 962 ₽");
+test("«2 чека, 21 962 ₽»", () => {
+  assert.equal(plain(checksText(1, 500)), "1 чек, 500 ₽");
+  assert.equal(plain(checksText(2, 21962.4)), "2 чека, 21 962 ₽");
+  assert.equal(plain(checksText(5, 0)), "5 чеков, 0 ₽");
+});
+
+test("каждый гость заказа — отдельный чек; гости не указаны — один чек на заказ", () => {
+  assert.equal(checksCount([order("t1", 1000, { guests: 2 })]), 2);
+  assert.equal(checksCount([order("t1", 1000, { guests: 0 })]), 1);
+  assert.equal(checksCount([order("t1", 1000, { guests: 3 }), order("t1", 1030, { guests: 0 })]), 4);
+  assert.equal(checksCount([]), 0);
+});
+
+test("чеки стола считаются: сколько и на какую сумму", () => {
+  const t = tableOrders([order("t1", 1030), order("t1", 1000, { guests: 0 }), order("t2", 1000, { guests: 1 })]);
+  assert.deepEqual([t.get("t1")?.count, t.get("t1")?.total, t.get("t2")?.count], [3, 200, 1]);
+});
+
+test("«Занят по кассе» называет число чеков, когда их несколько", () => {
+  const one = { total: 100, guests: 2, openedAt: "2026-12-01T14:42:00Z", count: 1 };
+  assert.ok(!cashierText(one, "Europe/Moscow").includes("чек"));
+  assert.ok(plain(cashierText({ ...one, count: 2 }, "Europe/Moscow")).startsWith("Занят по кассе · 2 чека · 100"));
 });
 
 test("«Это они же?»: только нетронутая посадка кассы за этими столами", () => {

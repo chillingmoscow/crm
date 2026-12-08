@@ -1,4 +1,4 @@
-import type { HallOpenOrder } from "./open-orders.ts";
+import type { TableOrders } from "./open-orders.ts";
 import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
@@ -71,7 +71,7 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
    */
   gapMin: number | null;
   /** Открытый заказ Quick Resto на столе (сегодня); у сидящих и ждущих — только подпись. */
-  cashier: HallOpenOrder | null;
+  cashier: TableOrders | null;
 };
 
 /** Статус стола с открытым заказом на кассе и без гостей резерва. */
@@ -125,7 +125,7 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
  * дня; свободный по резервам стол с заказом — «Занят по кассе» (`kind: "cashier"`).
  */
 export function tableCard<R extends HallReservation>(
-  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false, cashier: HallOpenOrder | null = null,
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false, cashier: TableOrders | null = null,
 ): TableCardModel<R> {
   const state = tableState(t, rs, nowMin);
   const mine = rs

@@ -14,8 +14,10 @@
 
 set local lock_timeout='5s';
 
--- clients: null — историю ещё не читали (после переноса — снова).
-alter table private.crm_order_numbers add column read_at timestamptz,add column clients uuid[];
+-- clients: null — историю ещё не читали. carried — клиенты прежнего номера перенесённого заказа:
+-- в истории нового номера их авторизации может не быть.
+alter table private.crm_order_numbers add column read_at timestamptz,add column clients uuid[],
+ add column carried uuid[] not null default '{}';
 create index crm_order_numbers_order on private.crm_order_numbers(venue_id,table_id,opened_at);
 create index crm_guest_checks_table_opened on private.crm_guest_checks(venue_id,qr_table_id,opened_at);
 
@@ -170,7 +172,7 @@ declare today date;rid uuid;r public.reservations;c record;known boolean;names u
      into known from private.crm_reservation_orders o where o.reservation_id=r.id;
     names:=array(select coalesce(g.merged_into,g.id) from private.crm_reservation_orders o
       join private.crm_order_numbers k on k.venue_id=o.venue_id and k.table_id=o.table_id and k.opened_at=o.opened_at
-      cross join lateral unnest(k.clients)with ordinality u(id,n)
+      cross join lateral unnest(k.carried||k.clients)with ordinality u(id,n)
       join private.crm_guests g on g.account_id=p_account and g.id=u.id
      where o.reservation_id=r.id order by o.opened_at,u.n);
     payers:=array(select gl.guest_id from private.crm_reservation_orders o
@@ -603,8 +605,15 @@ end $function$;
 drop function public.crm_open_orders_history(uuid,uuid,text,text,boolean);
 create function public.crm_open_orders_history(p_account uuid,p_venue uuid,p_number text,p_from text,p_ok boolean,p_clients jsonb default null) returns text
 language plpgsql security definer set search_path=public,pg_catalog as $$
-declare res text;ids uuid[];fresh boolean:=false;begin
+declare res text;ids uuid[];origin uuid[];fresh boolean:=false;begin
+ -- Перенесли весь заказ (прежний закрылся) — его клиенты переезжают с ним.
+ select k.carried||coalesce(k.clients,'{}') into origin from private.crm_order_numbers k
+  where k.account_id=p_account and k.venue_id=p_venue and k.number=p_from
+   and not exists(select 1 from public.venue_table_orders v where v.venue_id=p_venue and v.table_id=k.table_id and v.opened_at=k.opened_at);
  res:=private.crm_hall_order_moved(p_account,p_venue,p_number,p_from,p_ok);
+ if res not in('skip','retry') and cardinality(origin)>0 then
+  update private.crm_order_numbers set carried=origin where account_id=p_account and venue_id=p_venue and number=p_number;
+ end if;
  -- 515: когда читали (и при сбое — следующий срок) и кто авторизован.
  update private.crm_order_numbers set read_at=now() where account_id=p_account and venue_id=p_venue and number=p_number;
  if coalesce(p_ok,false) and jsonb_typeof(p_clients)='array' then

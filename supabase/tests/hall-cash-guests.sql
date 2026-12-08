@@ -292,6 +292,19 @@ declare anna uuid;boris uuid;vera uuid;twin uuid;staff uuid;manual uuid;r public
  res:=pg_temp.poll(p);
  perform pg_temp.eq((select count(*) from jsonb_array_elements(res->'pending')e where e->>'number' like 'R_'),0::bigint,'18: закрытые не читаем');
 
+ -- 19. Перенесли весь заказ: гость переезжает, хотя в истории нового заказа авторизации нет.
+ perform pg_temp.poll('{"K34":[["M1",8,2]]}');perform pg_temp.read('M1','Кассова Анна (Steel 2%)');
+ r:=pg_temp.sit('K34');
+ perform pg_temp.poll('{"K35":[["M2",1,2]]}');
+ perform pg_temp.cash();
+ perform pg_temp.eq(public.crm_open_orders_history(current_setting('test.a')::uuid,current_setting('test.va')::uuid,'M2','M1',true,'[]'),'moved','19: перенос');
+ perform pg_temp.person();
+ perform pg_temp.eq((pg_temp.sit('K35')).id,r.id,'19: компания за новым столом');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna],'19: гость остался');
+ perform pg_temp.read('M2');
+ perform pg_temp.poll('{"K35":[["M2",1,2]]}');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna],'19: и после перечитывания');
+
  -- 10. Права.
  perform pg_temp.eq(has_function_privilege('service_role','public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb)','execute'),true,'10: сервер');
  perform pg_temp.eq(has_function_privilege('authenticated','public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb)','execute'),false,'10: не пользователь');

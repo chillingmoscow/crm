@@ -5,8 +5,7 @@ import { ReceiptText } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
-import { cashWalkInsAt, checksText } from "@/lib/hall/cash-seating";
-import { checksCount } from "@/lib/hall/open-orders";
+import { cashSumText, cashWalkInsAt } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -87,7 +86,7 @@ export function useSameParty() {
       icon={ReceiptText}
       title="Это они же?"
       description={`За столом ${shown.codes} касса уже записала гостей: с ${formatClock(since)}${
-        orders.length ? `, ${checksText(checksCount(orders), orders.reduce((sum, o) => sum + o.total, 0))}` : ""
+        orders.length ? `, ${cashSumText(orders.reduce((sum, o) => sum + o.total, 0))}` : ""
       }.`}
       confirmLabel={shown.verb}
       onConfirm={() => finish({ cash: shown.cash, same: same === "same" })}

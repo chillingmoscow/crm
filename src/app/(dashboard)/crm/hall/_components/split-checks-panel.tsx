@@ -11,8 +11,7 @@ import { OptionSelect } from "@/components/ui/option-select";
 import { errorText } from "@/lib/actions/error-text";
 import { takeRestoredDraft, useDeployDraft, peekRestoredDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
-import { checksText, splitDurationMin, splittableOrders } from "@/lib/hall/cash-seating";
-import { checksCount } from "@/lib/hall/open-orders";
+import { cashSumText, splitDurationMin, splittableOrders } from "@/lib/hall/cash-seating";
 import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import type { GuestHit } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
@@ -144,7 +143,7 @@ export function SplitChecksPanel({ open, reservationId, tableId, onClose }: {
             <span>с {formatClock(o.openedMin)}</span>
             <span className="text-muted-foreground">{o.guests > 0 ? guestCount(o.guests) : "гостей не указано"}</span>
             {o.waiter && <span className="text-muted-foreground">{o.waiter}</span>}
-            <span className="ml-auto">{checksText(checksCount([o]), o.total)}</span>
+            <span className="ml-auto">{cashSumText(o.total)}</span>
           </label>
         ))}
       </fieldset>

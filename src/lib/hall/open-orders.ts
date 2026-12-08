@@ -36,17 +36,6 @@ export type HallOpenOrder = {
   reservationId?: string | null;
 };
 
-/**
- * Сколько чеков в заказах: каждый гость заказа Quick Resto — отдельный чек (решение 08.12.2026),
- * гостей на кассе не указали — один чек на заказ.
- */
-export function checksCount(orders: readonly Pick<HallOpenOrder, "guests">[]): number {
-  return orders.reduce((sum, o) => sum + Math.max(1, o.guests), 0);
-}
-
-/** Все открытые заказы стола одной записью (`tableOrders`); `count` — чеков (`checksCount`). */
-export type TableOrders = HallOpenOrder & { count: number };
-
 /** Ответ дольше этого — не верим ему (прод 01.12.2026: ~15 с с пустым списком при открытых заказах). */
 export const OPEN_ORDERS_SLOW_MS = 10_000;
 /** Пустой список, пришедший дольше этого, — не верим. */
@@ -105,9 +94,9 @@ function clockIn(at: Date, tz: string): string {
 }
 
 /** «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42»; гостей на кассе не указали — без них. */
-export function cashierText(o: { total: number; guests: number; openedAt: string; count?: number }, tz: string): string {
+export function cashierText(o: { total: number; guests: number; openedAt: string }, tz: string): string {
   const money = `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(o.total))} ₽`;
-  const parts = ["Занят по кассе", ...((o.count ?? 1) > 1 ? [countRu(o.count!, "чек", "чека", "чеков")] : []), money];
+  const parts = ["Занят по кассе", money];
   if (o.guests > 0) parts.push(countRu(o.guests, "гость", "гостя", "гостей"));
   parts.push(`с ${clockIn(new Date(o.openedAt), tz)}`);
   return parts.join(" · ");
@@ -122,17 +111,15 @@ export function ordersDownText(since: string | null, now: Date, tz: string): str
 }
 
 /**
- * Заказы по столам: на столе несколько заказов — одна запись с суммой остатков, гостей и
- * чеков, временем и официантом самого раннего.
+ * Заказы по столам: на столе несколько заказов — одна запись с суммой остатков и гостей,
+ * временем и официантом самого раннего.
  */
-export function tableOrders(orders: readonly HallOpenOrder[]): Map<string, TableOrders> {
-  const out = new Map<string, TableOrders>();
+export function tableOrders(orders: readonly HallOpenOrder[]): Map<string, HallOpenOrder> {
+  const out = new Map<string, HallOpenOrder>();
   const sorted = [...orders].sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
   for (const o of sorted) {
     const prev = out.get(o.tableId);
-    out.set(o.tableId, prev
-      ? { ...prev, total: prev.total + o.total, guests: prev.guests + o.guests, count: prev.count + checksCount([o]) }
-      : { ...o, count: checksCount([o]) });
+    out.set(o.tableId, prev ? { ...prev, total: prev.total + o.total, guests: prev.guests + o.guests } : { ...o });
   }
   return out;
 }

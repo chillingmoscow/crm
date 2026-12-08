@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { StatusBadge } from "@/components/ui/status-badge";
 import { seatedTimer, soonFree, type TableCardModel } from "@/lib/hall/card";
 import { isEvent } from "@/lib/hall/event";
-import { checksText, partyText } from "@/lib/hall/cash-seating";
+import { cashSumText, partyText } from "@/lib/hall/cash-seating";
 import { cashierCaption } from "@/lib/hall/open-orders";
 import { firstName, guestBriefLines, hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { hookahMixText } from "@/lib/hall/hookah";
@@ -233,13 +233,13 @@ export function TableCard({
   // Кальян к приходу — после пропуска (тот срочнее: гости уже у ворот).
   const hookahLine = hookah ? <HookahLine hookah={hookah} canToggle={canAct && interactive} /> : null;
   // Заказ на кассе: сведения, а не действие — после пропуска, до «скоро освободится» и «Дальше».
-  // За столом сидят — сколько открытых чеков и на какую сумму; гости и время уже в теле карточки.
+  // За столом сидят — на какую сумму открыто; гости и время уже в теле карточки.
   const checks = model.cashier && main?.state === "seated" ? model.cashier : null;
   const cashierLine = model.cashier ? (
     <FooterLine icon={<ReceiptText />} className="tabular-nums text-foreground/80">
       <span data-tip={model.cashier.waiter ? `Официант: ${model.cashier.waiter}` : undefined}>
         {checks
-          ? `${checksText(checks.count, checks.total)}${following ? `, резерв ${formatClock(following.startMin)}` : ""}`
+          ? `${cashSumText(checks.total)}${following ? `, резерв ${formatClock(following.startMin)}` : ""}`
           : cashierCaption(model.cashier, following, nowMin, timezone)}
       </span>
     </FooterLine>

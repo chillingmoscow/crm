@@ -48,10 +48,12 @@ export function otherGuestsChoices(
   return arrival ? [{ key: "arrival", tableId: null, label: "Это другие гости" }, ...split] : split;
 }
 
-/** «2 чека, 21 962 ₽». */
-export function checksText(count: number, total: number): string {
-  const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(total));
-  return `${countRu(count, "чек", "чека", "чеков")}, ${money} ₽`;
+/**
+ * «21 962 ₽» — сколько открыто на кассе. Число чеков не показываем: у каждого гостя Quick Resto
+ * свой счёт, а гостей видно по их числу (решение 08.12.2026).
+ */
+export function cashSumText(total: number): string {
+  return `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(total))} ₽`;
 }
 
 /** «5 гостей»; на кассе число не указали — «гостей не указано». */

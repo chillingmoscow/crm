@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
-import { checksText } from "@/lib/hall/cash-seating";
+import { cashSumText } from "@/lib/hall/cash-seating";
 import { shiftDayMinutes } from "@/lib/hall/booking";
 import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
 import { cashierText } from "@/lib/hall/open-orders";
@@ -146,7 +146,7 @@ function GuestNameCell({ r }: { r: ListRow }) {
 
 /**
  * Столы резерва: номера и названия. На столе открыт заказ на кассе — вместо названий: у
- * сидящих «2 чека, 21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
+ * сидящих «21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
  * нескольких столов — с номером стола). Целиком, без обрезки.
  */
 function TablesCell({ r }: { r: ListRow }) {
@@ -159,7 +159,7 @@ function TablesCell({ r }: { r: ListRow }) {
   const orders = active ? ts.flatMap((t) => {
     const o = cashier.get(t.id);
     if (!o) return [];
-    const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
+    const text = r.state === "seated" ? cashSumText(o.total) : cashierText(o, day.timezone);
     return [ts.length > 1 ? `${t.code}: ${text}` : text];
   }) : [];
   const caption = orders.length ? orders.join("; ") : null;

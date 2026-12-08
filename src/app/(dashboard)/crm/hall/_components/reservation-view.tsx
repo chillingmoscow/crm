@@ -23,7 +23,7 @@ import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
 import { isEvent, type EventTerms } from "@/lib/hall/event";
 import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
-import { checksText, partyText } from "@/lib/hall/cash-seating";
+import { cashSumText, partyText } from "@/lib/hall/cash-seating";
 import { cashierText } from "@/lib/hall/open-orders";
 import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
 import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
@@ -208,7 +208,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
     ? tables.flatMap((t) => {
       const o = cashier.get(t.id);
       if (!o) return [];
-      const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
+      const text = r.state === "seated" ? cashSumText(o.total) : cashierText(o, day.timezone);
       return [tables.length > 1 ? `Стол ${t.code}: ${text}` : text];
     })
     : [];

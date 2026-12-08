@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cashWalkInsAt, checksText, isCashArrival, partyText, splitDurationMin, splittableOrders } from "./cash-seating.ts";
+import { cashWalkInsAt, checksText, isCashArrival, partyText, splitDurationMin, splittableOrders, otherGuestsChoices } from "./cash-seating.ts";
 import { cashierText, tableOrders, type HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation } from "./types.ts";
 
@@ -75,4 +75,20 @@ test("«до скольки» отделённой компании: три ча
   assert.equal(splitDurationMin(1000, 1010, 1005), 30);
   assert.equal(splitDurationMin(600, null, 1000), 450);
   assert.equal(splitDurationMin(100, null, 1400), 900);
+});
+
+test("«Это другие гости»: у прихода по кассе можно и вернуть резерв, и отделить часть чеков", () => {
+  const tables = [{ id: "t1", code: "5" }];
+  const arrival = { id: "r", state: "seated" as const, cash: { kind: "arrival" as const, untouched: true, guestsUnknown: false } };
+  const one = [{ tableId: "t1", openedMin: 700, reservationId: "r" }] as never;
+  const two = [{ tableId: "t1", openedMin: 700, reservationId: "r" }, { tableId: "t1", openedMin: 710, reservationId: null }] as never;
+  assert.deepEqual(otherGuestsChoices(arrival, tables, one, 0).map((c) => c.label), ["Это другие гости"]);
+  assert.deepEqual(otherGuestsChoices(arrival, tables, two, 0), [
+    { key: "arrival", tableId: null, label: "Это другие гости" },
+    { key: "t1", tableId: "t1", label: "Отделить часть чеков" },
+  ]);
+  // Компания, посаженная не кассой по резерву, — только отделить чеки.
+  assert.deepEqual(otherGuestsChoices({ ...arrival, cash: null }, tables, two, 0), [
+    { key: "t1", tableId: "t1", label: "Это другие гости" },
+  ]);
 });

@@ -610,13 +610,7 @@ export function useReservationMove({
     setError(null);
     try {
       await hall.apply(await reservationCommand("move", { id: r.id, revision, request: requestFor(key), input: { tableIds: ids } }));
-      if (join.length) {
-        try {
-          await sameParty.merge(r.id, join);
-        } catch (e) {
-          toast.error(`Гости пересажены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
-        }
-      }
+      if (join.length) await sameParty.merge(r.id, join);
       const where = selected.length > 1 ? `за столами ${selected.map((t) => t.code).join(", ")}` : `за столом ${selected[0].code}`;
       toast.success(seated ? `${firstName(r.guest)} теперь ${where}` : `Резерв перенесён на ${tablesLabel(selected)}`);
       onMoved();

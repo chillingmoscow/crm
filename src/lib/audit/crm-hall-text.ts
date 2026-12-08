@@ -311,6 +311,8 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         return { text: `отметил(а), что ${zaSat(tables) || "за столом"} другие гости: резерв снова ждёт`, lines };
       }
       if (d.fromCash === true) {
+        // Касса закрыла стол, а чек вернулся — гости всё ещё за столом.
+        if (what === "finish") return { text: `гости снова ${zaSat(tables) || "за столом"}: чек на кассе не закрыт`, lines };
         return { text: "приход по кассе отменён: заказ удалён сразу после открытия", lines };
       }
       const text =

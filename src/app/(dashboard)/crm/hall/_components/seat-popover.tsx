@@ -170,12 +170,8 @@ export function SeatPopover({
       // «Это они»: забрать посадку кассы; «Отменить» — по ревизии после этого.
       let done: SeatedResult = result;
       if (join.length) {
-        try {
-          const revision = await mergeCash(result.id, join);
-          if (revision !== null) done = { ...result, revision };
-        } catch (e) {
-          toast.error(`Гости размещены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
-        }
+        const revision = await mergeCash(result.id, join);
+        if (revision !== null) done = { ...result, revision };
       }
       // Гостей уже посадили этим окном (ответ потерялся), а потом поправили окно — второй
       // посадки нет. Подсветка и «Отменить» — по записанному в базе, не по окну.

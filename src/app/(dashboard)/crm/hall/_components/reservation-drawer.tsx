@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
-import { isCashArrival, splittableOrders } from "@/lib/hall/cash-seating";
+import { otherGuestsChoices } from "@/lib/hall/cash-seating";
 import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
 import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
@@ -410,13 +410,12 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   // «Это другие гости» — те же действия, что в меню стола: на планшете правой кнопки нет.
   // Приход, отмеченный кассой, откатывается и после расчёта — стол уже закрыт (`canAct` — нет).
   const otherGuestsActions = !day.canManage || !wide || !isToday ? []
-    : isCashArrival(r)
-      ? [{ key: "arrival", label: "Это другие гости", run: () => void otherGuests(r, tables, setError).then((ok) => ok && onClose()) }]
-      : tables.filter((t) => splittableOrders(day.openOrders, r, t.id, day.dayStartHour * 60).length > 0).map((t) => ({
-        key: t.id,
-        label: tables.length > 1 ? `Это другие гости (стол ${t.code})` : "Это другие гости",
-        run: () => hall.openSplit(r.id, t.id),
-      }));
+    : otherGuestsChoices(r, tables, day.openOrders, day.dayStartHour * 60).map(({ key, tableId, label }) => ({
+      key, label,
+      run: tableId === null
+        ? () => void otherGuests(r, tables, setError).then((ok) => ok && onClose())
+        : () => hall.openSplit(r.id, tableId),
+    }));
 
   const header = useReservationHeader(r, tables);
   const viewParts: PanelParts = {

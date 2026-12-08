@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { shiftDayMinutes } from "@/lib/hall/booking";
-import { isCashArrival, splittableOrders } from "@/lib/hall/cash-seating";
+import { otherGuestsChoices } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall, type ReservationIntent } from "./hall-context";
@@ -68,14 +68,13 @@ export function useReservationMenu({ arrive, finish, otherGuests }: {
     }
     // «Это другие гости» (только сегодня): приход, отмеченный кассой, — резерв назад в «Ждём»;
     // у компании с несколькими чеками (или рядом с ничьим) — отделить часть чеков.
-    if (day.canManage && isToday && isCashArrival(r)) {
-      items.push({ label: "Это другие гости", icon: <ReceiptText />, onSelect: act((rr, tt) => void otherGuests(rr, tt)) });
-    } else if (day.canManage && isToday && !foreign) {
-      for (const t of tables) {
-        if (splittableOrders(day.openOrders, r, t.id, day.dayStartHour * 60).length === 0) continue;
+    if (day.canManage && isToday) {
+      for (const choice of otherGuestsChoices(r, tables, day.openOrders, day.dayStartHour * 60)) {
+        const tableId = choice.tableId;
+        if (tableId !== null && foreign) continue;
         items.push({
-          label: tables.length > 1 ? `Это другие гости (стол ${t.code})` : "Это другие гости",
-          icon: <ReceiptText />, onSelect: () => openSplit(r.id, t.id),
+          label: choice.label, icon: <ReceiptText />,
+          onSelect: tableId === null ? act((rr, tt) => void otherGuests(rr, tt)) : () => openSplit(r.id, tableId),
         });
       }
     }

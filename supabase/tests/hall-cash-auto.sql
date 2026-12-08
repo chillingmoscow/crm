@@ -74,7 +74,7 @@ declare u uuid;a uuid;va uuid;h uuid;begin
  update public.reservations set voided=true where venue_id=va and state in('booked','seated');
  insert into public.venue_halls(venue_id,name)values(va,'QA auto')returning id into h;
  insert into public.venue_tables(account_id,venue_id,hall_id,code,name,min_guests,max_guests,sort_order,quickresto_table_id)
-  select a,va,h,'A'||n,'QA auto '||n,1,6,n,992000+n from generate_series(1,20)n;
+  select a,va,h,'A'||n,'QA auto '||n,1,6,n,992000+n from generate_series(1,40)n;
  perform set_config('test.a',a::text,true);perform set_config('test.va',va::text,true);
 end $$;
 
@@ -350,10 +350,11 @@ declare r uuid;r2 uuid;res jsonb;a uuid:=current_setting('test.a')::uuid;begin
  perform pg_temp.poll('{"A7":[["H1",1]]}');
  perform pg_temp.eq(cardinality(pg_temp.at_table('A7')),0,'23: ждём');
  for i in 1..5 loop perform public.crm_open_orders_history(a,current_setting('test.va')::uuid,'H1',null,false);end loop;
- res:=pg_temp.poll('{"A7":[["H1",4]]}');
+ update public.venue_table_orders set first_seen=now()-interval '4 minutes' where table_id=pg_temp.tbl('A7');
+ res:=pg_temp.poll('{"A7":[["H1",1]]}');
  perform pg_temp.eq(cardinality(pg_temp.at_table('A7')),1,'23: записан');
  update private.crm_order_numbers set tried_at=now()-interval '6 minutes' where venue_id=current_setting('test.va')::uuid and number='H1';
- res:=pg_temp.poll('{"A7":[["H1",4]]}');
+ res:=pg_temp.poll('{"A7":[["H1",1]]}');
  perform pg_temp.eq(jsonb_array_length(res->'pending'),1,'23: читаем снова');
 
  -- 24. Переезд посадки кассы не мешает ей остаться «нетронутой» (число гостей, «Это они же?»).
@@ -362,5 +363,80 @@ declare r uuid;r2 uuid;res jsonb;a uuid:=current_setting('test.a')::uuid;begin
  perform pg_temp.poll('{"A9":[["T2",0]]}');
  perform pg_temp.hist('T2','T1');
  perform pg_temp.eq(pg_temp.dayres(r)->'cash'->>'untouched','true','24: нетронута');
+end $$;
+do $$
+declare r uuid;r2 uuid;x public.reservations;n integer;va uuid:=current_setting('test.va')::uuid;begin
+ -- 25. Новые гости открыли заказ в тот же опрос, в который ушёл чек прежних.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A21":[["AA1",40]]}');r:=pg_temp.one('A21');
+ perform pg_temp.run('{"A21":[["AA2",0]]}');perform pg_temp.run('{"A21":[["AA2",0]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','25: прежние закрыты');
+ perform pg_temp.eq(pg_temp.links(r),1,'25: чужой чек не их');
+ perform pg_temp.eq(pg_temp.one('A21')<>r,true,'25: новые посажены');
+
+ -- 26. Чек новых открыт за минуту до того, как касса показала прежних ушедшими.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A22":[["AB1",40]]}');r:=pg_temp.one('A22');
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.run('{"A22":[["AB2",1]]}');
+ perform pg_temp.eq(pg_temp.one('A22')<>r,true,'26: новые не потерялись');
+
+ -- 27. Перенос впервые увидели через 5 минут после открытия (касса не отвечала).
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A23":[["AC1",40]]}');r:=pg_temp.one('A23');
+ perform pg_temp.poll('{"A24":[["AC2",5]]}');perform pg_temp.poll('{"A24":[["AC2",5]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A24')),0,'27: без дубля');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','27: прежних не закрыли');
+ perform pg_temp.eq(pg_temp.hist('AC2','AC1'),'moved','27: переезд');
+
+ -- 28. Счётчик отсутствия чека не растёт после двух проверок (иначе вся история переписывается).
+ perform pg_temp.run('{}');perform pg_temp.run('{}');perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq((select max(missed) from private.crm_reservation_orders where venue_id=va),2,'28: не больше двух');
+
+ -- 29. Закрыли после расчёта и «Отменить»: касса не закрывает снова, новый чек — их.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A25":[["AD1",40]]}');r:=pg_temp.one('A25');
+ perform pg_temp.run('{}');
+ perform pg_temp.cmd('finish',r);perform pg_temp.cmd('revert',r);
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','29: остаются за столом');
+ perform pg_temp.run('{"A25":[["AD2",0]]}');
+ perform pg_temp.eq(pg_temp.one('A25'),r,'29: новый чек их');
+
+ -- 30. Касса закрыла по ошибке (чек пропал и вернулся): стол открывается снова.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A26":[["AE1",40]]}');r:=pg_temp.one('A26');
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','30: закрыт');
+ perform pg_temp.run('{"A26":[["AE1",40]]}');
+ perform pg_temp.eq(pg_temp.one('A26'),r,'30: те же гости снова за столом');
+ perform pg_temp.eq(pg_temp.dayres(r)->'cash'->>'untouched','true','30: всё ещё нетронута');
+ perform pg_temp.eq((select count(*)::integer from public.audit_logs where entity_id=r and action_code='crm.reservation.reverted' and details->>'reverted'='finish'),1,'30: журнал');
+
+ -- 31. Касса поменяла число гостей: ревизия не растёт, действия хостес не отклоняются.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A27":[["AF1",20,2]]}');r:=pg_temp.one('A27');n:=(pg_temp.res_row(r)).revision;
+ perform pg_temp.run('{"A27":[["AF1",20,4]]}');x:=pg_temp.res_row(r);
+ perform pg_temp.eq(x.party_size,4,'31: с кассы');
+ perform pg_temp.eq(x.revision,n,'31: ревизия');
+
+ -- 32. «Это другие гости» у мероприятия с чеками одной минуты: «Нет» по обоим.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A28',-5);
+ insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
+  select current_setting('test.a')::uuid,r,pg_temp.tbl('A29'),period,true from public.reservation_tables where reservation_id=r;
+ perform pg_temp.run('{"A28":[["AG1",3]],"A29":[["AG2",3]]}');
+ perform pg_temp.eq(pg_temp.links(r),2,'32: оба чека');
+ -- Рассчитались: чеков на кассе нет, «Нет» остаётся только то, что пишет само действие.
+ update public.reservations set arrived_at=now()-interval '40 minutes' where id=r;
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','32: закрыт');
+ perform public.crm_hall_cash_split(va,r,(pg_temp.res_row(r)).revision);
+ perform pg_temp.eq((select count(*)::integer from private.crm_hall_alert_acks where reservation_id=r and kind='order_match'),2,'32: два «Нет»');
+
+ -- 33. Опрос не заставляет действие хостес ждать и не становится причиной взаимоблокировки.
+ perform pg_temp.eq((select 'lock_timeout=300ms'=any(proconfig) from pg_proc where oid='private.crm_hall_cash_sync(uuid,uuid)'::regprocedure),true,'33: короткое ожидание');
+ -- Старого правила «ушли ли чеки» в базе не осталось.
+ perform pg_temp.eq((select count(*)::integer from pg_proc where prosrc like '%crm_hall_checks_gone%'),0,'33: старый помощник');
 end $$;
 rollback;

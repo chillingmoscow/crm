@@ -2,12 +2,14 @@
 
 import { useCallback, useRef, useState } from "react";
 import { ReceiptText } from "lucide-react";
+import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { cashWalkInsAt, checksText } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
+import { errorText } from "@/lib/actions/error-text";
 import { cashMerge } from "./hall-actions";
 import { useHall } from "./hall-context";
 
@@ -45,12 +47,29 @@ export function useSameParty() {
     setAsking(null);
   }, []);
 
-  /** Забрать посадки кассы в `keepId`; ответ — новая ревизия (null — объединять было уже нечего). */
-  const merge = useCallback(async (keepId: string, cash: readonly HallDayReservation[]): Promise<number | null> => {
+  /**
+   * Забрать посадки кассы в `keepId`; ответ — новая ревизия (null — ничего не объединили).
+   * Не бросает: действие, после которого объединяют, уже записано, а ревизию удачных шагов
+   * терять нельзя. Не вышедшее — в уведомлении с «Повторить».
+   */
+  const merge = useCallback(async function run(keepId: string, cash: readonly HallDayReservation[]): Promise<number | null> {
     let revision: number | null = null;
+    const left: HallDayReservation[] = [];
+    let failure: unknown;
     for (const w of cash) {
-      const res = await hall.apply(await cashMerge(keepId, w.id));
-      if (res.merged) revision = res.revision;
+      try {
+        const res = await hall.apply(await cashMerge(keepId, w.id));
+        if (res.merged) revision = res.revision;
+      } catch (e) {
+        failure = e;
+        left.push(w);
+      }
+    }
+    if (left.length) {
+      toast.error(`Не удалось объединить с посадкой по кассе: ${errorText(failure, "проверьте стол")}`, {
+        duration: 30_000,
+        action: { label: "Повторить", onClick: () => void run(keepId, left) },
+      });
     }
     return revision;
   }, [hall]);

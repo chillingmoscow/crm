@@ -108,8 +108,8 @@ declare r1 uuid;r2 uuid;res jsonb;begin
  r1:=pg_temp.sit('CS1');
  res:=pg_temp.poll('{"CS1":["A1",10]}');
  perform pg_temp.eq(jsonb_array_length(res->'pending')::text,'1','новый номер ждёт истории');
- -- 512: заказ старше трёх минут историю не ждёт.
- perform pg_temp.eq((select count(*)::text from private.crm_reservation_orders where reservation_id=r1),'1','давний заказ записан сразу');
+ -- 512: новый для опроса чек ждёт историю, даже если открыт давно (мог переехать).
+ perform pg_temp.eq((select count(*)::text from private.crm_reservation_orders where reservation_id=r1),'0','ждёт историю');
  perform pg_temp.eq(pg_temp.hist('A1',null),'none','обычный заказ');
  perform pg_temp.poll('{"CS1":["A1",10]}');
  perform pg_temp.eq((select count(*)::text from private.crm_reservation_orders where reservation_id=r1),'1','автопривязка');

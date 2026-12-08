@@ -173,20 +173,13 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
         seated ? "Нет связи с сервером. Проверьте, за каким столом гости" : "Нет связи с сервером. Проверьте, на каком столе резерв",
       ));
       if (!result) return;
-      // «Это они»: забрать посадку кассы на новом столе; «Отменить» — по ревизии после этого.
-      let done = result;
-      if (join.length) {
-        try {
-          const revision = await mergeCash(r.id, join);
-          if (revision !== null) done = { ...result, revision };
-        } catch (e) {
-          toast.error(`Гости пересажены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
-        }
-      }
+      // «Это они»: забрать посадку кассы на новом столе. После объединения «Отменить» нет:
+      // обратная пересадка увезла бы и чеки нового стола.
+      const merged = join.length ? await mergeCash(r.id, join) : null;
       onDone(to.id);
       toast.success(seated ? `${who(r)} теперь за столом ${to.code}` : `Резерв перенесён на стол ${to.code}`, {
         duration: UNDO_TOAST_MS,
-        action: { label: "Отменить", onClick: () => void undo(r, done, from) },
+        action: merged === null ? { label: "Отменить", onClick: () => void undo(r, result, from) } : undefined,
       });
     } finally {
       track(r.id, false);

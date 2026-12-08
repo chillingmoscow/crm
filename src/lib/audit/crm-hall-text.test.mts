@@ -290,6 +290,7 @@ test("касса ведёт столы сама (512) — фразы без «п
   assert.equal(text("seated", {}), "гости по резерву пришли по кассе за стол 2");
   assert.equal(text("finished", {}), "стол 2 закрыт по кассе: гости рассчитались");
   assert.equal(text("reverted", { reverted: "seat" }), "приход по кассе отменён: заказ удалён сразу после открытия");
+  assert.equal(text("reverted", { reverted: "finish" }), "гости снова за столом 2: чек на кассе не закрыт");
   const deleted = reservationPhrase("crm.reservation.deleted", { fromCash: true, tables: ["2"], reason: "Заказ на кассе удалён сразу после открытия" });
   assert.equal(deleted.text, "посадка удалена по кассе");
   assert.ok(deleted.lines.includes("Причина: Заказ на кассе удалён сразу после открытия"));

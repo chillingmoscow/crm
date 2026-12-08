@@ -163,12 +163,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       // «Отменить» — по ревизии после объединения с посадкой кассы.
       let done: SeatedResult = result;
       if (join.length) {
-        try {
-          const revision = await mergeCash(r.id, join);
-          if (revision !== null) done = { ...result, revision };
-        } catch (e) {
-          toast.error(`Гости отмечены, но объединить с посадкой по кассе не удалось: ${errorText(e, "проверьте стол")}`);
-        }
+        const revision = await mergeCash(r.id, join);
+        if (revision !== null) done = { ...result, revision };
       }
       if (flashId) hall.flashTable(flashId);
       onDone?.(flashId);

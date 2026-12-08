@@ -33,6 +33,21 @@ export function splittableOrders(
   return here.some((o) => !o.reservationId) || here.length >= 2 ? here : [];
 }
 
+/** Действия «Это другие гости» в меню стола и в карточке: `tableId: null` — вернуть резерв в «Ждём». */
+export type OtherGuestsChoice = { key: string; tableId: string | null; label: string };
+
+export function otherGuestsChoices(
+  r: Pick<HallReservation, "id" | "state" | "cash">, tables: readonly { id: string; code: string }[],
+  orders: readonly HallOpenOrder[], dayStartMin: number,
+): OtherGuestsChoice[] {
+  const arrival = isCashArrival(r);
+  const name = arrival ? "Отделить часть чеков" : "Это другие гости";
+  const split = tables
+    .filter((t) => splittableOrders(orders, r, t.id, dayStartMin).length > 0)
+    .map((t) => ({ key: t.id, tableId: t.id, label: tables.length > 1 ? `${name} (стол ${t.code})` : name }));
+  return arrival ? [{ key: "arrival", tableId: null, label: "Это другие гости" }, ...split] : split;
+}
+
 /** «2 чека, 21 962 ₽». */
 export function checksText(count: number, total: number): string {
   const money = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(total));

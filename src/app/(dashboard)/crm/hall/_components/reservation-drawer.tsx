@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Armchair, Ban, Check, DoorOpen, ReceiptText, UserX,
+  Ban, Check, DoorOpen, ReceiptText, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -34,6 +34,7 @@ import { useReservationEdit, useReservationMove, type PanelParts } from "./reser
 import { ReservationViewBody, useReservationHeader } from "./reservation-view";
 import { firstName } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { useSeatedEdit } from "./use-seated-edit";
 
 /**
  * Мини-карточка брони — панель «Просмотр» (DS «Боковая панель», тип Б;
@@ -73,7 +74,7 @@ export function ReservationDrawer({ open, reservationId, intent, onClose }: {
   return <ReservationPanel r={r} gone={live === null} open={open && live !== null} intent={intent} onClose={onClose} />;
 }
 
-type Mode = "view" | "edit" | "move" | "guest";
+type Mode = "view" | "edit" | "adjust" | "move" | "guest";
 const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
 type ConfirmKind = "no_show" | "cancel";
 /** Открытое подтверждение: что и по какой ревизии брони (её видела хостес, открывая окно). */
@@ -114,6 +115,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
+  const adjust = useSeatedEdit({ r, active: mode === "adjust", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const { arriving, arrive, otherGuests, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
@@ -274,6 +276,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     if (intent === "edit" && canAct && r.state === "booked") {
       edit.begin();
       setMode("edit");
+    } else if (intent === "edit" && canAct && r.state === "seated" && !r.carriedFrom) {
+      adjust.begin();
+      setMode("adjust");
     } else if (intent === "move" && canAct && r.state === "seated") {
       move.begin();
       setMode("move");
@@ -357,6 +362,10 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     }
     return (
       <>
+        {/* Гости прошлого дня, стол которых не закрыли, не правятся — только закрыть. */}
+        {!r.carriedFrom && (
+          <Button variant="outline" disabled={busy} onClick={() => { adjust.begin(); setMode("adjust"); }}>Изменить</Button>
+        )}
         <Button variant="outline" disabled={busy} onClick={() => { move.begin(); setMode("move"); }}>Пересадить</Button>
         <Popover
           open={extendOpen}
@@ -435,13 +444,6 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
           {x.label}
         </Button>
       ))}
-      {/* Ещё компания за этот стол (499): на планшете правой кнопки нет. */}
-      {canAct && isToday && r.state === "seated" && tables[0] && !tables[0].closedToday && (
-        <Button variant="ghost" size="sm" className="-ml-3 mt-4 self-start justify-self-start text-muted-foreground" onClick={() => hall.requestSeat(tables[0].id)}>
-          <Armchair />
-          Разместить ещё гостей за стол {tables[0].code}
-        </Button>
-      )}
       </>
     ),
     footer: viewFooter,
@@ -456,7 +458,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     stepKey: card.detail ? "ready" : "loading",
   };
   const parts =
-    shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : shownMode === "guest" ? guestParts : viewParts;
+    shownMode === "edit" ? edit.parts : shownMode === "adjust" ? adjust.parts : shownMode === "move" ? move.parts : shownMode === "guest" ? guestParts : viewParts;
   const { guard, dialog } = useDiscardGuard(
     (shownMode === "edit" && edit.parts.dirty) || (shownMode === "guest" && card.dirty),
     shownMode === "guest" ? "Изменения карточки гостя не сохранятся." : "Изменения резерва не сохранятся.",

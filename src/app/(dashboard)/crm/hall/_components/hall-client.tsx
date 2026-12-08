@@ -84,6 +84,7 @@ import {
 } from "./hall-context";
 import { BOOKING_DRAFT_FORM, BookingDrawer, type BookingDraft } from "./booking-drawer";
 import { EDIT_DRAFT_FORM, type EditDraft } from "./reservation-edit";
+import { SEATED_DRAFT_FORM, type SeatedDraft } from "./use-seated-edit";
 import { periodRows } from "@/lib/hall/period-rows";
 import { doneCount, listVisible } from "@/lib/hall/reservations";
 import { normalizePeriod, shiftPeriod, type HallPeriod } from "@/lib/hall/period";
@@ -367,14 +368,6 @@ export function HallClient({
     if (id !== null) setSelectSeq((n) => n + 1);
     setSelectedId(id);
   }, [carryOver, openOnDay, day.businessDate, day.reservations]);
-  // «Разместить ещё гостей» из мини-карточки: окно посадки живёт в виде «Столы».
-  const [seatRequest, setSeatRequest] = useState<string | null>(null);
-  const requestSeat = useCallback((tableId: string | null) => {
-    setSeatRequest(tableId);
-    if (!tableId) return;
-    setSelectedId(null);
-    setView("cards");
-  }, [setView]);
   const runOnDay = useCallback((rowDate: string, id: string, run: (r: HallDayReservation, tables: HallTable[]) => void) => {
     const here = day.businessDate === rowDate && !live.loading ? day.reservations.find((r) => r.id === id) : undefined;
     if (here) {
@@ -469,7 +462,7 @@ export function HallClient({
   useEffect(() => {
     if (restoreEditChecked.current || live.loading) return;
     restoreEditChecked.current = true;
-    const d = peekRestoredDraft<EditDraft>(EDIT_DRAFT_FORM);
+    const d = peekRestoredDraft<EditDraft>(EDIT_DRAFT_FORM) ?? peekRestoredDraft<SeatedDraft>(SEATED_DRAFT_FORM);
     if (d && canManage && isWideScreen() && dayReservations.some((r) => r.id === d.reservationId)) {
       selectReservation(d.reservationId, "edit");
     }
@@ -523,11 +516,11 @@ export function HallClient({
     view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, setFitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier, openSplit,
     finderOpen, setFinderOpen, finder, setFinder, fits,
     booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation, flash, flashTable, seatRequest, requestSeat,
+    selectedReservationId, selectReservation, flash, flashTable,
   }), [
     live, day, venueId, canEditTables, canViewGuests, canDelete, removeReservation, venueChanged, offline, date, setDate, today, view, setView, hallIds, setHallIds, columns, setColumns, fitColumns, cardVariant, setCardVariant, showDone, setShowDone, period, setPeriod, periodState, runOnDay, scope, occupancy, cashier, openSplit,
     finderOpen, setFinderOpen, finder, setFinder, fits, booking, openBooking, closeBooking,
-    selectedReservationId, selectReservation, flash, flashTable, seatRequest, requestSeat,
+    selectedReservationId, selectReservation, flash, flashTable,
   ]);
 
   const noTables = day.tables.length === 0;

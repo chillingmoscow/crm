@@ -124,18 +124,6 @@ export function TablesView() {
     setSeatId(t.id);
   }, [confirm, hall.cashier, hall.day.timezone]);
 
-  // «Разместить ещё гостей» из мини-карточки: окно посадки у этого стола. Открывается
-  // после того, как панель закрылась и вернула фокус (иначе окно закрылось бы следом).
-  const { seatRequest, requestSeat } = hall;
-  useEffect(() => {
-    if (!seatRequest || !interactive) return;
-    const timer = window.setTimeout(() => {
-      setSeatId(seatRequest);
-      requestSeat(null);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [seatRequest, interactive, requestSeat]);
-
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
     // Из подбора — с его условиями: время, гости, продолжительность, PlayStation, VIP.
@@ -284,9 +272,10 @@ export function TablesView() {
                             .filter((a) => a.label === "Открыть" || a.label === "Пришли" || a.label === "Не пришли")
                             .map((a, n) => ({ ...a, label: `${a.label}: резерв ${formatClock(model.following!.startMin)}`, separatorBefore: n === 0 }))
                           : []),
-                        // Занят или ждёт гостей — подсадить ещё компанию (499).
-                        ...(isToday
-                          ? [{ label: "Разместить ещё гостей", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
+                        // Стол ждёт резерв, а за ним пусто — гостей можно посадить до него. Сидящим
+                        // число гостей меняют в «Изменить».
+                        ...(isToday && model.main?.state !== "seated"
+                          ? [{ label: "Разместить", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
                           : []),
                         // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
                         {

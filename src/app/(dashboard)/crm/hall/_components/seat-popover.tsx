@@ -5,7 +5,7 @@ import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, ReceiptText, Searc
 import { PartySizeInput } from "@/components/crm/party-size-input";
 import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import { cashWalkInsAt, checksText } from "@/lib/hall/cash-seating";
-import { cashierText } from "@/lib/hall/open-orders";
+import { checksCount } from "@/lib/hall/open-orders";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
@@ -26,6 +26,7 @@ import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { cn } from "@/lib/utils";
+import { CashTableInfo } from "./cash-table-info";
 import { reservationCommand, searchGuests } from "./hall-actions";
 import { useSameParty } from "./use-same-party";
 import { repeatedSeat } from "@/lib/hall/repeated-seat";
@@ -57,7 +58,8 @@ export type SeatedResult = { id: string; revision: number; lateMin?: number };
  * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
  * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Стол, где уже
- * сидят или ждут по резерву, тоже можно занять (499) — окно спрашивает. Описания
+ * сидят или ждут по резерву, тоже можно занять (499) — окно спрашивает. У стола «Занят
+ * по кассе» сверху — заказ и те, кого оттуда закрыли (`CashTableInfo`). Описания
  * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы —
  * здесь же, над кнопками.
  */
@@ -96,6 +98,8 @@ export function SeatPopover({
   const [pending, setPending] = useState(false);
   // «Подсадить к знакомому» — своя команда; блокировка с «Разместить» общая.
   const [joining, setJoining] = useState<string | null>(null);
+  // «Вернуть за стол» — тоже своя команда.
+  const [returning, setReturning] = useState<string | null>(null);
   // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды
   // (и после перезагрузки на новую версию — ключ в черновике).
   const [request] = useState(() => restored?.request ?? randomUuid());
@@ -115,7 +119,9 @@ export function SeatPopover({
   // За столом уже сидят или он держит резерв (499): посадить можно — окно спрашивает.
   const shared = closed ? null : sharedSeatText([sharedAt(table, hall.occupancy.filter((x) => !cashHere.includes(x)), hall.nowMin, partyName)]);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
-  const order = hall.cashier.get(table.id) ?? null;
+  // Открыт заказ на кассе, а за столом никто не сидит. Сидят — заказ их, о нём не говорим.
+  const order = occupied || closed ? null : hall.cashier.get(table.id) ?? null;
+  const title = order ? `Стол ${table.code} занят по кассе` : `Разместить за столом ${table.code}`;
 
   // Свойства стола — чипами со значками, а не строкой через точки.
   const facts: { key: string; icon: ReactNode; text: string; tip?: string }[] = [
@@ -154,7 +160,7 @@ export function SeatPopover({
   };
 
   const submit = async () => {
-    if (pending || joining || closed) return;
+    if (pending || joining || returning || closed) return;
     if (cashHere.length > 0 && !same) {
       setError("Ответьте, это те же гости или другая компания");
       return;
@@ -187,10 +193,10 @@ export function SeatPopover({
   };
 
   return (
-    <div className="flex flex-col" aria-label={`Разместить за столом ${table.code}`} role="group">
+    <div className="flex flex-col" aria-label={title} role="group">
       <div className="flex items-start gap-3 px-4 pb-3 pt-4">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold tracking-tight">Разместить за столом {table.code}</h3>
+          <h3 className="text-base font-semibold tracking-tight">{title}</h3>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span className="mr-0.5 truncate text-[13px] text-muted-foreground">{table.name}</span>
             {facts.map((f) => (
@@ -211,6 +217,16 @@ export function SeatPopover({
       </div>
 
       <div className="flex flex-col gap-4 px-4 pb-4">
+        {order && (
+          <CashTableInfo
+            table={table}
+            order={order}
+            disabled={pending || closing || joining !== null}
+            returning={returning}
+            onReturning={setReturning}
+            onReturned={onClose}
+          />
+        )}
         <div>
           <div className="mb-2 text-[13px] font-medium">Сколько гостей</div>
           <div className="flex items-center gap-1">
@@ -232,7 +248,7 @@ export function SeatPopover({
           </div>
           {guest ? <PickedGuest guest={guest} onClear={() => setGuest(null)} /> : <GuestSearch onPick={setGuest} />}
           {/* Без key: один экземпляр на окно — место под чипами раскрывается и сворачивается плавно. */}
-          <FriendsToJoin guest={guest} party={party} onJoined={onClose} busy={pending || closing} joining={joining} setJoining={setJoining} />
+          <FriendsToJoin guest={guest} party={party} onJoined={onClose} busy={pending || closing || returning !== null} joining={joining} setJoining={setJoining} />
         </div>
 
         {closed ? (
@@ -249,13 +265,11 @@ export function SeatPopover({
             {formatDuration(walkInMinutes(gap))}.
           </Note>
         ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
-        {/* Открыт заказ на кассе: посадку уже подтвердили (вопрос перед окном) — здесь только сведения.
-            За столом уже сидят — заказ их, о нём не говорим. */}
         {cashHere.length > 0 && (
           <div className="flex flex-col gap-2">
             <Note warn icon={<ReceiptText />}>
               Касса уже записала здесь гостей с {formatClock(Math.min(...cashHere.map((r) => r.arrivedMin ?? r.startMin)))}
-              {cashChecks.length ? `, ${checksText(cashChecks.length, cashChecks.reduce((sum, o) => sum + o.total, 0))}` : ""}. Это они же?
+              {cashChecks.length ? `, ${checksText(checksCount(cashChecks), cashChecks.reduce((sum, o) => sum + o.total, 0))}` : ""}. Это они же?
             </Note>
             <SegmentSwitch
               ariaLabel="Это они же?"
@@ -267,11 +281,6 @@ export function SeatPopover({
               options={[{ value: "same", label: "Это они" }, { value: "other", label: "Другая компания" }]}
             />
           </div>
-        )}
-        {!occupied && !closed && order && (
-          <Note warn icon={<ReceiptText />}>
-            {cashierText(order, hall.day.timezone)}
-          </Note>
         )}
 
         {!closed && (
@@ -330,7 +339,7 @@ export function SeatPopover({
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
           Резерв
         </Button>
-        <Button size="sm" className="flex-1" disabled={closed || joining !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+        <Button size="sm" className="flex-1" disabled={closed || joining !== null || returning !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
           {shared ? "Всё равно разместить" : "Разместить"}
         </Button>
       </div>

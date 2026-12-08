@@ -446,6 +446,21 @@ export async function cashSplit(id: string, revision: number): Promise<ActionRes
   }, "Не удалось вернуть резерв в «Ждём»");
 }
 
+/**
+ * «Вернуть за стол»: стол закрыли, а чек на кассе открыт — те же гости снова сидят
+ * (`crm_hall_cash_return`, миграция 513).
+ */
+export async function cashReturn(id: string, revision: number): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_cash_return", {
+      p_venue: venueId, p_id: z.string().uuid().parse(id), p_revision: z.number().int().parse(revision),
+    });
+    if (error) throw new Error(error.message);
+    return z.object({ id: z.string(), revision: z.number() }).parse(data);
+  }, "Не удалось вернуть гостей за стол");
+}
+
 /** «Это они»: посаженные человеком забирают посадку, записанную кассой (`crm_hall_cash_merge`). */
 export async function cashMerge(
   keepId: string, cashId: string,

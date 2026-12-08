@@ -61,6 +61,7 @@ export function useReservationMenu({ arrive, finish, otherGuests }: {
       }
     } else if (r.state === "seated" && canManage) {
       items.push(
+        { label: "Изменить", icon: <Pencil />, onSelect: open("edit") },
         { label: "Пересадить", icon: <MoveRight />, onSelect: open("move") },
         { label: "Продлить", icon: <Clock />, onSelect: open("extend") },
         { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },

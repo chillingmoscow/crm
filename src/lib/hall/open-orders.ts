@@ -36,7 +36,15 @@ export type HallOpenOrder = {
   reservationId?: string | null;
 };
 
-/** Все открытые заказы стола одной записью (`tableOrders`). */
+/**
+ * Сколько чеков в заказах: каждый гость заказа Quick Resto — отдельный чек (решение 08.12.2026),
+ * гостей на кассе не указали — один чек на заказ.
+ */
+export function checksCount(orders: readonly Pick<HallOpenOrder, "guests">[]): number {
+  return orders.reduce((sum, o) => sum + Math.max(1, o.guests), 0);
+}
+
+/** Все открытые заказы стола одной записью (`tableOrders`); `count` — чеков (`checksCount`). */
 export type TableOrders = HallOpenOrder & { count: number };
 
 /** Ответ дольше этого — не верим ему (прод 01.12.2026: ~15 с с пустым списком при открытых заказах). */
@@ -92,7 +100,7 @@ export function trustOpenOrders(p: { elapsedMs: number; count: number }): boolea
 }
 
 /** «17:42» в поясе заведения. */
-function clockIn(at: Date, tz: string): string {
+export function clockIn(at: Date, tz: string): string {
   return new Intl.DateTimeFormat("ru-RU", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
 }
 
@@ -114,8 +122,8 @@ export function ordersDownText(since: string | null, now: Date, tz: string): str
 }
 
 /**
- * Заказы по столам: на столе несколько заказов — одна запись с суммой остатков и гостей,
- * временем и официантом самого раннего.
+ * Заказы по столам: на столе несколько заказов — одна запись с суммой остатков, гостей и
+ * чеков, временем и официантом самого раннего.
  */
 export function tableOrders(orders: readonly HallOpenOrder[]): Map<string, TableOrders> {
   const out = new Map<string, TableOrders>();
@@ -123,8 +131,8 @@ export function tableOrders(orders: readonly HallOpenOrder[]): Map<string, Table
   for (const o of sorted) {
     const prev = out.get(o.tableId);
     out.set(o.tableId, prev
-      ? { ...prev, total: prev.total + o.total, guests: prev.guests + o.guests, count: prev.count + 1 }
-      : { ...o, count: 1 });
+      ? { ...prev, total: prev.total + o.total, guests: prev.guests + o.guests, count: prev.count + checksCount([o]) }
+      : { ...o, count: checksCount([o]) });
   }
   return out;
 }

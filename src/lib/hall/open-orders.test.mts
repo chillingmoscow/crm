@@ -92,14 +92,14 @@ test("ordersDownText: quiet for the first 3 minutes of failures", () => {
   assert.equal(ordersDownText(since, new Date("2026-12-01T14:45:00Z"), "Europe/Moscow"), "касса не отвечает с 17:40");
 });
 
-test("tableOrders: one entry per table, several orders — sum and the earliest", () => {
+test("tableOrders: one entry per table, several orders — sum, a check per guest and the earliest", () => {
   const m = tableOrders([
     { tableId: "a", orderId: 2, openedAt: "2026-12-01T15:00:00Z", openedMin: 1080, total: 500, guests: 2, waiter: "Оля" },
     { tableId: "a", orderId: 1, openedAt: "2026-12-01T14:00:00Z", openedMin: 1020, total: 1000, guests: 1, waiter: "Лена" },
     { tableId: "b", orderId: 3, openedAt: "2026-12-01T14:30:00Z", openedMin: 1050, total: 700, guests: 3, waiter: null },
   ]);
   assert.equal(m.size, 2);
-  assert.deepEqual(m.get("a"), { tableId: "a", orderId: 1, openedAt: "2026-12-01T14:00:00Z", openedMin: 1020, total: 1500, guests: 3, waiter: "Лена", count: 2 });
+  assert.deepEqual(m.get("a"), { tableId: "a", orderId: 1, openedAt: "2026-12-01T14:00:00Z", openedMin: 1020, total: 1500, guests: 3, waiter: "Лена", count: 3 });
   assert.equal(m.get("b")?.total, 700);
 });
 

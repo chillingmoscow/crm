@@ -15,6 +15,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { dayWindow, addDays } from "./time";
 import type { SalesSettings } from "./types";
 import { salesRead, SalesRateLimitError } from "./rate-limit";
+import { HISTORY_PAGE } from "@/lib/hall/order-history";
 
 export { getConnection };
 
@@ -183,14 +184,15 @@ export function openOrderHistorySource(connection: QuickRestoConnection, account
             layerName,
             authorization,
             path,
-            query: { ...query, start: 0, count: 150, timeZone: 0 },
+            query: { start: 0, count: HISTORY_PAGE, ...query, timeZone: 0 },
           }),
       }),
     );
   return {
     orders: () => read("front.openorders/select", {}),
-    history: (id: number) =>
+    history: (id: number, start = 0) =>
       read("front.openorders.history/select", {
+        start,
         ownerContextId: id,
         ownerContextClassName: "ru.edgex.quickresto.modules.front.openorders.OpenOrderInfo",
       }),

@@ -23,7 +23,7 @@ import {
   type OpenOrdersTarget,
   type OpenOrdersTotal,
 } from "./open-orders";
-import { backOrderIds, historyEvents, transferOrigin } from "./order-history";
+import { allHistoryEvents, authorizedClients, backOrderIds, transferOrigin } from "./order-history";
 
 const TAG = "[hall-open-orders]";
 
@@ -56,8 +56,9 @@ const rateLimited = (e: unknown) => e instanceof SalesRateLimitError || e instan
 const HISTORY_PER_POLL = 5;
 
 /**
- * Истории новых заказов (509): откуда перенесён — переезжают и гости. Опрос столов этого не
- * ждёт. Не прочиталась — попытка засчитывается: пять подряд, дальше раз в пять минут (511).
+ * Истории открытых заказов: откуда перенесён (509) — переезжают и гости; кого авторизовали
+ * (515) — записываются в посадку. Новые — первыми, прочитанные база отдаёт снова по сроку.
+ * Опрос столов этого не ждёт. Не прочиталась — попытка засчитывается: пять подряд, дальше раз в пять минут (511).
  * Ограничение частоты (429) попыткой не считается.
  */
 async function readHistories(
@@ -76,10 +77,11 @@ async function readHistories(
       console.warn(`${TAG} аккаунт ${accountId}: бэк-офис не отдал открытые заказы`);
     }
     for (const { venueId, number } of pending.slice(0, HISTORY_PER_POLL)) {
-      let events: ReturnType<typeof historyEvents> = null;
+      let events: Awaited<ReturnType<typeof allHistoryEvents>> = null;
       try {
         const id = ids?.get(number);
-        if (source && id !== undefined) events = historyEvents(await source.history(id));
+        const from = source;
+        if (from && id !== undefined) events = await allHistoryEvents((start) => from.history(id, start));
       } catch (e) {
         if (rateLimited(e)) return;
         console.warn(`${TAG} аккаунт ${accountId}: история заказа не прочитана`);
@@ -87,8 +89,9 @@ async function readHistories(
       const { error } = await db.rpc("crm_open_orders_history", {
         p_account: accountId, p_venue: venueId, p_number: number,
         p_from: events ? transferOrigin(events, number) : null, p_ok: events !== null,
+        p_clients: events ? authorizedClients(events) : null,
       });
-      if (error) console.error(`${TAG} аккаунт ${accountId}: перенос не записан: ${error.message}`);
+      if (error) console.error(`${TAG} аккаунт ${accountId}: история заказа не записана: ${error.message}`);
     }
   } finally {
     historyBusy.delete(accountId);

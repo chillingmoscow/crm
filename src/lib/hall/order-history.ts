@@ -1,8 +1,10 @@
 /**
  * История открытого заказа Quick Resto (`front.openorders.history`, бэк-офис): откуда перенесли
- * заказ. Чистый разбор. Дизайн — docs/superpowers/specs/2026-12-07-hall-cash-transfer-design.md.
+ * заказ и кого в нём авторизовали. Чистый разбор. Дизайн —
+ * docs/superpowers/specs/2026-12-07-hall-cash-transfer-design.md и
+ * docs/superpowers/specs/2026-12-08-hall-table-guests-design.md.
  */
-export type OrderEvent = { type: string; summary: string };
+export type OrderEvent = { type: string; summary: string; time: number };
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : null);
@@ -24,7 +26,7 @@ export function backOrderIds(raw: unknown): Map<string, number> | null {
 }
 
 export function historyEvents(raw: unknown): OrderEvent[] | null {
-  return rows(raw)?.map((o) => ({ type: str(o.historyType), summary: str(o.summary) })) ?? null;
+  return rows(raw)?.map((o) => ({ type: str(o.historyType), summary: str(o.summary), time: typeof o.time === "number" ? o.time : 0 })) ?? null;
 }
 
 /** Номер заказа, из которого перенесли заказ `number`; не перенос или текст не понят — null. */
@@ -41,4 +43,43 @@ export function transferredFrom(events: readonly OrderEvent[], number: string): 
 /** Что передать базе: старый номер; «?» — перенос, но номер не понят; null — не перенос. */
 export function transferOrigin(events: readonly OrderEvent[], number: string): string | null {
   return transferredFrom(events, number) ?? (events.some((e) => e.type === "openTableOrderByTransfer") ? "?" : null);
+}
+
+/**
+ * Клиенты, авторизованные в заказе: «<имя> (<группа> N%)», как их пишет касса, по порядку
+ * авторизации. У гостя заказа («Гость 2») действует последняя авторизация. Номера карты касса
+ * здесь не даёт — клиента по этой строке ищет база.
+ */
+export function authorizedClients(events: readonly OrderEvent[]): string[] {
+  // Место в заказе → клиент; порядок мест в Map — порядок их последней записи.
+  const seats = new Map<string, string>();
+  for (const e of [...events].sort((a, b) => a.time - b.time)) {
+    if (e.type !== "authorizeGuests") continue;
+    const [first, ...rest] = e.summary.split("\n");
+    const label = /^Авторизованы гости\s+(.+?):?\s*$/.exec(first)?.[1];
+    if (!label) continue;
+    const places = rest.map((l) => /Гость\s+(\d+)/.exec(l)?.[1]).filter((n): n is string => !!n);
+    for (const place of places.length ? places : [label]) {
+      if (seats.get(place) === label) continue;
+      seats.delete(place);
+      seats.set(place, label);
+    }
+  }
+  return [...new Set(seats.values())];
+}
+
+/** Событий в одной странице бэк-офиса и сколько страниц читаем у одного заказа. */
+export const HISTORY_PAGE = 150;
+const HISTORY_PAGES = 5;
+
+/** Вся история заказа постранично: гостя могут авторизовать и в конце долгого вечера. */
+export async function allHistoryEvents(read: (start: number) => Promise<unknown>): Promise<OrderEvent[] | null> {
+  const all: OrderEvent[] = [];
+  for (let page = 0; page < HISTORY_PAGES; page++) {
+    const events = historyEvents(await read(page * HISTORY_PAGE));
+    if (!events) return null;
+    all.push(...events);
+    if (events.length < HISTORY_PAGE) break;
+  }
+  return all;
 }

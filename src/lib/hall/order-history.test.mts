@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backOrderIds, historyEvents, transferOrigin, transferredFrom } from "./order-history.ts";
+import { allHistoryEvents, authorizedClients, backOrderIds, historyEvents, transferOrigin, transferredFrom } from "./order-history.ts";
 
 const ds = (...objects: unknown[]) => ({ ds: objects.map((object) => ({ object })) });
 const moved = "Открыт заказ 7 (QDR786) после переноса с 6 (ENQ382) гостей:\nГость 1 (был Гость 1):";
@@ -34,4 +34,46 @@ test("перенос с непонятным текстом всё равно п
   assert.equal(transferOrigin(historyEvents(ds({ historyType: "openTableOrderByTransfer", summary: "Открыт заказ" }))!, "QDR786"), "?");
   assert.equal(transferOrigin(historyEvents(ds({ historyType: "openTableOrderByTransfer", summary: moved }))!, "QDR786"), "ENQ382");
   assert.equal(transferOrigin(historyEvents(ds({ historyType: "openTableOrder", summary: "" }))!, "QDR786"), null);
+});
+
+const auth = (label: string, guests: number[], time = 0) => ({
+  historyType: "authorizeGuests",
+  summary: `Авторизованы гости ${label}:\n${guests.map((n) => `  • Гость ${n}`).join("\n")}`,
+  time,
+});
+const clients = (...events: unknown[]) => authorizedClients(historyEvents(ds(...events))!);
+
+test("кого авторизовали: имя с группой, по порядку авторизации", () => {
+  assert.deepEqual(
+    clients(auth("Петрова Анна  (Steel 2%)", [1], 10), { historyType: "addProduct", summary: "Гость 1 - Добавлено блюдо", time: 20 }, auth("Сидоров Пётр (Heritage (20%) 7%)", [2], 30)),
+    ["Петрова Анна  (Steel 2%)", "Сидоров Пётр (Heritage (20%) 7%)"],
+  );
+});
+
+test("гостя заказа авторизовали заново — прежний клиент уходит", () => {
+  assert.deepEqual(clients(auth("Б Б (Gold 5%)", [1], 30), auth("А А (Gold 5%)", [1], 10), auth("В В (Gold 5%)", [2], 20)), ["В В (Gold 5%)", "Б Б (Gold 5%)"]);
+});
+
+test("одна карта на нескольких гостей заказа — один клиент", () => {
+  assert.deepEqual(clients(auth("А А (Gold 5%)", [1, 2], 10), auth("А А (Gold 5%)", [3], 20)), ["А А (Gold 5%)"]);
+  // Одного из двух переавторизовали — первый остаётся за вторым гостем.
+  assert.deepEqual(clients(auth("А А (Gold 5%)", [1, 2], 10), auth("Б Б (Gold 5%)", [2], 20)), ["А А (Gold 5%)", "Б Б (Gold 5%)"]);
+});
+
+test("строка без списка гостей тоже считается; чужие события и непонятный текст — нет", () => {
+  assert.deepEqual(clients({ historyType: "authorizeGuests", summary: "Авторизованы гости А А (Gold 5%):" }), ["А А (Gold 5%)"]);
+  assert.deepEqual(clients({ historyType: "authorizeGuests", summary: "Что-то другое" }, { historyType: "other", summary: "Авторизованы гости А (Gold):" }), []);
+});
+
+test("длинная история читается страницами; непонятный ответ — вся не прочитана", async () => {
+  const page = (n: number) => ds(...Array.from({ length: n }, () => ({ historyType: "addProduct", summary: "" })));
+  const starts: number[] = [];
+  const events = await allHistoryEvents(async (start) => (starts.push(start), page(start < 300 ? 150 : 7)));
+  assert.deepEqual(starts, [0, 150, 300]);
+  assert.equal(events!.length, 307);
+  assert.equal(await allHistoryEvents(async (start) => (start ? {} : page(150))), null);
+  // Касса не слушает «начиная с» — не читаем бесконечно.
+  let calls = 0;
+  await allHistoryEvents(async () => (calls++, page(150)));
+  assert.equal(calls, 5);
 });

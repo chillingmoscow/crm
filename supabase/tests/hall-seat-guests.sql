@@ -146,7 +146,42 @@ declare anna uuid;boris uuid;vera uuid;gleb uuid;r uuid;r2 uuid;n integer;res js
  perform public.crm_guest_metrics_refresh(pg_temp.v(),array[anna]);
  perform pg_temp.eq((select visits_total from private.crm_guest_metrics where venue_id=pg_temp.v() and guest_id=made),1,'11: пересчитан');
 
+ -- 12. Приход отменили — записанные за столом не переезжают в ждущий резерв.
+ made:=pg_temp.guest('Зоя');
+ r:=pg_temp.res(0,'G10',anna);perform pg_temp.set(r,array[made]);
+ insert into private.crm_guest_metrics_runs(venue_id,refreshed_at,first_refreshed_at) values(pg_temp.v(),now(),now())
+  on conflict(venue_id) do update set refreshed_at=now(),failed_at=null;
+ update public.reservations set state='booked',arrived_at=null where id=r;
+ perform pg_temp.eq(pg_temp.companions(r),'{}'::uuid[],'12: список очищен');
+ perform pg_temp.eq((public.crm_guest_metrics_due())@>array[pg_temp.v()],true,'12: статусы пересчитаются');
+
+ -- 13. Посадку оставили без главного гостя — статусы тоже пересчитаются.
+ r:=pg_temp.res(0,'G11',anna);perform pg_temp.set(r,array[made]);
+ update private.crm_guest_metrics_runs set refreshed_at=now() where venue_id=pg_temp.v();
+ update public.reservations set guest_id=null,channel='walk_in' where id=r;
+ perform pg_temp.eq(pg_temp.companions(r),'{}'::uuid[],'13: без главного списка нет');
+ perform pg_temp.eq((public.crm_guest_metrics_due())@>array[pg_temp.v()],true,'13: статусы пересчитаются');
+
+ -- 14. Карточка уже записанного гостя ушла в архив — список всё равно можно менять.
+ r:=pg_temp.res(0,'G12',anna);perform pg_temp.set(r,array[made]);
+ update private.crm_guests set archived_at=now() where id=made;
+ boris:=pg_temp.guest('Игорь');
+ perform pg_temp.set(r,array[made,boris]);
+ perform pg_temp.eq(pg_temp.companions(r),array[made,boris],'14: добавили рядом с архивным');
+ perform pg_temp.fails(format('select pg_temp.set(%L,array[%L]::uuid[])',pg_temp.res(0,'G12',anna),made),'Гость недоступен');
+
+ -- 15. Новый гость заводится один раз: повтор той же команды отвечает той же карточкой.
+ rq:=gen_random_uuid();
+ made:=public.crm_hall_new_guest(pg_temp.v(),rq,'{"name":"Клим","contactKind":null,"contact":null}');
+ perform pg_temp.eq(public.crm_hall_new_guest(pg_temp.v(),rq,'{"name":"Клим","contactKind":null,"contact":null}'),made,'15: тот же гость');
+ perform pg_temp.eq((select count(*) from private.crm_guests where account_id=pg_temp.a() and local_data->>'name'='Клим'),1::bigint,'15: без двойника');
+ boris:=public.crm_hall_new_guest(pg_temp.v(),gen_random_uuid(),'{"name":"Лев","contactKind":"phone","contact":"+79990000514"}');
+ perform pg_temp.eq(public.crm_hall_new_guest(pg_temp.v(),gen_random_uuid(),'{"name":"Другое имя","contactKind":"phone","contact":"+79990000514"}'),boris,'15: по телефону — он же');
+ perform pg_temp.fails(format('select public.crm_hall_new_guest(%L,%L,%L)',pg_temp.v(),gen_random_uuid(),jsonb_build_object('id',made)),'Укажите гостя');
+
  -- 10. Права.
+ perform pg_temp.eq(has_function_privilege('authenticated','public.crm_hall_new_guest(uuid,uuid,jsonb)','execute'),true,'10: новый гость');
+ perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_new_guest(uuid,uuid,jsonb)','execute'),false,'10: новый гость anon');
  perform pg_temp.eq(has_function_privilege('authenticated','public.crm_reservation_companions_set(uuid,uuid,integer,uuid,jsonb)','execute'),true,'10: authenticated');
  perform pg_temp.eq(has_function_privilege('anon','public.crm_reservation_companions_set(uuid,uuid,integer,uuid,jsonb)','execute'),false,'10: anon');
  perform pg_temp.eq(has_table_privilege('authenticated','private.crm_reservation_companions','select'),false,'10: таблица закрыта');

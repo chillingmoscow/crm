@@ -64,6 +64,7 @@ export const cashSplit = track(deploySafe(server.cashSplit));
 export const cashMerge = track(deploySafe(server.cashMerge));
 export const cashReturn = track(deploySafe(server.cashReturn));
 export const reservationCompanions = track(deploySafe(server.reservationCompanions));
+export const seatGuest = track(deploySafe(server.seatGuest));
 export const reservationPass = track(deploySafe(server.reservationPass));
 export const reservationHookah = track(deploySafe(server.reservationHookah));
 export const deleteReservation = track(deploySafe(server.deleteReservation));

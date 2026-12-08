@@ -10,18 +10,22 @@ import { DrawerSection } from "@/components/ui/drawer-blocks";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
+import { unwrapAction } from "@/lib/actions/result";
 import { takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { pluralRu } from "@/lib/format/plural";
 import { isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { nextOnTables } from "@/lib/hall/mini-card";
-import { leaveOptions, parseLeave, seatedEditInput, seatedPeople, type SeatedChanges } from "@/lib/hall/seated-edit";
+import { guestInput } from "@/lib/hall/booking";
+import {
+  addPerson, draftChangesFor, leaveOptions, parseLeave, removePerson, seatedEditInput, seatedPeople, type SeatedChanges,
+} from "@/lib/hall/seated-edit";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { FooterNote, TablesFooter } from "./booking-step-tables";
-import { reservationCommand, reservationCompanions } from "./hall-actions";
+import { reservationCommand, reservationCompanions, seatGuest } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { PanelParts } from "./reservation-edit";
 import { firstName, GuestAvatar, noGuestText } from "./table-card";
@@ -63,11 +67,12 @@ export function useSeatedEdit({
     const d = takeRestoredDraft<SeatedDraft>(SEATED_DRAFT_FORM);
     const mine = d && d.reservationId === r.id ? d : null;
     if (mine) adopt(mine.keys);
-    setChanges(mine?.changes ?? {});
-    setSearching(!!mine?.changes.adding);
+    const kept = mine ? draftChangesFor(r, mine.changes) : {};
+    setChanges(kept);
+    setSearching(!!kept.adding);
     setRestored(!!mine);
     setError(null);
-  }, [r.id, adopt]);
+  }, [r, adopt]);
 
   useEffect(() => {
     if (!active || pending) return;
@@ -96,7 +101,23 @@ export function useSeatedEdit({
     setPending(true);
     setError(null);
     const failed = "Не удалось сохранить изменения. Проверьте соединение и повторите";
+    let input = seatedEditInput(r, changes);
     try {
+      const typed = changes.adding;
+      if (typed?.kind === "new") {
+        // Сначала гость получает карточку: дальше и повтор, и соседи по списку узнают его по id.
+        const guest = guestInput(typed);
+        const { id } = unwrapAction(await seatGuest(requestFor(`guest:${r.id}:${JSON.stringify(guest)}`), guest));
+        const there = people.find((p) => p.kind === "existing" && p.guest.id === id);
+        const next = addPerson(changes, { kind: "existing", guest: { id, name: typed.name.trim() } });
+        setChanges(next);
+        setSearching(false);
+        input = seatedEditInput(r, next);
+        if (there?.kind === "existing") toast.info(`Гость с этим телефоном уже за столом: ${there.guest.name}`);
+        if (Object.keys(input.update).length === 0 && input.companions === null) return;
+      }
+      const { update, companions } = input;
+      const updates = Object.keys(update).length > 0;
       let revision = r.revision;
       if (updates) {
         const key = `update:${r.id}:${r.revision}:${JSON.stringify(update)}`;
@@ -119,13 +140,21 @@ export function useSeatedEdit({
       toast.success("Изменения сохранены");
       onSaved();
     } catch (e) {
-      setError(errorText(e, failed));
+      const text = errorText(e, failed);
+      const main = seatedPeople(r, changes)[0];
+      const promoted = input.update.guest && main?.kind === "existing" ? r.companions.find((g) => g.id === main.guest.id) : undefined;
+      setError(
+        promoted && text === "Гость недоступен"
+          ? `Не получилось сделать главным: карточка «${promoted.name}» в архиве. Уберите это имя из списка — главным станет следующий`
+          : text,
+      );
     } finally {
       setPending(false);
     }
   };
 
-  const remove = (index: number) => setChanges((c) => ({ ...c, guests: people.filter((_, i) => i !== index) }));
+  // Индекс — по списку на экране, без того, кого набирают в поиске (он в конце).
+  const remove = (index: number) => setChanges((c) => removePerson(r, c, index));
   const closeSearch = () => {
     setSearching(false);
     setChanges((c) => ({ ...c, adding: undefined }));
@@ -212,7 +241,7 @@ export function useSeatedEdit({
               onChange={(g) => {
                 if (g?.kind === "existing") {
                   setSearching(false);
-                  setChanges((c) => ({ ...c, adding: undefined, guests: seatedPeople(r, { ...c, adding: g }) }));
+                  setChanges((c) => addPerson(c, g));
                 } else setChanges((c) => ({ ...c, adding: g ?? undefined }));
               }}
               onContinue={() => {}}
@@ -226,7 +255,7 @@ export function useSeatedEdit({
                 variant="ghost"
                 size="sm"
                 className="-ml-3 -mt-3 self-start text-muted-foreground"
-                onClick={() => { setSearching(false); setChanges((c) => ({ ...c, guests: undefined, adding: undefined })); }}
+                onClick={() => { setSearching(false); setChanges((c) => ({ ...c, removed: undefined, added: undefined, adding: undefined })); }}
               >
                 Оставить {firstName(r.guest)}
               </Button>

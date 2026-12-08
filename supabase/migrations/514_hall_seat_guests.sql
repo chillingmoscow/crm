@@ -39,15 +39,27 @@ create view private.crm_guest_reservations as
  from private.crm_reservation_companions c join public.reservations r on r.account_id=c.account_id and r.id=c.reservation_id;
 revoke all on private.crm_guest_reservations from public,anon,authenticated,service_role;
 
--- Главным стал тот, кто сидел рядом, — из списка он уходит. Без главного списка не бывает.
+-- Главным стал тот, кто сидел рядом, — из списка он уходит. Без главного списка не бывает, и в
+-- ждущий резерв («Отменить Пришли», «Это другие гости») записанные за столом не переезжают.
+-- Убранным так статусы пересчитает ближайший проход заведения (crm_guest_metrics_due).
 create function private.crm_reservation_companions_main() returns trigger
-language plpgsql security definer set search_path=public,pg_catalog as $$begin
- delete from private.crm_reservation_companions c where c.reservation_id=new.id and(new.guest_id is null or c.guest_id=new.guest_id);
+language plpgsql security definer set search_path=public,pg_catalog as $$
+declare n integer;begin
+ if new.guest_id is null or(old.state='seated' and new.state='booked') then
+  delete from private.crm_reservation_companions c where c.reservation_id=new.id;
+  get diagnostics n=row_count;
+  if n>0 then
+   update private.crm_guest_metrics_runs set refreshed_at=now()-interval '1 day' where venue_id=new.venue_id;
+  end if;
+ else
+  delete from private.crm_reservation_companions c where c.reservation_id=new.id and c.guest_id=new.guest_id;
+ end if;
  return null;
 end $$;
 revoke all on function private.crm_reservation_companions_main() from public,anon,authenticated,service_role;
-create trigger crm_reservation_companions_main after update of guest_id on public.reservations
- for each row when(old.guest_id is distinct from new.guest_id) execute function private.crm_reservation_companions_main();
+create trigger crm_reservation_companions_main after update of guest_id,state on public.reservations
+ for each row when(old.guest_id is distinct from new.guest_id or(old.state='seated' and new.state='booked'))
+ execute function private.crm_reservation_companions_main();
 
 CREATE OR REPLACE FUNCTION private.crm_guest_seen(p_account uuid, p_guests uuid[], p_venue uuid DEFAULT NULL::uuid, p_before date DEFAULT NULL::date)
  RETURNS TABLE(guest_id uuid, visit_date date, check_at timestamp with time zone, notion_at timestamp with time zone, last_visit date, is_new boolean)
@@ -918,13 +930,15 @@ declare a uuid;r public.reservations;item record;g uuid;ids uuid[]:='{}';old uui
  if not found or r.voided then raise exception 'Резерв недоступен. Обновите зал';end if;
  if r.state not in('booked','seated') then raise exception 'Стол уже закрыли. Обновите зал';end if;
  if r.guest_id is null and jsonb_array_length(p_guests)>0 then raise exception 'Сначала укажите гостя резерва';end if;
+ select coalesce(array_agg(c.guest_id order by c.position),'{}') into old from private.crm_reservation_companions c where c.reservation_id=r.id;
  for item in select e.v,e.o from jsonb_array_elements(p_guests)with ordinality e(v,o) order by e.o loop
   if jsonb_typeof(item.v) is distinct from 'object' then raise exception 'Проверьте список гостей';end if;
-  g:=private.crm_hall_guest(p_venue,a,item.v,md5(p_request::text||':'||item.o)::uuid);
+  -- Уже записанный остаётся, даже если его карточку тем временем убрали в архив.
+  select x into g from unnest(old)x where x::text=item.v->>'id';
+  if g is null then g:=private.crm_hall_guest(p_venue,a,item.v,md5(p_request::text||':'||item.o)::uuid);end if;
   if g is null then raise exception 'Укажите гостя';end if;
   if g is distinct from r.guest_id and g<>all(ids) then ids:=ids||g;end if;
  end loop;
- select coalesce(array_agg(c.guest_id order by c.position),'{}') into old from private.crm_reservation_companions c where c.reservation_id=r.id;
  -- Уже так (повтор после потерянного ответа или второе устройство).
  if ids=old then return jsonb_build_object('id',r.id,'revision',r.revision,'changed','[]'::jsonb);end if;
  if r.revision is distinct from p_revision then raise exception 'Резерв уже изменился. Обновите зал';end if;
@@ -943,6 +957,20 @@ end $$;
 revoke all on function public.crm_reservation_companions_set(uuid,uuid,integer,uuid,jsonb) from public,anon,service_role;
 grant execute on function public.crm_reservation_companions_set(uuid,uuid,integer,uuid,jsonb) to authenticated;
 
+-- Новый гость из формы «Изменить» у сидящих — отдельно от самого сохранения: форма держит один
+-- p_request на введённое, и повтор после потерянного ответа не заводит гостя второй раз. Гость с
+-- тем же телефоном не заводится — возвращается он.
+create function public.crm_hall_new_guest(p_venue uuid,p_request uuid,p_guest jsonb) returns uuid
+language plpgsql security definer set search_path=public,pg_catalog as $$
+declare a uuid;begin
+ a:=private.crm_hall_access(p_venue,'crm.manage_reservations');
+ if not private.crm_hall_device_allowed(p_venue) then raise exception 'Резервы меняются только с рабочей станции заведения';end if;
+ if p_request is null or jsonb_typeof(p_guest) is distinct from 'object' or p_guest?'id' then raise exception 'Укажите гостя';end if;
+ return private.crm_hall_guest(p_venue,a,p_guest,p_request);
+end $$;
+revoke all on function public.crm_hall_new_guest(uuid,uuid,jsonb) from public,anon,service_role;
+grant execute on function public.crm_hall_new_guest(uuid,uuid,jsonb) to authenticated;
+
 -- Функции с security invoker читают новое под своим вызывающим definer — владельцу нужен доступ.
 do $$declare o name;begin
  for o in select distinct pg_get_userbyid(p.proowner) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
@@ -960,6 +988,11 @@ do $$begin
   or has_function_privilege('anon','public.crm_reservation_companions_set(uuid,uuid,integer,uuid,jsonb)','execute')
   or has_function_privilege('service_role','public.crm_reservation_companions_set(uuid,uuid,integer,uuid,jsonb)','execute') then
   raise exception 'Права crm_reservation_companions_set не выставлены';
+ end if;
+ if not has_function_privilege('authenticated','public.crm_hall_new_guest(uuid,uuid,jsonb)','execute')
+  or has_function_privilege('anon','public.crm_hall_new_guest(uuid,uuid,jsonb)','execute')
+  or has_function_privilege('service_role','public.crm_hall_new_guest(uuid,uuid,jsonb)','execute') then
+  raise exception 'Права crm_hall_new_guest не выставлены';
  end if;
  if has_table_privilege('authenticated','private.crm_reservation_companions','select')
   or has_table_privilege('anon','private.crm_reservation_companions','select')

@@ -462,9 +462,22 @@ export async function cashReturn(id: string, revision: number): Promise<ActionRe
 }
 
 /**
- * Кто сидит вместе с главным гостем — список целиком (`crm_reservation_companions_set`,
- * миграция 514). `request` задаёт клиент: повтор не заводит нового гостя дважды.
+ * Новый гость из «Изменить» у сидящих — до сохранения списка (`crm_hall_new_guest`,
+ * миграция 514). `request` — один на введённое: повтор не заводит гостя дважды. Гость с тем
+ * же телефоном не заводится, возвращается он.
  */
+export async function seatGuest(request: string, guest: unknown): Promise<ActionResult<{ id: string }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_new_guest", {
+      p_venue: venueId, p_request: z.string().uuid("Повторите действие").parse(request), p_guest: guest,
+    });
+    if (error) throw new Error(error.message);
+    return { id: z.string().uuid().parse(data) };
+  }, "Не удалось завести гостя");
+}
+
+/** Кто сидит вместе с главным гостем — список целиком (`crm_reservation_companions_set`, миграция 514). */
 export async function reservationCompanions(
   id: string, revision: number, request: string, guests: unknown,
 ): Promise<ActionResult<{ id: string; revision: number }>> {

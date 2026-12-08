@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { unwrapAction } from "@/lib/actions/result";
+import { errorText } from "@/lib/actions/error-text";
 import type { HallPeriod } from "@/lib/hall/period";
 import type { HallPeriodData } from "@/lib/hall/period-rows";
 import { loadHallPeriod } from "./hall-actions";
@@ -49,7 +50,7 @@ export function useHallPeriod(period: HallPeriod | null, revision: number): Peri
       })
       .catch((e: unknown) => {
         if (n !== seq.current) return;
-        setFailed(e instanceof Error ? e.message : "Не удалось загрузить резервы за период");
+        setFailed(errorText(e, "Не удалось загрузить резервы за период"));
         setLoading(false);
       });
   }, [from, to, revision, attempt]);

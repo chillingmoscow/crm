@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allHistoryEvents, authorizedClients, backOrderIds, historyEvents, transferOrigin, transferredFrom } from "./order-history.ts";
+import { allHistoryEvents, authorizedClients, backOrderIds, historyEvents, readPendingHistories, transferOrigin, transferredFrom } from "./order-history.ts";
 
 const ds = (...objects: unknown[]) => ({ ds: objects.map((object) => ({ object })) });
 const moved = "Открыт заказ 7 (QDR786) после переноса с 6 (ENQ382) гостей:\nГость 1 (был Гость 1):";
@@ -92,4 +92,29 @@ test("касса отдаёт страницы короче запрошенны
   let calls = 0;
   await allHistoryEvents(async () => (calls++, page(12)));
   assert.equal(calls, 1);
+});
+
+const pending = [{ venueId: "v", number: "QDR786" }, { venueId: "v", number: "NOPE" }];
+function run(source: { orders: () => Promise<unknown>; history: (id: number) => Promise<unknown> }) {
+  const recorded: [string, boolean][] = [];
+  const done = readPendingHistories({
+    pending,
+    limit: 5,
+    open: () => source,
+    record: async (p, events) => { recorded.push([p.number, events !== null]); },
+    isRateLimit: (e) => e === "429",
+    warn: () => {},
+  });
+  return done.then((outcome) => ({ outcome, recorded }));
+}
+
+test("бэк-офис не пустил или не отдал список — попытки номерам не засчитываются", async () => {
+  assert.deepEqual(await run({ orders: () => Promise.reject(new Error("вход")), history: async () => ds() }), { outcome: "unavailable", recorded: [] });
+  assert.deepEqual(await run({ orders: async () => ({ error: "x" }), history: async () => ds() }), { outcome: "unavailable", recorded: [] });
+});
+
+test("список прочитан: история номера или неудача записываются; 429 попыткой не считается", async () => {
+  const orders = async () => ds({ identifierForClient: "QDR786", id: 5 });
+  assert.deepEqual(await run({ orders, history: async () => ds() }), { outcome: "done", recorded: [["QDR786", true], ["NOPE", false]] });
+  assert.deepEqual(await run({ orders, history: () => Promise.reject("429") }), { outcome: "limited", recorded: [] });
 });

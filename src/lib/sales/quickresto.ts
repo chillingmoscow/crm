@@ -1,6 +1,7 @@
 import "server-only";
 import {
   callQuickRestoBackOfficeData,
+  QuickRestoRateLimitError,
   quickRestoFetch,
 } from "@/lib/integrations/quickresto/client";
 import {
@@ -30,7 +31,7 @@ async function publicRequest(
   connection: QuickRestoConnection,
   accountId: string,
   path: string,
-  options: { filters?: unknown[]; timeoutMs: number; retryNetwork?: boolean; notAfter?: number },
+  options: { filters?: unknown[]; timeoutMs: number; retryNetwork?: boolean; notAfter?: number; queue?: string },
 ): Promise<{ response: Response; startedAt: number }> {
   if (!isQuickRestoLogin(connection.login)) throw new Error(QUICK_RESTO_LOGIN_ERROR);
   const password = decryptSecret({
@@ -40,7 +41,7 @@ async function publicRequest(
   });
   const { filters } = options;
   let startedAt = Date.now();
-  const response = await salesRead(accountId, () => {
+  const response = await salesRead(options.queue ?? accountId, () => {
     startedAt = Date.now();
     if (options.notAfter !== undefined && startedAt > options.notAfter)
       return Promise.reject(new OpenOrdersReadError("skipped"));
@@ -131,6 +132,8 @@ export async function readOpenOrders(
     sent = await publicRequest(connection, accountId, "list?moduleName=front.openorders", {
       timeoutMs: OPEN_ORDERS_TIMEOUT_MS,
       retryNetwork: false,
+      // Своя очередь: долгий отчёт продаж или гостей не замораживает столы.
+      queue: `${accountId}:orders`,
       notAfter: deadline === undefined ? undefined : deadline - OPEN_ORDERS_TIMEOUT_MS,
     });
   } catch (e) {
@@ -249,7 +252,12 @@ export function salesSource(
             query,
           }),
       }),
-    );
+    ).catch((e: unknown) => {
+      // Полосы продаж различают ограничение частоты по одному виду ошибки: иначе 429 бэк-офиса
+      // засчитывался бы сбоем и после трёх раз ронял задачу дня.
+      if (e instanceof QuickRestoRateLimitError) throw new SalesRateLimitError();
+      throw e;
+    });
   const guestPage = (start: number) => {
     if (!Number.isSafeInteger(start) || start < 0)
       throw new Error("Проверьте страницу гостей");

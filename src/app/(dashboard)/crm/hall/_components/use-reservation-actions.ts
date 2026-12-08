@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
 import { shiftDayMinutes } from "@/lib/hall/booking";
+import { changedSince } from "@/lib/hall/live-reservation";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
@@ -200,6 +201,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
    */
   const { confirm, dialog: cashierDialog } = useConfirm();
   const cashierAsking = useRef(false);
+  const occupancyRef = useRef(hall.occupancy);
+  occupancyRef.current = hall.occupancy;
   const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
     if (inFlight.current.has(r.id) || settle.current || cashierAsking.current) return false;
     // «Сейчас» в минутах сегодняшнего дня: действие из «Списка» за период начинается на другом дне.
@@ -232,6 +235,17 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     } finally {
       cashierAsking.current = false;
     }
+    // Пока был открыт вопрос, резерв мог измениться: касса сажает гостей сама.
+    const since = changedSince(r, occupancyRef.current);
+    if (since.kind === "seated") {
+      toast.success("Гости уже отмечены пришедшими");
+      return true;
+    }
+    if (since.kind === "changed") {
+      toast.info("Резерв изменили — посмотрите его ещё раз");
+      return false;
+    }
+    r = since.r;
     // Они уже сидят по кассе — приход по ней, опоздание не спрашиваем и не пишем.
     if (join.length) return seat(r, tables, onError, false, join);
     const lateMin = Math.max(0, now - r.startMin);

@@ -214,6 +214,15 @@ const INVENTORY_DOCUMENT_UPDATE_CLASS =
 const INVENTORY_DOCUMENT_UPDATE_MODULE = "warehouse.inventory.document.v2";
 
 const QUICK_RESTO_REQUEST_TIMEOUT_MS = 20_000;
+/** Тело ответа после заголовков — не дольше: большие отчёты читаются десятки секунд. */
+const QUICK_RESTO_BODY_TIMEOUT_MS = 60_000;
+
+/** Срок на тело: без него зависший ответ держит очередь Quick Resto минутами. */
+function limitBody(response: Response, controller: AbortController): Response {
+  const timer = setTimeout(() => controller.abort(), QUICK_RESTO_BODY_TIMEOUT_MS);
+  timer.unref?.();
+  return response;
+}
 
 function withAuthHeader(login: string, password: string): HeadersInit {
   const encoded = Buffer.from(`${login}:${password}`).toString("base64");
@@ -342,7 +351,7 @@ function fetchQuickRestoData(url: string, init: RequestInit) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), QUICK_RESTO_REQUEST_TIMEOUT_MS);
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return limitBody(await fetch(url, { ...init, signal: controller.signal }), controller);
     } catch (error) {
       if (controller.signal.aborted) {
         throw new Error(`Quick Resto request timed out after ${QUICK_RESTO_REQUEST_TIMEOUT_MS / 1000}s`);
@@ -373,12 +382,12 @@ export async function quickRestoFetch(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, {
+      return limitBody(await fetch(url, {
         ...init,
         cache: "no-store",
         redirect: "manual",
         signal: controller.signal,
-      });
+      }), controller);
     } catch (error) {
       if (controller.signal.aborted) {
         throw new Error(

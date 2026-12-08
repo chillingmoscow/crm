@@ -12,7 +12,8 @@ import { inSnapshotWindow, preferSnapshot, SNAPSHOT_WINDOW_REFRESH_MS, snapshotW
 import { pruneHallSnapshots, readHallSnapshot, saveHallSnapshot } from "@/lib/workstation/offline-store";
 import { pageCachedAt } from "@/lib/workstation/station-sw";
 import { changesHallRange, refreshesHallDay, type HallChange } from "./hall-changes";
-import { mapHallDay, sameHallDay, type HallDay } from "./map";
+import { within } from "./live-reservation";
+import { keepGuestExtras, mapHallDay, sameHallDay, type HallDay } from "./map";
 import { businessDate } from "./time";
 import { randomUuid } from "./uuid";
 import { createValueStore, type ValueStore } from "./value-store";
@@ -37,6 +38,10 @@ const RANGE_DEBOUNCE_MS = 800;
  * поменялось). Поэтому события канала и свои команды кэш не сбрасывают.
  */
 const CACHE_MS = 120_000;
+/** Чтение дня без ответа — сбой. */
+const LOAD_TIMEOUT_MS = 12_000;
+/** Сколько кнопка ждёт перечитывания после записанной команды. */
+const APPLY_WAIT_MS = 6_000;
 /** Больше дней в кэше не держим: листать месяц стрелками — не повод копить память. */
 const CACHE_MAX = 14;
 
@@ -181,7 +186,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
     const wanted = dateRef.current;
     const id = ++seq.current;
     try {
-      const next = unwrapAction(await loadHallDay(wanted));
+      // Зависший ответ иначе держал бы все следующие чтения и кнопки: плашка «не удалось
+      // обновить», следующее чтение — по расписанию.
+      const next = unwrapAction(await within(loadHallDay(wanted), LOAD_TIMEOUT_MS));
       if (id !== seq.current || wanted !== dateRef.current) return;
       // Активное заведение сервер берёт из профиля: сменили в другой вкладке — день
       // чужого заведения под каналом и столами этого не показываем.
@@ -248,7 +255,8 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
       throw new Error(result.error);
     }
     if (changesHallRange({ kind: "command" })) markRange();
-    await refresh();
+    // Команда уже записана: кнопка не ждёт перечитывания дольше нескольких секунд.
+    await within(refresh(), APPLY_WAIT_MS).catch(() => {});
     return result.data;
   }, [refresh, markRange]);
 
@@ -298,8 +306,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
           if (error || !data) return;
           const next = mapHallDay(data);
           if (!next.venueId || next.venueId === venueId) {
-            remember(next);
-            snapshot(next, Date.now());
+            const full = keepGuestExtras(cache.current.get(d)?.day, next);
+            remember(full);
+            snapshot(full, Date.now());
           }
         }).catch(() => {});
       }
@@ -324,8 +333,9 @@ export function useHallDay(initial: HallDay, date: string | null, venueId: strin
           if (error || !data) return;
           const next = mapHallDay(data);
           if (next.venueId && next.venueId !== venueId) return;
-          remember(next);
-          snapshot(next, Date.now());
+          const full = keepGuestExtras(cache.current.get(d)?.day, next);
+          remember(full);
+          snapshot(full, Date.now());
         }).catch(() => {});
       }
     };

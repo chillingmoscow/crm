@@ -283,6 +283,14 @@ export function HallClient({
     setNav((n) => ({ ...n, date: value }));
     writeParams({ date: value });
   }, [today, writeParams]);
+  // Выбранный день стал сегодняшним (наступило утро) — экран снова идёт за «сегодня»: иначе
+  // оставленная дата через сутки показывала бы прошедший день.
+  const lastToday = useRef(today);
+  useEffect(() => {
+    if (lastToday.current === today) return;
+    lastToday.current = today;
+    if (date === today) goToDay(null);
+  }, [today, date, goToDay]);
   // Выбрать день: период, если был, закрывается — на экране один день.
   const setDate = useCallback((next: string | null) => {
     const value = next === null || next === today ? null : next;
@@ -389,6 +397,7 @@ export function HallClient({
     setPendingRun(null);
     const found = day.reservations.find((r) => r.id === pendingRun.id);
     if (found) pendingRun.run(found, found.tableIds.flatMap((tid) => day.tables.filter((t) => t.id === tid)));
+    else toast.info("Резерв уже изменили — посмотрите его ещё раз");
   }, [pendingRun, date, today, live.loading, day.businessDate, day.reservations, day.tables]);
   const selectedReservationId = selectedId && day.reservations.some((r) => r.id === selectedId) ? selectedId : null;
   // Бронь ушла из дня (перенесли на другой день, удалили) — выбор снимается совсем:

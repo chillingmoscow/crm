@@ -268,6 +268,16 @@ export function withGuestExtras(day: HallDay, extras: GuestExtras): HallDay {
   return { ...day, reservations: day.reservations.map(add), carryOver: day.carryOver.map(add) };
 }
 
+/** Фоновая копия дня читается без фото и прошлых визитов — берём их из прежней копии. */
+export function keepGuestExtras(prev: HallDay | undefined, next: HallDay): HallDay {
+  if (!prev) return next;
+  const extras = new Map<string, GuestExtras extends ReadonlyMap<string, infer V> ? V : never>();
+  for (const { guest } of [...prev.reservations, ...prev.carryOver]) {
+    if (guest) extras.set(guest.id, { photoUrl: guest.photoUrl, lastVisit: guest.lastVisit, usualTime: guest.usualTime, friendIds: guest.friendIds });
+  }
+  return withGuestExtras(next, extras);
+}
+
 export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | null {
   const base = mapGuest(raw, canSeeDetails);
   if (!base) return null;

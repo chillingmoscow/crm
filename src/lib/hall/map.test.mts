@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayGuestIds, guestBriefLines, guestVisitsText, hallGuestStatus, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
+import { dayGuestIds, guestBriefLines, guestVisitsText, hallGuestStatus, keepGuestExtras, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -256,4 +256,11 @@ test("guestBriefLines: favourite tables come from the favourites list, each fact
   // Только категории — без «Обычно»: категории видны в карточке гостя.
   assert.deepEqual(guestBriefLines({ items: [], loves: ["Чай"] }), []);
   assert.deepEqual(guestBriefLines(undefined), []);
+});
+
+test("keepGuestExtras: фоновая копия дня без фото не стирает уже загруженные", () => {
+  const day2 = mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}))]));
+  const full = withGuestExtras(day2, new Map([[day2.reservations[0]!.guest!.id, { photoUrl: "/p", lastVisit: null, usualTime: "19:00", friendIds: ["x"] }]]));
+  assert.equal(keepGuestExtras(full, day2).reservations[0]!.guest!.photoUrl, "/p");
+  assert.equal(keepGuestExtras(undefined, day2), day2);
 });

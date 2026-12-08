@@ -15,6 +15,7 @@ import {
 } from "@/lib/hall/booking";
 import { eventTermsInput, isEvent } from "@/lib/hall/event";
 import { hookahMixError } from "@/lib/hall/hookah";
+import { liveRevision } from "@/lib/hall/live-reservation";
 import { depositFor } from "@/lib/hall/deposit";
 import { dayOccupancy, type HallDay } from "@/lib/hall/map";
 import { dayMinutesToIso, formatClock, formatDuration } from "@/lib/hall/time";
@@ -323,7 +324,7 @@ export function BookingDrawer({ open, prefill, onClose }: { open: boolean; prefi
     setPending(true);
     setError(null);
     try {
-      let revision = created.revision;
+      let revision = liveRevision(hall.occupancy, created);
       if (Object.keys(input).length && sentDetails.current !== detailsJson) {
         const key = `details:${created.id}:${revision}:${detailsJson}`;
         const res = await hall.apply(await reservationCommand("details", {

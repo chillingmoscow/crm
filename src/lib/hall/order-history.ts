@@ -91,3 +91,45 @@ export async function allHistoryEvents(read: (start: number) => Promise<unknown>
   }
   return all;
 }
+
+export type PendingNumber = { venueId: string; number: string; again?: boolean };
+
+/**
+ * Прочитать истории ожидающих номеров. `record(…, null)` — попытка засчитывается номеру, поэтому
+ * только когда спрашивали именно его: бэк-офис не пустил или не отдал список (`unavailable`) и
+ * 429 (`limited`) номерам ничего не пишут.
+ */
+export async function readPendingHistories(o: {
+  pending: readonly PendingNumber[];
+  limit: number;
+  open: () => { orders: () => Promise<unknown>; history: (id: number, start: number) => Promise<unknown> };
+  record: (p: PendingNumber, events: OrderEvent[] | null) => Promise<void>;
+  isRateLimit: (e: unknown) => boolean;
+  warn: (text: string) => void;
+}): Promise<"done" | "limited" | "unavailable"> {
+  let source: ReturnType<typeof o.open>;
+  let ids: Map<string, number> | null;
+  try {
+    source = o.open();
+    ids = backOrderIds(await source.orders());
+  } catch (e) {
+    if (o.isRateLimit(e)) return "limited";
+    ids = null;
+  }
+  if (!ids) {
+    o.warn("бэк-офис не отдал открытые заказы");
+    return "unavailable";
+  }
+  for (const p of o.pending.slice(0, o.limit)) {
+    let events: OrderEvent[] | null = null;
+    try {
+      const id = ids.get(p.number);
+      if (id !== undefined) events = await allHistoryEvents((start) => source.history(id, start));
+    } catch (e) {
+      if (o.isRateLimit(e)) return "limited";
+      o.warn("история заказа не прочитана");
+    }
+    await o.record(p, events);
+  }
+  return "done";
+}

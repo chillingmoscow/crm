@@ -5,6 +5,7 @@ import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, ReceiptText, Searc
 import { PartySizeInput } from "@/components/crm/party-size-input";
 import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import { cashWalkInsAt, checksText } from "@/lib/hall/cash-seating";
+import { checksCount } from "@/lib/hall/open-orders";
 import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
@@ -268,7 +269,7 @@ export function SeatPopover({
           <div className="flex flex-col gap-2">
             <Note warn icon={<ReceiptText />}>
               Касса уже записала здесь гостей с {formatClock(Math.min(...cashHere.map((r) => r.arrivedMin ?? r.startMin)))}
-              {cashChecks.length ? `, ${checksText(cashChecks.length, cashChecks.reduce((sum, o) => sum + o.total, 0))}` : ""}. Это они же?
+              {cashChecks.length ? `, ${checksText(checksCount(cashChecks), cashChecks.reduce((sum, o) => sum + o.total, 0))}` : ""}. Это они же?
             </Note>
             <SegmentSwitch
               ariaLabel="Это они же?"

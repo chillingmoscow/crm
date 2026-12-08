@@ -92,7 +92,7 @@ export function trustOpenOrders(p: { elapsedMs: number; count: number }): boolea
 }
 
 /** «17:42» в поясе заведения. */
-function clockIn(at: Date, tz: string): string {
+export function clockIn(at: Date, tz: string): string {
   return new Intl.DateTimeFormat("ru-RU", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
 }
 

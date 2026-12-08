@@ -3,11 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Armchair, CalendarPlus, RotateCcw } from "lucide-react";
-import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard, type TableCardModel } from "@/lib/hall/card";
 import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
-import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { hallGroups } from "@/lib/hall/overview";
 import { hookahCardFor } from "@/lib/hall/hookah";
 import { passPlates, showPassReminder } from "@/lib/hall/pass";
@@ -116,14 +114,6 @@ export function TablesView() {
     return out;
   }, [groups, drag.occupancy, nowMin, isToday, isPast, hall.cashier]);
 
-  // «Разместить» за стол «Занят по кассе» — сначала вопрос (окно посадки открывается после «Посадить»).
-  const { confirm, dialog: seatConfirm } = useConfirm();
-  const openSeat = useCallback(async (t: HallTable) => {
-    const question = cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone);
-    if (question && !(await confirm({ tone: "warning", title: `Стол ${t.code} занят по кассе`, description: question, confirmLabel: "Посадить" }))) return;
-    setSeatId(t.id);
-  }, [confirm, hall.cashier, hall.day.timezone]);
-
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
     // Из подбора — с его условиями: время, гости, продолжительность, PlayStation, VIP.
@@ -229,7 +219,7 @@ export function TablesView() {
                   flash={hall.flash?.tableId === t.id ? hall.flash.tone : null}
                   selected={interactive && isToday && seatId === t.id}
                   arriving={model.main !== null && arriving.has(model.main.id)}
-                  onSeat={() => void openSeat(t)}
+                  onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
                   onArrive={(r) => void arrive(r, tablesOf(r, t))}
                   onOpen={(r) => hall.selectReservation(r.id)}
@@ -254,6 +244,8 @@ export function TablesView() {
                   key={t.id}
                   table={t}
                   open={interactive && isToday && seatId === t.id}
+                  // Окно с заказом кассы высокое: сбоку от стола ему хватает всей высоты экрана.
+                  side={model.kind === "cashier" ? "right" : "bottom"}
                   onOpenChange={(open) => setSeatId(open ? t.id : null)}
                   style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
@@ -261,7 +253,7 @@ export function TablesView() {
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
                   // Правая кнопка — те же действия, что на карточке и в мини-карточке резерва.
                   onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free" || model.kind === "cashier"
-                    ? freeTableMenu({ isToday, onSeat: () => void openSeat(t), onBook: () => book(t) })
+                    ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
                     : model.kind === "closed"
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
@@ -299,7 +291,6 @@ export function TablesView() {
       ))}
       <LateArrivalDialog ask={lateAsk} />
       {cashierDialog}
-      {seatConfirm}
       {pointer.element}
       {drag.dialog}
     </div>
@@ -310,6 +301,7 @@ export function TablesView() {
 function SeatAnchor({
   table,
   open,
+  side,
   onOpenChange,
   style,
   defaultParty,
@@ -321,6 +313,7 @@ function SeatAnchor({
 }: {
   table: HallTable;
   open: boolean;
+  side: "bottom" | "right";
   onOpenChange: (open: boolean) => void;
   style: CSSProperties;
   defaultParty: number;
@@ -347,7 +340,7 @@ function SeatAnchor({
         {children}
       </PopoverAnchor>
       <PopoverContent
-        side="bottom"
+        side={side}
         align="center"
         sideOffset={8}
         collisionPadding={12}

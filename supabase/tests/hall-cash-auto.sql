@@ -439,4 +439,55 @@ declare r uuid;r2 uuid;x public.reservations;n integer;va uuid:=current_setting(
  -- Старого правила «ушли ли чеки» в базе не осталось.
  perform pg_temp.eq((select count(*)::integer from pg_proc where prosrc like '%crm_hall_checks_gone%'),0,'33: старый помощник');
 end $$;
+-- «Вернуть за стол» (513): стол закрыли человеком, а чек на кассе открыт.
+create function pg_temp.back(rid uuid,rev integer default null) returns jsonb language sql as $f$
+ select public.crm_hall_cash_return(current_setting('test.va')::uuid,rid,coalesce(rev,(select revision from public.reservations where id=rid)));
+$f$;
+do $$
+declare r uuid;r2 uuid;x public.reservations;n integer;begin
+ -- 34. Вернули тех же гостей; повтор не меняет ничего; расчёт на кассе снова закрывает стол сам.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A30',-5);
+ perform pg_temp.run('{"A30":[["BA1",3]]}');
+ perform pg_temp.cmd('finish',r);
+ n:=(pg_temp.res_row(r)).revision;
+ perform pg_temp.eq(pg_temp.order_res('A30'),r::text,'34: чек числится за закрытыми');
+ perform pg_temp.run('{"A30":[["BA1",3]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','34: касса сама не открывает закрытое человеком');
+ perform pg_temp.back(r);x:=pg_temp.res_row(r);
+ perform pg_temp.eq(x.state,'seated','34: снова за столом');
+ perform pg_temp.eq(x.finished_at is null,true,'34: без времени ухода');
+ perform pg_temp.eq(x.revision,n+1,'34: ревизия');
+ perform pg_temp.eq(pg_temp.links(r),1,'34: чек их');
+ perform pg_temp.eq((select count(*)::integer from public.audit_logs where entity_id=r and action_code='crm.reservation.reverted'
+   and details->>'reverted'='finish' and details->>'fromCash'='false' and user_id is not null),1,'34: журнал от человека');
+ perform pg_temp.back(r,n);
+ perform pg_temp.eq((pg_temp.res_row(r)).revision,n+1,'34: повтор после потерянного ответа');
+ perform pg_temp.run('{"A30":[["BA1",3]]}');
+ perform pg_temp.eq(pg_temp.one('A30'),r,'34: опрос оставляет за столом');
+ perform pg_temp.run('{}');perform pg_temp.run('{}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','34: расчёт закрывает');
+
+ -- 35. Чек уже ушёл с кассы — возвращать некого; чужая версия и ждущий резерв — отказ.
+ perform pg_temp.fails(format('select pg_temp.back(%L)',r),'Чек на кассе уже закрыт');
+ perform pg_temp.fails(format('select pg_temp.back(%L,1)',r),'Резерв уже изменился');
+ r2:=pg_temp.book('A31',60);
+ perform pg_temp.fails(format('select pg_temp.back(%L)',r2),'Стол этим гостям не закрывали');
+
+ -- 36. Чек открыт при компании, но в посадку не записан: возврат забирает и его.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A32',-5);
+ perform pg_temp.run('{"A32":[["BB1",3]]}');
+ delete from private.crm_reservation_orders where reservation_id=r;
+ perform pg_temp.cmd('finish',r);
+ perform pg_temp.eq(pg_temp.order_res('A32'),r::text,'36: зал показывает их');
+ perform pg_temp.back(r);
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','36: вернулись');
+ perform pg_temp.eq(pg_temp.links(r),1,'36: чек записан');
+
+ -- 37. Права: только вошедший в приложение.
+ perform pg_temp.eq(has_function_privilege('authenticated','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),true,'37: authenticated');
+ perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),false,'37: anon');
+ perform pg_temp.eq(has_function_privilege('service_role','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),false,'37: service_role');
+end $$;
 rollback;

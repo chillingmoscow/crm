@@ -57,7 +57,7 @@ create function pg_temp.seat(rq uuid,tcode text,opened text[],extra jsonb defaul
  select public.crm_hall_cash_seat(current_setting('test.va')::uuid,rq,
   jsonb_build_object('tableId',pg_temp.tbl(tcode),'openedAt',to_jsonb(opened),'partySize',3,'durationMin',120)||extra);
 $f$;
-create function pg_temp.day() returns jsonb language sql as $f$ select public.crm_hall_day(current_setting('test.va')::uuid,pg_temp.d(0)) $f$;
+create function pg_temp.day() returns jsonb language sql as $f$ select public.crm_hall_day(current_setting('test.va')::uuid,private.crm_venue_today(current_setting('test.va')::uuid)) $f$;
 create function pg_temp.order_res(tcode text) returns text language sql as $f$
  select o->>'reservationId' from jsonb_array_elements(pg_temp.day()->'openOrders')o where o->>'tableId'=pg_temp.tbl(tcode)::text limit 1;
 $f$;
@@ -95,7 +95,7 @@ declare va uuid:=current_setting('test.va')::uuid;o1 text;o2 text;o3 text;rq uui
  if again->>'id'<>res->>'id' then raise exception 'FAIL repeat: %',again;end if;
  again:=pg_temp.seat(rq,'CS1',array[o1,o2],'{"partySize":5}');
  if not coalesce((again->>'repeated')::boolean,false) or again->>'id'<>res->>'id' then raise exception 'FAIL changed repeat: %',again;end if;
- perform pg_temp.fails(format('select pg_temp.seat(gen_random_uuid(),''CS1'',array[%L])',o1),'Этот чек уже записан');
+ perform pg_temp.fails(format('select pg_temp.seat(gen_random_uuid(),''CS1'',array[%L,%L])',o1,o2),'хотя бы один чек');
  perform pg_temp.fails(format('select pg_temp.seat(gen_random_uuid(),''CS2'',array[%L])',o1),'Чек на кассе уже закрыт');
  if pg_temp.order_res('CS1')<>rid::text then raise exception 'FAIL order is not linked in the day';end if;
  if not exists(select 1 from jsonb_array_elements(pg_temp.day()->'reservations')r where r->>'id'=rid::text and(r->>'fromCash')::boolean) then raise exception 'FAIL fromCash';end if;

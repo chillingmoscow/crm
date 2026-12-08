@@ -283,9 +283,26 @@ test("разбор забытого резерва по кассе и испра
   }
 });
 
-test("посадка по кассе — так и пишем", () => {
+test("касса ведёт столы сама (512) — фразы без «посадил(а)»: пользователя у записи нет", () => {
+  const text = (code: string, d: Record<string, unknown>) =>
+    reservationPhrase(`crm.reservation.${code}`, { fromCash: true, tables: ["2"], ...d }).text;
+  assert.equal(text("seated", { walkIn: true }), "гости посажены по кассе за стол 2");
+  assert.equal(text("seated", {}), "гости по резерву пришли по кассе за стол 2");
+  assert.equal(text("finished", {}), "стол 2 закрыт по кассе: гости рассчитались");
+  assert.equal(text("reverted", { reverted: "seat" }), "приход по кассе отменён: заказ удалён сразу после открытия");
+  assert.equal(text("reverted", { reverted: "finish" }), "гости снова за столом 2: чек на кассе не закрыт");
+  const deleted = reservationPhrase("crm.reservation.deleted", { fromCash: true, tables: ["2"], reason: "Заказ на кассе удалён сразу после открытия" });
+  assert.equal(deleted.text, "посадка удалена по кассе");
+  assert.ok(deleted.lines.includes("Причина: Заказ на кассе удалён сразу после открытия"));
+});
+
+test("откаты автоматики человеком: «Это другие гости» и «Это они»", () => {
   assert.equal(
-    reservationPhrase("crm.reservation.seated", { action: "walk_in", walkIn: true, fromCash: true, tables: ["2"] }).text,
-    "посадил(а) гостей по кассе за стол 2",
+    reservationPhrase("crm.reservation.reverted", { fromCash: true, reverted: "seat", otherGuests: true, tables: ["2"] }).text,
+    "отметил(а), что за столом 2 другие гости: резерв снова ждёт",
+  );
+  assert.equal(
+    reservationPhrase("crm.reservation.updated", { fromCash: true, action: "merge", tables: ["2"] }).text,
+    "объединил(а) гостей с посадкой по кассе за столом 2",
   );
 });

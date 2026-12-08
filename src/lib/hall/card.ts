@@ -1,5 +1,4 @@
-import { CASH_ROW_PREFIX } from "./cash-seating.ts";
-import type { HallOpenOrder } from "./open-orders.ts";
+import type { TableOrders } from "./open-orders.ts";
 import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
@@ -72,7 +71,7 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
    */
   gapMin: number | null;
   /** Открытый заказ Quick Resto на столе (сегодня); у сидящих и ждущих — только подпись. */
-  cashier: HallOpenOrder | null;
+  cashier: TableOrders | null;
 };
 
 /** Статус стола с открытым заказом на кассе и без гостей резерва. */
@@ -126,7 +125,7 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
  * дня; свободный по резервам стол с заказом — «Занят по кассе» (`kind: "cashier"`).
  */
 export function tableCard<R extends HallReservation>(
-  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false, cashier: HallOpenOrder | null = null,
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false, cashier: TableOrders | null = null,
 ): TableCardModel<R> {
   const state = tableState(t, rs, nowMin);
   const mine = rs
@@ -189,14 +188,6 @@ export function tableCard<R extends HallReservation>(
       waitText: main.state === "seated"
         ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
         : `резерв на ${formatClock(main.startMin)}`,
-    };
-  }
-
-  // Посадка по кассе (505) — просто «Сидят»: «до скольки» у неё предположение, не резерв.
-  if (current?.id.startsWith(CASH_ROW_PREFIX)) {
-    return {
-      ...base, kind: "seated", status: "seated", tone: statusTone("seated"), label: statusLabel("seated", 0),
-      main: current, following: next, timer: seatedTimer(current, nowMin),
     };
   }
 

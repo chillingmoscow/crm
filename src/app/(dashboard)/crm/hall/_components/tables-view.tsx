@@ -6,7 +6,6 @@ import { Armchair, CalendarPlus, RotateCcw } from "lucide-react";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard, type TableCardModel } from "@/lib/hall/card";
-import { isCashRow } from "@/lib/hall/cash-seating";
 import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { hallGroups } from "@/lib/hall/overview";
@@ -94,8 +93,8 @@ export function TablesView() {
   // Подсветка стола — общая (`hall.flashTable`): её ставят и действия из мини-карточки.
   const highlight = hall.flashTable;
 
-  const { arriving, arrive, decline, keepSeated, finish, lateAsk, undo, cashierDialog } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish });
+  const { arriving, arrive, finish, otherGuests, lateAsk, undo, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests });
   /** Все столы резерва (у мероприятия их несколько), стол карточки — первым: его подсвечивают. */
   const tablesOf = (r: { tableIds: string[] }, t: HallTable) =>
     [t, ...day.tables.filter((x) => x.id !== t.id && r.tableIds.includes(x.id))];
@@ -113,10 +112,9 @@ export function TablesView() {
   const { isPast } = hall;
   const models = useMemo(() => {
     const out = new Map<string, TableCardModel<HallDayReservation>>();
-    const rows = [...drag.occupancy, ...hall.cash];
-    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, rows, nowMin, isToday, isPast, hall.cashier.get(t.id) ?? null));
+    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, drag.occupancy, nowMin, isToday, isPast, hall.cashier.get(t.id) ?? null));
     return out;
-  }, [groups, drag.occupancy, hall.cash, nowMin, isToday, isPast, hall.cashier]);
+  }, [groups, drag.occupancy, nowMin, isToday, isPast, hall.cashier]);
 
   // «Разместить» за стол «Занят по кассе» — сначала вопрос (окно посадки открывается после «Посадить»).
   const { confirm, dialog: seatConfirm } = useConfirm();
@@ -250,12 +248,7 @@ export function TablesView() {
                   onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
                   onRowMenu={interactive ? (e, r) => pointer.open(e, menuOf(r, tablesOf(r, t))) : undefined}
                   variant={hall.cardVariant}
-                  // Несохранённую посадку по кассе не перетащить: пересадка — из её панели.
-                  drag={drag.cardDrag(t, model.main && isCashRow(model.main) ? { ...model, main: null } : model)}
-                  match={model.main ? hall.matches.get(model.main.id) ?? null : null}
-                  onDecline={(r) => void decline(r)}
-                  onClose={(r) => void finish(r, tablesOf(r, t))}
-                  onKeep={(r) => void keepSeated(r)}
+                  drag={drag.cardDrag(t, model)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
                   pass={pass}
@@ -285,16 +278,15 @@ export function TablesView() {
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
                         ...(model.main ? menuOf(model.main, tablesOf(model.main, t)) : []),
-                        // После «Нет» стол занят по кассе, а ждущий резерв — действиями отсюда.
-                        ...(model.main && isCashRow(model.main) && model.following?.state === "booked"
+                        // За столом посадка по кассе, а резерв ещё ждут — его действия тоже отсюда.
+                        ...(model.main?.cash?.kind === "walk_in" && model.following?.state === "booked"
                           ? menuOf(model.following, tablesOf(model.following, t))
                             .filter((a) => a.label === "Открыть" || a.label === "Пришли" || a.label === "Не пришли")
                             .map((a, n) => ({ ...a, label: `${a.label}: резерв ${formatClock(model.following!.startMin)}`, separatorBefore: n === 0 }))
                           : []),
                         // Занят или ждёт гостей — подсадить ещё компанию (499).
                         ...(isToday
-                          ? [{ label: "Разместить ещё гостей", icon: <Armchair />, // Гости по кассе сначала записываются — иначе вторая компания встала бы вместо них.
-                            onSelect: () => (model.main && isCashRow(model.main) ? hall.openCash(t.id, "add") : setSeatId(t.id)), separatorBefore: true }]
+                          ? [{ label: "Разместить ещё гостей", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
                           : []),
                         // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
                         {

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { formatTimer } from "@/lib/hall/card";
-import { cashTotalText, isCashRow } from "@/lib/hall/cash-seating";
+import { checksText } from "@/lib/hall/cash-seating";
 import { shiftDayMinutes } from "@/lib/hall/booking";
 import { guestVisitsText, type HallDayReservation } from "@/lib/hall/map";
 import { cashierText } from "@/lib/hall/open-orders";
@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
-import { EventMark, GuestAvatar, GuestMarks, NO_GUEST } from "./table-card";
+import { EventMark, GuestAvatar, GuestMarks, noGuestText } from "./table-card";
 import { isEvent } from "@/lib/hall/event";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useGuestPrefetch } from "./use-guest-prefetch";
@@ -76,19 +76,11 @@ type ListActions = {
   /** Ширина экрана позволяет действия (≥ 768px, после гидратации). */
   wide: boolean;
   canAct: boolean;
-  /** Брони, у которых сейчас идёт «Пришли». */
-  arriving: ReadonlySet<string>;
   tablesOf: (r: HallDayReservation) => HallTable[];
   /** Действия строки — те же, что по правой кнопке. */
   menuFor: (r: ListRow) => TableRowMenuAction[];
   /** Резервы той же даты — для «Заканчивают» в статусе. */
   sameDay: (r: ListRow) => HallDayReservation[];
-  /** «Это он?» — «Да, пришёл» и «Нет». */
-  arrive: (r: HallDayReservation) => void;
-  decline: (r: HallDayReservation) => void;
-  /** «Стол рассчитан» — «Закрыть стол» и «Ещё сидят». */
-  close: (r: HallDayReservation) => void;
-  keep: (r: HallDayReservation) => void;
 };
 
 /**
@@ -117,7 +109,7 @@ function TimeCell({ r }: { r: ListRow }) {
     <button
       type="button"
       className="rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={`Резерв на ${formatClock(r.startMin)}: ${r.guest?.name ?? NO_GUEST}`}
+      aria-label={`Резерв на ${formatClock(r.startMin)}: ${r.guest?.name ?? noGuestText(r)}`}
       aria-pressed={selectedReservationId === r.id}
       onClick={() => selectReservation(r.id, undefined, r.listDate)}
     >
@@ -134,8 +126,7 @@ function GuestNameCell({ r }: { r: ListRow }) {
   const g = r.guest;
   const prefetch = useGuestPrefetch(g?.id);
   const className = cn("truncate font-medium", r.state === "cancelled" && "text-muted-foreground line-through");
-  if (isCashRow(r)) return <span className="font-medium">Гость не указан</span>;
-  if (!g || !canViewGuests) return <span className={className} data-tip={g?.name}>{g?.name ?? NO_GUEST}</span>;
+  if (!g || !canViewGuests) return <span className={className} data-tip={g?.name}>{g?.name ?? noGuestText(r)}</span>;
   return (
     <button
       type="button"
@@ -154,38 +145,31 @@ function GuestNameCell({ r }: { r: ListRow }) {
 }
 
 /**
- * Столы резерва: номера и названия. На столе ждущего или сидящего резерва открыт заказ на
- * кассе — вместо названий «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у нескольких
- * столов — с номером стола).
+ * Столы резерва: номера и названия. На столе открыт заказ на кассе — вместо названий: у
+ * сидящих «2 чека, 21 962 ₽», у ждущих «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» (у
+ * нескольких столов — с номером стола). Целиком, без обрезки.
  */
 function TablesCell({ r }: { r: ListRow }) {
   const ts = useListActions().tablesOf(r);
   const { cashier, day, today } = useHall();
   if (ts.length === 0) return <>—</>;
   const names = ts.map((t) => t.name).join(", ");
-  // Посадка по кассе — сумма под номером стола, целиком.
-  if (isCashRow(r)) {
-    return (
-      <span className="block min-w-0">
-        <span className="block font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
-        <span className="block whitespace-normal text-xs tabular-nums text-foreground/80">{cashTotalText(r.cash.total)}</span>
-      </span>
-    );
-  }
   // Открытые заказы кассы — только у сегодняшнего дня.
   const active = (r.state === "booked" || r.state === "seated") && (r.listDate ?? day.businessDate) === today;
   const orders = active ? ts.flatMap((t) => {
     const o = cashier.get(t.id);
-    return o ? [ts.length > 1 ? `${t.code}: ${cashierText(o, day.timezone)}` : cashierText(o, day.timezone)] : [];
+    if (!o) return [];
+    const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
+    return [ts.length > 1 ? `${t.code}: ${text}` : text];
   }) : [];
   const caption = orders.length ? orders.join("; ") : null;
   return (
     <span className="block min-w-0">
       <span className="block truncate font-medium tabular-nums">{ts.map((t) => t.code).join(", ")}</span>
       {caption ? (
-        <span className="flex min-w-0 items-center gap-1 text-xs text-foreground/80" data-tip={caption}>
-          <ReceiptText className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="truncate">{caption}</span>
+        <span className="flex min-w-0 items-start gap-1 text-xs tabular-nums text-foreground/80">
+          <ReceiptText className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden />
+          <span className="whitespace-normal">{caption}</span>
         </span>
       ) : (
         <span className="block truncate text-xs text-muted-foreground" data-tip={names}>{names}</span>
@@ -196,54 +180,16 @@ function TablesCell({ r }: { r: ListRow }) {
 
 /** Статус и таймер сидящих — от часов экрана (`useHall`), обновляется раз в минуту. */
 function StatusCell({ r }: { r: ListRow }) {
-  const { day, nowMin: screenNow, today, matches } = useHall();
-  const { sameDay, canAct, wide, arriving, arrive, decline, close, keep } = useListActions();
-  const match = r.state === "booked" ? matches.get(r.id) : undefined;
+  const { day, nowMin: screenNow, today } = useHall();
+  const { sameDay } = useListActions();
   // Дата строки и «сейчас» в минутах её рабочего дня (часы экрана считаются от дня на экране).
   const date = r.listDate ?? day.businessDate;
   const isToday = date === today;
   const nowMin = shiftDayMinutes(screenNow, day.businessDate, date);
   const badge = reservationBadge(r, sameDay(r), nowMin, isToday, date < today);
   const seatedNow = r.state === "seated" && isToday;
-  const over = seatedNow && !isCashRow(r) && nowMin > r.startMin + r.durationMin;
+  const over = seatedNow && nowMin > r.startMin + r.durationMin;
   const elapsed = formatTimer(nowMin - (r.arrivedMin ?? r.startMin));
-  // В списке за период заказы кассы не перечитываются — вопрос мог бы устареть.
-  if (seatedNow && r.paid && r.listDate === undefined) {
-    return (
-      <span className="block min-w-0 whitespace-normal" onClick={(e) => e.stopPropagation()}>
-        <span className="block text-[13px] font-medium leading-snug">Стол рассчитан. Закрыть?</span>
-        {canAct && wide && (
-          <span className="mt-1 flex flex-wrap gap-1">
-            <Button size="sm" variant="outline" className="h-7" status={arriving.has(r.id) ? "pending" : undefined} onClick={() => close(r)}>
-              Закрыть стол
-            </Button>
-            <Button size="sm" variant="ghost" className="h-7" disabled={arriving.has(r.id)} onClick={() => keep(r)}>
-              Ещё сидят
-            </Button>
-          </span>
-        )}
-      </span>
-    );
-  }
-  if (match) {
-    return (
-      <span className="block min-w-0 whitespace-normal" onClick={(e) => e.stopPropagation()}>
-        <span className="block text-[13px] font-medium leading-snug">
-          На кассе открыт заказ{match.openedMin === null ? "" : ` в ${formatClock(match.openedMin)}`}. Это он?
-        </span>
-        {canAct && wide && (
-          <span className="mt-1 flex flex-wrap gap-1">
-            <Button size="sm" variant="outline" className="h-7" status={arriving.has(r.id) ? "pending" : undefined} onClick={() => arrive(r)}>
-              Да, пришёл
-            </Button>
-            <Button size="sm" variant="ghost" className="h-7" disabled={arriving.has(r.id)} onClick={() => decline(r)}>
-              Нет
-            </Button>
-          </span>
-        )}
-      </span>
-    );
-  }
   return (
     <span className="flex min-w-0 items-center gap-2">
       <StatusBadge tone={badge.tone} className="min-w-0 truncate">{badge.label}</StatusBadge>
@@ -322,7 +268,7 @@ const COLUMN_DEFS: ColumnDef<ListRow>[] = [
     id: "party",
     header: LABELS.party,
     minSize: MIN_SIZE.party,
-    cell: ({ row }) => row.original.partySize || "—",
+    cell: ({ row }) => (row.original.cash?.guestsUnknown ? "—" : row.original.partySize),
   },
   {
     id: "tables",
@@ -341,7 +287,7 @@ const COLUMN_DEFS: ColumnDef<ListRow>[] = [
     header: LABELS.channel,
     minSize: MIN_SIZE.channel,
     cell: ({ row }) => {
-      const c = isCashRow(row.original) ? { label: "Касса", icon: <ReceiptText /> } : CHANNEL[row.original.channel] ?? CHANNEL.call;
+      const c = row.original.cash?.kind === "walk_in" ? { label: "Касса", icon: <ReceiptText /> } : CHANNEL[row.original.channel] ?? CHANNEL.call;
       return (
         <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0">
           {c.icon}
@@ -388,8 +334,8 @@ export function ReservationsView() {
   const { scope, day, today, isToday, isPast, selectedReservationId, selectReservation, period, periodState, hallIds } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arriving, arrive, decline, keepSeated, finish, lateAsk, cashierDialog } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish });
+  const { arrive, finish, otherGuests, lateAsk, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests });
   const pointer = usePointerMenu();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
 
@@ -408,13 +354,10 @@ export function ReservationsView() {
   const { showDone, setShowDone } = hall;
   const all = useMemo<ListRow[]>(
     () => {
-      if (!period) return reservationRows([...scope.reservations, ...hall.cash]);
-      const rows: ListRow[] = periodRows(periodState.data, day, period, hallIds);
-      // Посадки по кассе есть только у сегодняшнего дня.
-      return period.from <= today && today <= period.to ? [...rows, ...hall.cash.map((r) => ({ ...r, listDate: today }))]
-        .sort((a, b) => (a.listDate ?? "").localeCompare(b.listDate ?? "")) : rows;
+      if (!period) return reservationRows(scope.reservations);
+      return periodRows(periodState.data, day, period, hallIds);
     },
-    [period, periodState.data, day, hallIds, scope.reservations, hall.cash, today],
+    [period, periodState.data, day, hallIds, scope.reservations],
   );
   // Завершённые и отменённые скрыты, пока их не включили (один день и период — одно правило).
   const base = useMemo(() => listVisible(all, showDone), [all, showDone]);
@@ -438,13 +381,9 @@ export function ReservationsView() {
   const menuFor = useCallback((r: ListRow) => menuOf(r, tablesOf(r), r.listDate), [menuOf, tablesOf]);
   const actions = useMemo<ListActions>(
     () => ({
-      wide, canAct, arriving, tablesOf, menuFor, sameDay,
-      arrive: (r: HallDayReservation) => void arrive(r, tablesOf(r), undefined, true),
-      decline: (r: HallDayReservation) => void decline(r),
-      close: (r: HallDayReservation) => void finish(r, tablesOf(r)),
-      keep: (r: HallDayReservation) => void keepSeated(r),
+      wide, canAct, tablesOf, menuFor, sameDay,
     }),
-    [wide, canAct, arriving, tablesOf, menuFor, sameDay, arrive, decline, finish, keepSeated],
+    [wide, canAct, tablesOf, menuFor, sameDay],
   );
 
   const rowSelection = useMemo<RowSelectionState>(
@@ -586,7 +525,7 @@ function sortWithinGroups<R extends HallDayReservation>(
       case "party": return r.partySize;
       case "tables": return tablesOf(r).map((t) => t.code).join(", ");
       case "status": return statusOf(r);
-      case "channel": return isCashRow(r) ? "Касса" : CHANNEL[r.channel]?.label ?? "";
+      case "channel": return r.cash?.kind === "walk_in" ? "Касса" : CHANNEL[r.channel]?.label ?? "";
       default: return 0;
     }
   };

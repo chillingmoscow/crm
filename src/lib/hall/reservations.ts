@@ -1,4 +1,3 @@
-import { CASH_ROW_PREFIX } from "./cash-seating.ts";
 import { statusLabel, statusTone, reservationStatus } from "./status.ts";
 import type { HallReservation, StatusTone } from "./types.ts";
 
@@ -85,7 +84,7 @@ export function reservationBadge(
     case "cancelled": return { label: "Отменена", tone: "neutral" };
     case "no_show": return { label: r.cashResolved ? "Не пришли (автоматически)" : "Не пришли", tone: "neutral" };
     case "seated": {
-      if (!isToday || r.id.startsWith(CASH_ROW_PREFIX)) return { label: statusLabel("seated", 0), tone: statusTone("seated") };
+      if (!isToday) return { label: statusLabel("seated", 0), tone: statusTone("seated") };
       // «Заканчивают» — только если за этими столами дальше есть бронь (как на карточке).
       const hasNext = rs.some((o) =>
         o.id !== r.id && o.state === "booked" && o.startMin >= r.startMin

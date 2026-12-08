@@ -108,7 +108,8 @@ declare r1 uuid;r2 uuid;res jsonb;begin
  r1:=pg_temp.sit('CS1');
  res:=pg_temp.poll('{"CS1":["A1",10]}');
  perform pg_temp.eq(jsonb_array_length(res->'pending')::text,'1','новый номер ждёт истории');
- perform pg_temp.eq((select count(*)::text from private.crm_reservation_orders where reservation_id=r1),'0','до истории не привязываем');
+ -- 512: новый для опроса чек ждёт историю, даже если открыт давно (мог переехать).
+ perform pg_temp.eq((select count(*)::text from private.crm_reservation_orders where reservation_id=r1),'0','ждёт историю');
  perform pg_temp.eq(pg_temp.hist('A1',null),'none','обычный заказ');
  perform pg_temp.poll('{"CS1":["A1",10]}');
  perform pg_temp.eq((select count(*)::text from private.crm_reservation_orders where reservation_id=r1),'1','автопривязка');
@@ -168,13 +169,13 @@ declare r uuid;r2 uuid;begin
  update public.reservations set state='finished',finished_at=now() where id=r;
  perform pg_temp.poll('{"CS2":["T2",5]}');
  perform pg_temp.eq(pg_temp.links(r2),'0','чек ушедших');
- -- Перенесённый, но не переехавший чек не записывается за теми, кто сидит на новом столе.
+ -- 512: перенесённая часть гостей села к тем, кто на новом столе, — все чеки стола одна компания.
  perform pg_temp.reset();
  r:=pg_temp.sit('CS3');
  perform pg_temp.poll('{"CS1":["P1",5],"CS3":["P3",1]}');
  perform pg_temp.eq(pg_temp.hist('P3','P1'),'partial','часть гостей на занятый стол');
  perform pg_temp.poll('{"CS1":["P1",5],"CS3":["P3",1]}');
- perform pg_temp.eq(pg_temp.links(r),'0','перенесённый чек');
+ perform pg_temp.eq(pg_temp.links(r),'1','перенесённый чек');
  -- Историю так и не прочитали — тоже не привязываем.
  perform pg_temp.reset();
  r:=pg_temp.sit('CS4');

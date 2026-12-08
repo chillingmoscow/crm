@@ -99,7 +99,7 @@ test("tableOrders: one entry per table, several orders — sum and the earliest"
     { tableId: "b", orderId: 3, openedAt: "2026-12-01T14:30:00Z", openedMin: 1050, total: 700, guests: 3, waiter: null },
   ]);
   assert.equal(m.size, 2);
-  assert.deepEqual(m.get("a"), { tableId: "a", orderId: 1, openedAt: "2026-12-01T14:00:00Z", openedMin: 1020, total: 1500, guests: 3, waiter: "Лена" });
+  assert.deepEqual(m.get("a"), { tableId: "a", orderId: 1, openedAt: "2026-12-01T14:00:00Z", openedMin: 1020, total: 1500, guests: 3, waiter: "Лена", count: 2 });
   assert.equal(m.get("b")?.total, 700);
 });
 

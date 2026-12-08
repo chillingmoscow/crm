@@ -36,6 +36,9 @@ export type HallOpenOrder = {
   reservationId?: string | null;
 };
 
+/** Все открытые заказы стола одной записью (`tableOrders`). */
+export type TableOrders = HallOpenOrder & { count: number };
+
 /** Ответ дольше этого — не верим ему (прод 01.12.2026: ~15 с с пустым списком при открытых заказах). */
 export const OPEN_ORDERS_SLOW_MS = 10_000;
 /** Пустой список, пришедший дольше этого, — не верим. */
@@ -94,9 +97,9 @@ function clockIn(at: Date, tz: string): string {
 }
 
 /** «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42»; гостей на кассе не указали — без них. */
-export function cashierText(o: { total: number; guests: number; openedAt: string }, tz: string): string {
+export function cashierText(o: { total: number; guests: number; openedAt: string; count?: number }, tz: string): string {
   const money = `${new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Math.round(o.total))} ₽`;
-  const parts = ["Занят по кассе", money];
+  const parts = ["Занят по кассе", ...((o.count ?? 1) > 1 ? [countRu(o.count!, "чек", "чека", "чеков")] : []), money];
   if (o.guests > 0) parts.push(countRu(o.guests, "гость", "гостя", "гостей"));
   parts.push(`с ${clockIn(new Date(o.openedAt), tz)}`);
   return parts.join(" · ");
@@ -114,12 +117,14 @@ export function ordersDownText(since: string | null, now: Date, tz: string): str
  * Заказы по столам: на столе несколько заказов — одна запись с суммой остатков и гостей,
  * временем и официантом самого раннего.
  */
-export function tableOrders(orders: readonly HallOpenOrder[]): Map<string, HallOpenOrder> {
-  const out = new Map<string, HallOpenOrder>();
+export function tableOrders(orders: readonly HallOpenOrder[]): Map<string, TableOrders> {
+  const out = new Map<string, TableOrders>();
   const sorted = [...orders].sort((a, b) => Date.parse(a.openedAt) - Date.parse(b.openedAt));
   for (const o of sorted) {
     const prev = out.get(o.tableId);
-    out.set(o.tableId, prev ? { ...prev, total: prev.total + o.total, guests: prev.guests + o.guests } : { ...o });
+    out.set(o.tableId, prev
+      ? { ...prev, total: prev.total + o.total, guests: prev.guests + o.guests, count: prev.count + 1 }
+      : { ...o, count: 1 });
   }
   return out;
 }

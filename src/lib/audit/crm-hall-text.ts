@@ -98,6 +98,13 @@ function from(list: string[]): string {
   return `со столов ${list.slice(0, -1).join(", ")} и ${list.at(-1)}`;
 }
 
+/** Творительный после «за»: «за столом 4», «за столами 4 и 5». */
+function zaSat(list: string[]): string {
+  if (list.length === 0) return "";
+  if (list.length === 1) return `за столом ${list[0]}`;
+  return `за столами ${list.slice(0, -1).join(", ")} и ${list.at(-1)}`;
+}
+
 /** «29.11» из `2026-11-29`. */
 export function dayMonth(value: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -203,8 +210,10 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: "создал(а) резерв", lines };
     }
     case "seated": {
+      // 512: касса сажает и отмечает приход сама, пользователя у записи нет — без «посадил(а)».
       if (d.fromCash === true) {
-        return { text: `посадил(а) гостей по кассе ${za(tables)}`.trim(), lines };
+        const who = d.walkIn === true ? "гости посажены" : "гости по резерву пришли";
+        return { text: `${who} по кассе ${za(tables)}`.trim(), lines };
       }
       if (d.walkIn === true) {
         return { text: `посадил(а) гостей без резерва ${za(tables)}`.trim(), lines };
@@ -235,6 +244,9 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
     }
     case "finished": {
       const what = tablesText(tables) || "стол";
+      if (d.fromCash === true) {
+        return { text: `${what} ${tables.length <= 1 ? "закрыт" : "закрыты"} по кассе: гости рассчитались`, lines };
+      }
       // Конец рабочего дня: стол закрыла фоновая задача (миграция 453), время ухода — оценка.
       if (d.auto === true) {
         const left = str(d, "left");
@@ -269,7 +281,7 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       const notes = typeof d.notes === "number" ? d.notes : 0;
       if (notes > 0) lines.push(`Удалены заметки к резерву: ${notes}`);
       if (d.guestDeleted === true) lines.push("Удалён и гость — его создал этот резерв");
-      return { text: "удалил(а) резерв", lines };
+      return { text: d.fromCash === true ? "посадка удалена по кассе" : "удалил(а) резерв", lines };
     }
     case "cash_came":
     case "cash_absent":
@@ -295,6 +307,14 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: "отметил(а) неявку по резерву", lines };
     case "reverted": {
       const what = str(d, "reverted");
+      if (d.otherGuests === true) {
+        return { text: `отметил(а), что ${zaSat(tables) || "за столом"} другие гости: резерв снова ждёт`, lines };
+      }
+      if (d.fromCash === true) {
+        // Касса закрыла стол, а чек вернулся — гости всё ещё за столом.
+        if (what === "finish") return { text: `гости снова ${zaSat(tables) || "за столом"}: чек на кассе не закрыт`, lines };
+        return { text: "приход по кассе отменён: заказ удалён сразу после открытия", lines };
+      }
       const text =
         what === "seat"
           ? "отменил(а) посадку по резерву"
@@ -319,6 +339,9 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         if (!dep || "removed" in dep) return { text: "изменил(а) депозит резерва", lines };
         lines.push(`Расчёт ${dep.calculated}${dep.reason ? ` · ${dep.reason}` : ""}`);
         return { text: `изменил(а) депозит резерва: ${dep.amount}`, lines };
+      }
+      if (action === "merge") {
+        return { text: `объединил(а) гостей с посадкой по кассе ${zaSat(tables)}`.trim(), lines };
       }
       if (action === "terms") {
         lines.push(...termsLines(d));

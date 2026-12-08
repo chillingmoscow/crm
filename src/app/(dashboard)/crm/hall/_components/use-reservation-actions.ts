@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { isCashRow } from "@/lib/hall/cash-seating";
+import { Fragment, createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
@@ -13,10 +12,11 @@ import { lateNeedsChoice } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
-import { declineOrderMatch, keepPaidTable, reservationCommand } from "./hall-actions";
+import { cashSplit, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { SeatedResult } from "./seat-popover";
 import { firstName, partyName } from "./table-card";
+import { useSameParty } from "./use-same-party";
 
 /** «Отменить» в уведомлении: база разрешает вернуть своё действие 5 минут, кнопка живёт 15 с. */
 export const UNDO_TOAST_MS = 15_000;
@@ -107,7 +107,8 @@ export function useRequestKeys(initial?: Record<string, string>) {
  * забывается. `onDone(tableId)` — подсветить стол после действия. Отказ
  * базы — уведомлением; `onError` (мини-карточка) показывает его на месте.
  * Действие возвращает true, если прошло. «Пришли» за стол, где открыт заказ на кассе
- * Quick Resto, сначала спрашивает («Всё равно посадить?») — отрисуйте `cashierDialog`.
+ * Quick Resto, сначала спрашивает («Всё равно посадить?», а за стол с посадкой, записанной
+ * кассой, — «Это они же?») — отрисуйте `cashierDialog`.
  */
 export function useReservationActions({ onDone }: { onDone?: (tableId: string) => void } = {}) {
   const hall = useHall();
@@ -121,6 +122,8 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     setArriving(new Set(inFlight.current));
   }, []);
   const { requestFor, forget } = useRequestKeys();
+  const sameParty = useSameParty();
+  const { ask: askSameParty, merge: mergeCash } = sameParty;
 
   /** «Отменить» в уведомлении: вернуть посадку, закрытие стола, отмену брони или неявку (`revert`). */
   const undo = useCallback(async (result: SeatedResult, tableId: string | null, what: UndoWhat = "seat") => {
@@ -140,8 +143,14 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [hall, onDone, requestFor, forget]);
 
-  /** Посадка брони: `late` — выбор хостес при опоздании больше 15 минут. */
-  const seat = useCallback(async (r: HallDayReservation, tables: HallTable[], onError: ((text: string) => void) | undefined, late: boolean | undefined) => {
+  /**
+   * Посадка брони: `late` — выбор хостес при опоздании больше 15 минут; `join` — посадки,
+   * записанные кассой, которые «они же» (объединяются после посадки).
+   */
+  const seat = useCallback(async (
+    r: HallDayReservation, tables: HallTable[], onError: ((text: string) => void) | undefined, late: boolean | undefined,
+    join: readonly HallDayReservation[] = [],
+  ) => {
     if (inFlight.current.has(r.id)) return false;
     track(r.id, true);
     const key = `seat:${r.id}:${r.revision}${late === undefined ? "" : `:${late}`}`;
@@ -151,13 +160,19 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
         id: r.id, revision: r.revision, request: requestFor(key), input: late === undefined ? {} : { late },
       }));
       forget(key);
+      // «Отменить» — по ревизии после объединения с посадкой кассы.
+      let done: SeatedResult = result;
+      if (join.length) {
+        const revision = await mergeCash(r.id, join);
+        if (revision !== null) done = { ...result, revision };
+      }
       if (flashId) hall.flashTable(flashId);
       onDone?.(flashId);
       // Опоздание — то, что записала база (её «сейчас»), а не часы экрана; не записано — ни слова о нём.
       const lateMin = result.lateMin ?? 0;
       toast.success(
         `${firstName(r.guest)} за ${tablesText(tables)}${lateMin > 0 ? ` · опоздание ${lateMin} мин записано в историю` : ""}`,
-        { duration: UNDO_TOAST_MS, action: { label: "Отменить", onClick: () => void undo(result, flashId) } },
+        { duration: UNDO_TOAST_MS, action: { label: "Отменить", onClick: () => void undo(done, flashId) } },
       );
       return true;
     } catch (e) {
@@ -168,7 +183,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     } finally {
       track(r.id, false);
     }
-  }, [track, hall, onDone, undo, requestFor, forget]);
+  }, [track, hall, onDone, undo, requestFor, forget, mergeCash]);
 
   // Открытый вопрос об опоздании и чем закончить ожидание `arrive`.
   const [asking, setAsking] = useState<{ r: HallDayReservation; tables: HallTable[]; onError?: (text: string) => void; lateMin: number } | null>(null);
@@ -185,8 +200,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
    */
   const { confirm, dialog: cashierDialog } = useConfirm();
   const cashierAsking = useRef(false);
-  // `matched` — «Да, пришёл» на «Это он?»: заказ на столе — этих гостей, о нём не спрашиваем.
-  const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void, matched = false) => {
+  const arrive = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
     if (inFlight.current.has(r.id) || settle.current || cashierAsking.current) return false;
     // «Сейчас» в минутах сегодняшнего дня: действие из «Списка» за период начинается на другом дне.
     const now = shiftDayMinutes(hall.nowMin, hall.day.businessDate, hall.today);
@@ -197,30 +211,36 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       else toast.error(text);
       return false;
     }
-    // Стол занят другой компанией, держит резерв или открыт заказ на кассе — посадка после «Посадить».
-    // Заказ из «Это он?» — этих гостей, откуда бы ни нажали «Пришли»: про его стол не спрашиваем,
-    // про чужие заказы на остальных столах резерва — спрашиваем.
-    const match = hall.matches.get(r.id);
-    const own = match ? hall.day.openOrders.find((o) => o.orderId === match.orderId)?.tableId : undefined;
-    const question = seatWarning(
-      tables.map((t) => sharedAt(t, hall.occupancy, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
-      matched && !own ? null : cashierSeatQuestion(
-        tables.map((t) => ({ code: t.code, order: t.id === own ? undefined : hall.cashier.get(t.id) })), hall.day.timezone,
-      ),
-    );
-    if (question) {
-      cashierAsking.current = true;
-      const ok = await confirm({ tone: "warning", ...question, confirmLabel: "Посадить" });
+    cashierAsking.current = true;
+    let join: readonly HallDayReservation[] = [];
+    try {
+      // За столом посадка, записанная кассой, — «Это они же?»; о ней дальше не спрашиваем.
+      const party = await askSameParty(tables, "Посадить", r.id);
+      if (!party) return false;
+      if (party.same) join = party.cash;
+      const asked = new Set(party.cash.map((x) => x.id));
+      const askedTables = new Set(party.cash.flatMap((x) => x.tableIds));
+      const rest = hall.occupancy.filter((x) => !asked.has(x.id));
+      // Стол занят другой компанией, держит резерв или открыт заказ на кассе — посадка после «Посадить».
+      const question = seatWarning(
+        tables.map((t) => sharedAt(t, rest, hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })),
+        cashierSeatQuestion(
+          tables.map((t) => ({ code: t.code, order: askedTables.has(t.id) ? undefined : hall.cashier.get(t.id) })), hall.day.timezone,
+        ),
+      );
+      if (question && !(await confirm({ tone: "warning", ...question, confirmLabel: "Посадить" }))) return false;
+    } finally {
       cashierAsking.current = false;
-      if (!ok) return false;
     }
+    // Они уже сидят по кассе — приход по ней, опоздание не спрашиваем и не пишем.
+    if (join.length) return seat(r, tables, onError, false, join);
     const lateMin = Math.max(0, now - r.startMin);
     if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
     return new Promise<boolean>((resolve) => {
       settle.current = resolve;
       setAsking({ r, tables, onError, lateMin });
     });
-  }, [hall.nowMin, hall.today, hall.day.businessDate, hall.occupancy, hall.cashier, hall.matches, hall.day.openOrders, hall.day.timezone, confirm, seat]);
+  }, [hall.nowMin, hall.today, hall.day.businessDate, hall.occupancy, hall.cashier, hall.day.timezone, askSameParty, confirm, seat]);
 
   const finishAsk = useCallback((ok: boolean) => {
     settle.current?.(ok);
@@ -263,11 +283,6 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   const finish = useCallback(async (
     r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void, left?: { min: number; at: string },
   ) => {
-    // Посадка по кассе ещё не записана — закрывают из её панели (там же число гостей).
-    if (isCashRow(r)) {
-      hall.openCash(r.tableIds[0], "finish");
-      return false;
-    }
     if (inFlight.current.has(r.id)) return false;
     track(r.id, true);
     const key = `finish:${r.id}:${r.revision}${left ? `:${left.at}` : ""}`;
@@ -299,32 +314,35 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [track, hall, onDone, undo, requestFor, forget]);
 
-  /** «Это он?» — «Нет»: стол станет «по кассе», подсказка уйдёт на всех экранах. */
-  const decline = useCallback(async (r: HallDayReservation) => {
-    const match = hall.matches.get(r.id);
-    if (!match || inFlight.current.has(r.id)) return;
+  /** «Это другие гости» у прихода, отмеченного кассой: резерв возвращается в «Ждём». */
+  const otherGuests = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+    if (inFlight.current.has(r.id) || cashierAsking.current) return false;
+    cashierAsking.current = true;
+    const ok = await confirm({
+      tone: "warning", title: "Это другие гости?",
+      description: `Резерв вернётся в «Ждём», а гости за ${tablesText(tables)} останутся отдельной посадкой без резерва.`,
+      confirmLabel: "Это другие гости",
+    });
+    cashierAsking.current = false;
+    if (!ok) return false;
     track(r.id, true);
     try {
-      await hall.apply(await declineOrderMatch(r.id, match.orderId));
+      await hall.apply(await cashSplit(r.id, r.revision));
+      if (tables[0]) hall.flashTable(tables[0].id);
+      toast.success("Резерв снова ждёт гостей");
+      return true;
     } catch (e) {
-      toast.error(errorText(e, "Не удалось сохранить ответ"));
+      const text = errorText(e, "Не удалось вернуть резерв в «Ждём»");
+      if (onError) onError(text);
+      else toast.error(text);
+      return false;
     } finally {
       track(r.id, false);
     }
-  }, [hall, track]);
+  }, [confirm, track, hall]);
 
-  /** «Стол рассчитан» — «Ещё сидят». */
-  const keepSeated = useCallback(async (r: HallDayReservation) => {
-    if (inFlight.current.has(r.id)) return;
-    track(r.id, true);
-    try {
-      await hall.apply(await keepPaidTable(r.id));
-    } catch (e) {
-      toast.error(errorText(e, "Не удалось сохранить ответ"));
-    } finally {
-      track(r.id, false);
-    }
-  }, [hall, track]);
-
-  return { keepSeated, decline, arriving, arrive, lateAsk, finish, undo, requestFor, forget, cashierDialog };
+  return {
+    arriving, arrive, lateAsk, finish, otherGuests, undo, requestFor, forget,
+    cashierDialog: createElement(Fragment, null, cashierDialog, sameParty.dialog),
+  };
 }

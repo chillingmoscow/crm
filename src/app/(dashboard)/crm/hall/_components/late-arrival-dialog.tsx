@@ -10,8 +10,7 @@ import { formatClock } from "@/lib/hall/time";
 import type { LateAsk } from "./use-reservation-actions";
 
 /**
- * Вопрос окна: из резерва нужны только гость и начало — так окно открывает и подсказка
- * станции «это резерв?» (`StationHallAlerts`) без данных «Зала».
+ * Вопрос окна: из резерва нужны только гость и начало.
  */
 export type LateArrivalAsk = Omit<LateAsk, "r"> & {
   r: { guest: Pick<NonNullable<HallDayReservation["guest"]>, "name"> | null; startMin: number };

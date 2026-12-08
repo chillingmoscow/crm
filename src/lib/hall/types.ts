@@ -59,10 +59,11 @@ export type HallReservation = {
   autoFinished?: boolean;
   /** Исход забытого резерва заполнен по чекам кассы (миграция 504). */
   cashResolved?: boolean;
-  /** Посадка сделана из чека кассы (миграция 505). */
-  fromCash?: boolean;
-  /** Чеки компании на кассе оплачены, а стол не закрыт (миграция 510). */
-  paid?: boolean;
+  /**
+   * Сделала касса (миграция 512): посадку без резерва или приход по резерву. `untouched` —
+   * человек не трогал; `guestsUnknown` — на кассе не указали число гостей.
+   */
+  cash?: { kind: "walk_in" | "arrival"; untouched: boolean; guestsUnknown: boolean };
   channel: Channel;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];

@@ -14,7 +14,7 @@ import {
   dayGuestIds, mapGuestHit, mapHallDay, withGuestExtras, type GuestExtras, type GuestHit, type HallDay,
 } from "@/lib/hall/map";
 import {
-  reservationInputSchema, type ReservationAction, type ReservationCommandInput,
+  companionsSchema, reservationInputSchema, type ReservationAction, type ReservationCommandInput,
 } from "@/lib/hall/schema";
 import { usualTimeText } from "@/lib/guests/usual-time";
 import { MAX_PERIOD_DAYS, normalizePeriod } from "@/lib/hall/period";
@@ -459,6 +459,40 @@ export async function cashReturn(id: string, revision: number): Promise<ActionRe
     if (error) throw new Error(error.message);
     return z.object({ id: z.string(), revision: z.number() }).parse(data);
   }, "Не удалось вернуть гостей за стол");
+}
+
+/**
+ * Новый гость из «Изменить» у сидящих — до сохранения списка (`crm_hall_new_guest`,
+ * миграция 514). `request` — один на введённое: повтор не заводит гостя дважды. Гость с тем
+ * же телефоном не заводится, возвращается он.
+ */
+export async function seatGuest(request: string, guest: unknown): Promise<ActionResult<{ id: string }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_hall_new_guest", {
+      p_venue: venueId, p_request: z.string().uuid("Повторите действие").parse(request), p_guest: guest,
+    });
+    if (error) throw new Error(error.message);
+    return { id: z.string().uuid().parse(data) };
+  }, "Не удалось завести гостя");
+}
+
+/** Кто сидит вместе с главным гостем — список целиком (`crm_reservation_companions_set`, миграция 514). */
+export async function reservationCompanions(
+  id: string, revision: number, request: string, guests: unknown,
+): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_companions_set", {
+      p_venue: venueId, p_id: z.string().uuid().parse(id), p_revision: z.number().int().parse(revision),
+      p_request: z.string().uuid("Повторите действие").parse(request), p_guests: companionsSchema.parse(guests),
+    });
+    if (error) throw new Error(error.message);
+    const out = z.object({ id: z.string(), revision: z.number(), changed: z.array(z.string()) }).parse(data);
+    // Визит появился или пропал — статус этих гостей пересчитывается уже после ответа.
+    if (out.changed.length) after(() => refreshGuestMetricsQuietly(venueId, out.changed));
+    return { id: out.id, revision: out.revision };
+  }, "Не удалось сохранить список гостей");
 }
 
 /** «Это они»: посаженные человеком забирают посадку, записанную кассой (`crm_hall_cash_merge`). */

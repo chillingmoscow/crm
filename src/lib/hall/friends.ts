@@ -28,14 +28,20 @@ export function friendsInHall(
   if (friendIds.length === 0) return [];
   const ids = new Set(friendIds);
   return occupancy
-    .filter((r) => r.state === "seated" && r.id !== selfReservationId && r.guest && ids.has(r.guest.id))
-    .map((r) => {
+    .flatMap((r) => {
+      if (r.state !== "seated" || r.id === selfReservationId) return [];
+      // Знакомым может быть и тот, кто сидит не главным гостем.
+      const main = r.guest && ids.has(r.guest.id) ? r.guest : null;
+      const friend = main ?? r.companions.find((c) => ids.has(c.id));
+      return friend ? [{ r, name: friend.name, photoUrl: main?.photoUrl ?? null }] : [];
+    })
+    .map(({ r, name, photoUrl }) => {
       const own = r.tableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
       const max = own.reduce((n, t) => n + t.maxGuests, 0);
       return {
         reservationId: r.id,
-        name: r.guest!.name,
-        photoUrl: r.guest!.photoUrl ?? null,
+        name,
+        photoUrl,
         tables: own.map((t) => t.code),
         tableIds: own.map((t) => t.id),
         free: Math.max(0, max - r.partySize),

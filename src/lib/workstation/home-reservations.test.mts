@@ -8,7 +8,7 @@ function r(id: string, startMin: number, state: HallDayReservation["state"], tab
     id, revision: 1, tableIds, guestId: null, startMin, durationMin: 120, partySize: 2,
     state, confirmed: true, arrivedMin: null, finishedMin: null, channel: "call",
     guest: null, wishes: null, cars: [], deposit: null, hookah: null, rulesAck: false,
-    needsPass: false, pass: null, wants: { console: null, vip: false },
+    needsPass: false, pass: null, companions: [], wants: { console: null, vip: false },
   };
 }
 

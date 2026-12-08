@@ -1,27 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useId, useState } from "react";
-import { Check, ChevronLeft } from "lucide-react";
+import { Check, ChevronLeft, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { PartySizeInput } from "@/components/crm/party-size-input";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
+import { unwrapAction } from "@/lib/actions/result";
 import { takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { pluralRu } from "@/lib/format/plural";
-import { contactValid } from "@/lib/hall/booking";
 import { isEvent, MAX_PARTY_EVENT, MAX_PARTY_SINGLE } from "@/lib/hall/event";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { nextOnTables } from "@/lib/hall/mini-card";
-import { leaveOptions, parseLeave, seatedEditInput, type SeatedChanges } from "@/lib/hall/seated-edit";
+import { guestInput } from "@/lib/hall/booking";
+import {
+  addPerson, draftChangesFor, leaveOptions, parseLeave, removePerson, seatedEditInput, seatedPeople, type SeatedChanges,
+} from "@/lib/hall/seated-edit";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { FooterNote, TablesFooter } from "./booking-step-tables";
-import { reservationCommand } from "./hall-actions";
+import { reservationCommand, reservationCompanions, seatGuest } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { PanelParts } from "./reservation-edit";
 import { firstName, GuestAvatar, noGuestText } from "./table-card";
@@ -33,7 +37,7 @@ export const SEATED_DRAFT_FORM = "hall.seated";
 export type SeatedDraft = { reservationId: string; changes: SeatedChanges; keys: Record<string, string> };
 
 /**
- * «Изменить» у тех, кто уже сидит: число гостей, «Уйдут в», гость и пожелания одним экраном
+ * «Изменить» у тех, кто уже сидит: число гостей, «Уйдут в», гости и пожелания одним экраном
  * (правила — `seated-edit.ts`). Пока форма открыта, нетронутые поля следуют за живым резервом.
  */
 export function useSeatedEdit({
@@ -52,7 +56,7 @@ export function useSeatedEdit({
   const { day, nowMin } = hall;
   const { requestFor, snapshot, adopt } = useRequestKeys();
   const [changes, setChanges] = useState<SeatedChanges>({});
-  // Открыт поиск другого гостя вместо записанного.
+  // Открыт поиск ещё одного гостя.
   const [searching, setSearching] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,11 +67,12 @@ export function useSeatedEdit({
     const d = takeRestoredDraft<SeatedDraft>(SEATED_DRAFT_FORM);
     const mine = d && d.reservationId === r.id ? d : null;
     if (mine) adopt(mine.keys);
-    setChanges(mine?.changes ?? {});
-    setSearching(!!mine?.changes.guest);
+    const kept = mine ? draftChangesFor(r, mine.changes) : {};
+    setChanges(kept);
+    setSearching(!!kept.adding);
     setRestored(!!mine);
     setError(null);
-  }, [r.id, adopt]);
+  }, [r, adopt]);
 
   useEffect(() => {
     if (!active || pending) return;
@@ -79,10 +84,12 @@ export function useSeatedEdit({
 
   useDeployDraft(SEATED_DRAFT_FORM, active, { reservationId: r.id, changes, keys: snapshot() } satisfies SeatedDraft);
 
-  const input = seatedEditInput(r, changes);
-  const dirty = Object.keys(input).length > 0;
-  const guest = changes.guest;
-  const guestOk = guest?.kind !== "new" || (guest.name.trim() !== "" && contactValid(guest.contactKind, guest.contact));
+  const { update, companions, ok: guestOk } = seatedEditInput(r, changes);
+  const updates = Object.keys(update).length > 0;
+  const dirty = updates || companions !== null;
+  // Кто уже в списке (без того, кого сейчас набирают в поиске).
+  const people = seatedPeople(r, { ...changes, adding: undefined });
+  const search = searching || people.length === 0;
   const party = changes.party ?? r.partySize;
   const endMin = changes.endMin ?? r.startMin + r.durationMin;
   const next = nextOnTables(r, day.reservations);
@@ -93,16 +100,64 @@ export function useSeatedEdit({
     if (pending || !dirty || !guestOk) return;
     setPending(true);
     setError(null);
+    const failed = "Не удалось сохранить изменения. Проверьте соединение и повторите";
+    let input = seatedEditInput(r, changes);
     try {
-      const key = `update:${r.id}:${r.revision}:${JSON.stringify(input)}`;
-      await hall.apply(await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(key), input }));
+      const typed = changes.adding;
+      if (typed?.kind === "new") {
+        // Сначала гость получает карточку: дальше и повтор, и соседи по списку узнают его по id.
+        const guest = guestInput(typed);
+        const { id } = unwrapAction(await seatGuest(requestFor(`guest:${r.id}:${JSON.stringify(guest)}`), guest));
+        const there = people.find((p) => p.kind === "existing" && p.guest.id === id);
+        const next = addPerson(changes, { kind: "existing", guest: { id, name: typed.name.trim() } });
+        setChanges(next);
+        setSearching(false);
+        input = seatedEditInput(r, next);
+        if (there?.kind === "existing") toast.info(`Гость с этим телефоном уже за столом: ${there.guest.name}`);
+        if (Object.keys(input.update).length === 0 && input.companions === null) return;
+      }
+      const { update, companions } = input;
+      const updates = Object.keys(update).length > 0;
+      let revision = r.revision;
+      if (updates) {
+        const key = `update:${r.id}:${r.revision}:${JSON.stringify(update)}`;
+        const out = await reservationCommand("update", { id: r.id, revision, request: requestFor(key), input: update });
+        if (companions === null || !out.ok) await hall.apply(out);
+        else revision = out.data.revision;
+      }
+      if (companions !== null) {
+        const key = `companions:${r.id}:${JSON.stringify(companions)}`;
+        try {
+          await hall.apply(await reservationCompanions(r.id, revision, requestFor(key), companions));
+        } catch (e) {
+          if (!updates) throw e;
+          // Остальное уже записано: форму закрываем, чтобы не сохранить это второй раз.
+          toast.error(`Изменения сохранены, а список гостей — нет. ${errorText(e, failed)}`);
+          onSaved();
+          return;
+        }
+      }
       toast.success("Изменения сохранены");
       onSaved();
     } catch (e) {
-      setError(errorText(e, "Не удалось сохранить изменения. Проверьте соединение и повторите"));
+      const text = errorText(e, failed);
+      const main = seatedPeople(r, changes)[0];
+      const promoted = input.update.guest && main?.kind === "existing" ? r.companions.find((g) => g.id === main.guest.id) : undefined;
+      setError(
+        promoted && text === "Гость недоступен"
+          ? `Не получилось сделать главным: карточка «${promoted.name}» в архиве. Уберите это имя из списка — главным станет следующий`
+          : text,
+      );
     } finally {
       setPending(false);
     }
+  };
+
+  // Индекс — по списку на экране, без того, кого набирают в поиске (он в конце).
+  const remove = (index: number) => setChanges((c) => removePerson(r, c, index));
+  const closeSearch = () => {
+    setSearching(false);
+    setChanges((c) => ({ ...c, adding: undefined }));
   };
 
   const parts: PanelParts = {
@@ -150,30 +205,57 @@ export function useSeatedEdit({
           </p>
         </DrawerSection>
 
-        {r.guest && !searching ? (
-          <DrawerSection title="Гость">
-            <div className="flex items-center gap-3">
-              <GuestAvatar guest={r.guest} />
-              <span className="min-w-0 flex-1 break-words text-sm">{r.guest.name}</span>
-              <Button variant="outline" size="sm" onClick={() => setSearching(true)}>Другой гость</Button>
-            </div>
+        {people.length > 0 && (
+          <DrawerSection title={people.length > 1 ? "Гости" : "Гость"}>
+            <ul className="flex flex-col gap-2">
+              {people.map((p, i) => {
+                const name = p.kind === "existing" ? p.guest.name : p.name;
+                const known = p.kind === "existing" && p.guest.id === r.guest?.id ? r.guest : null;
+                return (
+                  <li key={p.kind === "existing" ? p.guest.id : `new-${i}`} className="flex items-center gap-3">
+                    {known ? <GuestAvatar guest={known} /> : <PersonAvatar name={name} interactive={false} />}
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-sm">{name}</div>
+                      {i === 0 && people.length > 1 && <div className="text-xs text-muted-foreground">главный гость</div>}
+                    </div>
+                    <Button variant="ghost" size="icon" aria-label={`Убрать: ${name}`} onClick={() => remove(i)}><X /></Button>
+                  </li>
+                );
+              })}
+            </ul>
+            {!search && (
+              <Button variant="outline" size="sm" onClick={() => setSearching(true)}>
+                <Plus />
+                Добавить гостя
+              </Button>
+            )}
           </DrawerSection>
-        ) : (
+        )}
+        {search && (
           <>
             <BookingStepGuest
-              title="Гость"
+              title={people.length > 0 ? "Ещё один гость" : "Гость"}
               hint="Найдите гостя по имени или телефону. Нет в базе — заведите нового"
-              autoFocus={false}
-              value={changes.guest ?? null}
-              onChange={(g) => setChanges((c) => ({ ...c, guest: g ?? undefined }))}
+              autoFocus={people.length > 0}
+              value={changes.adding?.kind === "new" ? changes.adding : null}
+              onChange={(g) => {
+                if (g?.kind === "existing") {
+                  setSearching(false);
+                  setChanges((c) => addPerson(c, g));
+                } else setChanges((c) => ({ ...c, adding: g ?? undefined }));
+              }}
               onContinue={() => {}}
             />
-            {r.guest && (
+            {people.length > 0 ? (
+              <Button variant="ghost" size="sm" className="-ml-3 -mt-3 self-start text-muted-foreground" onClick={closeSearch}>
+                Не добавлять
+              </Button>
+            ) : r.guest && (
               <Button
                 variant="ghost"
                 size="sm"
                 className="-ml-3 -mt-3 self-start text-muted-foreground"
-                onClick={() => { setSearching(false); setChanges((c) => ({ ...c, guest: undefined })); }}
+                onClick={() => { setSearching(false); setChanges((c) => ({ ...c, removed: undefined, added: undefined, adding: undefined })); }}
               >
                 Оставить {firstName(r.guest)}
               </Button>

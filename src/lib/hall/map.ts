@@ -69,6 +69,8 @@ export type Hookah = HookahState;
 
 export type HallDayReservation = HallReservation & {
   guest: HallGuest | null;
+  /** Кто сидит вместе с главным гостем (`guest`), в порядке добавления (миграция 514). */
+  companions: { id: string; name: string }[];
   wishes: string | null;
   cars: string[];
   deposit: Deposit | null;
@@ -395,6 +397,10 @@ export function mapHallDay(raw: unknown): HallDay {
         ? Object.fromEntries(Object.entries(v.tableSince as Record<string, unknown>).map(([id, at]) => [id, min(at)]))
         : undefined,
       guest,
+      companions: (Array.isArray(v.companions) ? v.companions : []).flatMap((x) => {
+        const c = obj(x);
+        return typeof c.id === "string" ? [{ id: c.id, name: str(c.name) ?? "без имени" }] : [];
+      }),
       wishes: str(v.wishes),
       cars: strs(v.cars),
       deposit: mapDeposit(v.deposit),

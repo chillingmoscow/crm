@@ -27,7 +27,7 @@ import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { cn } from "@/lib/utils";
 import { CashTableInfo } from "./cash-table-info";
-import { reservationCommand, searchGuests } from "./hall-actions";
+import { reservationCommand, searchGuests, reservationCompanions } from "./hall-actions";
 import { useSameParty } from "./use-same-party";
 import { repeatedSeat } from "@/lib/hall/repeated-seat";
 import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
@@ -353,7 +353,7 @@ const FRIEND_CHIPS = 2;
 /**
  * «Знакомые в зале» выбранного гостя — компактными чипами под гостем: аватар, «Анна ·
  * VIP-1 · 2 места», стрелка. Нажатие на чип подсаживает: добавляет гостей к резерву
- * знакомого (число гостей + N) — стол знакомого занят, отдельной посадки за ним быть не
+ * знакомого (число гостей + N) и записывает выбранного гостя по имени — стол знакомого занят, отдельной посадки за ним быть не
  * может. Мест не хватает — чип серый, без стрелки, с подсказкой. Больше двух — «+N»
  * раскрывает остальные. Место под чипами появляется плавно (ExpandPanel): окно не
  * прыгает. Только с правом на подробности (сервер иначе знакомых не отдаёт).
@@ -385,10 +385,17 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
     setPending(f.reservationId);
     setError(null);
     try {
-      await hall.apply(
+      const saved = await hall.apply(
         await reservationCommand("update", { id: r.id, revision: r.revision, request: randomUuid(), input: { partySize: r.partySize + party } }),
       );
-      toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
+      // Выбранный гость записывается в эту посадку по имени — визит попадёт в его историю.
+      try {
+        const names = [...r.companions, { id: guest!.id }].map((c) => ({ id: c.id }));
+        await hall.apply(await reservationCompanions(r.id, saved.revision, randomUuid(), names));
+        toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
+      } catch (e) {
+        toast.error(`Гостей подсадили, а имя не записалось. ${errorText(e, "Добавьте гостя через «Изменить»")}`);
+      }
       onJoined();
     } catch (e) {
       setError(errorText(e, "Не удалось подсадить гостей"));

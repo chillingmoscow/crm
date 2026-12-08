@@ -169,7 +169,7 @@ export function contactValid(kind: ContactKind, contact: string): boolean {
 }
 
 /** Гость для команды `create`: `{ id }` или минимальная карточка. */
-export function guestInput(g: BookingGuest): { id: string } | { name: string; contactKind: ContactKind | null; contact: string | null } {
+export function guestInput(g: { kind: "existing"; guest: { id: string } } | Extract<BookingGuest, { kind: "new" }>): { id: string } | { name: string; contactKind: ContactKind | null; contact: string | null } {
   if (g.kind === "existing") return { id: g.guest.id };
   const contact = g.contact.trim();
   return {

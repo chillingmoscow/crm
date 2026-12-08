@@ -448,7 +448,7 @@ function CardBody({ model, onOpen, reason }: {
           {main.cash?.kind === "walk_in" && !guest ? (
             <p className="text-[15px] font-semibold leading-tight">Гость не указан</p>
           ) : (
-            <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} />
+            <GuestName guest={guest} onOpen={onOpen} event={isEvent(main)} companions={main.companions} />
           )}
           <p className="truncate text-[13px] text-muted-foreground">{meta}</p>
         </div>
@@ -499,7 +499,7 @@ function SharedBody({ model, nowMin, onOpen, onRowMenu }: {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block break-words text-[13px] font-semibold leading-tight transition-colors group-hover/row:text-brand">
-                {r.guest ? firstName(r.guest) : noGuestText(r)}
+                {r.guest ? firstName(r.guest) : noGuestText(r)}{r.companions.length > 0 && ` +${r.companions.length}`}
               </span>
               <span className="block text-xs leading-tight tabular-nums text-muted-foreground">
                 {partyText(r)}, {timer ? (
@@ -862,8 +862,10 @@ export function GuestAvatar({ guest }: { guest: HallGuest | null }) {
 }
 
 /** Имя и значки: постоянный, день рождения, Face ID, часто опаздывает. Имя открывает карточку гостя (или резерв, если базы гостей не видно). */
-function GuestName({ guest, onOpen, event = false }: {
+function GuestName({ guest, onOpen, event = false, companions = [] }: {
   guest: HallGuest | null;
+  /** Кто сидит вместе с этим гостем — числом «+1» после имени, имена в подсказке. */
+  companions?: HallDayReservation["companions"];
   onOpen?: (() => void) | null;
   /** Резерв на несколько столов — пометка «Мероприятие» в той же строке (высота карточки не меняется). */
   event?: boolean;
@@ -887,6 +889,11 @@ function GuestName({ guest, onOpen, event = false }: {
         </button>
       ) : (
         <span className="min-w-0 line-clamp-2 break-words text-sm font-semibold leading-tight" data-tip={label}>{label}</span>
+      )}
+      {companions.length > 0 && (
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground" data-tip={`Вместе: ${companions.map((c) => c.name).join(", ")}`}>
+          +{companions.length}
+        </span>
       )}
       {guest && <GuestMarks guest={guest} late />}
       {event && <EventMark />}

@@ -37,7 +37,9 @@ async function save(
     p_ok: ok,
   });
   if (error) throw new Error(error.message);
-  const out = data as { changed?: number; pending?: PendingNumber[] } | null;
+  const out = data as { changed?: number; pending?: PendingNumber[]; failed?: number } | null;
+  // Сама причина — в логе базы: автопосадки и автозакрытие этих заведений стоят.
+  if (out?.failed) console.error(`${TAG} аккаунт ${target.accountId}: разбор кассы не прошёл у заведений — ${out.failed}`);
   return { changed: Number(out?.changed ?? 0), pending: out?.pending ?? [] };
 }
 

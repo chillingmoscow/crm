@@ -489,5 +489,14 @@ declare r uuid;r2 uuid;x public.reservations;n integer;begin
  perform pg_temp.eq(has_function_privilege('authenticated','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),true,'37: authenticated');
  perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),false,'37: anon');
  perform pg_temp.eq(has_function_privilege('service_role','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),false,'37: service_role');
+
+ -- 38. Чужой новый заказ с непрочитанной историей, появившийся не рядом с уходом, не держит стол.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A33":[["CC1",40]]}');r:=pg_temp.one('A33');
+ perform pg_temp.poll('{"A33":[["CC1",40]],"A34":[["XX1",6]]}');
+ update public.venue_table_orders set first_seen=now()-interval '5 minutes' where table_id=pg_temp.tbl('A34');
+ perform pg_temp.poll('{"A34":[["XX1",6]]}');
+ perform pg_temp.poll('{"A34":[["XX1",6]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','38: стол закрылся');
 end $$;
 rollback;

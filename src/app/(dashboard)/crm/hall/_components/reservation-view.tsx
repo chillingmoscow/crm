@@ -33,7 +33,6 @@ import { hookahMixText } from "@/lib/hall/hookah";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
-import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
 import { GuestFacts } from "./guest-facts";
@@ -343,9 +342,9 @@ function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: stri
       {day.canManage && (
         <GuestNoteComposer
           placeholder="Заметка о визите: как вели себя гости, что важно знать в следующий раз"
-          onSubmit={async (body) => {
+          onSubmit={async (body, id) => {
             try {
-              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id: randomUuid(), guest: guestId, reservation: r.id, body }));
+              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id, guest: guestId, reservation: r.id, body }));
               await reload();
               return true;
             } catch (e) {

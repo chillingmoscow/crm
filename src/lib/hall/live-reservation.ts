@@ -32,3 +32,39 @@ export function within<T>(promise: Promise<T>, ms: number): Promise<T> {
     );
   });
 }
+
+/** Через сколько без ответа на сохранение предупреждать. */
+export const SLOW_COMMAND_MS = 20_000;
+export const NO_ANSWER_TEXT = "Сервер не отвечает. Действие ещё выполняется — не повторяйте его. Если связь не вернётся, обновите страницу и проверьте, записалось ли";
+
+/**
+ * Команда без ответа дольше `ms` — предупредить, но не объявлять отказом: запрос не отменить,
+ * он ещё может записаться, а следующие шаги (объединить с кассой, записать имя) должны
+ * дождаться его ответа. `warn` зовётся при опоздании и возвращает «убрать предупреждение».
+ */
+export function noticeSlow<A extends unknown[], R>(
+  fn: (...args: A) => Promise<R>,
+  warn: () => () => void,
+  ms = SLOW_COMMAND_MS,
+): (...args: A) => Promise<R> {
+  return async (...args: A) => {
+    let clear: (() => void) | undefined;
+    const timer = setTimeout(() => { clear = warn(); }, ms);
+    try {
+      return await fn(...args);
+    } finally {
+      clearTimeout(timer);
+      clear?.();
+    }
+  };
+}
+
+/**
+ * «Подсадить» после пропавшего ответа: сколько гостей отправить. `last` — прошлая попытка,
+ * `now` — сколько за столом сейчас. Прежнее или уже целевое число — повторяем прошлую цель;
+ * другое — состав менял кто-то ещё, `null`: пусть сотрудник посмотрит сам.
+ */
+export function joinTarget(last: { from: number; to: number } | undefined, now: number, party: number) {
+  if (!last) return { from: now, to: now + party };
+  return now === last.from || now === last.to ? last : null;
+}

@@ -29,7 +29,9 @@ import { cn } from "@/lib/utils";
 import { CashTableInfo } from "./cash-table-info";
 import { reservationCommand, searchGuests, reservationCompanions } from "./hall-actions";
 import { useSameParty } from "./use-same-party";
+import { useRequestKeys } from "./use-reservation-actions";
 import { repeatedSeat } from "@/lib/hall/repeated-seat";
+import { joinTarget } from "@/lib/hall/live-reservation";
 import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 
@@ -368,6 +370,10 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
   setJoining: (id: string | null) => void;
 }) {
   const hall = useHall();
+  const { requestFor } = useRequestKeys();
+  // Ответ на «Подсадить» потерялся — повторное нажатие доводит до прежней цели (`joinTarget`),
+  // а не прибавляет гостей ещё раз к уже обновившемуся резерву.
+  const targets = useRef(new Map<string, { from: number; to: number }>());
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // Другой гость — свёрнутый список и без прежней ошибки.
@@ -384,14 +390,24 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
     if (!r || pending || busy || f.free < party) return;
     setPending(f.reservationId);
     setError(null);
+    const attempt = `${r.id}:${guest!.id}:${party}`;
+    const target = joinTarget(targets.current.get(attempt), r.partySize, party);
+    if (!target) {
+      targets.current.delete(attempt);
+      setError(`Состав за столом изменился: сейчас ${guestCount(r.partySize)}. Проверьте и подсадите ещё раз, если нужно`);
+      setPending(null);
+      return;
+    }
+    targets.current.set(attempt, target);
     try {
-      const saved = await hall.apply(
-        await reservationCommand("update", { id: r.id, revision: r.revision, request: randomUuid(), input: { partySize: r.partySize + party } }),
-      );
+      const result = await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize: target.to } });
+      // Ответ пришёл — исход известен; помнить число нужно, только пока он неизвестен.
+      targets.current.delete(attempt);
+      const saved = await hall.apply(result);
       // Выбранный гость записывается в эту посадку по имени — визит попадёт в его историю.
       try {
         const names = [...r.companions, { id: guest!.id }].map((c) => ({ id: c.id }));
-        await hall.apply(await reservationCompanions(r.id, saved.revision, randomUuid(), names));
+        await hall.apply(await reservationCompanions(r.id, saved.revision, requestFor(`join-names:${r.id}:${saved.revision}:${guest!.id}`), names));
         toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
       } catch (e) {
         toast.error(`Гостей подсадили, а имя не записалось. ${errorText(e, "Добавьте гостя через «Изменить»")}`);

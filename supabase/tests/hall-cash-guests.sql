@@ -123,6 +123,10 @@ create function pg_temp.list(rid uuid) returns uuid[] language sql as $f$
  select array(select guest_id from public.reservations where id=rid and guest_id is not null)
   ||array(select guest_id from private.crm_reservation_companions where reservation_id=rid order by position);
 $f$;
+-- Возьмёт ли разбор гостей эту посадку (520).
+create function pg_temp.todo(rid uuid) returns boolean language sql as $f$
+ select exists(select 1 from private.crm_hall_cash_todo(current_setting('test.a')::uuid,current_setting('test.va')::uuid,pg_temp.d(0))t where t=rid);
+$f$;
 create function pg_temp.eq(got anyelement,want anyelement,what text) returns void language plpgsql as $f$
 begin if got is distinct from want then raise exception 'FAIL %: % (ждали %)',what,got,want;end if;end $f$;
 
@@ -304,6 +308,25 @@ declare anna uuid;boris uuid;vera uuid;twin uuid;staff uuid;manual uuid;r public
  perform pg_temp.read('M2');
  perform pg_temp.poll('{"K35":[["M2",1,2]]}');
  perform pg_temp.eq(pg_temp.list(r.id),array[anna],'19: и после перечитывания');
+
+ -- 20. Разбор берёт только посадки, где есть что менять (520).
+ perform pg_temp.poll('{"K36":[["T1",5,2]]}');perform pg_temp.read('T1','Кассова Анна (Steel 2%)');
+ r:=pg_temp.sit('K36');
+ perform pg_temp.eq(pg_temp.todo(r.id),false,'20: записали — делать нечего');
+ update private.crm_order_numbers set clients='{}' where venue_id=current_setting('test.va')::uuid and number='T1';
+ perform pg_temp.eq(pg_temp.todo(r.id),true,'20: пропал из заказа');
+ update private.crm_order_numbers set clients=array[anna] where venue_id=current_setting('test.va')::uuid and number='T1';
+ perform pg_temp.eq(pg_temp.todo(r.id),false,'20: снова в заказе');
+ perform pg_temp.paid(880120,'K36',5,99001);
+ perform pg_temp.eq(pg_temp.todo(r.id),true,'20: записанный по имени расплатился');
+ perform pg_temp.poll('{"K36":[["T1",5,2]]}');
+ perform pg_temp.eq(pg_temp.todo(r.id),false,'20: оплата отмечена');
+ perform pg_temp.paid(880121,'K36',5,99002);
+ perform pg_temp.eq(pg_temp.todo(r.id),true,'20: новый плательщик');
+ perform pg_temp.poll('{"K36":[["T1",5,2]]}');
+ perform pg_temp.eq(pg_temp.list(r.id),array[anna,boris],'20: плательщик записан');
+ perform pg_temp.eq(pg_temp.todo(r.id),false,'20: и снова тихо');
+ perform pg_temp.eq(has_function_privilege('authenticated','private.crm_hall_cash_todo(uuid,uuid,date)','execute'),false,'20: не пользователь');
 
  -- 10. Права.
  perform pg_temp.eq(has_function_privilege('service_role','public.crm_open_orders_history(uuid,uuid,text,text,boolean,jsonb)','execute'),true,'10: сервер');

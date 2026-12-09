@@ -572,9 +572,9 @@ export function useGuestCard({
     setHistoryMore(next.history.length > 20);
     setDetail((old) => (old?.id === next.id ? { ...next, history: next.history.slice(0, 20) } : old));
   }
-  async function addNote(g: GuestDetail, body: string): Promise<boolean> {
+  async function addNote(g: GuestDetail, body: string, id: string): Promise<boolean> {
     try {
-      await unwrap(guestNoteCommand({ venue: venueId, action: "add", id: randomUuid(), guest: g.id, body }));
+      await unwrap(guestNoteCommand({ venue: venueId, action: "add", id, guest: g.id, body }));
       await reload(g.id);
       await onChanged?.("update", g.id);
       return true;
@@ -765,7 +765,7 @@ export function useGuestCard({
         <TabsContent value="details" className="mt-5">
           <GuestDetails
             detail={detail}
-            onAddNote={(body) => addNote(detail, body)}
+            onAddNote={(body, id) => addNote(detail, body, id)}
             onDeleteNote={(n) => deleteNote(detail, n.id)}
             onAddFriend={(f) => friend(detail, "add", f.id)}
             onRemoveFriend={(f) => friend(detail, "remove", f.id)}

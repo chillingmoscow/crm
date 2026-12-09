@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changedSince, liveRevision, within } from "./live-reservation.ts";
+import { changedSince, joinTarget, liveRevision, noticeSlow, within } from "./live-reservation.ts";
 
 const r = (o: Partial<{ id: string; revision: number; state: string; startMin: number; tableIds: string[] }> = {}) =>
   ({ id: "a", revision: 3, state: "booked", startMin: 600, tableIds: ["t1"], ...o });
@@ -27,4 +27,41 @@ test("within: ответа нет в срок — ошибка с русским
   t.mock.timers.tick(12_000);
   await assert.rejects(hung, /не ответил/);
   assert.equal(await within(Promise.resolve(1), 12_000), 1);
+});
+
+test("команда без ответа: предупреждаем, но отказом не объявляем — ждём настоящий ответ", async () => {
+  const log: string[] = [];
+  let answer!: (v: string) => void;
+  const run = noticeSlow(() => new Promise<string>((resolve) => { answer = resolve; }), () => {
+    log.push("warn");
+    return () => log.push("clear");
+  }, 10);
+  const result = run().then((v) => log.push(v));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(log, ["warn"], "кнопка всё ещё ждёт");
+  answer("ok");
+  await result;
+  assert.deepEqual(log, ["warn", "clear", "ok"]);
+});
+
+test("быстрый ответ — без предупреждения; поздний сбой доходит как есть и убирает предупреждение", async () => {
+  const log: string[] = [];
+  const warn = () => {
+    log.push("warn");
+    return () => log.push("clear");
+  };
+  assert.equal(await noticeSlow(async (x: number) => x * 2, warn, 10)(4), 8);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(log, []);
+  const late = noticeSlow(() => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Нет связи")), 30)), warn, 5);
+  await assert.rejects(late(), /Нет связи/);
+  assert.deepEqual(log, ["warn", "clear"]);
+});
+
+test("повтор «Подсадить»: не дошло или уже записано — то же число; состав поменяли — спросить", () => {
+  assert.deepEqual(joinTarget(undefined, 2, 2), { from: 2, to: 4 });
+  const first = { from: 2, to: 4 };
+  assert.deepEqual(joinTarget(first, 2, 2), first, "не записалось");
+  assert.deepEqual(joinTarget(first, 4, 2), first, "записалось, второй раз не прибавляем");
+  assert.equal(joinTarget(first, 5, 2), null, "за столом уже другое число");
 });

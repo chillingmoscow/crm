@@ -79,6 +79,8 @@ export type CounterpartyFormInput = {
   group_id?: string | null;
   /** Поставщик (ставится и сам при привязке к позиции номенклатуры). */
   is_supplier?: boolean;
+  /** main | working | backup | paused. */
+  status?: string;
   payment_delay_days?: number | null;
   min_order_amount?: number | null;
   /** Дни недели 1–7 (пн–вс). */

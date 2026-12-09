@@ -37,6 +37,7 @@ const product = (
   imageUrl: null,
   previewUrl: null,
   archived: false,
+  certificate: "none",
   ...extra,
 });
 
@@ -104,6 +105,18 @@ test("совпадение по названию категории показы
 
 test("архив показывает только архивные позиции и их ветки", () => {
   assert.deepEqual(names(flattenCatalog(index, view({ archived: true }))), ["[Кухня]", "Говядина"]);
+});
+
+test("фильтр по сертификату", () => {
+  const withCert = [
+    product("a", "Пиво", null, { certificate: "ok" }),
+    product("b", "Вино", null, { certificate: "expired" }),
+    product("c", "Лимон", null),
+  ];
+  const idx = indexCatalog([], withCert);
+  assert.deepEqual(names(flattenCatalog(idx, view({ certificate: "with" }))), ["Вино", "Пиво"]);
+  assert.deepEqual(names(flattenCatalog(idx, view({ certificate: "without" }))), ["Лимон"]);
+  assert.deepEqual(names(flattenCatalog(idx, view({ certificate: "attention" }))), ["Вино"]);
 });
 
 test("фильтр по фото", () => {

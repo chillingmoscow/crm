@@ -33,6 +33,21 @@ export function normalizePhone(input: string | null | undefined): string | null 
   return `+7${subscriber}`;
 }
 
+export const PHONE_INCOMPLETE = "Номер телефона набран не полностью";
+
+/** Номер с явным «+» и кодом не России (+992, +375…): российская маска к нему не применяется. */
+export function isForeignPhone(input: string | null | undefined): boolean {
+  return /^\s*\+\s*[0-689]/.test(input ?? "");
+}
+
+/** Пусто или номер целиком: российский из 10 цифр после +7, иностранный из 8–15 цифр. */
+export function isPhoneComplete(input: string | null | undefined): boolean {
+  if (!input) return true;
+  if (!isForeignPhone(input)) return normalizePhone(input) !== null;
+  const digits = input.replace(/\D+/g, "").length;
+  return digits >= 8 && digits <= 15;
+}
+
 /**
  * Format an E.164 RU number (or raw user input) as `+7 (XXX) XXX-XX-XX`.
  * If the value can't be normalized into RU E.164, returns the raw input
@@ -40,6 +55,7 @@ export function normalizePhone(input: string | null | undefined): string | null 
  */
 export function formatPhoneDisplay(input: string | null | undefined): string {
   if (!input) return "";
+  if (isForeignPhone(input)) return input;
   const e164 = normalizePhone(input);
   if (!e164 || e164.length !== E164_RU_LENGTH) return input;
   const d = e164.slice(2); // 10 digits

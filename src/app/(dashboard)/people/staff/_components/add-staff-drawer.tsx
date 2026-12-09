@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { OptionSelect } from "@/components/ui/option-select";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
 import {
   ProfileTabsList,
   Tabs,
@@ -328,8 +329,12 @@ export function AddStaffDrawer({
   };
 
   const onCreate = (values: CreateForm) => {
-    const tgError = telegramIdError(manualTelegram, manualChats);
+    const tgError = telegramIdError(manualTelegram, true);
     setManualTelegramError(tgError);
+    if (!isPhoneComplete(values.phone)) {
+      toast.error(PHONE_INCOMPLETE);
+      return;
+    }
     if (tgError) return;
     startTransition(async () => {
       const result = await createStaffWithoutEmail({
@@ -340,7 +345,7 @@ export function AddStaffDrawer({
         roleId: values.roleId,
         venueId,
         chatInvites: manualChats,
-        telegramId: manualChats ? manualTelegram : null,
+        telegramId: manualTelegram,
       });
       if (result.error) {
         toast.error(result.error);
@@ -514,6 +519,8 @@ export function AddStaffDrawer({
                         name="phone"
                         render={({ field }) => (
                           <PhoneInput
+                            international
+                            keepIncomplete
                             id={control.id}
                             value={field.value ?? ""}
                             onChange={field.onChange}
@@ -558,6 +565,7 @@ export function AddStaffDrawer({
                     setManualTelegramError(null);
                   }}
                   telegramIdError={manualTelegramError}
+                  telegramAlways
                 />
                 <p className="text-xs text-muted-foreground">
                   Без входа в Sheerly. Доступ можно выдать позже в карточке

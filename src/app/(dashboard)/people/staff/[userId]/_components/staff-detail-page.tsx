@@ -48,6 +48,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { PHONE_ROW } from "@/components/people/staff-extra-phones";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
+import { telegramIdError } from "@/lib/people/telegram-id";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Field } from "@/components/ui/field";
@@ -553,6 +556,10 @@ export function StaffDetailPage({
   // и вошёл в систему — он сам управляет профилем.
   const canEditPersonal = canEdit && !isRegisteredUser;
 
+  // Telegram ID правит тот, кто редактирует сотрудников, и после регистрации:
+  // по нему бот убирает человека из чатов.
+  const canEditTelegram = canEdit;
+
   // «Опасная зона» показывается, только когда увольнение доступно: уволенного
   // уволить нельзя, себя тоже, владельца аккаунта — тоже (база откажет).
   const canFire = canEdit && !isMe && !isAccountOwner;
@@ -717,11 +724,24 @@ export function StaffDetailPage({
       if (changed("first_name")) personal.first_name = values.first_name;
       if (changed("last_name")) personal.last_name = values.last_name;
       if (changed("phone")) personal.phone = values.phone || null;
-      if (changed("telegram_id")) personal.telegram_id = values.telegram_id || null;
       if (changed("gender")) personal.gender = values.gender as Gender;
       if (changed("birth_date")) personal.birth_date = values.birth_date || null;
       if (changed("address")) personal.address = values.address || null;
       if (Object.keys(personal).length > 0) changes.profile = personal;
+    }
+    const previousTelegram = profile.telegram_id ?? "";
+    if (canEditPersonal && changed("phone") && !isPhoneComplete(values.phone)) {
+      toast.error(PHONE_INCOMPLETE);
+      return false;
+    }
+    if (canEditTelegram && changed("telegram_id")) {
+      // Указанный ID заменить можно, стереть — нет.
+      const error = telegramIdError(values.telegram_id, previousTelegram !== "");
+      if (error) {
+        toast.error(error);
+        return false;
+      }
+      changes.profile = { ...changes.profile, telegram_id: values.telegram_id || null };
     }
     const details: NonNullable<StaffCardChanges["accountDetails"]> = {};
     if (changed("employment_date")) details.employment_date = values.employment_date;
@@ -757,6 +777,11 @@ export function StaffDetailPage({
       }
       saved();
       toast.success("Данные сохранены");
+      if (changes.profile?.telegram_id !== undefined && previousTelegram) {
+        toast.warning(`Прежний аккаунт остаётся в чатах. Уберите его: «Убрать из чатов», ID ${previousTelegram}`, {
+          duration: 30000,
+        });
+      }
       for (const notice of result.notices ?? []) toast.warning(notice);
       // Журнал карточки уже открывали — обновим его тихо.
       refreshDocumentHistory();
@@ -1448,26 +1473,37 @@ export function StaffDetailPage({
                 locked={{ tone: canEditPersonal ? "info" : "locked" }}
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
+                  <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="phone" className="text-[13px] font-medium">
                       Телефон
                     </Label>
-                    <Controller
-                      control={control}
-                      name="phone"
-                      render={({ field }) => (
-                        <PhoneInput
-                          id="phone"
-                          value={field.value ?? ""}
-                          onChange={field.onChange}
-                          onBlur={field.onBlur}
-                          readOnly={!canEditPersonal}
-                          className={!canEditPersonal ? "bg-muted/50" : ""}
-                        />
-                      )}
-                    />
+                    <div className={PHONE_ROW}>
+                      <Controller
+                        control={control}
+                        name="phone"
+                        render={({ field }) => (
+                          <PhoneInput
+                            id="phone"
+                            international
+                            keepIncomplete
+                            value={field.value ?? ""}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            readOnly={!canEditPersonal}
+                            className={!canEditPersonal ? "bg-muted/50" : ""}
+                          />
+                        )}
+                      />
+                      <Input
+                        aria-label="Пометка основного номера"
+                        value="Основной"
+                        readOnly
+                        tabIndex={-1}
+                        className="bg-muted/50 text-muted-foreground"
+                      />
+                    </div>
+                    {extraPhones}
                   </div>
-                  {extraPhones}
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="staff_email"
@@ -1549,11 +1585,16 @@ export function StaffDetailPage({
                             field.onChange(e.target.value.replace(/\D+/g, ""))
                           }
                           onBlur={field.onBlur}
-                          readOnly={!canEditPersonal}
-                          className={!canEditPersonal ? "bg-muted/50" : ""}
+                          readOnly={!canEditTelegram}
+                          className={!canEditTelegram ? "bg-muted/50" : ""}
                         />
                       )}
                     />
+                    {dirtyFields.telegram_id && profile.telegram_id ? (
+                      <p className="text-xs text-muted-foreground">
+                        После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="space-y-1.5">
                     <Label

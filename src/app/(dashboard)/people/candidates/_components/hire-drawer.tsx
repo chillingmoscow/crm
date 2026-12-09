@@ -5,6 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { TELEGRAM_ID_HINT, telegramIdError } from "@/lib/people/telegram-id";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ export function HireDrawer({
           new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Moscow" }),
       ),
     ),
+    [telegramId, setTelegramId] = useState(String(old?.telegram_id ?? "")),
     [busy, start] = useTransition(),
     [showRole, setShowRole] = useState(false);
   // Продолжение найма, начатого раньше с привязкой к сотруднику; новую привязку не создаём.
@@ -127,7 +129,7 @@ export function HireDrawer({
             role_id: role,
             first_name: first,
             last_name: last,
-            ...(existing ? {} : { gender }),
+            ...(existing ? {} : { gender, telegram_id: telegramId }),
             employment_date: date,
             existing_user_id: existing || null,
             attendance_source: "quickresto",
@@ -188,6 +190,7 @@ export function HireDrawer({
               // Продолжение найма, начатого до обязательного пола, идёт
               // с сохранённым входом — пол там может быть пустым.
               (!existing && !locked && !isGender(gender)) ||
+              (!existing && !locked && telegramIdError(telegramId, true) !== null) ||
               showRole
             }
             onClick={hire}
@@ -276,6 +279,23 @@ export function HireDrawer({
           </button>
         ) : null}
       </div>
+      {existing ? null : (
+        <div className="space-y-1">
+          <Field label="Telegram ID" required={!locked}>
+            <Input
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="123456789"
+              value={telegramId}
+              disabled={busy || locked}
+              onChange={(e) => setTelegramId(e.target.value.replace(/\s+/g, ""))}
+            />
+          </Field>
+          <p className="text-xs text-muted-foreground">
+            {(telegramId && telegramIdError(telegramId, false)) || TELEGRAM_ID_HINT}
+          </p>
+        </div>
+      )}
       <Field label="Дата трудоустройства" required>
         <DatePicker
           value={date}

@@ -226,3 +226,38 @@ test("quickRestoFetch: creation does not replay an ambiguous network failure", a
   }, { retryNetwork: false }));
   assert.equal(calls, 1);
 });
+
+// Заголовки пришли, а тело зависло: без срока оно держало бы очередь Quick Resto минутами.
+function stalledBody(signal: AbortSignal) {
+  return new Response(new ReadableStream({
+    start(controller) {
+      signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+    },
+  }));
+}
+
+for (const [name, read] of [
+  ["quickRestoFetch", () => quickRestoFetch(URL_UNDER_TEST, {}).then((r) => r.text())],
+  ["callQuickRestoBackOfficeData", () => callQuickRestoBackOfficeData({
+    layerName: "stalled-body", authorization: "Bearer hidden", path: "front.orders/select",
+  })],
+] as const) {
+  test(`${name}: a response body that never ends is aborted after a minute`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let signal: AbortSignal | undefined;
+    t.mock.method(globalThis, "fetch", (_url: string, init: RequestInit) => {
+      signal = init.signal!;
+      return Promise.resolve(stalledBody(signal));
+    });
+    let failed = false;
+    const done = read().catch(() => { failed = true; });
+    for (let i = 0; i < 20 && !signal; i++) await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r)); // заголовки получены
+    t.mock.timers.tick(30_000);
+    assert.equal(signal!.aborted, false, "долгие отчёты читаются дольше срока заголовков");
+    t.mock.timers.tick(30_000);
+    assert.equal(signal!.aborted, true);
+    await done;
+    assert.equal(failed, true);
+  });
+}

@@ -290,3 +290,26 @@ test("cashierSeatQuestion: asked only for tables with an open order", () => {
   assert.equal(cashierSeatQuestion([{ code: "8", order: null }], "Europe/Moscow"), null);
   assert.equal(cashierSeatQuestion([{ code: "8", order: o }], "Europe/Moscow", "пересадить"), "На столе 8 открыт заказ на кассе с 17:42. Всё равно пересадить?");
 });
+
+test("openOrdersOutcome: changed format — rows we cannot read are not an empty hall", () => {
+  const renamed = { ...sample, openTime: undefined, openedAt: sample.openTime };
+  const stringTable = { ...sample, id: 902, table: { id: "40" } };
+  assert.deepEqual(openOrdersOutcome(target, { raw: [renamed, stringTable], elapsedMs: 300 }), { ok: false, reason: "unparsed" });
+  // Половина не читается — тоже: пропавшие столы закрылись бы кассой.
+  assert.deepEqual(openOrdersOutcome(target, { raw: [sample, renamed], elapsedMs: 300 }), { ok: false, reason: "unparsed" });
+});
+
+test("openOrdersOutcome: one odd row among readable ones and takeaway rows do not freeze the hall", () => {
+  const odd = { ...sample, id: 903, openTime: null };
+  const out = openOrdersOutcome(target, { raw: [sample, { ...sample, id: 902 }, odd], elapsedMs: 300 });
+  assert.equal(out.ok, true);
+  assert.equal(openOrdersOutcome(target, { raw: [{ ...sample, table: null }, { ...sample, table: { id: 40, deleted: true } }], elapsedMs: 300 }).ok, true);
+});
+
+test("open orders tick: the kind of failure reaches the tick answer (worker log)", async () => {
+  const r = await runFirstOpenOrdersPoll({
+    tickStarted: 0, deadline: 50_000, gate: createOpenOrdersGate(), now: () => 0,
+    poll: async () => ({ changed: 0, errors: 1, failure: "http 500" }),
+  });
+  assert.deepEqual(r, { polls: 1, changed: 0, errors: 1, failure: "http 500" });
+});

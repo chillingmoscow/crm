@@ -39,6 +39,7 @@ import { BookingStepGuest } from "./booking-step-guest";
 import { GuestFacts } from "./guest-facts";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
 import { CashFilled } from "./cash-filled";
+import { CashGuests } from "./cash-guests";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
 import { GuestAvatar, GuestBriefLine, PassBox } from "./table-card";
@@ -116,6 +117,7 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
         )}
         <ReservationSummary r={r} />
         {r.cashResolved && <CashFilled r={r} />}
+        <CashGuests r={r} />
         {guest ? (
           <>
             <DrawerSection title="Гость">
@@ -347,7 +349,7 @@ function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: stri
               await reload();
               return true;
             } catch (e) {
-              toast.error(e instanceof Error ? e.message : "Не удалось сохранить заметку");
+              toast.error(errorText(e, "Не удалось сохранить заметку"));
               return false;
             }
           }}
@@ -364,7 +366,7 @@ function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: stri
               unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "delete", id: n.id, guest: guestId }));
               await reload();
             } catch (e) {
-              toast.error(e instanceof Error ? e.message : "Не удалось удалить заметку");
+              toast.error(errorText(e, "Не удалось удалить заметку"));
             }
           }}
         />
@@ -525,7 +527,7 @@ function ReservationHistory({ r }: { r: HallDayReservation }) {
         setMore(page.more);
       })
       .catch((e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : "Не удалось загрузить историю резерва");
+        if (live) setError(errorText(e, "Не удалось загрузить историю резерва"));
       });
     return () => {
       live = false;

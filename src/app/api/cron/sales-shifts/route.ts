@@ -40,6 +40,7 @@ import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
 import { runFirstOpenOrdersTick, runSecondOpenOrdersTick } from "@/lib/hall/open-orders-sync";
+import type { OpenOrdersTotal } from "@/lib/hall/open-orders";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -86,7 +87,7 @@ export async function POST(request: NextRequest) {
   // Первый опрос открытых заказов не ждёт очередь смен и сам не бросает; ответ тика — после него.
   const openOrdersRun = runFirstOpenOrdersTick({ tickStarted, deadline: openOrdersDeadline }).catch((error) => {
     console.error("[hall-open-orders] опрос открытых заказов:", error instanceof Error ? error.message : error);
-    return { polls: 0, changed: 0, errors: 1 };
+    return { polls: 0, changed: 0, errors: 1, failure: "список аккаунтов" } as OpenOrdersTotal;
   });
   // Второй опрос — после ответа тика: ответ его не ждёт (см. OPEN_ORDERS_DEADLINE_MS).
   after(async () => {
@@ -99,10 +100,10 @@ export async function POST(request: NextRequest) {
   let openOrdersTimer: ReturnType<typeof setTimeout> | undefined;
   const openOrders = Promise.race([
     openOrdersRun,
-    new Promise<{ polls: number; changed: number; errors: number }>((resolve) => {
+    new Promise<OpenOrdersTotal>((resolve) => {
       openOrdersTimer = setTimeout(() => {
         console.error("[hall-open-orders] опрос открытых заказов не уложился в тик");
-        resolve({ polls: 0, changed: 0, errors: 1 });
+        resolve({ polls: 0, changed: 0, errors: 1, failure: "тик не дождался опроса" });
       }, Math.max(0, tickStarted + OPEN_ORDERS_WAIT_MS - Date.now()));
     }),
   ]).finally(() => clearTimeout(openOrdersTimer));
@@ -504,6 +505,7 @@ export async function POST(request: NextRequest) {
       openOrdersPolls: orders.polls,
       openOrdersChanged: orders.changed,
       openOrdersErrors: orders.errors,
+      openOrdersFailure: orders.failure,
       hallAutocloseErrors,
       hallForgotten,
       hallForgottenErrors,

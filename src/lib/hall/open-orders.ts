@@ -91,6 +91,20 @@ export function parseOpenOrders(raw: unknown): OpenOrder[] | null {
 }
 
 /**
+ * Строка, которую мы должны были прочитать, но не смогли: нет `id` или времени открытия, у стола
+ * не число `id`. Заказ с собой и на удалённом столе сюда не входят.
+ */
+function unreadableOrder(item: unknown): boolean {
+  const r = obj(item);
+  if (!r) return true;
+  const table = obj(r.table);
+  if (table?.deleted === true) return false;
+  if (posInt(r.id) === null) return true;
+  if (typeof r.openTime !== "string" || !Number.isFinite(Date.parse(r.openTime))) return true;
+  return table !== null && posInt(table.id) === null;
+}
+
+/**
  * Верим ли ответу: медленный (дольше 10 с) или пустой после долгого ожидания (дольше 3 с) —
  * нет; тогда состояние столов не меняем. `count` — строк в ответе Quick Resto.
  */
@@ -186,6 +200,9 @@ export function openOrdersOutcome(
 ): { ok: true; rows: OpenOrderRow[]; ambiguous: number } | { ok: false; reason: "unparsed" | "distrusted" } {
   const orders = parseOpenOrders(read.raw);
   if (orders === null) return { ok: false, reason: "unparsed" };
+  // Не читается половина строк и больше — формат изменился: «пустой зал» закрыл бы все столы.
+  const broken = (read.raw as unknown[]).filter(unreadableOrder).length;
+  if (broken > 0 && broken >= orders.length) return { ok: false, reason: "unparsed" };
   if (!trustOpenOrders({ elapsedMs: read.elapsedMs, count: (read.raw as unknown[]).length })) return { ok: false, reason: "distrusted" };
   // Стол Quick Resto → стол заведения. Один id связан со столами нескольких заведений аккаунта —
   // неясно, где заказ: такой стол пропускаем (`ambiguous`), а не размножаем заказ.
@@ -227,8 +244,9 @@ export function openOrdersReadAllowed(now: number, deadline: number): boolean {
  */
 export const OPEN_ORDERS_MIN_GAP_MS = 20_000;
 
-export type OpenOrdersTotal = { polls: number; changed: number; errors: number };
-type OpenOrdersPoll = (deadline: number) => Promise<{ changed: number; errors: number }>;
+/** `failure` — вид последнего сбоя без данных ответа: уходит в журнал обработчика. */
+export type OpenOrdersTotal = { polls: number; changed: number; errors: number; failure?: string };
+type OpenOrdersPoll = (deadline: number) => Promise<{ changed: number; errors: number; failure?: string }>;
 
 /**
  * Общее состояние опросов процесса: начало последнего тика и последнего опроса. Второй опрос
@@ -258,7 +276,7 @@ export type OpenOrdersGate = ReturnType<typeof createOpenOrdersGate>;
 async function pollOnce(poll: OpenOrdersPoll, deadline: number): Promise<OpenOrdersTotal> {
   try {
     const r = await poll(deadline);
-    return { polls: 1, changed: r.changed, errors: r.errors };
+    return { polls: 1, ...r };
   } catch {
     return { polls: 1, changed: 0, errors: 1 };
   }

@@ -348,6 +348,8 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         if (added.length) lines.push(`Добавили: ${added.join(", ")}`);
         if (removed.length) lines.push(`Убрали: ${removed.join(", ")}`);
         const where = zaSat(tables);
+        // 515: гостей записала касса — пользователя у записи нет.
+        if (d.fromCash === true) return { text: `гости записаны по кассе ${where}`.trim(), lines };
         return { text: where ? `записал(а), кто ещё ${where}` : "изменил(а) список гостей резерва", lines };
       }
       if (action === "terms") {

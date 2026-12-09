@@ -23,7 +23,7 @@ import {
   type OpenOrdersTarget,
   type OpenOrdersTotal,
 } from "./open-orders";
-import { backOrderIds, historyEvents, transferOrigin } from "./order-history";
+import { authorizedClients, readPendingHistories, transferOrigin, type PendingNumber } from "./order-history";
 
 const TAG = "[hall-open-orders]";
 
@@ -37,7 +37,9 @@ async function save(
     p_ok: ok,
   });
   if (error) throw new Error(error.message);
-  const out = data as { changed?: number; pending?: PendingNumber[] } | null;
+  const out = data as { changed?: number; pending?: PendingNumber[]; failed?: number } | null;
+  // Сама причина — в логе базы: автопосадки и автозакрытие этих заведений стоят.
+  if (out?.failed) console.error(`${TAG} аккаунт ${target.accountId}: разбор кассы не прошёл у заведений — ${out.failed}`);
   return { changed: Number(out?.changed ?? 0), pending: out?.pending ?? [] };
 }
 
@@ -48,7 +50,12 @@ function failureKind(e: unknown): string {
   return "ошибка";
 }
 
-type PendingNumber = { venueId: string; number: string };
+/** После 429 бэк-офиса перечитывания (`again`) ждут: первые чтения нужны переносам. */
+const rereadPausedUntil = new Map<string, number>();
+const REREAD_PAUSE_MS = 5 * 60_000;
+/** Бэк-офис не пустил: пауза, чтобы не стучаться с паролем на каждом опросе. */
+const backOfficePausedUntil = new Map<string, number>();
+const BACK_OFFICE_PAUSE_MS = 60_000;
 /** Аккаунты, чьи истории читаются прямо сейчас. */
 const historyBusy = new Set<string>();
 const rateLimited = (e: unknown) => e instanceof SalesRateLimitError || e instanceof QuickRestoRateLimitError;
@@ -56,40 +63,36 @@ const rateLimited = (e: unknown) => e instanceof SalesRateLimitError || e instan
 const HISTORY_PER_POLL = 5;
 
 /**
- * Истории новых заказов (509): откуда перенесён — переезжают и гости. Опрос столов этого не
- * ждёт. Не прочиталась — попытка засчитывается: пять подряд, дальше раз в пять минут (511).
- * Ограничение частоты (429) попыткой не считается.
+ * Истории открытых заказов: откуда перенесён (509) — переезжают и гости; кого авторизовали
+ * (515) — записываются в посадку. Новые — первыми, прочитанные база отдаёт снова по сроку.
+ * Опрос столов этого не ждёт. Не прочиталась — попытка засчитывается: пять подряд, дальше раз в пять минут (511).
+ * Ограничение частоты (429) и недоступный бэк-офис попыткой не считаются.
  */
 async function readHistories(
   db: LooseDb, accountId: string, connection: Parameters<typeof openOrderHistorySource>[0], pending: PendingNumber[],
 ) {
+  if ((backOfficePausedUntil.get(accountId) ?? 0) > Date.now()) return;
+  if ((rereadPausedUntil.get(accountId) ?? 0) > Date.now()) pending = pending.filter((p) => !p.again);
   if (pending.length === 0 || historyBusy.has(accountId)) return;
   historyBusy.add(accountId);
   try {
-    let source: ReturnType<typeof openOrderHistorySource> | null = null;
-    let ids: Map<string, number> | null = null;
-    try {
-      source = openOrderHistorySource(connection, accountId);
-      ids = backOrderIds(await source.orders());
-    } catch (e) {
-      if (rateLimited(e)) return;
-      console.warn(`${TAG} аккаунт ${accountId}: бэк-офис не отдал открытые заказы`);
-    }
-    for (const { venueId, number } of pending.slice(0, HISTORY_PER_POLL)) {
-      let events: ReturnType<typeof historyEvents> = null;
-      try {
-        const id = ids?.get(number);
-        if (source && id !== undefined) events = historyEvents(await source.history(id));
-      } catch (e) {
-        if (rateLimited(e)) return;
-        console.warn(`${TAG} аккаунт ${accountId}: история заказа не прочитана`);
-      }
-      const { error } = await db.rpc("crm_open_orders_history", {
-        p_account: accountId, p_venue: venueId, p_number: number,
-        p_from: events ? transferOrigin(events, number) : null, p_ok: events !== null,
-      });
-      if (error) console.error(`${TAG} аккаунт ${accountId}: перенос не записан: ${error.message}`);
-    }
+    const outcome = await readPendingHistories({
+      pending,
+      limit: HISTORY_PER_POLL,
+      open: () => openOrderHistorySource(connection, accountId),
+      isRateLimit: rateLimited,
+      warn: (text) => console.warn(`${TAG} аккаунт ${accountId}: ${text}`),
+      record: async ({ venueId, number }, events) => {
+        const { error } = await db.rpc("crm_open_orders_history", {
+          p_account: accountId, p_venue: venueId, p_number: number,
+          p_from: events ? transferOrigin(events, number) : null, p_ok: events !== null,
+          p_clients: events ? authorizedClients(events) : null,
+        });
+        if (error) console.error(`${TAG} аккаунт ${accountId}: история заказа не записана: ${error.message}`);
+      },
+    });
+    if (outcome === "limited") rereadPausedUntil.set(accountId, Date.now() + REREAD_PAUSE_MS);
+    if (outcome === "unavailable") backOfficePausedUntil.set(accountId, Date.now() + BACK_OFFICE_PAUSE_MS);
   } finally {
     historyBusy.delete(accountId);
   }
@@ -98,7 +101,7 @@ async function readHistories(
 /** Один аккаунт: подключение, запрос, решение «верим ли», запись. */
 async function pollAccount(
   db: LooseDb, target: OpenOrdersTarget, deadline: number | undefined,
-): Promise<{ changed: number; distrusted: boolean; error: boolean }> {
+): Promise<{ changed: number; distrusted: boolean; error: boolean; failure?: string }> {
   let read: { raw: unknown; elapsedMs: number };
   let connection: Awaited<ReturnType<typeof getConnection>>;
   try {
@@ -111,9 +114,10 @@ async function pollAccount(
     // Очередь отпустила запрос слишком поздно для тика — это не сбой кассы: ничего не пишем.
     if (e instanceof OpenOrdersReadError && e.kind === "skipped") return { changed: 0, distrusted: false, error: false };
     if (e instanceof SalesRateLimitError) await pauseProvider(db, target.accountId, e.retryAfterMs, TAG);
-    console.error(`${TAG} аккаунт ${target.accountId}: открытые заказы не прочитаны (${failureKind(e)})`);
+    const failure = failureKind(e);
+    console.error(`${TAG} аккаунт ${target.accountId}: открытые заказы не прочитаны (${failure})`);
     await save(db, target, [], false);
-    return { changed: 0, distrusted: false, error: true };
+    return { changed: 0, distrusted: false, error: true, failure };
   }
   const out = openOrdersOutcome(target, read);
   if (!out.ok) {
@@ -129,22 +133,24 @@ async function pollAccount(
 }
 
 /** Один опрос всех аккаунтов (параллельно: у каждого своя очередь запросов Quick Resto). */
-export async function pollOpenOrders(deadline?: number): Promise<{ accounts: number; changed: number; distrusted: number; errors: number }> {
+export async function pollOpenOrders(deadline?: number): Promise<{ accounts: number; changed: number; distrusted: number; errors: number; failure?: string }> {
   const db = asLooseDb(createAdminClient());
   const { data, error } = await db.rpc("crm_open_orders_targets");
   if (error) throw new Error(error.message);
   const targets = parseOpenOrdersTargets(data).filter((t) => t.venues.length > 0);
   const results = await Promise.allSettled(targets.map((t) => pollAccount(db, t, deadline)));
-  const total = { accounts: targets.length, changed: 0, distrusted: 0, errors: 0 };
+  const total: Awaited<ReturnType<typeof pollOpenOrders>> = { accounts: targets.length, changed: 0, distrusted: 0, errors: 0 };
   for (const r of results) {
     if (r.status === "rejected") {
       total.errors++;
+      total.failure = "запись в базу";
       console.error(`${TAG} не удалось сохранить заказы:`, r.reason instanceof Error ? r.reason.message : "ошибка");
       continue;
     }
     total.changed += r.value.changed;
     if (r.value.distrusted) total.distrusted++;
     if (r.value.error) total.errors++;
+    if (r.value.failure) total.failure = r.value.failure;
   }
   return total;
 }
@@ -176,7 +182,7 @@ function stoppableSleep(ms: number): Promise<void> {
 
 async function poll(deadline: number) {
   const r = await pollOpenOrders(deadline);
-  return { changed: r.changed, errors: r.errors };
+  return { changed: r.changed, errors: r.errors, failure: r.failure };
 }
 
 /** Первый опрос минутного тика — в запросе тика. Не бросает. */

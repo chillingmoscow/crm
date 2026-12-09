@@ -56,7 +56,7 @@ create function pg_temp.seat(rq uuid,tcode text,opened text[],extra jsonb defaul
  select public.crm_hall_cash_seat(current_setting('test.va')::uuid,rq,
   jsonb_build_object('tableId',pg_temp.tbl(tcode),'openedAt',to_jsonb(opened),'partySize',3,'durationMin',120)||extra);
 $f$;
-create function pg_temp.day() returns jsonb language sql as $f$ select public.crm_hall_day(current_setting('test.va')::uuid,pg_temp.d(0)) $f$;
+create function pg_temp.day() returns jsonb language sql as $f$ select public.crm_hall_day(current_setting('test.va')::uuid,private.crm_venue_today(current_setting('test.va')::uuid)) $f$;
 create function pg_temp.order_res(tcode text) returns text language sql as $f$
  select o->>'reservationId' from jsonb_array_elements(pg_temp.day()->'openOrders')o where o->>'tableId'=pg_temp.tbl(tcode)::text limit 1;
 $f$;
@@ -125,6 +125,15 @@ declare rid uuid;s timestamptz:=date_trunc('minute',now())+make_interval(mins=>m
   values(a,v,private.crm_venue_today(v),s,120,4,'call','booked',true)returning id into rid;
  insert into public.reservation_tables(account_id,reservation_id,table_id,period,active)
   values(a,rid,pg_temp.tbl(tcode),tstzrange(s,s+interval '120 minutes'),true);
+ return rid;
+end $f$;
+-- Компания, которую посадил сотрудник mins минут назад; чеков у неё нет.
+create function pg_temp.sat(tcode text,mins integer) returns uuid language plpgsql as $f$
+declare rid uuid;s timestamptz:=date_trunc('minute',now())-make_interval(mins=>mins);a uuid:=current_setting('test.a')::uuid;v uuid:=current_setting('test.va')::uuid;begin
+ insert into public.reservations(account_id,venue_id,business_date,starts_at,duration_min,party_size,channel,state,arrived_at,confirmed)
+  values(a,v,private.crm_venue_today(v),s,180,2,'call','seated',s,true)returning id into rid;
+ insert into public.reservation_tables(account_id,reservation_id,table_id,since,period,active)
+  values(a,rid,pg_temp.tbl(tcode),s,tstzrange(s,s+interval '180 minutes'),true);
  return rid;
 end $f$;
 create function pg_temp.cmd(act text,rid uuid,input jsonb default '{}') returns jsonb language sql as $f$
@@ -275,7 +284,7 @@ declare r uuid;r2 uuid;w uuid;x public.reservations;res jsonb;n integer;begin
  perform pg_temp.eq(cardinality(pg_temp.at_table('A16')),2,'14: две компании');
  perform pg_temp.eq(pg_temp.links(r),1,'14: у прежних один чек');
 
- -- 15. Две компании за столом: новый чек ничей и сам не переходит.
+ -- 15. Две компании за столом: новый чек ничей, пока сидят обе.
  perform pg_temp.run('{"A16":[["P1",40],["P2",20],["P3",0]]}');
  perform pg_temp.eq((select count(*)::integer from private.crm_reservation_orders where table_id=pg_temp.tbl('A16')),2,'15: третий чек ничей');
  perform pg_temp.eq(cardinality(pg_temp.at_table('A16')),2,'15: без новой посадки');
@@ -444,7 +453,7 @@ create function pg_temp.back(rid uuid,rev integer default null) returns jsonb la
  select public.crm_hall_cash_return(current_setting('test.va')::uuid,rid,coalesce(rev,(select revision from public.reservations where id=rid)));
 $f$;
 do $$
-declare r uuid;r2 uuid;x public.reservations;n integer;begin
+declare r uuid;r2 uuid;w uuid;x public.reservations;n integer;begin
  -- 34. Вернули тех же гостей; повтор не меняет ничего; расчёт на кассе снова закрывает стол сам.
  perform pg_temp.reset();
  r:=pg_temp.book('A30',-5);
@@ -489,5 +498,88 @@ declare r uuid;r2 uuid;x public.reservations;n integer;begin
  perform pg_temp.eq(has_function_privilege('authenticated','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),true,'37: authenticated');
  perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),false,'37: anon');
  perform pg_temp.eq(has_function_privilege('service_role','public.crm_hall_cash_return(uuid,uuid,integer)','execute'),false,'37: service_role');
+
+ -- 38. Чужой новый заказ с непрочитанной историей, появившийся не рядом с уходом, не держит стол.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A33":[["CC1",40]]}');r:=pg_temp.one('A33');
+ perform pg_temp.poll('{"A33":[["CC1",40]],"A34":[["XX1",6]]}');
+ update public.venue_table_orders set first_seen=now()-interval '5 minutes' where table_id=pg_temp.tbl('A34');
+ perform pg_temp.poll('{"A34":[["XX1",6]]}');
+ perform pg_temp.poll('{"A34":[["XX1",6]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','38: стол закрылся');
+ -- 39. Компания час без заказа: следующий чек — отдельной компании, и второй тоже ей.
+ perform pg_temp.reset();
+ r:=pg_temp.sat('A35',90);
+ perform pg_temp.run('{"A35":[["Y1",2]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A35')),2,'39: отдельная компания');
+ perform pg_temp.eq(pg_temp.links(r),0,'39: прежним чек не достался');
+ perform pg_temp.run('{"A35":[["Y1",2],["Y2",1]]}');
+ w:=(pg_temp.at_table('A35'))[2];
+ perform pg_temp.eq(pg_temp.links(w),2,'39: второй чек тоже новым');
+
+ -- 40. Заказ в пределах часа — их.
+ perform pg_temp.reset();
+ r:=pg_temp.sat('A36',50);
+ perform pg_temp.run('{"A36":[["Y3",2]]}');
+ perform pg_temp.eq(pg_temp.one('A36'),r,'40: одна компания');
+ perform pg_temp.eq(pg_temp.links(r),1,'40: чек их');
+
+ -- 41. Прежнюю запись закрыли, пока читали историю нового заказа: новые всё равно записаны.
+ perform pg_temp.reset();
+ r:=pg_temp.sat('A37',90);
+ perform pg_temp.poll('{"A37":[["Y4",2]]}');
+ perform pg_temp.cmd('finish',r);
+ perform pg_temp.hist('Y4',null);
+ w:=pg_temp.one('A37');
+ perform pg_temp.eq(w<>r,true,'41: новая посадка');
+ perform pg_temp.eq(pg_temp.links(w),1,'41: чек новых');
+
+ -- 42. «Ничей» чек: оплатившая всё компания закрывается, чек — оставшейся.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A38":[["Z1",40]]}');r:=pg_temp.one('A38');
+ r2:=pg_temp.sat('A38',30);
+ perform pg_temp.run('{"A38":[["Z1",40],["Z2",20]]}');
+ perform pg_temp.eq(pg_temp.links(r)+pg_temp.links(r2),1,'42: пока сидят обе — ничей');
+ perform pg_temp.run('{"A38":[["Z2",20]]}');perform pg_temp.run('{"A38":[["Z2",20]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'finished','42: оплатившие закрыты');
+ perform pg_temp.eq(pg_temp.one('A38'),r2,'42: без новой посадки');
+ perform pg_temp.eq(pg_temp.links(r2),1,'42: чек оставшейся');
+
+ -- 43. Обе оплатили разом, а «ничей» чек открыт: это новая посадка.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A39":[["U1",40],["U2",30]]}');r:=pg_temp.one('A39');
+ perform pg_temp.seat(gen_random_uuid(),'A39',array(select to_jsonb(opened_at)#>>'{}' from public.venue_table_orders where table_id=pg_temp.tbl('A39') order by opened_at desc limit 1));
+ r2:=(pg_temp.at_table('A39'))[2];
+ perform pg_temp.run('{"A39":[["U1",40],["U2",30],["U3",5]]}');
+ -- Появился при обеих: в одной транзакции время стоит, поэтому отодвигаем.
+ update public.venue_table_orders set first_seen=now()-interval '5 minutes' where table_id=pg_temp.tbl('A39') and opened_at=date_trunc('minute',now())-interval '5 minutes';
+ perform pg_temp.run('{"A39":[["U3",5]]}');perform pg_temp.run('{"A39":[["U3",5]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state||(pg_temp.res_row(r2)).state,'finishedfinished','43: обе закрыты');
+ w:=pg_temp.one('A39');
+ perform pg_temp.eq(pg_temp.links(w),1,'43: чек записан новой посадкой');
+
+ -- 44. Обе закрыли руками при «ничьём» чеке: стол остаётся закрытым.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A40":[["V1",40],["V2",30]]}');r:=pg_temp.one('A40');
+ perform pg_temp.seat(gen_random_uuid(),'A40',array(select to_jsonb(opened_at)#>>'{}' from public.venue_table_orders where table_id=pg_temp.tbl('A40') order by opened_at desc limit 1));
+ r2:=(pg_temp.at_table('A40'))[2];
+ perform pg_temp.run('{"A40":[["V1",40],["V2",30],["V3",5]]}');
+ -- Появился при обеих: в одной транзакции время стоит, поэтому отодвигаем.
+ update public.venue_table_orders set first_seen=now()-interval '5 minutes' where table_id=pg_temp.tbl('A40') and opened_at=date_trunc('minute',now())-interval '5 minutes';
+ perform pg_temp.cmd('finish',r);perform pg_temp.cmd('finish',r2);
+ update public.reservations set finished_at=now()-interval '1 minute' where id in(r,r2);
+ perform pg_temp.run('{"A40":[["V1",40],["V2",30],["V3",5]]}');
+ perform pg_temp.run('{"A40":[["V3",5]]}');perform pg_temp.run('{"A40":[["V3",5]]}');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A40')),0,'44: не открывается снова');
+
+ -- 45. Оплатившую всё компанию закрыли руками раньше кассы: «ничей» чек — оставшейся.
+ perform pg_temp.reset();
+ perform pg_temp.run('{"A1":[["W1",40]]}');r:=pg_temp.one('A1');
+ r2:=pg_temp.sat('A1',30);
+ perform pg_temp.run('{"A1":[["W1",40],["W2",20]]}');
+ perform pg_temp.run('{"A1":[["W2",20]]}');
+ perform pg_temp.cmd('finish',r);
+ perform pg_temp.run('{"A1":[["W2",20]]}');
+ perform pg_temp.eq(pg_temp.links(r2),1,'45: чек оставшейся');
 end $$;
 rollback;

@@ -315,3 +315,9 @@ test("список гостей за столом: кого добавили и 
   assert.equal(both.text, "изменил(а) список гостей резерва");
   assert.deepEqual(both.lines, ["Добавили: Борис, Вера", "Убрали: Глеб"]);
 });
+
+test("гостей записала касса — без «записал(а)»", () => {
+  const p = reservationPhrase("crm.reservation.updated", { action: "companions", fromCash: true, added: ["Борис"], removed: [], tables: ["2"] });
+  assert.equal(p.text, "гости записаны по кассе за столом 2");
+  assert.deepEqual(p.lines, ["Добавили: Борис"]);
+});

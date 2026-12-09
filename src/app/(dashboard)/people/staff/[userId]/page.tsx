@@ -396,6 +396,7 @@ export default async function StaffMemberPage({
               userId={userId}
               name={[profileRow.first_name, profileRow.last_name].filter(Boolean).join(" ")}
               state={chatInvites}
+              telegramId={profileRow.telegram_id}
               timezone={salesSettings?.timezone ?? "Europe/Moscow"}
             />
           ) : null

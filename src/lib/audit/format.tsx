@@ -839,6 +839,15 @@ const SPECS: Record<string, AuditEventSpec> = {
       );
     },
   },
+  "staff.chats.removed": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        убрал(а) из чатов Telegram: <StaffName event={e} />
+      </>
+    ),
+  },
   "staff.extra_phones.updated": {
     icon: Send,
     iconClass: "text-brand bg-brand/10",

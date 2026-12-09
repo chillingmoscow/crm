@@ -6,6 +6,8 @@ import { writeAuditEvent } from "@/lib/audit/write";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { queueStaffChatInvites } from "@/lib/people/chat-invites-queue";
 import { revokeStaffChatInvites } from "@/lib/people/chat-invites-revoke";
+import { removeFromChatsJournaled } from "@/lib/people/termination-io";
+import { telegramIdError } from "@/lib/people/telegram-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
@@ -96,4 +98,56 @@ export async function reissueStaffChatInvites(userId: string) {
     revalidatePath(`/people/staff/${userId}`);
     return { revoked, failed };
   }, "Не удалось отправить новые приглашения");
+}
+
+/**
+ * «Убрать из чатов» в карточке сотрудника: бот исключает указанный Telegram-аккаунт
+ * из всех чатов организации и отзывает выданные ссылки. Нужен, когда у сотрудника сменился
+ * Telegram: прежний ID вписывают вручную, потому что в карточке уже новый. Сам сотрудник
+ * остаётся работать, на нового человека приглашения шлёт «Отправить новые».
+ */
+export async function removeStaffFromChats(userId: string, telegramId: string) {
+  return actionResult(async () => {
+    const [user, can, accountId] = await Promise.all([
+      getCachedUser(),
+      getCachedPermissionChecker(),
+      getCachedActiveAccountId(),
+    ]);
+    if (!user) throw new Error("Войдите в систему");
+    if (!can("people.edit_staff")) throw new Error("Нет права менять сотрудников");
+    if (!accountId) throw new Error("Выберите заведение");
+    const id = telegramId.trim();
+    const bad = telegramIdError(id, true);
+    if (bad) throw new Error(bad);
+
+    const db = asLooseDb(createAdminClient());
+    const member = await db
+      .from<{ id: string }>("user_venue_roles")
+      .select("id,venues!inner(account_id)")
+      .eq("user_id", userId)
+      .eq("venues.account_id", accountId)
+      .limit(1)
+      .maybeSingle();
+    if (member.error || !member.data) throw new Error("Сотрудник не найден");
+
+    // Каждое нажатие — своя запись в журнале: прежнее исключение не засчитывается новому.
+    const steps: Record<string, boolean | number> = {};
+    await removeFromChatsJournaled(
+      db,
+      { accountId, userId, eventKey: `manual-remove:${userId}:${Date.now()}`, telegramId: id, steps },
+      async () => undefined,
+    );
+    // Нет бота и чатов — исключать не из чего: не рапортуем об успехе, которого не было.
+    if (steps.telegram_skipped)
+      throw new Error("Подключите Telegram-бота и чаты в «Настройки → Интеграции»: убирать не из чего");
+    await writeAuditEvent({
+      accountId,
+      userId: user.id,
+      actionCode: "staff.chats.removed",
+      entityType: "staff",
+      entityId: userId,
+      details: { telegram_id: id },
+    });
+    revalidatePath(`/people/staff/${userId}`);
+  }, "Не удалось убрать из чатов");
 }

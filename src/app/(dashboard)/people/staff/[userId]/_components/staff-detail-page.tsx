@@ -158,6 +158,8 @@ interface Props {
   doorCode?: ReactNode;
   /** Приглашения в Telegram-чаты должности: статус и «Отправить новые». */
   chatInvites?: ReactNode;
+  /** Дополнительные номера с комментарием: блок «Контакты» (сервер знает права и список). */
+  extraPhones?: ReactNode;
   terminationStatus?: ReactNode;
   profile: StaffProfile;
   accountDetails: StaffAccountDetails;
@@ -324,6 +326,7 @@ export function StaffDetailPage({
   candidateId,
   doorCode,
   chatInvites = null,
+  extraPhones = null,
   terminationStatus,
   profile,
   accountDetails,
@@ -1464,6 +1467,7 @@ export function StaffDetailPage({
                       )}
                     />
                   </div>
+                  {extraPhones}
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="staff_email"

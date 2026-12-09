@@ -52,6 +52,7 @@ import {
   countVisibleProducts,
   flattenCatalog,
   indexCatalog,
+  type CatalogCertificateFilter,
   type CatalogGroup,
   type CatalogGroupStock,
   type CatalogProduct,
@@ -187,6 +188,7 @@ type SavedView = {
   expanded: string[];
   archived: boolean;
   photo: "" | "with" | "without";
+  certificate: CatalogCertificateFilter;
   search: string;
   sorting: SortingState;
   scrollY: number;
@@ -201,6 +203,8 @@ function readSavedView(key: string): SavedView | null {
       expanded: Array.isArray(v.expanded) ? v.expanded.filter((id) => typeof id === "string") : [],
       archived: v.archived === true,
       photo: v.photo === "with" || v.photo === "without" ? v.photo : "",
+      certificate:
+        v.certificate === "with" || v.certificate === "without" || v.certificate === "attention" ? v.certificate : "",
       search: typeof v.search === "string" ? v.search : "",
       sorting: Array.isArray(v.sorting)
         ? v.sorting.filter(
@@ -234,6 +238,7 @@ function useRestoredView({
   expanded,
   archived,
   photoFilter,
+  certificateFilter,
   search,
   sorting,
   restore,
@@ -242,6 +247,7 @@ function useRestoredView({
   expanded: Set<string>;
   archived: boolean;
   photoFilter: "" | "with" | "without";
+  certificateFilter: CatalogCertificateFilter;
   search: string;
   sorting: SortingState;
   restore: (view: SavedView) => void;
@@ -276,6 +282,7 @@ function useRestoredView({
     expanded: Array.from(expanded),
     archived,
     photo: photoFilter,
+    certificate: certificateFilter,
     search,
     sorting,
     scrollY: scrollY.current,
@@ -287,7 +294,7 @@ function useRestoredView({
   // сохранённое.
   useEffect(() => {
     if (restored) writeSavedView(key, snapshotRef.current());
-  }, [key, restored, expanded, archived, photoFilter, search, sorting]);
+  }, [key, restored, expanded, archived, photoFilter, certificateFilter, search, sorting]);
 
   useEffect(() => {
     if (!restored) return;
@@ -411,18 +418,21 @@ export function CatalogTable({
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [archived, setArchived] = useState(false);
   const [photoFilter, setPhotoFilter] = useState<"" | "with" | "without">("");
+  const [certificateFilter, setCertificateFilter] = useState<CatalogCertificateFilter>("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   useRestoredView({
     key: `sheerly.catalog.view.${config.kind}`,
     expanded,
     archived,
     photoFilter,
+    certificateFilter,
     search: st.search,
     sorting: st.sorting,
     restore: (view) => {
       setExpanded(new Set(view.expanded));
       setArchived(view.archived);
       setPhotoFilter(view.photo);
+      setCertificateFilter(view.certificate);
       if (view.search) {
         st.setSearch(view.search);
         st.setSearchOpen(true);
@@ -439,9 +449,10 @@ export function CatalogTable({
         search: st.search,
         archived,
         photo: photoFilter,
+        certificate: certificateFilter,
         sorting: st.sorting,
       }),
-    [index, expanded, st.search, archived, photoFilter, st.sorting],
+    [index, expanded, st.search, archived, photoFilter, certificateFilter, st.sorting],
   );
 
   const archivedCount = useMemo(
@@ -449,10 +460,10 @@ export function CatalogTable({
     [products],
   );
   const total = countProducts(products, { archived, photo: "" });
-  const narrowed = st.search.trim().length > 0 || photoFilter !== "";
+  const narrowed = st.search.trim().length > 0 || photoFilter !== "" || certificateFilter !== "";
   const visible = narrowed ? countVisibleProducts(rows) : total;
   const venueScoped = scope === "venue" && !archived;
-  const hasFilters = photoFilter !== "" || venueScoped;
+  const hasFilters = photoFilter !== "" || certificateFilter !== "" || venueScoped;
 
   const toggleGroup = (groupId: string) =>
     setExpanded((current) => {
@@ -474,6 +485,7 @@ export function CatalogTable({
     st.setSearch("");
     st.setSorting([]);
     setPhotoFilter("");
+    setCertificateFilter("");
     if (scope === "venue") setScope("all");
   };
 
@@ -892,6 +904,19 @@ export function CatalogTable({
               { value: "", label: "Все позиции" },
               { value: "with", label: "С фото" },
               { value: "without", label: "Без фото" },
+            ]}
+          />
+        ) : null}
+        {filtersOpen || certificateFilter ? (
+          <TableFilterChip
+            label="Сертификат"
+            value={certificateFilter}
+            onChange={(value) => setCertificateFilter(value as CatalogCertificateFilter)}
+            options={[
+              { value: "", label: "Все позиции" },
+              { value: "with", label: "Есть сертификат" },
+              { value: "without", label: "Нет сертификата" },
+              { value: "attention", label: "Истекает или просрочен" },
             ]}
           />
         ) : null}

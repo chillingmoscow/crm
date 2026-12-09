@@ -83,9 +83,11 @@ export default async function CounterpartiesPage({
       inn: row.inn,
       kpp: row.kpp,
       groupId: row.group_id,
+      status: row.status,
       contactPerson: first?.name ?? null,
       phone: first?.phone ?? null,
       email: first?.email ?? null,
+      telegram: first?.telegram ?? null,
       contactsText: contacts
         .flatMap((c) => [c.name, c.role, c.email, c.telegram ? `@${c.telegram}` : null])
         .filter(Boolean)

@@ -72,6 +72,9 @@ import {
 import { formatDateCell } from "@/lib/format/date";
 import { cn } from "@/lib/utils";
 import { formatPhoneDisplay } from "@/lib/format/phone";
+import { COUNTERPARTY_STATUSES, counterpartyStatusLabel } from "@/lib/finance/counterparty-status";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { telegramUrl } from "@/lib/finance/counterparty-contacts";
 import { countRu } from "@/lib/format/plural";
 import { LEGAL_FORM_LABELS } from "@/lib/org/legal-entity-labels";
 import type { LegalForm } from "@/types/database";
@@ -84,10 +87,13 @@ export type CounterpartyListRow = {
   inn: string | null;
   kpp: string | null;
   groupId: string | null;
+  status: string;
   /** Первый контакт — для столбца «Контакт». */
   contactPerson: string | null;
   phone: string | null;
   email: string | null;
+  /** Ник Telegram первого контакта, без «@». */
+  telegram: string | null;
   /** Все контакты одной строкой (имена, роли, почта, Telegram) — для поиска. */
   contactsText: string;
   /** Телефоны всех контактов — для поиска по цифрам. */
@@ -104,11 +110,12 @@ export type CounterpartyListRow = {
   expenseTotal: number | null;
 };
 
-type ColKey = "name" | "inn" | "group" | "contact" | "operations" | "lastDate" | "expense" | "income";
+type ColKey = "name" | "inn" | "status" | "group" | "contact" | "operations" | "lastDate" | "expense" | "income";
 
 const labels: Record<ColKey, string> = {
   name: "Контрагент",
   inn: "ИНН",
+  status: "Статус",
   group: "Группа",
   contact: "Контакт",
   operations: "Операций",
@@ -120,7 +127,9 @@ const activityColumns: ColKey[] = ["operations", "lastDate", "expense", "income"
 const columnConfig = [
   { id: "name", defaultSize: 300 },
   { id: "inn", defaultSize: 140 },
-  { id: "group", defaultSize: 170 },
+  { id: "status", defaultSize: 130 },
+  // Группы остались для правил разнесения; статус и тип — основная разбивка.
+  { id: "group", defaultSize: 170, defaultVisible: false },
   { id: "contact", defaultSize: 200 },
   { id: "operations", defaultSize: 110 },
   { id: "lastDate", defaultSize: 170 },
@@ -129,6 +138,7 @@ const columnConfig = [
   { id: "income", defaultSize: 140, defaultVisible: false },
   { id: "actions", defaultSize: ROW_MENU_COLUMN_SIZE },
 ];
+const statusOrder = (value: string) => Math.max(0, COUNTERPARTY_STATUSES.findIndex((s) => s.value === value));
 const collator = new Intl.Collator("ru", { sensitivity: "base", numeric: true });
 const UNDO_WINDOW_MS = 15_000;
 
@@ -191,6 +201,7 @@ export function CounterpartiesClient({
   const [groupFilter, setGroupFilter] = useState("");
   const [activityFilter, setActivityFilter] = useState("");
   const [supplierFilter, setSupplierFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [certificateFilter, setCertificateFilter] = useState("");
 
   const liveRows = useMemo(() => rows.filter((row) => !row.archivedAt), [rows]);
@@ -214,6 +225,7 @@ export function CounterpartiesClient({
         }
         if (groupFilter === "none" && row.groupId) return false;
         if (groupFilter && groupFilter !== "none" && row.groupId !== groupFilter) return false;
+        if (statusFilter && row.status !== statusFilter) return false;
         if (supplierFilter === "suppliers" && !row.isSupplier) return false;
         if (supplierFilter === "others" && row.isSupplier) return false;
         if (certificateFilter === "alert" && !row.certificateAlert) return false;
@@ -221,12 +233,13 @@ export function CounterpartiesClient({
         if (activityFilter === "without" && row.operations) return false;
         return true;
       }),
-    [modeRows, q, digits, groupFilter, supplierFilter, certificateFilter, activityFilter],
+    [modeRows, q, digits, groupFilter, statusFilter, supplierFilter, certificateFilter, activityFilter],
   );
-  const hasFilters = Boolean(groupFilter || supplierFilter || certificateFilter || activityFilter);
+  const hasFilters = Boolean(groupFilter || statusFilter || supplierFilter || certificateFilter || activityFilter);
   const isFiltered = q.length > 0 || hasFilters;
   const resetConditions = () => {
     setGroupFilter("");
+    setStatusFilter("");
     setSupplierFilter("");
     setCertificateFilter("");
     setActivityFilter("");
@@ -357,8 +370,8 @@ export function CounterpartiesClient({
 
   const showActivity = canViewTransactions;
   const sortFields: ColKey[] = showActivity
-    ? ["name", "inn", "group", "contact", "operations", "lastDate", "expense", "income"]
-    : ["name", "inn", "group", "contact"];
+    ? ["name", "inn", "status", "group", "contact", "operations", "lastDate", "expense", "income"]
+    : ["name", "inn", "status", "group", "contact"];
   const empty = <span className="text-muted-foreground">—</span>;
 
   const columns: ColumnDef<Row>[] = [
@@ -426,6 +439,20 @@ export function CounterpartiesClient({
         ),
     },
     {
+      id: "status",
+      header: labels.status,
+      size: 130,
+      minSize: 100,
+      accessorFn: (row) => counterpartyStatusLabel(row.status),
+      sortingFn: (a, b) =>
+        statusOrder(a.original.status) - statusOrder(b.original.status) ||
+        collator.compare(a.original.name, b.original.name),
+      cell: ({ row }) => {
+        const meta = COUNTERPARTY_STATUSES.find((s) => s.value === row.original.status);
+        return meta ? <StatusBadge tone={meta.tone}>{meta.label}</StatusBadge> : empty;
+      },
+    },
+    {
       id: "group",
       header: labels.group,
       size: 170,
@@ -447,23 +474,55 @@ export function CounterpartiesClient({
       header: labels.contact,
       size: 200,
       minSize: 120,
-      accessorFn: (row) => row.contactPerson ?? row.phone ?? undefined,
+      accessorFn: (row) => row.contactPerson ?? row.phone ?? row.telegram ?? row.email ?? undefined,
       sortUndefined: "last",
       cell: ({ row }) => {
         const item = row.original;
         const phone = item.phone ? formatPhoneDisplay(item.phone) : null;
-        if (!item.contactPerson && !phone && !item.email) return empty;
-        const first = item.contactPerson ?? phone ?? item.email;
-        const second = item.contactPerson ? phone ?? item.email : phone ? item.email : null;
+        if (!item.contactPerson && !phone && !item.telegram && !item.email) return empty;
+        // Нет телефона — показываем запасной способ связи: Telegram, затем почту.
+        const alt = phone
+          ? { text: phone, href: null as string | null }
+          : item.telegram
+            ? { text: `@${item.telegram}`, href: telegramUrl(item.telegram) }
+            : item.email
+              ? { text: item.email, href: `mailto:${item.email}` }
+              : null;
+        const first = item.contactPerson ?? alt?.text ?? null;
+        const second = item.contactPerson ? alt : null;
         return (
           <div className="min-w-0">
-            <span className="block truncate" data-tip={first ?? undefined}>
-              {first}
-            </span>
-            {second ? (
-              <span className="block truncate text-xs text-muted-foreground tabular-nums" data-tip={second}>
-                {second}
+            {!item.contactPerson && alt?.href ? (
+              <a
+                href={alt.href}
+                {...(alt.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                onClick={(event) => event.stopPropagation()}
+                className="block truncate hover:underline"
+                data-tip={alt.text}
+              >
+                {alt.text}
+              </a>
+            ) : (
+              <span className="block truncate" data-tip={first ?? undefined}>
+                {first}
               </span>
+            )}
+            {second ? (
+              second.href ? (
+                <a
+                  href={second.href}
+                  {...(second.href.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+                  onClick={(event) => event.stopPropagation()}
+                  className="block truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
+                  data-tip={second.text}
+                >
+                  {second.text}
+                </a>
+              ) : (
+                <span className="block truncate text-xs text-muted-foreground tabular-nums" data-tip={second.text}>
+                  {second.text}
+                </span>
+              )
             ) : null}
           </div>
         );
@@ -780,6 +839,17 @@ export function CounterpartiesClient({
         }}
         onReset={resetConditions}
       >
+        {(filtersOpen || !!statusFilter) && (
+          <TableFilterChip
+            label="Статус"
+            value={statusFilter}
+            onChange={(value) => {
+              setStatusFilter(value);
+              firstPage();
+            }}
+            options={[{ value: "", label: "Все статусы" }, ...COUNTERPARTY_STATUSES.map((s) => ({ value: s.value, label: s.label }))]}
+          />
+        )}
         {(filtersOpen || !!groupFilter) && (
           <TableFilterChip
             label="Группа"

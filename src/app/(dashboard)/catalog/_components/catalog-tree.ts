@@ -35,7 +35,12 @@ export type CatalogProduct = {
   previewUrl: string | null;
   /** Удалена в Quick Resto: видна только в архиве. */
   archived: boolean;
+  /** Худший статус среди сертификатов позиции; `none` — сертификатов нет. */
+  certificate: CatalogCertificateState;
 };
+
+export type CatalogCertificateState = "none" | "ok" | "expiring" | "expired";
+export type CatalogCertificateFilter = "" | "with" | "without" | "attention";
 
 /**
  * Итог остатков категории — по тем же позициям, что видны в ветке (вложенные
@@ -84,6 +89,7 @@ export type CatalogView = {
   search: string;
   archived: boolean;
   photo: "" | "with" | "without";
+  certificate?: CatalogCertificateFilter;
   sorting: CatalogSort;
 };
 
@@ -171,6 +177,10 @@ function passesFilters(product: CatalogProduct, view: CatalogView) {
   if (product.archived !== view.archived) return false;
   if (view.photo === "with" && !product.imageUrl) return false;
   if (view.photo === "without" && product.imageUrl) return false;
+  const cert = view.certificate ?? "";
+  if (cert === "with" && product.certificate === "none") return false;
+  if (cert === "without" && product.certificate !== "none") return false;
+  if (cert === "attention" && product.certificate !== "expiring" && product.certificate !== "expired") return false;
   return true;
 }
 
@@ -251,7 +261,7 @@ function groupStock(stats: BranchStats): CatalogGroupStock {
  */
 export function flattenCatalog(index: CatalogIndex, view: CatalogView): CatalogRow[] {
   const search = view.search.trim().toLocaleLowerCase("ru");
-  const narrowing = Boolean(search) || view.archived || view.photo !== "";
+  const narrowing = Boolean(search) || view.archived || view.photo !== "" || (view.certificate ?? "") !== "";
   const sortGroupsDesc = view.sorting.find((s) => s.id === "name")?.desc ?? false;
   const byProduct = compareProducts(view.sorting);
 

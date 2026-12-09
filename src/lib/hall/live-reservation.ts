@@ -32,3 +32,25 @@ export function within<T>(promise: Promise<T>, ms: number): Promise<T> {
     );
   });
 }
+
+/** Сколько кнопка ждёт ответа на сохранение. */
+export const COMMAND_TIMEOUT_MS = 20_000;
+export const NO_ANSWER_TEXT = "Сервер не отвечает. Проверьте связь и посмотрите, сохранилось ли, прежде чем повторять";
+
+/**
+ * Команда без ответа не держит кнопку: через `ms` — отказ с понятным текстом. Сам запрос не
+ * отменяется и может записаться позже, поэтому повтор обязан идти с тем же ключом запроса
+ * (или той же ревизией) — тогда база не запишет дважды.
+ */
+export function answered<A extends unknown[], R extends { ok: boolean }>(
+  fn: (...args: A) => Promise<R>,
+  ms = COMMAND_TIMEOUT_MS,
+): (...args: A) => Promise<R | { ok: false; error: string }> {
+  return (...args: A) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve({ ok: false, error: NO_ANSWER_TEXT }), ms);
+    fn(...args).then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
+}

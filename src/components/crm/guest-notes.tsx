@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
+import { randomUuid } from "@/lib/hall/uuid";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
@@ -103,16 +104,23 @@ export function GuestNotesFeed({ notes, onDelete, empty }: {
 
 /** Поле новой заметки и кнопка «Добавить заметку». */
 export function GuestNoteComposer({ onSubmit, placeholder }: {
-  onSubmit: (body: string) => Promise<boolean>;
+  /** `id` — один на введённый текст: повтор после обрыва не заводит вторую заметку. */
+  onSubmit: (body: string, id: string) => Promise<boolean>;
   placeholder?: string;
 }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
+  const sent = useRef<{ body: string; id: string } | null>(null);
   const submit = async () => {
-    if (!body.trim() || busy) return;
+    const text = body.trim();
+    if (!text || busy) return;
+    if (sent.current?.body !== text) sent.current = { body: text, id: randomUuid() };
     setBusy(true);
     try {
-      if (await onSubmit(body.trim())) setBody("");
+      if (await onSubmit(text, sent.current.id)) {
+        sent.current = null;
+        setBody("");
+      }
     } finally {
       setBusy(false);
     }

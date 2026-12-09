@@ -307,7 +307,7 @@ export function HallClient({
   }, [setDate, writeParams]);
   // Период — только в «Списке»; в остальных видах на экране день.
   const period = nav.view === "list" ? nav.period : null;
-  const periodState = useHallPeriod(period, live.rangeRevision);
+  const periodState = useHallPeriod(period, live.rangeRevision, venueId, live.day);
 
   const [overviewOpen, setOverviewOpen] = useOverviewOpen(OVERVIEW_KEYS.hall, initialOverviewOpen, false);
   const [finderOpen, setFinderOpenState] = useState(false);

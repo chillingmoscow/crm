@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { CashTableInfo } from "./cash-table-info";
 import { reservationCommand, searchGuests, reservationCompanions } from "./hall-actions";
 import { useSameParty } from "./use-same-party";
+import { useRequestKeys } from "./use-reservation-actions";
 import { repeatedSeat } from "@/lib/hall/repeated-seat";
 import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
@@ -368,6 +369,8 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
   setJoining: (id: string | null) => void;
 }) {
   const hall = useHall();
+  // Повтор после «сервер не отвечает» уходит с тем же ключом: гостей не подсадят дважды.
+  const { requestFor } = useRequestKeys();
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // Другой гость — свёрнутый список и без прежней ошибки.
@@ -386,12 +389,12 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
     setError(null);
     try {
       const saved = await hall.apply(
-        await reservationCommand("update", { id: r.id, revision: r.revision, request: randomUuid(), input: { partySize: r.partySize + party } }),
+        await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize: r.partySize + party } }),
       );
       // Выбранный гость записывается в эту посадку по имени — визит попадёт в его историю.
       try {
         const names = [...r.companions, { id: guest!.id }].map((c) => ({ id: c.id }));
-        await hall.apply(await reservationCompanions(r.id, saved.revision, randomUuid(), names));
+        await hall.apply(await reservationCompanions(r.id, saved.revision, requestFor(`join-names:${r.id}:${saved.revision}:${guest!.id}`), names));
         toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
       } catch (e) {
         toast.error(`Гостей подсадили, а имя не записалось. ${errorText(e, "Добавьте гостя через «Изменить»")}`);

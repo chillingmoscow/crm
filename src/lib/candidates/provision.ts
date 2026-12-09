@@ -13,6 +13,7 @@ import {
   quickRestoFetch,
 } from "@/lib/integrations/quickresto/client";
 import { enqueueChatInvites } from "./jobs";
+import { copyCandidatePhotoToProfile } from "./hire-photo";
 import { normalizePhone } from "./schema";
 import { runProvisionStep, type ProvisionStep } from "./provision-state";
 import { pickFreePinSecure, venueTakenPins } from "../people/pin-taken";
@@ -592,6 +593,14 @@ export async function provisionCandidateHire(hireId: string) {
         throw new Error("Не удалось подтвердить идентификатор сотрудника");
     }
     checked(await db.rpc("candidate_finish_hire", { p_hire: h.id }));
+    // Фото анкеты становится аватаром. Найм уже завершён: сбой здесь его не откатывает.
+    if (!h.existing_user) {
+      try {
+        await copyCandidatePhotoToProfile(db, h.account_id, h.candidate_id, h.target_user_id);
+      } catch (e) {
+        console.error("candidate photo copy failed:", e instanceof Error ? e.message : "unknown");
+      }
+    }
     // One-time Telegram invitations. The hire is already complete: a failure here must not
     // mark it as errored; the cron re-creates a missing job.
     try {

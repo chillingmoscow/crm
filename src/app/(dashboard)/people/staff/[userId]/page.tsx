@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
+import { StaffExtraPhones } from "@/components/people/staff-extra-phones";
 import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
@@ -188,6 +189,7 @@ export default async function StaffMemberPage({
     onShift,
     monthStats,
     chatInvites,
+    extraPhonesRes,
   ] = await Promise.all([
     admin
       .from("profiles")
@@ -340,6 +342,12 @@ export default async function StaffMemberPage({
     uvrPromise.then((uvr) =>
       canEdit && uvr && uvr.status !== "fired" ? loadChatInvites(accountId, userId) : null,
     ),
+    db
+      .from<{ phone: string; label: string }[]>("staff_extra_phones")
+      .select("phone,label")
+      .eq("account_id", accountId)
+      .eq("user_id", userId)
+      .order("position"),
   ]);
 
   if (!profileRow) redirect("/people/staff");
@@ -381,6 +389,7 @@ export default async function StaffMemberPage({
       <StaffDetailPage
         candidateId={candidateLink.data?.id ?? null}
         doorCode={door ? <StaffDoorCode userId={userId} /> : null}
+        extraPhones={<StaffExtraPhones userId={userId} initial={extraPhonesRes.data ?? []} canEdit={canEdit} />}
         chatInvites={
           chatInvites ? (
             <StaffChatInvites

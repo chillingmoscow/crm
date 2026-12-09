@@ -16,6 +16,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { toast } from "sonner";
+import { applyFormCsv, buildFormCsv } from "@/lib/inventory/form-csv";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -818,6 +819,48 @@ export function InventoryDocumentEditor({
     setSorts([]);
   }, []);
 
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  // Выгрузка и загрузка формы файлом: заполнить «Факт» в Excel и вернуть обратно.
+  // Загруженное попадает в форму как введённое руками (черновик сохранится сам).
+  const exportCsv = () => {
+    const rows = submittableItems.map((item) => ({
+      id: item.id,
+      article: item.article,
+      name: item.productName,
+      group: item.groupPath,
+      unit: item.measureUnitName,
+      value: valuesRef.current[item.id] ?? "",
+    }));
+    const url = URL.createObjectURL(new Blob([buildFormCsv(rows)], { type: "text/csv;charset=utf-8;" }));
+    const link = window.document.createElement("a");
+    link.href = url;
+    link.download = `Акт-${document.documentNumber}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  const importCsv = async (file: File) => {
+    try {
+      const result = applyFormCsv(await file.text(), submittableItems);
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.matched === 0) {
+        toast.error("Ни одна позиция из файла не заполнена: проверьте колонки «ID» и «Факт»");
+        return;
+      }
+      setValues((prev) => ({ ...prev, ...result.updates }));
+      const notes = [
+        result.blank ? `пустых «Факт»: ${result.blank}` : null,
+        result.invalid ? `не числа: ${result.invalid}` : null,
+        result.unknown ? `не найдено в акте: ${result.unknown}` : null,
+      ].filter(Boolean);
+      toast.success(`Загружено позиций: ${result.matched}${notes.length ? ` (${notes.join(", ")})` : ""}`);
+    } catch {
+      toast.error("Не удалось прочитать файл");
+    }
+  };
+
   const submit = () => {
     if (!online) {
       toast.error("Нет соединения. Черновик сохранён на устройстве");
@@ -968,6 +1011,27 @@ export function InventoryDocumentEditor({
             </StatusBadge>
           ) : null}
           {draftLabel ? <span>{draftLabel}</span> : null}
+          {!readOnly ? (
+            <>
+              <Button type="button" variant="ghost" size="sm" onClick={exportCsv}>
+                Скачать CSV
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => csvInputRef.current?.click()}>
+                Загрузить CSV
+              </Button>
+              <input
+                ref={csvInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (file) void importCsv(file);
+                }}
+              />
+            </>
+          ) : null}
         </div>
 
         <TableControls

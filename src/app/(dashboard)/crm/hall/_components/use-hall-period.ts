@@ -7,7 +7,7 @@ import { within } from "@/lib/hall/live-reservation";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallPeriod } from "@/lib/hall/period";
 import type { HallPeriodData } from "@/lib/hall/period-rows";
-import { mergePeriod, periodWithDay, readStamps, staleDates, type PeriodStamps } from "@/lib/hall/period-stamps";
+import { forgetDate, mergePeriod, periodWithDay, readStamps, staleDates, type PeriodStamps } from "@/lib/hall/period-stamps";
 import { createClient } from "@/lib/supabase/client";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { loadHallPeriod } from "./hall-actions";
@@ -42,6 +42,13 @@ export function useHallPeriod(
   live: { businessDate: string; reservations: HallDayReservation[] },
 ): PeriodState {
   const [data, setData] = useState<HallPeriodData | null>(null);
+  // Копия для расчётов: в setData только готовые значения (функция-обновление при отложенных
+  // обновлениях React выполнялась бы заново и каждый раз давала новый объект).
+  const stored = useRef<HallPeriodData | null>(null);
+  const put = useCallback((next: HallPeriodData) => {
+    stored.current = next;
+    setData(next);
+  }, []);
   const [failed, setFailed] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -52,6 +59,8 @@ export function useHallPeriod(
   const from = period?.from ?? null;
   const to = period?.to ?? null;
   const liveDate = live.businessDate;
+  // День, который был на экране до этого запуска (пишется эффектом ниже).
+  const shown = useRef(live);
 
   useEffect(() => {
     const n = ++seq.current;
@@ -60,6 +69,12 @@ export function useHallPeriod(
       return;
     }
     const key = `${venueId}:${from}:${to}:${attempt}`;
+    // Ушли с дня: «Список» берёт его с экрана, а не из старой копии, и затем перечитывает.
+    const left = shown.current;
+    if (left.businessDate !== liveDate && left.businessDate >= from && left.businessDate <= to) {
+      if (stored.current) put(periodWithDay(stored.current, left.businessDate, left.reservations));
+      if (read.current) read.current = { ...read.current, stamps: forgetDate(read.current.stamps, left.businessDate) };
+    }
     const known = read.current?.key === key ? read.current.stamps : null;
     if (!known) setLoading(true);
     void (async () => {
@@ -81,7 +96,7 @@ export function useHallPeriod(
       try {
         const part = unwrapAction(await loadHallPeriod(lo, hi));
         if (n !== seq.current) return;
-        setData((old) => (dates && old ? mergePeriod(old, part) : part));
+        put(dates && stored.current ? mergePeriod(stored.current, part) : part);
         read.current = now ? { key, stamps: dates && known ? readStamps(known, now, lo, hi) : now } : null;
         setFailed(null);
         setLoading(false);
@@ -91,13 +106,12 @@ export function useHallPeriod(
         setLoading(false);
       }
     })();
-  }, [from, to, revision, attempt, liveDate, venueId, supabase]);
+  }, [from, to, revision, attempt, liveDate, venueId, supabase, put]);
 
-  // Живой день — в данные периода: ушли с него, а «Список» не откатился к старой копии.
-  const reservations = live.reservations;
+  // Только запоминаем: писать отсюда в данные периода нельзя — эффект зациклится.
   useEffect(() => {
-    setData((old) => (old ? periodWithDay(old, liveDate, reservations) : old));
-  }, [data, liveDate, reservations]);
+    shown.current = live;
+  }, [live]);
 
   const retry = useCallback(() => setAttempt((x) => x + 1), []);
   const ready = data !== null && data.from === from && data.to === to;

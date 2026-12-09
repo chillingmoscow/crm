@@ -125,6 +125,23 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  update public.reservations set voided=true where id=r1;
  perform pg_temp.eq(pg_temp.changed(was),array[1],'8: удалили последний резерв даты');
 
+ r1:=pg_temp.res(-1,'20:00','K4',g);
+ was:=pg_temp.stamps();
+ insert into private.crm_cash_records(account_id,venue_id,reservation_id,kind,revision,guests_unknown)
+  select a,va,id,'walk_in',revision,true from public.reservations where id=r1;
+ perform pg_temp.eq(pg_temp.changed(was),array[1],'9: посадку записала касса');
+ was:=pg_temp.stamps();
+ update private.crm_cash_records set guests_unknown=false where reservation_id=r1;
+ perform pg_temp.eq(pg_temp.changed(was),array[1],'9: уточнили число гостей');
+ -- Визит гостя вне периода меняет «N визитов» в его строке.
+ was:=pg_temp.stamps();
+ r2:=pg_temp.res(3,'20:00','K5',g);
+ update public.reservations set state='finished',arrived_at=starts_at,finished_at=starts_at+interval '2 hours' where id=r2;
+ perform pg_temp.eq(pg_temp.changed(was),array[1],'10: у гостя прибавился визит');
+ was:=pg_temp.stamps();
+ update public.venue_tables set code='К4а' where id=pg_temp.tbl('K4');
+ perform pg_temp.eq(pg_temp.changed(was),array[1],'11: переименовали стол');
+
  perform pg_temp.fails(format('select public.crm_hall_period_stamps(%L,%L,%L)',va,pg_temp.d(0),pg_temp.d(-62)),'не больше 62 дней');
  perform pg_temp.eq(has_function_privilege('authenticated','public.crm_hall_period_stamps(uuid,date,date)','execute'),true,'9: пользователь');
  perform pg_temp.eq(has_function_privilege('anon','public.crm_hall_period_stamps(uuid,date,date)','execute'),false,'9: аноним');

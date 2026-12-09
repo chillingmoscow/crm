@@ -14,17 +14,25 @@ create function public.crm_hall_period_stamps(p_venue uuid,p_from date,p_to date
 language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid:=private.crm_hall_access(p_venue,'crm.view_reservations');res jsonb;begin
  if p_from is null or p_to is null or p_from>p_to or p_to-p_from>61 then raise exception 'Проверьте период: не больше 62 дней';end if;
- -- Всё, что видно в строке «Списка»: сам резерв, столы, гости с их карточками, кальян, касса.
+ -- Всё, что видно в строке «Списка» (public.crm_hall_day): сам резерв, столы, гости с их
+ -- карточками и визитами, кальян, касса. Новое поле строки — добавить и сюда.
+ with st as materialized(
+  select * from private.crm_guest_stats_many(a,array(select distinct r.guest_id from public.reservations r
+   where r.account_id=a and r.venue_id=p_venue and r.business_date between p_from and p_to and not r.voided and r.guest_id is not null))
+ )
  select coalesce(jsonb_object_agg(d.business_date,d.stamp),'{}') into res from(
   select r.business_date,md5(string_agg(md5(concat_ws('|',r::text,
-    (select string_agg(x::text,',' order by x.id) from public.reservation_tables x where x.account_id=a and x.reservation_id=r.id),
+    (select string_agg(concat_ws(':',x::text,t::text),',' order by x.id) from public.reservation_tables x
+      join public.venue_tables t on t.id=x.table_id where x.account_id=a and x.reservation_id=r.id),
     (select string_agg(m::text,',' order by m.guest_id) from private.crm_reservation_companions m where m.reservation_id=r.id),
     (select string_agg(g::text,',' order by g.id) from private.crm_guests g where g.account_id=a
       and g.id in(select r.guest_id union all select m.guest_id from private.crm_reservation_companions m where m.reservation_id=r.id)),
+    st.stats::text,
     (select string_agg(k::text,',' order by k.id) from private.crm_hall_alert_acks k where k.reservation_id=r.id and k.kind='hookah'),
+    (select k::text from private.crm_cash_records k where k.reservation_id=r.id),
     exists(select 1 from private.crm_reservation_orders l where l.reservation_id=r.id)::text
    )),'' order by r.id)) stamp
-  from public.reservations r
+  from public.reservations r left join st on st.guest_id=r.guest_id
   where r.account_id=a and r.venue_id=p_venue and r.business_date between p_from and p_to and not r.voided
   group by r.business_date)d;
  return res;

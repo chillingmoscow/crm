@@ -26,6 +26,11 @@ export function readStamps(read: PeriodStamps, now: PeriodStamps, from: string, 
   ]);
 }
 
+/** Дату перечитать в любом случае: такой отметки база не отдаёт. */
+export function forgetDate(read: PeriodStamps, date: string): PeriodStamps {
+  return { ...read, [date]: "?" };
+}
+
 /** Подставить перечитанный кусок (`part.from`…`part.to`) в данные периода. */
 export function mergePeriod(data: HallPeriodData, part: HallPeriodData): HallPeriodData {
   const days = [...data.days.filter((d) => d.date < part.from || d.date > part.to), ...part.days]

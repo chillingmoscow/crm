@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { HallDayReservation } from "./map.ts";
 import type { HallPeriodData } from "./period-rows.ts";
-import { mergePeriod, periodWithDay, readStamps, staleDates } from "./period-stamps.ts";
+import { forgetDate, mergePeriod, periodWithDay, readStamps, staleDates } from "./period-stamps.ts";
 import type { HallTable } from "./types.ts";
 
 const res = (id: string) => ({ id }) as HallDayReservation;
@@ -51,4 +51,10 @@ test("день с экрана остаётся в периоде, когда с
   assert.deepEqual(shape(periodWithDay(before, "2026-12-09", [])), [["2026-12-10", ["b"]]]);
   assert.equal(periodWithDay(before, "2026-12-15", []), before, "пустой день, которого и не было");
   assert.equal(periodWithDay(before, "2027-01-05", live), before, "вне периода");
+});
+
+test("день, с которого ушли, перечитывается, даже если в базе по нему ничего не менялось", () => {
+  const read = { "2026-12-09": "a", "2026-12-10": "b" };
+  assert.deepEqual(staleDates(forgetDate(read, "2026-12-09"), read, "2026-12-10"), ["2026-12-09"]);
+  assert.deepEqual(staleDates(forgetDate(read, "2026-12-15"), read, "2026-12-10"), ["2026-12-15"], "дата без резервов");
 });

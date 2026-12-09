@@ -31,6 +31,7 @@ import { reservationCommand, searchGuests, reservationCompanions } from "./hall-
 import { useSameParty } from "./use-same-party";
 import { useRequestKeys } from "./use-reservation-actions";
 import { repeatedSeat } from "@/lib/hall/repeated-seat";
+import { joinTarget } from "@/lib/hall/live-reservation";
 import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 
@@ -370,9 +371,9 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
 }) {
   const hall = useHall();
   const { requestFor } = useRequestKeys();
-  // Сколько гостей должно стать за столом. Ответ на «Подсадить» потерялся — повторное нажатие
-  // доводит до этого числа, а не прибавляет гостей ещё раз к уже обновившемуся резерву.
-  const targets = useRef(new Map<string, number>());
+  // Ответ на «Подсадить» потерялся — повторное нажатие доводит до прежней цели (`joinTarget`),
+  // а не прибавляет гостей ещё раз к уже обновившемуся резерву.
+  const targets = useRef(new Map<string, { from: number; to: number }>());
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // Другой гость — свёрнутый список и без прежней ошибки.
@@ -390,10 +391,16 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
     setPending(f.reservationId);
     setError(null);
     const attempt = `${r.id}:${guest!.id}:${party}`;
-    const partySize = targets.current.get(attempt) ?? r.partySize + party;
-    targets.current.set(attempt, partySize);
+    const target = joinTarget(targets.current.get(attempt), r.partySize, party);
+    if (!target) {
+      targets.current.delete(attempt);
+      setError(`Состав за столом изменился: сейчас ${guestCount(r.partySize)}. Проверьте и подсадите ещё раз, если нужно`);
+      setPending(null);
+      return;
+    }
+    targets.current.set(attempt, target);
     try {
-      const result = await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize } });
+      const result = await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize: target.to } });
       // Ответ пришёл — исход известен; помнить число нужно, только пока он неизвестен.
       targets.current.delete(attempt);
       const saved = await hall.apply(result);

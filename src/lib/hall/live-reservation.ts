@@ -58,3 +58,13 @@ export function noticeSlow<A extends unknown[], R>(
     }
   };
 }
+
+/**
+ * «Подсадить» после пропавшего ответа: сколько гостей отправить. `last` — прошлая попытка,
+ * `now` — сколько за столом сейчас. Прежнее или уже целевое число — повторяем прошлую цель;
+ * другое — состав менял кто-то ещё, `null`: пусть сотрудник посмотрит сам.
+ */
+export function joinTarget(last: { from: number; to: number } | undefined, now: number, party: number) {
+  if (!last) return { from: now, to: now + party };
+  return now === last.from || now === last.to ? last : null;
+}

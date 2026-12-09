@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changedSince, liveRevision, noticeSlow, within } from "./live-reservation.ts";
+import { changedSince, joinTarget, liveRevision, noticeSlow, within } from "./live-reservation.ts";
 
 const r = (o: Partial<{ id: string; revision: number; state: string; startMin: number; tableIds: string[] }> = {}) =>
   ({ id: "a", revision: 3, state: "booked", startMin: 600, tableIds: ["t1"], ...o });
@@ -56,4 +56,12 @@ test("быстрый ответ — без предупреждения; поз�
   const late = noticeSlow(() => new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Нет связи")), 30)), warn, 5);
   await assert.rejects(late(), /Нет связи/);
   assert.deepEqual(log, ["warn", "clear"]);
+});
+
+test("повтор «Подсадить»: не дошло или уже записано — то же число; состав поменяли — спросить", () => {
+  assert.deepEqual(joinTarget(undefined, 2, 2), { from: 2, to: 4 });
+  const first = { from: 2, to: 4 };
+  assert.deepEqual(joinTarget(first, 2, 2), first, "не записалось");
+  assert.deepEqual(joinTarget(first, 4, 2), first, "записалось, второй раз не прибавляем");
+  assert.equal(joinTarget(first, 5, 2), null, "за столом уже другое число");
 });

@@ -13,10 +13,10 @@ declare ok boolean:=false;begin
  if ok then raise exception 'Expected error "%" from %',pat,q;end if;
 end $f$;
 create function pg_temp.d(back integer) returns date language sql as $f$
- select private.crm_business_date(now(),'Europe/Moscow',9)-back;
+ select private.crm_venue_today(current_setting('test.va')::uuid)-back;
 $f$;
 create function pg_temp.at(back integer,hm text) returns timestamptz language sql as $f$
- select ((pg_temp.d(back)::text||' '||hm)::timestamp at time zone 'Europe/Moscow');
+ select case when hm='now' then date_trunc('minute',now()) else((pg_temp.d(back)::text||' '||hm)::timestamp at time zone 'Europe/Moscow')end;
 $f$;
 create function pg_temp.tbl(c text) returns uuid language sql as $f$
  select id from public.venue_tables where venue_id=current_setting('test.va')::uuid and code=c and archived_at is null;
@@ -193,7 +193,7 @@ declare anna uuid;boris uuid;vera uuid;twin uuid;staff uuid;manual uuid;r public
 
  -- 7. В посадке уже карточка без Quick Resto с тем же именем — это тот же человек.
  manual:=pg_temp.guest('Ручная Рита');perform pg_temp.card('Ручная Рита','Steel',99012);
- rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K4',manual);
+ rid:=pg_temp.res(0,'now','K4',manual);
  perform pg_temp.poll('{"K4":[["G4",2,2]]}');
  perform pg_temp.read('G4','Ручная Рита (Steel 2%)','Кассова Анна (Steel 2%)');
  -- 8. Приход по резерву: главный остаётся, авторизованный — в список.
@@ -238,11 +238,11 @@ declare anna uuid;boris uuid;vera uuid;twin uuid;staff uuid;manual uuid;r public
  perform public.crm_hall_cash_remove(current_setting('test.va')::uuid,r.id,vera);
  perform pg_temp.poll('{}');
  perform pg_temp.eq(pg_temp.list(r.id),'{}'::uuid[],'12: не вернулись');
- rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K13',manual,'finished');
+ rid:=pg_temp.res(0,'now','K13',manual,'finished');
  perform pg_temp.fails(format('select public.crm_hall_cash_remove(%L,%L,%L)',current_setting('test.va'),rid,manual),'записала не касса');
 
  -- 13. «Это другие гости»: гость кассы не остаётся в ждущем резерве.
- rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K8');
+ rid:=pg_temp.res(0,'now','K8');
  perform pg_temp.poll('{"K8":[["G8",2,2]]}');perform pg_temp.read('G8','Кассова Анна (Steel 2%)');
  r:=pg_temp.sit('K8');perform pg_temp.eq(r.id,rid,'13: приход по резерву');perform pg_temp.eq(r.guest_id,anna,'13: гость кассы');
  res:=public.crm_hall_cash_split(current_setting('test.va')::uuid,r.id,r.revision);
@@ -266,7 +266,7 @@ declare anna uuid;boris uuid;vera uuid;twin uuid;staff uuid;manual uuid;r public
  perform pg_temp.eq((pg_temp.sit('K10')).guest_id,null::uuid,'15: чужая группа');
 
  -- 16. Пока приход можно «Отменить», касса не меняет ревизию.
- rid:=pg_temp.res(0,to_char(now() at time zone 'Europe/Moscow','HH24:MI'),'K11',pg_temp.guest('Отменова Оля'));
+ rid:=pg_temp.res(0,'now','K11',pg_temp.guest('Отменова Оля'));
  res:=public.crm_reservation_command(current_setting('test.va')::uuid,'seat',rid,1,gen_random_uuid(),'{}');
  perform pg_temp.poll('{"K11":[["G12",1,2]]}');perform pg_temp.read('G12','Кассова Анна (Steel 2%)');
  perform pg_temp.eq(cardinality(pg_temp.list(rid)),2,'16: гость записан');

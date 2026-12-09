@@ -11,6 +11,9 @@
 -- Заодно по ревью: рассчитавшийся стол ждёт только заказ, появившийся рядом с уходом его чеков
 -- (нечитаемая история любого нового заказа держала все столы); число сбоев разбора — в ответе
 -- опроса; public.crm_hall_day берёт гостей дня по индексу.
+-- Решения владельца 09.12.2026: компания, час после прихода без единого чека, следующий заказ
+-- не получает (он — отдельной компании); оплатившая все свои чеки закрывается и при «ничьём»
+-- чеке — он достаётся единственной оставшейся, а на освободившемся столе становится новой посадкой.
 --
 -- Прод: под supabase_admin, одной транзакцией, затем строка в реестр. Сначала миграция,
 -- потом приложение: прежнее приложение клиентов не передаёт (аргумент по умолчанию).
@@ -365,13 +368,6 @@ begin
      and k.opened_at>(select max(l.opened_at) from private.crm_reservation_orders l where l.reservation_id=r.id)
      and exists(select 1 from private.crm_reservation_orders l where l.reservation_id=r.id
        and v.first_seen between l.gone_at-interval '2 minutes' and l.gone_at+interval '2 minutes'));
-  -- Открыт чек, про который неясно, чей он (за столом было несколько компаний).
-  continue when exists(select 1 from public.reservation_tables x
-     join public.venue_table_orders v on v.venue_id=p_venue and v.table_id=x.table_id
-     join private.crm_ignored_orders g on g.venue_id=v.venue_id and g.table_id=v.table_id and g.opened_at=v.opened_at and g.shared
-    where x.reservation_id=r.id and x.released_at is null
-     and not exists(select 1 from private.crm_reservation_orders l where l.venue_id=v.venue_id and l.table_id=v.table_id and l.opened_at=v.opened_at)
-     and not private.crm_hall_left_before(r.id,v.first_seen));
   select max(l.gone_at) into gone from private.crm_reservation_orders l where l.reservation_id=r.id;
   select * into c from private.crm_cash_records k where k.reservation_id=r.id;
   -- Открыли по ошибке: касса записала, человек не трогал, прошло меньше 10 минут.
@@ -419,13 +415,20 @@ begin
   perform pg_advisory_xact_lock(hashtextextended('crm-hall-table:'||o.table_id::text,0));
   ids:=array(select x.reservation_id from public.reservation_tables x join public.reservations s on s.id=x.reservation_id
     where x.table_id=o.table_id and x.released_at is null and x.active and s.account_id=p_account and s.venue_id=p_venue
-     and s.state='seated' and not s.voided and s.business_date=today);
+     and s.state='seated' and not s.voided and s.business_date=today
+     and not(o.opened_at>s.arrived_at+interval '1 hour'
+      and not exists(select 1 from private.crm_reservation_orders l where l.reservation_id=s.id)));
   if cardinality(ids)>=2 then
    insert into private.crm_ignored_orders(venue_id,table_id,opened_at,shared) values(p_venue,o.table_id,o.opened_at,true) on conflict do nothing;
    continue;
   end if;
   if cardinality(ids)=1 then
-   continue when o.shared;
+   continue when o.shared and exists(select 1 from public.reservation_tables fx join public.reservations f on f.id=fx.reservation_id
+     where fx.table_id=o.table_id and f.account_id=p_account and f.venue_id=p_venue and f.business_date=today and f.state='finished' and not f.voided
+      and o.opened_at>=least(f.arrived_at,f.starts_at)-interval '30 minutes' and o.opened_at<=f.finished_at
+      and not(o.opened_at>f.arrived_at+interval '1 hour'
+      and not exists(select 1 from private.crm_reservation_orders l where l.reservation_id=f.id))
+      and not private.crm_hall_left_before(f.id,f.finished_at));
    select * into r from public.reservations where id=ids[1];
    -- С какого времени чек может быть их: пересаженные — с пересадки, без резерва — с прихода.
    select case when x.since>r.arrived_at+interval '1 minute' then x.since-interval '5 minutes'
@@ -437,6 +440,7 @@ begin
      and not private.crm_hall_said_no(r.id,p_venue,o.qr,o.opened_at) then
     insert into private.crm_reservation_orders(account_id,venue_id,reservation_id,table_id,opened_at)
      values(p_account,p_venue,r.id,o.table_id,o.opened_at) on conflict do nothing;
+    delete from private.crm_ignored_orders g where g.venue_id=p_venue and g.table_id=o.table_id and g.opened_at=o.opened_at;
    end if;
    continue;
   end if;
@@ -445,7 +449,10 @@ begin
     where fx.table_id=o.table_id and f.account_id=p_account and f.venue_id=p_venue and f.business_date=today and f.state='finished' and not f.voided
      and(fx.released_at is null or o.opened_at<=fx.released_at)
      and o.opened_at>=least(f.arrived_at,f.starts_at)-interval '30 minutes' and o.opened_at<=f.finished_at
-     and not private.crm_hall_left_before(f.id,o.first_seen));
+     and not private.crm_hall_left_before(f.id,o.first_seen)
+     and not(o.opened_at>f.arrived_at+interval '1 hour'
+      and not exists(select 1 from private.crm_reservation_orders l where l.reservation_id=f.id))
+     and not(o.shared and private.crm_hall_left_before(f.id,f.finished_at)));
   select b.* into r from public.reservations b join public.reservation_tables x on x.reservation_id=b.id and x.released_at is null
    where x.table_id=o.table_id and b.account_id=p_account and b.venue_id=p_venue and b.state='booked' and not b.voided and b.business_date=today
     and o.opened_at>=b.starts_at-interval '30 minutes' and o.opened_at<b.starts_at+make_interval(mins=>b.duration_min)
@@ -480,6 +487,7 @@ begin
   end if;
   insert into private.crm_reservation_orders(account_id,venue_id,reservation_id,table_id,opened_at)
    values(p_account,p_venue,r.id,o.table_id,o.opened_at) on conflict do nothing;
+  delete from private.crm_ignored_orders g where g.venue_id=p_venue and g.table_id=o.table_id and g.opened_at=o.opened_at;
  end loop;
 
  -- 3. Число гостей посадки без резерва повторяет кассу, пока её не трогал человек.

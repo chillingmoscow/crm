@@ -31,7 +31,7 @@ const changesSchema = z.object({
       first_name: z.string().min(1, "Укажите имя"),
       last_name: z.string().min(1, "Укажите фамилию"),
       phone: text,
-      telegram_id: text,
+      telegram_id: z.string().regex(/^\d{1,15}$/, "Telegram ID — только цифры, до 15 знаков").nullable(),
       gender: genderSchema,
       birth_date: text,
       address: text,

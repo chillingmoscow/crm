@@ -17,7 +17,7 @@ async function harness({ master = false, reuse = false, failAfter = '', venueTak
   let door = false, user = false, claimed = false, fail = failAfter, finishes = 0;
   const hire = {
     id: 'hire-qa', account_id: 'account-qa', candidate_id: 'candidate-qa', target_user_id: 'user-qa', existing_user: false, actor_id: 'actor-qa', state: 'reserved',
-    input: { venue_id: 'venue-qa', role_id: 'role-qa', first_name: 'QA', last_name: 'Test', employment_date: '2026-10-30', attendance_source: 'quickresto' },
+    input: { venue_id: 'venue-qa', role_id: 'role-qa', first_name: 'QA', last_name: 'Test', employment_date: '2026-10-30', attendance_source: 'quickresto', telegram_id: '123456789' },
     provisioning: (prepared ? { employee: { state: 'prepared', pin: prepared } } : {}) as Record<string, {state: string; id?: number; pin?: string}>,
   };
   function interrupt(key: string) { if (fail === key) { fail = ''; throw new Error('Connection lost after remote commit'); } }
@@ -25,6 +25,7 @@ async function harness({ master = false, reuse = false, failAfter = '', venueTak
     let update: Record<string, unknown> | undefined;
     const result = () => {
       if (update) {
+        if (table === 'profiles') { assert.deepEqual({ ...update }, { telegram_id: '123456789' }); writes.push('telegram'); return { data: null, error: null }; }
         assert.equal(table, 'candidate_hires');
         if (update.provisioning) hire.provisioning = structuredClone(update.provisioning) as typeof hire.provisioning;
         if (update.lease_until === null) claimed = false;
@@ -120,6 +121,7 @@ async function harness({ master = false, reuse = false, failAfter = '', venueTak
     '@/lib/integrations/quickresto/client': client,
     './schema': { normalizePhone: (value: string) => value.replace(/\D/g, '') },
     './jobs': { enqueueChatInvites: async () => {} },
+    './hire-photo': { copyCandidatePhotoToProfile: async () => {} },
   };
   // Занятые в заведении ПИНы — из базы; подбор — настоящий (pin.ts).
   const pinModule = await load('../people/pin.ts');
@@ -147,7 +149,7 @@ async function harness({ master = false, reuse = false, failAfter = '', venueTak
 
 test('new bartender: QR employee, warehouse, guest, bonus, door, auth, finish exactly once', async () => {
   const h = await harness(); await h.run(); await h.run();
-  assert.deepEqual(h.writes, ['employee', 'store_1', 'guest', 'guest_phone', 'bonus', 'door', 'auth']);
+  assert.deepEqual(h.writes, ['employee', 'store_1', 'guest', 'guest_phone', 'bonus', 'door', 'auth', 'telegram']);
   assert.equal(h.finishes, 1);
 });
 test('master receives both configured warehouses', async () => {

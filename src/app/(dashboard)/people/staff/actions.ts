@@ -554,7 +554,7 @@ export async function createStaffWithoutEmail(data: {
   if (!gender.success) {
     return { error: gender.error.issues[0].message, member: null };
   }
-  const tgError = telegramIdError(data.telegramId, data.chatInvites === true);
+  const tgError = telegramIdError(data.telegramId, true);
   if (tgError) return { error: tgError, member: null };
   const telegramId = normalizeTelegramId(data.telegramId);
 

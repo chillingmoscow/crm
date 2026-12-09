@@ -152,7 +152,7 @@ export async function convertCasualToStaff(input: z.input<typeof convertSchema>)
   if (!parsed.success)
     return { userId: null, issuedPin: null, notice: null, error: parsed.error.issues[0]?.message ?? "Проверьте поля" };
   const value = parsed.data;
-  const tgError = telegramIdError(value.telegramId, value.chatInvites === true);
+  const tgError = telegramIdError(value.telegramId, true);
   if (tgError) return { userId: null, issuedPin: null, notice: null, error: tgError };
   const can = await getCachedPermissionChecker();
   // Как кнопка в списке: перевод может заводить сотрудника в Quick Resto —

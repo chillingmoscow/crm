@@ -811,7 +811,8 @@ function ExpandedSection({
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
                     // Sub-item: padding [7,10], gap 8, rounded 6, text 13/500
-                    "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent",
+                    // Рамка фокуса внутрь: контейнер раскрытия (.motion-expand) обрезает всё снаружи.
+                    "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                     isActive &&
                       "bg-sidebar-accent text-sidebar-accent-foreground",
                   )}

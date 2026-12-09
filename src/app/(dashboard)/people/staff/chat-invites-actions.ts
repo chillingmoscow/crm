@@ -131,11 +131,15 @@ export async function removeStaffFromChats(userId: string, telegramId: string) {
     if (member.error || !member.data) throw new Error("Сотрудник не найден");
 
     // Каждое нажатие — своя запись в журнале: прежнее исключение не засчитывается новому.
+    const steps: Record<string, boolean | number> = {};
     await removeFromChatsJournaled(
       db,
-      { accountId, userId, eventKey: `manual-remove:${userId}:${Date.now()}`, telegramId: id, steps: {} },
+      { accountId, userId, eventKey: `manual-remove:${userId}:${Date.now()}`, telegramId: id, steps },
       async () => undefined,
     );
+    // Нет бота и чатов — исключать не из чего: не рапортуем об успехе, которого не было.
+    if (steps.telegram_skipped)
+      throw new Error("Подключите Telegram-бота и чаты в «Настройки → Интеграции»: убирать не из чего");
     await writeAuditEvent({
       accountId,
       userId: user.id,

@@ -33,24 +33,28 @@ export function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-/** Сколько кнопка ждёт ответа на сохранение. */
-export const COMMAND_TIMEOUT_MS = 20_000;
-export const NO_ANSWER_TEXT = "Сервер не отвечает. Проверьте связь и посмотрите, сохранилось ли, прежде чем повторять";
+/** Через сколько без ответа на сохранение предупреждать. */
+export const SLOW_COMMAND_MS = 20_000;
+export const NO_ANSWER_TEXT = "Сервер не отвечает. Действие ещё выполняется — не повторяйте его. Если связь не вернётся, обновите страницу и проверьте, записалось ли";
 
 /**
- * Команда без ответа не держит кнопку: через `ms` — отказ с понятным текстом. Сам запрос не
- * отменяется и может записаться позже, поэтому повтор обязан идти с тем же ключом запроса
- * (или той же ревизией) — тогда база не запишет дважды.
+ * Команда без ответа дольше `ms` — предупредить, но не объявлять отказом: запрос не отменить,
+ * он ещё может записаться, а следующие шаги (объединить с кассой, записать имя) должны
+ * дождаться его ответа. `warn` зовётся при опоздании и возвращает «убрать предупреждение».
  */
-export function answered<A extends unknown[], R extends { ok: boolean }>(
+export function noticeSlow<A extends unknown[], R>(
   fn: (...args: A) => Promise<R>,
-  ms = COMMAND_TIMEOUT_MS,
-): (...args: A) => Promise<R | { ok: false; error: string }> {
-  return (...args: A) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve({ ok: false, error: NO_ANSWER_TEXT }), ms);
-    fn(...args).then(
-      (v) => { clearTimeout(timer); resolve(v); },
-      (e) => { clearTimeout(timer); reject(e); },
-    );
-  });
+  warn: () => () => void,
+  ms = SLOW_COMMAND_MS,
+): (...args: A) => Promise<R> {
+  return async (...args: A) => {
+    let clear: (() => void) | undefined;
+    const timer = setTimeout(() => { clear = warn(); }, ms);
+    try {
+      return await fn(...args);
+    } finally {
+      clearTimeout(timer);
+      clear?.();
+    }
+  };
 }

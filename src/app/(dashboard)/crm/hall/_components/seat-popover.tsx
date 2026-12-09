@@ -369,8 +369,10 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
   setJoining: (id: string | null) => void;
 }) {
   const hall = useHall();
-  // Повтор после «сервер не отвечает» уходит с тем же ключом: гостей не подсадят дважды.
   const { requestFor } = useRequestKeys();
+  // Сколько гостей должно стать за столом. Ответ на «Подсадить» потерялся — повторное нажатие
+  // доводит до этого числа, а не прибавляет гостей ещё раз к уже обновившемуся резерву.
+  const targets = useRef(new Map<string, number>());
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // Другой гость — свёрнутый список и без прежней ошибки.
@@ -387,10 +389,14 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
     if (!r || pending || busy || f.free < party) return;
     setPending(f.reservationId);
     setError(null);
+    const attempt = `${r.id}:${guest!.id}:${party}`;
+    const partySize = targets.current.get(attempt) ?? r.partySize + party;
+    targets.current.set(attempt, partySize);
     try {
-      const saved = await hall.apply(
-        await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize: r.partySize + party } }),
-      );
+      const result = await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize } });
+      // Ответ пришёл — исход известен; помнить число нужно, только пока он неизвестен.
+      targets.current.delete(attempt);
+      const saved = await hall.apply(result);
       // Выбранный гость записывается в эту посадку по имени — визит попадёт в его историю.
       try {
         const names = [...r.companions, { id: guest!.id }].map((c) => ({ id: c.id }));

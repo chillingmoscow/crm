@@ -1,6 +1,7 @@
+import { toast } from "sonner";
 import { deploySafe } from "@/lib/deploy/client";
 import { createActionGate } from "@/lib/hall/action-gate";
-import { answered } from "@/lib/hall/live-reservation";
+import { NO_ANSWER_TEXT, noticeSlow } from "@/lib/hall/live-reservation";
 import { forgetPrefetchedGuests, prefetchGuest, type GuestCardActions } from "@/components/crm/guest-card";
 import * as guests from "../../guests/actions";
 import * as server from "../actions";
@@ -17,9 +18,9 @@ import * as server from "../actions";
  *
  * Пишущие действия — ещё и `write`: `deploySafe` (src/lib/deploy/client.ts) — сбой из-за
  * выкатки (страница прошлой сборки, обрыв при перезапуске) перезагружает
- * страницу на новую версию, а открытая форма возвращается с черновиком; и `answered`
- * (src/lib/hall/live-reservation.ts) — без ответа сервера кнопка не крутится бесконечно.
- * Фото гостя грузится без ограничения: на слабой сети это долго и без зависания.
+ * страницу на новую версию, а открытая форма возвращается с черновиком; и `noticeSlow`
+ * (src/lib/hall/live-reservation.ts) — без ответа сервера дольше 20 с видно предупреждение.
+ * Фото гостя — без него: на слабой сети это долго и без зависания.
  */
 export const actionGate = createActionGate();
 
@@ -34,8 +35,19 @@ function track<A extends unknown[], R>(fn: (...args: A) => Promise<R>): (...args
   };
 }
 
-function write<A extends unknown[], R extends { ok: boolean }>(fn: (...args: A) => Promise<R>) {
-  return track(answered(deploySafe(fn)));
+// Одно предупреждение на все опоздавшие команды: убирается, когда ответили все.
+let slow = 0;
+function warnNoAnswer() {
+  slow += 1;
+  toast.warning(NO_ANSWER_TEXT, { id: "hall-no-answer", duration: Infinity });
+  return () => {
+    slow -= 1;
+    if (slow === 0) toast.dismiss("hall-no-answer");
+  };
+}
+
+function write<A extends unknown[], R>(fn: (...args: A) => Promise<R>) {
+  return track(noticeSlow(deploySafe(fn), warnNoAnswer));
 }
 
 export const loadHallDay = track(server.loadHallDay);

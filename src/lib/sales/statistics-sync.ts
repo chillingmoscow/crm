@@ -3,9 +3,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { getConnection, salesSource } from "./quickresto";
 import {
+  averageForMonthWithoutSales,
+  isMissingAverageError,
+} from "./statistics-empty-month";
+import {
   parseStatisticsReport,
   statisticsReportWindow,
   type StatisticsReportKind,
+  type StatisticsReportValues,
 } from "./statistics-reports";
 import { salesSettingsColumns, type SalesSettings } from "./types";
 import { SalesRateLimitError } from "./rate-limit";
@@ -16,6 +21,22 @@ export async function scheduleStatisticsReports() {
   );
   if (r.error) throw new Error("Не удалось запланировать месячные отчёты");
   return Number(r.data ?? 0);
+}
+
+async function monthWithoutSales(
+  db: ReturnType<typeof asLooseDb>,
+  job: { venue_id: string; month: string },
+) {
+  const siblings = await db
+    .from<{ kind: string; state: string; metrics: StatisticsReportValues | null }[]>(
+      "sales_month_reports",
+    )
+    .select("kind,state,metrics")
+    .eq("venue_id", job.venue_id)
+    .eq("month", job.month)
+    .in("kind", ["alcohol", "regular_guests"]);
+  if (siblings.error) throw new Error("Не удалось проверить соседние отчёты месяца");
+  return averageForMonthWithoutSales(siblings.data ?? []);
 }
 
 /** Only reads Quick Resto and stores aggregate statistics; no receipt/salary/finance writer. */
@@ -74,7 +95,17 @@ export async function processStatisticsReport(venueId?: string) {
       settings,
       job.month,
     ).statisticsReport(job.request.report_id, job.request);
-    const metrics = parseStatisticsReport(job.kind, raw);
+    let metrics;
+    try {
+      metrics = parseStatisticsReport(job.kind, raw);
+    } catch (error) {
+      // Месяц без продаж: среднего чека у Quick Resto нет, и отчёт не мог бы стать готовым.
+      const empty = isMissingAverageError(error)
+        ? await monthWithoutSales(db, job)
+        : null;
+      if (!empty) throw error;
+      metrics = empty;
+    }
     const saved = await db.rpc("sales_commit_month_report", {
       p_id: job.id,
       p_lease: job.lease_token,

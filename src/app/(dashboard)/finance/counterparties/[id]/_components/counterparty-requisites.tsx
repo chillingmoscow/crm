@@ -21,6 +21,7 @@ import { formatDayMonth } from "@/lib/format/date";
 import { syncCounterpartyFromDadata, updateCounterparty } from "@/lib/finance/counterparties";
 import { LEGAL_FORM_OPTIONS } from "@/lib/org/legal-entity-labels";
 import { WEEKDAYS } from "@/lib/finance/counterparty-contacts";
+import { COUNTERPARTY_STATUSES } from "@/lib/finance/counterparty-status";
 import type { CounterpartyFormInput, CounterpartyRow } from "@/types/finance";
 import type { LegalForm } from "@/types/database";
 import { contactsFromJson } from "@/lib/finance/counterparty-contacts";
@@ -36,6 +37,7 @@ type FormState = {
   group_id: string;
   description: string;
   is_supplier: boolean;
+  status: string;
   payment_delay_days: string;
   min_order_amount: number | null;
   order_weekdays: number[];
@@ -55,6 +57,7 @@ function fromRow(row: CounterpartyRow): FormState {
     group_id: row.group_id ?? "",
     description: row.description ?? "",
     is_supplier: row.is_supplier,
+    status: row.status,
     payment_delay_days: row.payment_delay_days === null ? "" : String(row.payment_delay_days),
     min_order_amount: row.min_order_amount === null ? null : Number(row.min_order_amount),
     order_weekdays: row.order_weekdays ?? [],
@@ -76,6 +79,7 @@ function toPatch(form: FormState): CounterpartyFormInput {
     group_id: form.group_id || null,
     description: text(form.description),
     is_supplier: form.is_supplier,
+    status: form.status,
     payment_delay_days: form.payment_delay_days.trim() === "" ? null : Number(form.payment_delay_days),
     min_order_amount: form.min_order_amount,
     order_weekdays: form.order_weekdays,
@@ -342,6 +346,17 @@ export function CounterpartyRequisites({
                 onValueChange={(value) => set("group_id", value)}
                 groups={groups}
                 canCreate={!readOnly}
+                disabled={readOnly}
+              />
+            )}
+          </Field>
+          <Field id="cp-status" label="Статус" hint="Основной, запасной или пока не работаем — видно в списке контрагентов">
+            {(control) => (
+              <OptionSelect
+                {...control}
+                value={form.status}
+                onValueChange={(value) => set("status", value)}
+                options={COUNTERPARTY_STATUSES}
                 disabled={readOnly}
               />
             )}

@@ -514,6 +514,7 @@ export type Database = {
           inn: string | null
           is_active: boolean
           is_supplier: boolean
+          status: string
           kpp: string | null
           legal_form: Database["public"]["Enums"]["legal_form_enum"]
           min_order_amount: number | null
@@ -543,6 +544,7 @@ export type Database = {
           inn?: string | null
           is_active?: boolean
           is_supplier?: boolean
+          status?: string
           kpp?: string | null
           legal_form?: Database["public"]["Enums"]["legal_form_enum"]
           min_order_amount?: number | null
@@ -572,6 +574,7 @@ export type Database = {
           inn?: string | null
           is_active?: boolean
           is_supplier?: boolean
+          status?: string
           kpp?: string | null
           legal_form?: Database["public"]["Enums"]["legal_form_enum"]
           min_order_amount?: number | null

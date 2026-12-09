@@ -9,6 +9,7 @@ import { findPartyByInn } from "@/lib/dadata/party";
 import { errorText } from "@/lib/actions/error-text";
 import { cleanText, contactsFromJson, normalizeContacts, normalizeWeekdays } from "@/lib/finance/counterparty-contacts";
 import { writeAuditEvent } from "@/lib/audit/write";
+import { isCounterpartyStatus } from "@/lib/finance/counterparty-status";
 import type {
   CounterpartyFormInput,
   CounterpartyGroupFormInput,
@@ -138,6 +139,10 @@ function normalize(
     if (input[key] !== undefined) out[key] = input[key] ? String(input[key]).trim() || null : null;
   }
   if (input.is_supplier !== undefined) out.is_supplier = Boolean(input.is_supplier);
+  if (input.status !== undefined) {
+    if (!isCounterpartyStatus(input.status)) return { out, error: "Выберите статус" };
+    out.status = input.status;
+  }
   if (input.payment_delay_days !== undefined) {
     const days = dayCount(input.payment_delay_days);
     if (days === "invalid") return { out, error: "Отсрочка платежа: целое число дней от 0 до 365" };
@@ -194,6 +199,7 @@ export async function createCounterparty(
       description:    clean.description ?? null,
       group_id:       clean.group_id ?? null,
       is_supplier:    clean.is_supplier ?? false,
+      status:         clean.status ?? "working",
       contacts:       clean.contacts ?? [],
     })
     .select("id")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { BadgeCheck, FileText, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -13,12 +13,15 @@ import { Input } from "@/components/ui/input";
 import { OptionSelect } from "@/components/ui/option-select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Textarea } from "@/components/ui/textarea";
+import { MultiCombobox } from "@/components/finance/multi-combobox";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { ProfileSection } from "@/components/shared/profile-section";
 import { CERTIFICATE_KINDS, certificateKindLabel, certificateStatus } from "@/lib/finance/certificates";
 import {
   deleteCertificate,
+  listCertificateProductOptions,
   saveCertificate,
+  type CertificateProductOption,
   type CounterpartyCertificate,
 } from "@/lib/finance/certificates-actions";
 import { getFileDownloadUrl } from "@/lib/files/signed-urls";
@@ -32,34 +35,40 @@ type Draft = {
   id: string | null;
   kind: string;
   number: string;
-  product: string;
   validFrom: string;
   validUntil: string;
   fileId: string;
   note: string;
+  ingredientIds: string[];
 };
 
 const emptyDraft = (): Draft => ({
   id: null,
   kind: "conformity_certificate",
   number: "",
-  product: "",
   validFrom: "",
   validUntil: "",
   fileId: "",
   note: "",
+  ingredientIds: [],
 });
 
 const draftFrom = (c: CounterpartyCertificate): Draft => ({
   id: c.id,
   kind: c.kind,
   number: c.number ?? "",
-  product: c.product ?? "",
   validFrom: c.validFrom ?? "",
   validUntil: c.validUntil ?? "",
   fileId: c.fileId ?? "",
   note: c.note ?? "",
+  ingredientIds: c.items.map((item) => item.id),
 });
+
+const ITEM_KIND_LABELS: Record<string, string> = {
+  ingredient: "Ингредиент",
+  dish: "Блюдо",
+  semi_finished: "Полуфабрикат",
+};
 
 const TONE = { expired: "danger", expiring: "warning", ok: "success", none: "neutral" } as const;
 
@@ -93,6 +102,8 @@ export function CounterpartyCertificates({
   const [deleteTarget, setDeleteTarget] = useState<Draft | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [products, setProducts] = useState<CertificateProductOption[] | null>(null);
+  const [productsFailed, setProductsFailed] = useState(false);
   const [preview, setPreview] = useState<CounterpartyDocument | null>(null);
 
   const download = async (doc: CounterpartyDocument) => {
@@ -106,6 +117,23 @@ export function CounterpartyCertificates({
     }
     window.location.assign(url);
   };
+
+  // Каталог подгружаем при первом открытии формы: он нужен только ей.
+  const formOpen = draft !== null;
+  useEffect(() => {
+    if (!formOpen || products !== null) return;
+    let cancelled = false;
+    listCertificateProductOptions()
+      .then((list) => {
+        if (cancelled) return;
+        if (list) setProducts(list);
+        else setProductsFailed(true);
+      })
+      .catch(() => !cancelled && setProductsFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [formOpen, products]);
 
   const documentById = new Map(documents.map((d) => [d.fileId, d]));
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
@@ -127,11 +155,11 @@ export function CounterpartyCertificates({
       counterpartyId,
       kind: draft.kind,
       number: draft.number,
-      product: draft.product,
       validFrom: draft.validFrom || null,
       validUntil: draft.validUntil || null,
       fileId: draft.fileId || null,
       note: draft.note,
+      ingredientIds: draft.ingredientIds,
     }).catch(() => ({ error: "Нет связи с сервером. Проверьте соединение и повторите" }));
     setSaving(false);
     if (saveError) {
@@ -207,7 +235,18 @@ export function CounterpartyCertificates({
                       </button>
                     )}
                     <span className="block truncate text-xs text-muted-foreground">
-                      {[certificate.product ? `на «${certificate.product}»` : null, period].filter(Boolean).join(" · ")}
+                      {[
+                        certificate.items.length > 0
+                          ? `на ${certificate.items
+                              .slice(0, 3)
+                              .map((item) => `«${item.name}»`)
+                              .join(", ")}${certificate.items.length > 3 ? ` и ещё ${certificate.items.length - 3}` : ""}`
+                          : null,
+                        certificate.items.length === 0 && certificate.product ? `на «${certificate.product}»` : null,
+                        period,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </div>
                   {status.tone !== "ok" && status.tone !== "none" ? (
@@ -311,13 +350,29 @@ export function CounterpartyCertificates({
                 />
               )}
             </Field>
-            <Field id="cert-product" label="На какой товар" hint="Свободным текстом: «молоко 3,2%», «всё вино», «пиво разливное»">
+            <Field
+              id="cert-items"
+              label="Товары и ингредиенты"
+              hint={
+                productsFailed
+                  ? "Не удалось загрузить номенклатуру. Закройте форму и откройте снова"
+                  : "Из номенклатуры. Сертификат появится в карточке каждой выбранной позиции"
+              }
+            >
               {(control) => (
-                <Input
-                  {...control}
-                  value={draft.product}
-                  onChange={(event) => set("product", event.target.value)}
-                  maxLength={500}
+                <MultiCombobox
+                  id={control.id}
+                  values={draft.ingredientIds}
+                  onChange={(value) => set("ingredientIds", value)}
+                  placeholder={products === null && !productsFailed ? "Загружаем номенклатуру…" : "Выберите позиции"}
+                  searchPlaceholder="Поиск по названию или артикулу"
+                  disabled={products === null}
+                  options={(products ?? []).map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    hint: [ITEM_KIND_LABELS[p.kind] ?? null, p.article].filter(Boolean).join(" · ") || undefined,
+                    keywords: p.article ? [p.article] : undefined,
+                  }))}
                 />
               )}
             </Field>

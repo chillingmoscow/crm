@@ -13,8 +13,10 @@ import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { mediaUrl } from "@/lib/storage/media";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { quickRestoUserMessage } from "@/lib/integrations/quickresto/error-text";
+import { certificateStatus } from "@/lib/finance/certificates";
+import { todayIso } from "@/lib/finance/today";
 import { CatalogTable } from "./catalog-table";
-import type { CatalogGroup, CatalogProduct } from "./catalog-tree";
+import type { CatalogCertificateState, CatalogGroup, CatalogProduct } from "./catalog-tree";
 
 type GroupRow = {
   id: string;
@@ -211,6 +213,33 @@ export async function NomenclatureCatalog({
     ],
   );
 
+  // Худший статус сертификатов по каждой позиции раздела: для фильтра и пометки.
+  // Читаем служебным ключом (как поставщиков): право на номенклатуру проверено
+  // выше, а в ответ уходит только срок, не сам документ.
+  const today = await todayIso();
+  const certificateByIngredient = new Map<string, CatalogCertificateState>();
+  const certificateLinks = await fetchAllRows(() =>
+    asLooseDb(createAdminClient())
+      .from<
+        {
+          ingredient_id: string;
+          certificate: { valid_until: string | null; counterparty: { deleted_at: string | null } | null } | null;
+        }[]
+      >("counterparty_certificate_items")
+      .select(
+        "ingredient_id, certificate:counterparty_certificates!counterparty_certificate_items_certificate_fkey(valid_until, counterparty:counterparties!counterparty_certificates_counterparty_fkey(deleted_at))",
+      )
+      .eq("account_id", accountId),
+  ).catch(() => []);
+  const severity: Record<CatalogCertificateState, number> = { none: 0, ok: 1, expiring: 2, expired: 3 };
+  for (const link of certificateLinks) {
+    if (!link.certificate || link.certificate.counterparty?.deleted_at) continue;
+    const tone = certificateStatus(link.certificate.valid_until, today).tone;
+    const state: CatalogCertificateState = tone === "none" ? "ok" : tone;
+    const current = certificateByIngredient.get(link.ingredient_id) ?? "none";
+    if (severity[state] > severity[current]) certificateByIngredient.set(link.ingredient_id, state);
+  }
+
   const catalogGroups: CatalogGroup[] = groups.map((group) => ({
     id: group.id,
     externalId: group.external_id,
@@ -241,6 +270,7 @@ export async function NomenclatureCatalog({
       ? imageUrlByFileId.get(product.primary_image_file_id)?.preview ?? null
       : null,
     archived: Boolean(product.archived_at),
+    certificate: certificateByIngredient.get(product.id) ?? "none",
   }));
 
   // Почему «этого заведения» может оказаться пустым — объясняем в пустом

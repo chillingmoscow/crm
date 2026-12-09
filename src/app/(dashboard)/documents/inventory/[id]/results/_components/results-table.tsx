@@ -120,6 +120,7 @@ import { IngredientHistoryHoverCard } from "./ingredient-history-hover-card";
 import type { IngredientHistoryEntry } from "@/lib/inventory/ingredients";
 import { RefreshResultsButton } from "./refresh-results-button";
 import { RecountSplitDialog } from "./recount-split-dialog";
+import { useActOverview } from "../../_components/act-overview-context";
 import { ResultsBalanceBar, ResultsTopDifferences } from "./results-balance";
 
 export type InventoryDocumentResultItem = {
@@ -385,6 +386,7 @@ export function InventoryResultsTable({
   qrSurplusSum,
   hasLineAmounts,
 }: Props) {
+  const overview = useActOverview();
   const [showDifferences, setShowDifferences] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1456,6 +1458,8 @@ export function InventoryResultsTable({
         </div>
       ) : null}
 
+      <ExpandPanel open={overview.open} id="act-results-overview">
+        <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
         {/* Цвет суммы — только signedAmountClass (DS «Деньги»): недостача
             отрицательная → красная, излишек → зелёный, ноль серый. */}
@@ -1549,6 +1553,8 @@ export function InventoryResultsTable({
           )}
         </div>
       ) : null}
+        </div>
+      </ExpandPanel>
 
       {/* Журнал событий («Журнал решений») переехал в layout-табу «Журнал»
           (../history) — здесь была дублирующая внутренняя вкладка.

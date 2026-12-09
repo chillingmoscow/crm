@@ -15,6 +15,9 @@ import { canFillInventoryAct, getDeleteLockReason } from "@/lib/inventory/act-st
 import { isActCreationActive, type ActCreationJobState } from "@/lib/inventory/act-creation-job";
 import { formatDayMonth } from "@/lib/format/date";
 
+import { readOverviewOpen } from "@/lib/ui/overview-pref-server";
+import { OVERVIEW_KEYS } from "@/lib/ui/overview-pref";
+import { ActOverviewProvider } from "./_components/act-overview-context";
 import { DocumentActHeader } from "./_components/document-act-header";
 
 type DocumentBasicsRow = {
@@ -203,8 +206,11 @@ export default async function InventoryDocumentLayout({
     }) === null &&
     !(await isDocumentBeingCreated(document.account_id, document.id));
 
+  const overviewOpen = await readOverviewOpen(OVERVIEW_KEYS.inventoryAct);
+
   return (
     <ProfilePageFrame>
+      <ActOverviewProvider initialOpen={overviewOpen}>
       <DocumentActHeader
         documentId={document.id}
         documentNumber={document.document_number}
@@ -223,6 +229,7 @@ export default async function InventoryDocumentLayout({
         recountParent={recountParent}
       />
       {children}
+      </ActOverviewProvider>
     </ProfilePageFrame>
   );
 }

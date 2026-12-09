@@ -33,6 +33,7 @@ type Hire = {
     last_name: string;
     employment_date: string;
     attendance_source: string;
+    telegram_id?: string;
   };
   provisioning: Record<string, ProvisionStep>;
 };
@@ -591,6 +592,16 @@ export async function provisionCandidateHire(hireId: string) {
       if (created.error) throw new Error(created.error.message);
       if (created.data.user?.id !== h.target_user_id)
         throw new Error("Не удалось подтвердить идентификатор сотрудника");
+    }
+    // До завершения найма: по этому ID бот потом уберёт человека из чатов.
+    // Сбой оставляет найм незавершённым, повтор запишет ID снова.
+    if (!h.existing_user && h.input.telegram_id) {
+      checked(
+        await db
+          .from("profiles")
+          .update({ telegram_id: h.input.telegram_id })
+          .eq("id", h.target_user_id),
+      );
     }
     checked(await db.rpc("candidate_finish_hire", { p_hire: h.id }));
     // Фото анкеты становится аватаром. Найм уже завершён: сбой здесь его не откатывает.

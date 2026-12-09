@@ -39,6 +39,8 @@ export const hireInput = z.object({
   // обязательным (его вход уже сохранён и должен совпасть).
   gender: genderSchema.optional(),
   employment_date: z.string().date(),
+  // Как пол: обязателен для нового найма, продолжение старого идёт без него.
+  telegram_id: z.string().regex(/^\d{1,15}$/, "Telegram ID — только цифры, до 15 знаков").optional(),
   existing_user_id: uuid.nullable().optional(),
   attendance_source: z.enum(["quickresto", "schedule"]),
 });

@@ -19,6 +19,7 @@ import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Field } from "@/components/ui/field";
@@ -225,6 +226,11 @@ export function ProfileSettingsPage({
     [profile.first_name, profile.last_name].filter(Boolean).join(" ") || email;
 
   const onSave = (values: FormValues) => {
+    // Старое значение в другом формате не мешает сохранить остальное.
+    if ((values.phone ?? "") !== (profile.phone ?? "") && !isPhoneComplete(values.phone)) {
+      toast.error(PHONE_INCOMPLETE);
+      return;
+    }
     startTransition(async () => {
       const result = await updateOwnProfile({
         first_name:  values.first_name,
@@ -513,6 +519,8 @@ export function ProfileSettingsPage({
                 name="phone"
                 render={({ field }) => (
                   <PhoneInput
+                    international
+                    keepIncomplete
                     id="phone"
                     value={field.value ?? ""}
                     onChange={field.onChange}

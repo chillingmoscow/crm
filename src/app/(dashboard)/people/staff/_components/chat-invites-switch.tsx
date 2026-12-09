@@ -13,6 +13,7 @@ import { TELEGRAM_ID_HINT } from "@/lib/people/telegram-id";
  *
  * С `onTelegramIdChange` при включённом переключателе появляется обязательное
  * поле Telegram ID: без него бот не исключит человека из чатов при увольнении.
+ * С `telegramAlways` поле обязательно и без приглашений — так заводят штатного.
  * В «Пригласить» поля нет — ID сотрудник вписывает сам при первом входе.
  */
 export function ChatInvitesSwitch({
@@ -24,6 +25,7 @@ export function ChatInvitesSwitch({
   telegramId,
   onTelegramIdChange,
   telegramIdError,
+  telegramAlways,
 }: {
   id: string;
   checked: boolean;
@@ -33,6 +35,7 @@ export function ChatInvitesSwitch({
   telegramId?: string;
   onTelegramIdChange?: (value: string) => void;
   telegramIdError?: string | null;
+  telegramAlways?: boolean;
 }) {
   return (
     <div className="grid gap-4">
@@ -43,7 +46,7 @@ export function ChatInvitesSwitch({
         </div>
         <p className="text-xs text-muted-foreground">{hint}</p>
       </div>
-      {checked && onTelegramIdChange ? (
+      {(checked || telegramAlways) && onTelegramIdChange ? (
         <Field
           id={`${id}-telegram`}
           label="Telegram ID"

@@ -5,17 +5,21 @@ import { Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { unwrapAction } from "@/lib/actions/result";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
 import { saveStaffExtraPhones } from "@/app/(dashboard)/people/staff/extra-phones-actions";
 
 export type ExtraPhone = { phone: string; label: string };
 
 const MAX = 10;
 
+/** Колонки строки телефона: номер, пометка, место под крестик. Общие с основным номером. */
+export const PHONE_ROW = "grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem]";
+
 /**
  * Дополнительные номера сотрудника с пометкой, для чего номер («для звонков», «Telegram»).
- * Основной телефон — в поле выше. Сохраняется своей кнопкой, не полосой карточки:
+ * Основной телефон — строкой выше. Сохраняется своей кнопкой, не полосой карточки:
  * номера принадлежат аккаунту, а не профилю человека.
  */
 export function StaffExtraPhones({ userId, initial, canEdit }: { userId: string; initial: ExtraPhone[]; canEdit: boolean }) {
@@ -24,7 +28,7 @@ export function StaffExtraPhones({ userId, initial, canEdit }: { userId: string;
   const [pending, start] = useTransition();
   const clean = rows.map((r) => ({ phone: r.phone.trim(), label: r.label.trim() })).filter((r) => r.phone || r.label);
   const dirty = JSON.stringify(clean) !== JSON.stringify(saved);
-  const invalid = clean.some((r) => r.phone.replace(/\D/g, "").length < 5);
+  const invalid = clean.some((r) => !r.phone || !isPhoneComplete(r.phone));
 
   if (!canEdit && !saved.length) return null;
 
@@ -41,18 +45,17 @@ export function StaffExtraPhones({ userId, initial, canEdit }: { userId: string;
     });
 
   return (
-    <div className="space-y-2 sm:col-span-2">
-      <Label className="text-[13px] font-medium">Дополнительные номера</Label>
+    <div className="space-y-2">
       {rows.map((row, i) => (
-        <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
-          <Input
-            aria-label="Номер телефона"
-            inputMode="tel"
-            placeholder="+7 900 000-00-00"
-            maxLength={32}
+        <div key={i} className={PHONE_ROW}>
+          <PhoneInput
+            aria-label="Дополнительный номер"
+            international
+            keepIncomplete
             value={row.phone}
             readOnly={!canEdit}
-            onChange={(e) => setRows((r) => r.map((x, j) => (j === i ? { ...x, phone: e.target.value } : x)))}
+            className={!canEdit ? "bg-muted/50" : ""}
+            onChange={(phone) => setRows((r) => r.map((x, j) => (j === i ? { ...x, phone } : x)))}
           />
           <Input
             aria-label="Для чего номер"
@@ -82,7 +85,7 @@ export function StaffExtraPhones({ userId, initial, canEdit }: { userId: string;
               {pending ? "Сохраняем…" : "Сохранить номера"}
             </Button>
           ) : null}
-          {dirty && invalid ? <span className="text-xs text-destructive">В номере должно быть не меньше 5 цифр</span> : null}
+          {dirty && invalid ? <span className="text-xs text-destructive">{PHONE_INCOMPLETE}</span> : null}
         </div>
       ) : null}
     </div>

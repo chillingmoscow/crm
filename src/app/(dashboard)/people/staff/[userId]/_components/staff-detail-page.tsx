@@ -48,7 +48,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
-import { PHONE_ROW } from "@/components/people/staff-extra-phones";
+import {
+  ExtraPhoneRows,
+  PHONE_ROW,
+  useExtraPhones,
+  type ExtraPhone,
+} from "@/components/people/staff-extra-phones";
 import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
 import { telegramIdError } from "@/lib/people/telegram-id";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -162,7 +167,7 @@ interface Props {
   /** Приглашения в Telegram-чаты должности: статус и «Отправить новые». */
   chatInvites?: ReactNode;
   /** Дополнительные номера с комментарием: блок «Контакты» (сервер знает права и список). */
-  extraPhones?: ReactNode;
+  extraPhones?: ExtraPhone[];
   terminationStatus?: ReactNode;
   profile: StaffProfile;
   accountDetails: StaffAccountDetails;
@@ -329,7 +334,7 @@ export function StaffDetailPage({
   candidateId,
   doorCode,
   chatInvites = null,
-  extraPhones = null,
+  extraPhones = [],
   terminationStatus,
   profile,
   accountDetails,
@@ -805,7 +810,29 @@ export function StaffDetailPage({
       )();
     });
 
+  // Дополнительные номера сохраняет и отменяет та же полоса, что и поля формы.
+  const extras = useExtraPhones(profile.id, extraPhones);
+  const cardDirty = canEdit && (isDirty || extras.dirty);
+  const saveCard = async (): Promise<boolean> => {
+    if (extras.dirty && extras.problem) {
+      toast.error(extras.problem);
+      return false;
+    }
+    // Форму проверяем и пишем, только если в ней есть изменения.
+    if (isDirty && !(await saveMain())) return false;
+    if (!extras.dirty) return true;
+    setSavingMain(true);
+    try {
+      const ok = await extras.save();
+      if (ok && !isDirty) toast.success("Данные сохранены");
+      return ok;
+    } finally {
+      setSavingMain(false);
+    }
+  };
+
   const resetMain = () => {
+    extras.reset();
     reset();
     setRoleValidFrom(venueToday);
   };
@@ -1210,9 +1237,9 @@ export function StaffDetailPage({
       <CardLayoutFrame>
         <SaveBarScope>
         <SaveBarSection
-          dirty={canEdit && isDirty}
+          dirty={cardDirty}
           saving={savingMain}
-          save={saveMain}
+          save={saveCard}
           reset={resetMain}
         />
         <CardBody aside={staffAside}>
@@ -1315,7 +1342,7 @@ export function StaffDetailPage({
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                if (canEdit && isDirty) void saveMain();
+                if (cardDirty) void saveCard();
               }}
               className="flex flex-col gap-5"
             >
@@ -1471,6 +1498,11 @@ export function StaffDetailPage({
               <FormSection
                 title="Контакты"
                 locked={{ tone: canEditPersonal ? "info" : "locked" }}
+                actions={
+                  canEdit && extras.canAdd ? (
+                    <ProfileSectionAddButton onClick={extras.add}>Добавить номер</ProfileSectionAddButton>
+                  ) : undefined
+                }
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-2 sm:col-span-2">
@@ -1502,7 +1534,7 @@ export function StaffDetailPage({
                         className="bg-muted/50 text-muted-foreground"
                       />
                     </div>
-                    {extraPhones}
+                    <ExtraPhoneRows phones={extras} canEdit={canEdit} />
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label
@@ -1617,6 +1649,7 @@ export function StaffDetailPage({
               {/* Трудоустройство + PIN — тир 3 (account) + UVR (venue) */}
               <FormSection
                 title="Трудоустройство"
+                actions={doorCode}
               >
                 <div className="space-y-1.5">
                   <Label className="text-[13px] font-medium">Должность</Label>
@@ -1747,7 +1780,6 @@ export function StaffDetailPage({
                     </div>
                   )}
                 </div>
-                {doorCode && <div className="border-t pt-4">{doorCode}</div>}
               </FormSection>
             </form>
 

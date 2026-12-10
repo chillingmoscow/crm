@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { botBaseUrlError as check, botResultSummary, botSyncErrorText, botStatus, isPrivateAddress, normalizeBotBaseUrl, planBotSave } from "./bot-connection.ts";
+import { botBaseUrlError as check, botResultSummary, botSyncErrorText, botStatus, isPrivateAddress, normalizeBotBaseUrl, planBotSave, botSavePatch } from "./bot-connection.ts";
 
 test("вид сбоя → текст для владельца", () => {
   assert.equal(botSyncErrorText(null), null);
@@ -63,16 +63,33 @@ test("в рабочей сборке http://127.0.0.1 и localhost запрещ�
   assert.equal(check("https://bot.example.com", { allowLocal: false }), null);
 });
 
+test("адрес-литерал внутренней сети не принимается", () => {
+  const msg = "Адрес бота ведёт во внутреннюю сеть";
+  for (const allowLocal of [true, false]) {
+    assert.equal(check("https://10.0.0.5", { allowLocal }), msg);
+    assert.equal(check("https://169.254.169.254/latest", { allowLocal }), msg);
+    assert.equal(check("https://[::1]:8443", { allowLocal }), msg);
+    assert.equal(check("https://[fd00::1]", { allowLocal }), msg);
+    assert.equal(check("https://2130706433", { allowLocal }), msg);
+    assert.equal(check("https://127.0.0.1", { allowLocal }), msg);
+    assert.equal(check("https://8.8.8.8", { allowLocal }), null);
+  }
+  // Локальный бот вне рабочей сборки — по http.
+  assert.equal(check("http://127.0.0.1:8787", { allowLocal: true }), null);
+});
+
 test("внутренние адреса узнаются", () => {
   for (const ip of [
     "127.0.0.1", "127.255.0.9", "0.0.0.0", "0.1.2.3", "10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.255",
     "192.168.1.1", "169.254.169.254", "100.64.0.1", "100.127.255.255", "224.0.0.1", "255.255.255.255",
     "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
     "::ffff:7f00:1", "::ffff:a9fe:a9fe", "64:ff9b::a9fe:a9fe", "::127.0.0.1", "FE80::1", "[::1]",
+    "ff02::1", "ff0e::1", "2002:7f00:1::", "2002:a00:1::1", "2002:c0a8:101::", "2002:a9fe:a9fe::1",
   ]) assert.equal(isPrivateAddress(ip), true, ip);
   for (const ip of [
     "93.184.216.34", "8.8.8.8", "172.15.255.255", "172.32.0.1", "100.63.255.255", "100.128.0.1", "11.0.0.1",
     "192.169.0.1", "2606:4700:4700::1111", "2a00:1450:4010:c0e::71", "::ffff:8.8.8.8", "fec0::1",
+    "2002:808:808::1", "fe00::1",
   ]) assert.equal(isPrivateAddress(ip), false, ip);
   // Не адрес — считаем опасным.
   assert.equal(isPrivateAddress("bot.example.com"), true);
@@ -84,19 +101,24 @@ test("сохранение подключения: курсор, ошибка, �
   const now = Date.parse("2026-12-10T10:00:00Z");
   const old = { base_url: "https://a.ru", venue_id: "v1", bot_venue_id: 1, sync_started_at: null as string | null };
   const same = { baseUrl: "https://a.ru", venueId: "v1", botVenueId: 1, keyChanged: false };
-  assert.deepEqual(planBotSave(null, { ...same, keyChanged: true }, now), { resetCursor: false, clearError: true });
-  assert.deepEqual(planBotSave(old, same, now), { resetCursor: false, clearError: false });
-  assert.deepEqual(planBotSave(old, { ...same, keyChanged: true }, now), { resetCursor: false, clearError: true });
-  assert.deepEqual(planBotSave(old, { ...same, baseUrl: "https://b.ru" }, now), { resetCursor: true, clearError: true });
-  assert.deepEqual(planBotSave(old, { ...same, venueId: "v2" }, now), { resetCursor: true, clearError: false });
-  assert.deepEqual(planBotSave(old, { ...same, botVenueId: 2 }, now), { resetCursor: true, clearError: false });
+  const r = (resetCursor: boolean, clearError: boolean) => ({ resetCursor, clearError, releaseClaim: clearError });
+  assert.deepEqual(planBotSave(null, { ...same, keyChanged: true }, now), { resetCursor: false, clearError: true, releaseClaim: false });
+  assert.deepEqual(planBotSave(old, same, now), r(false, false));
+  assert.deepEqual(planBotSave(old, { ...same, keyChanged: true }, now), r(false, true));
+  assert.deepEqual(planBotSave(old, { ...same, baseUrl: "https://b.ru" }, now), r(true, true));
+  assert.deepEqual(planBotSave(old, { ...same, venueId: "v2" }, now), r(true, false));
+  assert.deepEqual(planBotSave(old, { ...same, botVenueId: 2 }, now), r(true, false));
   const busy = { ...old, sync_started_at: new Date(now - 30_000).toISOString() };
   assert.deepEqual(planBotSave(busy, { ...same, botVenueId: 2 }, now), { error: "Идёт опрос бота — сохраните через минуту" });
-  // Ключ меняется и во время опроса: курсор не трогаем.
-  assert.deepEqual(planBotSave(busy, { ...same, keyChanged: true }, now), { resetCursor: false, clearError: true });
+  // Ключ меняется и во время опроса: курсор не трогаем, захват снимаем — итог старого
+  // прохода (ошибка старого ключа, следующий опрос через 5 минут) не запишется.
+  assert.deepEqual(planBotSave(busy, { ...same, keyChanged: true }, now), r(false, true));
+  assert.deepEqual(botSavePatch(r(false, true)), { last_error: null, last_error_at: null, sync_started_at: null });
+  assert.deepEqual(botSavePatch(r(true, false)), { cursor: null });
+  assert.deepEqual(botSavePatch(r(false, false)), {});
   // Брошенный захват (старше 2 минут) не мешает.
   const stale = { ...old, sync_started_at: new Date(now - 3 * 60_000).toISOString() };
-  assert.deepEqual(planBotSave(stale, { ...same, venueId: "v2" }, now), { resetCursor: true, clearError: false });
+  assert.deepEqual(planBotSave(stale, { ...same, venueId: "v2" }, now), r(true, false));
 });
 
 test("статус подключения", () => {

@@ -6,7 +6,7 @@ import { actionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { encryptSecret } from "@/lib/integrations/crypto";
 import { checked, integrationInput, integrationScope, requireIntegrationVenue } from "@/lib/integrations/settings";
-import { botBaseUrlError, botResultSummary, botSyncErrorText, normalizeBotBaseUrl, planBotSave, type BotResultSummary, type BotSavedRow } from "@/lib/guests/bot-connection";
+import { botBaseUrlError, botResultSummary, botSyncErrorText, normalizeBotBaseUrl, planBotSave, botSavePatch, type BotResultSummary, type BotSavedRow } from "@/lib/guests/bot-connection";
 import { isStopping } from "@/lib/process-stopping";
 import {
   BOT_DB_FALLBACK,
@@ -91,11 +91,9 @@ async function saveBotConnectionImpl(input: unknown) {
     // Следующий опрос — в ближайший тик, чтобы новые адрес и ключ проверились сразу.
     next_sync_at: now, updated_at: now,
     ...(secret ? { key_encrypted: secret.encrypted, key_iv: secret.iv, key_tag: secret.tag } : {}),
-    // Другой бот или другие заведения — журнал бота читается заново (курсор прежнего к новому
-    // не относится, повторный снимок только обновит связанных гостей).
-    ...(plan.resetCursor ? { cursor: null } : {}),
-    // Ошибка опроса была о прежних ключе или адресе.
-    ...(plan.clearError ? { last_error: null, last_error_at: null } : {}),
+    // Другой бот или заведения — курсор с начала; новый ключ или адрес — без прежней ошибки
+    // и без захвата идущего прохода (его итог не запишется), см. planBotSave.
+    ...botSavePatch(plan),
   };
 
   let write;

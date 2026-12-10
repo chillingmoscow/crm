@@ -78,6 +78,17 @@ export function botBaseUrlError(url: string, opts: { allowLocal?: boolean } = {}
   if (url.length > BOT_BASE_URL_MAX) return "Адрес бота слишком длинный";
   if (!HTTPS_START.test(url) && !(allowLocal && LOCAL_START.test(url))) return "Адрес бота должен начинаться с https://";
   if (/[\s@]/.test(url)) return "В адресе бота не должно быть «@» и пробелов";
+  let host: string;
+  try {
+    host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  } catch {
+    return "Адрес бота должен начинаться с https://";
+  }
+  // Литерал IP внутренней сети (URL сам приводит 2130706433 к 127.0.0.1). Имена проверяет
+  // проход перед запросом (`botHostAllowed`); локальный бот вне рабочей сборки — по http.
+  const literal = /^[\d.]+$/.test(host) || host.includes(":");
+  const localBot = allowLocal && LOCAL_START.test(url);
+  if (literal && !localBot && isPrivateAddress(host)) return "Адрес бота ведёт во внутреннюю сеть";
   return null;
 }
 
@@ -118,8 +129,8 @@ function v6Groups(ip: string): number[] | null {
 
 /**
  * Адрес внутренней сети: loopback, 0/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10,
- * multicast; IPv6 `::`, `::1`, fc00::/7, fe80::/10 и IPv4 внутри IPv6 (::ffff:…, ::a.b.c.d,
- * 64:ff9b::/96) по правилу IPv4. Не адрес (имя, мусор) — тоже `true`: такое к боту не пускаем.
+ * multicast; IPv6 `::`, `::1`, fc00::/7, fe80::/10, ff00::/8 и IPv4 внутри IPv6 (::ffff:…,
+ * ::a.b.c.d, 64:ff9b::/96, 6to4 2002::/16) по правилу IPv4. Не адрес (имя, мусор) — тоже `true`: такое к боту не пускаем.
  */
 export function isPrivateAddress(raw: string): boolean {
   const ip = raw.replace(/^\[|\]$/g, "");
@@ -133,7 +144,10 @@ export function isPrivateAddress(raw: string): boolean {
     return g[5] === 0 && g[6] === 0 && g[7] <= 1 ? true : privateV4(embedded);
   }
   if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return privateV4(embedded);
-  return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80;
+  // 6to4 (2002::/16): IPv4 во второй и третьей группах.
+  if (g[0] === 0x2002) return privateV4([g[1] >> 8, g[1] & 255, g[2] >> 8, g[2] & 255]);
+  // fc00::/7 (локальные), fe80::/10 (канальные), ff00::/8 (multicast).
+  return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || (g[0] & 0xff00) === 0xff00;
 }
 
 /** Захват прохода, не снятый дольше этого (процесс упал), считается брошенным. */
@@ -146,14 +160,28 @@ export type BotSaveNext = { baseUrl: string; venueId: string; botVenueId: number
  * Что делает сохранение подключения. Другой адрес или заведения — курсор с начала (курсор
  * прежнего бота к новому не относится), но не посреди опроса: его порция записалась бы
  * поверх сброса — отказ, пока захват свежий. Новый ключ или адрес — прежняя ошибка опроса
- * снимается (она о старом ключе или адресе).
+ * снимается (она о старом ключе или адресе), захват идущего прохода тоже.
  */
+export type BotSavePlan = { resetCursor: boolean; clearError: boolean; releaseClaim: boolean };
+
 export function planBotSave(old: BotSavedRow | null, next: BotSaveNext, now: number, staleMs = BOT_CLAIM_STALE_MS):
-  { error: string } | { resetCursor: boolean; clearError: boolean } {
-  if (!old) return { resetCursor: false, clearError: true };
+  { error: string } | BotSavePlan {
+  if (!old) return { resetCursor: false, clearError: true, releaseClaim: false };
   const urlChanged = old.base_url !== next.baseUrl;
   const resetCursor = urlChanged || old.venue_id !== next.venueId || old.bot_venue_id !== next.botVenueId;
   const started = old.sync_started_at ? Date.parse(old.sync_started_at) : NaN;
   if (resetCursor && Number.isFinite(started) && now - started < staleMs) return { error: "Идёт опрос бота — сохраните через минуту" };
-  return { resetCursor, clearError: urlChanged || next.keyChanged };
+  const clearError = urlChanged || next.keyChanged;
+  // Новый ключ или адрес снимают захват: `finishBotConnection` идущего прохода сверяет
+  // `sync_started_at` и не запишет итог старого ключа (ошибку и опрос через 5 минут).
+  return { resetCursor, clearError, releaseClaim: clearError };
+}
+
+/** Поля сохранения, которые следуют из плана (вдобавок к адресу, ключу и заведениям). */
+export function botSavePatch(plan: BotSavePlan): Record<string, null> {
+  return {
+    ...(plan.resetCursor ? { cursor: null } : {}),
+    ...(plan.clearError ? { last_error: null, last_error_at: null } : {}),
+    ...(plan.releaseClaim ? { sync_started_at: null } : {}),
+  };
 }

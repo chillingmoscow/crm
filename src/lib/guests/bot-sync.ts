@@ -130,7 +130,7 @@ export function parseBotChanges(json: unknown): BotChanges {
   const goodGuests = guests.filter((g) => !!g && typeof g === "object" && !Array.isArray(g));
   const goodRemoved: string[] = [];
   for (const r of removed) {
-    const id = typeof r === "string" ? r.trim() : typeof r === "number" && Number.isFinite(r) ? String(r) : "";
+    const id = typeof r === "string" ? r.trim() : typeof r === "number" && Number.isSafeInteger(r) && r > 0 ? String(r) : "";
     if (id.length > 0) goodRemoved.push(id);
   }
   const skipped = guests.length - goodGuests.length + removed.length - goodRemoved.length;

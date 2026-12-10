@@ -113,6 +113,9 @@ declare c public.crm_bot_connections;r jsonb;bot text;phone text;verified boolea
  perform pg_advisory_xact_lock(hashtextextended('crm-guest-phones:'||p_account,0));
 
  for r in select x from jsonb_array_elements(p_guests)x loop
+  -- Ключи отметки удаления («removed», «removedAt») — наши: из снимка бота их не берём, иначе
+  -- снимок сам спрятал бы профиль гостя.
+  if jsonb_typeof(r)='object' then r:=r-'removed'-'removedAt';end if;
   -- Невалидный снимок (нет ключа, телефон не из 10 цифр) пропускается, порция идёт дальше.
   bot:=case when jsonb_typeof(r)='object' and jsonb_typeof(r->'botId') in('string','number') then trim(r->>'botId') end;
   phone:=case when jsonb_typeof(r->'phone')='string' then r->>'phone' end;

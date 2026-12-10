@@ -130,7 +130,7 @@ export function parseBotChanges(json: unknown): BotChanges {
   const goodGuests = guests.filter((g) => !!g && typeof g === "object" && !Array.isArray(g));
   const goodRemoved: string[] = [];
   for (const r of removed) {
-    const id = typeof r === "string" ? r : typeof r === "number" && Number.isFinite(r) ? String(r) : "";
+    const id = typeof r === "string" ? r.trim() : typeof r === "number" && Number.isFinite(r) ? String(r) : "";
     if (id.length > 0) goodRemoved.push(id);
   }
   const skipped = guests.length - goodGuests.length + removed.length - goodRemoved.length;
@@ -392,7 +392,12 @@ export async function syncBotConnection(
       // Перед каждым запросом: имя могло начать вести во внутреннюю сеть. В лог — только вид.
       if (!(await botHostAllowed(conn.base_url, { lookup: opts.lookup, allowLocal: opts.allowLocal }))) return fail("network");
       try {
-        changes = await fetchPage(fetchImpl, conn.base_url, key, after, limit, Math.min(BOT_REQUEST_TIMEOUT_MS, left));
+        // Первая попытка порции, которую ещё можно измельчить, ждёт не дольше половины остатка:
+        // иначе повтор меньшей порцией после таймаута не успел бы ничего (медленный бот падал бы
+        // на таймауте каждый проход).
+        const canShrink = !shrunk && limit > BOT_MIN_PAGE_LIMIT;
+        const wait = Math.min(BOT_REQUEST_TIMEOUT_MS, canShrink ? Math.floor(left / 2) : left);
+        changes = await fetchPage(fetchImpl, conn.base_url, key, after, limit, wait);
       } catch (e) {
         const failure = e instanceof BotSyncError ? e.failure : "network";
         if (failure === "timeout" && !shrunk && limit > BOT_MIN_PAGE_LIMIT) {

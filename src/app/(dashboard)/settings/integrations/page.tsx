@@ -5,7 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { checked, integrationPageScope } from "@/lib/integrations/settings";
 import { LocalDateTime } from "@/components/shared/local-date-time";
 import { pluralRu } from "@/lib/format/plural";
-import { botSyncErrorText } from "@/lib/guests/bot-connection";
+import { botStatus, botSyncErrorText } from "@/lib/guests/bot-connection";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
@@ -32,6 +32,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const failed = undelivered.count ?? 0;
   const ready = venueRows.filter(v => poolRows.some(p => p.venue_id === v.id && p.office_pool_initialized)).length;
   const bot = checked(guestBot), botError = bot?.enabled ? botSyncErrorText(bot.last_error) : null;
+  const botState = botStatus(bot && { enabled: bot.enabled, lastOkAt: bot.last_ok_at, lastError: botError });
   const qrReady = !!qr?.last_tested_at && qr.status !== "disabled";
 
   const hiring: Card[] = [
@@ -54,8 +55,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
 
   const guests: Card[] = [
     { title: "Telegram-бот гостей", provider: "bot", href: "/settings/integrations/bot", description: "Предпочтения гостей из бота в карточке гостя",
-      status: !bot ? "Не настроено" : !bot.enabled ? "Выключено" : botError ? "Требует внимания" : "Работает",
-      tone: !bot || !bot.enabled ? "neutral" : botError ? "warning" : "success",
+      status: botState.label, tone: botState.tone,
       detail: botError ?? (bot?.last_ok_at ? <>Последний опрос <LocalDateTime value={bot.last_ok_at} /></> : bot ? "Опросов ещё не было" : "Подключите бота гостей") },
   ];
 

@@ -6,12 +6,14 @@ import {
   BOT_DB_FALLBACK,
   BOT_MAX_BODY_BYTES,
   BotSyncError,
+  botHostAllowed,
   finishBotConnection,
   finishPatch,
   parseBotChanges,
   syncBotConnection,
   type BotApplyArgs,
   type BotConnectionRow,
+  type BotLookup,
   type BotSyncDb,
   type BotSyncResult,
 } from "./bot-sync.ts";
@@ -40,6 +42,9 @@ function conn(cursor: string | null = null): BotConnectionRow {
 }
 
 type Call = { url: string; auth: string | null };
+
+/** DNS-заглушка: имя бота ведёт на внешний адрес. */
+const publicLookup: BotLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 /** Бот-заглушка: отдаёт ответы по очереди и пишет адреса и заголовки запросов. */
 function botFetch(responses: (() => Response | Promise<Response>)[], calls: Call[]): typeof fetch {
@@ -111,7 +116,7 @@ test("порции идут, пока hasMore; after — из курсора п�
     [page("p 1", true, [{ botId: "1" }]), page("p2", true, [{ botId: "2" }], ["9"]), page("p3", false)],
     calls,
   );
-  const r = await syncBotConnection(conn("a b&c"), { fetch, db, deadline: far() });
+  const r = await syncBotConnection(conn("a b&c"), { fetch, db, lookup: publicLookup, deadline: far() });
   assert.deepEqual(r, { pages: 3, created: 2, linked: 0, updated: 0, removed: 1, skipped: 0, failure: null, more: false, dbError: null });
   assert.equal(calls.length, 3);
   assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=a%20b%26c");
@@ -128,7 +133,7 @@ test("порции идут, пока hasMore; after — из курсора п�
 test("без курсора — с начала журнала, after не передаётся", async () => {
   const calls: Call[] = [];
   const { state, db } = fakeDb(null);
-  const r = await syncBotConnection(conn(null), { fetch: botFetch([page("7", false)], calls), db, deadline: far() });
+  const r = await syncBotConnection(conn(null), { fetch: botFetch([page("7", false)], calls), db, lookup: publicLookup, deadline: far() });
   assert.equal(r.failure, null);
   assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500");
   assert.equal(state.applied[0].after, null);
@@ -149,7 +154,7 @@ test("не дольше срока: после дедлайна новая по�
     ],
     calls,
   );
-  const r = await syncBotConnection(conn(null), { fetch, db, deadline: 1_000 + 20_000, now: () => now });
+  const r = await syncBotConnection(conn(null), { fetch, db, lookup: publicLookup, deadline: 1_000 + 20_000, now: () => now });
   assert.equal(r.pages, 1);
   assert.equal(r.failure, null);
   assert.equal(r.more, true);
@@ -166,7 +171,7 @@ test("401 → http-401, курсор не трогается, ключа нет 
     const r = await syncBotConnection(conn("c0"), {
       fetch: botFetch([() => new Response(`bad key ${KEY}`, { status: 401 })], calls),
       db,
-      deadline: far(),
+      lookup: publicLookup, deadline: far(),
     });
     assert.equal(r.failure, "http-401");
     assert.equal(r.pages, 0);
@@ -183,7 +188,7 @@ test("500 посреди прохода: записанные порции це�
   const r = await syncBotConnection(conn(null), {
     fetch: botFetch([page("1", true, [{ botId: "1" }]), () => new Response("oops", { status: 500 })], []),
     db,
-    deadline: far(),
+    lookup: publicLookup, deadline: far(),
   });
   assert.equal(r.failure, "http-500");
   assert.equal(r.pages, 1);
@@ -197,7 +202,7 @@ test("мусор в ответе → parse; не JSON → parse", async () => {
     const r = await syncBotConnection(conn("c"), {
       fetch: botFetch([() => new Response(body, { status: 200 })], []),
       db,
-      deadline: far(),
+      lookup: publicLookup, deadline: far(),
     });
     assert.equal(r.failure, "parse");
     assert.equal(state.cursor, "c");
@@ -212,7 +217,7 @@ test("сбой сети и обрыв ответа → network, таймаут �
     const net = await syncBotConnection(conn(null), {
       fetch: botFetch([() => Promise.reject(new TypeError(`fetch failed ${KEY}`))], []),
       db: fakeDb(null).db,
-      deadline: far(),
+      lookup: publicLookup, deadline: far(),
     });
     assert.equal(net.failure, "network");
     // Тело оборвалось посреди чтения (не таймаут) — тоже network, не parse.
@@ -233,19 +238,19 @@ test("сбой сети и обрыв ответа → network, таймаут �
         [],
       ),
       db: fakeDb(null).db,
-      deadline: far(),
+      lookup: publicLookup, deadline: far(),
     });
     assert.equal(cut.failure, "network");
     const slow = await syncBotConnection(conn(null), {
       fetch: botFetch([() => Promise.reject(new DOMException("timed out", "TimeoutError"))], []),
       db: fakeDb(null).db,
-      deadline: far(),
+      lookup: publicLookup, deadline: far(),
     });
     assert.equal(slow.failure, "timeout");
     const aborted = await syncBotConnection(conn(null), {
       fetch: botFetch([() => Promise.reject(new DOMException("aborted", "AbortError"))], []),
       db: fakeDb(null).db,
-      deadline: far(),
+      lookup: publicLookup, deadline: far(),
     });
     assert.equal(aborted.failure, "timeout");
   } finally {
@@ -260,7 +265,7 @@ test("запрос ограничен сигналом с таймаутом", a
     signal = init?.signal;
     return page("1", false)();
   }) as typeof fetch;
-  await syncBotConnection(conn(null), { fetch, db: fakeDb(null).db, deadline: far() });
+  await syncBotConnection(conn(null), { fetch, db: fakeDb(null).db, lookup: publicLookup, deadline: far() });
   assert.ok(signal instanceof AbortSignal);
 });
 
@@ -270,7 +275,7 @@ test("потерянный ответ: курсор уже сдвинут — п
   const r = await syncBotConnection(conn("c4"), {
     fetch: botFetch([page("c5", true, [{ botId: "1" }]), page("c6", false, [{ botId: "2" }])], calls),
     db,
-    deadline: far(),
+    lookup: publicLookup, deadline: far(),
   });
   assert.equal(r.failure, null);
   assert.equal(calls.length, 2);
@@ -294,7 +299,7 @@ test("курсор меняется снова — остановка с failure
   const r = await syncBotConnection(conn("x0"), {
     fetch: botFetch([page("a", true), page("b", true), page("c", true)], []),
     db,
-    deadline: far(),
+    lookup: publicLookup, deadline: far(),
   });
   assert.equal(r.failure, "cursor");
   assert.equal(r.pages, 0);
@@ -310,7 +315,7 @@ test("курсор в базе тот же, а порция отвергнута
     },
   };
   const calls: Call[] = [];
-  const r = await syncBotConnection(conn("same"), { fetch: botFetch([page("a", true)], calls), db, deadline: far() });
+  const r = await syncBotConnection(conn("same"), { fetch: botFetch([page("a", true)], calls), db, lookup: publicLookup, deadline: far() });
   assert.equal(r.failure, "cursor");
   assert.equal(calls.length, 1);
 });
@@ -325,7 +330,7 @@ test("прочая ошибка базы → db, дальше не идём", as
     },
   };
   const calls: Call[] = [];
-  const r = await syncBotConnection(conn(null), { fetch: botFetch([page("a", true)], calls), db, deadline: far() });
+  const r = await syncBotConnection(conn(null), { fetch: botFetch([page("a", true)], calls), db, lookup: publicLookup, deadline: far() });
   assert.equal(r.failure, "db");
   assert.equal(calls.length, 1);
 });
@@ -333,7 +338,7 @@ test("прочая ошибка базы → db, дальше не идём", as
 test("ключ не расшифровывается → key, запроса нет", async () => {
   const calls: Call[] = [];
   const c = { ...conn(null), key_tag: Buffer.alloc(16).toString("base64") };
-  const r = await syncBotConnection(c, { fetch: botFetch([page("a", false)], calls), db: fakeDb(null).db, deadline: far() });
+  const r = await syncBotConnection(c, { fetch: botFetch([page("a", false)], calls), db: fakeDb(null).db, lookup: publicLookup, deadline: far() });
   assert.equal(r.failure, "key");
   assert.equal(calls.length, 0);
 });
@@ -344,7 +349,7 @@ test("hasMore без движения курсора — проход остан
   const r = await syncBotConnection(conn("k"), {
     fetch: botFetch([page("k", true), page("k", true)], calls),
     db,
-    deadline: far(),
+    lookup: publicLookup, deadline: far(),
   });
   assert.equal(r.failure, null);
   assert.equal(calls.length, 1);
@@ -379,7 +384,7 @@ test("отказ базы: в лог — только вид сбоя; русс�
     };
     let r: BotSyncResult | undefined;
     const logs = await captureLogs(async () => {
-      r = await syncBotConnection(conn(null), { fetch: botFetch([page("a", false)], []), db, deadline: far() });
+      r = await syncBotConnection(conn(null), { fetch: botFetch([page("a", false)], []), db, lookup: publicLookup, deadline: far() });
     });
     assert.equal(r!.failure, "db");
     assert.equal(r!.dbError, expected);
@@ -449,7 +454,7 @@ test("ответ больше 8 МБ — parse, ничего не записан
     new Response("{}", { status: 200, headers: { "content-length": String(BOT_MAX_BODY_BYTES + 1) } });
   for (const resp of [streamed, declared]) {
     const { state, db } = fakeDb("c");
-    const r = await syncBotConnection(conn("c"), { fetch: botFetch([resp], []), db, deadline: far() });
+    const r = await syncBotConnection(conn("c"), { fetch: botFetch([resp], []), db, lookup: publicLookup, deadline: far() });
     assert.equal(r.failure, "parse");
     assert.equal(state.applied.length, 0);
     assert.equal(state.cursor, "c");
@@ -470,7 +475,7 @@ test("процесс останавливается — новой порции 
     ],
     calls,
   );
-  const r = await syncBotConnection(conn("c"), { fetch, db, deadline: far(), stopping: () => stop });
+  const r = await syncBotConnection(conn("c"), { fetch, db, lookup: publicLookup, deadline: far(), stopping: () => stop });
   assert.equal(calls.length, 1);
   assert.equal(r.pages, 1);
   assert.equal(r.failure, null);
@@ -481,10 +486,65 @@ test("процесс останавливается — новой порции 
   const r2 = await syncBotConnection(conn("c1"), {
     fetch: botFetch([page("c2", false)], none),
     db,
-    deadline: far(),
+    lookup: publicLookup, deadline: far(),
     stopping: () => true,
   });
   assert.equal(none.length, 0);
   assert.equal(r2.failure, null);
   assert.equal(r2.more, true);
+});
+
+test("адрес бота: внутренняя сеть закрыта, локальный бот — только вне рабочей сборки", async () => {
+  const to = (address: string): BotLookup => async () => [{ address, family: address.includes(":") ? 6 : 4 }];
+  const prod = { allowLocal: false };
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: publicLookup }), true);
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: to("10.0.0.5") }), false);
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: to("169.254.169.254") }), false);
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: to("::ffff:127.0.0.1") }), false);
+  // Хоть один внутренний адрес среди нескольких — отказ.
+  const mixed: BotLookup = async () => [{ address: "93.184.216.34", family: 4 }, { address: "fd00::1", family: 6 }];
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: mixed }), false);
+  // Имя не разрешилось или пусто — отказ.
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: async () => { throw new Error("ENOTFOUND"); } }), false);
+  assert.equal(await botHostAllowed("https://bot.example.test", { ...prod, lookup: async () => [] }), false);
+  // Литералы IP — без DNS.
+  const noDns: BotLookup = async () => { throw new Error("DNS не нужен"); };
+  assert.equal(await botHostAllowed("https://127.0.0.1", { ...prod, lookup: noDns }), false);
+  assert.equal(await botHostAllowed("https://[::1]:8443", { ...prod, lookup: noDns }), false);
+  assert.equal(await botHostAllowed("https://2130706433", { ...prod, lookup: noDns }), false);
+  assert.equal(await botHostAllowed("https://8.8.8.8", { ...prod, lookup: noDns }), true);
+  // В рабочей сборке http://127.0.0.1 и localhost закрыты, https://localhost ведёт на loopback.
+  assert.equal(await botHostAllowed("http://127.0.0.1:8787", { ...prod, lookup: noDns }), false);
+  assert.equal(await botHostAllowed("https://localhost", { ...prod, lookup: to("127.0.0.1") }), false);
+  // Вне рабочей сборки — локальный бот.
+  assert.equal(await botHostAllowed("http://127.0.0.1:8787", { allowLocal: true, lookup: noDns }), true);
+  assert.equal(await botHostAllowed("http://localhost:8787", { allowLocal: true, lookup: noDns }), true);
+  assert.equal(await botHostAllowed("https://10.0.0.1", { allowLocal: true, lookup: noDns }), false);
+});
+
+test("бот во внутренней сети: запроса нет, сбой network, курсор на месте", async () => {
+  const calls: Call[] = [];
+  const { db, state } = fakeDb("c");
+  const r = await syncBotConnection(conn("c"), {
+    fetch: botFetch([page("d", false)], calls), db, deadline: far(), allowLocal: false,
+    lookup: async () => [{ address: "192.168.0.10", family: 4 }],
+  });
+  assert.equal(r.failure, "network");
+  assert.equal(calls.length, 0);
+  assert.equal(state.applied.length, 0);
+  assert.equal(state.cursor, "c");
+});
+
+test("переадресация не выполняется: 3xx — сбой http-3xx", async () => {
+  const calls: Call[] = [];
+  let redirect: RequestRedirect | undefined;
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    redirect = init?.redirect;
+    calls.push({ url: String(input), auth: null });
+    return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/" } });
+  }) as typeof globalThis.fetch;
+  const r = await syncBotConnection(conn("c"), { fetch, db: fakeDb("c").db, lookup: publicLookup, deadline: far() });
+  assert.equal(redirect, "manual");
+  assert.equal(r.failure, "http-302");
+  assert.equal(calls.length, 1);
 });

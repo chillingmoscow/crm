@@ -14,6 +14,8 @@
 import { decryptSecret } from "../integrations/crypto.ts";
 import { errorText } from "../actions/error-text.ts";
 import { isStopping } from "../process-stopping.ts";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { BOT_ALLOW_LOCAL, BOT_CLAIM_STALE_MS, botBaseUrlError, isPrivateAddress } from "./bot-connection.ts";
 import type { LooseDb } from "@/lib/supabase/loose";
 
 /** Строка `public.crm_bot_connections` (читает и пишет только сервер). */
@@ -85,8 +87,8 @@ export const BOT_REQUEST_TIMEOUT_MS = 15_000;
 export const BOT_SYNC_BUDGET_MS = 20_000;
 /** Следующий проход подключения — через 5 минут после окончания. */
 export const BOT_SYNC_INTERVAL_MS = 5 * 60_000;
-/** Захват, не снятый дольше этого (процесс упал), считается брошенным. */
-export const BOT_CLAIM_STALE_MS = 2 * 60_000;
+/** Захват, не снятый дольше этого (процесс упал), считается брошенным (общий с настройками). */
+export { BOT_CLAIM_STALE_MS };
 /** Больше этого ответ бота не читаем (500 снимков по ~5 КБ — около 2,5 МБ): сбой `parse`. */
 export const BOT_MAX_BODY_BYTES = 8 * 1024 * 1024;
 /** Остаток срока, с которым новую порцию уже не начинаем. */
@@ -218,6 +220,46 @@ async function readBounded(res: Response, limit: number): Promise<Uint8Array> {
   return Buffer.concat(chunks);
 }
 
+/** Разрешение имени бота перед запросом. */
+const BOT_LOOKUP_TIMEOUT_MS = 5_000;
+/** Разрешение имени: все адреса хоста (подменяется в тестах). */
+export type BotLookup = (host: string, opts: { all: true }) => Promise<{ address: string; family: number }[]>;
+
+/**
+ * Можно ли идти к боту по этому адресу (защита от запросов CRM во внутреннюю сеть): адрес
+ * проходит правило настроек (в рабочей сборке — только https), а хост — литерал или имя —
+ * не ведёт ни на один внутренний адрес (`isPrivateAddress`). Вне рабочей сборки
+ * `127.0.0.1`/`localhost` — локальный бот. Адрес не закрепляется за запросом (остаточный риск
+ * смены DNS между проверкой и запросом принят).
+ */
+export async function botHostAllowed(baseUrl: string, opts: { lookup?: BotLookup; allowLocal?: boolean } = {}): Promise<boolean> {
+  const allowLocal = opts.allowLocal ?? BOT_ALLOW_LOCAL;
+  if (botBaseUrlError(baseUrl.replace(/\/+$/, ""), { allowLocal })) return false;
+  let host: string;
+  try {
+    host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return false;
+  }
+  if (!host) return false;
+  if (allowLocal && (host === "127.0.0.1" || host === "localhost")) return true;
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return !isPrivateAddress(host);
+  let addresses: { address: string }[];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Разрешение имени не дольше 5 с: зависший DNS не держит тик.
+    addresses = await Promise.race([
+      (opts.lookup ?? (dnsLookup as BotLookup))(host, { all: true }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), BOT_LOOKUP_TIMEOUT_MS); }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+  return addresses.length > 0 && !addresses.some((a) => isPrivateAddress(a.address));
+}
+
 /** Одна порция от бота. Бросает только `BotSyncError`. */
 async function fetchPage(
   fetchImpl: typeof fetch,
@@ -232,7 +274,8 @@ async function fetchPage(
       method: "GET",
       headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
       cache: "no-store",
-      redirect: "error",
+      // Переадресацию не выполняем: она увела бы запрос мимо проверки адреса. 3xx — `http-3xx`.
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
@@ -277,6 +320,10 @@ export async function syncBotConnection(
   conn: BotConnectionRow,
   opts: {
     fetch?: typeof fetch;
+    /** Разрешение имени бота (тесты). */
+    lookup?: BotLookup;
+    /** Пускать локального бота (по умолчанию — вне рабочей сборки). */
+    allowLocal?: boolean;
     deadline: number;
     db?: BotSyncDb;
     now?: () => number;
@@ -318,6 +365,8 @@ export async function syncBotConnection(
         result.more = true;
         return result;
       }
+      // Перед каждым запросом: имя могло начать вести во внутреннюю сеть. В лог — только вид.
+      if (!(await botHostAllowed(conn.base_url, { lookup: opts.lookup, allowLocal: opts.allowLocal }))) return fail("network");
       try {
         changes = await fetchPage(fetchImpl, conn.base_url, key, after, Math.min(BOT_REQUEST_TIMEOUT_MS, left));
       } catch (e) {

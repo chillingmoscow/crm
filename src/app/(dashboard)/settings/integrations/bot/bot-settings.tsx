@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Pencil, Plus, RefreshCcw } from "lucide-react";
+import { Loader2, Pencil, Plus, RefreshCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,7 @@ import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/clien
 import { applyDraftChanges, draftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import type { IntegrationVenue } from "@/lib/integrations/settings";
-import type { BotResultSummary } from "@/lib/guests/bot-connection";
+import { botBaseUrlError, botStatus, normalizeBotBaseUrl, type BotResultSummary } from "@/lib/guests/bot-connection";
 import { readBotConnection, saveBotConnection as saveBotConnectionRaw, syncBotNow as syncBotNowRaw, type BotConnectionView } from "./actions";
 import { IntegrationFacts, IntegrationLayout, IntegrationNotice, IntegrationSection, IntegrationStatus, IntegrationWarning } from "../_components/integration-layout";
 
@@ -46,7 +46,7 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
   const [connection, setConnection] = useState(initial);
   const [form, setForm] = useState<Form | null>(null), [key, setKey] = useState("");
   const [restoredNote, setRestoredNote] = useState(false);
-  const [error, setError] = useState(""), [saving, setSaving] = useState(false), [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState(""), [urlError, setUrlError] = useState(""), [saving, setSaving] = useState(false), [syncing, setSyncing] = useState(false);
   const base = formOf(connection, activeVenue);
 
   // Правка существующего подключения хранит только изменённые поля (`draftChanges`).
@@ -69,13 +69,18 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
   }, [restored, dropRestored]);
 
   const refresh = async () => { try { setConnection(unwrapAction(await readBotConnection())); } catch { /* останется прежнее состояние */ } };
-  const open = () => { setForm(base); setKey(""); setError(""); setRestoredNote(false); };
+  const open = () => { setForm(base); setKey(""); setError(""); setUrlError(""); setRestoredNote(false); };
   const close = () => { if (!saving) { setForm(null); setKey(""); setRestoredNote(false); } };
 
   const save = async () => {
     if (!form || saving) return;
     const botVenueId = Number(form.botVenueId.trim());
-    setSaving(true); setError("");
+    setError("");
+    // Адрес проверяем здесь тем же правилом, что сервер: ошибка — под полем адреса.
+    const badUrl = botBaseUrlError(normalizeBotBaseUrl(form.baseUrl));
+    setUrlError(badUrl ?? "");
+    if (badUrl) return;
+    setSaving(true);
     try {
       unwrapAction(await saveBotConnection({ baseUrl: form.baseUrl, key, venueId: form.venueId, botVenueId: Number.isFinite(botVenueId) ? botVenueId : NaN, enabled: form.enabled }));
       await refresh();
@@ -105,18 +110,14 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
     }
   };
 
-  // Ошибка адреса — под полем адреса, остальные — под формой.
-  const urlError = error.startsWith("Адрес бота") || error.startsWith("В адресе бота") || error.startsWith("Укажите адрес бота") ? error : "";
   const venueName = (id: string) => venues.find(v => v.id === id)?.name ?? "Заведение недоступно";
-  const status = !connection ? "Не настроено" : !connection.enabled ? "Выключено" : connection.lastError ? "Требует внимания" : "Работает";
-  const tone = !connection || !connection.enabled ? "neutral" : connection.lastError ? "warning" : "success";
-  const busySync = syncing;
+  const { label: status, tone } = botStatus(connection);
 
   return <IntegrationLayout provider="bot" title={TITLE}
     status={<IntegrationStatus tone={tone}>{status}</IntegrationStatus>}
     context="Предпочтения гостей из бота в карточке гостя"
-    actions={owner && connection?.enabled ? <Button variant="outline" disabled={busySync} onClick={syncNow}>
-      <RefreshCcw className={busySync ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"} />{busySync ? "Опрашиваем" : "Обновить сейчас"}
+    actions={owner && connection?.enabled ? <Button variant="outline" disabled={syncing} aria-busy={syncing || undefined} onClick={syncNow}>
+      {syncing ? <Loader2 className="size-4 animate-spin" /> : <RefreshCcw className="size-4" />}{syncing ? "Опрашиваем…" : "Обновить сейчас"}
     </Button> : null}>
 
     {!owner ? <IntegrationSection title="Подключение"><IntegrationNotice>Настройка доступна владельцу организации</IntegrationNotice></IntegrationSection> : <>
@@ -126,9 +127,10 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
         <IntegrationFacts items={[
           { label: "Последний успешный опрос", value: connection.lastOkAt ? <LocalDateTime value={connection.lastOkAt} variant="dayTime" /> : <span className="text-muted-foreground">Ещё не было</span> },
           ...(connection.lastError ? [{ label: "Последняя ошибка", value: <>{connection.lastError}{connection.lastErrorAt ? <span className="block text-[13px] text-muted-foreground"><LocalDateTime value={connection.lastErrorAt} variant="dayTime" /></span> : null}</> }] : []),
-          { label: "Итоги последнего опроса", value: connection.lastResult
+          // Итоги неудачного опроса (обычно нули) не показываем: важна ошибка.
+          ...(connection.lastError ? [] : [{ label: "Итоги последнего опроса", value: connection.lastResult
             ? <>{resultText(connection.lastResult)}{connection.lastResult.more ? <span className="block text-[13px] text-muted-foreground">{MORE_TEXT}</span> : null}</>
-            : <span className="text-muted-foreground">Опросов ещё не было</span> },
+            : <span className="text-muted-foreground">Опросов ещё не было</span> }]),
         ]} />
       </IntegrationSection> : null}
 
@@ -149,12 +151,12 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
 
     <EditDrawer open={!!form} onOpenChange={o => { if (!o) close(); }} title={connection ? "Подключение бота" : "Подключить бота"}
       footer={<><Button variant="outline" disabled={saving} onClick={close}>Отмена</Button>
-        <Button disabled={saving || !form?.baseUrl.trim() || !form?.venueId || (!connection && !key.trim())} onClick={save}>{saving ? "Сохраняем…" : connection ? "Сохранить" : "Подключить"}</Button></>}>
+        <Button status={saving ? "pending" : "idle"} disabled={!form?.baseUrl.trim() || !form?.venueId || (!connection && !key.trim())} onClick={save}>{connection ? "Сохранить" : "Подключить"}</Button></>}>
       {form ? <div className="flex flex-col gap-5">
         {restoredNote ? <IntegrationWarning>{RESTORED_TEXT}</IntegrationWarning> : null}
         <Field label="Адрес бота" required hint="Начинается с https://" error={urlError || undefined}>
           {control => <Input {...control} value={form.baseUrl} disabled={saving} autoComplete="off" inputMode="url" placeholder="https://"
-            onChange={e => setForm({ ...form, baseUrl: e.target.value })} />}
+            onChange={e => { setForm({ ...form, baseUrl: e.target.value }); setUrlError(""); }} />}
         </Field>
         <Field label="Ключ" required={!connection} hint={connection ? "Ключ сохранён. Оставьте поле пустым, чтобы не менять его" : "Выдаёт разработчик бота"}>
           {control => <Input {...control} type="password" autoComplete="new-password" value={key} disabled={saving}
@@ -171,7 +173,7 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
         <label className="flex items-center justify-between gap-3 text-sm font-medium">Опрашивать бота
           <Switch checked={form.enabled} disabled={saving} onCheckedChange={enabled => setForm({ ...form, enabled })} />
         </label>
-        {error && !urlError ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </div> : null}
     </EditDrawer>
   </IntegrationLayout>;

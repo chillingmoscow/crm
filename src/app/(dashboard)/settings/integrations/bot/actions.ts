@@ -6,7 +6,8 @@ import { actionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { encryptSecret } from "@/lib/integrations/crypto";
 import { checked, integrationInput, integrationScope, requireIntegrationVenue } from "@/lib/integrations/settings";
-import { botBaseUrlError, botResultSummary, botSyncErrorText, normalizeBotBaseUrl, type BotResultSummary } from "@/lib/guests/bot-connection";
+import { botBaseUrlError, botResultSummary, botSyncErrorText, normalizeBotBaseUrl, planBotSave, type BotResultSummary, type BotSavedRow } from "@/lib/guests/bot-connection";
+import { isStopping } from "@/lib/process-stopping";
 import {
   BOT_DB_FALLBACK,
   BOT_SYNC_BUDGET_MS,
@@ -78,9 +79,11 @@ async function saveBotConnectionImpl(input: unknown) {
   const key = value.key.trim();
   if (/\s/.test(key)) throw new Error("В ключе не должно быть пробелов");
 
-  const old = checked(await s.db.from<{ base_url: string; venue_id: string; bot_venue_id: number }>("crm_bot_connections")
-    .select("base_url,venue_id,bot_venue_id").eq("account_id", s.accountId).maybeSingle());
+  const old = checked(await s.db.from<BotSavedRow>("crm_bot_connections")
+    .select("base_url,venue_id,bot_venue_id,sync_started_at").eq("account_id", s.accountId).maybeSingle());
   if (!old && !key) throw new Error("Укажите ключ бота");
+  const plan = planBotSave(old, { baseUrl, venueId: value.venueId, botVenueId: value.botVenueId, keyChanged: !!key }, Date.now());
+  if ("error" in plan) throw new Error(plan.error);
   const secret = key ? encryptSecret(key) : null;
   const now = new Date().toISOString();
   const payload: Record<string, unknown> = {
@@ -88,16 +91,25 @@ async function saveBotConnectionImpl(input: unknown) {
     // Следующий опрос — в ближайший тик, чтобы новые адрес и ключ проверились сразу.
     next_sync_at: now, updated_at: now,
     ...(secret ? { key_encrypted: secret.encrypted, key_iv: secret.iv, key_tag: secret.tag } : {}),
+    // Другой бот или другие заведения — журнал бота читается заново (курсор прежнего к новому
+    // не относится, повторный снимок только обновит связанных гостей).
+    ...(plan.resetCursor ? { cursor: null } : {}),
+    // Ошибка опроса была о прежних ключе или адресе.
+    ...(plan.clearError ? { last_error: null, last_error_at: null } : {}),
   };
-  // Другой бот или другие заведения — журнал бота читается заново: курсор прежнего
-  // подключения к новому не относится, а повторный снимок только обновит связанных гостей.
-  if (old && (old.base_url !== baseUrl || old.venue_id !== value.venueId || old.bot_venue_id !== value.botVenueId)) payload.cursor = null;
 
-  const rows = checked(await (old
-    ? s.db.from<{ account_id: string }[]>("crm_bot_connections").update(payload).eq("account_id", s.accountId)
-    : s.db.from<{ account_id: string }[]>("crm_bot_connections").insert({ ...payload, account_id: s.accountId, created_by: s.user.id })
-  ).select("account_id"));
-  if (!rows?.length) throw new Error("Подключение не сохранилось. Обновите страницу и попробуйте ещё раз");
+  let write;
+  if (old) {
+    let upd = s.db.from<{ account_id: string }[]>("crm_bot_connections").update(payload).eq("account_id", s.accountId);
+    // Сброс курсора — только если с прочтения никто не захватил подключение на опрос
+    // (сравнить-и-записать через is/eq, см. claimBotConnection).
+    if (plan.resetCursor) upd = old.sync_started_at == null ? upd.is("sync_started_at", null) : upd.eq("sync_started_at", old.sync_started_at);
+    write = upd;
+  } else {
+    write = s.db.from<{ account_id: string }[]>("crm_bot_connections").insert({ ...payload, account_id: s.accountId, created_by: s.user.id });
+  }
+  const rows = checked(await write.select("account_id"));
+  if (!rows?.length) throw new Error(plan.resetCursor ? "Идёт опрос бота — сохраните через минуту" : "Подключение не сохранилось. Обновите страницу и попробуйте ещё раз");
 
   // Без адреса и ключа: журнал читают не только владельцы.
   await writeAuditEvent({
@@ -112,6 +124,8 @@ export type BotSyncNowResult = { error: string | null; more: boolean; summary: B
 /** «Обновить сейчас»: один проход с тем же захватом, что у cron (срок `next_sync_at` не ждём). */
 async function syncBotNowImpl(): Promise<BotSyncNowResult> {
   const s = await integrationScope(true);
+  // Процесс останавливается (выкатка) — проход не начинаем, как и шаг cron.
+  if (isStopping()) throw new Error("Сервер перезапускается — попробуйте через минуту");
   const conn = await claimBotConnection(s.accountId);
   if (!conn) {
     const row = checked(await s.db.from<{ enabled: boolean }>("crm_bot_connections").select("enabled").eq("account_id", s.accountId).maybeSingle());

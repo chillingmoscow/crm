@@ -27,6 +27,20 @@ export function botSyncErrorText(lastError: string | null | undefined): string |
   }
 }
 
+/**
+ * Статус подключения на карточке и в шапке: нет строки — «Не настроено», выключено —
+ * «Выключено», есть ошибка — «Требует внимания», ещё не было ни удачи, ни ошибки —
+ * «Ждёт первого опроса», иначе — «Работает». `lastError` — сырой `last_error` или текст.
+ */
+export function botStatus(c: { enabled: boolean; lastOkAt: string | null; lastError: string | null } | null):
+  { label: string; tone: "success" | "warning" | "neutral" } {
+  if (!c) return { label: "Не настроено", tone: "neutral" };
+  if (!c.enabled) return { label: "Выключено", tone: "neutral" };
+  if (c.lastError) return { label: "Требует внимания", tone: "warning" };
+  if (!c.lastOkAt) return { label: "Ждёт первого опроса", tone: "neutral" };
+  return { label: "Работает", tone: "success" };
+}
+
 export type BotResultSummary = { created: number; linked: number; updated: number; more: boolean };
 
 function count(v: unknown): number {
@@ -48,13 +62,98 @@ export function normalizeBotBaseUrl(url: string): string {
 
 /** Предел длины и правило адреса — как check `crm_bot_connections_base_url_check` (миграция 522). */
 export const BOT_BASE_URL_MAX = 500;
-const ALLOWED_START = /^(https:\/\/[^\s/@]|http:\/\/(127\.0\.0\.1|localhost)([:/]|$))/;
+const HTTPS_START = /^https:\/\/[^\s/@]/;
+const LOCAL_START = /^http:\/\/(127\.0\.0\.1|localhost)([:/]|$)/;
+
+/**
+ * Локальный бот (`http://127.0.0.1`, `http://localhost`) — только вне рабочей сборки: на
+ * сервере такой адрес вёл бы запрос CRM к её же внутренним службам.
+ */
+export const BOT_ALLOW_LOCAL = process.env.NODE_ENV !== "production";
 
 /** Ошибка адреса бота словами или `null`. Проверять нормализованный адрес. */
-export function botBaseUrlError(url: string): string | null {
+export function botBaseUrlError(url: string, opts: { allowLocal?: boolean } = {}): string | null {
+  const allowLocal = opts.allowLocal ?? BOT_ALLOW_LOCAL;
   if (!url) return "Укажите адрес бота";
   if (url.length > BOT_BASE_URL_MAX) return "Адрес бота слишком длинный";
-  if (!ALLOWED_START.test(url)) return "Адрес бота должен начинаться с https://";
+  if (!HTTPS_START.test(url) && !(allowLocal && LOCAL_START.test(url))) return "Адрес бота должен начинаться с https://";
   if (/[\s@]/.test(url)) return "В адресе бота не должно быть «@» и пробелов";
   return null;
+}
+
+function v4Octets(ip: string): number[] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return null;
+  const o = m.slice(1).map(Number);
+  return o.every((n) => n <= 255) ? o : null;
+}
+
+function privateV4([a, b]: number[]): boolean {
+  return a === 0 || a === 10 || a === 127 || a >= 224 // 0/8, 10/8, loopback, multicast и резерв
+    || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+    || (a === 100 && b >= 64 && b <= 127); // 100.64/10 (CGNAT)
+}
+
+/** IPv6 в восемь 16-битных групп (с IPv4 в хвосте); не адрес — null. */
+function v6Groups(ip: string): number[] | null {
+  let s = ip.toLowerCase();
+  const tail = /^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  let extra: number[] = [];
+  if (tail) {
+    const o = v4Octets(tail[2]);
+    if (!o) return null;
+    extra = [(o[0] << 8) | o[1], (o[2] << 8) | o[3]];
+    s = tail[1].endsWith("::") ? tail[1] : tail[1].slice(0, -1);
+  }
+  const parts = s.split("::");
+  if (parts.length > 2) return null;
+  const head = parts[0] ? parts[0].split(":") : [];
+  const rest = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+  if ([...head, ...rest].some((h) => !/^[0-9a-f]{1,4}$/.test(h))) return null;
+  const known = head.length + rest.length + extra.length;
+  if (parts.length === 1 ? known !== 8 : known > 7) return null;
+  const zeros = Array(8 - known).fill(0);
+  return [...head.map((h) => parseInt(h, 16)), ...zeros, ...rest.map((h) => parseInt(h, 16)), ...extra];
+}
+
+/**
+ * Адрес внутренней сети: loopback, 0/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10,
+ * multicast; IPv6 `::`, `::1`, fc00::/7, fe80::/10 и IPv4 внутри IPv6 (::ffff:…, ::a.b.c.d,
+ * 64:ff9b::/96) по правилу IPv4. Не адрес (имя, мусор) — тоже `true`: такое к боту не пускаем.
+ */
+export function isPrivateAddress(raw: string): boolean {
+  const ip = raw.replace(/^\[|\]$/g, "");
+  const v4 = v4Octets(ip);
+  if (v4) return privateV4(v4);
+  const g = v6Groups(ip);
+  if (!g) return true;
+  const embedded = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255];
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) {
+    // ::ffff:a.b.c.d и ::a.b.c.d; сюда же попадают :: и ::1.
+    return g[5] === 0 && g[6] === 0 && g[7] <= 1 ? true : privateV4(embedded);
+  }
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return privateV4(embedded);
+  return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80;
+}
+
+/** Захват прохода, не снятый дольше этого (процесс упал), считается брошенным. */
+export const BOT_CLAIM_STALE_MS = 2 * 60_000;
+
+export type BotSavedRow = { base_url: string; venue_id: string; bot_venue_id: number; sync_started_at: string | null };
+export type BotSaveNext = { baseUrl: string; venueId: string; botVenueId: number; keyChanged: boolean };
+
+/**
+ * Что делает сохранение подключения. Другой адрес или заведения — курсор с начала (курсор
+ * прежнего бота к новому не относится), но не посреди опроса: его порция записалась бы
+ * поверх сброса — отказ, пока захват свежий. Новый ключ или адрес — прежняя ошибка опроса
+ * снимается (она о старом ключе или адресе).
+ */
+export function planBotSave(old: BotSavedRow | null, next: BotSaveNext, now: number, staleMs = BOT_CLAIM_STALE_MS):
+  { error: string } | { resetCursor: boolean; clearError: boolean } {
+  if (!old) return { resetCursor: false, clearError: true };
+  const urlChanged = old.base_url !== next.baseUrl;
+  const resetCursor = urlChanged || old.venue_id !== next.venueId || old.bot_venue_id !== next.botVenueId;
+  const started = old.sync_started_at ? Date.parse(old.sync_started_at) : NaN;
+  if (resetCursor && Number.isFinite(started) && now - started < staleMs) return { error: "Идёт опрос бота — сохраните через минуту" };
+  return { resetCursor, clearError: urlChanged || next.keyChanged };
 }

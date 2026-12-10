@@ -39,8 +39,9 @@ create table if not exists public.crm_bot_connections(
  account_id uuid primary key references public.accounts(id) on delete cascade,
  venue_id uuid not null,
  bot_venue_id integer not null default 1 check(bot_venue_id>0),
- -- Только https; http — лишь для локального бота (127.0.0.1, localhost).
- base_url text not null constraint crm_bot_connections_base_url_check check(base_url ~ '^(https://[^[:space:]/]|http://(127\.0\.0\.1|localhost)([:/]|$))[^[:space:]]*$' and length(base_url)<=500),
+ -- Только https; http — лишь для локального бота (127.0.0.1, localhost). Без «@» (иначе
+ -- http://localhost:80@evil.com ушёл бы на evil.com) и без пробелов.
+ base_url text not null constraint crm_bot_connections_base_url_check check(base_url ~ '^(https://[^[:space:]/@]|http://(127\.0\.0\.1|localhost)([:/]|$))[^[:space:]@]*$' and length(base_url)<=500),
  key_encrypted text not null,
  key_iv text not null,
  key_tag text not null,

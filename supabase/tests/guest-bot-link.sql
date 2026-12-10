@@ -292,6 +292,10 @@ do $$begin
  exception when check_violation then null;end;
  begin update public.crm_bot_connections set base_url='http://localhost.evil.com' where account_id=pg_temp.a();raise exception 'FAIL: http на localhost.evil.com принят';
  exception when check_violation then null;end;
+ begin update public.crm_bot_connections set base_url='http://localhost:80@evil.com' where account_id=pg_temp.a();raise exception 'FAIL: адрес с @ принят';
+ exception when check_violation then null;end;
+ begin update public.crm_bot_connections set base_url='https://user@evil.com' where account_id=pg_temp.a();raise exception 'FAIL: https с @ принят';
+ exception when check_violation then null;end;
  update public.crm_bot_connections set base_url='http://127.0.0.1:3001' where account_id=pg_temp.a();
  update public.crm_bot_connections set base_url='http://localhost/api' where account_id=pg_temp.a();
  update public.crm_bot_connections set base_url='https://bot.example.com/x' where account_id=pg_temp.a();

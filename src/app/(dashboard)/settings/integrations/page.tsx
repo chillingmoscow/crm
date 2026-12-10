@@ -5,6 +5,7 @@ import { ChevronRight } from "lucide-react";
 import { checked, integrationPageScope } from "@/lib/integrations/settings";
 import { LocalDateTime } from "@/components/shared/local-date-time";
 import { pluralRu } from "@/lib/format/plural";
+import { botSyncErrorText } from "@/lib/guests/bot-connection";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { PageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
@@ -17,18 +18,20 @@ type Card = { title: string; provider: IntegrationProvider; href: string; descri
 
 export default async function IntegrationsPage({ searchParams }: { searchParams: Promise<{ quickresto?: string }> }) {
   const [s, params] = await Promise.all([integrationPageScope(), searchParams]);
-  const [tilda, telegram, quickresto, venues, pools, undelivered] = await Promise.all([
+  const [tilda, telegram, quickresto, venues, pools, undelivered, guestBot] = await Promise.all([
     s.db.from<{ enabled: boolean; last_received_at: string | null }>("candidate_connections").select("enabled,last_received_at").eq("account_id", s.accountId).maybeSingle(),
     s.db.from<{ bot_username: string | null }>("organization_telegram_settings").select("bot_username").eq("account_id", s.accountId).maybeSingle(),
     s.db.from<{ login: string | null; status: string | null; last_tested_at: string | null }>("integration_connections").select("login,status,last_tested_at").eq("account_id", s.accountId).eq("provider", "quickresto").maybeSingle(),
     s.db.from<{ id: string }[]>("venues").select("id").eq("account_id", s.accountId).is("archived_at", null),
     s.db.from<{ venue_id: string; office_pool_initialized: boolean }[]>("candidate_employment_settings").select("venue_id,office_pool_initialized").eq("account_id", s.accountId),
     s.db.from("candidate_jobs").select("id", { count: "exact", head: true }).eq("account_id", s.accountId).eq("state", "error").in("kind", ["notify", "hired", "chat_invites"]),
+    s.db.from<{ enabled: boolean; last_ok_at: string | null; last_error: string | null }>("crm_bot_connections").select("enabled,last_ok_at,last_error").eq("account_id", s.accountId).maybeSingle(),
   ]);
   const t = checked(tilda), tg = checked(telegram), qr = checked(quickresto), venueRows = checked(venues) ?? [], poolRows = checked(pools) ?? [];
   checked(undelivered);
   const failed = undelivered.count ?? 0;
   const ready = venueRows.filter(v => poolRows.some(p => p.venue_id === v.id && p.office_pool_initialized)).length;
+  const bot = checked(guestBot), botError = bot?.enabled ? botSyncErrorText(bot.last_error) : null;
   const qrReady = !!qr?.last_tested_at && qr.status !== "disabled";
 
   const hiring: Card[] = [
@@ -49,6 +52,13 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
       detail: qrReady && qr?.last_tested_at ? <>Проверено <LocalDateTime value={qr.last_tested_at} /></> : qr ? "Подключение не проверено" : "Подключите учётную запись" },
   ];
 
+  const guests: Card[] = [
+    { title: "Telegram-бот гостей", provider: "bot", href: "/settings/integrations/bot", description: "Предпочтения гостей из бота в карточке гостя",
+      status: !bot ? "Не настроено" : !bot.enabled ? "Выключено" : botError ? "Требует внимания" : "Работает",
+      tone: !bot || !bot.enabled ? "neutral" : botError ? "warning" : "success",
+      detail: botError ?? (bot?.last_ok_at ? <>Последний опрос <LocalDateTime value={bot.last_ok_at} /></> : bot ? "Опросов ещё не было" : "Подключите бота гостей") },
+  ];
+
   return <PageFrame className="flex flex-col gap-6">
     <Breadcrumbs items={[{ label: "Настройки" }, { label: "Интеграции" }]} />
     <TablePageHeader title="Интеграции" />
@@ -58,6 +68,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
     </IntegrationWarning> : null}
     <Group title="Найм" cards={hiring} />
     <Group title="Касса и склад" cards={pos} />
+    <Group title="Гости" cards={guests} />
   </PageFrame>;
 }
 

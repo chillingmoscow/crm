@@ -16,14 +16,14 @@ export function IntegrationStatus({ children, tone = "neutral" }: { children: Re
 
 /**
  * Integration screen as an entity card (DS «Карточка сущности»): 720px column,
- * breadcrumbs «Настройки / Интеграции / Name», logo 56px, name 28px, status and context in the grey line.
+ * breadcrumbs «Настройки / Интеграции / Name», logo 56px, name 28px (wraps, never cut), status and context in the grey line.
  */
 export function IntegrationLayout({ title, provider, status, context, children, actions }: {
   title: string; provider: IntegrationProvider; status?: ReactNode; context?: ReactNode; children: ReactNode; actions?: ReactNode;
 }) {
   return <ProfilePageFrame>
     <Breadcrumbs items={[{ label: "Настройки" }, { label: "Интеграции", href: "/settings/integrations" }, { label: title }]} />
-    <ProfileHeader name={title} avatar={<IntegrationLogo provider={provider} size="lg" />} actions={actions}>
+    <ProfileHeader name={title} wrapName avatar={<IntegrationLogo provider={provider} size="lg" />} actions={actions}>
       {status}
       {context ? <span className="text-sm text-muted-foreground">{context}</span> : null}
     </ProfileHeader>

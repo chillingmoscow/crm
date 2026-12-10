@@ -7,6 +7,7 @@ import {
   BOT_MAX_BODY_BYTES,
   BotSyncError,
   botHostAllowed,
+  botHostCheck,
   finishBotConnection,
   finishPatch,
   parseBotChanges,
@@ -584,16 +585,33 @@ test("адрес бота: внутренняя сеть закрыта, лок�
   assert.equal(await botHostAllowed("http://127.0.0.1:8787", { allowLocal: true, lookup: noDns }), true);
   assert.equal(await botHostAllowed("http://localhost:8787", { allowLocal: true, lookup: noDns }), true);
   assert.equal(await botHostAllowed("https://10.0.0.1", { allowLocal: true, lookup: noDns }), false);
+  // Причина отказа: внутренняя сеть — blocked, имя не разрешилось — unresolved.
+  assert.equal(await botHostCheck("https://bot.example.test", { ...prod, lookup: to("10.0.0.5") }), "blocked");
+  assert.equal(await botHostCheck("https://10.0.0.1", { ...prod, lookup: noDns }), "blocked");
+  assert.equal(await botHostCheck("https://bot.example.test", { ...prod, lookup: async () => { throw new Error("ENOTFOUND"); } }), "unresolved");
+  assert.equal(await botHostCheck("https://bot.example.test", { ...prod, lookup: async () => [] }), "unresolved");
+  assert.equal(await botHostCheck("https://bot.example.test", { ...prod, lookup: publicLookup }), "ok");
 });
 
-test("бот во внутренней сети: запроса нет, сбой network, курсор на месте", async () => {
+test("имя бота не разрешилось: сбой network, запроса нет", async () => {
+  const calls: Call[] = [];
+  const { db } = fakeDb("c");
+  const r = await syncBotConnection(conn("c"), {
+    fetch: botFetch([page("d", false)], calls), db, deadline: far(), allowLocal: false,
+    lookup: async () => { throw new Error("ENOTFOUND"); },
+  });
+  assert.equal(r.failure, "network");
+  assert.equal(calls.length, 0);
+});
+
+test("бот во внутренней сети: запроса нет, сбой blocked, курсор на месте", async () => {
   const calls: Call[] = [];
   const { db, state } = fakeDb("c");
   const r = await syncBotConnection(conn("c"), {
     fetch: botFetch([page("d", false)], calls), db, deadline: far(), allowLocal: false,
     lookup: async () => [{ address: "192.168.0.10", family: 4 }],
   });
-  assert.equal(r.failure, "network");
+  assert.equal(r.failure, "blocked");
   assert.equal(calls.length, 0);
   assert.equal(state.applied.length, 0);
   assert.equal(state.cursor, "c");

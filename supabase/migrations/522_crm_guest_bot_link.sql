@@ -26,7 +26,7 @@ set local lock_timeout='5s';
 --   Сопоставление: уже связанный ключ бота (объединённый гость — по merged_into до
 --   оставшегося; живого нет — снимок пропускается) → карта заведения бота в связях Quick
 --   Resto заведения подключения → подтверждённый телефон ровно одного живого гостя → новый
---   гость. Гость карты или телефона, у которого уже снимок другого ключа бота, не
+--   гость. Гость карты или телефона, у которого уже живой снимок другого ключа бота, не
 --   склеивается: новый гость без ключа телефона и конфликт. Неподтверждённый телефон не
 --   склеивает; подтверждённый позже ставит ключ телефона связанному гостю. Снимок — целиком в
 --   crm_guest_origins (source 'bot'); анкету связанного гостя не перезаписываем, дополняем
@@ -166,19 +166,23 @@ declare c public.crm_bot_connections;r jsonb;bot text;phone text;verified boolea
     -- Карта ведёт в архив — снимок пропускается, как у связанного ключа.
     if g.id is null then skipped_n:=skipped_n+1;continue;end if;
     perform 1 from private.crm_guests where id=g.id for update;
-    -- У гостя карты уже снимок другого ключа бота — не склеиваем, новый гость и конфликт.
-    if exists(select 1 from private.crm_guest_origins x where x.account_id=p_account and x.guest_id=g.id and x.source='bot') then
+    -- У гостя карты уже живой снимок другого ключа бота — не склеиваем, новый гость и конфликт.
+    -- Снимок, удалённый ботом (отметка «removed»), не мешает: гость перерегистрировался в
+    -- боте с новым ключом — это он же, карточка та же.
+    if exists(select 1 from private.crm_guest_origins x where x.account_id=p_account and x.guest_id=g.id and x.source='bot'
+      and x.data->'removed' is distinct from 'true'::jsonb) then
      other:=g.id;g:=null;conflict:='Эта карта Quick Resto уже связана с другим гостем бота. Карточки не объединены — проверьте';
     else how:='Гость бота с той же картой Quick Resto';end if;
    end if;
   end if;
 
-  -- Подтверждённый телефон: ровно один живой гость, у которого ещё нет снимка бота (иначе
-  -- два гостя бота с одним номером склеились бы в одного).
+  -- Подтверждённый телефон: ровно один живой гость, у которого ещё нет живого снимка бота
+  -- (иначе два гостя бота с одним номером склеились бы в одного; удалённый ботом не в счёт).
   if how is null and conflict is null and verified then
    select * into g from private.crm_guests where account_id=p_account and phone_key=phone and archived_at is null and merged_into is null for update;
    if found then
-    if exists(select 1 from private.crm_guest_origins x where x.account_id=p_account and x.guest_id=g.id and x.source='bot') then other:=g.id;g:=null;
+    if exists(select 1 from private.crm_guest_origins x where x.account_id=p_account and x.guest_id=g.id and x.source='bot'
+      and x.data->'removed' is distinct from 'true'::jsonb) then other:=g.id;g:=null;
     else how:='Гость бота с тем же подтверждённым телефоном';end if;
    else g:=null;end if;
   end if;
@@ -221,10 +225,14 @@ declare c public.crm_bot_connections;r jsonb;bot text;phone text;verified boolea
 
  -- Бот больше не отдаёт гостя — снимок заменяется отметкой «удалён» (данные бота не храним),
  -- гостя не трогаем. Строка и связь ключа бота с гостем остаются: если бот вернёт гостя,
- -- снимок вернётся в ту же карточку, а не в новую. Уже удалённый не считается.
+ -- снимок вернётся в ту же карточку, а не в новую. Уже удалённый не считается. Ключ, который
+ -- в этой же порции пришёл снимком, не удаляется (контракт так не делает, но свежий снимок
+ -- важнее).
  update private.crm_guest_origins set data=jsonb_build_object('removed',true,'removedAt',now())
   where account_id=p_account and source='bot' and data->'removed' is distinct from 'true'::jsonb
-   and external_id in(select x#>>'{}' from jsonb_array_elements(p_removed)x where jsonb_typeof(x) in('string','number'));
+   and external_id in(select x#>>'{}' from jsonb_array_elements(p_removed)x where jsonb_typeof(x) in('string','number'))
+   and not exists(select 1 from jsonb_array_elements(p_guests)y
+    where jsonb_typeof(y)='object' and jsonb_typeof(y->'botId') in('string','number') and trim(y->>'botId')=external_id);
  get diagnostics removed_n=row_count;
 
  update public.crm_bot_connections set cursor=p_cursor where account_id=p_account;

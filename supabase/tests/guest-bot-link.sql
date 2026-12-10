@@ -291,6 +291,29 @@ declare res jsonb;g1 uuid;g2 uuid;begin
  raise notice 'PASS: ключ телефона только для того же номера';
 end $$;
 
+-- 6г. Ревью PR: перерегистрация в боте с новым ключом и тем же подтверждённым телефоном —
+-- та же карточка (удалённый ботом снимок не мешает); ключ, пришедший в одной порции и
+-- снимком, и в removed, не удаляется.
+do $$
+declare res jsonb;g uuid;n integer;begin
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b30','9997770030',true,'Перерег')),'[]','21','22');
+ perform pg_temp.eq(res,'{"created":1,"linked":0,"updated":0,"removed":0,"skipped":0}','итог: первая регистрация');
+ g:=pg_temp.origin_guest('b30');
+ res:=pg_temp.apply('[]','["b30"]','22','23');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":0,"removed":1,"skipped":0}','итог: удалён в боте');
+ select count(*) into n from private.crm_guests where account_id=pg_temp.a();
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b31','9997770030',true,'Перерег')),'[]','23','24');
+ perform pg_temp.eq(res,'{"created":0,"linked":1,"updated":0,"removed":0,"skipped":0}','итог: перерегистрация');
+ if pg_temp.origin_guest('b31') is distinct from g then raise exception 'FAIL: перерегистрация завела другую карточку';end if;
+ if n<>(select count(*) from private.crm_guests where account_id=pg_temp.a()) then raise exception 'FAIL: заведён новый гость';end if;
+ -- Снимок и removed одного ключа в одной порции — снимок остаётся.
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b31','9997770030',true,'Перерег',changed=>'2026-12-14T09:00:00Z')),'["b31"]','24','25');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":1,"removed":0,"skipped":0}','итог: снимок и removed в одной порции');
+ if (select data->'removed' from private.crm_guest_origins where account_id=pg_temp.a() and source='bot' and external_id='b31') is not null then
+  raise exception 'FAIL: свежий снимок удалён той же порцией';end if;
+ raise notice 'PASS: перерегистрация и removed в одной порции';
+end $$;
+
 -- 7. Профиль из бота в карточке: с правом — без телефона и ДР; без снимка и без права — null.
 do $$
 declare p jsonb;begin

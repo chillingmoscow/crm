@@ -92,7 +92,7 @@ async function saveBotConnectionImpl(input: unknown) {
     next_sync_at: now, updated_at: now,
     ...(secret ? { key_encrypted: secret.encrypted, key_iv: secret.iv, key_tag: secret.tag } : {}),
     // Другой бот или заведения — курсор с начала; новый ключ или адрес — без прежней ошибки
-    // и без захвата идущего прохода (его итог не запишется), см. planBotSave.
+    // и не посреди опроса, см. planBotSave.
     ...botSavePatch(plan),
   };
 
@@ -101,13 +101,13 @@ async function saveBotConnectionImpl(input: unknown) {
     let upd = s.db.from<{ account_id: string }[]>("crm_bot_connections").update(payload).eq("account_id", s.accountId);
     // Сброс курсора — только если с прочтения никто не захватил подключение на опрос
     // (сравнить-и-записать через is/eq, см. claimBotConnection).
-    if (plan.resetCursor) upd = old.sync_started_at == null ? upd.is("sync_started_at", null) : upd.eq("sync_started_at", old.sync_started_at);
+    if (plan.guarded) upd = old.sync_started_at == null ? upd.is("sync_started_at", null) : upd.eq("sync_started_at", old.sync_started_at);
     write = upd;
   } else {
     write = s.db.from<{ account_id: string }[]>("crm_bot_connections").insert({ ...payload, account_id: s.accountId, created_by: s.user.id });
   }
   const rows = checked(await write.select("account_id"));
-  if (!rows?.length) throw new Error(plan.resetCursor ? "Идёт опрос бота — сохраните через минуту" : "Подключение не сохранилось. Обновите страницу и попробуйте ещё раз");
+  if (!rows?.length) throw new Error(plan.guarded ? "Идёт опрос бота — сохраните через минуту" : "Подключение не сохранилось. Обновите страницу и попробуйте ещё раз");
 
   // Без адреса и ключа: журнал читают не только владельцы.
   await writeAuditEvent({

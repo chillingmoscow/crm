@@ -16,6 +16,8 @@ export function botSyncErrorText(lastError: string | null | undefined): string |
     case "timeout":
     case "network":
       return "Бот не отвечает";
+    case "blocked":
+      return "Адрес бота ведёт во внутреннюю сеть";
     case "parse":
       return "Бот ответил непонятно";
     case "cursor":
@@ -160,23 +162,24 @@ export type BotSaveNext = { baseUrl: string; venueId: string; botVenueId: number
 
 /**
  * Что делает сохранение подключения. Другой адрес или заведения — курсор с начала (курсор
- * прежнего бота к новому не относится), но не посреди опроса: его порция записалась бы
- * поверх сброса — отказ, пока захват свежий. Новый ключ или адрес — прежняя ошибка опроса
- * снимается (она о старом ключе или адресе), захват идущего прохода тоже.
+ * прежнего бота к новому не относится). Новый ключ или адрес — прежняя ошибка опроса
+ * снимается (она о старом ключе или адресе). Ни то, ни другое — не посреди опроса: его порция
+ * записалась бы поверх сброса, а итог — с ошибкой старого ключа; снимать захват нельзя (рядом
+ * запустился бы второй проход того же бота) — отказ, пока захват свежий. `guarded` —
+ * сохранение сравнивает `sync_started_at` с прочитанным (опрос мог начаться после чтения).
  */
-export type BotSavePlan = { resetCursor: boolean; clearError: boolean; releaseClaim: boolean };
+export type BotSavePlan = { resetCursor: boolean; clearError: boolean; guarded: boolean };
 
 export function planBotSave(old: BotSavedRow | null, next: BotSaveNext, now: number, staleMs = BOT_CLAIM_STALE_MS):
   { error: string } | BotSavePlan {
-  if (!old) return { resetCursor: false, clearError: true, releaseClaim: false };
+  if (!old) return { resetCursor: false, clearError: true, guarded: false };
   const urlChanged = old.base_url !== next.baseUrl;
   const resetCursor = urlChanged || old.venue_id !== next.venueId || old.bot_venue_id !== next.botVenueId;
-  const started = old.sync_started_at ? Date.parse(old.sync_started_at) : NaN;
-  if (resetCursor && Number.isFinite(started) && now - started < staleMs) return { error: "Идёт опрос бота — сохраните через минуту" };
   const clearError = urlChanged || next.keyChanged;
-  // Новый ключ или адрес снимают захват: `finishBotConnection` идущего прохода сверяет
-  // `sync_started_at` и не запишет итог старого ключа (ошибку и опрос через 5 минут).
-  return { resetCursor, clearError, releaseClaim: clearError };
+  const guarded = resetCursor || clearError;
+  const started = old.sync_started_at ? Date.parse(old.sync_started_at) : NaN;
+  if (guarded && Number.isFinite(started) && now - started < staleMs) return { error: "Идёт опрос бота — сохраните через минуту" };
+  return { resetCursor, clearError, guarded };
 }
 
 /** Поля сохранения, которые следуют из плана (вдобавок к адресу, ключу и заведениям). */
@@ -184,7 +187,6 @@ export function botSavePatch(plan: BotSavePlan): Record<string, null> {
   return {
     ...(plan.resetCursor ? { cursor: null } : {}),
     ...(plan.clearError ? { last_error: null, last_error_at: null } : {}),
-    ...(plan.releaseClaim ? { sync_started_at: null } : {}),
   };
 }
 

@@ -39,13 +39,15 @@ export type BotConnectionRow = {
 
 /**
  * Вид сбоя прохода. `key` — ключ в подключении не расшифровывается (сменили
- * `INTEGRATIONS_ENCRYPTION_KEY`), `db` — база отвергла порцию не из-за курсора.
+ * `INTEGRATIONS_ENCRYPTION_KEY`), `db` — база отвергла порцию не из-за курсора, `blocked` —
+ * имя бота ведёт во внутреннюю сеть (защита адреса не пустила запрос).
  */
 export type BotSyncFailure =
   | "http-401"
   | `http-${number}`
   | "timeout"
   | "network"
+  | "blocked"
   | "parse"
   | "cursor"
   | "key"
@@ -250,17 +252,28 @@ export type BotLookup = (host: string, opts: { all: true }) => Promise<{ address
  * смены DNS между проверкой и запросом принят).
  */
 export async function botHostAllowed(baseUrl: string, opts: { lookup?: BotLookup; allowLocal?: boolean } = {}): Promise<boolean> {
+  return (await botHostCheck(baseUrl, opts)) === "ok";
+}
+
+/**
+ * То же, что `botHostAllowed`, но с причиной отказа: `blocked` — адрес или имя ведут во
+ * внутреннюю сеть (или адрес не проходит правило), `unresolved` — имя не разрешилось.
+ */
+export async function botHostCheck(
+  baseUrl: string,
+  opts: { lookup?: BotLookup; allowLocal?: boolean } = {},
+): Promise<"ok" | "blocked" | "unresolved"> {
   const allowLocal = opts.allowLocal ?? BOT_ALLOW_LOCAL;
-  if (botBaseUrlError(baseUrl.replace(/\/+$/, ""), { allowLocal })) return false;
+  if (botBaseUrlError(baseUrl.replace(/\/+$/, ""), { allowLocal })) return "blocked";
   let host: string;
   try {
     host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
   } catch {
-    return false;
+    return "blocked";
   }
-  if (!host) return false;
-  if (allowLocal && (host === "127.0.0.1" || host === "localhost")) return true;
-  if (/^[\d.]+$/.test(host) || host.includes(":")) return !isPrivateAddress(host);
+  if (!host) return "blocked";
+  if (allowLocal && (host === "127.0.0.1" || host === "localhost")) return "ok";
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return isPrivateAddress(host) ? "blocked" : "ok";
   let addresses: { address: string }[];
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -270,11 +283,12 @@ export async function botHostAllowed(baseUrl: string, opts: { lookup?: BotLookup
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("dns timeout")), BOT_LOOKUP_TIMEOUT_MS); }),
     ]);
   } catch {
-    return false;
+    return "unresolved";
   } finally {
     clearTimeout(timer);
   }
-  return addresses.length > 0 && !addresses.some((a) => isPrivateAddress(a.address));
+  if (addresses.length === 0) return "unresolved";
+  return addresses.some((a) => isPrivateAddress(a.address)) ? "blocked" : "ok";
 }
 
 /** Одна порция от бота. Бросает только `BotSyncError`. */
@@ -390,7 +404,9 @@ export async function syncBotConnection(
         return result;
       }
       // Перед каждым запросом: имя могло начать вести во внутреннюю сеть. В лог — только вид.
-      if (!(await botHostAllowed(conn.base_url, { lookup: opts.lookup, allowLocal: opts.allowLocal }))) return fail("network");
+      // Внутренняя сеть — `blocked` (владелец увидит, что дело в адресе), не разрешилось — `network`.
+      const host = await botHostCheck(conn.base_url, { lookup: opts.lookup, allowLocal: opts.allowLocal });
+      if (host !== "ok") return fail(host === "blocked" ? "blocked" : "network");
       try {
         // Первая попытка порции, которую ещё можно измельчить, ждёт не дольше половины остатка:
         // иначе повтор меньшей порцией после таймаута не успел бы ничего (медленный бот падал бы
@@ -427,6 +443,9 @@ export async function syncBotConnection(
           return fail("db", re);
         }
         if (current === after) return fail("cursor");
+        // Порция, ответ которой потерялся, записана, но её итоги (новых, связано, обновлено)
+        // неизвестны: в итогах прохода её нет — они меньше настоящих. Гости при этом записаны.
+        console.error("[guest-bot] ответ базы потерян: итоги прохода неполные");
         after = current;
         retried = true;
       }

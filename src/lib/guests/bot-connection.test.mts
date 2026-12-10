@@ -10,6 +10,7 @@ test("вид сбоя → текст для владельца", () => {
   assert.equal(botSyncErrorText("http-404"), "Бот ответил ошибкой 404");
   assert.equal(botSyncErrorText("timeout"), "Бот не отвечает");
   assert.equal(botSyncErrorText("network"), "Бот не отвечает");
+  assert.equal(botSyncErrorText("blocked"), "Адрес бота ведёт во внутреннюю сеть");
   assert.equal(botSyncErrorText("parse"), "Бот ответил непонятно");
   assert.equal(botSyncErrorText("cursor"), "Опрос пересёкся с другим — повторится сам");
   assert.equal(botSyncErrorText("key"), "Ключ не читается: сохраните ключ заново");
@@ -102,8 +103,8 @@ test("сохранение подключения: курсор, ошибка, �
   const now = Date.parse("2026-12-10T10:00:00Z");
   const old = { base_url: "https://a.ru", venue_id: "v1", bot_venue_id: 1, sync_started_at: null as string | null };
   const same = { baseUrl: "https://a.ru", venueId: "v1", botVenueId: 1, keyChanged: false };
-  const r = (resetCursor: boolean, clearError: boolean) => ({ resetCursor, clearError, releaseClaim: clearError });
-  assert.deepEqual(planBotSave(null, { ...same, keyChanged: true }, now), { resetCursor: false, clearError: true, releaseClaim: false });
+  const r = (resetCursor: boolean, clearError: boolean) => ({ resetCursor, clearError, guarded: resetCursor || clearError });
+  assert.deepEqual(planBotSave(null, { ...same, keyChanged: true }, now), { resetCursor: false, clearError: true, guarded: false });
   assert.deepEqual(planBotSave(old, same, now), r(false, false));
   assert.deepEqual(planBotSave(old, { ...same, keyChanged: true }, now), r(false, true));
   assert.deepEqual(planBotSave(old, { ...same, baseUrl: "https://b.ru" }, now), r(true, true));
@@ -111,10 +112,12 @@ test("сохранение подключения: курсор, ошибка, �
   assert.deepEqual(planBotSave(old, { ...same, botVenueId: 2 }, now), r(true, false));
   const busy = { ...old, sync_started_at: new Date(now - 30_000).toISOString() };
   assert.deepEqual(planBotSave(busy, { ...same, botVenueId: 2 }, now), { error: "Идёт опрос бота — сохраните через минуту" });
-  // Ключ меняется и во время опроса: курсор не трогаем, захват снимаем — итог старого
-  // прохода (ошибка старого ключа, следующий опрос через 5 минут) не запишется.
-  assert.deepEqual(planBotSave(busy, { ...same, keyChanged: true }, now), r(false, true));
-  assert.deepEqual(botSavePatch(r(false, true)), { last_error: null, last_error_at: null, sync_started_at: null });
+  // Новый ключ во время опроса — тоже отказ: захват не снимаем (иначе рядом запустился бы
+  // второй проход), а итог идущего записал бы ошибку старого ключа.
+  assert.deepEqual(planBotSave(busy, { ...same, keyChanged: true }, now), { error: "Идёт опрос бота — сохраните через минуту" });
+  // Без смены ключа, адреса и заведений идущий опрос не мешает.
+  assert.deepEqual(planBotSave(busy, same, now), r(false, false));
+  assert.deepEqual(botSavePatch(r(false, true)), { last_error: null, last_error_at: null });
   assert.deepEqual(botSavePatch(r(true, false)), { cursor: null });
   assert.deepEqual(botSavePatch(r(false, false)), {});
   // Брошенный захват (старше 2 минут) не мешает.

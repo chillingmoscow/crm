@@ -1,18 +1,12 @@
 "use client";
 
 import { useMemo, useState, useTransition, type Dispatch, type SetStateAction } from "react";
-import { ChevronDown, Search, Shield } from "lucide-react";
+import { ChevronDown, Shield, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
-import { useConfirm } from "@/components/shared/confirm-dialog";
-import { unwrapAction } from "@/lib/actions/result";
 import { cn } from "@/lib/utils";
-import { pluralRu } from "@/lib/format/plural";
-import { applyRoleTemplate, getRolePermissionStates, setRolePermissions } from "../../actions";
+import { getRolePermissionStates, setRolePermissions } from "../../actions";
 import {
   OTHER_GROUP_LABEL,
   PERMISSION_GROUPS,
@@ -21,7 +15,6 @@ import {
   subsectionCodes,
   type PermissionSubsectionDef,
 } from "./permission-modules";
-import { PERMISSION_TEMPLATES, findTemplate, templateCodes, templateDiff, type TemplateId } from "./permission-templates";
 import { PermissionRow } from "./permission-section";
 import { PermissionDetailsDrawer } from "./permission-sheet";
 
@@ -34,17 +27,15 @@ type Permission = {
 type RolePermission = { role_id: string; permission_id: string; granted: boolean };
 
 type ResolvedSub = { def: PermissionSubsectionDef; perms: Permission[] };
-type ResolvedGroup = { id: string; label: string; icon: PermissionSubsectionDef["icon"]; subs: ResolvedSub[] };
-
-const NO_TEMPLATE = "__none__";
+type ResolvedGroup = { id: string; label: string; icon: LucideIcon; subs: ResolvedSub[] };
 
 /**
- * Вкладка «Права доступа» карточки должности (вариант А): полоса шаблона,
- * карточки разделов в порядке меню, в каждой — строки подразделов с уровнем.
+ * Вкладка «Права доступа» карточки должности (вариант А): карточки разделов
+ * в порядке меню, в каждой — строки подразделов с уровнем.
  * Отдельные права — в боковой панели. Изменения сохраняются сразу, с откатом
  * при ошибке.
  *
- * Состояние прав и шаблона живёт в карточке: Radix размонтирует неактивную
+ * Состояние прав живёт в карточке: Radix размонтирует неактивную
  * вкладку, и локальное состояние здесь потерялось бы.
  */
 export function RolePermissionsTab({
@@ -52,23 +43,17 @@ export function RolePermissionsTab({
   permissions,
   rolePermissions,
   onRolePermissionsChange,
-  permissionTemplate,
-  onPermissionTemplateChange,
   readOnly,
 }: {
   roleId: string;
   permissions: Permission[];
   rolePermissions: RolePermission[];
   onRolePermissionsChange: Dispatch<SetStateAction<RolePermission[]>>;
-  permissionTemplate: string | null;
-  onPermissionTemplateChange: (template: string | null) => void;
   readOnly: boolean;
 }) {
-  const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [details, setDetails] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
-  const { confirm, dialog } = useConfirm();
 
   const grantedIds = useMemo(
     () => new Set(rolePermissions.filter((rp) => rp.role_id === roleId && rp.granted).map((rp) => rp.permission_id)),
@@ -114,26 +99,7 @@ export function RolePermissionsTab({
     return result.filter((g) => g.subs.some((s) => s.perms.length > 0));
   }, [permissions]);
 
-  const q = query.trim().toLocaleLowerCase("ru");
-  const searching = q.length > 0;
-  const visibleGroups = useMemo(() => {
-    if (!searching) return groups;
-    const has = (text: string) => text.toLocaleLowerCase("ru").includes(q);
-    return groups
-      .map((g) => ({
-        ...g,
-        subs: g.subs.filter((s) => has(g.label) || has(s.def.label) || s.perms.some((p) => has(p.description))),
-      }))
-      .filter((g) => g.subs.length > 0);
-  }, [groups, q, searching]);
 
-  const allCodes = useMemo(() => new Set(permissions.map((p) => p.code)), [permissions]);
-  const grantedCodes = useMemo(
-    () => new Set(permissions.filter((p) => grantedIds.has(p.id)).map((p) => p.code)),
-    [permissions, grantedIds],
-  );
-  const template = findTemplate(permissionTemplate);
-  const diff = template ? templateDiff(template.id, grantedCodes, allCodes) : [];
 
   // ── Запись ───────────────────────────────────────────────────
 
@@ -205,37 +171,6 @@ export function RolePermissionsTab({
     commit([{ permissionId: permId, granted: !isGranted(permId) }]);
   }
 
-  async function chooseTemplate(id: TemplateId | null) {
-    if (readOnly) return;
-    if (id) {
-      const t = findTemplate(id)!;
-      // Шаблон снимает право менять должности — у своей должности его потом вернёт только владелец.
-      const dropsRoleAdmin =
-        grantedCodes.has("people.manage_roles") && !templateCodes(t.id, allCodes).has("people.manage_roles");
-      const ok = await confirm({
-        title: `Применить шаблон «${t.label}»?`,
-        description: dropsRoleAdmin
-          ? "Права должности заменятся правами шаблона, и должность потеряет право менять права должностей. Если это ваша должность, вернуть его сможет только владелец."
-          : "Права должности заменятся правами шаблона. Отдельные настройки, сделанные вручную, пропадут.",
-        confirmLabel: "Применить шаблон",
-        tone: dropsRoleAdmin ? "destructive" : "warning",
-      });
-      if (!ok) return;
-    }
-    startTransition(async () => {
-      try {
-        unwrapAction(await applyRoleTemplate(roleId, id));
-        onPermissionTemplateChange(id);
-        const fresh = await getRolePermissionStates(roleId);
-        if (fresh.data) onRolePermissionsChange(fresh.data);
-        if (id) toast.success(`Права выставлены по шаблону «${findTemplate(id)!.label}»`);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Не удалось применить шаблон";
-        if (!(await reloadFromDb(message))) toast.error(message);
-      }
-    });
-  }
-
   // ── Render ───────────────────────────────────────────────────
 
   const detailsSub = details ? groups.flatMap((g) => g.subs).find((s) => s.def.id === details) ?? null : null;
@@ -248,68 +183,10 @@ export function RolePermissionsTab({
         </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-3 rounded-[14px] bg-muted/60 px-4 py-3">
-        <span className="text-[13px] text-muted-foreground">Шаблон</span>
-        <Select
-          value={template?.id ?? NO_TEMPLATE}
-          disabled={readOnly || isPending}
-          onValueChange={(v) => void chooseTemplate(v === NO_TEMPLATE ? null : (v as TemplateId))}
-        >
-          <SelectTrigger className="h-9 w-auto min-w-44 bg-background" aria-label="Шаблон прав">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NO_TEMPLATE}>Не выбран</SelectItem>
-            {PERMISSION_TEMPLATES.map((t) => (
-              <SelectItem key={t.id} value={t.id}>
-                {t.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {template && diff.length > 0 ? (
-          <>
-            <span className="rounded-md bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-400">
-              изменён: {diff.length} {pluralRu(diff.length, "подраздел", "подраздела", "подразделов")}
-            </span>
-            {!readOnly ? (
-              <Button
-                variant="link"
-                size="sm"
-                className="h-auto px-0"
-                disabled={isPending}
-                onClick={() => void chooseTemplate(template.id)}
-              >
-                Вернуть как в шаблоне
-              </Button>
-            ) : null}
-          </>
-        ) : null}
-        {template && diff.length === 0 ? (
-          <span className="text-[13px] text-muted-foreground">{template.description}</span>
-        ) : null}
-        <div className="relative ml-auto w-full sm:w-[240px]">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Найти право…"
-            aria-label="Найти право"
-            className="h-9 bg-background pl-9"
-          />
-        </div>
-      </div>
-
-      {visibleGroups.length === 0 ? (
-        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          По запросу «{query.trim()}» ничего не найдено
-        </div>
-      ) : null}
-
-      {visibleGroups.map((group) => {
+      {groups.map((group) => {
         const withLevels = group.subs.filter((s) => s.def.levels.length > 0 && s.perms.length > 0);
         const opened = withLevels.filter((s) => s.def.floor || s.perms.some((p) => isGranted(p.id))).length;
-        const open = searching || !(collapsed[group.id] ?? opened === 0);
+        const open = !(collapsed[group.id] ?? opened === 0);
         const GroupIcon = group.icon;
         return (
           <section key={group.id} className="rounded-[14px] border bg-card">
@@ -322,12 +199,12 @@ export function RolePermissionsTab({
               <GroupIcon aria-hidden className="size-[18px] shrink-0 text-muted-foreground" />
               <h2 className="min-w-0 flex-1 text-base font-semibold leading-tight">{group.label}</h2>
               <span className="text-[13px] text-muted-foreground">
-                {opened === 0 ? "Нет доступа" : `${opened} из ${withLevels.length} открыты`}
+                {opened === 0 ? "Нет доступа" : `${opened} из ${withLevels.length}`}
               </span>
               <ChevronDown className={cn("motion-chevron size-4 text-muted-foreground", !open && "-rotate-90")} />
             </button>
             <ExpandPanel open={open}>
-              <div className="divide-y px-5 pb-5">
+              <div className="divide-y pb-5 pl-5 pr-5 sm:pl-[50px]">
                 {group.subs.map(({ def, perms }) => (
                   <PermissionRow
                     key={def.id}
@@ -354,7 +231,6 @@ export function RolePermissionsTab({
         onToggle={toggle}
         onClose={() => setDetails(null)}
       />
-      {dialog}
     </div>
   );
 }

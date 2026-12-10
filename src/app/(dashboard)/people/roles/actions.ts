@@ -16,7 +16,6 @@ import {
 } from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
 import { requeuePayrollFrom } from "../payroll/actions";
-import { actionResult } from "@/lib/actions/result";
 import {
   findTemplate,
   templateCodes,
@@ -612,10 +611,6 @@ async function applyRoleTemplateImpl(roleId: string, templateId: TemplateId | nu
   revalidatePath(`/people/roles/${roleId}`);
 }
 
-/** Применить шаблон прав (`null` — снять отметку шаблона, права не трогать). */
-export async function applyRoleTemplate(roleId: string, templateId: TemplateId | null) {
-  return actionResult(() => applyRoleTemplateImpl(roleId, templateId), "Не удалось применить шаблон");
-}
 
 /**
  * Текущие права должности из БД. Вкладка перечитывает их, если запись

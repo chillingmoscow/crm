@@ -36,6 +36,7 @@ import {
 import { scheduleGuestReads, processGuestRead, hasManualGuestRead } from "@/lib/guests/sync";
 import { scheduleSupplies, processSupplyRead } from "@/lib/supplies/sync";
 import { refreshDueGuestMetrics } from "@/lib/guests/metrics";
+import { processDueBotSync } from "@/lib/guests/bot-sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
@@ -287,6 +288,24 @@ export async function POST(request: NextRequest) {
       }
       manualBusy = guestManualSlices > 0 || guestManualErrors > 0;
     }
+    // Гости из Telegram-бота: одно подключение за тик (самое просроченное, раз в 5 минут),
+    // порции не дольше 20 с (src/lib/guests/bot-sync.ts). Шаг, не полоса: ротацию не
+    // занимает; в тике синка номенклатуры и ручного чтения гостей ждёт следующего. Его время
+    // входит в бюджет полосы этого тика (`started` ниже), чтобы тик уложился в 55 с.
+    const botStarted = Date.now();
+    let botSync: { pages: number; failure: string | null } | null = null;
+    if (!nomenclatureBusy && !manualBusy) {
+      try {
+        const r = await processDueBotSync(botStarted);
+        if (r) botSync = { pages: r.pages, failure: r.failure };
+      } catch (error) {
+        botSync = { pages: 0, failure: "db" };
+        console.error(
+          "[guest-bot] шаг синхронизации:",
+          error instanceof Error ? error.message : error,
+        );
+      }
+    }
     // Give each queue its scheduled turn, with at most one active provider
     // workload per tick. Shifts can use a turn whose assigned queue is idle.
     let lane = -1;
@@ -303,7 +322,7 @@ export async function POST(request: NextRequest) {
         throw new Error("Не удалось выбрать очередь");
       lane = Number(rotation.data);
     }
-    const started = Date.now();
+    const started = botStarted;
     if (lane === 11) {
       // Статистика клиентов Quick Resto: накопления (чеки) и даты регистрации,
       // один ход на бюджет тика (src/lib/guests/qr-stats.ts).
@@ -535,6 +554,7 @@ export async function POST(request: NextRequest) {
       guestMetricsVenues,
       guestMetricsGuests,
       guestMetricsErrors,
+      botSync,
       nomenclatureRuns,
       nomenclatureErrors,
       dishPhotoRuns,

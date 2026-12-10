@@ -1,0 +1,324 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { encryptSecret } from "../integrations/crypto.ts";
+import {
+  BotSyncError,
+  parseBotChanges,
+  syncBotConnection,
+  type BotApplyArgs,
+  type BotConnectionRow,
+  type BotSyncDb,
+} from "./bot-sync.ts";
+
+const KEY = "sync-key-very-secret-123";
+
+beforeEach(() => {
+  process.env.INTEGRATIONS_ENCRYPTION_KEY ??= randomBytes(32).toString("base64");
+});
+
+function conn(cursor: string | null = null): BotConnectionRow {
+  const k = encryptSecret(KEY);
+  return {
+    account_id: "acc-1",
+    venue_id: "venue-1",
+    bot_venue_id: 1,
+    base_url: "https://bot.example.test/",
+    key_encrypted: k.encrypted,
+    key_iv: k.iv,
+    key_tag: k.tag,
+    enabled: true,
+    cursor,
+    next_sync_at: "2026-12-10T10:00:00Z",
+    sync_started_at: "2026-12-10T10:00:01Z",
+  };
+}
+
+type Call = { url: string; auth: string | null };
+
+/** Бот-заглушка: отдаёт ответы по очереди и пишет адреса и заголовки запросов. */
+function botFetch(responses: (() => Response | Promise<Response>)[], calls: Call[]): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    calls.push({ url: String(input), auth: headers.get("authorization") });
+    const next = responses.shift();
+    if (!next) throw new Error("лишний запрос");
+    return next();
+  }) as typeof fetch;
+}
+
+function page(cursor: string, hasMore: boolean, guests: unknown[] = [], removed: string[] = []) {
+  return () => new Response(JSON.stringify({ cursor, hasMore, guests, removed }), { status: 200 });
+}
+
+/** База-заглушка: курсор подключения и порции, которые до неё дошли. */
+function fakeDb(start: string | null) {
+  const state = { cursor: start, applied: [] as BotApplyArgs[] };
+  const db: BotSyncDb = {
+    async apply(args) {
+      if (state.cursor !== args.after) throw new Error("Курсор бота изменился — порция пропущена");
+      state.applied.push(args);
+      state.cursor = args.cursor;
+      return { created: args.guests.length, linked: 0, updated: 0, removed: args.removed.length, skipped: 0 };
+    },
+    async readCursor() {
+      return state.cursor;
+    },
+  };
+  return { state, db };
+}
+
+const far = () => Date.now() + 60_000;
+
+test("parseBotChanges: верная порция", () => {
+  const r = parseBotChanges({ cursor: "12", hasMore: true, guests: [{ botId: "1" }], removed: ["5"], extra: 1 });
+  assert.deepEqual(r, { cursor: "12", hasMore: true, guests: [{ botId: "1" }], removed: ["5"] });
+});
+
+test("parseBotChanges: мусор — BotSyncError('parse')", () => {
+  const bad: unknown[] = [
+    null,
+    "x",
+    [],
+    { cursor: "", hasMore: false, guests: [], removed: [] },
+    { cursor: 12, hasMore: false, guests: [], removed: [] },
+    { cursor: "1", hasMore: "no", guests: [], removed: [] },
+    { cursor: "1", hasMore: false, guests: {}, removed: [] },
+    { cursor: "1", hasMore: false, guests: [], removed: [5] },
+    { cursor: "1", hasMore: false, guests: [null], removed: [] },
+    { cursor: "1", hasMore: false, guests: [] },
+    { cursor: "x".repeat(201), hasMore: false, guests: [], removed: [] },
+    { cursor: "1", hasMore: false, guests: Array(1001).fill({}), removed: [] },
+  ];
+  for (const b of bad) {
+    assert.throws(
+      () => parseBotChanges(b),
+      (e: unknown) => e instanceof BotSyncError && e.failure === "parse",
+      JSON.stringify(b)?.slice(0, 60),
+    );
+  }
+});
+
+test("порции идут, пока hasMore; after — из курсора подключения, через encodeURIComponent", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb("a b&c");
+  const fetch = botFetch(
+    [page("p 1", true, [{ botId: "1" }]), page("p2", true, [{ botId: "2" }], ["9"]), page("p3", false)],
+    calls,
+  );
+  const r = await syncBotConnection(conn("a b&c"), { fetch, db, deadline: far() });
+  assert.deepEqual(r, { pages: 3, created: 2, linked: 0, updated: 0, removed: 1, skipped: 0, failure: null });
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=a%20b%26c");
+  assert.equal(calls[1].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=p%201");
+  assert.equal(calls[2].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=p2");
+  assert.equal(state.cursor, "p3");
+  assert.deepEqual(
+    state.applied.map((a) => [a.after, a.cursor]),
+    [["a b&c", "p 1"], ["p 1", "p2"], ["p2", "p3"]],
+  );
+  for (const c of calls) assert.equal(c.auth, `Bearer ${KEY}`);
+});
+
+test("без курсора — с начала журнала, after не передаётся", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb(null);
+  const r = await syncBotConnection(conn(null), { fetch: botFetch([page("7", false)], calls), db, deadline: far() });
+  assert.equal(r.failure, null);
+  assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500");
+  assert.equal(state.applied[0].after, null);
+  assert.equal(state.cursor, "7");
+});
+
+test("не дольше срока: после дедлайна новая порция не начинается", async () => {
+  const calls: Call[] = [];
+  const { db } = fakeDb(null);
+  let now = 1_000;
+  const fetch = botFetch(
+    [
+      () => {
+        now += 25_000; // порция «заняла» 25 с — срок 20 с позади
+        return page("1", true)();
+      },
+      page("2", false),
+    ],
+    calls,
+  );
+  const r = await syncBotConnection(conn(null), { fetch, db, deadline: 1_000 + 20_000, now: () => now });
+  assert.equal(r.pages, 1);
+  assert.equal(r.failure, null);
+  assert.equal(calls.length, 1);
+});
+
+test("401 → http-401, курсор не трогается, ключа нет в сообщениях", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb("c0");
+  const logs: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+  try {
+    const r = await syncBotConnection(conn("c0"), {
+      fetch: botFetch([() => new Response(`bad key ${KEY}`, { status: 401 })], calls),
+      db,
+      deadline: far(),
+    });
+    assert.equal(r.failure, "http-401");
+    assert.equal(r.pages, 0);
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(state.cursor, "c0");
+  assert.equal(state.applied.length, 0);
+  for (const l of logs) assert.ok(!l.includes(KEY), l);
+});
+
+test("500 посреди прохода: записанные порции целы, курсор на последней удачной", async () => {
+  const { state, db } = fakeDb(null);
+  const r = await syncBotConnection(conn(null), {
+    fetch: botFetch([page("1", true, [{ botId: "1" }]), () => new Response("oops", { status: 500 })], []),
+    db,
+    deadline: far(),
+  });
+  assert.equal(r.failure, "http-500");
+  assert.equal(r.pages, 1);
+  assert.equal(r.created, 1);
+  assert.equal(state.cursor, "1");
+});
+
+test("мусор в ответе → parse; не JSON → parse", async () => {
+  for (const body of ["<html>", JSON.stringify({ cursor: "1" })]) {
+    const { state, db } = fakeDb("c");
+    const r = await syncBotConnection(conn("c"), {
+      fetch: botFetch([() => new Response(body, { status: 200 })], []),
+      db,
+      deadline: far(),
+    });
+    assert.equal(r.failure, "parse");
+    assert.equal(state.cursor, "c");
+  }
+});
+
+test("сбой сети → network, таймаут → timeout; ключа нет в логе", async () => {
+  const logs: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+  try {
+    const net = await syncBotConnection(conn(null), {
+      fetch: botFetch([() => Promise.reject(new TypeError(`fetch failed ${KEY}`))], []),
+      db: fakeDb(null).db,
+      deadline: far(),
+    });
+    assert.equal(net.failure, "network");
+    const slow = await syncBotConnection(conn(null), {
+      fetch: botFetch([() => Promise.reject(new DOMException("timed out", "TimeoutError"))], []),
+      db: fakeDb(null).db,
+      deadline: far(),
+    });
+    assert.equal(slow.failure, "timeout");
+    const aborted = await syncBotConnection(conn(null), {
+      fetch: botFetch([() => Promise.reject(new DOMException("aborted", "AbortError"))], []),
+      db: fakeDb(null).db,
+      deadline: far(),
+    });
+    assert.equal(aborted.failure, "timeout");
+  } finally {
+    console.error = orig;
+  }
+  for (const l of logs) assert.ok(!l.includes(KEY), l);
+});
+
+test("запрос ограничен сигналом с таймаутом", async () => {
+  let signal: AbortSignal | null | undefined;
+  const fetch = (async (_: RequestInfo | URL, init?: RequestInit) => {
+    signal = init?.signal;
+    return page("1", false)();
+  }) as typeof fetch;
+  await syncBotConnection(conn(null), { fetch, db: fakeDb(null).db, deadline: far() });
+  assert.ok(signal instanceof AbortSignal);
+});
+
+test("потерянный ответ: курсор уже сдвинут — перечитываем и продолжаем с него", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb("c5"); // в базе уже c5, а подключение прочитано со старым c4
+  const r = await syncBotConnection(conn("c4"), {
+    fetch: botFetch([page("c5", true, [{ botId: "1" }]), page("c6", false, [{ botId: "2" }])], calls),
+    db,
+    deadline: far(),
+  });
+  assert.equal(r.failure, null);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].url.endsWith("after=c5"));
+  assert.equal(state.cursor, "c6");
+  assert.equal(r.pages, 1);
+});
+
+test("курсор меняется снова — остановка с failure cursor", async () => {
+  const state = { cursor: "x1" as string | null, reads: 0 };
+  const db: BotSyncDb = {
+    async apply() {
+      throw new Error("Курсор бота изменился — порция пропущена");
+    },
+    async readCursor() {
+      state.reads++;
+      state.cursor = `x${state.reads + 1}`;
+      return state.cursor;
+    },
+  };
+  const r = await syncBotConnection(conn("x0"), {
+    fetch: botFetch([page("a", true), page("b", true), page("c", true)], []),
+    db,
+    deadline: far(),
+  });
+  assert.equal(r.failure, "cursor");
+  assert.equal(r.pages, 0);
+});
+
+test("курсор в базе тот же, а порция отвергнута — cursor, без бесконечного цикла", async () => {
+  const db: BotSyncDb = {
+    async apply() {
+      throw new Error("Курсор бота изменился — порция пропущена");
+    },
+    async readCursor() {
+      return "same";
+    },
+  };
+  const calls: Call[] = [];
+  const r = await syncBotConnection(conn("same"), { fetch: botFetch([page("a", true)], calls), db, deadline: far() });
+  assert.equal(r.failure, "cursor");
+  assert.equal(calls.length, 1);
+});
+
+test("прочая ошибка базы → db, дальше не идём", async () => {
+  const db: BotSyncDb = {
+    async apply() {
+      throw new Error("Заведение подключения к боту недоступно");
+    },
+    async readCursor() {
+      return null;
+    },
+  };
+  const calls: Call[] = [];
+  const r = await syncBotConnection(conn(null), { fetch: botFetch([page("a", true)], calls), db, deadline: far() });
+  assert.equal(r.failure, "db");
+  assert.equal(calls.length, 1);
+});
+
+test("ключ не расшифровывается → key, запроса нет", async () => {
+  const calls: Call[] = [];
+  const c = { ...conn(null), key_tag: Buffer.alloc(16).toString("base64") };
+  const r = await syncBotConnection(c, { fetch: botFetch([page("a", false)], calls), db: fakeDb(null).db, deadline: far() });
+  assert.equal(r.failure, "key");
+  assert.equal(calls.length, 0);
+});
+
+test("hasMore без движения курсора — проход останавливается", async () => {
+  const calls: Call[] = [];
+  const { db } = fakeDb("k");
+  const r = await syncBotConnection(conn("k"), {
+    fetch: botFetch([page("k", true), page("k", true)], calls),
+    db,
+    deadline: far(),
+  });
+  assert.equal(r.failure, null);
+  assert.equal(calls.length, 1);
+});

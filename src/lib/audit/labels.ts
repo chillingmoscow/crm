@@ -4,7 +4,7 @@ import { VENUE_TYPES } from "../constants";
 const FIELD_VALUES: Record<string, Record<string, string>> = {
   missing_fine_state: {unknown:"Не проверено",recorded:"Уже учтён",not_recorded:"Не учтён",waived:"Штраф отменён"},
   expiry_fine_state: {unknown:"Не проверено",recorded:"Уже учтён",not_recorded:"Не учтён",waived:"Штраф отменён"},
-  medical_state: {unknown:"Не проверено",missing:"Не предоставлена",present:"Предоставлена"},
+  medical_state: {unknown:"Не проверено",missing:"Нет",present:"Есть"},
   reimbursement_state: {unknown:"Не проверено",recorded:"Уже выплачена",not_recorded:"Не выплачена"},
   gender: {male:"Мужской",female:"Женский"},
   medium: { bonus: "Бонусы", money: "Деньги", none: "Без начисления" },

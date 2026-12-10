@@ -12,6 +12,7 @@
  * `node:test` подменяли `fetch` и базу; admin-клиент подгружается только на сервере.
  */
 import { decryptSecret } from "../integrations/crypto.ts";
+import { errorText } from "../actions/error-text.ts";
 import type { LooseDb } from "@/lib/supabase/loose";
 
 /** Строка `public.crm_bot_connections` (читает и пишет только сервер). */
@@ -55,6 +56,13 @@ export type BotSyncResult = {
   removed: number;
   skipped: number;
   failure: null | BotSyncFailure;
+  /** Проход остановлен сроком, а бот обещал ещё порции: следующий — сразу в следующем тике. */
+  more: boolean;
+  /**
+   * Для `failure: "db"` — текст для `last_error`: наш русский текст `raise exception` из
+   * базы (через `errorText`) или общий `BOT_DB_FALLBACK`; в лог не идёт.
+   */
+  dbError: string | null;
 };
 
 export class BotSyncError extends Error {
@@ -78,11 +86,19 @@ export const BOT_SYNC_BUDGET_MS = 20_000;
 export const BOT_SYNC_INTERVAL_MS = 5 * 60_000;
 /** Захват, не снятый дольше этого (процесс упал), считается брошенным. */
 export const BOT_CLAIM_STALE_MS = 2 * 60_000;
+/** Больше этого ответ бота не читаем (500 снимков по ~5 КБ — около 2,5 МБ): сбой `parse`. */
+export const BOT_MAX_BODY_BYTES = 8 * 1024 * 1024;
 /** Остаток срока, с которым новую порцию уже не начинаем. */
 const MIN_REQUEST_MS = 1_000;
 /** Столько же база принимает в одной порции (`crm_bot_apply`). */
 const MAX_ITEMS = 1000;
+/**
+ * Начало текста `raise exception` в `public.crm_bot_apply` (миграция 522), когда курсор
+ * подключения не равен `p_after`. Меняется там — менять и здесь.
+ */
 const CURSOR_MISMATCH = "Курсор бота изменился";
+/** `last_error` для отказа базы с нерусским (техническим) текстом. */
+export const BOT_DB_FALLBACK = "База отклонила порцию бота";
 
 /**
  * Разбор ответа «Изменения гостей»: проверяется только верхний уровень (курсор, признак
@@ -165,7 +181,7 @@ function supabaseBotDb(): BotSyncDb {
 }
 
 function emptyResult(): BotSyncResult {
-  return { pages: 0, created: 0, linked: 0, updated: 0, removed: 0, skipped: 0, failure: null };
+  return { pages: 0, created: 0, linked: 0, updated: 0, removed: 0, skipped: 0, failure: null, more: false, dbError: null };
 }
 
 function changesUrl(baseUrl: string, after: string | null): string {
@@ -177,6 +193,28 @@ function changesUrl(baseUrl: string, after: string | null): string {
 function isTimeout(e: unknown): boolean {
   const name = (e as { name?: unknown } | null)?.name;
   return name === "TimeoutError" || name === "AbortError";
+}
+
+/**
+ * Тело ответа не больше `limit` байт: считаем по мере чтения и бросаем чтение, как только
+ * перешли предел (`content-length` может не быть или врать) — `BotSyncError("parse")`.
+ */
+async function readBounded(res: Response, limit: number): Promise<Uint8Array> {
+  if (!res.body) return new Uint8Array();
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel().catch(() => {});
+      throw new BotSyncError("parse");
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 /** Одна порция от бота. Бросает только `BotSyncError`. */
@@ -204,11 +242,23 @@ async function fetchPage(
     await res.body?.cancel().catch(() => {});
     throw new BotSyncError(`http-${res.status}`);
   }
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > BOT_MAX_BODY_BYTES) {
+    await res.body?.cancel().catch(() => {});
+    throw new BotSyncError("parse");
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readBounded(res, BOT_MAX_BODY_BYTES);
+  } catch (e) {
+    if (e instanceof BotSyncError) throw e;
+    throw new BotSyncError(isTimeout(e) ? "timeout" : "network");
+  }
   let json: unknown;
   try {
-    json = await res.json();
-  } catch (e) {
-    throw new BotSyncError(isTimeout(e) ? "timeout" : "parse");
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw new BotSyncError("parse");
   }
   return parseBotChanges(json);
 }
@@ -230,9 +280,11 @@ export async function syncBotConnection(
   const db = opts.db ?? supabaseBotDb();
   const now = opts.now ?? Date.now;
   const result = emptyResult();
-  const fail = (failure: BotSyncFailure, detail?: string) => {
+  // В лог — только вид сбоя: ни тела ответа, ни ключа, ни текста ошибки базы.
+  const fail = (failure: BotSyncFailure, dbError?: unknown) => {
     result.failure = failure;
-    console.error(`[guest-bot] синхронизация с ботом: ${failure}${detail ? ` (${detail})` : ""}`);
+    if (failure === "db") result.dbError = errorText(dbError, BOT_DB_FALLBACK);
+    console.error(`[guest-bot] синхронизация с ботом: ${failure}`);
     return result;
   };
 
@@ -251,7 +303,11 @@ export async function syncBotConnection(
     // Порция: запрос к боту и запись; при сдвинутом курсоре — один повтор с курсора базы.
     while (true) {
       const left = opts.deadline - now();
-      if (left < MIN_REQUEST_MS) return result;
+      if (left < MIN_REQUEST_MS) {
+        // Срок вышел, а бот обещал продолжение (или курсор перечитан) — дочитаем в следующем тике.
+        result.more = true;
+        return result;
+      }
       try {
         changes = await fetchPage(fetchImpl, conn.base_url, key, after, Math.min(BOT_REQUEST_TIMEOUT_MS, left));
       } catch (e) {
@@ -268,13 +324,13 @@ export async function syncBotConnection(
         break;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        if (!message.includes(CURSOR_MISMATCH)) return fail("db", message);
+        if (!message.includes(CURSOR_MISMATCH)) return fail("db", e);
         if (retried) return fail("cursor");
         let current: string | null;
         try {
           current = await db.readCursor(conn.account_id);
         } catch (re) {
-          return fail("db", re instanceof Error ? re.message : String(re));
+          return fail("db", re);
         }
         if (current === after) return fail("cursor");
         after = current;
@@ -333,15 +389,14 @@ export async function claimBotConnection(accountId?: string): Promise<BotConnect
 }
 
 /**
- * Конец прохода: следующий — через 5 минут, итог в `last_result`, удача — `last_ok_at` и
- * пустой `last_error`, сбой — `last_error`/`last_error_at`; захват снимается. Пишет только
- * свой захват (тот же `sync_started_at`): перехваченный после 2 минут проход не затирается.
+ * Поля подключения после прохода: следующий — через 5 минут, а если проход остановлен
+ * сроком посреди журнала (`more`) — сразу (первый проход забирает всех гостей бота за
+ * несколько тиков); итог в `last_result`; удача — `last_ok_at` и пустой `last_error`, сбой —
+ * `last_error` (вид сбоя, для `db` — русский текст) и `last_error_at`; захват снимается.
  */
-export async function finishBotConnection(conn: BotConnectionRow, result: BotSyncResult): Promise<void> {
-  const db = await adminDb();
-  const now = new Date();
+export function finishPatch(result: BotSyncResult, now: Date): Record<string, unknown> {
   const patch: Record<string, unknown> = {
-    next_sync_at: new Date(now.getTime() + BOT_SYNC_INTERVAL_MS).toISOString(),
+    next_sync_at: new Date(now.getTime() + (result.more ? 0 : BOT_SYNC_INTERVAL_MS)).toISOString(),
     sync_started_at: null,
     last_result: result,
   };
@@ -349,13 +404,30 @@ export async function finishBotConnection(conn: BotConnectionRow, result: BotSyn
     patch.last_ok_at = now.toISOString();
     patch.last_error = null;
   } else {
-    patch.last_error = result.failure;
+    patch.last_error = result.failure === "db" ? (result.dbError ?? BOT_DB_FALLBACK) : result.failure;
     patch.last_error_at = now.toISOString();
   }
-  let upd = db.from("crm_bot_connections").update(patch).eq("account_id", conn.account_id);
+  return patch;
+}
+
+/**
+ * Конец прохода (`finishPatch`). Пишет только свой захват (тот же `sync_started_at`):
+ * перехваченный после 2 минут проход не затирается — в лог об этом одна строка.
+ */
+export async function finishBotConnection(
+  conn: BotConnectionRow,
+  result: BotSyncResult,
+  db?: LooseDb,
+): Promise<void> {
+  const client = db ?? (await adminDb());
+  let upd = client
+    .from<{ account_id: string }[]>("crm_bot_connections")
+    .update(finishPatch(result, new Date()))
+    .eq("account_id", conn.account_id);
   upd = conn.sync_started_at == null ? upd.is("sync_started_at", null) : upd.eq("sync_started_at", conn.sync_started_at);
-  const r = await upd;
+  const r = await upd.select("account_id");
   if (r.error) throw new Error(r.error.message);
+  if (!r.data?.length) console.error("[guest-bot] итог не записан: опрос перехвачен");
 }
 
 /**
@@ -368,9 +440,9 @@ export async function processDueBotSync(now = Date.now()): Promise<BotSyncResult
   let result: BotSyncResult;
   try {
     result = await syncBotConnection(conn, { deadline: now + BOT_SYNC_BUDGET_MS });
-  } catch (e) {
-    console.error("[guest-bot] проход подключения:", e instanceof Error ? e.message : String(e));
-    result = { ...emptyResult(), failure: "db" };
+  } catch {
+    console.error("[guest-bot] проход подключения: db");
+    result = { ...emptyResult(), failure: "db", dbError: BOT_DB_FALLBACK };
   }
   await finishBotConnection(conn, result);
   return result;

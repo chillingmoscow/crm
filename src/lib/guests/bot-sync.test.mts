@@ -3,12 +3,17 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { encryptSecret } from "../integrations/crypto.ts";
 import {
+  BOT_DB_FALLBACK,
+  BOT_MAX_BODY_BYTES,
   BotSyncError,
+  finishBotConnection,
+  finishPatch,
   parseBotChanges,
   syncBotConnection,
   type BotApplyArgs,
   type BotConnectionRow,
   type BotSyncDb,
+  type BotSyncResult,
 } from "./bot-sync.ts";
 
 const KEY = "sync-key-very-secret-123";
@@ -107,7 +112,7 @@ test("порции идут, пока hasMore; after — из курсора п�
     calls,
   );
   const r = await syncBotConnection(conn("a b&c"), { fetch, db, deadline: far() });
-  assert.deepEqual(r, { pages: 3, created: 2, linked: 0, updated: 0, removed: 1, skipped: 0, failure: null });
+  assert.deepEqual(r, { pages: 3, created: 2, linked: 0, updated: 0, removed: 1, skipped: 0, failure: null, more: false, dbError: null });
   assert.equal(calls.length, 3);
   assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=a%20b%26c");
   assert.equal(calls[1].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=p%201");
@@ -147,6 +152,7 @@ test("не дольше срока: после дедлайна новая по�
   const r = await syncBotConnection(conn(null), { fetch, db, deadline: 1_000 + 20_000, now: () => now });
   assert.equal(r.pages, 1);
   assert.equal(r.failure, null);
+  assert.equal(r.more, true);
   assert.equal(calls.length, 1);
 });
 
@@ -321,4 +327,110 @@ test("hasMore без движения курсора — проход остан
   });
   assert.equal(r.failure, null);
   assert.equal(calls.length, 1);
+});
+
+/** Перехват console.error на время fn. */
+async function captureLogs(fn: () => Promise<void>): Promise<string[]> {
+  const logs: string[] = [];
+  const orig = console.error;
+  console.error = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
+  try {
+    await fn();
+  } finally {
+    console.error = orig;
+  }
+  return logs;
+}
+
+test("отказ базы: в лог — только вид сбоя; русский текст базы — в dbError, технический — общий", async () => {
+  const cases: [string, string][] = [
+    ["Заведение подключения к боту недоступно", "Заведение подключения к боту недоступно"],
+    ['permission denied for table crm_guests secret-detail', BOT_DB_FALLBACK],
+  ];
+  for (const [message, expected] of cases) {
+    const db: BotSyncDb = {
+      async apply() {
+        throw new Error(message);
+      },
+      async readCursor() {
+        return null;
+      },
+    };
+    let r: BotSyncResult | undefined;
+    const logs = await captureLogs(async () => {
+      r = await syncBotConnection(conn(null), { fetch: botFetch([page("a", false)], []), db, deadline: far() });
+    });
+    assert.equal(r!.failure, "db");
+    assert.equal(r!.dbError, expected);
+    for (const l of logs) assert.ok(!l.includes(message), l);
+  }
+});
+
+test("finishPatch: удача — через 5 минут; more — сразу; сбой db — русский текст в last_error", () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  const base: BotSyncResult = { pages: 1, created: 0, linked: 0, updated: 0, removed: 0, skipped: 0, failure: null, more: false, dbError: null };
+  const ok = finishPatch(base, now);
+  assert.equal(ok.next_sync_at, "2026-12-10T12:05:00.000Z");
+  assert.equal(ok.last_ok_at, now.toISOString());
+  assert.equal(ok.last_error, null);
+  assert.equal(ok.sync_started_at, null);
+  assert.equal("last_error_at" in ok, false);
+  assert.equal(finishPatch({ ...base, more: true }, now).next_sync_at, now.toISOString());
+  const http = finishPatch({ ...base, failure: "http-401" }, now);
+  assert.equal(http.last_error, "http-401");
+  assert.equal(http.last_error_at, now.toISOString());
+  assert.equal("last_ok_at" in http, false);
+  assert.equal(finishPatch({ ...base, failure: "db", dbError: "Текст базы" }, now).last_error, "Текст базы");
+  assert.equal(finishPatch({ ...base, failure: "db" }, now).last_error, BOT_DB_FALLBACK);
+});
+
+/** Заглушка цепочки PostgREST для update(...).eq/is(...).select(...). */
+function fakeUpdateDb(rows: unknown[]) {
+  const calls: unknown[][] = [];
+  const q: Record<string, unknown> = {};
+  for (const m of ["update", "eq", "is", "select"]) {
+    q[m] = (...a: unknown[]) => {
+      calls.push([m, ...a]);
+      return q;
+    };
+  }
+  q.then = (res: (v: unknown) => unknown) => res({ data: rows, error: null });
+  return { calls, db: { from: () => q } as never };
+}
+
+test("finishBotConnection: только свой захват, перехваченный — строка в логе", async () => {
+  const c = conn(null);
+  const res: BotSyncResult = { pages: 0, created: 0, linked: 0, updated: 0, removed: 0, skipped: 0, failure: null, more: false, dbError: null };
+  const mine = fakeUpdateDb([{ account_id: c.account_id }]);
+  const logsOk = await captureLogs(() => finishBotConnection(c, res, mine.db));
+  assert.deepEqual(logsOk, []);
+  assert.ok(mine.calls.some((x) => x[0] === "eq" && x[1] === "sync_started_at" && x[2] === c.sync_started_at));
+  assert.ok(mine.calls.some((x) => x[0] === "select" && x[1] === "account_id"));
+  const lost = fakeUpdateDb([]);
+  const logs = await captureLogs(() => finishBotConnection(c, res, lost.db));
+  assert.deepEqual(logs, ["[guest-bot] итог не записан: опрос перехвачен"]);
+});
+
+test("ответ больше 8 МБ — parse, ничего не записано (и по content-length, и без него)", async () => {
+  const big = new Uint8Array(BOT_MAX_BODY_BYTES + 1).fill(32);
+  const streamed = () =>
+    new Response(
+      new ReadableStream({
+        start(ctl) {
+          const step = 1024 * 1024;
+          for (let i = 0; i < big.length; i += step) ctl.enqueue(big.subarray(i, i + step));
+          ctl.close();
+        },
+      }),
+      { status: 200 },
+    );
+  const declared = () =>
+    new Response("{}", { status: 200, headers: { "content-length": String(BOT_MAX_BODY_BYTES + 1) } });
+  for (const resp of [streamed, declared]) {
+    const { state, db } = fakeDb("c");
+    const r = await syncBotConnection(conn("c"), { fetch: botFetch([resp], []), db, deadline: far() });
+    assert.equal(r.failure, "parse");
+    assert.equal(state.applied.length, 0);
+    assert.equal(state.cursor, "c");
+  }
 });

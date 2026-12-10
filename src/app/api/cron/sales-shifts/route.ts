@@ -290,21 +290,21 @@ export async function POST(request: NextRequest) {
     }
     // Гости из Telegram-бота: одно подключение за тик (самое просроченное, раз в 5 минут),
     // порции не дольше 20 с (src/lib/guests/bot-sync.ts). Шаг, не полоса: ротацию не
-    // занимает; в тике синка номенклатуры и ручного чтения гостей ждёт следующего. Его время
-    // входит в бюджет полосы этого тика (`started` ниже), чтобы тик уложился в 55 с.
-    const botStarted = Date.now();
-    let botSync: { pages: number; failure: string | null } | null = null;
+    // занимает; в тике синка номенклатуры и ручного чтения гостей ждёт следующего. Идёт
+    // после ответа тика (`after()`, как второй опрос заказов): ни ответ, ни бюджет полосы
+    // он не задерживает; наложение на следующий тик закрывает захват подключения.
     if (!nomenclatureBusy && !manualBusy) {
-      try {
-        const r = await processDueBotSync(botStarted);
-        if (r) botSync = { pages: r.pages, failure: r.failure };
-      } catch (error) {
-        botSync = { pages: 0, failure: "db" };
-        console.error(
-          "[guest-bot] шаг синхронизации:",
-          error instanceof Error ? error.message : error,
-        );
-      }
+      after(async () => {
+        try {
+          const r = await processDueBotSync();
+          if (r)
+            console.log(
+              `[guest-bot] проход: порций ${r.pages}, новых ${r.created}, связано ${r.linked}, обновлено ${r.updated}, сбой ${r.failure ?? "нет"}`,
+            );
+        } catch {
+          console.error("[guest-bot] шаг синхронизации: db");
+        }
+      });
     }
     // Give each queue its scheduled turn, with at most one active provider
     // workload per tick. Shifts can use a turn whose assigned queue is idle.
@@ -322,7 +322,7 @@ export async function POST(request: NextRequest) {
         throw new Error("Не удалось выбрать очередь");
       lane = Number(rotation.data);
     }
-    const started = botStarted;
+    const started = Date.now();
     if (lane === 11) {
       // Статистика клиентов Quick Resto: накопления (чеки) и даты регистрации,
       // один ход на бюджет тика (src/lib/guests/qr-stats.ts).
@@ -554,7 +554,6 @@ export async function POST(request: NextRequest) {
       guestMetricsVenues,
       guestMetricsGuests,
       guestMetricsErrors,
-      botSync,
       nomenclatureRuns,
       nomenclatureErrors,
       dishPhotoRuns,

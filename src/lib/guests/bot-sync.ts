@@ -13,6 +13,7 @@
  */
 import { decryptSecret } from "../integrations/crypto.ts";
 import { errorText } from "../actions/error-text.ts";
+import { isStopping } from "../process-stopping.ts";
 import type { LooseDb } from "@/lib/supabase/loose";
 
 /** Строка `public.crm_bot_connections` (читает и пишет только сервер). */
@@ -266,7 +267,7 @@ async function fetchPage(
 /**
  * Проход одного подключения: порции по `BOT_PAGE_LIMIT`, пока бот отвечает `hasMore` и не
  * вышел срок `deadline` (новая порция после него не начинается, запрос ограничен остатком
- * срока и 15 с). Не бросает: сбой — в `failure`, записанные порции остаются в итогах.
+ * срока и 15 с) и не начинается при остановке процесса (`more: true`). Не бросает: сбой — в `failure`, записанные порции остаются в итогах.
  *
  * Потерянный ответ базы (порция записалась, а ответ не дошёл, или курсор сдвинул ручной
  * проход): `crm_bot_apply` отвергает порцию по курсору — перечитываем курсор подключения и
@@ -274,11 +275,19 @@ async function fetchPage(
  */
 export async function syncBotConnection(
   conn: BotConnectionRow,
-  opts: { fetch?: typeof fetch; deadline: number; db?: BotSyncDb; now?: () => number },
+  opts: {
+    fetch?: typeof fetch;
+    deadline: number;
+    db?: BotSyncDb;
+    now?: () => number;
+    /** Процесс останавливается (SIGTERM) — новую порцию не начинаем. */
+    stopping?: () => boolean;
+  },
 ): Promise<BotSyncResult> {
   const fetchImpl = opts.fetch ?? fetch;
   const db = opts.db ?? supabaseBotDb();
   const now = opts.now ?? Date.now;
+  const stopping = opts.stopping ?? isStopping;
   const result = emptyResult();
   // В лог — только вид сбоя: ни тела ответа, ни ключа, ни текста ошибки базы.
   const fail = (failure: BotSyncFailure, dbError?: unknown) => {
@@ -303,8 +312,9 @@ export async function syncBotConnection(
     // Порция: запрос к боту и запись; при сдвинутом курсоре — один повтор с курсора базы.
     while (true) {
       const left = opts.deadline - now();
-      if (left < MIN_REQUEST_MS) {
-        // Срок вышел, а бот обещал продолжение (или курсор перечитан) — дочитаем в следующем тике.
+      if (left < MIN_REQUEST_MS || stopping()) {
+        // Срок вышел или процесс останавливается (Docker убьёт его через 10 с после SIGTERM), а
+        // бот обещал продолжение (или курсор перечитан) — дочитаем в следующем тике. Не сбой.
         result.more = true;
         return result;
       }
@@ -435,6 +445,8 @@ export async function finishBotConnection(
  * захват, проход не дольше 20 с, отметка итога. Нечего делать — `null`.
  */
 export async function processDueBotSync(now = Date.now()): Promise<BotSyncResult | null> {
+  // Процесс уже останавливается — проход не начинаем, подключение не захватываем.
+  if (isStopping()) return null;
   const conn = await claimBotConnection();
   if (!conn) return null;
   let result: BotSyncResult;

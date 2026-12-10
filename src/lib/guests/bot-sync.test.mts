@@ -204,7 +204,7 @@ test("мусор в ответе → parse; не JSON → parse", async () => {
   }
 });
 
-test("сбой сети → network, таймаут → timeout; ключа нет в логе", async () => {
+test("сбой сети и обрыв ответа → network, таймаут → timeout; ключа нет в логе", async () => {
   const logs: string[] = [];
   const orig = console.error;
   console.error = (...a: unknown[]) => void logs.push(a.map(String).join(" "));
@@ -215,6 +215,27 @@ test("сбой сети → network, таймаут → timeout; ключа не
       deadline: far(),
     });
     assert.equal(net.failure, "network");
+    // Тело оборвалось посреди чтения (не таймаут) — тоже network, не parse.
+    const cut = await syncBotConnection(conn(null), {
+      fetch: botFetch(
+        [
+          () =>
+            new Response(
+              new ReadableStream({
+                start(ctl) {
+                  ctl.enqueue(new TextEncoder().encode('{"cursor":"1",'));
+                  ctl.error(new TypeError(`terminated ${KEY}`));
+                },
+              }),
+              { status: 200 },
+            ),
+        ],
+        [],
+      ),
+      db: fakeDb(null).db,
+      deadline: far(),
+    });
+    assert.equal(cut.failure, "network");
     const slow = await syncBotConnection(conn(null), {
       fetch: botFetch([() => Promise.reject(new DOMException("timed out", "TimeoutError"))], []),
       db: fakeDb(null).db,
@@ -433,4 +454,37 @@ test("ответ больше 8 МБ — parse, ничего не записан
     assert.equal(state.applied.length, 0);
     assert.equal(state.cursor, "c");
   }
+});
+
+test("процесс останавливается — новой порции нет, не сбой, more: следующий процесс продолжит", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb("c");
+  let stop = false;
+  const fetch = botFetch(
+    [
+      () => {
+        stop = true; // SIGTERM пришёл, пока шла первая порция
+        return page("c1", true)();
+      },
+      page("c2", false),
+    ],
+    calls,
+  );
+  const r = await syncBotConnection(conn("c"), { fetch, db, deadline: far(), stopping: () => stop });
+  assert.equal(calls.length, 1);
+  assert.equal(r.pages, 1);
+  assert.equal(r.failure, null);
+  assert.equal(r.more, true);
+  assert.equal(state.cursor, "c1");
+
+  const none: Call[] = [];
+  const r2 = await syncBotConnection(conn("c1"), {
+    fetch: botFetch([page("c2", false)], none),
+    db,
+    deadline: far(),
+    stopping: () => true,
+  });
+  assert.equal(none.length, 0);
+  assert.equal(r2.failure, null);
+  assert.equal(r2.more, true);
 });

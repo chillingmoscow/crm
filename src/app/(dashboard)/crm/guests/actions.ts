@@ -21,6 +21,7 @@ import {
 } from "@/lib/guests/types";
 import { parseGuestVisits, type GuestVisits } from "@/lib/guests/visits";
 import { parseGuestPortrait, type GuestPortrait } from "@/lib/guests/portrait";
+import { parseGuestBotProfile, type GuestBotProfile } from "@/lib/guests/bot-profile";
 import { TASTE_LIMITS, parseTasteConfig, type TasteConfig } from "@/lib/guests/taste";
 import { GUEST_STATUS_CODES } from "@/lib/guests/status";
 import { usualTimeText } from "@/lib/guests/usual-time";
@@ -198,6 +199,32 @@ async function loadGuestPortraitImpl(venue: string, id: string): Promise<GuestPo
     });
   if (r.error) throw Error(r.error.message);
   return parseGuestPortrait(r.data);
+}
+/**
+ * Предпочтения из Telegram-бота (миграция 522) — с правом на подробности гостя; без права или
+ * без снимка бота база отдаёт null. Даты снимка — календарные дни в поясе заведения (как
+ * `crm_hall_clock`: настройки продаж, затем заведение, затем Москва); пояс не прочитался —
+ * Москва, блок от этого не ломается.
+ */
+async function loadGuestBotProfileImpl(venue: string, id: string): Promise<GuestBotProfile | null> {
+  const s = await scope(venue);
+  const [r, settings, place] = await Promise.all([
+    s.db.rpc("crm_guest_bot_profile", { p_venue: s.venueId, p_guest: readValue(z.string().uuid(), id) }),
+    s.db.from("sales_settings").select("timezone").eq("venue_id", s.venueId).maybeSingle(),
+    s.db.from("venues").select("timezone").eq("id", s.venueId).maybeSingle(),
+  ]);
+  if (r.error) throw Error(r.error.message);
+  const zone = (x: { data: unknown }) => {
+    const tz = (x.data as { timezone?: unknown } | null)?.timezone;
+    return typeof tz === "string" && tz ? tz : null;
+  };
+  const tz = zone(settings) ?? zone(place) ?? "Europe/Moscow";
+  try {
+    return parseGuestBotProfile(r.data, tz);
+  } catch {
+    // Пояс из настроек не узнал Intl — дни по Москве, а не сбой блока.
+    return parseGuestBotProfile(r.data, "Europe/Moscow");
+  }
 }
 const visitSchema = z.object({
   today: z.string(),
@@ -575,6 +602,12 @@ export async function loadGuestPortrait(
   id: string,
 ): Promise<ActionResult<GuestPortrait>> {
   return actionResult(() => loadGuestPortraitImpl(venue, id), "Не удалось загрузить портрет гостя");
+}
+export async function loadGuestBotProfile(
+  venue: string,
+  id: string,
+): Promise<ActionResult<GuestBotProfile | null>> {
+  return actionResult(() => loadGuestBotProfileImpl(venue, id), "Не удалось загрузить предпочтения из бота");
 }
 export async function saveGuest(
   input: Parameters<typeof saveGuestImpl>[0],

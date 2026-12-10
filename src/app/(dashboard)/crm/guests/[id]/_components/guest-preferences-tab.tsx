@@ -6,7 +6,8 @@ import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { formatRub } from "@/components/shared/money";
 import { pluralRu } from "@/lib/format/plural";
-import { NOTION_PREF_KEYS } from "@/lib/guests/types";
+import { NOTION_SHOWN_KEYS } from "@/lib/guests/types";
+import type { GuestBotProfile } from "@/lib/guests/bot-profile";
 import {
   portraitCheckTrend,
   portraitHiddenNotionKeys,
@@ -17,31 +18,23 @@ import {
   type GuestPortrait,
 } from "@/lib/guests/portrait";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
+import { GuestBotBlock } from "./guest-bot-block";
+import { Chips, Row } from "./pref-rows";
 
 /**
  * Вкладка «Предпочтения»: что гость любит заказывать и во что играет. «Игры» —
  * поля анкеты (правка через общую форму и полосу «Сохранить»). «Визиты» и «Заказы» — портрет
  * по чекам Quick Resto и резервам (когда приходит, за какими столами сидит; что обычно
  * заказывает, какие категории любит); его видит каждый, кто видит гостя, суммы — с правом
- * на подробности. Ниже — кальян из резервов; миксы и крепость добавит Telegram-бот.
+ * на подробности. Ниже — «Из бота» (крепость, вкусы, миксы с оценками и избранное из
+ * Telegram-бота, с правом на подробности) и кальян из резервов.
  * Пожелания к столу (приставка, VIP, «просили в резервах») — в подробностях каждого визита. Отметки «Из Notion» — временные, со
  * страниц прежней базы: только чтение, но устаревшее значение или строку можно убрать
- * (с правом менять гостей; блока нет, если пусто). «Любимые зоны» из Notion скрываются,
- * как только в портрете есть столы, «Время посещения» — как только есть «Обычно приходит»
- * (решение R3).
+ * (с правом менять гостей; блока нет, если пусто). Показываются только «Любимые зоны» и
+ * «Время посещения» (`NOTION_SHOWN_KEYS`; кальянные отметки Notion не показываются — кальян из
+ * бота); зоны скрываются, как только в портрете есть столы, время — как только есть «Обычно
+ * приходит» (решение R3).
  */
-
-function Chips({ items }: { items: string[] }) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {items.map((x) => (
-        <span key={x} className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 text-[13px]">
-          {x}
-        </span>
-      ))}
-    </div>
-  );
-}
 
 /**
  * Портрет двумя блоками: «Визиты» (когда приходит, любимые столы, визитов за год, средний
@@ -189,15 +182,6 @@ function NotionChip({ value, onRemove, busy }: { value: string; onRemove?: () =>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
 export function GuestPreferencesTab({
   canDetails,
   notionPrefs,
@@ -205,6 +189,8 @@ export function GuestPreferencesTab({
   summary,
   portrait,
   portraitError,
+  bot,
+  botError,
   visits12m,
   gamesForm,
   boardGames,
@@ -217,6 +203,9 @@ export function GuestPreferencesTab({
   summary: GuestVisitSummary | null;
   portrait: GuestPortrait | null;
   portraitError: string | null;
+  /** Предпочтения из Telegram-бота; null — снимка нет (или нет права на подробности). */
+  bot: GuestBotProfile | null;
+  botError: string | null;
   /** Визитов за 12 месяцев из метрик гостя; null — не посчитан. */
   visits12m: number | null;
   /** Раздел «Игры» общей формы гостя — с правом менять живого гостя; иначе игры видны чипами. */
@@ -238,13 +227,13 @@ export function GuestPreferencesTab({
         {habits}
         <p className="flex items-center gap-2 px-1 text-[13px] text-muted-foreground">
           <Lock className="size-3.5 shrink-0" aria-hidden />
-          Игры и кальян видны с правом просмотра подробностей гостей
+          Игры, кальян и предпочтения из бота видны с правом просмотра подробностей гостей
         </p>
       </div>
     );
   const fromVisits = visits?.canView ? summary : null;
   const hidden = portraitHiddenNotionKeys(portraitError ? null : portrait);
-  const fromNotion = NOTION_PREF_KEYS.flatMap((k) =>
+  const fromNotion = NOTION_SHOWN_KEYS.flatMap((k) =>
     notionPrefs?.[k]?.length && !hidden.includes(k) ? [[k, notionPrefs[k]] as const] : [],
   );
   const remove = onRemoveNotion
@@ -293,10 +282,12 @@ export function GuestPreferencesTab({
         </ProfileSection>
       )}
 
+      <GuestBotBlock bot={bot} error={botError} />
+
       {fromNotion.length > 0 && (
         <ProfileSection
           title="Из Notion"
-          description="Что записали о госте в прежней базе. Отметки временные: зоны и время посещения скрываются, когда появятся по чекам; кальянные предпочтения придут из Telegram-бота"
+          description="Что записали о госте в прежней базе. Отметки временные: зоны и время посещения скрываются, когда появятся по чекам"
         >
           <div className="flex flex-col gap-4">
             {fromNotion.map(([label, items]) => (
@@ -326,7 +317,7 @@ export function GuestPreferencesTab({
         </ProfileSection>
       )}
 
-      <ProfileSection title="Кальян" description="Миксы из резервов; крепость и любимые миксы добавит Telegram-бот">
+      <ProfileSection title="Кальян" description="Миксы, которые заказывали к приходу в резервах">
         <div className="flex flex-col gap-4">
           {fromVisits ? (
             fromVisits.hookahMixes.length > 0 ? (

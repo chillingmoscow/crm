@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Archive, ArchiveRestore, BellOff, BellRing, CalendarPlus, Camera, Combine, Gem, Lock, ScanFace, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, BellOff, BellRing, CalendarPlus, Camera, Combine, Gem, Lock, ScanFace, Send, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
@@ -37,6 +37,7 @@ import { birthdayBadge, daysUntilBirthday } from "@/lib/guests/card";
 import { guestFields, type GuestDetail, type GuestEditable } from "@/lib/guests/types";
 import { summarizeVisits, type GuestVisits } from "@/lib/guests/visits";
 import type { GuestPortrait } from "@/lib/guests/portrait";
+import type { GuestBotProfile } from "@/lib/guests/bot-profile";
 import { randomUuid } from "@/lib/hall/uuid";
 import {
   findGuests as findGuestsAction,
@@ -44,6 +45,7 @@ import {
   guestFriendCommand as guestFriendCommandAction,
   guestNoteCommand as guestNoteCommandAction,
   loadGuest as loadGuestAction,
+  loadGuestBotProfile as loadGuestBotProfileAction,
   loadGuestGameSuggestions as loadGuestGameSuggestionsAction,
   loadGuestPortrait as loadGuestPortraitAction,
   loadGuestVisits as loadGuestVisitsAction,
@@ -105,6 +107,8 @@ export function GuestPage({
   visitsError: initialVisitsError,
   portrait: initialPortrait,
   portraitError: initialPortraitError,
+  bot: initialBot,
+  botError: initialBotError,
   canBook,
   initialTab,
 }: {
@@ -115,6 +119,9 @@ export function GuestPage({
   /** Портрет по чекам и резервам; null с `portraitError` — не загрузился. */
   portrait: GuestPortrait | null;
   portraitError: string | null;
+  /** Предпочтения из Telegram-бота; null без `botError` — снимка нет или нет права на подробности. */
+  bot: GuestBotProfile | null;
+  botError: string | null;
   canBook: boolean;
   initialTab: GuestTab;
 }) {
@@ -130,6 +137,9 @@ export function GuestPage({
   // Портрет — так же: объединение меняет чеки и резервы гостя.
   const [portrait, setPortrait] = useState<GuestPortrait | null>(initialPortrait);
   const [portraitError, setPortraitError] = useState<string | null>(initialPortraitError);
+  // Снимок бота — так же: объединение переносит его к оставшемуся гостю.
+  const [bot, setBot] = useState<GuestBotProfile | null>(initialBot);
+  const [botError, setBotError] = useState<string | null>(initialBotError);
   const [loadingMore, setLoadingMore] = useState(false);
   const [draft, setDraft] = useState<GuestEditable>(() => draftOf(initial));
   // Форма держит имя и фамилию у себя: после «Отменить» и сохранения она собирается заново.
@@ -239,11 +249,13 @@ export function GuestPage({
       let next: GuestDetail;
       let nextVisits: ActionResult<GuestVisits> | null;
       let nextPortrait: ActionResult<GuestPortrait> | null;
+      let nextBot: ActionResult<GuestBotProfile | null> | null;
       try {
-        [next, nextVisits, nextPortrait] = await Promise.all([
+        [next, nextVisits, nextPortrait, nextBot] = await Promise.all([
           unwrap(loadGuestAction(venueId, guest.id)),
           withVisits ? loadGuestVisitsAction(venueId, guest.id).catch(() => null) : Promise.resolve(null),
           withVisits ? loadGuestPortraitAction(venueId, guest.id).catch(() => null) : Promise.resolve(null),
+          withVisits ? loadGuestBotProfileAction(venueId, guest.id).catch(() => null) : Promise.resolve(null),
         ]);
       } catch (e) {
         // Не перечитали — сброс формы не переносится на следующее перечитывание (там уже новые правки).
@@ -262,6 +274,12 @@ export function GuestPage({
           setPortrait(nextPortrait.data);
           setPortraitError(null);
         } else setPortraitError(nextPortrait.error);
+      }
+      if (nextBot) {
+        if (nextBot.ok) {
+          setBot(nextBot.data);
+          setBotError(null);
+        } else setBotError(nextBot.error);
       }
       setHistoryMore(next.history.length > HISTORY_PAGE);
       setGuest({ ...next, history: next.history.slice(0, HISTORY_PAGE) });
@@ -618,6 +636,11 @@ export function GuestPage({
               Постоянный
             </StatusBadge>
           )}
+          {guest.canDetails && guest.origins?.some((o) => o.source === "bot") && (
+            <StatusBadge tone="info" icon={<Send />} tip="Гость зарегистрирован в Telegram-боте: его вкусы и миксы — во вкладке «Предпочтения»">
+              В боте
+            </StatusBadge>
+          )}
           {guest.canDetails && guest.data.faceId && (
             <StatusBadge tone="success" icon={<ScanFace />}>
               Face ID
@@ -746,6 +769,8 @@ export function GuestPage({
               summary={summary}
               portrait={portrait}
               portraitError={portraitError}
+              bot={bot}
+              botError={botError}
               visits12m={guest.visits12m ?? null}
               gamesForm={canEditGames ? editForm(GAMES_SECTIONS, noop, gameSuggestions) : null}
               boardGames={guest.data.boardGames}

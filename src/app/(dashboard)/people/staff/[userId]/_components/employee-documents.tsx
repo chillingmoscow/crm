@@ -40,6 +40,8 @@ import {
 import { businessDate } from "@/lib/sales/time";
 import { Disclosure } from "@/components/shared/disclosure";
 
+const LOAD_FAILED = "Не удалось загрузить: нет ответа от сервера. Повторите через минуту";
+
 const dateLabel = (v: string | null) =>
   v ? v.split("-").reverse().join(".") : "—";
 type BasicMedical = {
@@ -97,9 +99,8 @@ export function EmployeeDocuments({
       })
       .catch((e) => {
         if (active)
-          setError(
-            e instanceof Error ? e.message : "Не удалось загрузить документы",
-          );
+          // Обрыв связи и перезапуск сервера приходят английским текстом Next.
+          setError(actionErrorMessage(e, LOAD_FAILED));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -132,7 +133,7 @@ export function EmployeeDocuments({
         <Button
           type="button"
           variant="outline"
-          onClick={() => void reload().catch((e) => setError(e.message))}
+          onClick={() => void reload().catch((e) => setError(actionErrorMessage(e, LOAD_FAILED)))}
         >
           Повторить загрузку
         </Button>
@@ -245,7 +246,7 @@ function initialMedical(data: EmployeeDocumentsData): EmployeeMedicalInput {
   return {
     // Требование — от должности; без должности — как записано у сотрудника.
     medical_required: data.medicalRequired ?? p?.medical_required ?? null,
-    medical_state: p?.medical_state ?? "unknown",
+    medical_state: p?.medical_state ?? "missing",
     examined_on: p?.examined_on ?? null,
     valid_until: data.medicalUntil ?? p?.valid_until ?? null,
   };
@@ -264,6 +265,9 @@ function MedicalCard({
   const patch = (value: Partial<EmployeeMedicalInput>) =>
     setForm((f) => ({ ...f, ...value }));
   const canEditDates = !data.employee.local_user_id || data.canEditHr;
+  // «Просрочена» не выбирают: это «Есть» с прошедшим сроком.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: data.timezone }).format(new Date());
+  const expired = form.medical_state === "present" && !!form.valid_until && form.valid_until < today;
   const dirty =
     JSON.stringify(form) !== JSON.stringify(initial) ||
     number !== (data.medicalNumber ?? "");
@@ -325,9 +329,8 @@ function MedicalCard({
                 : form.medical_state
             }
             options={{
-              unknown: "Нужно уточнить",
-              missing: "Не предоставлена",
-              present: "Предоставлена",
+              missing: "Нет",
+              present: expired ? "Просрочена" : "Есть",
               // Нужна ли медкнижка, решает должность; выбор у сотрудника —
               // только если у его карточки должности нет.
               ...(data.medicalRequired === null

@@ -55,29 +55,24 @@ test("медкнижки: без медкнижки и просроченные 
   const s = {
     missing: ["Гамлет", "Дмитрий", "Кристина", "Никита"],
     expired: ["Сергей"],
-    unknown: ["Кристине"],
-    soon: [],
+    soon: ["Эрик"],
   };
   assert.equal(medicalBooksTitle(s), "4 сотрудника без медкнижки · 1 просроченная медкнижка");
   assert.equal(
     medicalBooksDetail(s),
-    "Гамлет, Дмитрий, Кристина и ещё 2 · у 1 не отмечено, есть ли медкнижка",
+    "Гамлет, Дмитрий, Кристина и ещё 2 · у 1 истекает в ближайшие 30 дней",
   );
 });
 
-test("медкнижки: только истекающие и непроверенные", async () => {
+test("медкнижки: только истекающие", async () => {
   const m = await import("./attention-text.ts");
   // Между числом и словом — неразрывный пробел.
   const sp = (t: string | null) => t?.replace(/\u00a0/g, " ") ?? null;
   const medicalBooksTitle = (x: Parameters<typeof m.medicalBooksTitle>[0]) => sp(m.medicalBooksTitle(x));
   const medicalBooksDetail = (x: Parameters<typeof m.medicalBooksDetail>[0]) => sp(m.medicalBooksDetail(x));
-  assert.equal(
-    medicalBooksTitle({ missing: [], expired: [], unknown: [], soon: ["Эрик", "Наталия"] }),
-    "2 медкнижки истекают в ближайшие 30 дней",
-  );
-  const unknownOnly = { missing: [], expired: [], unknown: ["Кристине"], soon: [] };
-  assert.equal(medicalBooksTitle(unknownOnly), "1 медкнижка не проверена");
-  assert.equal(medicalBooksDetail(unknownOnly), "Кристине");
+  const soonOnly = { missing: [], expired: [], soon: ["Эрик", "Наталия"] };
+  assert.equal(medicalBooksTitle(soonOnly), "2 медкнижки истекают в ближайшие 30 дней");
+  assert.equal(medicalBooksDetail(soonOnly), "Эрик, Наталия");
 });
 
 test("ПИН для рабочей станции: число и имена", () => {

@@ -72,8 +72,8 @@ type MedicalRow = {
   name: string;
   roles: { requires_medical_book: boolean } | null;
   payroll_automation_people:
-    | { medical_state: "unknown" | "missing" | "present"; valid_until: string | null }
-    | { medical_state: "unknown" | "missing" | "present"; valid_until: string | null }[]
+    | { medical_state: "missing" | "present"; valid_until: string | null }
+    | { medical_state: "missing" | "present"; valid_until: string | null }[]
     | null;
 };
 
@@ -275,20 +275,18 @@ const SOURCES: Record<AttentionKind, Source> = {
         .eq("active", true),
     );
     const soonUntil = addDaysIso(ctx.calendarDay, 30);
-    const summary: MedicalBooksSummary = { missing: [], expired: [], unknown: [], soon: [] };
+    const summary: MedicalBooksSummary = { missing: [], expired: [], soon: [] };
     for (const row of rows) {
       if (!row.roles?.requires_medical_book) continue;
       const person = Array.isArray(row.payroll_automation_people)
         ? row.payroll_automation_people[0]
         : row.payroll_automation_people;
-      const state = person?.medical_state ?? "unknown";
-      if (state === "missing") summary.missing.push(row.name);
-      else if (state === "unknown") summary.unknown.push(row.name);
+      if ((person?.medical_state ?? "missing") === "missing") summary.missing.push(row.name);
       else if (person?.valid_until && person.valid_until < ctx.calendarDay) summary.expired.push(row.name);
       else if (person?.valid_until && person.valid_until <= soonUntil) summary.soon.push(row.name);
     }
     for (const list of Object.values(summary)) list.sort((a, b) => a.localeCompare(b, "ru"));
-    const count = summary.missing.length + summary.expired.length + summary.unknown.length + summary.soon.length;
+    const count = summary.missing.length + summary.expired.length + summary.soon.length;
     if (!count) return null;
     return {
       kind: "medical_books",

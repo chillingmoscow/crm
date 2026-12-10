@@ -7,7 +7,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
 import { myTodos, type MyProfileFields, type MyTodo } from "./my-todo-text";
 
 type Role = { requires_medical_book: boolean } | null;
-type Person = { medical_state: "missing" | "present"; valid_until: string | null };
+type Person = { medical_required: boolean | null; medical_state: "missing" | "present"; valid_until: string | null };
 type Card = { roles: Role; payroll_automation_people: Person | Person[] | null };
 
 /**
@@ -30,7 +30,7 @@ export async function loadMyTodos(): Promise<MyTodo[]> {
       .maybeSingle(),
     db
       .from<Card>("payroll_employees")
-      .select("roles(requires_medical_book),payroll_automation_people(medical_state,valid_until)")
+      .select("roles(requires_medical_book),payroll_automation_people(medical_required,medical_state,valid_until)")
       .eq("account_id", ctx.accountId)
       .eq("venue_id", ctx.venueId)
       .eq("local_user_id", ctx.userId)
@@ -47,10 +47,15 @@ export async function loadMyTodos(): Promise<MyTodo[]> {
   if (error) throw new Error(error.message);
   if (!profile.data || !membership.data) return [];
 
-  // Должность зарплатной карточки важнее: по ней считаются штрафы.
-  const required = (card.data?.roles ?? membership.data.roles)?.requires_medical_book ?? false;
   const people = card.data?.payroll_automation_people;
   const person = Array.isArray(people) ? people[0] : people;
+  // Должность зарплатной карточки важнее: по ней считаются штрафы. У карточки
+  // без должности — отметка самой медкнижки («Не требуется»).
+  const required =
+    card.data?.roles?.requires_medical_book ??
+    person?.medical_required ??
+    membership.data.roles?.requires_medical_book ??
+    false;
   // Без строки зарплаты книжка «есть», если в личной карточке записан срок.
   const validUntil = person ? person.valid_until : (details.data?.medical_book_date ?? null);
   const present = person ? person.medical_state === "present" : validUntil !== null;

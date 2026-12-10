@@ -257,6 +257,25 @@ declare res jsonb;g private.crm_guests;arch uuid;k uuid;n integer;begin
  raise notice 'PASS: правки ревью — карта, телефон позже, архив, пустой ДР, объединение';
 end $$;
 
+-- 6в. Телефон подтверждён позже, а в анкете связанного гостя другой номер — ключ не ставится;
+-- тот же номер — ставится.
+do $$
+declare res jsonb;g1 uuid;g2 uuid;begin
+ insert into private.crm_guests(account_id,venue_id,local_data)values(pg_temp.a(),pg_temp.vb(),'{"name":"Другой номер","contacts":"+79997770021"}')returning id into g1;
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(pg_temp.a(),pg_temp.vb(),g1,777021);
+ insert into private.crm_guests(account_id,venue_id,local_data)values(pg_temp.a(),pg_temp.vb(),'{"name":"Тот же номер","contacts":"+79997770023"}')returning id into g2;
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(pg_temp.a(),pg_temp.vb(),g2,777023);
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b17','9997770022',false,'Б17',cards=>'[{"venueId":1,"qrId":777021}]'),
+  pg_temp.snap('b18','9997770023',false,'Б18',cards=>'[{"venueId":1,"qrId":777023}]')),'[]','19','20');
+ perform pg_temp.eq(res,'{"created":0,"linked":2,"updated":0,"removed":0,"skipped":0}','итог: связь по картам');
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b17','9997770022',true,'Б17',cards=>'[{"venueId":1,"qrId":777021}]'),
+  pg_temp.snap('b18','9997770023',true,'Б18',cards=>'[{"venueId":1,"qrId":777023}]')),'[]','20','21');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":2,"removed":0,"skipped":0}','итог: телефоны подтверждены');
+ if (select phone_key from private.crm_guests where id=g1) is not null then raise exception 'FAIL: ключ поставлен по чужому номеру анкеты';end if;
+ if (select phone_key from private.crm_guests where id=g2) is distinct from '9997770023' then raise exception 'FAIL: ключ того же номера не поставлен';end if;
+ raise notice 'PASS: ключ телефона только для того же номера';
+end $$;
+
 -- 7. Профиль из бота в карточке: с правом — без телефона и ДР; без снимка и без права — null.
 do $$
 declare p jsonb;begin

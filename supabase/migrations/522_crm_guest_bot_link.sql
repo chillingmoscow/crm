@@ -133,8 +133,12 @@ declare c public.crm_bot_connections;r jsonb;bot text;phone text;verified boolea
     updated_n:=updated_n+1;
    end if;
    -- Телефон подтвердили в боте позже: ключ телефона ставится, как при правке контактов
-   -- (занят другим живым гостем — конфликт, а не склейка).
-   if verified and g.phone_key is null then perform private.crm_guest_set_key(gid,c.venue_id,false,true);end if;
+   -- (занят другим живым гостем — конфликт, а не склейка), и только если телефон анкеты —
+   -- тот же подтверждённый номер: set_key берёт номер из контактов гостя, а другой номер
+   -- подтверждение бота не делает подтверждённым.
+   if verified and g.phone_key is null and private.crm_guest_phone_of(gid) is not distinct from phone then
+    perform private.crm_guest_set_key(gid,c.venue_id,false,true);
+   end if;
    continue;
   end if;
 

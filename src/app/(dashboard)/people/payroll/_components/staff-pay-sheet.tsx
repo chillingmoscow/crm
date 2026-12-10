@@ -250,7 +250,7 @@ export function StaffPaySheet({
   const addMenu = addItems.length ? (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button className="h-9">
+        <Button size="sm">
           <Plus />
           Добавить
         </Button>
@@ -322,7 +322,7 @@ export function StaffPaySheet({
             {!empty && (
               <Button
                 variant="outline"
-                className="h-9"
+                size="sm"
                 disabled={downloading}
                 onClick={downloadPayslip}
               >

@@ -173,7 +173,8 @@ export function RoleDetailPage({
   const canEdit = !isOwner;
   const saveDetails = canEdit && detailsDirty;
   const saveVisibility = canEditSchedule && scheduleVisible !== showInSchedule;
-  const saveMarks = canEditMarks && marksValue !== marksAttendance;
+  // Без смен отмечаться не с чем: переключатель скрыт и его правка не уходит.
+  const saveMarks = scheduleVisible && canEditMarks && marksValue !== marksAttendance;
   const isDirty = saveDetails || saveVisibility || saveMarks;
   const saveBlocked =
     saveDetails && nameValue.trim().length === 0
@@ -537,25 +538,27 @@ export function RoleDetailPage({
                   disabled={!canEditSchedule || saving}
                 />
               </div>
-              <div className="flex items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <Label
-                    htmlFor="role-marks-attendance"
-                    className="text-sm font-medium"
-                  >
-                    Отмечает приход
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Выключите, если сотрудники этой должности приходят до открытия и отметиться им нечем (например, клинер). Их приход считается по графику: часы по опубликованной смене, без штрафов за опоздание и отсутствие отметки, ПИН не нужен, в «Не отметился» они не попадают. Действует с сегодняшнего дня, прошлые дни не пересчитываются.
-                  </p>
+              {scheduleVisible && (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="role-marks-attendance"
+                      className="text-sm font-medium"
+                    >
+                      Отмечает приход
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Выключите, если сотрудники этой должности приходят до открытия и отметиться им нечем (например, клинер). Их приход считается по графику: часы по опубликованной смене, без штрафов за опоздание и отсутствие отметки, ПИН не нужен, в «Не отметился» они не попадают. Действует с сегодняшнего дня, прошлые дни не пересчитываются.
+                    </p>
+                  </div>
+                  <Switch
+                    id="role-marks-attendance"
+                    checked={marksValue}
+                    onCheckedChange={setMarksValue}
+                    disabled={!canEditMarks || saving}
+                  />
                 </div>
-                <Switch
-                  id="role-marks-attendance"
-                  checked={marksValue}
-                  onCheckedChange={setMarksValue}
-                  disabled={!canEditMarks || saving}
-                />
-              </div>
+              )}
             </ProfileSection>
           </TabsContent>
 

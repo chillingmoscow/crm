@@ -579,6 +579,17 @@ export function ProfileSettingsPage({
                   />
                 )}
               />
+              <p className="text-xs text-muted-foreground">
+                Это число, а не имя пользователя. Узнать его можно через бота{" "}
+                <a
+                  href="https://t.me/WhatChatIDBot"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-brand underline"
+                >
+                  @WhatChatIDBot
+                </a>
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="address" className="text-[13px] font-medium">Адрес проживания</Label>

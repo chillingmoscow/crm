@@ -78,7 +78,7 @@ begin
  select local_user_id into staff_id from public.payroll_employees where id=e;
  if staff_id is not null then
   update public.staff_account_details set medical_book_date=today+365 where account_id=a and user_id=staff_id;
-  if not exists(select 1 from public.payroll_automation_people where employee_id=e and medical_state='unknown' and valid_until=today+365 and not legacy_reconciled and medical_case_id=s.medical_case_id) then raise exception 'Document card edit did not invalidate review';end if;
+  if not exists(select 1 from public.payroll_automation_people where employee_id=e and medical_state='present' and valid_until=today+365 and medical_case_id is not null) then raise exception 'Document card edit did not mark the book present';end if;
  end if;
  if has_table_privilege('authenticated','public.payroll_automation_people','UPDATE') or has_function_privilege('authenticated','public.payroll_commit_automation_run(uuid,date,jsonb,jsonb,text,uuid,uuid)','EXECUTE') or has_function_privilege('anon','public.payroll_save_automation_person(uuid,integer,jsonb)','EXECUTE') then raise exception 'Unsafe grants';end if;
  raise notice 'PASS: source validation, stable identities, preview equality, stale snapshots, deduplication, held rows, bonus shadow, uniform cancellation, actor history and grants';

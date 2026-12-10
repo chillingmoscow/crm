@@ -11,7 +11,7 @@ import { asLooseDb } from "@/lib/supabase/loose";
  */
 export type StaffMedicalStatus = {
   required: boolean | null;
-  state: "unknown" | "missing" | "present";
+  state: "missing" | "present";
   validUntil: string | null;
 };
 

@@ -31,7 +31,7 @@ export const automationPersonSchema = z
     gender: z.enum(["male", "female"]).nullable(),
     gift_role: z.string().trim().min(1).max(100).nullable(),
     medical_required: z.boolean().nullable(),
-    medical_state: z.enum(["unknown", "missing", "present"]),
+    medical_state: z.enum(["missing", "present"]),
     examined_on: date,
     valid_until: date,
     reimbursement_state: z.enum(["unknown", "recorded", "not_recorded"]),

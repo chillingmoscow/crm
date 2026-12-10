@@ -236,7 +236,9 @@ declare a uuid;d jsonb;begin
   'telegram',coalesce(jsonb_typeof(d->'telegramId') in('string','number'),false),
   'taste',case when jsonb_typeof(d->'taste')='object' then d->'taste' end,
   'mixes',case when jsonb_typeof(d->'mixes')='array' then d->'mixes' else '[]' end,
-  'favorites',case when jsonb_typeof(d->'favorites')='array' then d->'favorites' else '[]' end);
+  'favorites',case when jsonb_typeof(d->'favorites')='array' then d->'favorites' else '[]' end,
+  -- Пояс заведения (то же правило, что «Резервы»): даты снимка экран показывает днями по нему.
+  'tz',(select c.tz from private.crm_hall_clock(p_venue) c));
 end $$;
 revoke all on function public.crm_guest_bot_profile(uuid,uuid) from public,anon,authenticated,service_role;
 grant execute on function public.crm_guest_bot_profile(uuid,uuid) to authenticated;

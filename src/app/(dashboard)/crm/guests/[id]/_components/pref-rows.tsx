@@ -13,8 +13,9 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 export function Chips({ items }: { items: string[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
-      {items.map((x) => (
-        <span key={x} className="inline-flex min-h-7 items-center rounded-md bg-muted px-2.5 py-1 text-[13px] leading-tight">
+      {/* Значения могут повторяться (два избранных микса без названия) — ключ по месту. */}
+      {items.map((x, i) => (
+        <span key={i} className="inline-flex min-h-7 items-center rounded-md bg-muted px-2.5 py-1 text-[13px] leading-tight">
           {x}
         </span>
       ))}

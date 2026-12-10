@@ -78,7 +78,7 @@ export function GuestBotBlock({ bot, error }: { bot: GuestBotProfile | null; err
         <div className="flex flex-col gap-4">
           {rows.map((row) => (
             <Row key={row.label} label={row.label}>
-              {row.label === "Крепость" ? <span className="text-sm tabular-nums">{row.items[0]}</span> : <Chips items={row.items} />}
+              {row.plain ? <span className="text-sm tabular-nums">{row.items[0]}</span> : <Chips items={row.items} />}
             </Row>
           ))}
           {bot.mixes.length > 0 && (
@@ -105,7 +105,7 @@ export function GuestBotBlock({ bot, error }: { bot: GuestBotProfile | null; err
           )}
           {bot.favorites.length > 0 && (
             <Row label="Избранное">
-              <Chips items={[...new Set(bot.favorites.map((f) => f.name))]} />
+              <Chips items={bot.favorites.map((f) => f.name)} />
             </Row>
           )}
         </div>

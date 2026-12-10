@@ -8,6 +8,7 @@ import {
 } from "./bot-profile.ts";
 
 const full = {
+  tz: "Europe/Moscow",
   changedAt: "2026-12-10T12:00:00Z",
   telegram: true,
   taste: {
@@ -43,7 +44,7 @@ test("parseGuestBotProfile: нет профиля — null", () => {
 });
 
 test("parseGuestBotProfile: полный снимок, даты — календарные дни в поясе заведения", () => {
-  const p = parseGuestBotProfile(full, "Europe/Moscow");
+  const p = parseGuestBotProfile(full);
   assert.ok(p);
   assert.equal(p.changedAt, "2026-12-10");
   assert.equal(p.telegram, true);
@@ -100,9 +101,12 @@ test("parseGuestBotProfile: кривые поля отбрасываются, б
   assert.equal(rated?.mixes[0].rating, null);
 });
 
-test("parseGuestBotProfile: без пояса — UTC", () => {
-  const p = parseGuestBotProfile({ changedAt: "2026-11-30T22:30:00Z", mixes: [], favorites: [] });
-  assert.equal(p?.changedAt, "2026-11-30");
+test("parseGuestBotProfile: пояс из ответа; нет или кривой — Москва", () => {
+  const at = { changedAt: "2026-11-30T22:30:00Z" };
+  assert.equal(parseGuestBotProfile({ ...at, tz: "UTC" })?.changedAt, "2026-11-30");
+  assert.equal(parseGuestBotProfile({ ...at, tz: "Asia/Yekaterinburg" })?.changedAt, "2026-12-01");
+  assert.equal(parseGuestBotProfile(at)?.changedAt, "2026-12-01");
+  assert.equal(parseGuestBotProfile({ ...at, tz: "Нет/Такого" })?.changedAt, "2026-12-01");
 });
 
 test("botStrengthText", () => {
@@ -113,10 +117,10 @@ test("botStrengthText", () => {
 test("botTasteRows: «кислинка» и «холодок» словами, пустые строки не показываются", () => {
   const p = parseGuestBotProfile(full)!;
   assert.deepEqual(botTasteRows(p.taste), [
-    { label: "Крепость", items: ["6 из 10"] },
-    { label: "Любит", items: ["Ягодные", "Цитрусовые", "кислинка"] },
-    { label: "Не любит", items: ["Табачные", "холодок"] },
-    { label: "Хочет попробовать", items: ["Лесная ягода"] },
+    { label: "Крепость", items: ["6 из 10"], plain: true },
+    { label: "Любит", items: ["Ягодные", "Цитрусовые", "кислинка"], plain: false },
+    { label: "Не любит", items: ["Табачные", "холодок"], plain: false },
+    { label: "Хочет попробовать", items: ["Лесная ягода"], plain: false },
   ]);
   assert.deepEqual(botTasteRows(null), []);
   assert.deepEqual(
@@ -130,9 +134,9 @@ test("botTasteRows: «кислинка» и «холодок» словами, �
       dismissed: ["Мята"],
     }),
     [
-      { label: "Любит", items: ["холодок"] },
-      { label: "Не любит", items: ["кислинка"] },
-      { label: "Не моё", items: ["Мята"] },
+      { label: "Любит", items: ["холодок"], plain: false },
+      { label: "Не любит", items: ["кислинка"], plain: false },
+      { label: "Не моё", items: ["Мята"], plain: false },
     ],
   );
 });

@@ -202,29 +202,17 @@ async function loadGuestPortraitImpl(venue: string, id: string): Promise<GuestPo
 }
 /**
  * Предпочтения из Telegram-бота (миграция 522) — с правом на подробности гостя; без права или
- * без снимка бота база отдаёт null. Даты снимка — календарные дни в поясе заведения (как
- * `crm_hall_clock`: настройки продаж, затем заведение, затем Москва); пояс не прочитался —
- * Москва, блок от этого не ломается.
+ * без снимка бота база отдаёт null. Пояс заведения для дат снимка база отдаёт вместе с
+ * профилем (`tz`, правило `crm_hall_clock`).
  */
 async function loadGuestBotProfileImpl(venue: string, id: string): Promise<GuestBotProfile | null> {
-  const s = await scope(venue);
-  const [r, settings, place] = await Promise.all([
-    s.db.rpc("crm_guest_bot_profile", { p_venue: s.venueId, p_guest: readValue(z.string().uuid(), id) }),
-    s.db.from("sales_settings").select("timezone").eq("venue_id", s.venueId).maybeSingle(),
-    s.db.from("venues").select("timezone").eq("id", s.venueId).maybeSingle(),
-  ]);
+  const s = await scope(venue),
+    r = await s.db.rpc("crm_guest_bot_profile", {
+      p_venue: s.venueId,
+      p_guest: readValue(z.string().uuid(), id),
+    });
   if (r.error) throw Error(r.error.message);
-  const zone = (x: { data: unknown }) => {
-    const tz = (x.data as { timezone?: unknown } | null)?.timezone;
-    return typeof tz === "string" && tz ? tz : null;
-  };
-  const tz = zone(settings) ?? zone(place) ?? "Europe/Moscow";
-  try {
-    return parseGuestBotProfile(r.data, tz);
-  } catch {
-    // Пояс из настроек не узнал Intl — дни по Москве, а не сбой блока.
-    return parseGuestBotProfile(r.data, "Europe/Moscow");
-  }
+  return parseGuestBotProfile(r.data);
 }
 const visitSchema = z.object({
   today: z.string(),

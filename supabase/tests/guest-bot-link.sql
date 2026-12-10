@@ -281,7 +281,10 @@ do $$
 declare p jsonb;begin
  perform pg_temp.as_user('test.u');
  p:=public.crm_guest_bot_profile(pg_temp.vb(),pg_temp.origin_guest('b1'));
- perform pg_temp.eq(p-'taste'-'mixes'-'favorites','{"changedAt":"2026-12-11T09:00:00Z","telegram":true}','профиль: шапка');
+ perform pg_temp.eq(p-'taste'-'mixes'-'favorites'-'tz','{"changedAt":"2026-12-11T09:00:00Z","telegram":true}','профиль: шапка');
+ -- Пояс — по правилу crm_hall_clock: настройки продаж, затем заведение, затем Москва.
+ perform pg_temp.eq(p->'tz',to_jsonb(coalesce((select s.timezone from public.sales_settings s where s.venue_id=pg_temp.vb()),
+  (select v.timezone from public.venues v where v.id=pg_temp.vb()),'Europe/Moscow')),'профиль: пояс заведения');
  perform pg_temp.eq(p->'taste'->'strength','6','профиль: крепость');
  perform pg_temp.eq(jsonb_array_length(p->'mixes')::text::jsonb,'1','профиль: миксы');
  perform pg_temp.eq(p->'favorites','[]','профиль: избранное');

@@ -7,7 +7,8 @@ import { calendarDateInZone } from "../format/zoned-day.ts";
  * падает (бот может прислать новое или пустое).
  *
  * Даты — календарные дни (`YYYY-MM-DD`) в поясе заведения: рабочий день здесь не нужен, а
- * пояс задаёт сервер, чтобы экран не зависел от пояса браузера.
+ * пояс (`tz`, правило `crm_hall_clock`) отдаёт база, чтобы экран не зависел от пояса браузера.
+ * Пояса нет или Intl его не знает — Москва.
  */
 export type GuestBotTaste = {
   /** Крепость 1–10; null — не указана. */
@@ -70,9 +71,21 @@ function moment(x: unknown, timeZone: string): [number, string] | null {
   return [t, calendarDateInZone(new Date(t).toISOString(), timeZone)];
 }
 
-export function parseGuestBotProfile(json: unknown, timeZone = "UTC"): GuestBotProfile | null {
+const FALLBACK_ZONE = "Europe/Moscow";
+function zoneOf(x: unknown): string {
+  if (typeof x !== "string" || !x) return FALLBACK_ZONE;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: x });
+    return x;
+  } catch {
+    return FALLBACK_ZONE;
+  }
+}
+
+export function parseGuestBotProfile(json: unknown): GuestBotProfile | null {
   const r = rec(json);
   if (!r) return null;
+  const timeZone = zoneOf(r.tz);
   const t = rec(r.taste);
   const mixes = (Array.isArray(r.mixes) ? r.mixes : []).flatMap((m) => {
     const o = rec(m);
@@ -121,19 +134,21 @@ export function botStrengthText(strength: number | null): string | null {
  * Строки вкуса для блока «Из бота»: крепость, «Любит» / «Не любит» (направления и словами
  * «кислинка», «холодок»), «Хочет попробовать», «Не моё». Пустые строки не возвращаются.
  */
-export function botTasteRows(taste: GuestBotTaste | null): { label: string; items: string[] }[] {
+/** `plain` — значение текстом (крепость), иначе — чипами. */
+export type GuestBotTasteRow = { label: string; items: string[]; plain: boolean };
+export function botTasteRows(taste: GuestBotTaste | null): GuestBotTasteRow[] {
   if (!taste) return [];
   const extra = (want: "like" | "dislike") => [
     ...(taste.sour === want ? ["кислинка"] : []),
     ...(taste.cool === want ? ["холодок"] : []),
   ];
   const strength = botStrengthText(taste.strength);
-  const rows = [
-    { label: "Крепость", items: strength ? [strength] : [] },
-    { label: "Любит", items: [...taste.likedDirections, ...extra("like")] },
-    { label: "Не любит", items: [...taste.dislikedDirections, ...extra("dislike")] },
-    { label: "Хочет попробовать", items: taste.wishlist },
-    { label: "Не моё", items: taste.dismissed },
+  const rows: GuestBotTasteRow[] = [
+    { label: "Крепость", items: strength ? [strength] : [], plain: true },
+    { label: "Любит", items: [...taste.likedDirections, ...extra("like")], plain: false },
+    { label: "Не любит", items: [...taste.dislikedDirections, ...extra("dislike")], plain: false },
+    { label: "Хочет попробовать", items: taste.wishlist, plain: false },
+    { label: "Не моё", items: taste.dismissed, plain: false },
   ];
   return rows.filter((row) => row.items.length > 0);
 }

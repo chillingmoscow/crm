@@ -6,7 +6,7 @@ import { actionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { encryptSecret } from "@/lib/integrations/crypto";
 import { checked, integrationInput, integrationScope, requireIntegrationVenue } from "@/lib/integrations/settings";
-import { botBaseUrlError, botResultSummary, botSyncErrorText, normalizeBotBaseUrl, planBotSave, botSavePatch, type BotResultSummary, type BotSavedRow } from "@/lib/guests/bot-connection";
+import { BOT_BUSY_TEXT, botBaseUrlError, botResultSummary, botSyncErrorText, normalizeBotBaseUrl, planBotResync, planBotSave, botSavePatch, type BotResultSummary, type BotSavedRow } from "@/lib/guests/bot-connection";
 import { isStopping } from "@/lib/process-stopping";
 import {
   BOT_DB_FALLBACK,
@@ -117,6 +117,27 @@ async function saveBotConnectionImpl(input: unknown) {
   revalidatePath("/settings/integrations", "layout");
 }
 
+/**
+ * «Загрузить заново»: курсор с начала журнала бота, опрос — в ближайший тик (`planBotResync`).
+ * Сравнить-и-записать по `sync_started_at`: опрос, захваченный после чтения, — тот же отказ.
+ */
+async function resyncBotImpl() {
+  const s = await integrationScope(true);
+  const row = checked(await s.db.from<{ venue_id: string; enabled: boolean; sync_started_at: string | null }>("crm_bot_connections")
+    .select("venue_id,enabled,sync_started_at").eq("account_id", s.accountId).maybeSingle());
+  const plan = planBotResync(row, Date.now());
+  if (!row || "error" in plan) throw new Error("error" in plan ? plan.error : "Сначала подключите бота");
+  let upd = s.db.from<{ account_id: string }[]>("crm_bot_connections").update(plan.patch).eq("account_id", s.accountId).eq("enabled", true);
+  upd = row.sync_started_at == null ? upd.is("sync_started_at", null) : upd.eq("sync_started_at", row.sync_started_at);
+  const rows = checked(await upd.select("account_id"));
+  if (!rows?.length) throw new Error(BOT_BUSY_TEXT);
+  await writeAuditEvent({
+    accountId: s.accountId, venueId: row.venue_id, userId: s.user.id, actionCode: "integration.updated",
+    entityType: "integration", entityId: null, details: { provider: "bot", action: "resync" },
+  });
+  revalidatePath("/settings/integrations", "layout");
+}
+
 export type BotSyncNowResult = { error: string | null; more: boolean; summary: BotResultSummary };
 
 /** «Обновить сейчас»: один проход с тем же захватом, что у cron (срок `next_sync_at` не ждём). */
@@ -156,4 +177,7 @@ export async function saveBotConnection(input: unknown) {
 }
 export async function syncBotNow() {
   return actionResult(() => syncBotNowImpl(), "Не удалось опросить бота");
+}
+export async function resyncBot() {
+  return actionResult(() => resyncBotImpl(), "Не удалось загрузить гостей бота заново");
 }

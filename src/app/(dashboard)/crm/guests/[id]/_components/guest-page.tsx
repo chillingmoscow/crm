@@ -636,7 +636,9 @@ export function GuestPage({
               Постоянный
             </StatusBadge>
           )}
-          {guest.canDetails && guest.origins?.some((o) => o.source === "bot") && (
+          {/* Бейдж — по живому снимку бота (профиль), а не по источнику: удалённый ботом
+              гость остаётся источником карточки, но «В боте» уже не он. */}
+          {guest.canDetails && bot && (
             <StatusBadge tone="info" icon={<Send />} tip="Гость зарегистрирован в Telegram-боте: его вкусы и миксы — во вкладке «Предпочтения»">
               В боте
             </StatusBadge>

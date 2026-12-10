@@ -364,7 +364,7 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildDetails: (e) => <>
       {e.details.provider === "telegram" && <p className="text-xs text-muted-foreground">Бот: @{String(e.details.bot_username ?? "")} · Найм: {String(e.details.chat_id ?? "")} · Новые анкеты: {String(e.details.candidate_chat_id || e.details.chat_id || "")}</p>}
       {e.details.provider === "office_codes" && <p className="text-xs text-muted-foreground">{Number(e.details.imported_rows ?? 0) > 0 ? `Добавлено строк: ${Number(e.details.imported_rows)}` : "Учёт кодов включён для заведения"}</p>}
-      {e.details.provider === "bot" && <p className="text-xs text-muted-foreground">Опрос бота {e.details.enabled ? "включён" : "выключен"}{e.details.key_changed ? ", ключ заменён" : ""}</p>}
+      {e.details.provider === "bot" && <p className="text-xs text-muted-foreground">{e.details.action === "resync" ? "Гости бота загружаются заново" : <>Опрос бота {e.details.enabled ? "включён" : "выключен"}{e.details.key_changed ? ", ключ заменён" : ""}</>}</p>}
       {typeof e.details.backoffice_configured === "boolean" && <p className="text-xs text-muted-foreground">Доступ к бэк-офису: {e.details.backoffice_configured ? "настроен" : "не настроен"}</p>}
       {typeof e.details.bonus_writes === "boolean" && <p className="text-xs text-muted-foreground">Бонусные списания: {e.details.bonus_writes ? "включены" : "выключены"}</p>}
     </>,

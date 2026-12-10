@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { botBaseUrlError as check, botResultSummary, botSyncErrorText, botStatus, isPrivateAddress, normalizeBotBaseUrl, planBotSave, botSavePatch } from "./bot-connection.ts";
+import { botBaseUrlError as check, botResultSummary, botSyncErrorText, botStatus, isPrivateAddress, normalizeBotBaseUrl, planBotSave, botSavePatch, planBotResync, BOT_BUSY_TEXT } from "./bot-connection.ts";
 
 test("вид сбоя → текст для владельца", () => {
   assert.equal(botSyncErrorText(null), null);
@@ -85,11 +85,12 @@ test("внутренние адреса узнаются", () => {
     "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
     "::ffff:7f00:1", "::ffff:a9fe:a9fe", "64:ff9b::a9fe:a9fe", "::127.0.0.1", "FE80::1", "[::1]",
     "ff02::1", "ff0e::1", "2002:7f00:1::", "2002:a00:1::1", "2002:c0a8:101::", "2002:a9fe:a9fe::1",
+    "198.18.0.1", "198.19.255.255", "192.0.0.1", "192.0.0.255", "::ffff:198.18.0.1", "2002:c612:1::",
   ]) assert.equal(isPrivateAddress(ip), true, ip);
   for (const ip of [
     "93.184.216.34", "8.8.8.8", "172.15.255.255", "172.32.0.1", "100.63.255.255", "100.128.0.1", "11.0.0.1",
     "192.169.0.1", "2606:4700:4700::1111", "2a00:1450:4010:c0e::71", "::ffff:8.8.8.8", "fec0::1",
-    "2002:808:808::1", "fe00::1",
+    "2002:808:808::1", "fe00::1", "198.17.255.255", "198.20.0.1", "192.0.1.1", "192.0.2.1",
   ]) assert.equal(isPrivateAddress(ip), false, ip);
   // Не адрес — считаем опасным.
   assert.equal(isPrivateAddress("bot.example.com"), true);
@@ -119,6 +120,18 @@ test("сохранение подключения: курсор, ошибка, �
   // Брошенный захват (старше 2 минут) не мешает.
   const stale = { ...old, sync_started_at: new Date(now - 3 * 60_000).toISOString() };
   assert.deepEqual(planBotSave(stale, { ...same, venueId: "v2" }, now), r(true, false));
+});
+
+test("«Загрузить заново»: курсор с начала, опрос сразу; не посреди опроса", () => {
+  const now = Date.parse("2026-12-10T10:00:00Z");
+  const at = new Date(now).toISOString();
+  assert.deepEqual(planBotResync(null, now), { error: "Сначала подключите бота" });
+  assert.deepEqual(planBotResync({ enabled: false, sync_started_at: null }, now), { error: "Опрос бота выключен" });
+  assert.deepEqual(planBotResync({ enabled: true, sync_started_at: null }, now), { patch: { cursor: null, next_sync_at: at, updated_at: at } });
+  assert.deepEqual(planBotResync({ enabled: true, sync_started_at: new Date(now - 30_000).toISOString() }, now), { error: BOT_BUSY_TEXT });
+  assert.equal(BOT_BUSY_TEXT, "Идёт опрос бота — попробуйте через минуту");
+  // Брошенный захват (старше 2 минут) не мешает.
+  assert.ok("patch" in planBotResync({ enabled: true, sync_started_at: new Date(now - 3 * 60_000).toISOString() }, now));
 });
 
 test("статус подключения", () => {

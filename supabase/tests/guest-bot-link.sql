@@ -180,14 +180,29 @@ declare res jsonb;h integer;ld jsonb;begin
  raise notice 'PASS: обновление снимка';
 end $$;
 
--- 4. removed — снимок удалён, гость остался.
+-- 4. removed — снимок заменён отметкой «удалён», связь ключа с гостем и гость остались;
+-- профиль из бота — null; повторный removed не считается; бот вернул гостя — снимок
+-- возвращается в ту же карточку, новой нет.
 do $$
-declare res jsonb;g uuid:=pg_temp.origin_guest('b4');begin
- res:=pg_temp.apply('[]','["b4","нет-такого"]','11','12');
+declare res jsonb;g uuid:=pg_temp.origin_guest('b4');n integer;d jsonb;begin
+ perform pg_temp.as_user('test.u');
+ if public.crm_guest_bot_profile(pg_temp.vb(),g) is null then raise exception 'FAIL: профиль до removed пуст';end if;
+ res:=pg_temp.apply('[]','["b4","нет-такого"]','11','12r');
  perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":0,"removed":1,"skipped":0}','итог removed');
- if pg_temp.origin_guest('b4') is not null then raise exception 'FAIL: снимок не удалён';end if;
+ if pg_temp.origin_guest('b4') is distinct from g then raise exception 'FAIL: связь ключа бота с гостем потеряна';end if;
+ select data into d from private.crm_guest_origins where account_id=pg_temp.a() and source='bot' and external_id='b4';
+ if d->'removed'<>'true' or d->'removedAt' is null or d?'botId' or d?'phone' or d?'taste' then raise exception 'FAIL: отметка removed: %',d;end if;
  if not exists(select 1 from private.crm_guests where id=g and archived_at is null) then raise exception 'FAIL: гость удалён вместе со снимком';end if;
- raise notice 'PASS: removed';
+ perform pg_temp.eq(public.crm_guest_bot_profile(pg_temp.vb(),g),null,'профиль удалённого ботом снимка');
+ res:=pg_temp.apply('[]','["b4"]','12r','12s');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":0,"removed":0,"skipped":0}','итог повторного removed');
+ select count(*) into n from private.crm_guests where account_id=pg_temp.a();
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b4',null,false,'Вернулся')),'[]','12s','12');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":1,"removed":0,"skipped":0}','итог: бот вернул гостя');
+ if pg_temp.origin_guest('b4') is distinct from g or n<>(select count(*) from private.crm_guests where account_id=pg_temp.a()) then raise exception 'FAIL: вернувшийся гость бота завёл новую карточку';end if;
+ if (select count(*) from private.crm_guest_origins where account_id=pg_temp.a() and source='bot' and external_id='b4')<>1 then raise exception 'FAIL: второй снимок ключа';end if;
+ perform pg_temp.eq(public.crm_guest_bot_profile(pg_temp.vb(),g)->'telegram','true','профиль вернувшегося гостя');
+ raise notice 'PASS: removed и возвращение';
 end $$;
 
 -- 5. Гость объединён (G2 → G4), снимок ещё у G2 — следующая порция обновляет оставшегося.

@@ -99,10 +99,12 @@ function v4Octets(ip: string): number[] | null {
   return o.every((n) => n <= 255) ? o : null;
 }
 
-function privateV4([a, b]: number[]): boolean {
+function privateV4([a, b, c]: number[]): boolean {
   return a === 0 || a === 10 || a === 127 || a >= 224 // 0/8, 10/8, loopback, multicast и резерв
     || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-    || (a === 100 && b >= 64 && b <= 127); // 100.64/10 (CGNAT)
+    || (a === 100 && b >= 64 && b <= 127) // 100.64/10 (CGNAT)
+    || (a === 198 && (b === 18 || b === 19)) // 198.18/15 (стенды и замеры)
+    || (a === 192 && b === 0 && c === 0); // 192.0.0/24 (служебные IETF)
 }
 
 /** IPv6 в восемь 16-битных групп (с IPv4 в хвосте); не адрес — null. */
@@ -129,7 +131,7 @@ function v6Groups(ip: string): number[] | null {
 
 /**
  * Адрес внутренней сети: loopback, 0/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10,
- * multicast; IPv6 `::`, `::1`, fc00::/7, fe80::/10, ff00::/8 и IPv4 внутри IPv6 (::ffff:…,
+ * 198.18/15, 192.0.0/24, multicast; IPv6 `::`, `::1`, fc00::/7, fe80::/10, ff00::/8 и IPv4 внутри IPv6 (::ffff:…,
  * ::a.b.c.d, 64:ff9b::/96, 6to4 2002::/16) по правилу IPv4. Не адрес (имя, мусор) — тоже `true`: такое к боту не пускаем.
  */
 export function isPrivateAddress(raw: string): boolean {
@@ -184,4 +186,25 @@ export function botSavePatch(plan: BotSavePlan): Record<string, null> {
     ...(plan.clearError ? { last_error: null, last_error_at: null } : {}),
     ...(plan.releaseClaim ? { sync_started_at: null } : {}),
   };
+}
+
+/** Отказ «Загрузить заново», пока идёт опрос (и когда захват перехватили после чтения). */
+export const BOT_BUSY_TEXT = "Идёт опрос бота — попробуйте через минуту";
+
+/**
+ * «Загрузить заново»: курсор с начала журнала бота и опрос в ближайший тик. Бот отдаст всех
+ * гостей снова, база узнает их по ключу бота — новых карточек не будет. Посреди опроса нельзя:
+ * его порция записалась бы поверх сброса — отказ, пока захват свежий (как у сохранения).
+ */
+export function planBotResync(
+  row: { enabled: boolean; sync_started_at: string | null } | null,
+  now: number,
+  staleMs = BOT_CLAIM_STALE_MS,
+): { error: string } | { patch: Record<string, unknown> } {
+  if (!row) return { error: "Сначала подключите бота" };
+  if (!row.enabled) return { error: "Опрос бота выключен" };
+  const started = row.sync_started_at ? Date.parse(row.sync_started_at) : NaN;
+  if (Number.isFinite(started) && now - started < staleMs) return { error: BOT_BUSY_TEXT };
+  const at = new Date(now).toISOString();
+  return { patch: { cursor: null, next_sync_at: at, updated_at: at } };
 }

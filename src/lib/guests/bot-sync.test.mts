@@ -82,7 +82,27 @@ const far = () => Date.now() + 60_000;
 
 test("parseBotChanges: верная порция", () => {
   const r = parseBotChanges({ cursor: "12", hasMore: true, guests: [{ botId: "1" }], removed: ["5"], extra: 1 });
-  assert.deepEqual(r, { cursor: "12", hasMore: true, guests: [{ botId: "1" }], removed: ["5"] });
+  assert.deepEqual(r, { cursor: "12", hasMore: true, guests: [{ botId: "1" }], removed: ["5"], skipped: 0 });
+});
+
+test("parseBotChanges: кривой элемент отбрасывается и считается, порция цела", () => {
+  const r = parseBotChanges({
+    cursor: "3",
+    hasMore: false,
+    guests: [{ botId: "1" }, null, "x", [1], 5, { botId: "2" }],
+    removed: ["7", 8, "", null, {}, true, ["9"]],
+  });
+  assert.deepEqual(r, { cursor: "3", hasMore: false, guests: [{ botId: "1" }, { botId: "2" }], removed: ["7", "8"], skipped: 9 });
+});
+
+test("отброшенные элементы порции — в skipped итога прохода", async () => {
+  const { state, db } = fakeDb(null);
+  const fetch = botFetch([page("1", false, [{ botId: "1" }, null] as unknown[], [5, null] as unknown as string[])], []);
+  const r = await syncBotConnection(conn(null), { fetch, db, lookup: publicLookup, deadline: far() });
+  assert.equal(r.failure, null);
+  assert.equal(r.skipped, 2);
+  assert.deepEqual(state.applied[0].guests, [{ botId: "1" }]);
+  assert.deepEqual(state.applied[0].removed, ["5"]);
 });
 
 test("parseBotChanges: мусор — BotSyncError('parse')", () => {
@@ -94,11 +114,11 @@ test("parseBotChanges: мусор — BotSyncError('parse')", () => {
     { cursor: 12, hasMore: false, guests: [], removed: [] },
     { cursor: "1", hasMore: "no", guests: [], removed: [] },
     { cursor: "1", hasMore: false, guests: {}, removed: [] },
-    { cursor: "1", hasMore: false, guests: [], removed: [5] },
-    { cursor: "1", hasMore: false, guests: [null], removed: [] },
+    { cursor: "1", hasMore: false, guests: [], removed: "5" },
     { cursor: "1", hasMore: false, guests: [] },
     { cursor: "x".repeat(201), hasMore: false, guests: [], removed: [] },
     { cursor: "1", hasMore: false, guests: Array(1001).fill({}), removed: [] },
+    { cursor: "1", hasMore: false, guests: [], removed: Array(1001).fill("1") },
   ];
   for (const b of bad) {
     assert.throws(
@@ -119,9 +139,9 @@ test("порции идут, пока hasMore; after — из курсора п�
   const r = await syncBotConnection(conn("a b&c"), { fetch, db, lookup: publicLookup, deadline: far() });
   assert.deepEqual(r, { pages: 3, created: 2, linked: 0, updated: 0, removed: 1, skipped: 0, failure: null, more: false, dbError: null });
   assert.equal(calls.length, 3);
-  assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=a%20b%26c");
-  assert.equal(calls[1].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=p%201");
-  assert.equal(calls[2].url, "https://bot.example.test/api/crm/guests/changes?limit=500&after=p2");
+  assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=200&after=a%20b%26c");
+  assert.equal(calls[1].url, "https://bot.example.test/api/crm/guests/changes?limit=200&after=p%201");
+  assert.equal(calls[2].url, "https://bot.example.test/api/crm/guests/changes?limit=200&after=p2");
   assert.equal(state.cursor, "p3");
   assert.deepEqual(
     state.applied.map((a) => [a.after, a.cursor]),
@@ -135,7 +155,7 @@ test("без курсора — с начала журнала, after не пе�
   const { state, db } = fakeDb(null);
   const r = await syncBotConnection(conn(null), { fetch: botFetch([page("7", false)], calls), db, lookup: publicLookup, deadline: far() });
   assert.equal(r.failure, null);
-  assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=500");
+  assert.equal(calls[0].url, "https://bot.example.test/api/crm/guests/changes?limit=200");
   assert.equal(state.applied[0].after, null);
   assert.equal(state.cursor, "7");
 });
@@ -241,14 +261,16 @@ test("сбой сети и обрыв ответа → network, таймаут �
       lookup: publicLookup, deadline: far(),
     });
     assert.equal(cut.failure, "network");
+    // Таймаут повторяется меньшей порцией; не помог и он — timeout.
+    const timedOut = () => Promise.reject(new DOMException("timed out", "TimeoutError"));
     const slow = await syncBotConnection(conn(null), {
-      fetch: botFetch([() => Promise.reject(new DOMException("timed out", "TimeoutError"))], []),
+      fetch: botFetch([timedOut, timedOut], []),
       db: fakeDb(null).db,
       lookup: publicLookup, deadline: far(),
     });
     assert.equal(slow.failure, "timeout");
     const aborted = await syncBotConnection(conn(null), {
-      fetch: botFetch([() => Promise.reject(new DOMException("aborted", "AbortError"))], []),
+      fetch: botFetch([() => Promise.reject(new DOMException("aborted", "AbortError")), timedOut], []),
       db: fakeDb(null).db,
       lookup: publicLookup, deadline: far(),
     });
@@ -257,6 +279,48 @@ test("сбой сети и обрыв ответа → network, таймаут �
     console.error = orig;
   }
   for (const l of logs) assert.ok(!l.includes(KEY), l);
+});
+
+test("таймаут: та же порция вдвое меньше, меньший размер — до конца прохода", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb("c");
+  const timedOut = () => Promise.reject(new DOMException("timed out", "TimeoutError"));
+  const fetch = botFetch([timedOut, page("d", true, [{ botId: "1" }]), page("e", false)], calls);
+  const r = await syncBotConnection(conn("c"), { fetch, db, lookup: publicLookup, deadline: far() });
+  assert.equal(r.failure, null);
+  assert.equal(r.pages, 2);
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "https://bot.example.test/api/crm/guests/changes?limit=200&after=c",
+      "https://bot.example.test/api/crm/guests/changes?limit=100&after=c",
+      "https://bot.example.test/api/crm/guests/changes?limit=100&after=d",
+    ],
+  );
+  assert.equal(state.cursor, "e");
+});
+
+test("таймаут: следующая порция мельчает снова, но не меньше 50 — там таймаут уже сбой", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb(null);
+  const timedOut = () => Promise.reject(new DOMException("timed out", "TimeoutError"));
+  const fetch = botFetch([timedOut, page("1", true), timedOut, page("2", true), timedOut], calls);
+  const r = await syncBotConnection(conn(null), { fetch, db, lookup: publicLookup, deadline: far() });
+  // Порция 1: 200 → 100; порция 2: 100 → 50; порция 3: на 50 мельчать некуда — сбой.
+  assert.deepEqual(calls.map((c) => new URL(c.url).searchParams.get("limit")), ["200", "100", "100", "50", "50"]);
+  assert.equal(r.failure, "timeout");
+  assert.equal(r.pages, 2);
+  assert.equal(state.cursor, "2");
+});
+
+test("таймаут после неудачного повтора — сбой timeout, курсор на месте", async () => {
+  const calls: Call[] = [];
+  const { state, db } = fakeDb("c");
+  const timedOut = () => Promise.reject(new DOMException("timed out", "TimeoutError"));
+  const r = await syncBotConnection(conn("c"), { fetch: botFetch([timedOut, timedOut], calls), db, lookup: publicLookup, deadline: far() });
+  assert.equal(r.failure, "timeout");
+  assert.deepEqual(calls.map((c) => new URL(c.url).searchParams.get("limit")), ["200", "100"]);
+  assert.equal(state.cursor, "c");
 });
 
 test("запрос ограничен сигналом с таймаутом", async () => {

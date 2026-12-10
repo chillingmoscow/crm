@@ -31,8 +31,10 @@ set local lock_timeout='5s';
 --   склеивает; подтверждённый позже ставит ключ телефона связанному гостю. Снимок — целиком в
 --   crm_guest_origins (source 'bot'); анкету связанного гостя не перезаписываем, дополняем
 --   только пустые имя и дату рождения. Обновление снимка истории не пишет.
+--   Ключ из removed: снимок заменяется отметкой {"removed":true,"removedAt":…}, строка
+--   (связь ключа бота с гостем) остаётся — вернувшийся в боте гость обновит ту же карточку.
 -- * public.crm_guest_bot_profile — блок «Из бота» карточки: вкус, миксы, избранное, есть ли
---   Telegram; только с правом на подробности гостя, иначе null.
+--   Telegram; только с правом на подробности гостя, иначе null (и у удалённого ботом снимка).
 
 -- 1. Подключение к боту.
 create table if not exists public.crm_bot_connections(
@@ -122,6 +124,7 @@ declare c public.crm_bot_connections;r jsonb;bot text;phone text;verified boolea
   select * into o from private.crm_guest_origins where account_id=p_account and source='bot' and external_id=bot for update;
   if found then
    -- Ключ уже связан: снимок обновляется у гостя, а у объединённого — у оставшегося.
+   -- Удалённый ботом снимок (отметка «removed») так же возвращается в свою карточку.
    -- Живого гостя в конце цепочки нет (архив, обрыв, слишком длинная цепочка) — снимок
    -- пропускается, не цепляется к архивной карточке.
    g:=private.crm_bot_live_guest(p_account,o.guest_id);
@@ -213,9 +216,12 @@ declare c public.crm_bot_connections;r jsonb;bot text;phone text;verified boolea
   end if;
  end loop;
 
- -- Бот больше не отдаёт гостя — убираем снимок, гостя не трогаем.
- delete from private.crm_guest_origins where account_id=p_account and source='bot'
-  and external_id in(select x#>>'{}' from jsonb_array_elements(p_removed)x where jsonb_typeof(x) in('string','number'));
+ -- Бот больше не отдаёт гостя — снимок заменяется отметкой «удалён» (данные бота не храним),
+ -- гостя не трогаем. Строка и связь ключа бота с гостем остаются: если бот вернёт гостя,
+ -- снимок вернётся в ту же карточку, а не в новую. Уже удалённый не считается.
+ update private.crm_guest_origins set data=jsonb_build_object('removed',true,'removedAt',now())
+  where account_id=p_account and source='bot' and data->'removed' is distinct from 'true'::jsonb
+   and external_id in(select x#>>'{}' from jsonb_array_elements(p_removed)x where jsonb_typeof(x) in('string','number'));
  get diagnostics removed_n=row_count;
 
  update public.crm_bot_connections set cursor=p_cursor where account_id=p_account;
@@ -225,11 +231,13 @@ revoke all on function public.crm_bot_apply(uuid,jsonb,jsonb,text,text) from pub
 grant execute on function public.crm_bot_apply(uuid,jsonb,jsonb,text,text) to service_role;
 
 -- 4. Блок «Из бота» карточки гостя. Телефон и дату рождения не отдаёт — они уже в анкете.
+-- Удалённый ботом снимок не показывается: нет живого снимка — null (и бейджа «В боте» нет).
 create or replace function public.crm_guest_bot_profile(p_venue uuid,p_guest uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare a uuid;d jsonb;begin
  if not public.has_permission('crm.view_guest_details') then return null;end if;
  a:=private.crm_guest_scope(p_venue);
  select o.data into d from private.crm_guest_origins o where o.account_id=a and o.guest_id=p_guest and o.source='bot'
+   and o.data->'removed' is distinct from 'true'::jsonb
   order by o.source_updated_at desc nulls last,o.external_id limit 1;
  if d is null then return null;end if;
  return jsonb_build_object('changedAt',d->'changedAt',
@@ -264,7 +272,7 @@ do $$declare f text;o oid;begin
  -- Владелец функций пишет гостей, источники и историю — иначе накатывать от supabase_admin.
  for o in select distinct p.proowner from pg_proc p join pg_roles r on r.oid=p.proowner join pg_namespace n on n.oid=p.pronamespace
    where not r.rolsuper and n.nspname='public' and p.proname in('crm_bot_apply','crm_guest_bot_profile') loop
-  if not has_table_privilege(o,'private.crm_guests','insert') or not has_table_privilege(o,'private.crm_guest_origins','delete')
+  if not has_table_privilege(o,'private.crm_guests','insert') or not has_table_privilege(o,'private.crm_guest_origins','update')
    or not has_table_privilege(o,'private.crm_guest_history','insert') or not has_table_privilege(o,'public.crm_bot_connections','update') then
    raise exception 'Владелец % функций бота не пишет гостей — накатывать от supabase_admin',o::regrole;
   end if;

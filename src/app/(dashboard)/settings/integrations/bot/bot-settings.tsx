@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, Pencil, Plus, RefreshCcw } from "lucide-react";
+import { History, Loader2, Pencil, Plus, RefreshCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,19 +10,21 @@ import { Switch } from "@/components/ui/switch";
 import { OptionSelect } from "@/components/ui/option-select";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { LocalDateTime } from "@/components/shared/local-date-time";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { unwrapAction, actionErrorMessage } from "@/lib/actions/result";
 import { deploySafe, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
 import { applyDraftChanges, draftChanges } from "@/lib/deploy/draft-patch";
 import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import type { IntegrationVenue } from "@/lib/integrations/settings";
 import { botBaseUrlError, botStatus, normalizeBotBaseUrl, type BotResultSummary } from "@/lib/guests/bot-connection";
-import { readBotConnection, saveBotConnection as saveBotConnectionRaw, syncBotNow as syncBotNowRaw, type BotConnectionView } from "./actions";
+import { readBotConnection, resyncBot as resyncBotRaw, saveBotConnection as saveBotConnectionRaw, syncBotNow as syncBotNowRaw, type BotConnectionView } from "./actions";
 import { IntegrationFacts, IntegrationLayout, IntegrationNotice, IntegrationSection, IntegrationStatus, IntegrationWarning } from "../_components/integration-layout";
 
 // Пишущие действия — через `deploySafe`: «старая страница» после выкатки перезагружает экран
 // с черновиком формы (CLAUDE.md, «Выкатка не должна терять и задваивать записи»).
 const saveBotConnection = deploySafe(saveBotConnectionRaw);
 const syncBotNow = deploySafe(syncBotNowRaw);
+const resyncBot = deploySafe(resyncBotRaw);
 
 const FORM = "integrations.bot";
 const TITLE = "Telegram-бот гостей";
@@ -47,6 +49,7 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
   const [form, setForm] = useState<Form | null>(null), [key, setKey] = useState("");
   const [restoredNote, setRestoredNote] = useState(false);
   const [error, setError] = useState(""), [urlError, setUrlError] = useState(""), [saving, setSaving] = useState(false), [syncing, setSyncing] = useState(false);
+  const [resyncOpen, setResyncOpen] = useState(false), [resyncing, setResyncing] = useState(false), [resyncError, setResyncError] = useState("");
   const base = formOf(connection, activeVenue);
 
   // Правка существующего подключения хранит только изменённые поля (`draftChanges`).
@@ -110,6 +113,22 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
     }
   };
 
+  const resync = async () => {
+    if (resyncing) return;
+    setResyncing(true);
+    setResyncError("");
+    try {
+      unwrapAction(await resyncBot());
+      await refresh();
+      setResyncOpen(false);
+      toast.success("Гости бота загрузятся заново в ближайшие минуты");
+    } catch (e) {
+      setResyncError(actionErrorMessage(e, "Не удалось загрузить гостей бота заново"));
+    } finally {
+      setResyncing(false);
+    }
+  };
+
   const venueName = (id: string) => venues.find(v => v.id === id)?.name ?? "Заведение недоступно";
   const { label: status, tone } = botStatus(connection);
 
@@ -123,7 +142,8 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
     {!owner ? <IntegrationSection title="Подключение"><IntegrationNotice>Настройка доступна владельцу организации</IntegrationNotice></IntegrationSection> : <>
       {connection?.enabled && connection.lastError ? <IntegrationWarning>{connection.lastError}</IntegrationWarning> : null}
 
-      {connection ? <IntegrationSection title="Опрос бота" description="Новые и изменённые гости бота приходят раз в 5 минут">
+      {connection ? <IntegrationSection title="Опрос бота" description="Новые и изменённые гости бота приходят раз в 5 минут"
+        actions={connection.enabled ? <Button variant="outline" size="sm" onClick={() => { setResyncError(""); setResyncOpen(true); }}><History className="size-4" />Загрузить заново</Button> : null}>
         <IntegrationFacts items={[
           { label: "Последний успешный опрос", value: connection.lastOkAt ? <LocalDateTime value={connection.lastOkAt} variant="dayTime" /> : <span className="text-muted-foreground">Ещё не было</span> },
           ...(connection.lastError ? [{ label: "Последняя ошибка", value: <>{connection.lastError}{connection.lastErrorAt ? <span className="block text-[13px] text-muted-foreground"><LocalDateTime value={connection.lastErrorAt} variant="dayTime" /></span> : null}</> }] : []),
@@ -154,7 +174,8 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
         <Button status={saving ? "pending" : "idle"} disabled={!form?.baseUrl.trim() || !form?.venueId || (!connection && !key.trim())} onClick={save}>{connection ? "Сохранить" : "Подключить"}</Button></>}>
       {form ? <div className="flex flex-col gap-5">
         {restoredNote ? <IntegrationWarning>{RESTORED_TEXT}</IntegrationWarning> : null}
-        <Field label="Адрес бота" required hint="Начинается с https://" error={urlError || undefined}>
+        <Field label="Адрес бота" required error={urlError || undefined}
+          hint={connection ? "Начинается с https://. Адрес того же бота: при переезде на новый домен. Другой бот подключать нельзя — гости смешаются" : "Начинается с https://"}>
           {control => <Input {...control} value={form.baseUrl} disabled={saving} autoComplete="off" inputMode="url" placeholder="https://"
             onChange={e => { setForm({ ...form, baseUrl: e.target.value }); setUrlError(""); }} />}
         </Field>
@@ -176,5 +197,14 @@ export function BotSettings({ initial, venues, activeVenue, owner }: {
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
       </div> : null}
     </EditDrawer>
+
+    <ConfirmDialog open={resyncOpen} onOpenChange={setResyncOpen} busy={resyncing} error={resyncError || undefined}
+      icon={History} title="Загрузить гостей бота заново?" confirmLabel="Загрузить заново" pendingLabel="Загружаем…"
+      description="Нужно, если в карточках не хватает данных из бота."
+      consequences={[
+        { kind: "info", text: "Приложение перечитает всех гостей бота с начала, это займёт несколько опросов" },
+        { kind: "keep", text: "Дублей не будет: уже связанные гости обновятся в своих карточках" },
+      ]}
+      onConfirm={resync} />
   </IntegrationLayout>;
 }

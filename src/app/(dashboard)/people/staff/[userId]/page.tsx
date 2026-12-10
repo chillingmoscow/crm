@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
-import { StaffExtraPhones } from "@/components/people/staff-extra-phones";
 import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
@@ -389,7 +388,7 @@ export default async function StaffMemberPage({
       <StaffDetailPage
         candidateId={candidateLink.data?.id ?? null}
         doorCode={door ? <StaffDoorCode userId={userId} /> : null}
-        extraPhones={<StaffExtraPhones userId={userId} initial={extraPhonesRes.data ?? []} canEdit={canEdit} />}
+        extraPhones={extraPhonesRes.data ?? []}
         chatInvites={
           chatInvites ? (
             <StaffChatInvites

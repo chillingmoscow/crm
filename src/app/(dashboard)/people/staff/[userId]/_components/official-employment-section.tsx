@@ -1,6 +1,6 @@
 "use client";
 
-import { Ban } from "lucide-react";
+import { Ban, BriefcaseBusiness } from "lucide-react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -101,15 +101,18 @@ export function OfficialEmploymentSection({
 
   if (!employment)
     return (
-      <ProfileSection title={TITLE}>
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted-foreground">Не оформлен официально</p>
-          {canEmploy && (
+      <ProfileSection
+        title={TITLE}
+        actions={
+          canEmploy ? (
             <Button type="button" variant="outline" size="sm" onClick={() => setPanel("employ")}>
+              <BriefcaseBusiness />
               Оформить официально
             </Button>
-          )}
-        </div>
+          ) : undefined
+        }
+      >
+        <p className="text-sm text-muted-foreground">Не оформлен официально</p>
         {employDrawer}
       </ProfileSection>
     );

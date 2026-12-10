@@ -211,6 +211,52 @@ do $$begin
  raise notice 'PASS: курсор';
 end $$;
 
+-- 6б. Правки ревью: карта гостя с другим снимком бота, телефон подтверждён позже, цепочка до
+-- архива, настоящее объединение, пустая дата рождения JSON null.
+do $$
+declare res jsonb;g private.crm_guests;arch uuid;k uuid;n integer;begin
+ -- Карта 777001 уже у G1 со снимком b2: b12 с той же картой — новый гость без ключа и конфликт.
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b12','9997770012',true,'Карта Занята',cards=>'[{"venueId":1,"qrId":777001}]')),'[]','13','14');
+ perform pg_temp.eq(res,'{"created":1,"linked":0,"updated":0,"removed":0,"skipped":0}','итог: карта у другого гостя бота');
+ select * into g from private.crm_guests where id=pg_temp.origin_guest('b12');
+ if g.id=current_setting('test.g1')::uuid or g.phone_key is not null then raise exception 'FAIL: карта склеила второго гостя бота или ключ занят';end if;
+ if not exists(select 1 from private.crm_guest_history where guest_id=g.id and action='phone_conflict' and reason like 'Эта карта Quick Resto уже связана с другим гостем бота%') then raise exception 'FAIL: конфликт карты не записан';end if;
+
+ -- Телефон подтвердили позже: ключ ставится связанному гостю.
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b13','9997770013',false,'Позже')),'[]','14','15');
+ if (select phone_key from private.crm_guests where id=pg_temp.origin_guest('b13')) is not null then raise exception 'FAIL: ключ до подтверждения';end if;
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b13','9997770013',true,'Позже')-'telegramId'||'{"telegramId":null}'),'[]','15','16');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":1,"removed":0,"skipped":0}','итог: телефон подтверждён');
+ if (select phone_key from private.crm_guests where id=pg_temp.origin_guest('b13')) is distinct from '9997770013' then raise exception 'FAIL: ключ после подтверждения не поставлен';end if;
+
+ -- Снимок у архивного (не объединённого) гостя и карта архивного гостя — пропуск.
+ insert into private.crm_guests(account_id,venue_id,local_data,archived_at)values(pg_temp.a(),pg_temp.vb(),'{"name":"Архив"}',now())returning id into arch;
+ insert into private.crm_guest_origins(account_id,guest_id,source,external_id,data)values(pg_temp.a(),arch,'bot','b14','{}');
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(pg_temp.a(),pg_temp.vb(),arch,777007);
+ select count(*) into n from private.crm_guests where account_id=pg_temp.a();
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b14',null,false,'Архив'),pg_temp.snap('b15',null,false,'Карта архива',cards=>'[{"venueId":1,"qrId":777007}]')),'[]','16','17');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":0,"removed":0,"skipped":2}','итог: архив');
+ if (select data from private.crm_guest_origins where account_id=pg_temp.a() and source='bot' and external_id='b14')<>'{}' or pg_temp.origin_guest('b15') is not null
+  or n<>(select count(*) from private.crm_guests where account_id=pg_temp.a()) then raise exception 'FAIL: снимок прицеплен к архиву';end if;
+
+ -- Пустая дата рождения JSON null дополняется при связи по карте.
+ insert into private.crm_guests(account_id,venue_id,local_data)values(pg_temp.a(),pg_temp.vb(),'{"name":"Пустой ДР","day":null,"month":null,"year":null}')returning id into k;
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(pg_temp.a(),pg_temp.vb(),k,777008);
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b16',null,false,'ДР',cards=>'[{"venueId":1,"qrId":777008}]',birth=>'1988-02-03')),'[]','17','18');
+ perform pg_temp.eq(res,'{"created":0,"linked":1,"updated":0,"removed":0,"skipped":0}','итог: пустой ДР');
+ perform pg_temp.eq((select local_data from private.crm_guests where id=k),'{"name":"Пустой ДР","day":3,"month":2,"year":1988}','дата рождения поверх JSON null');
+
+ -- Настоящее объединение владельцем: G3 (снимок b7) → K; снимок b7 обновляется у K.
+ insert into private.crm_guests(account_id,venue_id,local_data)values(pg_temp.a(),pg_temp.vb(),'{"name":"Оставить"}')returning id into k;
+ perform pg_temp.as_user('test.u');
+ perform public.crm_guest_merge(pg_temp.vb(),k,current_setting('test.g3')::uuid,gen_random_uuid());
+ select count(*) into n from private.crm_guests where account_id=pg_temp.a();
+ res:=pg_temp.apply(jsonb_build_array(pg_temp.snap('b7','9997770006',true,'Жанна',changed=>'2026-12-13T09:00:00Z')),'[]','18','19');
+ perform pg_temp.eq(res,'{"created":0,"linked":0,"updated":1,"removed":0,"skipped":0}','итог: настоящее объединение');
+ if pg_temp.origin_guest('b7') is distinct from k or n<>(select count(*) from private.crm_guests where account_id=pg_temp.a()) then raise exception 'FAIL: снимок после объединения не у оставшегося';end if;
+ raise notice 'PASS: правки ревью — карта, телефон позже, архив, пустой ДР, объединение';
+end $$;
+
 -- 7. Профиль из бота в карточке: с правом — без телефона и ДР; без снимка и без права — null.
 do $$
 declare p jsonb;begin
@@ -222,6 +268,7 @@ declare p jsonb;begin
  perform pg_temp.eq(p->'favorites','[]','профиль: избранное');
  if p?|array['phone','birthDate','phoneVerified'] then raise exception 'FAIL: профиль отдаёт телефон или ДР';end if;
  perform pg_temp.eq(public.crm_guest_bot_profile(pg_temp.vb(),current_setting('test.g9')::uuid),null,'профиль без снимка');
+ perform pg_temp.eq(public.crm_guest_bot_profile(pg_temp.vb(),pg_temp.origin_guest('b13'))->'telegram','false','профиль без Telegram — false');
  perform pg_temp.eq(public.crm_guest_bot_profile(pg_temp.vb(),gen_random_uuid()),null,'профиль чужого гостя');
  perform pg_temp.as_user('test.m');
  perform pg_temp.eq(public.crm_guest_bot_profile(pg_temp.vb(),pg_temp.origin_guest('b1')),null,'профиль без права на подробности');
@@ -237,7 +284,17 @@ do $$begin
   or not has_function_privilege('authenticated','public.crm_guest_bot_profile(uuid,uuid)','execute') then raise exception 'FAIL: права crm_guest_bot_profile';end if;
  if has_table_privilege('anon','public.crm_bot_connections','select') or has_table_privilege('authenticated','public.crm_bot_connections','select')
   or has_table_privilege('authenticated','public.crm_bot_connections','update') or not has_table_privilege('service_role','public.crm_bot_connections','update')
+  or has_table_privilege('anon','public.crm_bot_connections','insert') or has_table_privilege('authenticated','public.crm_bot_connections','insert')
+  or has_table_privilege('anon','public.crm_bot_connections','delete') or has_table_privilege('authenticated','public.crm_bot_connections','delete')
   or not (select relrowsecurity from pg_class where oid='public.crm_bot_connections'::regclass) then raise exception 'FAIL: права таблицы подключений';end if;
+ -- Адрес бота: только https, http — лишь локально.
+ begin update public.crm_bot_connections set base_url='http://bot.example.com' where account_id=pg_temp.a();raise exception 'FAIL: http на внешний адрес принят';
+ exception when check_violation then null;end;
+ begin update public.crm_bot_connections set base_url='http://localhost.evil.com' where account_id=pg_temp.a();raise exception 'FAIL: http на localhost.evil.com принят';
+ exception when check_violation then null;end;
+ update public.crm_bot_connections set base_url='http://127.0.0.1:3001' where account_id=pg_temp.a();
+ update public.crm_bot_connections set base_url='http://localhost/api' where account_id=pg_temp.a();
+ update public.crm_bot_connections set base_url='https://bot.example.com/x' where account_id=pg_temp.a();
  raise notice 'PASS: права';
 end $$;
 

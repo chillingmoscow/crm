@@ -2,11 +2,11 @@
 
 import { Ban, BriefcaseBusiness } from "lucide-react";
 import { useExitValue } from "@/hooks/use-exit-value";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { ProfileSection } from "@/components/shared/profile-section";
 import { Money, formatRub } from "@/components/shared/money";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { TableRowMenu, type TableRowMenuAction } from "@/components/shared/table/table-row-menu";
@@ -25,8 +25,23 @@ type Panel = "employ" | "edit" | "salary" | "end" | "cancel" | null;
 
 const TITLE = "Официальное трудоустройство";
 
+/** Подпись, значение и действие справа — тем же видом, что остальные поля блока. */
+function OfficialField({ action, boxed, children }: { action?: ReactNode; boxed?: boolean; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <p className="text-[13px] font-medium">{TITLE}</p>
+      <div className="flex flex-wrap items-start gap-2">
+        <div className={boxed ? "flex min-w-0 flex-1 flex-col gap-3 rounded-md border bg-muted/50 p-3" : "min-w-[220px] flex-1"}>
+          {children}
+        </div>
+        {action}
+      </div>
+    </div>
+  );
+}
+
 /**
- * Блок «Официальное трудоустройство» на вкладке «Основное» карточки
+ * «Официальное трудоустройство» внутри блока «Трудоустройство» карточки
  * сотрудника: оформление по договору (дата, должность, оклад, договор),
  * изменение оклада, официальное увольнение. Виден с правом просмотра
  * зарплаты, действия — с правом настройки зарплаты заведения.
@@ -70,19 +85,19 @@ export function OfficialEmploymentSection({
 
   if (!data.ok)
     return (
-      <ProfileSection title={TITLE}>
+      <OfficialField>
         <p role="alert" className="text-sm text-destructive">
           {data.error}
         </p>
-      </ProfileSection>
+      </OfficialField>
     );
 
   const { employeeId, employeeActive, employment, salaries, canEdit } = data.data;
   if (!employeeId)
     return (
-      <ProfileSection title={TITLE}>
-        <p className="text-sm text-muted-foreground">Сначала добавьте сотрудника в зарплату</p>
-      </ProfileSection>
+      <OfficialField>
+        <Input readOnly aria-label={TITLE} value="Сначала добавьте сотрудника в зарплату" className="bg-muted/50 text-muted-foreground" />
+      </OfficialField>
     );
 
   const canEmploy = canEdit && employeeActive && (!employment || Boolean(employment.ends_on && employment.ends_on < today));
@@ -101,20 +116,19 @@ export function OfficialEmploymentSection({
 
   if (!employment)
     return (
-      <ProfileSection
-        title={TITLE}
-        actions={
+      <OfficialField
+        action={
           canEmploy ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => setPanel("employ")}>
+            <Button type="button" variant="outline" onClick={() => setPanel("employ")}>
               <BriefcaseBusiness />
               Оформить официально
             </Button>
           ) : undefined
         }
       >
-        <p className="text-sm text-muted-foreground">Не оформлен официально</p>
+        <Input readOnly aria-label={TITLE} value="Не оформлен официально" className="bg-muted/50 text-muted-foreground" />
         {employDrawer}
-      </ProfileSection>
+      </OfficialField>
     );
 
   const { current, next } = officialSalaryOn(salaries, today);
@@ -129,9 +143,9 @@ export function OfficialEmploymentSection({
   ];
 
   return (
-    <ProfileSection
-      title={TITLE}
-      actions={canEdit ? <TableRowMenu actions={actions} label="Действия с официальным оформлением" /> : undefined}
+    <OfficialField
+      action={canEdit ? <TableRowMenu actions={actions} label="Действия с официальным оформлением" /> : undefined}
+      boxed
     >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <p className="text-sm">Оформлен с {formatDayMonth(employment.starts_on)}</p>
@@ -221,7 +235,7 @@ export function OfficialEmploymentSection({
           onClose={close}
         />
       )}
-    </ProfileSection>
+    </OfficialField>
   );
 }
 

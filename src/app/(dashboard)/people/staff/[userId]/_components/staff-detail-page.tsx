@@ -91,6 +91,7 @@ import { translateError } from "@/lib/i18n/translate-error";
 import { listAuditEvents, type AuditEvent } from "@/lib/audit/list";
 import { EmployeeDocuments, BasicMedicalCard } from "./employee-documents";
 import { OfficialEmploymentSection } from "./official-employment-section";
+import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import {
   fireStaff,
@@ -165,7 +166,7 @@ interface Props {
   candidateId?: string | null;
   doorCode?: ReactNode;
   /** Приглашения в Telegram-чаты должности: статус и «Отправить новые». */
-  chatInvites?: ReactNode;
+  chatInvites?: { name: string; state: StaffChatInvitesState; timezone: string } | null;
   /** Дополнительные номера с комментарием: блок «Контакты» (сервер знает права и список). */
   extraPhones?: ExtraPhone[];
   terminationStatus?: ReactNode;
@@ -1596,39 +1597,50 @@ export function StaffDetailPage({
                       </p>
                     )}
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="telegram_id"
                       className="text-[13px] font-medium"
                     >
                       Telegram ID
                     </Label>
-                    <Controller
-                      control={control}
-                      name="telegram_id"
-                      render={({ field }) => (
-                        <Input
-                          id="telegram_id"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          placeholder="123456789"
-                          value={field.value ?? ""}
-                          onChange={(e) =>
-                            field.onChange(e.target.value.replace(/\D+/g, ""))
-                          }
-                          onBlur={field.onBlur}
-                          readOnly={!canEditTelegram}
-                          className={!canEditTelegram ? "bg-muted/50" : ""}
-                        />
-                      )}
-                    />
+                    {(() => {
+                      const field = (
+                          <Controller
+                            control={control}
+                            name="telegram_id"
+                            render={({ field }) => (
+                              <Input
+                                id="telegram_id"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                placeholder="123456789"
+                                value={field.value ?? ""}
+                                onChange={(e) =>
+                                  field.onChange(e.target.value.replace(/\D+/g, ""))
+                                }
+                                onBlur={field.onBlur}
+                                readOnly={!canEditTelegram}
+                                className={!canEditTelegram ? "bg-muted/50" : ""}
+                              />
+                            )}
+                          />
+                      );
+                      return chatInvites ? (
+                        <StaffChatInvites userId={profile.id} telegramId={profile.telegram_id} {...chatInvites}>
+                          {field}
+                        </StaffChatInvites>
+                      ) : (
+                        field
+                      );
+                    })()}
                     {dirtyFields.telegram_id && profile.telegram_id ? (
                       <p className="text-xs text-muted-foreground">
                         После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
                       </p>
                     ) : null}
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="address"
                       className="text-[13px] font-medium"
@@ -1780,27 +1792,23 @@ export function StaffDetailPage({
                     </div>
                   )}
                 </div>
+                {officialEmployment && (
+                  <OfficialEmploymentSection
+                    data={officialEmployment}
+                    employeeName={displayName}
+                    today={venueToday}
+                    canAttachFiles={canManageStaff}
+                    documents={{
+                      venueId,
+                      userId: profile.id,
+                      accountId,
+                      documentPaths: passportPhotos,
+                      onDocumentsChange: setPassportPhotos,
+                    }}
+                  />
+                )}
               </FormSection>
             </form>
-
-              {/* Вне формы: у блока свои панели и команды, Enter в них не
-                  сохраняет карточку. */}
-              {chatInvites}
-              {officialEmployment && (
-                <OfficialEmploymentSection
-                  data={officialEmployment}
-                  employeeName={displayName}
-                  today={venueToday}
-                  canAttachFiles={canManageStaff}
-                  documents={{
-                    venueId,
-                    userId: profile.id,
-                    accountId,
-                    documentPaths: passportPhotos,
-                    onDocumentsChange: setPassportPhotos,
-                  }}
-                />
-              )}
 
               {/* Заметка — тир 3, видна только админам. Поле многострочное,
                   Enter его не отправляет — форма ему не нужна. */}

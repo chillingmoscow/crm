@@ -1,37 +1,15 @@
 import {
-  ArrowLeftRight,
-  Banknote,
   BookOpen,
-  BriefcaseBusiness,
   Building2,
-  CalendarClock,
   CalendarDays,
-  CalendarRange,
-  Carrot,
   ChartNoAxesCombined,
-  ClipboardCheck,
   ConciergeBell,
-  Contact,
-  FileBadge2,
   Files,
-  HandCoins,
-  LayoutGrid,
-  ListTodo,
   MonitorSmartphone,
-  PackageMinus,
   PackageSearch,
-  Receipt,
-  ScrollText,
   Settings as SettingsIcon,
-  Shield,
-  Store,
-  Tags,
-  Truck,
-  User,
-  UserPlus,
   Users,
   Wallet,
-  Warehouse,
   type LucideIcon,
 } from "lucide-react";
 
@@ -67,7 +45,6 @@ export type PermissionLevel = {
 export type PermissionSubsectionDef = {
   id: string;
   label: string;
-  icon: LucideIcon;
   /** Кумулятивные уровни по возрастанию; [] — только строка-подсказка. */
   levels: readonly PermissionLevel[];
   /** Нижний уровень «Своё» без прав: «Нет доступа» в списке нет. */
@@ -115,7 +92,6 @@ const PEOPLE: PermissionGroupDef = {
     {
       id: "staff",
       label: "Сотрудники",
-      icon: User,
       levels: levels(
         { id: "view", description: "Видит список сотрудников", add: ["people.view_staff"] },
         {
@@ -129,13 +105,11 @@ const PEOPLE: PermissionGroupDef = {
     {
       id: "candidates",
       label: "Кандидаты",
-      icon: UserPlus,
       levels: levels({ id: "work", description: "Ведёт кандидатов: анкеты, собеседования, стажировки", add: ["people.manage_candidates"] }),
     },
     {
       id: "payroll",
       label: "Зарплата",
-      icon: Banknote,
       levels: levels(
         { id: "own", description: "Видит свои начисления и выплаты", add: ["payroll.view_own"] },
         { id: "view", description: "Видит зарплату всей команды", add: ["payroll.view"] },
@@ -146,7 +120,6 @@ const PEOPLE: PermissionGroupDef = {
     {
       id: "roles",
       label: "Должности и подразделения",
-      icon: Shield,
       levels: levels(
         { id: "view", description: "Видит должности и подразделения", add: ["people.view_roles"] },
         {
@@ -169,7 +142,6 @@ const SCHEDULE: PermissionGroupDef = {
     {
       id: "schedule_shifts",
       label: "Расписание",
-      icon: CalendarRange,
       floor: true,
       levels: levels(
         { id: "own", description: "Видит опубликованный график команды и свои смены", add: [] },
@@ -185,7 +157,6 @@ const SCHEDULE: PermissionGroupDef = {
     {
       id: "schedule_tasks",
       label: "Задачи",
-      icon: ListTodo,
       floor: true,
       levels: levels(
         { id: "own", description: "Видит и выполняет свои задачи", add: [] },
@@ -200,7 +171,6 @@ const SCHEDULE: PermissionGroupDef = {
     {
       id: "schedule_templates",
       label: "Шаблоны смен",
-      icon: CalendarClock,
       levels: levels(
         { id: "work", description: "Создаёт, меняет и копирует шаблоны смен", add: ["schedule.template_create", "schedule.template_edit", "schedule.template_copy"] },
         { id: "full", description: "Ещё и отправляет шаблоны в архив", add: ["schedule.template_archive"] },
@@ -219,7 +189,6 @@ const SALES: PermissionGroupDef = {
     {
       id: "sales_shifts",
       label: "Смены и статистика",
-      icon: Receipt,
       levels: levels(
         { id: "view", description: "Видит смены, статистику и допродажи команды", add: ["sales.view_shifts"] },
         { id: "work", description: "Загружает смены из Quick Resto, исправляет показатели, выгружает", add: ["sales.sync_shifts", "sales.adjust_shifts", "sales.export_shifts"] },
@@ -229,7 +198,6 @@ const SALES: PermissionGroupDef = {
     {
       id: "upsells",
       label: "Допродажи",
-      icon: HandCoins,
       note: "Допродажи команды — с уровнем «Смены и статистика: Просмотр»",
       levels: levels({ id: "own", description: "Видит свою прибавку за допродажи по дням", add: ["sales.view_own_upsells"] }),
     },
@@ -246,7 +214,6 @@ const ORG: PermissionGroupDef = {
     {
       id: "account",
       label: "Аккаунт",
-      icon: BriefcaseBusiness,
       levels: levels(
         { id: "view", description: "Видит данные аккаунта", add: ["org.view_account"] },
         { id: "full", description: "Редактирует аккаунт", add: ["org.manage_account"] },
@@ -255,7 +222,6 @@ const ORG: PermissionGroupDef = {
     {
       id: "legal_entities",
       label: "Юридические лица",
-      icon: FileBadge2,
       levels: levels(
         { id: "view", description: "Видит юрлица", add: ["org.view_legal_entities"] },
         { id: "work", description: "Добавляет и правит юрлица", add: ["org.manage_legal_entities"] },
@@ -265,7 +231,6 @@ const ORG: PermissionGroupDef = {
     {
       id: "venues",
       label: "Заведения",
-      icon: Store,
       levels: levels(
         { id: "view", description: "Видит заведения", add: ["org.view_venues"] },
         { id: "work", description: "Добавляет и правит заведения", add: ["org.manage_venues"] },
@@ -275,7 +240,6 @@ const ORG: PermissionGroupDef = {
     {
       id: "stores",
       label: "Склады",
-      icon: Warehouse,
       levels: levels(
         { id: "view", description: "Видит склады", add: ["inventory.view_stores"] },
         { id: "full", description: "Связывает склады с заведениями", add: ["inventory.manage_stores"] },
@@ -284,7 +248,6 @@ const ORG: PermissionGroupDef = {
     {
       id: "audit",
       label: "Журнал событий",
-      icon: ScrollText,
       levels: levels({ id: "view", description: "Видит журнал событий аккаунта", add: ["org.view_audit"] }),
     },
   ],
@@ -300,7 +263,6 @@ const FINANCE: PermissionGroupDef = {
     {
       id: "finance_operations",
       label: "Операции",
-      icon: ArrowLeftRight,
       levels: levels(
         {
           id: "view",
@@ -328,7 +290,6 @@ const FINANCE: PermissionGroupDef = {
     {
       id: "finance_references",
       label: "Справочники и правила",
-      icon: Tags,
       levels: levels(
         { id: "view", description: "Видит счета и кассы, статьи и контрагентов", add: ["finance.view_bank_accounts", "finance.view_categories", "finance.view_counterparties"] },
         {
@@ -356,7 +317,6 @@ const CATALOG: PermissionGroupDef = {
     {
       id: "catalog_items",
       label: "Ингредиенты, блюда, полуфабрикаты",
-      icon: Carrot,
       levels: levels(
         { id: "view", description: "Видит номенклатуру", add: ["inventory.view_products"] },
         { id: "full", description: "Редактирует позиции и их фото", add: ["inventory.manage_products"] },
@@ -375,7 +335,6 @@ const DOCUMENTS: PermissionGroupDef = {
     {
       id: "inventory_acts",
       label: "Акты инвентаризации",
-      icon: ClipboardCheck,
       levels: levels(
         {
           id: "own",
@@ -402,8 +361,8 @@ const DOCUMENTS: PermissionGroupDef = {
         },
       ),
     },
-    { id: "supplies", label: "Приходные накладные", icon: Truck, levels: [], note: "Открывается правом «Финансы → Операции: Просмотр»" },
-    { id: "writeoffs", label: "Списания", icon: PackageMinus, levels: [], note: "Открывается правом «Акты инвентаризации: Своё»" },
+    { id: "supplies", label: "Приходные накладные", levels: [], note: "Открывается правом «Финансы → Операции: Просмотр»" },
+    { id: "writeoffs", label: "Списания", levels: [], note: "Открывается правом «Акты инвентаризации: Своё»" },
   ],
 };
 
@@ -417,7 +376,6 @@ const CRM: PermissionGroupDef = {
     {
       id: "reservations",
       label: "Резервы",
-      icon: LayoutGrid,
       levels: levels(
         { id: "view", description: "Видит резервы и столы", add: ["crm.view_reservations"] },
         { id: "work", description: "Создаёт, меняет и отменяет резервы", add: ["crm.manage_reservations", "crm.cancel_reservation"] },
@@ -427,7 +385,6 @@ const CRM: PermissionGroupDef = {
     {
       id: "guests",
       label: "Гости",
-      icon: Contact,
       levels: levels(
         { id: "view", description: "Видит базу гостей и лояльность", add: ["crm.view_guests", "crm.view_loyalty"] },
         { id: "work", description: "Открывает карточку гостя и ведёт гостей", add: ["crm.view_guest_details", "crm.manage_guests"] },
@@ -447,7 +404,6 @@ const KB: PermissionGroupDef = {
     {
       id: "kb",
       label: "База знаний",
-      icon: BookOpen,
       levels: levels(
         { id: "view", description: "Читает и комментирует страницы, задаёт вопросы AI", add: ["kb.view_pages", "kb.comment_pages", "kb.ask_ai"] },
         {
@@ -483,7 +439,6 @@ const SETTINGS: PermissionGroupDef = {
     {
       id: "settings",
       label: "Настройки и интеграции",
-      icon: SettingsIcon,
       levels: levels(
         {
           id: "work",
@@ -506,7 +461,6 @@ const WORKSTATION: PermissionGroupDef = {
     {
       id: "workstation_access",
       label: "Доступ к рабочей станции",
-      icon: MonitorSmartphone,
       toggle: true,
       levels: levels({
         id: "full",
@@ -551,7 +505,6 @@ export function fallbackSubsection(module: string, codes: readonly string[]): Pe
   return {
     id: `module:${module}`,
     label: module,
-    icon: Shield,
     levels: [{ id: "full", label: LEVEL_LABELS.full, description: "Все права раздела", codes: [...codes] }],
   };
 }

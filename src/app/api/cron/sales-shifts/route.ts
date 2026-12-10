@@ -36,6 +36,7 @@ import {
 import { scheduleGuestReads, processGuestRead, hasManualGuestRead } from "@/lib/guests/sync";
 import { scheduleSupplies, processSupplyRead } from "@/lib/supplies/sync";
 import { refreshDueGuestMetrics } from "@/lib/guests/metrics";
+import { processDueBotSync } from "@/lib/guests/bot-sync";
 import { processDueQuickRestoSync } from "@/lib/inventory/quickresto-sync";
 import { processDishPhotos } from "@/lib/inventory/dish-photo-sync";
 import { processGuestQrStats } from "@/lib/guests/qr-stats";
@@ -286,6 +287,24 @@ export async function POST(request: NextRequest) {
         );
       }
       manualBusy = guestManualSlices > 0 || guestManualErrors > 0;
+    }
+    // Гости из Telegram-бота: одно подключение за тик (самое просроченное, раз в 5 минут),
+    // порции не дольше 20 с (src/lib/guests/bot-sync.ts). Шаг, не полоса: ротацию не
+    // занимает; в тике синка номенклатуры и ручного чтения гостей ждёт следующего. Идёт
+    // после ответа тика (`after()`, как второй опрос заказов): ни ответ, ни бюджет полосы
+    // он не задерживает; наложение на следующий тик закрывает захват подключения.
+    if (!nomenclatureBusy && !manualBusy) {
+      after(async () => {
+        try {
+          const r = await processDueBotSync();
+          if (r)
+            console.log(
+              `[guest-bot] проход: порций ${r.pages}, новых ${r.created}, связано ${r.linked}, обновлено ${r.updated}, сбой ${r.failure ?? "нет"}`,
+            );
+        } catch {
+          console.error("[guest-bot] шаг синхронизации: db");
+        }
+      });
     }
     // Give each queue its scheduled turn, with at most one active provider
     // workload per tick. Shifts can use a turn whose assigned queue is idle.

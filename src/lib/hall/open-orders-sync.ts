@@ -24,6 +24,7 @@ import {
   type OpenOrdersTotal,
 } from "./open-orders";
 import { authorizedClients, readPendingHistories, transferOrigin, type PendingNumber } from "./order-history";
+import { isStopping, stoppableSleep } from "@/lib/process-stopping";
 
 const TAG = "[hall-open-orders]";
 
@@ -158,27 +159,8 @@ export async function pollOpenOrders(deadline?: number): Promise<{ accounts: num
 /** Опросы этого процесса: начало последнего тика и опроса (см. `createOpenOrdersGate`). */
 const gate = createOpenOrdersGate();
 
-// Остановка процесса (SIGTERM): Next перед выходом ждёт задачи `after()`, а второй опрос спит до
-// 30 с — пауза прерывается сразу, опроса нет (следующий процесс опросит сам). Обработчик Next
-// на SIGTERM остаётся: этот только будит спящих.
-let stopping = false;
-const wakers = new Set<() => void>();
-process.once("SIGTERM", () => {
-  stopping = true;
-  for (const wake of wakers) wake();
-});
-function stoppableSleep(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => {
-    if (stopping) return resolve();
-    const done = () => {
-      clearTimeout(timer);
-      wakers.delete(done);
-      resolve();
-    };
-    const timer = setTimeout(done, ms);
-    wakers.add(done);
-  });
-}
+// Остановка процесса (SIGTERM): второй опрос спит до 30 с — пауза прерывается сразу, опроса
+// нет (следующий процесс опросит сам). Флаг и пауза — общие, `src/lib/process-stopping.ts`.
 
 async function poll(deadline: number) {
   const r = await pollOpenOrders(deadline);
@@ -195,7 +177,7 @@ export function runFirstOpenOrdersTick(o: { tickStarted: number; deadline: numbe
  * Пропускается, если за паузу начался новый тик или он не успеет до `deadline`. Не бросает.
  */
 export async function runSecondOpenOrdersTick(o: { tickStarted: number; deadline: number }): Promise<OpenOrdersTotal> {
-  const r = await runSecondOpenOrdersPoll({ ...o, gate, poll, sleep: stoppableSleep, stopped: () => stopping });
+  const r = await runSecondOpenOrdersPoll({ ...o, gate, poll, sleep: stoppableSleep, stopped: isStopping });
   if (r.errors > 0) console.error(`${TAG} второй опрос тика: ошибок ${r.errors}`);
   return r;
 }

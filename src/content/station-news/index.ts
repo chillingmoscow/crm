@@ -8,7 +8,8 @@ import seatGuests from "./2026-12-08-seat-guests.ts";
 import cashGuests from "./2026-12-09-cash-guests.ts";
 import saveTimeout from "./2026-12-09-save-timeout.ts";
 import guestChecks from "./2026-12-08-guest-checks.ts";
+import guestBot from "./2026-12-10-guest-bot.ts";
 import type { StationRelease } from "./types.ts";
 
 /** Все обновления станции. Новый файл — строка импорта и строка здесь (проверяет index.test.mts). */
-export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout];
+export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot];

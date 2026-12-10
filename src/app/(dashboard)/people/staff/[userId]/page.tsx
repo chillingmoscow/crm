@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
-import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
+import type { StaffChatInvitesState } from "@/components/people/staff-chat-invites";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -390,15 +390,13 @@ export default async function StaffMemberPage({
         doorCode={door ? <StaffDoorCode userId={userId} /> : null}
         extraPhones={extraPhonesRes.data ?? []}
         chatInvites={
-          chatInvites ? (
-            <StaffChatInvites
-              userId={userId}
-              name={[profileRow.first_name, profileRow.last_name].filter(Boolean).join(" ")}
-              state={chatInvites}
-              telegramId={profileRow.telegram_id}
-              timezone={salesSettings?.timezone ?? "Europe/Moscow"}
-            />
-          ) : null
+          chatInvites
+            ? {
+                name: [profileRow.first_name, profileRow.last_name].filter(Boolean).join(" "),
+                state: chatInvites,
+                timezone: salesSettings?.timezone ?? "Europe/Moscow",
+              }
+            : null
         }
         terminationStatus={
           isFired && restoration ? (

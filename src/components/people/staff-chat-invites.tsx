@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Send, UserMinus } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,6 @@ import { TELEGRAM_ID_HINT } from "@/lib/people/telegram-id";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { ProfileSection } from "@/components/shared/profile-section";
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
 import { reissueStaffChatInvites, removeStaffFromChats } from "@/app/(dashboard)/people/staff/chat-invites-actions";
@@ -24,7 +23,8 @@ export type StaffChatInvitesState = {
 };
 
 /**
- * Приглашения в Telegram-чаты должности в карточке сотрудника. Ссылки
+ * Приглашения в Telegram-чаты должности: кнопки рядом с полем Telegram ID
+ * (оно приходит в `children`) и состояние ссылок под ним. Ссылки
  * одноразовые: если сотрудник не успел вступить или ссылку открыл кто-то
  * другой, отсюда старые ссылки отзываются, а бот присылает новые в чат
  * приглашений — их пересылают сотруднику.
@@ -35,7 +35,10 @@ export function StaffChatInvites({
   state,
   timezone,
   telegramId = null,
+  children,
 }: {
+  /** Поле Telegram ID. */
+  children: ReactNode;
   userId: string;
   name: string;
   state: StaffChatInvitesState;
@@ -100,13 +103,11 @@ export function StaffChatInvites({
   };
 
   return (
-    <ProfileSection
-      title="Чаты Telegram"
-      actions={
-        <div className="flex flex-wrap gap-2">
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap gap-2">
+        <div className="min-w-[200px] flex-1">{children}</div>
         <Button
           type="button"
-          size="sm"
           variant="outline"
           onClick={() => {
             setRemoveError(null);
@@ -119,7 +120,6 @@ export function StaffChatInvites({
         </Button>
         <Button
           type="button"
-          size="sm"
           variant="outline"
           disabled={state.queued}
           onClick={() => {
@@ -130,10 +130,8 @@ export function StaffChatInvites({
           <Send />
           {sent ? "Отправить новые" : "Пригласить в чаты"}
         </Button>
-        </div>
-      }
-    >
-      <p className="text-sm text-muted-foreground">{status}</p>
+      </div>
+      <p className="text-xs text-muted-foreground">{status}</p>
       <ConfirmDialog
         icon={UserMinus}
         tone="destructive"
@@ -173,6 +171,6 @@ export function StaffChatInvites({
         error={error}
         onConfirm={() => void reissue()}
       />
-    </ProfileSection>
+    </div>
   );
 }

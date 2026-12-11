@@ -636,7 +636,7 @@ end $$;
 -- пара от самого раннего гостя без ключа; у стороны — карта заведения, у пары — bothCards,
 -- такие пары первыми; объединение двух карт по-прежнему отклоняется.
 do $$
-declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;o1 uuid;o2 uuid;o3 uuid;h uuid;p1 uuid;x jsonb;r jsonb;n0 integer;b0 integer;begin
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;o1 uuid;o2 uuid;o3 uuid;h uuid;p1 uuid;x jsonb;r jsonb;n0 integer;b0 integer;i integer;begin
  perform pg_temp.as_owner();
  x:=public.crm_guest_phone_matches(va);n0:=(x->>'open')::integer;b0:=(x->>'bothCards')::integer;
  -- Три гостя без ключа с одним номером, владельца номера нет: две пары от самого раннего.
@@ -661,20 +661,30 @@ declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.v
  insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,missing)values(a,va,o3,990073,true);
  insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,turnover,last_check_at)values(a,va,990071,2,8330,'2022-06-05 23:53:36+00');
  x:=public.crm_guest_phone_matches(va);
- if (x->>'bothCards')::integer<>b0+1 then raise exception 'both cards count: %',x->>'bothCards';end if;
  r:=x->'rows'->0;
- if (r->>'bothCards')::boolean is not true or (r->'a'->>'id')::uuid<>o1 or (r->'b'->>'id')::uuid<>o2 then raise exception 'both cards pair not first: %',r;end if;
+ if (r->>'bothCards')::boolean is not true or (r->'a'->>'id')::uuid<>o1 then raise exception 'both cards pair not first: %',r;end if;
+ select e into r from jsonb_array_elements(x->'rows')e where (e->'b'->>'id')::uuid=o2;
  if r->'a'->'qrCard' is distinct from '{"qrId":990071,"checks":2,"turnover":8330,"lastCheckAt":"2022-06-05"}'::jsonb
   and r->'a'->'qrCard' is distinct from '{"qrId":990071,"checks":2,"turnover":8330,"lastCheckAt":"2022-06-06"}'::jsonb then raise exception 'qr card: %',r->'a'->'qrCard';end if;
  if r->'b'->'qrCard' is distinct from '{"qrId":990072,"checks":0,"turnover":0,"lastCheckAt":null}'::jsonb then raise exception 'qr card without stats: %',r->'b'->'qrCard';end if;
+ -- Пропавшая карта не показывается, но объединить нельзя и с ней (как в crm_guest_merge_core).
+ if (x->>'bothCards')::integer<>b0+2 then raise exception 'both cards count with missing card: %',x->>'bothCards';end if;
  select e into r from jsonb_array_elements(x->'rows')e where (e->'b'->>'id')::uuid=o3;
- if (r->>'bothCards')::boolean or r->'b'->'qrCard'<>'null'::jsonb then raise exception 'missing card shown: %',r;end if;
+ if (r->>'bothCards')::boolean is not true or r->'b'->'qrCard'<>'null'::jsonb then raise exception 'missing card pair: %',r;end if;
+ begin perform public.crm_guest_merge(va,o1,o3,gen_random_uuid());raise exception 'merged with missing card';
+ exception when raise_exception then if sqlerrm<>'У обоих гостей есть карта Quick Resto в этом заведении — объединить нельзя' then raise;end if;end;
  -- Объединить две карты нельзя; «Разные люди» по такой паре работает.
  begin perform public.crm_guest_merge(va,o1,o2,gen_random_uuid());raise exception 'merged two cards';
  exception when raise_exception then if sqlerrm<>'У обоих гостей есть карта Quick Resto в этом заведении — объединить нельзя' then raise;end if;end;
  if public.crm_guest_not_duplicate(va,o1,o2) is distinct from '{"changed":true}'::jsonb then raise exception 'orphan not duplicate';end if;
  x:=public.crm_guest_phone_matches(va);
- if pg_temp.has_pair(x,o1,o2) or (x->>'bothCards')::integer<>b0 then raise exception 'orphan not duplicate still shown';end if;
+ if pg_temp.has_pair(x,o1,o2) or (x->>'bothCards')::integer<>b0+1 then raise exception 'orphan not duplicate still shown';end if;
+ -- Предел заглушки без владельца номера: ровно 10 гостей без ключа — пары есть, 11 — нет.
+ for i in 1..10 loop perform pg_temp.mk(jsonb_build_object('name','QA OR десять '||i,'contacts','+79165550081'));end loop;
+ for i in 1..11 loop perform pg_temp.mk(jsonb_build_object('name','QA OR одиннадцать '||i,'contacts','+79165550082'));end loop;
+ x:=public.crm_guest_phone_matches(va);
+ if (select count(*) from jsonb_array_elements(x->'rows')e where e->'a'->'data'->>'name' like 'QA OR десять %')<>9 then raise exception 'ten keyless guests gave no pairs';end if;
+ if exists(select 1 from jsonb_array_elements(x->'rows')e where e->'a'->'data'->>'name' like 'QA OR одиннадцать %') then raise exception 'eleven keyless guests gave pairs';end if;
  if has_function_privilege('authenticated','private.crm_guest_qr_card(uuid,uuid)','execute') or has_function_privilege('anon','private.crm_guest_qr_card(uuid,uuid)','execute') then raise exception 'qr card open';end if;
  raise notice 'PASS: phone pairs without owner and QR cards';
 end $$;

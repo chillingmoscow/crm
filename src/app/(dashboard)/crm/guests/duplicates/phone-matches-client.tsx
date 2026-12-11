@@ -257,10 +257,19 @@ function PairCard({
       {pair.bothCards && (
         <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm sm:px-5">
           <CreditCard className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-          <p className="min-w-0">
-            <span className="font-medium">У обоих карта Quick Resto.</span> Объединить такие карточки нельзя: сравните
-            чеки по картам. Лишнюю карту удалим отдельно, а если это разные люди — отметьте пару.
-          </p>
+          {pair.a.qrCard && pair.b.qrCard ? (
+            <p className="min-w-0">
+              <span className="font-medium">У обоих карта Quick Resto.</span> Объединить такие карточки нельзя: сравните
+              чеки по картам. Лишнюю карту удалим отдельно, а если это разные люди — отметьте пару.
+            </p>
+          ) : (
+            // Условие базы шире, чем видно здесь: карта в другом заведении или уже пропавшая из Quick Resto.
+            <p className="min-w-0">
+              <span className="font-medium">У обоих есть карта Quick Resto.</span> Здесь видны не обе: карта может быть в
+              другом заведении или уже пропасть из Quick Resto. Объединить такие карточки нельзя. Лишнюю карту удалим
+              отдельно, а если это разные люди — отметьте пару.
+            </p>
+          )}
         </div>
       )}
       <div className="grid grid-cols-2 divide-x">

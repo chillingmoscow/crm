@@ -394,16 +394,28 @@ async function isOwner(s: Awaited<ReturnType<typeof scope>>) {
 const NOT_OWNER = "Совпадения телефона разбирает только владелец аккаунта";
 // Пара из базы: проверяем то, на что опирается экран; кривая строка пропускается,
 // а не роняет весь список. Остальные поля гостя — как у списка гостей.
+const qrCardSchema = z.object({
+  qrId: z.number().int().positive(),
+  checks: z.number().int().min(0),
+  turnover: z.number().finite(),
+  lastCheckAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+});
 const matchSideSchema = z
-  .object({ id: z.string().uuid(), data: z.object({}).passthrough(), visits: z.number().int().min(0) })
+  .object({
+    id: z.string().uuid(),
+    data: z.object({}).passthrough(),
+    visits: z.number().int().min(0),
+    // Кривая карта не роняет пару: показываем её как «карты нет».
+    qrCard: qrCardSchema.nullable().catch(null).default(null),
+  })
   .passthrough();
-const matchRowSchema = z.object({ a: matchSideSchema, b: matchSideSchema });
+const matchRowSchema = z.object({ a: matchSideSchema, b: matchSideSchema, bothCards: z.boolean().catch(false) });
 async function loadGuestPhoneMatchesImpl(expectedVenue?: string): Promise<GuestPhoneMatchList> {
   const s = await scope(expectedVenue);
-  if (!(await isOwner(s))) return { venueId: s.venueId, canReview: false, open: 0, rows: [] };
+  if (!(await isOwner(s))) return { venueId: s.venueId, canReview: false, open: 0, bothCards: 0, rows: [] };
   const r = await s.db.rpc("crm_guest_phone_matches", { p_venue: s.venueId });
   if (r.error) throw Error(r.error.message);
-  const data = r.data as { open?: unknown; rows?: unknown };
+  const data = r.data as { open?: unknown; bothCards?: unknown; rows?: unknown };
   const rows = (Array.isArray(data?.rows) ? data.rows : []).flatMap((row) => {
     const p = matchRowSchema.safeParse(row);
     return p.success ? [p.data as unknown as GuestPhoneMatch] : [];
@@ -412,7 +424,10 @@ async function loadGuestPhoneMatchesImpl(expectedVenue?: string): Promise<GuestP
     venueId: s.venueId,
     canReview: true,
     open: typeof data?.open === "number" ? data.open : rows.length,
-    rows: await Promise.all(rows.map(async (p) => ({ a: await photo(s, p.a), b: await photo(s, p.b) }))),
+    bothCards: typeof data?.bothCards === "number" ? data.bothCards : rows.filter((p) => p.bothCards).length,
+    rows: await Promise.all(
+      rows.map(async (p) => ({ a: await photo(s, p.a), b: await photo(s, p.b), bothCards: p.bothCards })),
+    ),
   };
 }
 

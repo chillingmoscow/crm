@@ -1,4 +1,4 @@
--- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465), перенос отметок «Разные люди» при слиянии (475). Всё откатывается.
+-- Слияние карточек гостей и источники гостя (миграция 458), «С нами с» (459), предпочтения из Notion (461), игры в анкете, удаление отметок Notion и слияние без разбора дублей (462), «Совпадения телефона» (465, пары без записанного номера и карты Quick Resto — 523), перенос отметок «Разные люди» при слиянии (475). Всё откатывается.
 -- Запуск из корня репозитория:
 --   docker exec -i supabase_db_crm psql -U postgres -d postgres -v ON_ERROR_STOP=1 < supabase/tests/guest-merge.sql
 begin;
@@ -631,5 +631,51 @@ declare va uuid:=current_setting('test.va')::uuid;a1 uuid;b1 uuid;a2 uuid;b2 uui
  if has_function_privilege('anon','private.crm_guest_phone_pairs(uuid)','execute') or has_function_privilege('authenticated','private.crm_guest_phone_pairs(uuid)','execute') or has_function_privilege('service_role','private.crm_guest_phone_pairs(uuid)','execute') then raise exception 'phone pairs open';end if;
  if has_table_privilege('anon','private.crm_guest_not_duplicates','select') or has_table_privilege('authenticated','private.crm_guest_not_duplicates','select') or has_table_privilege('service_role','private.crm_guest_not_duplicates','select') then raise exception 'not duplicates table open';end if;
  raise notice 'PASS: phone matches';
+end $$;
+-- Пары без записанного номера и карты Quick Resto (523): номер не записан ни у кого —
+-- пара от самого раннего гостя без ключа; у стороны — карта заведения, у пары — bothCards,
+-- такие пары первыми; объединение двух карт по-прежнему отклоняется.
+do $$
+declare a uuid:=current_setting('test.a')::uuid;va uuid:=current_setting('test.va')::uuid;o1 uuid;o2 uuid;o3 uuid;h uuid;p1 uuid;x jsonb;r jsonb;n0 integer;b0 integer;begin
+ perform pg_temp.as_owner();
+ x:=public.crm_guest_phone_matches(va);n0:=(x->>'open')::integer;b0:=(x->>'bothCards')::integer;
+ -- Три гостя без ключа с одним номером, владельца номера нет: две пары от самого раннего.
+ o1:=pg_temp.mk('{"name":"QA OR Гена","contacts":"+7 916 555-00-71"}');
+ update private.crm_guests set created_at=now()-interval '1 day' where id=o1;
+ o2:=pg_temp.mk('{"name":"QA OR Гена 2","contacts":"89165550071"}');
+ o3:=pg_temp.mk('{"name":"QA OR Гена 3","contacts":"+79165550071"}');
+ -- Владелец номера в архиве: пара тоже от гостей без ключа.
+ h:=pg_temp.mk('{"name":"QA OR архив","contacts":"+7 916 555-00-72"}','9165550072');
+ update private.crm_guests set archived_at=now(),phone_key=null where id=h;
+ p1:=pg_temp.mk('{"name":"QA OR Дина","contacts":"+7 916 555-00-72"}');
+ -- В одной транзакции now() одинаков: опору задаём временем создания.
+ update private.crm_guests set created_at=now()-interval '1 day' where id=p1;
+ perform pg_temp.mk('{"name":"QA OR Дина 2","contacts":"8 916 555 00 72"}');
+ x:=public.crm_guest_phone_matches(va);
+ if (x->>'open')::integer<>n0+3 or public.crm_guest_phone_match_count(va)<>n0+3 then raise exception 'orphan pairs count: %',x->>'open';end if;
+ if not pg_temp.has_pair(x,o1,o2) or not pg_temp.has_pair(x,o1,o3) or pg_temp.has_pair(x,o2,o3) then raise exception 'orphan pairs anchor';end if;
+ if not pg_temp.has_pair(x,p1,(select id from private.crm_guests where local_data->>'name'='QA OR Дина 2')) then raise exception 'orphan pair after archived owner';end if;
+ if (x->>'bothCards')::integer<>b0 then raise exception 'both cards without cards';end if;
+ -- Карты Quick Resto у o1 и o2: пара первая, bothCards, данные карты; у o3 карта пропала из Quick Resto — её нет.
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id)values(a,va,o1,990071),(a,va,o2,990072);
+ insert into private.crm_guest_links(account_id,venue_id,guest_id,qr_id,missing)values(a,va,o3,990073,true);
+ insert into private.crm_guest_qr_stats(account_id,venue_id,qr_id,checks,turnover,last_check_at)values(a,va,990071,2,8330,'2022-06-05 23:53:36+00');
+ x:=public.crm_guest_phone_matches(va);
+ if (x->>'bothCards')::integer<>b0+1 then raise exception 'both cards count: %',x->>'bothCards';end if;
+ r:=x->'rows'->0;
+ if (r->>'bothCards')::boolean is not true or (r->'a'->>'id')::uuid<>o1 or (r->'b'->>'id')::uuid<>o2 then raise exception 'both cards pair not first: %',r;end if;
+ if r->'a'->'qrCard' is distinct from '{"qrId":990071,"checks":2,"turnover":8330,"lastCheckAt":"2022-06-05"}'::jsonb
+  and r->'a'->'qrCard' is distinct from '{"qrId":990071,"checks":2,"turnover":8330,"lastCheckAt":"2022-06-06"}'::jsonb then raise exception 'qr card: %',r->'a'->'qrCard';end if;
+ if r->'b'->'qrCard' is distinct from '{"qrId":990072,"checks":0,"turnover":0,"lastCheckAt":null}'::jsonb then raise exception 'qr card without stats: %',r->'b'->'qrCard';end if;
+ select e into r from jsonb_array_elements(x->'rows')e where (e->'b'->>'id')::uuid=o3;
+ if (r->>'bothCards')::boolean or r->'b'->'qrCard'<>'null'::jsonb then raise exception 'missing card shown: %',r;end if;
+ -- Объединить две карты нельзя; «Разные люди» по такой паре работает.
+ begin perform public.crm_guest_merge(va,o1,o2,gen_random_uuid());raise exception 'merged two cards';
+ exception when raise_exception then if sqlerrm<>'У обоих гостей есть карта Quick Resto в этом заведении — объединить нельзя' then raise;end if;end;
+ if public.crm_guest_not_duplicate(va,o1,o2) is distinct from '{"changed":true}'::jsonb then raise exception 'orphan not duplicate';end if;
+ x:=public.crm_guest_phone_matches(va);
+ if pg_temp.has_pair(x,o1,o2) or (x->>'bothCards')::integer<>b0 then raise exception 'orphan not duplicate still shown';end if;
+ if has_function_privilege('authenticated','private.crm_guest_qr_card(uuid,uuid)','execute') or has_function_privilege('anon','private.crm_guest_qr_card(uuid,uuid)','execute') then raise exception 'qr card open';end if;
+ raise notice 'PASS: phone pairs without owner and QR cards';
 end $$;
 rollback;

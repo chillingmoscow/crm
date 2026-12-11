@@ -1,20 +1,22 @@
 "use client";
 import { useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, CheckCheck, Combine, Split } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCheck, Combine, CreditCard, Split } from "lucide-react";
 import { toast } from "sonner";
 import { PageFrame } from "@/components/shared/page-frame";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { TablePageHeader } from "@/components/shared/table";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/ui/empty-state";
 import { EMPTY, forgetPrefetchedGuests, GuestAvatar, guestBirthday } from "@/components/crm/guest-card";
 import { formatDateCell } from "@/lib/format/date";
+import { formatRub } from "@/components/shared/money";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { countRu } from "@/lib/format/plural";
 import { splitContacts } from "@/lib/guests/options";
-import type { GuestPhoneMatch, GuestPhoneMatchList, GuestPhoneMatchSide } from "@/lib/guests/types";
+import type { GuestPhoneMatch, GuestPhoneMatchList, GuestPhoneMatchSide, GuestQrCard } from "@/lib/guests/types";
 import { loadGuestPhoneMatches, markGuestsNotDuplicate, mergeGuests } from "../actions";
 
 const crumbs = [{ label: "CRM" }, { label: "Гости", href: "/crm/guests" }, { label: "Совпадения телефона" }];
@@ -29,7 +31,9 @@ type MergeTarget = { pair: GuestPhoneMatch; keep: GuestPhoneMatchSide; other: Gu
 
 /**
  * «Совпадения телефона»: пары карточек, где у второй тот же номер, что уже записан у
- * первой. По паре — оставить левую или правую карточку (вторая объединяется в неё и
+ * первой (или номер не записан ни у кого — тогда слева самая ранняя карточка). Пары,
+ * где у обоих карта Quick Resto, идут первыми и подсвечены: объединять их нельзя, только
+ * сравнить карты или отметить «Разные люди». По паре — оставить левую или правую карточку (вторая объединяется в неё и
  * уходит в архив) или отметить «Разные люди». После решения список перечитывается
  * серверным действием в состояние, а не `revalidatePath` (CLAUDE.md, «Запись адреса…»).
  */
@@ -107,7 +111,16 @@ export function PhoneMatchesClient({
         // Карточки изменились: предзагруженные «Резервами» при наведении уже старые.
         if (action === "merge") forgetPrefetchedGuests();
         // Решённая пара уходит сразу, свежий список — следом.
-        setList((l) => (l ? { ...l, open: Math.max(0, l.open - 1), rows: l.rows.filter((p) => pairKey(p) !== key) } : l));
+        setList((l) =>
+          l
+            ? {
+                ...l,
+                open: Math.max(0, l.open - 1),
+                bothCards: Math.max(0, l.bothCards - (pair.bothCards ? 1 : 0)),
+                rows: l.rows.filter((p) => pairKey(p) !== key),
+              }
+            : l,
+        );
         toast.success(action === "merge" ? "Карточки объединены" : "Отмечено: разные люди");
         void reload();
         return;
@@ -136,9 +149,16 @@ export function PhoneMatchesClient({
 
   const rows = list?.rows ?? [];
   const open = list?.open ?? 0;
+  const both = list?.bothCards ?? 0;
   const counter =
     list && open > 0
-      ? `Осталось ${countRu(open, "пара", "пары", "пар")}${open > rows.length ? ` · показаны первые ${rows.length}` : ""}`
+      ? [
+          `Осталось ${countRu(open, "пара", "пары", "пар")}`,
+          both > 0 ? `из них с двумя картами Quick Resto — ${both}` : null,
+          open > rows.length ? `показаны первые ${rows.length}` : null,
+        ]
+          .filter(Boolean)
+          .join(", ")
       : undefined;
 
   return (
@@ -229,8 +249,29 @@ function PairCard({
   return (
     <section
       aria-label={`Пара гостей: ${nameOf(pair.a)} и ${nameOf(pair.b)}`}
-      className="min-w-0 max-w-[1088px] overflow-hidden rounded-[14px] border bg-card"
+      className={cn(
+        "min-w-0 max-w-[1088px] overflow-hidden rounded-[14px] border bg-card",
+        pair.bothCards && "border-amber-500/50",
+      )}
     >
+      {pair.bothCards && (
+        <div className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm sm:px-5">
+          <CreditCard className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+          {pair.a.qrCard && pair.b.qrCard ? (
+            <p className="min-w-0">
+              <span className="font-medium">У обоих карта Quick Resto.</span> Объединить такие карточки нельзя: сравните
+              чеки по картам. Лишнюю карту удалим отдельно, а если это разные люди — отметьте пару.
+            </p>
+          ) : (
+            // Условие базы шире, чем видно здесь: карта в другом заведении или уже пропавшая из Quick Resto.
+            <p className="min-w-0">
+              <span className="font-medium">У обоих есть карта Quick Resto.</span> Здесь видны не обе: карта может быть в
+              другом заведении или уже пропасть из Quick Resto. Объединить такие карточки нельзя. Лишнюю карту удалим
+              отдельно, а если это разные люди — отметьте пару.
+            </p>
+          )}
+        </div>
+      )}
       <div className="grid grid-cols-2 divide-x">
         <Side guest={pair.a} />
         <Side guest={pair.b} />
@@ -245,14 +286,19 @@ function PairCard({
       )}
       {/* На телефоне кнопки во всю ширину столбиком: подписи не обрезаются, нажимать удобно. */}
       <footer className="flex flex-col gap-2 border-t px-4 py-4 sm:flex-row sm:flex-wrap sm:px-5">
-        <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={() => onKeep(pair.a, pair.b)}>
-          <ArrowLeft className="size-4" aria-hidden />
-          Оставить слева
-        </Button>
-        <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={() => onKeep(pair.b, pair.a)}>
-          <ArrowRight className="size-4" aria-hidden />
-          Оставить справа
-        </Button>
+        {/* Две карты Quick Resto база объединить не даст — кнопок объединения нет. */}
+        {!pair.bothCards && (
+          <>
+            <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={() => onKeep(pair.a, pair.b)}>
+              <ArrowLeft className="size-4" aria-hidden />
+              Оставить слева
+            </Button>
+            <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={() => onKeep(pair.b, pair.a)}>
+              <ArrowRight className="size-4" aria-hidden />
+              Оставить справа
+            </Button>
+          </>
+        )}
         <Button variant="outline" className="w-full sm:w-auto" disabled={locked} onClick={onDifferent}>
           <Split className="size-4" aria-hidden />
           {busy?.key === pairKey(pair) && busy.action === "keep" ? "Сохраняем…" : "Разные люди"}
@@ -289,6 +335,7 @@ function Side({ guest }: { guest: GuestPhoneMatchSide }) {
         <Fact label="Группа Quick Resto">
           {guest.data.groupTitle ?? (guest.qrId != null ? "Без группы" : EMPTY)}
         </Fact>
+        <Fact label="Карта Quick Resto">{guest.qrCard ? qrCardText(guest.qrCard) : EMPTY}</Fact>
         <Fact label="С нами с">{since ?? EMPTY}</Fact>
         {/* Считаются только резервы (seated/finished): чеки Quick Resto и визиты из Notion сюда не
             входят — подпись «Визиты» вводила бы в заблуждение у гостя с чеками. */}
@@ -298,6 +345,13 @@ function Side({ guest }: { guest: GuestPhoneMatchSide }) {
       </dl>
     </div>
   );
+}
+
+/** «№ 3378, 2 чека на 8 330 ₽, последний 05.06.2022» или «№ 963, чеков не было». */
+function qrCardText(card: GuestQrCard) {
+  if (card.checks === 0) return `№ ${card.qrId}, чеков не было`;
+  const last = card.lastCheckAt ? formatDateCell(card.lastCheckAt) : null;
+  return `№ ${card.qrId}, ${countRu(card.checks, "чек", "чека", "чеков")} на ${formatRub(card.turnover)}${last ? `, последний ${last}` : ""}`;
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {

@@ -69,19 +69,38 @@ export type Guest = {
   data: GuestData;
   photoUrl?: string | null;
 };
-/** Карточка пары в «Совпадениях телефона»: гость и число его резервов, на которые он пришёл (без отменённых; чеки Quick Resto и Notion не считаются). */
-export type GuestPhoneMatchSide = Guest & { visits: number };
+/**
+ * Карта Quick Resto гостя в заведении (миграция 523): номер клиента, учтённые чеки с картой,
+ * их сумма и рабочая дата последнего (`YYYY-MM-DD`, null — чеков не было).
+ */
+export type GuestQrCard = { qrId: number; checks: number; turnover: number; lastCheckAt: string | null };
+/**
+ * Карточка пары в «Совпадениях телефона»: гость, число его резервов, на которые он пришёл
+ * (без отменённых; чеки Quick Resto и Notion не считаются), и карта Quick Resto заведения
+ * (null — карты нет или клиент пропал из Quick Resto).
+ */
+export type GuestPhoneMatchSide = Guest & { visits: number; qrCard: GuestQrCard | null };
 /**
  * Пара карточек с одним телефоном: у `a` номер записан, у `b` тот же номер в контактах,
- * но записан быть не может — он уже у `a`. Пара определяется двумя гостями: её не хранят,
- * а считают заново при каждом чтении.
+ * но записан быть не может — он уже у `a`. Если номер не записан ни у кого, `a` — самая
+ * ранняя из карточек с этим номером (523). Пара определяется двумя гостями: её не хранят,
+ * а считают заново при каждом чтении. `bothCards` — у обоих карта Quick Resto в одном
+ * заведении сети (в том числе пропавшая из Quick Resto): объединить такие карточки нельзя
+ * (то же условие, что в базе), экран их подсвечивает.
  */
-export type GuestPhoneMatch = { a: GuestPhoneMatchSide; b: GuestPhoneMatchSide };
+export type GuestPhoneMatch = { a: GuestPhoneMatchSide; b: GuestPhoneMatchSide; bothCards: boolean };
 /**
- * Пары «Совпадений телефона»: `open` — сколько всего, `rows` — не больше 200 первых.
+ * Пары «Совпадений телефона»: `open` — сколько всего, `bothCards` — из них с двумя картами
+ * Quick Resto (они идут первыми), `rows` — не больше 200 первых.
  * `canReview: false` — не владелец: пар не читали, экран объясняет, что разбор — у владельца.
  */
-export type GuestPhoneMatchList = { venueId: string; canReview: boolean; open: number; rows: GuestPhoneMatch[] };
+export type GuestPhoneMatchList = {
+  venueId: string;
+  canReview: boolean;
+  open: number;
+  bothCards: number;
+  rows: GuestPhoneMatch[];
+};
 /** Откуда пришёл гость: прежние базы и бот; даты — в самом источнике, рабочие даты заведения (`YYYY-MM-DD`, миграция 475: до начала дня — ещё вчера). */
 export type GuestOrigin = {
   source: "glide" | "notion" | "bot";

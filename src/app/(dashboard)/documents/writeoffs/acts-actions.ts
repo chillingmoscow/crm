@@ -16,7 +16,7 @@ import {
 } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
-import { chunk } from "@/lib/supabase/fetch-all";
+import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { mediaUrl } from "@/lib/storage/media";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { masterDepartmentIds, type WriteoffSuggestionRuleVersion } from "@/lib/stock/writeoff-pool-suggestion";
@@ -263,9 +263,12 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
   const read = async <T>(table: string, cols: string, column: string, values: string[]): Promise<T[]> => {
     const out: T[] = [];
     for (const part of chunk(values, 100)) {
-      const r = await admin.from<T[]>(table).select(cols).eq("account_id", s.accountId).in(column, part);
-      if (r.error) throw new Error("Не удалось загрузить акты");
-      out.push(...(r.data ?? []));
+      // Строк у актов много (позиции, фото): постранично, иначе PostgREST обрежет на 1000.
+      out.push(
+        ...(await fetchAllRows<T>(() =>
+          admin.from<T[]>(table).select(cols).eq("account_id", s.accountId).in(column, part),
+        )),
+      );
     }
     return out;
   };

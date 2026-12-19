@@ -405,7 +405,8 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
   };
 }
 
-const ACT_COLUMNS = "id,kind,status,revision,created_by,occurred_at,comment,payer_pool,payer_key,last_error";
+const ACT_COLUMNS =
+  "id,kind,status,revision,created_by,occurred_at,comment,payer_pool,payer_key,last_error,reject_reason";
 
 /** Очередь ответственного: акты, ждущие проведения (и застрявшие в отправке). */
 export async function loadStockActsQueue(venueId: string) {
@@ -441,6 +442,39 @@ export async function loadMyStockActs(venueId: string) {
     if (r.error) throw new Error("Не удалось загрузить акты");
     return loadCards(s, r.data ?? [], false);
   }, "Не удалось загрузить акты");
+}
+
+// ---------------------------------------------------------------------------
+// Форма: причины
+// ---------------------------------------------------------------------------
+
+export type ActFormReasonOption = { externalId: number; title: string; photoRequired: boolean };
+
+/**
+ * Причины для формы: только видимые (не скрытые владельцем), списывающие со склада и не
+ * удалённые в Quick Resto. Читается под RLS (право оформлять или проводить акты).
+ */
+export async function loadActFormOptions(venueId: string) {
+  return actionResult(async (): Promise<{ reasons: ActFormReasonOption[] }> => {
+    const s = await scope(venueId);
+    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    const r = await s.db
+      .from<Array<{ external_id: number | string; title: string; photo_required: boolean }>>("stock_discard_reasons")
+      .select("external_id,title,photo_required")
+      .eq("venue_id", s.venueId)
+      .eq("hidden", false)
+      .eq("withdraw", true)
+      .eq("deleted", false)
+      .order("title");
+    if (r.error) throw new Error("Не удалось загрузить причины списания");
+    return {
+      reasons: (r.data ?? []).map((x) => ({
+        externalId: Number(x.external_id),
+        title: x.title,
+        photoRequired: x.photo_required,
+      })),
+    };
+  }, "Не удалось загрузить причины списания");
 }
 
 // ---------------------------------------------------------------------------

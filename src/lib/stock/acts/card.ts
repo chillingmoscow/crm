@@ -14,11 +14,16 @@ export type StockActCard = {
   comment: string | null;
   lines: Array<{
     id: string;
+    productId: string;
     name: string;
     unitName: string | null;
     quantity: number;
     reason: string | null;
+    /** Внешний id причины Quick Resto (для правки акта). */
+    reasonExternalId: number | null;
     myFault: boolean;
+    /** Фото позиции по порядку: id файла и адрес (для правки акта). */
+    lineFiles: Array<{ fileId: string; url: string }>;
     /** Первое фото позиции (все фото акта — в `photos`). */
     photoUrl: string | null;
     catalogPhotoUrl: string | null;
@@ -31,6 +36,8 @@ export type StockActCard = {
   payer: { pool: PayerPool; key: string | null } | null;
   qrNumbers: string[];
   lastError: string | null;
+  /** Причина отклонения — автор видит «Отклонён: …». */
+  rejectReason: string | null;
 };
 
 export type RawAct = {
@@ -44,6 +51,7 @@ export type RawAct = {
   payer_pool: PayerPool | null;
   payer_key: string | null;
   last_error: string | null;
+  reject_reason?: string | null;
 };
 export type RawLine = {
   id: string;
@@ -135,14 +143,21 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
       occurredAt: act.occurred_at,
       comment: act.comment,
       lines: lines.map((line) => {
-        const own = photos.filter((p) => p.line_id === line.id).sort((a, b) => a.position - b.position)[0];
+        const ownPhotos = photos.filter((p) => p.line_id === line.id).sort((a, b) => a.position - b.position);
+        const own = ownPhotos[0];
         return {
           id: line.id,
+          productId: line.product_id,
           name: line.product_name,
           unitName: line.unit_name,
           quantity: Number(line.quantity),
           reason: reasonTitle(line),
+          reasonExternalId: line.reason_external_id === null ? null : Number(line.reason_external_id),
           myFault: line.my_fault,
+          lineFiles: ownPhotos.flatMap((p) => {
+            const url = photoOf(p);
+            return url ? [{ fileId: p.file_id, url }] : [];
+          }),
           photoUrl: own ? photoOf(own) : null,
           catalogPhotoUrl: src.catalogPhotos.get(line.product_id) ?? null,
           storeBefore: null,
@@ -155,6 +170,7 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
         .filter((d) => !d.deleted && d.qr_number)
         .map((d) => d.qr_number as string),
       lastError: act.last_error,
+      rejectReason: act.reject_reason ?? null,
     };
   });
 }

@@ -14,6 +14,7 @@ import { arrayMove } from "@dnd-kit/sortable";
 import {
   ClipboardList,
   Loader2,
+  PackageMinus,
   RefreshCw,
   SearchX,
   Settings,
@@ -44,6 +45,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsRow } from "@/components/shared/overview-toggle";
+import tabStyle from "@/components/shared/workspace-tabs.module.css";
+import { MyActs } from "@/components/shared/stock-acts/my-acts";
+import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
+import { actStatusView } from "@/lib/stock/acts/form";
+import type { StockActCard } from "@/lib/stock/acts/card";
 import { csvCell } from "@/lib/sales/csv";
 import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -88,8 +96,11 @@ import {
   assignWriteoffPoolBulk,
   type WriteoffData,
 } from "./actions";
+import { loadMyStockActs } from "./acts-actions";
 import { unwrapAction } from "@/lib/actions/result";
 
+type WriteoffsTab = "journal" | "mine";
+type MyActsState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
 
 const definitions = [
   { id: "date", label: "Дата", size: 120, min: 100, visible: true },
@@ -267,6 +278,37 @@ export function WriteoffsClient({
   const canSync =
     data.connected && data.permissions.includes("inventory.sync_quickresto");
   const canSettings = data.permissions.includes("org.manage_venues");
+  // Акты, оформленные в Sheerly: кнопка «Оформить списание» и вкладка «Мои акты».
+  const canCreateActs = data.permissions.includes("stock.create_acts");
+  const [tab, setTab] = useState<WriteoffsTab>(() =>
+    canCreateActs && params.get("tab") === "mine" ? "mine" : "journal",
+  );
+  const [myActs, setMyActs] = useState<StockActCard[] | null>(null);
+  const [myActsState, setMyActsState] = useState<MyActsState>({ kind: "loading" });
+  // После действия «Мои акты» перечитываются серверным действием (CLAUDE.md, «Запись адреса…»).
+  const reloadMyActs = useCallback(async () => {
+    setMyActsState((s) => (s.kind === "error" ? { kind: "loading" } : s));
+    try {
+      setMyActs(unwrapAction(await loadMyStockActs(initial.venueId)));
+      setMyActsState({ kind: "ready" });
+    } catch (e) {
+      setMyActsState({
+        kind: "error",
+        message: e instanceof Error ? e.message : "Не удалось загрузить акты",
+      });
+    }
+  }, [initial.venueId]);
+  useEffect(() => {
+    if (tab === "mine" && myActs === null) void reloadMyActs();
+  }, [tab, myActs, reloadMyActs]);
+  const actSheet = useStockActSheet({
+    venueId: initial.venueId,
+    onSaved: async () => {
+      setTab("mine");
+      await reloadMyActs();
+    },
+  });
+  const myActsCount = myActs?.filter((a) => actStatusView(a.status) !== null).length;
   const poolOf = useMemo(() => poolView(data), [data]);
   const allRows = useMemo(
     () => writeoffRows(data.documents, poolOf),
@@ -685,119 +727,135 @@ export function WriteoffsClient({
   const sum = writeoffTotal(rows),
     types = [...new Set(allRows.map((r) => r.kind))].sort();
 
+  const createActButton = canCreateActs ? (
+    <Button size="sm" onClick={actSheet.openNew}>
+      <PackageMinus />
+      Оформить списание
+    </Button>
+  ) : null;
+  const journal = tab === "journal";
   const header = (
     <TablePageHeader
       title="Списания"
       count={
-        hasFilters || searching
-          ? `${rows.length} из ${monthRows.length}`
-          : monthRows.length
+        !journal
+          ? undefined
+          : hasFilters || searching
+            ? `${rows.length} из ${monthRows.length}`
+            : monthRows.length
       }
       period={
-        <PeriodStepper
-          previous="Предыдущий месяц"
-          next="Следующий месяц"
-          previousDisabled={month <= MIN_MONTH}
-          nextDisabled={month >= maxMonth}
-          onPrevious={() => changeMonth(shiftMonth(month, -1))}
-          onNext={() => changeMonth(shiftMonth(month, 1))}
-        >
-          <MonthPicker
-            variant="period"
-            prefix=""
-            ariaLabel="Месяц списаний"
-            value={month}
-            min={MIN_MONTH}
-            max={maxMonth}
-            onChange={changeMonth}
-          />
-        </PeriodStepper>
+        journal ? (
+          <PeriodStepper
+            previous="Предыдущий месяц"
+            next="Следующий месяц"
+            previousDisabled={month <= MIN_MONTH}
+            nextDisabled={month >= maxMonth}
+            onPrevious={() => changeMonth(shiftMonth(month, -1))}
+            onNext={() => changeMonth(shiftMonth(month, 1))}
+          >
+            <MonthPicker
+              variant="period"
+              prefix=""
+              ariaLabel="Месяц списаний"
+              value={month}
+              min={MIN_MONTH}
+              max={maxMonth}
+              onChange={changeMonth}
+            />
+          </PeriodStepper>
+        ) : undefined
       }
       actions={
-        <TableControls
-          search={{
-            value: st.search,
-            onChange: (v) => {
-              st.setSearch(v);
-              firstPage();
-            },
-            open: st.searchOpen,
-            onOpenChange: st.setSearchOpen,
-            placeholder: "Акт, товар или сотрудник",
-          }}
-          filters={{
-            active: hasFilters,
-            onClick: () => setFiltersOpen((v) => !v),
-          }}
-          sort={{
-            active: st.sorting.length > 0,
-            content: (
-              <TableSortPicker
-                sorting={st.sorting}
-                onChange={changeSorting}
-                fields={[...sortable]}
-                labels={labels}
-              />
-            ),
-          }}
-          columns={{
-            content: (
-              <TableColumnManager
-                columns={st.columnOrder.flatMap((id) => {
-                  const c = table.getColumn(id);
-                  return c
-                    ? [
-                        {
-                          id,
-                          label: labels[id],
-                          visible: c.getIsVisible(),
-                          canHide: c.getCanHide(),
-                        },
-                      ]
-                    : [];
-                })}
-                onVisibilityChange={(id, v) =>
-                  table.getColumn(id)?.toggleVisibility(v)
-                }
-                onMoveColumn={(a, b) =>
-                  st.setColumnOrder((o) =>
-                    arrayMove(o, o.indexOf(a), o.indexOf(b)),
-                  )
-                }
-                onReset={st.resetColumns}
-              />
-            ),
-          }}
-          exportAction={{
-            label: "Экспорт CSV",
-            onClick: () => void download(),
-            disabled: !rows.length,
-            loading: exporting,
-          }}
-          secondaryActions={
-            <>
-              {canSync && (
-                <TableIconButton
-                  label="Обновить из Quick Resto"
-                  disabled={busy || pending}
-                  onClick={() => void refresh()}
-                >
-                  <RefreshCw className={cn(busy && "animate-spin")} />
-                </TableIconButton>
-              )}
-              {canSettings && (
-                <TableIconButton
-                  label="Настройки списаний"
-                  onClick={() =>
-                    router.push(`/org/venues/${data.venueId}?tab=inventory`)
+        journal ? (
+          <TableControls
+            primaryActions={createActButton}
+            search={{
+              value: st.search,
+              onChange: (v) => {
+                st.setSearch(v);
+                firstPage();
+              },
+              open: st.searchOpen,
+              onOpenChange: st.setSearchOpen,
+              placeholder: "Акт, товар или сотрудник",
+            }}
+            filters={{
+              active: hasFilters,
+              onClick: () => setFiltersOpen((v) => !v),
+            }}
+            sort={{
+              active: st.sorting.length > 0,
+              content: (
+                <TableSortPicker
+                  sorting={st.sorting}
+                  onChange={changeSorting}
+                  fields={[...sortable]}
+                  labels={labels}
+                />
+              ),
+            }}
+            columns={{
+              content: (
+                <TableColumnManager
+                  columns={st.columnOrder.flatMap((id) => {
+                    const c = table.getColumn(id);
+                    return c
+                      ? [
+                          {
+                            id,
+                            label: labels[id],
+                            visible: c.getIsVisible(),
+                            canHide: c.getCanHide(),
+                          },
+                        ]
+                      : [];
+                  })}
+                  onVisibilityChange={(id, v) =>
+                    table.getColumn(id)?.toggleVisibility(v)
                   }
-                >
-                  <Settings />
-                </TableIconButton>
-              )}
-            </>
-          }
-        />
+                  onMoveColumn={(a, b) =>
+                    st.setColumnOrder((o) =>
+                      arrayMove(o, o.indexOf(a), o.indexOf(b)),
+                    )
+                  }
+                  onReset={st.resetColumns}
+                />
+              ),
+            }}
+            exportAction={{
+              label: "Экспорт CSV",
+              onClick: () => void download(),
+              disabled: !rows.length,
+              loading: exporting,
+            }}
+            secondaryActions={
+              <>
+                {canSync && (
+                  <TableIconButton
+                    label="Обновить из Quick Resto"
+                    disabled={busy || pending}
+                    onClick={() => void refresh()}
+                  >
+                    <RefreshCw className={cn(busy && "animate-spin")} />
+                  </TableIconButton>
+                )}
+                {canSettings && (
+                  <TableIconButton
+                    label="Настройки списаний"
+                    onClick={() =>
+                      router.push(`/org/venues/${data.venueId}?tab=inventory`)
+                    }
+                  >
+                    <Settings />
+                  </TableIconButton>
+                )}
+              </>
+            }
+          />
+        ) : (
+          createActButton
+        )
       }
     />
   );
@@ -1092,8 +1150,46 @@ export function WriteoffsClient({
     >
       <Breadcrumbs items={[{ label: "Документы" }, { label: "Списания" }]} />
       {header}
-      {conditions}
-      {body}
+      {canCreateActs ? (
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v as WriteoffsTab);
+            setRowSelection({});
+          }}
+          className={tabStyle.tabs}
+        >
+          <TabsRow
+            tabs={
+              <TabsList aria-label="Списания">
+                <TabsTrigger value="journal">Журнал</TabsTrigger>
+                <TabsTrigger value="mine">
+                  Мои акты{myActsCount ? ` (${myActsCount})` : ""}
+                </TabsTrigger>
+              </TabsList>
+            }
+          />
+          <TabsContent value="journal" className="!mt-0 space-y-4">
+            {conditions}
+            {body}
+          </TabsContent>
+          <TabsContent value="mine" className="!mt-0">
+            <MyActs
+              acts={myActs ?? []}
+              state={myActs === null && myActsState.kind === "ready" ? { kind: "loading" } : myActsState}
+              onRetryLoad={() => void reloadMyActs()}
+              onEdit={actSheet.openEdit}
+              onChanged={reloadMyActs}
+            />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <>
+          {conditions}
+          {body}
+        </>
+      )}
+      {actSheet.sheet}
       {shownDetail && (
         <WriteoffDrawer
           key={shownDetail.id}

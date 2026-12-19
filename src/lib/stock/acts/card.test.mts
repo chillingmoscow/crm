@@ -41,6 +41,15 @@ test("карточка: порядок позиций и фото, номера 
   assert.deepEqual(card.qrNumbers, ["АС-1"]);
   assert.equal(card.author.name, "Иван Петров");
   assert.equal(card.payer, null);
+  assert.equal(card.lines[0].productId, "pl1");
+  assert.equal(card.lines[0].reasonExternalId, 10);
+  assert.deepEqual(card.lines[0].lineFiles, [{ fileId: "f1a", url: "/m/1a" }, { fileId: "f1b", url: "/m/1b" }]);
+  assert.equal(card.rejectReason, null);
+});
+
+test("причина отклонения попадает в карточку", () => {
+  const [card] = buildStockActCards(sources({ acts: [{ ...act, status: "rejected", reject_reason: "Не то фото" }] }));
+  assert.equal(card.rejectReason, "Не то фото");
 });
 
 test("подсказка плательщика: без правил пусто, с правилами — по причине", () => {

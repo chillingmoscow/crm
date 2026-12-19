@@ -104,7 +104,12 @@ export default async function DashboardPage({
 
   return (
     <PageFrame className="flex flex-col gap-6">
-      <HomeHeader greeting={greeting} date={date} compare={showWeek ? mode : null} />
+      <HomeHeader
+        greeting={greeting}
+        date={date}
+        compare={showWeek ? mode : null}
+        canWriteOff={perms.has("stock.create_acts")}
+      />
 
       <Suspense fallback={null}>
         <MyTodoBlock />

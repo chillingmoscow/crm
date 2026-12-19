@@ -10,10 +10,11 @@ import type { HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
 import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { lateNeedsChoice } from "@/lib/hall/status";
+import { reopenQuestion } from "@/lib/hall/status-choices";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
-import { cashSplit, reservationCommand, unseatReservation } from "./hall-actions";
+import { cashSplit, reopenReservation, reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { SeatedResult } from "./seat-popover";
 import { firstName, partyName } from "./table-card";
@@ -356,29 +357,28 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   }, [confirm, track, hall]);
 
   /**
-   * «Ещё не пришли»: «Пришли» нажали по ошибке — резерв снова ждёт гостей, приход и опоздание
-   * стираются (`crm_reservation_unseat`). Без отмены резерва и без пятиминутного окна «Отменить».
+   * Шаг назад из выпадашки статуса (`crm_reservation_reopen`): сидят → ждём («Пришли» по ошибке),
+   * ушли → сидят, отменён / не пришли → ждём. В любое время сегодня, не только своё действие за
+   * 5 минут, как «Отменить» в уведомлении. Перед шагом — подтверждение.
    */
-  const notArrived = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+  const reopen = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+    const target = r.state === "finished" ? "seated" : "booked";
     if (inFlight.current.has(r.id) || cashierAsking.current) return false;
     cashierAsking.current = true;
-    const ok = await confirm({
-      tone: "warning", title: "Гости ещё не пришли?",
-      description: `Резерв снова будет ждать гостей, ${tables.length > 1 ? `столы ${tables.map((t) => t.code).join(", ")} останутся` : `стол ${tables[0]?.code ?? ""} останется`} за ним. Отметка прихода и опоздание сотрутся.`,
-      confirmLabel: "Ещё не пришли",
-    });
+    const q = reopenQuestion(r.state, tables.map((t) => t.code));
+    const ok = await confirm({ tone: "warning", ...q });
     cashierAsking.current = false;
     if (!ok) return false;
     track(r.id, true);
-    const key = `unseat:${r.id}:${r.revision}`;
+    const key = `reopen:${r.id}:${r.revision}:${target}`;
     try {
-      await hall.apply(await unseatReservation(r.id, r.revision, requestFor(key)));
+      await hall.apply(await reopenReservation(r.id, r.revision, target, requestFor(key)));
       forget(key);
       if (tables[0]) hall.flashTable(tables[0].id);
-      toast.success("Резерв снова ждёт гостей");
+      toast.success(target === "seated" ? `${firstName(r.guest)} снова за ${tablesText(tables)}` : "Резерв снова ждёт гостей");
       return true;
     } catch (e) {
-      const text = errorText(e, "Не удалось вернуть резерв в «Ждём»");
+      const text = errorText(e, "Не удалось исправить статус резерва");
       if (onError) onError(text);
       else toast.error(text);
       return false;
@@ -388,7 +388,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   }, [confirm, track, hall, requestFor, forget]);
 
   return {
-    arriving, arrive, lateAsk, finish, otherGuests, notArrived, undo, requestFor, forget,
+    arriving, arrive, lateAsk, finish, otherGuests, reopen, undo, requestFor, forget,
     cashierDialog: createElement(Fragment, null, cashierDialog, sameParty.dialog),
   };
 }

@@ -21,14 +21,6 @@ export function canSwap(r: SwapRow): boolean {
   return (r.state === "booked" || r.state === "seated") && !r.carriedFrom && r.tableIds.length > 0;
 }
 
-/**
- * «Ещё не пришли» — откат ошибочного «Пришли» (`crm_reservation_unseat`): сидящие по резерву
- * (не посадка без резерва), приход отметил человек — приход по кассе откатывает «Это другие гости».
- */
-export function canUnseat(r: SwapRow & Pick<HallReservation, "cash">): boolean {
-  return r.state === "seated" && r.channel !== "walk_in" && !r.carriedFrom && r.cash?.kind !== "arrival";
-}
-
 /** «Поменять: 3 ↔ 5, 6». */
 export function swapLabel(mine: readonly string[], theirs: readonly string[]): string {
   return `Поменять: ${mine.join(", ")} ↔ ${theirs.join(", ")}`;

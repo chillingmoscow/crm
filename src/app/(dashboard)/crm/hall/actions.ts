@@ -468,19 +468,22 @@ export async function swapReservations(
 }
 
 /**
- * «Ещё не пришли»: «Пришли» нажали по ошибке — резерв снова ждёт гостей
- * (`crm_reservation_unseat`, миграция 524).
+ * Исправление статуса в карточке резерва — шаг назад (`crm_reservation_reopen`, миграция 524):
+ * сидят → ждём, ушли → сидят, отменён / не пришли → ждём. `state` — куда возвращаем: база сверяет
+ * его с текущим статусом и откажет, если резерв тем временем изменили.
  */
-export async function unseatReservation(id: string, revision: number, request: string): Promise<ActionResult<{ id: string; revision: number }>> {
+export async function reopenReservation(
+  id: string, revision: number, state: "booked" | "seated", request: string,
+): Promise<ActionResult<{ id: string; revision: number }>> {
   return actionResult(async () => {
     const { supabase, venueId } = await activeVenue();
-    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_unseat", {
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_reopen", {
       p_venue: venueId, p_id: z.string().uuid().parse(id), p_revision: z.number().int().parse(revision),
-      p_request: z.string().uuid("Повторите действие").parse(request),
+      p_state: z.enum(["booked", "seated"]).parse(state), p_request: z.string().uuid("Повторите действие").parse(request),
     });
     if (error) throw new Error(error.message);
     return z.object({ id: z.string(), revision: z.number() }).parse(data);
-  }, "Не удалось вернуть резерв в «Ждём»");
+  }, "Не удалось исправить статус резерва");
 }
 
 /**

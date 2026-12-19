@@ -91,8 +91,8 @@ export function TablesView() {
   // Подсветка стола — общая (`hall.flashTable`): её ставят и действия из мини-карточки.
   const highlight = hall.flashTable;
 
-  const { arriving, arrive, finish, otherGuests, notArrived, lateAsk, undo, cashierDialog } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish, otherGuests, notArrived });
+  const { arriving, arrive, finish, otherGuests, lateAsk, undo, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests });
   /** Все столы резерва (у мероприятия их несколько), стол карточки — первым: его подсвечивают. */
   const tablesOf = (r: { tableIds: string[] }, t: HallTable) =>
     [t, ...day.tables.filter((x) => x.id !== t.id && r.tableIds.includes(x.id))];

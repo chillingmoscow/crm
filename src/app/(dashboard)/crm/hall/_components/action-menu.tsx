@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { ArrowLeftRight, Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, ReceiptText, Trash2, Undo2, UserX } from "lucide-react";
+import { ArrowLeftRight, Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
 import type { TableRowMenuAction } from "@/components/shared/table";
 import {
   DropdownMenu,
@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { shiftDayMinutes } from "@/lib/hall/booking";
 import { otherGuestsChoices } from "@/lib/hall/cash-seating";
-import { canUnseat } from "@/lib/hall/swap";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall, type ReservationIntent } from "./hall-context";
@@ -24,11 +23,10 @@ import { useHall, type ReservationIntent } from "./hall-context";
  * (`selectReservation(id, intent)`): правка, пересадка, продление, подтверждение
  * неявки или отмены — там же, где эти действия с кнопок.
  */
-export function useReservationMenu({ arrive, finish, otherGuests, notArrived }: {
+export function useReservationMenu({ arrive, finish, otherGuests }: {
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   finish: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   otherGuests: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
-  notArrived: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
 }) {
   const { day, today, nowMin, openSplit, selectReservation, runOnDay, canDelete, removeReservation } = useHall();
   /**
@@ -68,10 +66,8 @@ export function useReservationMenu({ arrive, finish, otherGuests, notArrived }: 
         { label: "Пересадить", icon: <MoveRight />, onSelect: open("move") },
         { label: "Поменять столами", icon: <ArrowLeftRight />, onSelect: open("swap") },
         { label: "Продлить", icon: <Clock />, onSelect: open("extend") },
+        { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },
       );
-      // «Пришли» нажали по ошибке — резерв снова ждёт (сегодня; приход по кассе — «Это другие гости»).
-      if (isToday && canUnseat(r)) items.push({ label: "Ещё не пришли", icon: <Undo2 />, onSelect: act((rr, tt) => void notArrived(rr, tt)) });
-      items.push({ label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true });
     }
     // «Это другие гости» (только сегодня): приход, отмеченный кассой, — резерв назад в «Ждём»;
     // у компании с несколькими чеками (или рядом с ничьим) — отделить часть чеков.
@@ -90,7 +86,7 @@ export function useReservationMenu({ arrive, finish, otherGuests, notArrived }: 
       items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
     }
     return items;
-  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, otherGuests, notArrived, canDelete, removeReservation, openSplit, day.openOrders, day.dayStartHour]);
+  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, otherGuests, canDelete, removeReservation, openSplit, day.openOrders, day.dayStartHour]);
 }
 
 /** Действия свободного стола: «Разместить» (сегодня) и «Резерв». */

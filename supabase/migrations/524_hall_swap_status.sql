@@ -1,13 +1,13 @@
--- 524. «Резервы»: «Поменять столами» и «Ещё не пришли».
+-- 524. «Резервы»: «Поменять столами» и исправление статуса в карточке резерва.
 -- «Поменять столами» — два резерва одного дня («ждём» или «сидят») меняются столами одной
 -- командой: по отдельности это две пересадки, и первая упёрлась бы в стол второго.
--- «Ещё не пришли» — «Пришли» нажали по ошибке: резерв снова ждёт гостей, без отмены резерва и
--- без пятиминутного окна «Отменить» (то — только своё последнее действие).
+-- Исправление статуса — шаг назад в любое время сегодня: сидят → ждём («Пришли» по ошибке),
+-- ушли → сидят, отменён / не пришли → ждём; без пятиминутного окна «Отменить».
 -- Команду резерва (crm_reservation_command) миграция не трогает: обе — отдельные функции.
 --
 -- Прод: под supabase_admin (функции резервов принадлежат ему), без psql -1 — свои begin/commit:
---   psql -U supabase_admin -v ON_ERROR_STOP=1 -f 524_hall_swap_unseat.sql
--- затем insert into supabase_migrations.schema_migrations(version,name) values('524','hall_swap_unseat');
+--   psql -U supabase_admin -v ON_ERROR_STOP=1 -f 524_hall_swap_status.sql
+-- затем insert into supabase_migrations.schema_migrations(version,name) values('524','hall_swap_status');
 -- Порядок выкатки: сначала миграция, потом приложение (старый экран новых функций не зовёт).
 
 begin;
@@ -127,21 +127,27 @@ exception when exclusion_violation then
  raise exception 'Стол уже занят в это время другим резервом. Обновите зал';
 end $$;
 
--- «Ещё не пришли»: «Пришли» нажали по ошибке — резерв снова ждёт гостей (приход и опоздание
--- стираются). Только сегодня, только приход, отмеченный человеком (по кассе — «Это другие
--- гости»), не посадка без резерва. Чеки кассы, привязанные к резерву, отвязываются и достанутся
--- отдельной посадке при следующем опросе (по ним резерв сам не отметится — 512,
--- crm_hall_unseated_no); оплаченный чек — гости приходили, вернуть нельзя.
-create function public.crm_reservation_unseat(p_venue uuid,p_id uuid,p_revision integer,p_request uuid) returns jsonb
+-- Исправление статуса в карточке резерва — шаг назад, без пятиминутного окна «Отменить» (то —
+-- только своё последнее действие). p_state — куда возвращаем, он однозначен по текущему:
+--   сидят → ждём («Пришли» нажали по ошибке): сегодня, приход отметил человек (по кассе —
+--     «Это другие гости»), не посадка без резерва; оплаченный чек — гости приходили. Открытые
+--     чеки отвязываются и достанутся отдельной посадке при следующем опросе (по ним резерв сам
+--     не отметится — 512, crm_hall_unseated_no);
+--   ушли → сидят (стол закрыли рано): сегодня; оплаченные чеки забывает 512 (crm_hall_reseated);
+--   отменён / не пришли → ждём: сегодня или позже, право отмены резервов; стол, который за это
+--     время занял другой резерв, — отказ с его именем.
+-- Право: шаг назад от отмены и неявки — как у них (crm.cancel_reservation), остальное — менять
+-- резервы. Журнал — reverted с тем, что вернули (фразы — src/lib/audit/crm-hall-text.ts).
+create function public.crm_reservation_reopen(p_venue uuid,p_id uuid,p_revision integer,p_state text,p_request uuid) returns jsonb
 language plpgsql security definer set search_path=public,pg_catalog as $$
 declare
  a uuid;uid uuid:=auth.uid();tz text;dsh integer;today date;hash text;prior private.crm_reservation_requests;
- r public.reservations;bf public.reservations;tid uuid;msg text;result jsonb;
+ r public.reservations;bf public.reservations;tid uuid;msg text;result jsonb;back text;undone text;
 begin
- if p_request is null or p_id is null then raise exception 'Проверьте действие с резервом';end if;
- a:=private.crm_hall_access(p_venue,'crm.manage_reservations');
+ if p_request is null or p_id is null or p_state is null then raise exception 'Проверьте действие с резервом';end if;
+ a:=private.crm_hall_access(p_venue,'crm.view_reservations');
  if not private.crm_hall_device_allowed(p_venue) then raise exception 'Резервы меняются только с рабочей станции заведения';end if;
- hash:=md5(jsonb_build_object('action','unseat','id',p_id,'revision',p_revision)::text);
+ hash:=md5(jsonb_build_object('action','reopen','id',p_id,'revision',p_revision,'state',p_state)::text);
  perform pg_advisory_xact_lock(hashtextextended('crm-reservation-request:'||p_request,0));
  select * into prior from private.crm_reservation_requests where id=p_request;
  if found then
@@ -154,40 +160,54 @@ begin
  select * into r from public.reservations where id=p_id and account_id=a and venue_id=p_venue for update;
  if not found or r.voided then raise exception 'Резерв недоступен. Обновите зал';end if;
  if r.revision is distinct from p_revision then raise exception 'Резерв уже изменился. Обновите зал';end if;
- if r.state<>'seated' then raise exception 'Гости уже не сидят. Обновите зал';end if;
- if r.channel='walk_in' then raise exception 'Это посадка без резерва: ждать по ней некого — закройте стол или удалите посадку';end if;
- if r.business_date<>today then raise exception 'Вернуть в «Ждём» можно только резерв сегодняшнего дня';end if;
- if exists(select 1 from private.crm_cash_records k where k.reservation_id=r.id and k.kind='arrival') then
-  raise exception 'Приход отметила касса — нажмите «Это другие гости»';end if;
- -- Чек, которого на кассе уже нет (рассчитались), — гости приходили.
- if exists(select 1 from private.crm_reservation_orders l where l.reservation_id=r.id
-   and not exists(select 1 from public.venue_table_orders o where o.venue_id=l.venue_id and o.table_id=l.table_id and o.opened_at=l.opened_at)) then
-  raise exception 'По резерву уже рассчитались на кассе — гости приходили';end if;
+ back:=case r.state when 'seated' then 'booked' when 'finished' then 'seated' when 'cancelled' then 'booked' when 'no_show' then 'booked' end;
+ if back is distinct from p_state then raise exception 'Резерв уже в другом состоянии. Обновите зал';end if;
+ undone:=case r.state when 'seated' then 'seat' when 'finished' then 'finish' when 'cancelled' then 'cancel' else 'no_show' end;
+ if not public.has_permission(case when r.state in('cancelled','no_show') then 'crm.cancel_reservation' else 'crm.manage_reservations' end) then
+  raise exception '%',case when r.state in('cancelled','no_show') then 'Нет права отменять резервы' else 'Нет права менять резервы' end;
+ end if;
+ if r.state in('seated','finished') and r.business_date<>today then raise exception 'Исправить так можно только резерв сегодняшнего дня';end if;
+ if r.state in('cancelled','no_show') and r.business_date<today then raise exception 'Этот день уже прошёл — резерв не вернуть';end if;
+ if r.state='seated' then
+  if r.channel='walk_in' then raise exception 'Это посадка без резерва: ждать по ней некого — закройте стол или удалите посадку';end if;
+  if exists(select 1 from private.crm_cash_records k where k.reservation_id=r.id and k.kind='arrival') then
+   raise exception 'Приход отметила касса — нажмите «Это другие гости»';end if;
+  -- Чек, которого на кассе уже нет (рассчитались), — гости приходили.
+  if exists(select 1 from private.crm_reservation_orders l where l.reservation_id=r.id
+    and not exists(select 1 from public.venue_table_orders o where o.venue_id=l.venue_id and o.table_id=l.table_id and o.opened_at=l.opened_at)) then
+   raise exception 'По резерву уже рассчитались на кассе — гости приходили';end if;
+ end if;
  for tid in select x.table_id from public.reservation_tables x where x.reservation_id=r.id and x.released_at is null order by x.table_id loop
   perform pg_advisory_xact_lock(hashtextextended('crm-hall-table:'||tid::text,0));
  end loop;
  bf:=r;
- -- Гости не приходили: пересадок не было — прежние столы из истории убираются, текущие
- -- держат стол с начала резерва.
- delete from public.reservation_tables where reservation_id=r.id and released_at is not null;
- update public.reservation_tables set since=null where reservation_id=r.id and released_at is null and since is not null;
- delete from private.crm_reservation_orders where reservation_id=r.id;
- update public.reservations set state='booked',arrived_at=null,late_min=null,revision=revision+1,updated_at=now() where id=r.id returning * into r;
+ if r.state='seated' then
+  -- Гости не приходили: пересадок не было — прежние столы из истории убираются, текущие
+  -- держат стол с начала резерва.
+  delete from public.reservation_tables where reservation_id=r.id and released_at is not null;
+  update public.reservation_tables set since=null where reservation_id=r.id and released_at is null and since is not null;
+  delete from private.crm_reservation_orders where reservation_id=r.id;
+  update public.reservations set state='booked',arrived_at=null,late_min=null,revision=revision+1,updated_at=now() where id=r.id returning * into r;
+ elsif r.state='finished' then
+  update public.reservations set state='seated',finished_at=null,auto_finished=false,revision=revision+1,updated_at=now() where id=r.id returning * into r;
+ else
+  update public.reservations set state='booked',cash_resolved=false,revision=revision+1,updated_at=now() where id=r.id returning * into r;
+ end if;
  perform private.crm_hall_periods_sync(r.id);
- -- Тост «Отменить» после «Пришли» больше не действует.
- update private.crm_reservation_requests set reverted_at=now() where reservation_id=r.id and action='seat' and reverted_at is null;
+ -- Тост «Отменить» того действия больше не действует.
+ update private.crm_reservation_requests set reverted_at=now() where reservation_id=r.id and action=undone and reverted_at is null;
  insert into public.audit_logs(account_id,venue_id,user_id,action_code,entity_type,entity_id,details)
-  values(a,p_venue,uid,'crm.reservation.reverted','reservation',r.id,jsonb_build_object('revision',r.revision,'action','unseat',
+  values(a,p_venue,uid,'crm.reservation.reverted','reservation',r.id,jsonb_build_object('revision',r.revision,'action','reopen',
    'tables',(select coalesce(jsonb_agg(t.code order by t.sort_order,t.code),'[]') from public.reservation_tables x join public.venue_tables t on t.id=x.table_id
      where x.reservation_id=r.id and x.released_at is null),
    'state',r.state,'date',r.business_date,
    'start',to_char(r.starts_at at time zone tz,'HH24:MI'),'end',to_char((r.starts_at+make_interval(mins=>r.duration_min)) at time zone tz,'HH24:MI'),
-   'arrived',to_char(bf.arrived_at at time zone tz,'HH24:MI'),
    'guest',(select private.crm_guest_name(g,p_venue) from private.crm_guests g where g.id=r.guest_id),
-   'reverted','seat','notArrived',true));
- result:=jsonb_build_object('id',r.id,'revision',r.revision);
+   'reverted',undone,'corrected',true)
+   ||case when undone='seat' then jsonb_build_object('notArrived',true,'arrived',to_char(bf.arrived_at at time zone tz,'HH24:MI')) else '{}' end);
+ result:=jsonb_build_object('id',r.id,'revision',r.revision,'state',r.state);
  insert into private.crm_reservation_requests(id,account_id,venue_id,actor_id,action,reservation_id,input_hash,result,before_state)
-  values(p_request,a,p_venue,uid,'unseat',r.id,hash,result,to_jsonb(bf));
+  values(p_request,a,p_venue,uid,'reopen',r.id,hash,result,to_jsonb(bf));
  return result;
 exception when exclusion_violation then
  select private.crm_hall_tables_conflict(p_venue,r.id,array_agg(x.table_id),'booked',r.starts_at,r.duration_min,null,null,false,tz) into msg
@@ -195,11 +215,11 @@ exception when exclusion_violation then
  raise exception '%',coalesce(msg,'Стол на это время уже занят другим резервом');
 end $$;
 
-revoke all on function public.crm_reservation_swap(uuid,uuid,integer,uuid,integer,uuid),public.crm_reservation_unseat(uuid,uuid,integer,uuid) from public,anon,service_role;
-grant execute on function public.crm_reservation_swap(uuid,uuid,integer,uuid,integer,uuid),public.crm_reservation_unseat(uuid,uuid,integer,uuid) to authenticated;
+revoke all on function public.crm_reservation_swap(uuid,uuid,integer,uuid,integer,uuid),public.crm_reservation_reopen(uuid,uuid,integer,text,uuid) from public,anon,service_role;
+grant execute on function public.crm_reservation_swap(uuid,uuid,integer,uuid,integer,uuid),public.crm_reservation_reopen(uuid,uuid,integer,text,uuid) to authenticated;
 
 do $$declare f text;begin
- foreach f in array array['public.crm_reservation_swap(uuid,uuid,integer,uuid,integer,uuid)','public.crm_reservation_unseat(uuid,uuid,integer,uuid)'] loop
+ foreach f in array array['public.crm_reservation_swap(uuid,uuid,integer,uuid,integer,uuid)','public.crm_reservation_reopen(uuid,uuid,integer,text,uuid)'] loop
   if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then raise exception 'Права на % не применились',f;end if;
  end loop;
  if has_function_privilege('authenticated','private.crm_reservation_swap_audit(public.reservations,public.reservations,uuid[],public.reservations,text)','execute') then

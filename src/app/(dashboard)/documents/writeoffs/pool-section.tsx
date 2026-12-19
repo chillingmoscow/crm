@@ -13,7 +13,7 @@ import {
   type WriteoffPoolAssignment,
 } from "@/lib/stock/writeoff-pools";
 import type { WriteoffPoolSuggestion } from "@/lib/stock/writeoff-pool-suggestion";
-import type { WriteoffData } from "./actions";
+import type { WriteoffData, WriteoffPoolTargets } from "./actions";
 
 type Pool = WriteoffPoolAssignment["pool"];
 export const poolNames: Record<Pool, string> = {
@@ -119,13 +119,6 @@ export function PoolSection({
   const rubles = writeoffChargeRubles(doc.payload.kind, doc.payload.lines);
   const zero = counts && rubles === 0;
 
-  const departments = data.targets.departments.filter(
-    (d) => !d.archived || d.id === mark?.key,
-  );
-  const employees = data.targets.employees.filter(
-    (e) => e.active || e.id === mark?.key,
-  );
-
   return (
     <DrawerSection
       title="Кто платит"
@@ -177,69 +170,25 @@ export function PoolSection({
         )}
       </div>
       {canAssign ? (
-        <div className="grid gap-4">
-          <Field
-            id="writeoff-pool"
-            label="Плательщик"
-            hint={
-              form.suggested
-                ? doc.payload.kind === "personal"
-                  ? "Подставлено по типу акта в Quick Resto: личное потребление сотрудник оплачивает сам. Проверьте и сохраните."
-                  : "Подставлено по типу акта в Quick Resto. Проверьте и сохраните."
-                : doc.payload.kind === "personal" && !mark
-                  ? "Личное потребление сотрудник оплачивает сам, это не удержание. Обычно выбирают «Не удерживать»."
-                  : undefined
-            }
-          >
-            {(control) => (
-              <OptionSelect
-                {...control}
-                value={pool}
-                disabled={busy !== null}
-                placeholder="Выберите, кто платит"
-                onValueChange={(v) => form.choosePool(v as Pool | "")}
-                options={(Object.keys(poolNames) as Pool[]).map((p) => ({
-                  value: p,
-                  label: poolNames[p],
-                }))}
-              />
-            )}
-          </Field>
-          {pool === "department" && (
-            <Field id="writeoff-department" label="Подразделение">
-              {(control) => (
-                <OptionSelect
-                  {...control}
-                  value={key}
-                  disabled={busy !== null}
-                  placeholder="Выберите подразделение"
-                  onValueChange={form.setKey}
-                  options={departments.map((d) => ({
-                    value: d.id,
-                    label: `${d.name}${d.archived ? " (в архиве)" : ""}`,
-                  }))}
-                />
-              )}
-            </Field>
-          )}
-          {pool === "personal" && (
-            <Field id="writeoff-employee" label="Сотрудник">
-              {(control) => (
-                <OptionSelect
-                  {...control}
-                  value={key}
-                  disabled={busy !== null}
-                  placeholder="Выберите сотрудника"
-                  onValueChange={form.setKey}
-                  options={employees.map((e) => ({
-                    value: e.id,
-                    label: `${e.name}${e.active ? "" : " (не работает)"}`,
-                  }))}
-                />
-              )}
-            </Field>
-          )}
-        </div>
+        <PayerFields
+          idPrefix="writeoff"
+          targets={data.targets}
+          pool={pool}
+          payerKey={key}
+          keepKey={mark?.key ?? null}
+          disabled={busy !== null}
+          onPoolChange={form.choosePool}
+          onKeyChange={form.setKey}
+          hint={
+            form.suggested
+              ? doc.payload.kind === "personal"
+                ? "Подставлено по типу акта в Quick Resto: личное потребление сотрудник оплачивает сам. Проверьте и сохраните."
+                : "Подставлено по типу акта в Quick Resto. Проверьте и сохраните."
+              : doc.payload.kind === "personal" && !mark
+                ? "Личное потребление сотрудник оплачивает сам, это не удержание. Обычно выбирают «Не удерживать»."
+                : undefined
+          }
+        />
       ) : (
         <p className="text-xs text-muted-foreground">
           Разносить акты может сотрудник с отдельным правом. Если нужно,
@@ -255,5 +204,88 @@ export function PoolSection({
         Акт разносится целиком: разделить его по позициям нельзя.
       </p>
     </DrawerSection>
+  );
+}
+
+/**
+ * Поля «Плательщик» и, по выбору, «Подразделение» / «Сотрудник». Общие для карточки акта
+ * журнала и карточки акта из Sheerly в очереди проведения. `keepKey` — текущий выбор:
+ * подразделение в архиве и уволенный сотрудник остаются в списке, если выбраны.
+ */
+export function PayerFields({
+  idPrefix,
+  targets,
+  pool,
+  payerKey,
+  keepKey,
+  disabled,
+  hint,
+  onPoolChange,
+  onKeyChange,
+}: {
+  idPrefix: string;
+  targets: WriteoffPoolTargets;
+  pool: Pool | "";
+  payerKey: string;
+  keepKey: string | null;
+  disabled: boolean;
+  hint?: string;
+  onPoolChange: (pool: Pool | "") => void;
+  onKeyChange: (key: string) => void;
+}) {
+  const departments = targets.departments.filter((d) => !d.archived || d.id === keepKey);
+  const employees = targets.employees.filter((e) => e.active || e.id === keepKey);
+  return (
+    <div className="grid gap-4">
+      <Field id={`${idPrefix}-pool`} label="Плательщик" hint={hint}>
+        {(control) => (
+          <OptionSelect
+            {...control}
+            value={pool}
+            disabled={disabled}
+            placeholder="Выберите, кто платит"
+            onValueChange={(v) => onPoolChange(v as Pool | "")}
+            options={(Object.keys(poolNames) as Pool[]).map((p) => ({
+              value: p,
+              label: poolNames[p],
+            }))}
+          />
+        )}
+      </Field>
+      {pool === "department" && (
+        <Field id={`${idPrefix}-department`} label="Подразделение">
+          {(control) => (
+            <OptionSelect
+              {...control}
+              value={payerKey}
+              disabled={disabled}
+              placeholder="Выберите подразделение"
+              onValueChange={onKeyChange}
+              options={departments.map((d) => ({
+                value: d.id,
+                label: `${d.name}${d.archived ? " (в архиве)" : ""}`,
+              }))}
+            />
+          )}
+        </Field>
+      )}
+      {pool === "personal" && (
+        <Field id={`${idPrefix}-employee`} label="Сотрудник">
+          {(control) => (
+            <OptionSelect
+              {...control}
+              value={payerKey}
+              disabled={disabled}
+              placeholder="Выберите сотрудника"
+              onValueChange={onKeyChange}
+              options={employees.map((e) => ({
+                value: e.id,
+                label: `${e.name}${e.active ? "" : " (не работает)"}`,
+              }))}
+            />
+          )}
+        </Field>
+      )}
+    </div>
   );
 }

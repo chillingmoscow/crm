@@ -12,6 +12,8 @@ import {
   payoutName,
   peopleDative,
   stationPinsTitle,
+  stockActsOldestDetail,
+  stockActsTitle,
   unassignedShiftsTitle,
 } from "./attention-text.ts";
 
@@ -81,4 +83,18 @@ test("ПИН для рабочей станции: число и имена", ()
   assert.equal(namesPreview([]), null);
   assert.equal(namesPreview(["Анна", "Борис"]), "Анна, Борис");
   assert.equal(namesPreview(["Анна", "Борис", "Вера", "Глеб", "Дина"]), "Анна, Борис, Вера и ещё 2");
+});
+
+test("акты Sheerly: сколько не проведено и самый старый", () => {
+  assert.equal(stockActsTitle(1), "Не проведено актов: 1");
+  assert.equal(stockActsTitle(5), "Не проведено актов: 5");
+  assert.equal(nb(stockActsTitle(1200)), "Не проведено актов: 1 200");
+  const now = new Date("2026-12-20T09:00:00Z"); // 12:00 по Москве
+  // Вчера 23:10 по Москве = 20:10 UTC.
+  assert.equal(stockActsOldestDetail("2026-12-19T20:10:00Z", now, "Europe/Moscow"), "Самый старый — вчера, 23:10");
+  assert.equal(stockActsOldestDetail("2026-12-20T06:05:00Z", now, "Europe/Moscow"), "Самый старый — сегодня, 09:05");
+  // Дальше вчера — дата: день по поясу заведения (21:30 UTC 16-го — уже 17-е в Москве).
+  assert.equal(stockActsOldestDetail("2026-12-16T21:30:00Z", now, "Europe/Moscow"), "Самый старый — 17 декабря, 00:30");
+  assert.equal(stockActsOldestDetail(null, now, "Europe/Moscow"), null);
+  assert.equal(stockActsOldestDetail("не дата", now, "Europe/Moscow"), null);
 });

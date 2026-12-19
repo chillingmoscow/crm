@@ -27,6 +27,8 @@ export type StockActCard = {
     /** Первое фото позиции (все фото акта — в `photos`). */
     photoUrl: string | null;
     catalogPhotoUrl: string | null;
+    /** Фото из каталога крупно (просмотр по нажатию); null — как `catalogPhotoUrl`. */
+    catalogPhotoFullUrl: string | null;
     /** Остаток до списания. Сейчас нигде не хранится — всегда null (экран читает остаток сам). */
     storeBefore: number | null;
   }>;
@@ -79,6 +81,8 @@ export type CardSources = {
   fileUrls: Map<string, string>;
   /** `ingredients.id` → адрес фото из каталога. */
   catalogPhotos: Map<string, string>;
+  /** `ingredients.id` → адрес фото из каталога крупно. */
+  catalogPhotosFull?: Map<string, string>;
   /** Подсказка плательщика считается только если переданы правила (очередь ответственного). */
   hint: null | {
     rules: { teamReasons: string[]; masterReasons: string[] };
@@ -160,6 +164,7 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
           }),
           photoUrl: own ? photoOf(own) : null,
           catalogPhotoUrl: src.catalogPhotos.get(line.product_id) ?? null,
+          catalogPhotoFullUrl: src.catalogPhotosFull?.get(line.product_id) ?? null,
           storeBefore: null,
         };
       }),

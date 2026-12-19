@@ -24,6 +24,8 @@ import { createStockActDeps } from "@/lib/stock/acts/runtime";
 import { removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
 import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/post";
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
+import { qrErrorText } from "@/lib/stock/acts/ports";
+import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
 import { isActProduct, productSearchPattern } from "@/lib/stock/acts/product-search";
 import {
   buildStockActCards,
@@ -36,6 +38,9 @@ import {
 import type { PayerPool } from "@/lib/stock/acts/ports";
 
 export type { StockActCard } from "@/lib/stock/acts/card";
+export type { StockLevel } from "@/lib/stock/acts/stock-levels";
+/** Остатки позиций акта: `unavailable` — Quick Resto не ответил или акт ещё не отправлен. */
+export type StockActStock = { kind: "ready"; lines: StockLevel[] } | { kind: "unavailable"; reason: string };
 export type ActProductOption = {
   id: string;
   name: string;
@@ -46,6 +51,8 @@ export type ActProductOption = {
 };
 
 const MY_ACTS_DAYS = 30;
+/** Проведённые за столько дней видны в очереди ответственного (там же «Отменить проведение»). */
+const POSTED_DAYS = 3;
 const QUEUE_STATUSES = ["saved", "send_failed", "send_unknown", "pending", "posting"];
 const uuid = z.string().uuid();
 const revisionSchema = z.number().int().min(1);
@@ -232,7 +239,7 @@ export async function postStockActAction(
     }
     const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
     const out = await postStockAct(deps, actId, revision);
-    if (!out.ok) throw new Error(errorText(out.error, "Не удалось провести акт"));
+    if (!out.ok) throw new Error(errorText(new Error(out.error), "Не удалось провести акт"));
     return { shortages: out.shortages, notice: out.notice };
   }, "Не удалось провести акт");
 }
@@ -245,7 +252,7 @@ export async function unpostStockActAction(actId: string) {
     requirePost(s);
     const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
     const out = await unpostStockAct(deps, actId);
-    if (!out.ok) throw new Error(errorText(out.error, "Не удалось отменить проведение"));
+    if (!out.ok) throw new Error(errorText(new Error(out.error), "Не удалось отменить проведение"));
     return { ok: true as const };
   }, "Не удалось отменить проведение");
 }
@@ -327,16 +334,21 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
     ]),
   );
   const catalogPhotos = new Map<string, string>();
+  const catalogPhotosFull = new Map<string, string>();
   for (const p of products) {
     const path = p.primary_image_file_id ? pathById.get(p.primary_image_file_id) : undefined;
-    if (path)
-      catalogPhotos.set(
-        p.id,
-        mediaUrl("account-attachments", path, {
-          access: "admin",
-          transform: { width: 200, height: 200, resize: "cover" },
-        }),
-      );
+    if (!path) continue;
+    catalogPhotos.set(
+      p.id,
+      mediaUrl("account-attachments", path, {
+        access: "admin",
+        transform: { width: 200, height: 200, resize: "cover" },
+      }),
+    );
+    catalogPhotosFull.set(
+      p.id,
+      mediaUrl("account-attachments", path, { access: "admin", transform: { width: 800, resize: "contain" } }),
+    );
   }
 
   const hint = withHint ? await loadHintContext(s, admin, acts) : null;
@@ -358,6 +370,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
     reasons: new Map((reasons.data ?? []).map((r) => [Number(r.external_id), r.title])),
     fileUrls,
     catalogPhotos,
+    catalogPhotosFull,
     hint,
   });
 }
@@ -424,6 +437,59 @@ export async function loadStockActsQueue(venueId: string) {
     if (r.error) throw new Error("Не удалось загрузить акты");
     return loadCards(s, r.data ?? [], true);
   }, "Не удалось загрузить акты");
+}
+
+/** Проведённые за последние дни (новые сверху): у них в карточке «Отменить проведение». */
+export async function loadPostedStockActs(venueId: string) {
+  return actionResult(async (): Promise<StockActCard[]> => {
+    const s = await scope(venueId);
+    requirePost(s);
+    const r = await s.db
+      .from<RawAct[]>("stock_acts")
+      .select(ACT_COLUMNS)
+      .eq("venue_id", s.venueId)
+      .eq("status", "posted")
+      .in("kind", ["writeoff", "cooking"])
+      .gte("posted_at", new Date(Date.now() - POSTED_DAYS * 24 * 60 * 60_000).toISOString())
+      .order("posted_at", { ascending: false })
+      .limit(50);
+    if (r.error) throw new Error("Не удалось загрузить акты");
+    return loadCards(s, r.data ?? [], false);
+  }, "Не удалось загрузить акты");
+}
+
+/**
+ * Остатки позиций акта из его черновиков в Quick Resto: «на складе сейчас → станет».
+ * Только для непроведённого акта; без связи с Quick Resto — `unavailable` с причиной.
+ */
+export async function loadStockActStock(actId: string) {
+  return actionResult(async (): Promise<StockActStock> => {
+    uuid.parse(actId);
+    const s = await scope();
+    requirePost(s);
+    const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+    const act = await deps.db.loadAct(actId);
+    if (!act || act.accountId !== s.accountId || act.venueId !== s.venueId) throw new Error("Акт не найден");
+    if (act.status === "posted") return { kind: "unavailable", reason: "Акт уже проведён" };
+    const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
+    if (docs.length === 0) return { kind: "unavailable", reason: "Акт ещё не отправлен в Quick Resto" };
+    try {
+      const read = await Promise.all(docs.map((d) => deps.port.read(d.qrExternalId as number)));
+      return {
+        kind: "ready",
+        lines: stockLevels(
+          act.lines,
+          docs.map((d, i) => ({
+            storeExternalId: d.storeExternalId,
+            reasonExternalId: d.reasonExternalId,
+            items: read[i].invoiceItems,
+          })),
+        ),
+      };
+    } catch (error) {
+      return { kind: "unavailable", reason: qrErrorText(error) };
+    }
+  }, "Остаток не загрузился");
 }
 
 /** Свои акты за последние 30 дней, новые сверху. */

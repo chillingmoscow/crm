@@ -94,9 +94,13 @@ begin
      or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute') then
     raise exception 'FAIL 2: public record_send must be service_role only';
   end if;
-  if has_function_privilege('authenticated', 'private.stock_act_apply_payer(bigint)', 'execute')
-     or has_function_privilege('anon', 'private.stock_act_apply_payer(bigint)', 'execute') then
+  if has_function_privilege('authenticated', 'private.stock_act_apply_payer(uuid,uuid,bigint)', 'execute')
+     or has_function_privilege('anon', 'private.stock_act_apply_payer(uuid,uuid,bigint)', 'execute') then
     raise exception 'FAIL 3: apply_payer is callable by users';
+  end if;
+  -- Ревью 3: функция ищет документ в пределах аккаунта и заведения из строки зеркала.
+  if to_regprocedure('private.stock_act_apply_payer(bigint)') is not null then
+    raise exception 'FAIL 3a: apply_payer still matches by QR number alone';
   end if;
   if has_function_privilege('anon', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb)', 'execute')
      or not has_function_privilege('authenticated', 'public.stock_act_save(uuid,uuid,integer,uuid,text,text,jsonb)', 'execute') then
@@ -337,6 +341,17 @@ begin
   if (r->>'revision')::int <> 2 or r->>'status' <> 'pending' then raise exception 'FAIL 66: edit of sent act %', r; end if;
 end $test$;
 reset role;
+-- Ревью 1: правка ещё не записана в Quick Resto — провести нельзя (провели бы старый черновик).
+select set_config('request.jwt.claim.sub', current_setting('test.sa_mgr'), true);
+set local role authenticated;
+do $test$
+begin
+  begin
+    perform public.stock_act_mark_posting(current_setting('test.sa_act5')::uuid, 2);
+    raise exception 'FAIL 66a: unsynced edit posted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Правка ещё не дошла до Quick Resto%' then raise; end if; end;
+end $test$;
+reset role;
 do $test$
 declare
   id5 uuid := current_setting('test.sa_act5')::uuid;
@@ -356,6 +371,13 @@ begin
   -- Запоздалый ответ старой отправки ревизию назад не двигает.
   perform public.stock_act_record_send(id5, doc, 'pending', null, 1);
   if (select qr_synced_revision from public.stock_acts where id = id5) <> 2 then raise exception 'FAIL 69b: synced revision moved back'; end if;
+  -- Ревью 2: запоздавший сбой старой отправки не возвращает акт в «не отправлен».
+  perform public.stock_act_record_send(id5, doc, 'send_failed', 'Таймаут старой отправки', 1);
+  if (select status || '|' || qr_synced_revision || '|' || coalesce(last_error, '-') from public.stock_acts where id = id5) <> 'pending|2|-' then
+    raise exception 'FAIL 69e: late failure overwrote newer success';
+  end if;
+  perform public.stock_act_record_send(id5, doc, 'send_unknown', 'Нет ответа', 2);
+  if (select status from public.stock_acts where id = id5) <> 'pending' then raise exception 'FAIL 69f: failure of an already synced revision changed status'; end if;
   begin
     perform public.stock_act_record_send(id5, doc, 'pending', null, 3);
     raise exception 'FAIL 69c: future revision accepted';
@@ -436,18 +458,40 @@ reset role;
 select set_config('request.jwt.claim.sub', current_setting('test.sa_mgr'), true);
 set local role authenticated;
 do $test$
-declare id2 uuid := current_setting('test.sa_act2')::uuid;
+declare id2 uuid := current_setting('test.sa_act2')::uuid; r jsonb;
 begin
   perform public.stock_act_mark_posted(id2);
   if (select status from public.stock_acts where id = id2) <> 'posted'
      or (select posted_by from public.stock_acts where id = id2) <> current_setting('test.sa_mgr')::uuid then
     raise exception 'FAIL 81: mark_posted';
   end if;
+  -- Ревью 1: проведение → отмена → снова проведение без новой отправки.
+  perform public.stock_act_mark_unposted(id2);
+  if (select status from public.stock_acts where id = id2) <> 'pending'
+     or (select qr_synced_revision = revision from public.stock_acts where id = id2) is not true then
+    raise exception 'FAIL 81a: unpost lost the sync mark';
+  end if;
+  r := public.stock_act_mark_posting(id2, (select revision from public.stock_acts where id = id2));
+  perform public.stock_act_mark_posted(id2);
+  if (select status from public.stock_acts where id = id2) <> 'posted' then raise exception 'FAIL 81b: repost'; end if;
   if (select pending from (select (public.stock_acts_pending(current_setting('test.sa_v')::uuid)->>'count')::int as pending) s) <> 1 then
     raise exception 'FAIL 82: posted act still pending (only the saved cooking act must stay)';
   end if;
 end $test$;
 reset role;
+
+-- Ревью 3: акт другого аккаунта с тем же номером документа Quick Resto.
+do $test$
+declare fa uuid; fv uuid; fact uuid;
+begin
+  insert into public.accounts(name, owner_id) values ('Чужой SA2 QA', 'bbbbbbbb-0000-0000-0000-000000000002') returning id into fa;
+  insert into public.venues(account_id, name) values (fa, 'Чужое SA2 QA') returning id into fv;
+  insert into public.stock_acts(account_id, venue_id, kind, status, business_date, created_by, payer_pool)
+    values (fa, fv, 'writeoff', 'pending', current_date, current_setting('test.sa_author')::uuid, 'shared') returning id into fact;
+  insert into public.stock_act_qr_docs(account_id, act_id, store_external_id, qr_external_id)
+    values (fa, fact, 1, 900000777);
+  perform set_config('test.sa_foreign_act', fact::text, true);
+end $test$;
 
 -- (е) Акт появился в зеркале «Списаний»: плательщик применяется сам.
 insert into public.stock_writeoff_documents(account_id, venue_id, external_id, business_date, payload, source_hash)
@@ -460,6 +504,10 @@ begin
     raise exception 'FAIL 90: payer not applied on mirror insert %', row_to_json(w);
   end if;
   if (select payer_applied_at from public.stock_acts where id = id2) is null then raise exception 'FAIL 91: payer_applied_at'; end if;
+  if exists (select 1 from public.stock_act_qr_docs where act_id = current_setting('test.sa_foreign_act')::uuid and payer_applied_at is not null)
+     or (select payer_applied_at from public.stock_acts where id = current_setting('test.sa_foreign_act')::uuid) is not null then
+    raise exception 'FAIL 91a: mirror of one account touched an act of another';
+  end if;
   -- Ручное разнесение в журнале после применения ресинком не перетирается.
   update public.writeoff_pool_assignments set pool = 'excluded' where id = w.id;
   update public.stock_writeoff_documents set version = version + 1, source_hash = 'h2' where external_id = 900000777;
@@ -531,13 +579,30 @@ declare id1 uuid := current_setting('test.sa_act1')::uuid;
 begin
   if (select count(*) from public.audit_logs where action_code = 'stock.acts.created' and entity_id = id1) <> 1 then raise exception 'FAIL 110: created audit'; end if;
   if (select count(*) from public.audit_logs where action_code = 'stock.acts.updated' and entity_id = id1) <> 1 then raise exception 'FAIL 111: updated audit'; end if;
-  if (select count(*) from public.audit_logs where action_code = 'stock.acts.posted' and entity_id = current_setting('test.sa_act2')::uuid) <> 1 then raise exception 'FAIL 112: posted audit'; end if;
+  if (select count(*) from public.audit_logs where action_code = 'stock.acts.posted' and entity_id = current_setting('test.sa_act2')::uuid) <> 2 then raise exception 'FAIL 112: posted audit'; end if;
+  if (select count(*) from public.audit_logs where action_code = 'stock.acts.unposted' and entity_id = current_setting('test.sa_act2')::uuid) <> 1 then raise exception 'FAIL 112a: unposted audit'; end if;
   if (select count(*) from public.audit_logs where action_code = 'stock.acts.deleted' and entity_id = current_setting('test.sa_act4')::uuid) <> 1 then raise exception 'FAIL 113: deleted audit'; end if;
   if not exists (select 1 from public.audit_logs where action_code = 'stock.acts.rejected') then raise exception 'FAIL 114: rejected audit'; end if;
   -- Дата акта — рабочая дата заведения.
   if (select business_date from public.stock_acts where id = id1) is distinct from private.crm_venue_today(current_setting('test.sa_v')::uuid) then
     raise exception 'FAIL 115: business_date';
   end if;
+end $test$;
+
+-- Ревью 4: любой сбой применения плательщика (здесь — подменённая функция, как ожидание
+-- блокировки) не роняет запись зеркала. Подмена откатывается вместе с тестом.
+create or replace function private.stock_act_apply_payer(p_account uuid, p_venue uuid, p_qr_external_id bigint)
+returns void language plpgsql set search_path = public, pg_catalog as $$
+begin
+  raise exception 'canceling statement due to lock timeout' using errcode = '55P03';
+end;
+$$;
+insert into public.stock_writeoff_documents(account_id, venue_id, external_id, business_date, payload, source_hash)
+  values ('cccccccc-0000-0000-0000-000000000001', current_setting('test.sa_v')::uuid, 900000999, current_date, '{"number":"АС-999"}', 'h1');
+update public.stock_writeoff_documents set version = version + 1, source_hash = 'h2' where external_id = 900000999;
+do $test$
+begin
+  if (select version from public.stock_writeoff_documents where external_id = 900000999) <> 2 then raise exception 'FAIL 120: mirror write failed'; end if;
 end $test$;
 
 select 'stock_acts_rpc: ok' as result;

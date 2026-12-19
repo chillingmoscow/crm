@@ -218,15 +218,15 @@ $$;
 -- Акт Quick Resto появился (или обновился) в зеркале: если у связанного акта Sheerly задан
 -- плательщик и он ещё не применён к этому документу — записать разнесение от имени
 -- проводившего. Сбой (сотрудник или подразделение пропали) не роняет синхронизацию журнала.
-create function private.stock_act_apply_payer(p_qr_external_id bigint)
+create function private.stock_act_apply_payer(p_account uuid, p_venue uuid, p_qr_external_id bigint)
 returns void language plpgsql set search_path = public, pg_catalog as $$
 declare r public.stock_acts;
 begin
   for r in
     select a.* from public.stock_act_qr_docs q
       join public.stock_acts a on a.account_id = q.account_id and a.id = q.act_id
-     where q.qr_external_id = p_qr_external_id and not q.deleted and q.payer_applied_at is null
-       and a.payer_pool is not null and a.payer_applied_at is null
+     where q.account_id = p_account and q.qr_external_id = p_qr_external_id and not q.deleted and q.payer_applied_at is null
+       and a.venue_id = p_venue and a.payer_pool is not null and a.payer_applied_at is null
        and a.kind = 'writeoff' and a.status not in ('rejected', 'deleted')
      for update of a
   loop
@@ -242,7 +242,13 @@ $$;
 create function private.stock_writeoff_doc_apply_payer()
 returns trigger language plpgsql security definer set search_path = public, pg_catalog as $$
 begin
-  perform private.stock_act_apply_payer(new.external_id);
+  -- Запись зеркала проходит всегда: любой сбой (ожидание блокировки, взаимная блокировка)
+  -- оставляет плательщика неприменённым, а не роняет синхронизацию журнала «Списаний».
+  begin
+    perform private.stock_act_apply_payer(new.account_id, new.venue_id, new.external_id);
+  exception when others then
+    raise warning 'Плательщик для документа % не применён: %', new.external_id, sqlerrm;
+  end;
   return null;
 end;
 $$;
@@ -329,7 +335,10 @@ begin
     end if;
   end loop;
 
-  if r.status in ('saved', 'send_failed', 'send_unknown', 'pending') then
+  -- Запоздавший сбой старой отправки (ревизия уже записана более новой успешной) статус не
+  -- трогает: иначе акт застрянет в «не отправлен», хотя Quick Resto в порядке.
+  if r.status in ('saved', 'send_failed', 'send_unknown', 'pending')
+     and not (p_status <> 'pending' and p_revision <= coalesce(r.qr_synced_revision, 0)) then
     update public.stock_acts set
       status = p_status,
       last_error = case when p_status = 'pending' then null else left(nullif(btrim(coalesce(p_error, '')), ''), 500) end,
@@ -691,12 +700,18 @@ begin
                    where q.account_id = r.account_id and q.act_id = r.id and not q.deleted and q.qr_external_id is null) then
       raise exception 'Акт ещё не отправлен в Quick Resto — дождитесь отправки';
     end if;
+    -- Правка, не дошедшая до черновика Quick Resto, провела бы старое содержимое.
+    if r.qr_synced_revision is null or r.qr_synced_revision < r.revision then
+      raise exception 'Правка ещё не дошла до Quick Resto — подождите минуту и попробуйте снова';
+    end if;
   end if;
   if r.revision is distinct from p_revision then
     raise exception 'Акт изменили — обновите карточку и проверьте';
   end if;
   if r.status <> 'posting' then
-    update public.stock_acts set status = 'posting', posted_by = u, revision = revision + 1, updated_at = now()
+    -- Смена статуса содержимое не меняет: отметка синхронизации идёт вместе с ревизией.
+    update public.stock_acts set status = 'posting', posted_by = u, revision = revision + 1,
+           qr_synced_revision = case when qr_synced_revision = revision then revision + 1 else qr_synced_revision end, updated_at = now()
      where id = r.id returning * into r;
   end if;
   return jsonb_build_object(
@@ -726,7 +741,7 @@ begin
   end if;
   update public.stock_act_qr_docs set processed = true where account_id = r.account_id and act_id = r.id and not deleted;
   update public.stock_acts set status = 'posted', posted_by = u, posted_at = now(), last_error = null,
-         revision = revision + 1, updated_at = now()
+         revision = revision + 1, qr_synced_revision = case when qr_synced_revision = revision then revision + 1 else qr_synced_revision end, updated_at = now()
    where id = r.id returning * into r;
   perform private.stock_act_audit(r, 'stock.acts.posted', u, jsonb_build_object(
     'qrExternalIds', coalesce((select jsonb_agg(q.qr_external_id order by q.qr_external_id) from public.stock_act_qr_docs q
@@ -755,7 +770,7 @@ begin
   was := r.status;
   update public.stock_act_qr_docs set processed = false where account_id = r.account_id and act_id = r.id and not deleted;
   update public.stock_acts set status = 'pending', posted_by = null, posted_at = null,
-         revision = revision + 1, updated_at = now()
+         revision = revision + 1, qr_synced_revision = case when qr_synced_revision = revision then revision + 1 else qr_synced_revision end, updated_at = now()
    where id = r.id returning * into r;
   perform private.stock_act_audit(r, 'stock.acts.unposted', u, jsonb_build_object('from', was));
 end;
@@ -794,7 +809,7 @@ revoke all on function private.stock_act_assert_open(text) from public, anon, au
 revoke all on function private.writeoff_pool_check(uuid, uuid, text, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.writeoff_pool_write(uuid, uuid, bigint, text, uuid, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.stock_act_payer_apply(uuid, uuid, bigint) from public, anon, authenticated, service_role;
-revoke all on function private.stock_act_apply_payer(bigint) from public, anon, authenticated, service_role;
+revoke all on function private.stock_act_apply_payer(uuid, uuid, bigint) from public, anon, authenticated, service_role;
 revoke all on function private.stock_writeoff_doc_apply_payer() from public, anon, authenticated, service_role;
 revoke all on function private.stock_act_record_send(uuid, jsonb, text, text, integer) from public, anon, authenticated, service_role;
 
@@ -830,7 +845,7 @@ begin
     'private.writeoff_pool_check(uuid,uuid,text,uuid)',
     'private.writeoff_pool_write(uuid,uuid,bigint,text,uuid,uuid,uuid)',
     'private.stock_act_payer_apply(uuid,uuid,bigint)',
-    'private.stock_act_apply_payer(bigint)',
+    'private.stock_act_apply_payer(uuid,uuid,bigint)',
     'private.stock_writeoff_doc_apply_payer()',
     'private.stock_act_record_send(uuid,jsonb,text,text,integer)'
   ] loop

@@ -140,6 +140,9 @@ revoke all on public.stock_acts, public.stock_act_lines, public.stock_act_photos
   public.stock_discard_reasons, public.stock_store_rules from public, anon, authenticated, service_role;
 grant select on public.stock_acts, public.stock_act_lines, public.stock_act_photos, public.stock_act_qr_docs,
   public.stock_discard_reasons, public.stock_store_rules to authenticated, service_role;
+-- Серверный код (cron-синхронизация причин, чтение и запись актов вне RPC) пишет admin-клиентом.
+grant insert, update, delete on public.stock_acts, public.stock_act_lines, public.stock_act_photos, public.stock_act_qr_docs,
+  public.stock_discard_reasons, public.stock_store_rules to service_role;
 
 create policy stock_acts_read on public.stock_acts for select to authenticated
   using (
@@ -225,7 +228,11 @@ begin
        or has_table_privilege('authenticated', 'public.' || t, 'UPDATE')
        or has_table_privilege('authenticated', 'public.' || t, 'DELETE')
        or has_table_privilege('anon', 'public.' || t, 'SELECT')
-       or not has_table_privilege('authenticated', 'public.' || t, 'SELECT') then
+       or not has_table_privilege('authenticated', 'public.' || t, 'SELECT')
+       or not has_table_privilege('service_role', 'public.' || t, 'INSERT')
+       or not has_table_privilege('service_role', 'public.' || t, 'UPDATE')
+       or not has_table_privilege('service_role', 'public.' || t, 'DELETE')
+       or not has_table_privilege('service_role', 'public.' || t, 'SELECT') then
       raise exception 'Права на % не применились', t;
     end if;
   end loop;

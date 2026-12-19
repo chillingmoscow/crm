@@ -4305,60 +4305,6 @@ export type Database = {
           },
         ]
       }
-      stock_deduction_rules: {
-        Row: {
-          account_id: string
-          actor_name: string
-          config: Json
-          created_at: string
-          created_by: string
-          id: string
-          reason: string
-          valid_from: string
-          venue_id: string
-          version: number
-        }
-        Insert: {
-          account_id: string
-          actor_name: string
-          config: Json
-          created_at?: string
-          created_by: string
-          id?: string
-          reason: string
-          valid_from: string
-          venue_id: string
-          version: number
-        }
-        Update: {
-          account_id?: string
-          actor_name?: string
-          config?: Json
-          created_at?: string
-          created_by?: string
-          id?: string
-          reason?: string
-          valid_from?: string
-          venue_id?: string
-          version?: number
-        }
-        Relationships: [
-          {
-            foreignKeyName: "stock_deduction_rules_account_id_venue_id_fkey"
-            columns: ["account_id", "venue_id"]
-            isOneToOne: false
-            referencedRelation: "venues"
-            referencedColumns: ["account_id", "id"]
-          },
-          {
-            foreignKeyName: "stock_deduction_rules_created_by_fkey"
-            columns: ["created_by"]
-            isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       stock_discard_reasons: {
         Row: {
           account_id: string

@@ -32,6 +32,10 @@ begin
      or has_table_privilege('authenticated','public.'||t,'DELETE') or has_table_privilege('anon','public.'||t,'SELECT') then
    raise exception 'FAIL: лишние права на %',t;
   end if;
+  if not has_table_privilege('service_role','public.'||t,'INSERT') or not has_table_privilege('service_role','public.'||t,'UPDATE')
+     or not has_table_privilege('service_role','public.'||t,'DELETE') or not has_table_privilege('service_role','public.'||t,'SELECT') then
+   raise exception 'FAIL: у service_role нет полного доступа к %',t;
+  end if;
   if not has_table_privilege('authenticated','public.'||t,'SELECT') then raise exception 'FAIL: нет SELECT на %',t; end if;
  end loop;
  raise notice 'PASS: stock_acts_schema';

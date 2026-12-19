@@ -1,4 +1,5 @@
 import { createQuickRestoRequestQueue } from "./request-queue.ts";
+import { scanPages } from "./paging.ts";
 import { findMarker } from "../../stock/acts/qr-body.ts";
 
 export { QuickRestoRateLimitError } from "./request-queue.ts";
@@ -1835,28 +1836,28 @@ async function listDiscardItemsBackOffice(
   input: BackOfficeAuth & { documentId: number },
 ): Promise<QuickRestoDiscardItem[]> {
   const pageSize = 150;
-  const rows: QuickRestoDiscardItem[] = [];
-  for (let page = 0; page < 100; page += 1) {
-    const response = await callQuickRestoBackOfficeData<
-      QuickRestoBackOfficeSelectResponse<QuickRestoDiscardItem>
-    >({
-      layerName: input.layerName,
-      baseUrl: input.baseUrl,
-      authorization: input.authorization,
-      path: `${DISCARD_ITEMS_MODULE}/select`,
-      query: {
-        start: page * pageSize,
-        count: pageSize,
-        ownerContextId: input.documentId,
-        ownerContextClassName: DISCARD_INVOICE_CLASS,
-        businessDayOffsetInMs: 32_400_000,
-        timeZone: input.timeZoneOffset,
-      },
-    });
-    const { rows: pageRows } = backOfficeSelectRows(response);
-    rows.push(...pageRows);
-    if (pageRows.length < pageSize) break;
-  }
+  const { rows } = await scanPages<QuickRestoDiscardItem>(
+    async (start) => {
+      const response = await callQuickRestoBackOfficeData<
+        QuickRestoBackOfficeSelectResponse<QuickRestoDiscardItem>
+      >({
+        layerName: input.layerName,
+        baseUrl: input.baseUrl,
+        authorization: input.authorization,
+        path: `${DISCARD_ITEMS_MODULE}/select`,
+        query: {
+          start,
+          count: pageSize,
+          ownerContextId: input.documentId,
+          ownerContextClassName: DISCARD_INVOICE_CLASS,
+          businessDayOffsetInMs: 32_400_000,
+          timeZone: input.timeZoneOffset,
+        },
+      });
+      return backOfficeSelectRows(response).rows;
+    },
+    { pageSize, maxPages: 100 },
+  );
   return rows;
 }
 
@@ -1896,34 +1897,46 @@ export async function findDiscardByMarkerBackOffice(
 ): Promise<QuickRestoDiscardInvoice | null> {
   const wanted = input.marker.replace(/^Sheerly:/, "");
   const pageSize = 150;
-  for (let page = 0; page < 100; page += 1) {
-    const response = await callQuickRestoBackOfficeData<
-      QuickRestoBackOfficeSelectResponse<QuickRestoDiscardInvoice>
-    >({
-      layerName: input.layerName,
-      baseUrl: input.baseUrl,
-      authorization: input.authorization,
-      path: `${DISCARD_MODULE}/select`,
-      query: {
-        start: page * pageSize,
-        count: pageSize,
-        mode: "previous30Days",
-        "sortField[]": "invoiceDate",
-        "sortOrder[]": "desc",
-        businessDayOffsetInMs: 32_400_000,
-        timeZone: input.timeZoneOffset,
+  let found: QuickRestoDiscardInvoice | null = null;
+  await scanPages<QuickRestoDiscardInvoice>(
+    async (start) => {
+      const response = await callQuickRestoBackOfficeData<
+        QuickRestoBackOfficeSelectResponse<QuickRestoDiscardInvoice>
+      >({
+        layerName: input.layerName,
+        baseUrl: input.baseUrl,
+        authorization: input.authorization,
+        path: `${DISCARD_MODULE}/select`,
+        query: {
+          start,
+          count: pageSize,
+          mode: "previous30Days",
+          "sortField[]": "invoiceDate",
+          "sortOrder[]": "desc",
+          businessDayOffsetInMs: 32_400_000,
+          timeZone: input.timeZoneOffset,
+        },
+      });
+      return backOfficeSelectRows(response).rows;
+    },
+    {
+      pageSize,
+      maxPages: 100,
+      onPage: (rows) => {
+        for (const row of rows) {
+          const comment = typeof row.comment === "string" ? row.comment : null;
+          if (comment && findMarker(comment) === wanted) {
+            found = row;
+            return true;
+          }
+        }
+        // Страницы идут от новых к старым: дошли до границы `since` — глубже искать нечего.
+        const oldest = rows[rows.length - 1]?.invoiceDate;
+        return typeof oldest === "number" && oldest < input.since;
       },
-    });
-    const { rows } = backOfficeSelectRows(response);
-    for (const row of rows) {
-      const comment = typeof row.comment === "string" ? row.comment : null;
-      if (comment && findMarker(comment) === wanted) return row;
-    }
-    if (rows.length < pageSize) return null;
-    const oldest = rows[rows.length - 1]?.invoiceDate;
-    if (typeof oldest === "number" && oldest < input.since) return null;
-  }
-  return null;
+    },
+  );
+  return found;
 }
 
 /**
@@ -1992,12 +2005,15 @@ export async function removeDiscardInvoiceBackOffice(
   });
 }
 
-/** Справочник причин списания (public API). Объект причины для акта читают отдельно. */
+/**
+ * Справочник причин списания (public API). `raw` — объект причины целиком: его
+ * хранит `stock_discard_reasons.raw` и отправляет в акт как есть.
+ */
 export async function listDiscardReasons(input: {
   layerName: string;
   login: string;
   password: string;
-}): Promise<Array<{ id: number; description: string; withdrawFromStore: boolean; deleted: boolean }>> {
+}): Promise<Array<{ id: number; description: string; withdrawFromStore: boolean; deleted: boolean; raw: unknown }>> {
   const rows = await callQuickResto<Array<Record<string, unknown>>>({
     ...input,
     path: "list",
@@ -2011,5 +2027,6 @@ export async function listDiscardReasons(input: {
       description: row.description as string,
       withdrawFromStore: row.withdrawFromStore === true,
       deleted: row.deleted === true,
+      raw: row,
     }));
 }

@@ -4318,6 +4318,7 @@ export type Database = {
           external_id: number
           hidden: boolean
           photo_required: boolean
+          raw: Json
           synced_at: string
           title: string
           venue_id: string
@@ -4329,6 +4330,7 @@ export type Database = {
           external_id: number
           hidden?: boolean
           photo_required?: boolean
+          raw?: Json
           synced_at?: string
           title: string
           venue_id: string
@@ -4340,6 +4342,7 @@ export type Database = {
           external_id?: number
           hidden?: boolean
           photo_required?: boolean
+          raw?: Json
           synced_at?: string
           title?: string
           venue_id?: string

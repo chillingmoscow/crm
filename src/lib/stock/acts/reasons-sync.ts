@@ -6,6 +6,8 @@ export type IncomingReason = {
   description: string;
   withdrawFromStore: boolean;
   deleted: boolean;
+  /** Объект причины из Quick Resto целиком. */
+  raw: unknown;
 };
 
 /** Строка `stock_discard_reasons` в том виде, в каком её читает синк. */
@@ -16,6 +18,7 @@ export type CurrentReason = {
   deleted: boolean;
   hidden: boolean;
   photoRequired: boolean;
+  raw: unknown;
 };
 
 /** Причина, для которой фото при списании не требуется (решение владельца). */
@@ -34,7 +37,9 @@ export function diffReasons(
   const byId = new Map(current.map((row) => [row.externalId, row]));
   const upserts: CurrentReason[] = [];
   let unchanged = 0;
+  const seen = new Set<number>();
   for (const reason of incoming) {
+    seen.add(reason.id);
     const title = reason.description.trim();
     const existing = byId.get(reason.id);
     if (!existing) {
@@ -45,13 +50,15 @@ export function diffReasons(
         deleted: reason.deleted,
         hidden: false,
         photoRequired: title !== REASON_WITHOUT_PHOTO,
+        raw: reason.raw,
       });
       continue;
     }
     if (
       existing.title === title &&
       existing.withdraw === reason.withdrawFromStore &&
-      existing.deleted === reason.deleted
+      existing.deleted === reason.deleted &&
+      JSON.stringify(existing.raw) === JSON.stringify(reason.raw)
     ) {
       unchanged += 1;
       continue;
@@ -61,7 +68,16 @@ export function diffReasons(
       title,
       withdraw: reason.withdrawFromStore,
       deleted: reason.deleted,
+      raw: reason.raw,
     });
+  }
+  // Пропавшие из справочника причины выбрать нельзя; hidden и фото сохраняются.
+  // Пустой ответ за «все удалены» не считаем: это скорее сбой чтения.
+  if (incoming.length > 0) {
+    for (const row of current) {
+      if (seen.has(row.externalId) || row.deleted) continue;
+      upserts.push({ ...row, deleted: true });
+    }
   }
   return { upserts, unchanged };
 }
@@ -73,6 +89,7 @@ type ReasonRow = {
   deleted: boolean;
   hidden: boolean;
   photo_required: boolean;
+  raw: unknown;
 };
 
 /** Обновляет причины заведения из справочника Quick Resto. */
@@ -82,7 +99,7 @@ export async function syncDiscardReasons(
 ): Promise<{ added: number; changed: number }> {
   const { data, error } = await admin
     .from<ReasonRow[]>("stock_discard_reasons")
-    .select("external_id, title, withdraw, deleted, hidden, photo_required")
+    .select("external_id, title, withdraw, deleted, hidden, photo_required, raw")
     .eq("account_id", input.accountId)
     .eq("venue_id", input.venueId);
   if (error) throw new Error(`Не удалось прочитать причины списания: ${error.message}`);
@@ -93,6 +110,7 @@ export async function syncDiscardReasons(
     deleted: row.deleted,
     hidden: row.hidden,
     photoRequired: row.photo_required,
+    raw: row.raw,
   }));
   const { upserts } = diffReasons(current, input.reasons);
   if (upserts.length === 0) return { added: 0, changed: 0 };
@@ -109,6 +127,7 @@ export async function syncDiscardReasons(
       deleted: row.deleted,
       hidden: row.hidden,
       photo_required: row.photoRequired,
+      raw: row.raw ?? {},
       synced_at: now,
     })),
     { onConflict: "venue_id,external_id" },

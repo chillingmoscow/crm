@@ -109,6 +109,8 @@ create table public.stock_discard_reasons (
   deleted boolean not null default false,
   hidden boolean not null default false,
   photo_required boolean not null default true,
+  -- Объект причины из справочника Quick Resto целиком: уходит в акт как есть.
+  raw jsonb not null default '{}'::jsonb,
   synced_at timestamptz not null default now(),
   primary key (venue_id, external_id),
   foreign key (account_id, venue_id) references public.venues(account_id, id) on delete cascade

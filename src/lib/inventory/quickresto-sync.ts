@@ -60,7 +60,7 @@ async function syncDiscardReasonsForVenues(input: {
   admin: LooseDb;
   accountId: string;
   auth: { layerName: string; login: string; password: string };
-}) {
+}): Promise<string[]> {
   const { admin, accountId, auth } = input;
   const { data, error } = await admin
     .from<Array<{ local_venue_id: string | null }>>("stores")
@@ -69,11 +69,18 @@ async function syncDiscardReasonsForVenues(input: {
     .not("local_venue_id", "is", null);
   if (error) throw new Error(error.message);
   const venueIds = [...new Set((data ?? []).map((row) => row.local_venue_id).filter((id): id is string => Boolean(id)))];
-  if (venueIds.length === 0) return;
+  if (venueIds.length === 0) return [];
   const reasons = await listDiscardReasons(auth);
+  // Сбой одного заведения не должен пропускать остальные.
+  const warnings: string[] = [];
   for (const venueId of venueIds) {
-    await syncDiscardReasons(admin, { accountId, venueId, reasons });
+    try {
+      await syncDiscardReasons(admin, { accountId, venueId, reasons });
+    } catch (error) {
+      warnings.push(`заведение ${venueId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
+  return warnings;
 }
 
 /**
@@ -220,7 +227,10 @@ export async function runQuickRestoInventorySync(input: {
     // Причины списания: справочник общий на аккаунт Quick Resto, копия — по
     // заведениям, к которым привязаны склады. Сбой не роняет сверку.
     try {
-      await syncDiscardReasonsForVenues({ admin, accountId, auth });
+      const venueWarnings = await syncDiscardReasonsForVenues({ admin, accountId, auth });
+      for (const warning of venueWarnings) {
+        summary.warnings.push(`Причины списания не обновлены, ${warning}`);
+      }
     } catch (error) {
       summary.warnings.push(
         `Причины списания не обновлены: ${error instanceof Error ? error.message : String(error)}`,

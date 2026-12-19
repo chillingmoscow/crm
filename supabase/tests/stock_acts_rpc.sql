@@ -85,13 +85,13 @@ end $test$;
 -- (ж) Сервисные функции закрыты для пользователей.
 do $test$
 begin
-  if has_function_privilege('authenticated', 'private.stock_act_record_send(uuid,jsonb,text,text)', 'execute')
-     or has_function_privilege('anon', 'private.stock_act_record_send(uuid,jsonb,text,text)', 'execute') then
+  if has_function_privilege('authenticated', 'private.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
+     or has_function_privilege('anon', 'private.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute') then
     raise exception 'FAIL 1: private record_send is callable by users';
   end if;
-  if has_function_privilege('authenticated', 'public.stock_act_record_send(uuid,jsonb,text,text)', 'execute')
-     or has_function_privilege('anon', 'public.stock_act_record_send(uuid,jsonb,text,text)', 'execute')
-     or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text)', 'execute') then
+  if has_function_privilege('authenticated', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
+     or has_function_privilege('anon', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
+     or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute') then
     raise exception 'FAIL 2: public record_send must be service_role only';
   end if;
   if has_function_privilege('authenticated', 'private.stock_act_apply_payer(bigint)', 'execute')
@@ -288,7 +288,7 @@ reset role;
 
 -- Акт 2 ушёл в Quick Resto одним документом (сервер).
 select public.stock_act_record_send(current_setting('test.sa_act2')::uuid,
-  '[{"storeExternalId": 2, "reasonExternalId": 103, "qrExternalId": 900000777, "qrNumber": "АС-777"}]'::jsonb, 'pending', null);
+  '[{"storeExternalId": 2, "reasonExternalId": 103, "qrExternalId": 900000777, "qrNumber": "АС-777"}]'::jsonb, 'pending', null, 1);
 do $test$
 declare id2 uuid := current_setting('test.sa_act2')::uuid;
 begin
@@ -297,8 +297,75 @@ begin
     raise exception 'FAIL 61: record_send docs';
   end if;
   -- Повтор той же записи не плодит документы.
-  perform public.stock_act_record_send(id2, '[{"storeExternalId": 2, "reasonExternalId": 103, "qrExternalId": 900000777, "qrNumber": "АС-777"}]'::jsonb, 'pending', null);
+  perform public.stock_act_record_send(id2, '[{"storeExternalId": 2, "reasonExternalId": 103, "qrExternalId": 900000777, "qrNumber": "АС-777"}]'::jsonb, 'pending', null, 1);
   if (select count(*) from public.stock_act_qr_docs where act_id = id2) <> 1 then raise exception 'FAIL 62: record_send duplicated docs'; end if;
+  if (select qr_synced_revision from public.stock_acts where id = id2) is distinct from 1 then raise exception 'FAIL 63: qr_synced_revision'; end if;
+end $test$;
+
+-- Отметка синхронизации правки: правка отправленного акта требует досинхронизации, пока
+-- успешная отправка не запишет новую ревизию; сбой отправки её не записывает.
+select set_config('request.jwt.claim.sub', current_setting('test.sa_author'), true);
+set local role authenticated;
+do $test$
+declare r jsonb;
+begin
+  r := public.stock_act_save(current_setting('test.sa_v')::uuid, null, null, gen_random_uuid(), 'writeoff', null,
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_p1'), 'quantity', 1, 'reasonExternalId', 103)));
+  perform set_config('test.sa_act5', r->>'id', true);
+end $test$;
+reset role;
+do $test$
+declare
+  id5 uuid := current_setting('test.sa_act5')::uuid;
+  doc jsonb := '[{"storeExternalId": 1, "reasonExternalId": 103, "qrExternalId": 900000555, "qrNumber": "АС-555"}]';
+  needs boolean;
+begin
+  if (select qr_synced_revision from public.stock_acts where id = id5) is not null then raise exception 'FAIL 64: synced before send'; end if;
+  perform public.stock_act_record_send(id5, doc, 'pending', null, 1);
+  select status in ('pending','send_failed','send_unknown') and (qr_synced_revision is null or qr_synced_revision < revision) into needs
+    from public.stock_acts where id = id5;
+  if needs then raise exception 'FAIL 65: synced act needs resync'; end if;
+  perform set_config('test.sa_doc5', doc::text, true);
+end $test$;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_author'), true);
+set local role authenticated;
+do $test$
+declare r jsonb;
+begin
+  r := public.stock_act_save(current_setting('test.sa_v')::uuid, current_setting('test.sa_act5')::uuid, 1, gen_random_uuid(), 'writeoff', null,
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_p1'), 'quantity', 5, 'reasonExternalId', 103)));
+  if (r->>'revision')::int <> 2 or r->>'status' <> 'pending' then raise exception 'FAIL 66: edit of sent act %', r; end if;
+end $test$;
+reset role;
+do $test$
+declare
+  id5 uuid := current_setting('test.sa_act5')::uuid;
+  doc jsonb := current_setting('test.sa_doc5')::jsonb;
+  needs_sql text := 'select status in (''pending'',''send_failed'',''send_unknown'') and (qr_synced_revision is null or qr_synced_revision < revision) from public.stock_acts where id = $1';
+  needs boolean;
+begin
+  execute needs_sql into needs using id5;
+  if not needs then raise exception 'FAIL 67: edited act not marked for resync'; end if;
+  perform public.stock_act_record_send(id5, doc, 'send_failed', 'Таймаут', 2);
+  if (select qr_synced_revision from public.stock_acts where id = id5) <> 1 then raise exception 'FAIL 68: failed sync stored revision'; end if;
+  execute needs_sql into needs using id5;
+  if not needs then raise exception 'FAIL 69: failed sync lost the resync mark'; end if;
+  perform public.stock_act_record_send(id5, doc, 'pending', null, 2);
+  execute needs_sql into needs using id5;
+  if needs or (select qr_synced_revision from public.stock_acts where id = id5) <> 2 then raise exception 'FAIL 69a: resync not recorded'; end if;
+  -- Запоздалый ответ старой отправки ревизию назад не двигает.
+  perform public.stock_act_record_send(id5, doc, 'pending', null, 1);
+  if (select qr_synced_revision from public.stock_acts where id = id5) <> 2 then raise exception 'FAIL 69b: synced revision moved back'; end if;
+  begin
+    perform public.stock_act_record_send(id5, doc, 'pending', null, 3);
+    raise exception 'FAIL 69c: future revision accepted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Проверьте ревизию%' then raise; end if; end;
+  begin
+    perform public.stock_act_record_send(id5, doc, 'pending', null, null);
+    raise exception 'FAIL 69d: null revision accepted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Проверьте ревизию%' then raise; end if; end;
+  -- Акт 5 больше не нужен в плашке: удаляем как сервер.
+  update public.stock_acts set status = 'deleted' where id = id5;
 end $test$;
 
 -- Ответственный: видит все акты, плашка, плательщик, отклонение, проведение.
@@ -312,7 +379,11 @@ declare
 begin
   if (select count(*) from public.stock_acts where id in (current_setting('test.sa_act1')::uuid, id2)) <> 2 then raise exception 'FAIL 70: manager cannot read acts'; end if;
   r := public.stock_acts_pending(v);
-  if (r->>'count')::int <> 1 or r->>'oldestAt' is null then raise exception 'FAIL 71: pending %', r; end if;
+  -- Ждёт проведения акт 2 (pending) и приготовление автора, ещё не отправленное (saved).
+  if (r->>'count')::int <> 2 or r->>'oldestAt' is null then raise exception 'FAIL 71: pending %', r; end if;
+  if (select count(*) from public.stock_acts where venue_id = v and status = 'saved' and kind = 'cooking') <> 1 then
+    raise exception 'FAIL 71a: precondition, saved act';
+  end if;
 
   -- Плательщик до появления акта в зеркале: сохранён, ещё не применён.
   perform public.stock_act_set_payer(id2, 'shared', null);
@@ -372,8 +443,8 @@ begin
      or (select posted_by from public.stock_acts where id = id2) <> current_setting('test.sa_mgr')::uuid then
     raise exception 'FAIL 81: mark_posted';
   end if;
-  if (select pending from (select (public.stock_acts_pending(current_setting('test.sa_v')::uuid)->>'count')::int as pending) s) <> 0 then
-    raise exception 'FAIL 82: posted act still pending';
+  if (select pending from (select (public.stock_acts_pending(current_setting('test.sa_v')::uuid)->>'count')::int as pending) s) <> 1 then
+    raise exception 'FAIL 82: posted act still pending (only the saved cooking act must stay)';
   end if;
 end $test$;
 reset role;
@@ -414,7 +485,7 @@ begin
 end $test$;
 
 -- Удаление своего непроведённого акта: возвращает документы Quick Resto для удаления.
-select public.stock_act_record_send(current_setting('test.sa_act2')::uuid, '[]'::jsonb, 'pending', null); -- проведённый не меняется
+select public.stock_act_record_send(current_setting('test.sa_act2')::uuid, '[]'::jsonb, 'pending', null, 1); -- проведённый не меняется
 do $test$
 begin
   if (select status from public.stock_acts where id = current_setting('test.sa_act2')::uuid) <> 'posted' then raise exception 'FAIL 100: record_send changed posted act'; end if;
@@ -433,10 +504,11 @@ begin
 end $test$;
 reset role;
 select public.stock_act_record_send(current_setting('test.sa_act4')::uuid,
-  '[{"storeExternalId": 1, "reasonExternalId": 103, "qrExternalId": 900000888, "qrNumber": "АС-888"}]'::jsonb, 'send_unknown', 'Нет ответа');
+  '[{"storeExternalId": 1, "reasonExternalId": 103, "qrExternalId": 900000888, "qrNumber": "АС-888"}]'::jsonb, 'send_unknown', 'Нет ответа', 1);
 do $test$
 begin
   if (select status || '|' || last_error from public.stock_acts where id = current_setting('test.sa_act4')::uuid) <> 'send_unknown|Нет ответа' then raise exception 'FAIL 101: send_unknown'; end if;
+  if (select qr_synced_revision from public.stock_acts where id = current_setting('test.sa_act4')::uuid) is not null then raise exception 'FAIL 101a: unknown send stored revision'; end if;
   if (select count(*) from public.audit_logs where action_code = 'stock.acts.send_failed' and entity_id = current_setting('test.sa_act4')::uuid) <> 1 then raise exception 'FAIL 102: send_failed audit'; end if;
 end $test$;
 select set_config('request.jwt.claim.sub', current_setting('test.sa_author'), true);

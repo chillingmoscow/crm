@@ -28,6 +28,14 @@ alter table public.stock_act_qr_docs add column payer_applied_at timestamptz;
 comment on column public.stock_act_qr_docs.payer_applied_at is
   'Когда плательщик акта записан в writeoff_pool_assignments для этого документа. Сброс — при смене плательщика.';
 
+-- Ревизия акта, которую последней успешно записали в Quick Resto (null — ещё ни разу).
+-- Непроведённый акт нужно досинхронизировать, если
+-- status in ('pending','send_failed','send_unknown') and (qr_synced_revision is null or qr_synced_revision < revision):
+-- правка меняет revision, а неудачная синхронизация правки не должна теряться при досылке.
+alter table public.stock_acts add column qr_synced_revision integer;
+comment on column public.stock_acts.qr_synced_revision is
+  'Ревизия акта, записанная в Quick Resto последней успешной отправкой (stock_act_record_send со статусом pending).';
+
 -- 2. Ключи запросов: повтор создания или правки после потерянного ответа узнаётся по ключу.
 create table private.stock_act_requests (
   id uuid primary key,
@@ -247,7 +255,9 @@ create trigger stock_writeoff_documents_apply_payer
 -- qrNumber, processed, deleted}] — документы по паре «склад, причина»; известное не стирается.
 -- Документы пишутся всегда (даже если акт тем временем удалили — их нужно удалить и в Quick
 -- Resto), статус — только пока акт не проводится, не проведён, не отклонён и не удалён.
-create function private.stock_act_record_send(p_act uuid, p_docs jsonb, p_status text, p_error text)
+-- p_revision — ревизия акта, которую отправка записала; при успехе (pending) она запоминается
+-- в qr_synced_revision (только вперёд), при сбое — нет.
+create function private.stock_act_record_send(p_act uuid, p_docs jsonb, p_status text, p_error text, p_revision integer)
 returns void language plpgsql set search_path = public, pg_catalog as $$
 declare
   r public.stock_acts;
@@ -264,6 +274,9 @@ begin
   select * into r from public.stock_acts where id = p_act for update;
   if not found then
     raise exception 'Акт не найден';
+  end if;
+  if p_revision is null or p_revision < 1 or p_revision > r.revision then
+    raise exception 'Проверьте ревизию отправленного акта';
   end if;
 
   for d in select value from jsonb_array_elements(p_docs) loop
@@ -330,6 +343,10 @@ begin
   else
     update public.stock_acts set updated_at = now() where id = r.id;
   end if;
+  if p_status = 'pending' then
+    update public.stock_acts set qr_synced_revision = greatest(coalesce(qr_synced_revision, 0), p_revision)
+     where id = r.id;
+  end if;
 
   -- Документ мог попасть в зеркало раньше, чем стал известен его номер.
   begin
@@ -341,9 +358,9 @@ end;
 $$;
 
 -- Вызов с сервера (admin-клиент): схема private через PostgREST не открыта.
-create function public.stock_act_record_send(p_act uuid, p_docs jsonb, p_status text, p_error text)
+create function public.stock_act_record_send(p_act uuid, p_docs jsonb, p_status text, p_error text, p_revision integer)
 returns void language sql security definer set search_path = public, pg_catalog as $$
-  select private.stock_act_record_send(p_act, p_docs, p_status, p_error)
+  select private.stock_act_record_send(p_act, p_docs, p_status, p_error, p_revision)
 $$;
 
 -- 5. Команды пользователя.
@@ -744,7 +761,8 @@ begin
 end;
 $$;
 
--- Плашка «Не проведено актов»: акты Sheerly, которые ждут проведения или не отправлены.
+-- Плашка «Не проведено актов»: акты Sheerly, которые ждут проведения или не отправлены
+-- (в том числе saved — отправку ещё не записали, такой акт не должен прятаться).
 create function public.stock_acts_pending(p_venue uuid)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_catalog as $$
 declare
@@ -762,7 +780,7 @@ begin
   select count(*), min(occurred_at) into n, oldest
     from public.stock_acts
    where account_id = a and venue_id = v
-     and status in ('pending', 'send_failed', 'send_unknown') and kind in ('writeoff', 'cooking');
+     and status in ('saved', 'pending', 'send_failed', 'send_unknown') and kind in ('writeoff', 'cooking');
   return jsonb_build_object('count', n, 'oldestAt', oldest);
 end;
 $$;
@@ -778,10 +796,10 @@ revoke all on function private.writeoff_pool_write(uuid, uuid, bigint, text, uui
 revoke all on function private.stock_act_payer_apply(uuid, uuid, bigint) from public, anon, authenticated, service_role;
 revoke all on function private.stock_act_apply_payer(bigint) from public, anon, authenticated, service_role;
 revoke all on function private.stock_writeoff_doc_apply_payer() from public, anon, authenticated, service_role;
-revoke all on function private.stock_act_record_send(uuid, jsonb, text, text) from public, anon, authenticated, service_role;
+revoke all on function private.stock_act_record_send(uuid, jsonb, text, text, integer) from public, anon, authenticated, service_role;
 
-revoke all on function public.stock_act_record_send(uuid, jsonb, text, text) from public, anon, authenticated;
-grant execute on function public.stock_act_record_send(uuid, jsonb, text, text) to service_role;
+revoke all on function public.stock_act_record_send(uuid, jsonb, text, text, integer) from public, anon, authenticated;
+grant execute on function public.stock_act_record_send(uuid, jsonb, text, text, integer) to service_role;
 
 revoke all on function public.stock_act_save(uuid, uuid, integer, uuid, text, text, jsonb) from public, anon;
 revoke all on function public.stock_act_delete(uuid, integer) from public, anon;
@@ -814,16 +832,16 @@ begin
     'private.stock_act_payer_apply(uuid,uuid,bigint)',
     'private.stock_act_apply_payer(bigint)',
     'private.stock_writeoff_doc_apply_payer()',
-    'private.stock_act_record_send(uuid,jsonb,text,text)'
+    'private.stock_act_record_send(uuid,jsonb,text,text,integer)'
   ] loop
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute')
        or has_function_privilege('service_role', f, 'execute') then
       raise exception 'Служебная функция % доступна снаружи', f;
     end if;
   end loop;
-  if has_function_privilege('anon', 'public.stock_act_record_send(uuid,jsonb,text,text)', 'execute')
-     or has_function_privilege('authenticated', 'public.stock_act_record_send(uuid,jsonb,text,text)', 'execute')
-     or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text)', 'execute') then
+  if has_function_privilege('anon', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
+     or has_function_privilege('authenticated', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute')
+     or not has_function_privilege('service_role', 'public.stock_act_record_send(uuid,jsonb,text,text,integer)', 'execute') then
     raise exception 'stock_act_record_send должна быть доступна только серверу';
   end if;
   foreach f in array array[

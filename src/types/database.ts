@@ -4220,6 +4220,7 @@ export type Database = {
           payer_pool: string | null
           posted_at: string | null
           posted_by: string | null
+          qr_synced_revision: number | null
           reject_reason: string | null
           rejected_at: string | null
           rejected_by: string | null
@@ -4244,6 +4245,7 @@ export type Database = {
           payer_pool?: string | null
           posted_at?: string | null
           posted_by?: string | null
+          qr_synced_revision?: number | null
           reject_reason?: string | null
           rejected_at?: string | null
           rejected_by?: string | null
@@ -4268,6 +4270,7 @@ export type Database = {
           payer_pool?: string | null
           posted_at?: string | null
           posted_by?: string | null
+          qr_synced_revision?: number | null
           reject_reason?: string | null
           rejected_at?: string | null
           rejected_by?: string | null
@@ -5390,7 +5393,13 @@ export type Database = {
       stock_act_mark_unposted: { Args: { p_act: string }; Returns: undefined }
       stock_acts_pending: { Args: { p_venue: string }; Returns: Json }
       stock_act_record_send: {
-        Args: { p_act: string; p_docs: Json; p_error: string | null; p_status: string }
+        Args: {
+          p_act: string
+          p_docs: Json
+          p_error: string | null
+          p_revision: number
+          p_status: string
+        }
         Returns: undefined
       }
     }

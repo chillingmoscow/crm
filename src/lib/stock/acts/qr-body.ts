@@ -12,6 +12,12 @@ export function actMarker(actId: string): string {
   return MARKER + actId;
 }
 
+/** Комментарий акта Quick Resto: метка и комментарий сотрудника. */
+export function discardComment(actId: string, comment: string | null): string {
+  const note = comment?.trim();
+  return note ? `${actMarker(actId)} ${note}` : actMarker(actId);
+}
+
 export function findMarker(comment: string | null): string | null {
   if (!comment) return null;
   const m = /Sheerly:([^\s]+)/.exec(comment);
@@ -27,7 +33,6 @@ export function discardInvoiceBody(input: {
   actId: string;
   comment: string | null;
 }): object {
-  const note = input.comment?.trim();
   return {
     className: DISCARD_CLASS,
     ...(input.number
@@ -42,7 +47,7 @@ export function discardInvoiceBody(input: {
       title: input.storeTitle,
       className: STORE_CLASS,
     },
-    comment: note ? `${actMarker(input.actId)} ${note}` : actMarker(input.actId),
+    comment: discardComment(input.actId, input.comment),
     processed: false,
     deleted: false,
     external: false,

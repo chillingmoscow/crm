@@ -1,0 +1,653 @@
+import "server-only";
+
+// Настоящие порты отправки и проведения актов: база (admin-клиент и команды под
+// сессией пользователя), клиент Quick Resto под back-office сессией аккаунта, действия
+// после проведения и шаг фонового тика. Логика — в send.ts / post.ts / reconcile.ts.
+
+import { createAdminClient } from "@/lib/supabase/admin";
+import { asLooseDb, type LooseDb } from "@/lib/supabase/loose";
+import { chunk } from "@/lib/supabase/fetch-all";
+import { writeAuditEvent } from "@/lib/audit/write";
+import { backOfficeTimeZoneParam } from "@/lib/inventory/act-date";
+import {
+  getConnection,
+  withBackOfficeSession,
+  type QuickRestoConnection,
+} from "@/app/(dashboard)/inventory/actions-shared";
+import { autoRecalculateInventoryDeduction } from "@/app/(dashboard)/inventory/deduction-service";
+import {
+  createDiscardInvoiceBackOffice,
+  createDiscardItemBackOffice,
+  findDiscardsByMarkerBackOffice,
+  preinitDiscardNumberBackOffice,
+  processDiscardInvoiceBackOffice,
+  readDiscardInvoiceBackOffice,
+  readNomenclatureItemBackOffice,
+  removeDiscardInvoiceBackOffice,
+  unprocessDiscardInvoiceBackOffice,
+  updateDiscardCustomerBackOffice,
+} from "@/lib/integrations/quickresto/client";
+import type {
+  ActCommands,
+  ActSnapshot,
+  ActStatus,
+  MarkPostingResult,
+  PayerPool,
+  QrPort,
+  ReconcileActBrief,
+  ReconcileStore,
+} from "./ports";
+import type { PostDeps, PostFollowUp } from "./post";
+import { reconcileStockActs, type ReconcileSummary } from "./reconcile";
+
+const DEFAULT_TIME_ZONE = "Europe/Moscow";
+const LIVE_STATUSES: ActStatus[] = ["saved", "send_failed", "send_unknown", "pending", "posting"];
+/** Удалённые/отклонённые акты смотрим не глубже окна поиска Quick Resto («30 дней»). */
+const CLOSED_WINDOW_MS = 30 * 24 * 60 * 60_000;
+/** Сколько актов заведения сверяется за тик. */
+const ACTS_PER_VENUE = 200;
+
+const num = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+};
+const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : NaN);
+
+// ---------------------------------------------------------------------------
+// База
+// ---------------------------------------------------------------------------
+
+type ActRow = {
+  id: string;
+  account_id: string;
+  venue_id: string;
+  kind: string;
+  status: ActStatus;
+  revision: number;
+  qr_synced_revision: number | null;
+  comment: string | null;
+  occurred_at: string;
+  created_at: string;
+  updated_at: string;
+  payer_pool: PayerPool | null;
+  payer_key: string | null;
+};
+type LineRow = {
+  id: string;
+  position: number;
+  product_id: string;
+  product_name: string;
+  quantity: number | string;
+  reason_external_id: number | string | null;
+  store_external_id: number | string | null;
+};
+type DocRow = {
+  id: string;
+  store_external_id: number | string;
+  reason_external_id: number | string | null;
+  qr_external_id: number | string | null;
+  qr_number: string | null;
+  processed: boolean;
+  deleted: boolean;
+};
+type ProductRow = {
+  id: string;
+  external_id: string | null;
+  kind: string;
+  raw_payload: unknown;
+  measure_unit_id: number | null;
+  measure_unit_name: string | null;
+  measure_unit_full_name: string | null;
+  measure_unit_code: string | null;
+};
+
+const ACT_COLUMNS =
+  "id,account_id,venue_id,kind,status,revision,qr_synced_revision,comment,occurred_at,created_at,updated_at,payer_pool,payer_key";
+
+async function loadAct(admin: LooseDb, actId: string): Promise<ActSnapshot | null> {
+  const act = await admin.from<ActRow>("stock_acts").select(ACT_COLUMNS).eq("id", actId).maybeSingle();
+  if (act.error) throw new Error("Не удалось загрузить акт");
+  const a = act.data;
+  if (!a) return null;
+  const [lines, docs] = await Promise.all([
+    admin
+      .from<LineRow[]>("stock_act_lines")
+      .select("id,position,product_id,product_name,quantity,reason_external_id,store_external_id")
+      .eq("account_id", a.account_id)
+      .eq("act_id", a.id)
+      .order("position"),
+    admin
+      .from<DocRow[]>("stock_act_qr_docs")
+      .select("id,store_external_id,reason_external_id,qr_external_id,qr_number,processed,deleted")
+      .eq("account_id", a.account_id)
+      .eq("act_id", a.id),
+  ]);
+  if (lines.error || docs.error) throw new Error("Не удалось загрузить акт");
+  const lineRows = lines.data ?? [];
+  const docRows = docs.data ?? [];
+
+  const productIds = [...new Set(lineRows.map((l) => l.product_id))];
+  const reasonIds = [
+    ...new Set(
+      [...lineRows.map((l) => num(l.reason_external_id)), ...docRows.map((d) => num(d.reason_external_id))].filter(
+        (id): id is number => id !== null,
+      ),
+    ),
+  ];
+  const storeIds = [
+    ...new Set(
+      [...lineRows.map((l) => num(l.store_external_id)), ...docRows.map((d) => num(d.store_external_id))].filter(
+        (id): id is number => id !== null,
+      ),
+    ),
+  ];
+  const [products, reasons, stores] = await Promise.all([
+    productIds.length
+      ? admin
+          .from<ProductRow[]>("ingredients")
+          .select(
+            "id,external_id,kind,raw_payload,measure_unit_id,measure_unit_name,measure_unit_full_name,measure_unit_code",
+          )
+          .eq("account_id", a.account_id)
+          .in("id", productIds)
+      : Promise.resolve({ data: [] as ProductRow[], error: null }),
+    reasonIds.length
+      ? admin
+          .from<Array<{ external_id: number | string; title: string; raw: unknown }>>("stock_discard_reasons")
+          .select("external_id,title,raw")
+          .eq("account_id", a.account_id)
+          .eq("venue_id", a.venue_id)
+          .in("external_id", reasonIds)
+      : Promise.resolve({ data: [], error: null }),
+    storeIds.length
+      ? admin
+          .from<Array<{ external_id: string; title: string | null }>>("stores")
+          .select("external_id,title")
+          .eq("account_id", a.account_id)
+          .in("external_id", storeIds.map(String))
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (products.error || reasons.error || stores.error) throw new Error("Не удалось загрузить акт");
+  const productById = new Map((products.data ?? []).map((p) => [p.id, p]));
+
+  return {
+    id: a.id,
+    accountId: a.account_id,
+    venueId: a.venue_id,
+    kind: a.kind,
+    status: a.status,
+    revision: a.revision,
+    qrSyncedRevision: a.qr_synced_revision,
+    comment: a.comment,
+    occurredAt: time(a.occurred_at),
+    createdAt: time(a.created_at),
+    updatedAt: time(a.updated_at),
+    payerPool: a.payer_pool,
+    payerKey: a.payer_key,
+    lines: lineRows.map((l) => {
+      const p = productById.get(l.product_id);
+      return {
+        id: l.id,
+        position: l.position,
+        productId: l.product_id,
+        productName: l.product_name,
+        productExternalId: num(p?.external_id),
+        productKind: p?.kind ?? "ingredient",
+        productPayload: p?.raw_payload ?? null,
+        measureUnit: {
+          id: p?.measure_unit_id ?? null,
+          name: p?.measure_unit_name ?? null,
+          fullName: p?.measure_unit_full_name ?? null,
+          code: p?.measure_unit_code ?? null,
+        },
+        quantity: Number(l.quantity),
+        reasonExternalId: num(l.reason_external_id),
+        storeExternalId: num(l.store_external_id),
+      };
+    }),
+    docs: docRows.map((d) => ({
+      id: d.id,
+      storeExternalId: Number(d.store_external_id),
+      reasonExternalId: num(d.reason_external_id),
+      qrExternalId: num(d.qr_external_id),
+      qrNumber: d.qr_number,
+      processed: d.processed,
+      deleted: d.deleted,
+    })),
+    reasons: new Map(
+      (reasons.data ?? []).map((r) => [Number(r.external_id), { title: r.title, raw: r.raw }] as const),
+    ),
+    stores: new Map((stores.data ?? []).map((s) => [Number(s.external_id), s.title ?? ""] as const)),
+  };
+}
+
+/** Новая ревизия для служебного перехода: отметка синхронизации идёт вместе с ней (как в 525). */
+function revisionPatch(act: ActSnapshot) {
+  return {
+    revision: act.revision + 1,
+    qr_synced_revision: act.qrSyncedRevision === act.revision ? act.revision + 1 : act.qrSyncedRevision,
+  };
+}
+
+export function createStockActsStore(admin: LooseDb): ReconcileStore {
+  return {
+    loadAct: (actId) => loadAct(admin, actId),
+
+    async recordSend({ actId, docs, status, error, revision }) {
+      const r = await admin.rpc("stock_act_record_send", {
+        p_act: actId,
+        p_docs: docs,
+        p_status: status,
+        p_error: error,
+        p_revision: revision,
+      });
+      if (r.error) throw new Error(r.error.message);
+    },
+
+    async markDocProcessed(docId) {
+      const r = await admin.from("stock_act_qr_docs").update({ processed: true }).eq("id", docId).select("id");
+      if (r.error || !Array.isArray(r.data) || r.data.length === 0)
+        throw new Error("Не удалось отметить проведённый документ");
+    },
+
+    async setPostingError(actId, error) {
+      const r = await admin
+        .from("stock_acts")
+        .update({ last_error: error.slice(0, 500), updated_at: new Date().toISOString() })
+        .eq("id", actId)
+        .eq("status", "posting");
+      if (r.error) throw new Error("Не удалось записать ошибку проведения");
+    },
+
+    async loadEmployee(accountId, employeeId) {
+      const r = await admin
+        .from<{ quickresto_id: number | string | null; name: string | null }>("payroll_employees")
+        .select("quickresto_id,name")
+        .eq("account_id", accountId)
+        .eq("id", employeeId)
+        .maybeSingle();
+      if (r.error) throw new Error("Не удалось загрузить сотрудника");
+      return r.data ? { quickrestoId: num(r.data.quickresto_id), name: r.data.name ?? "" } : null;
+    },
+
+    async listReconcileActs(venueId) {
+      const live = await admin
+        .from<Array<{ id: string; status: ActStatus; revision: number; qr_synced_revision: number | null; updated_at: string }>>(
+          "stock_acts",
+        )
+        .select("id,status,revision,qr_synced_revision,updated_at")
+        .eq("venue_id", venueId)
+        .eq("kind", "writeoff")
+        .in("status", LIVE_STATUSES)
+        .order("updated_at")
+        .limit(ACTS_PER_VENUE);
+      if (live.error) throw new Error("Не удалось загрузить акты для сверки");
+      const closed = await admin
+        .from<Array<{ id: string; account_id: string; status: ActStatus; revision: number; qr_synced_revision: number | null; updated_at: string }>>(
+          "stock_acts",
+        )
+        .select("id,account_id,status,revision,qr_synced_revision,updated_at")
+        .eq("venue_id", venueId)
+        .in("status", ["rejected", "deleted"])
+        .gte("updated_at", new Date(Date.now() - CLOSED_WINDOW_MS).toISOString())
+        .order("updated_at")
+        .limit(1000);
+      if (closed.error) throw new Error("Не удалось загрузить акты для сверки");
+      const withOpenDocs = new Set<string>();
+      for (const part of chunk(closed.data ?? [], 100)) {
+        const docs = await admin
+          .from<Array<{ act_id: string }>>("stock_act_qr_docs")
+          .select("act_id")
+          .eq("account_id", part[0].account_id)
+          .eq("deleted", false)
+          .in("act_id", part.map((a) => a.id));
+        if (docs.error) throw new Error("Не удалось загрузить акты для сверки");
+        for (const d of docs.data ?? []) withOpenDocs.add(d.act_id);
+      }
+      const brief = (a: { id: string; status: ActStatus; revision: number; qr_synced_revision: number | null; updated_at: string }): ReconcileActBrief => ({
+        id: a.id,
+        status: a.status,
+        revision: a.revision,
+        qrSyncedRevision: a.qr_synced_revision,
+        updatedAt: time(a.updated_at),
+      });
+      return [
+        ...(live.data ?? []).map(brief),
+        ...(closed.data ?? []).filter((a) => withOpenDocs.has(a.id)).slice(0, ACTS_PER_VENUE).map(brief),
+      ];
+    },
+
+    async markPostedFromQr(act) {
+      const now = new Date().toISOString();
+      const r = await admin
+        .from("stock_acts")
+        .update({
+          status: "posted",
+          posted_at: now,
+          // Провели прямо в Quick Resto: проводившего у нас нет. Застрявшее «проводится»
+          // сохраняет того, кто начал проведение.
+          ...(act.status === "pending" ? { posted_by: null } : {}),
+          last_error: null,
+          updated_at: now,
+          ...revisionPatch(act),
+        })
+        .eq("id", act.id)
+        .eq("status", act.status)
+        .eq("revision", act.revision)
+        .select("id");
+      if (r.error) throw new Error("Не удалось отметить акт проведённым");
+      if (!Array.isArray(r.data) || r.data.length === 0) return false;
+      await admin
+        .from("stock_act_qr_docs")
+        .update({ processed: true })
+        .eq("account_id", act.accountId)
+        .eq("act_id", act.id)
+        .eq("deleted", false);
+      await writeAuditEvent({
+        accountId: act.accountId,
+        venueId: act.venueId,
+        userId: null,
+        actionCode: "stock.acts.posted",
+        entityType: "stock_act",
+        entityId: act.id,
+        details: {
+          kind: act.kind,
+          source: "quickresto",
+          qrExternalIds: act.docs.filter((d) => !d.deleted).map((d) => d.qrExternalId),
+        },
+      });
+      return true;
+    },
+
+    async markDeletedFromQr(act) {
+      const now = new Date().toISOString();
+      const r = await admin
+        .from("stock_acts")
+        .update({ status: "deleted", updated_at: now, ...revisionPatch(act) })
+        .eq("id", act.id)
+        .eq("status", act.status)
+        .eq("revision", act.revision)
+        .select("id");
+      if (r.error) throw new Error("Не удалось отметить акт удалённым");
+      if (!Array.isArray(r.data) || r.data.length === 0) return false;
+      await admin
+        .from("stock_act_qr_docs")
+        .update({ deleted: true })
+        .eq("account_id", act.accountId)
+        .eq("act_id", act.id);
+      await writeAuditEvent({
+        accountId: act.accountId,
+        venueId: act.venueId,
+        userId: null,
+        actionCode: "stock.acts.deleted",
+        entityType: "stock_act",
+        entityId: act.id,
+        details: {
+          kind: act.kind,
+          source: "quickresto",
+          qrExternalIds: act.docs.filter((d) => !d.deleted).map((d) => d.qrExternalId),
+        },
+      });
+      return true;
+    },
+
+    async markDocsGoneInQr(act, docIds) {
+      // Сначала акт (с проверкой, что он не изменился), потом документы: иначе при
+      // гонке документ отметился бы удалённым у акта, который уже проводят.
+      const r = await admin
+        .from("stock_acts")
+        .update({ qr_synced_revision: null })
+        .eq("id", act.id)
+        .eq("status", "pending")
+        .eq("revision", act.revision)
+        .select("id");
+      if (r.error) throw new Error("Не удалось отметить удалённые документы");
+      if (!Array.isArray(r.data) || r.data.length === 0) return false;
+      const d = await admin
+        .from("stock_act_qr_docs")
+        .update({ deleted: true })
+        .eq("account_id", act.accountId)
+        .eq("act_id", act.id)
+        .in("id", docIds);
+      if (d.error) throw new Error("Не удалось отметить удалённые документы");
+      return true;
+    },
+  };
+}
+
+/** Команды проведения под сессией пользователя (права и журнал — в базе, миграция 525). */
+export function stockActCommands(userDb: LooseDb): ActCommands {
+  const call = async (fn: string, args: Record<string, unknown>) => {
+    const r = await userDb.rpc(fn, args);
+    if (r.error) throw new Error(r.error.message);
+    return r.data;
+  };
+  return {
+    async markPosting(actId, revision) {
+      return (await call("stock_act_mark_posting", { p_act: actId, p_revision: revision })) as MarkPostingResult;
+    },
+    async markPosted(actId) {
+      await call("stock_act_mark_posted", { p_act: actId });
+    },
+    async markUnposted(actId) {
+      await call("stock_act_mark_unposted", { p_act: actId });
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Quick Resto
+// ---------------------------------------------------------------------------
+
+/** Клиент Quick Resto для актов списания одного аккаунта; пояс — заведения акта. */
+export function createStockActsQrPort(input: {
+  connection: QuickRestoConnection;
+  admin: LooseDb;
+  timeZone: string;
+}): QrPort {
+  const { connection, admin, timeZone } = input;
+  const base = { layerName: connection.login, baseUrl: connection.backoffice_base_url };
+  const tz = () => backOfficeTimeZoneParam(Date.now(), timeZone);
+  // Чтения можно повторить после сбоя сети; записи — нет (исход сверяется отдельно).
+  const read = <T>(run: (authorization: string) => Promise<T>) =>
+    withBackOfficeSession({ connection, admin, run, retryTransient: true });
+  const write = <T>(run: (authorization: string) => Promise<T>) => withBackOfficeSession({ connection, admin, run });
+  return {
+    preinitNumber: () => read((authorization) => preinitDiscardNumberBackOffice({ ...base, authorization })),
+    create: (body) =>
+      write((authorization) => createDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), body })),
+    createItem: (documentId, body) =>
+      write((authorization) =>
+        createDiscardItemBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId, body }),
+      ),
+    read: (documentId) =>
+      read((authorization) => readDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId })),
+    findByMarker: (marker, since) =>
+      read((authorization) =>
+        findDiscardsByMarkerBackOffice({ ...base, authorization, timeZoneOffset: tz(), marker, since }),
+      ),
+    updateCustomer: (document, employee) =>
+      write((authorization) =>
+        updateDiscardCustomerBackOffice({ ...base, authorization, timeZoneOffset: tz(), document, employee }),
+      ),
+    process: async (documentId) => {
+      await write((authorization) =>
+        processDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
+      );
+    },
+    unprocess: async (documentId) => {
+      await write((authorization) =>
+        unprocessDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
+      );
+    },
+    remove: async (document) => {
+      await write((authorization) =>
+        removeDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), document }),
+      );
+    },
+    readProduct: (className, id) =>
+      read((authorization) => readNomenclatureItemBackOffice({ ...base, authorization, className, id })),
+  };
+}
+
+/** Клиент, у которого любой вызов — понятный отказ: отправка запишет «Не отправлен». */
+function unavailableQrPort(message: string): QrPort {
+  const fail = async (): Promise<never> => {
+    throw new Error(message);
+  };
+  return {
+    preinitNumber: fail,
+    create: fail,
+    createItem: fail,
+    read: fail,
+    findByMarker: fail,
+    updateCustomer: fail,
+    process: fail,
+    unprocess: fail,
+    remove: fail,
+    readProduct: fail,
+  };
+}
+
+async function venueTimeZone(admin: LooseDb, venueId: string): Promise<string> {
+  const r = await admin.from<{ timezone: string | null }>("venues").select("timezone").eq("id", venueId).maybeSingle();
+  return r.data?.timezone || DEFAULT_TIME_ZONE;
+}
+
+// ---------------------------------------------------------------------------
+// После проведения
+// ---------------------------------------------------------------------------
+
+/**
+ * Обновить журнал «Списаний»: источник заведения встаёт в расписание сейчас, и
+ * ближайший тик (`stock_schedule_writeoffs`) ставит в очередь текущий месяц (и прошлый
+ * в первые три дня). Тот же путь, что ежедневное обновление; ручной запрос месяца
+ * (`stock_request_writeoff_month`) требует прав пользователя на синхронизацию.
+ */
+export async function requestWriteoffMonthRefresh(admin: LooseDb, accountId: string, venueId: string) {
+  const r = await admin
+    .from("stock_writeoff_sources")
+    .update({ next_sync_at: new Date().toISOString() })
+    .eq("account_id", accountId)
+    .eq("venue_id", venueId)
+    .eq("enabled", true);
+  if (r.error) throw new Error("Не удалось запросить обновление журнала списаний");
+}
+
+/**
+ * После проведения: журнал «Списаний» обновляется всегда; пересчёт удержания
+ * (как после ручного «Кто платит», выключен без INVENTORY_DEDUCTION_AUTOPOST) — только
+ * если есть плательщик и вызов идёт из действия пользователя (`recalc`): пересчёту нужна
+ * его сессия. Пересчёт находит акт в зеркале журнала; сразу после первого проведения
+ * акта там ещё нет — тогда пересчитывать нечего.
+ */
+export function stockActsFollowUp(input: { admin: LooseDb; recalc: boolean }): PostFollowUp {
+  return {
+    async afterPosted(info) {
+      await requestWriteoffMonthRefresh(input.admin, info.accountId, info.venueId);
+      if (!input.recalc || !info.payerPool || info.qrExternalIds.length === 0) return null;
+      // Все документы акта — одного дня, значит одного месяца: пересчёт один.
+      return autoRecalculateInventoryDeduction({
+        kind: "writeoff",
+        venueId: info.venueId,
+        externalId: info.qrExternalIds[0],
+      });
+    },
+  };
+}
+
+/**
+ * Всё для отправки и проведения из действия пользователя. `userDb` — клиент сессии:
+ * команды проведения проверяют права в базе. Отмену проведения вызывающий открывает
+ * только с правом «Проводить акты» (Quick Resto меняется раньше команды базы).
+ */
+export async function createStockActDeps(input: {
+  accountId: string;
+  venueId: string;
+  userDb: LooseDb;
+}): Promise<PostDeps> {
+  const admin = asLooseDb(createAdminClient());
+  const connection = await getConnection(input.accountId);
+  return {
+    db: createStockActsStore(admin),
+    // Без подключения акт сохраняется у нас и получает «Не отправлен в Quick Resto».
+    port: connection
+      ? createStockActsQrPort({ connection, admin, timeZone: await venueTimeZone(admin, input.venueId) })
+      : unavailableQrPort("Подключение к Quick Resto не настроено"),
+    commands: stockActCommands(input.userDb),
+    now: () => Date.now(),
+    followUp: stockActsFollowUp({ admin, recalc: true }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Шаг тика
+// ---------------------------------------------------------------------------
+
+export type StockActsStepSummary = ReconcileSummary & { venues: number; venueErrors: number };
+
+/**
+ * Шаг тика `/api/cron/sales-shifts`: сверка, досылка и уборка черновиков по всем
+ * заведениям, где есть акты в работе. Новые акты после `deadline` не начинаются. Сбой
+ * заведения не останавливает остальные; сам шаг не бросает.
+ */
+export async function runStockActsStep(input: { deadline: number }): Promise<StockActsStepSummary> {
+  const total: StockActsStepSummary = {
+    venues: 0,
+    venueErrors: 0,
+    checked: 0,
+    posted: 0,
+    deleted: 0,
+    sent: 0,
+    sendFailed: 0,
+    removed: 0,
+    errors: 0,
+    deferred: 0,
+  };
+  const admin = asLooseDb(createAdminClient());
+  const live = await admin
+    .from<Array<{ account_id: string; venue_id: string }>>("stock_acts")
+    .select("account_id,venue_id")
+    .eq("kind", "writeoff")
+    .in("status", LIVE_STATUSES)
+    .limit(1000);
+  const closed = await admin
+    .from<Array<{ account_id: string; venue_id: string }>>("stock_acts")
+    .select("account_id,venue_id")
+    .in("status", ["rejected", "deleted"])
+    .gte("updated_at", new Date(Date.now() - CLOSED_WINDOW_MS).toISOString())
+    .limit(1000);
+  if (live.error || closed.error) throw new Error("Не удалось выбрать акты для сверки");
+  const venues = new Map<string, string>();
+  for (const row of [...(live.data ?? []), ...(closed.data ?? [])]) venues.set(row.venue_id, row.account_id);
+
+  const connections = new Map<string, QuickRestoConnection | null>();
+  const store = createStockActsStore(admin);
+  const followUp = stockActsFollowUp({ admin, recalc: false });
+  for (const [venueId, accountId] of venues) {
+    if (Date.now() >= input.deadline) break;
+    try {
+      if (!connections.has(accountId)) connections.set(accountId, await getConnection(accountId));
+      const connection = connections.get(accountId);
+      if (!connection) continue;
+      total.venues += 1;
+      const summary = await reconcileStockActs(
+        {
+          db: store,
+          port: createStockActsQrPort({ connection, admin, timeZone: await venueTimeZone(admin, venueId) }),
+          now: () => Date.now(),
+          deadline: input.deadline,
+          followUp,
+        },
+        venueId,
+      );
+      for (const key of ["checked", "posted", "deleted", "sent", "sendFailed", "removed", "errors", "deferred"] as const)
+        total[key] += summary[key];
+    } catch (error) {
+      total.venueErrors += 1;
+      console.error(`[stock-acts] заведение ${venueId}:`, error instanceof Error ? error.message : error);
+    }
+  }
+  return total;
+}

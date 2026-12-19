@@ -1,0 +1,165 @@
+/**
+ * Фоновая сверка актов заведения с Quick Resto — шаг тика `/api/cron/sales-shifts`.
+ *
+ *  - «Ждёт проведения» / «Проводится» старше 2 минут: документы проведены прямо в Quick
+ *    Resto — акт «Проведён» (журнал от «Системы»), удалены — «Удалён», удалена часть —
+ *    недостающее досылается. Проверка одного акта — не чаще раза в 5 минут (в памяти
+ *    процесса): ждущих проведения актов может быть много, а тик — каждую минуту.
+ *  - Досылка: «сохранён» (отправка не записалась) и неотправленная правка — через 2 минуты,
+ *    «Не отправлен» / «проверить» — не чаще раза в 10 минут (по `updated_at`, его двигает
+ *    каждая попытка).
+ *  - Удалённые и отклонённые акты с неубранными черновиками — повтор удаления раз в 10 минут.
+ *
+ * Без импортов из `@/...`: node:test импортирует файл напрямую.
+ */
+import { removeStockActDrafts, sendStockAct } from "./send.ts";
+import { withActLock, type QrPort, type ReconcileActBrief, type ReconcileStore } from "./ports.ts";
+import type { PostFollowUp } from "./post.ts";
+
+export type ReconcileDeps = {
+  db: ReconcileStore;
+  port: QrPort;
+  now: () => number;
+  /** Мс: после этого момента новые акты не начинаются (дедлайн тика). */
+  deadline?: number;
+  followUp?: PostFollowUp;
+};
+
+export type ReconcileSummary = {
+  checked: number;
+  posted: number;
+  deleted: number;
+  sent: number;
+  sendFailed: number;
+  removed: number;
+  errors: number;
+  deferred: number;
+};
+
+const STATE_CHECK_AGE_MS = 2 * 60_000;
+const STATE_CHECK_EVERY_MS = 5 * 60_000;
+const SEND_AGE_MS = 2 * 60_000;
+const RETRY_MS = 10 * 60_000;
+
+function lastStateChecks(): Map<string, number> {
+  const root = globalThis as typeof globalThis & { __sheerlyStockActChecks?: Map<string, number> };
+  root.__sheerlyStockActChecks ??= new Map();
+  return root.__sheerlyStockActChecks;
+}
+
+function stateCheckDue(actId: string, now: number): boolean {
+  const checks = lastStateChecks();
+  const last = checks.get(actId);
+  if (last !== undefined && now - last < STATE_CHECK_EVERY_MS) return false;
+  checks.set(actId, now);
+  // Память не растёт без конца: старые отметки не нужны.
+  if (checks.size > 5000) {
+    for (const [id, at] of checks) if (now - at >= STATE_CHECK_EVERY_MS) checks.delete(id);
+  }
+  return true;
+}
+
+/** Состояние документов акта в Quick Resto: final — акт закрыт, resend — нужно дослать. */
+async function checkQrState(deps: ReconcileDeps, actId: string, summary: ReconcileSummary) {
+  return withActLock(actId, async (): Promise<"none" | "final" | "resend"> => {
+    const act = await deps.db.loadAct(actId);
+    if (!act || (act.status !== "pending" && act.status !== "posting")) return "none";
+    const docs = act.docs.filter((d) => !d.deleted);
+    if (docs.length === 0 || docs.some((d) => d.qrExternalId === null)) return "none";
+    summary.checked += 1;
+    const states: Array<{ id: string; processed: boolean; deleted: boolean }> = [];
+    for (const doc of docs) {
+      const qr = await deps.port.read(doc.qrExternalId as number);
+      states.push({ id: doc.id, processed: qr.processed === true, deleted: qr.deleted === true });
+    }
+    if (states.every((s) => s.deleted)) {
+      if (await deps.db.markDeletedFromQr(act)) summary.deleted += 1;
+      return "final";
+    }
+    if (states.every((s) => s.processed && !s.deleted)) {
+      if (await deps.db.markPostedFromQr(act)) {
+        summary.posted += 1;
+        try {
+          await deps.followUp?.afterPosted({
+            accountId: act.accountId,
+            venueId: act.venueId,
+            actId: act.id,
+            qrExternalIds: docs.map((d) => d.qrExternalId as number),
+            payerPool: act.payerPool,
+            source: "quickresto",
+          });
+        } catch (error) {
+          console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+        }
+      }
+      return "final";
+    }
+    const gone = states.filter((s) => s.deleted);
+    if (gone.length > 0 && act.status === "pending") {
+      return (await deps.db.markDocsGoneInQr(act, gone.map((s) => s.id))) ? "resend" : "none";
+    }
+    return "none";
+  });
+}
+
+function needsSend(brief: ReconcileActBrief, age: number): boolean {
+  if (brief.status === "saved") return age >= SEND_AGE_MS;
+  if (brief.status === "send_failed" || brief.status === "send_unknown") return age >= RETRY_MS;
+  if (brief.status === "pending")
+    return (brief.qrSyncedRevision === null || brief.qrSyncedRevision < brief.revision) && age >= SEND_AGE_MS;
+  return false;
+}
+
+async function reconcileOne(deps: ReconcileDeps, brief: ReconcileActBrief, summary: ReconcileSummary) {
+  const now = deps.now();
+  const age = now - brief.updatedAt;
+
+  if (brief.status === "rejected" || brief.status === "deleted") {
+    if (age < RETRY_MS) return;
+    const r = await removeStockActDrafts(deps, brief.id);
+    if (r.ok) summary.removed += 1;
+    else summary.errors += 1;
+    return;
+  }
+
+  let resend = false;
+  if ((brief.status === "pending" || brief.status === "posting") && age >= STATE_CHECK_AGE_MS && stateCheckDue(brief.id, now)) {
+    const state = await checkQrState(deps, brief.id, summary);
+    if (state === "final") return;
+    resend = state === "resend";
+  }
+
+  if (resend || needsSend(brief, age)) {
+    const r = await sendStockAct(deps, brief.id);
+    if (r.status === "pending") summary.sent += 1;
+    else summary.sendFailed += 1;
+  }
+}
+
+/** Сверить, дослать и подчистить акты одного заведения. Сбой акта не останавливает остальные. */
+export async function reconcileStockActs(deps: ReconcileDeps, venueId: string): Promise<ReconcileSummary> {
+  const summary: ReconcileSummary = {
+    checked: 0,
+    posted: 0,
+    deleted: 0,
+    sent: 0,
+    sendFailed: 0,
+    removed: 0,
+    errors: 0,
+    deferred: 0,
+  };
+  const acts = await deps.db.listReconcileActs(venueId);
+  for (let i = 0; i < acts.length; i += 1) {
+    if (deps.deadline !== undefined && deps.now() >= deps.deadline) {
+      summary.deferred = acts.length - i;
+      break;
+    }
+    try {
+      await reconcileOne(deps, acts[i], summary);
+    } catch (error) {
+      summary.errors += 1;
+      console.error(`[stock-acts] акт ${acts[i].id}:`, error instanceof Error ? error.message : error);
+    }
+  }
+  return summary;
+}

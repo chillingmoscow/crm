@@ -1886,19 +1886,23 @@ export async function readDiscardInvoiceBackOffice(
 }
 
 /**
- * Найти свой акт по метке в `comment` (`marker` — «Sheerly:<id акта>» из
- * `actMarker` или просто id). Серверного фильтра по комментарию нет: идём по
- * окну «30 дней» страницами по 150 от новых к старым и сравниваем у себя;
- * `since` (мс) — граница, глубже которой не смотрим. Удалённые акты в select не
- * попадают. Возвращает шапку без строк — строки читает `readDiscardInvoiceBackOffice`.
+ * Найти свои акты по метке в `comment` (`marker` — «Sheerly:<id акта>» из
+ * `actMarker` или просто id). Акт Sheerly может уйти несколькими документами
+ * (склад × причина) с одной меткой — возвращаются все. Серверного фильтра по
+ * комментарию нет: идём по окну «30 дней» страницами по 150 от новых к старым и
+ * сравниваем у себя; `since` (мс) — граница, глубже которой не смотрим. Удалённые
+ * акты в select не попадают. Шапки без строк — строки читает `readDiscardInvoiceBackOffice`.
+ *
+ * Если окно не удалось пройти до `since` (упёрлись в потолок страниц) — ошибка, а
+ * не «не найдено»: на «не найдено» отправка создала бы второй акт.
  */
-export async function findDiscardByMarkerBackOffice(
+export async function findDiscardsByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
-): Promise<QuickRestoDiscardInvoice | null> {
+): Promise<QuickRestoDiscardInvoice[]> {
   const wanted = input.marker.replace(/^Sheerly:/, "");
   const pageSize = 150;
-  let found: QuickRestoDiscardInvoice | null = null;
-  await scanPages<QuickRestoDiscardInvoice>(
+  const found: QuickRestoDiscardInvoice[] = [];
+  const { stopped } = await scanPages<QuickRestoDiscardInvoice>(
     async (start) => {
       const response = await callQuickRestoBackOfficeData<
         QuickRestoBackOfficeSelectResponse<QuickRestoDiscardInvoice>
@@ -1925,10 +1929,7 @@ export async function findDiscardByMarkerBackOffice(
       onPage: (rows) => {
         for (const row of rows) {
           const comment = typeof row.comment === "string" ? row.comment : null;
-          if (comment && findMarker(comment) === wanted) {
-            found = row;
-            return true;
-          }
+          if (comment && findMarker(comment) === wanted) found.push(row);
         }
         // Страницы идут от новых к старым: дошли до границы `since` — глубже искать нечего.
         const oldest = rows[rows.length - 1]?.invoiceDate;
@@ -1936,7 +1937,38 @@ export async function findDiscardByMarkerBackOffice(
       },
     },
   );
+  if (stopped === "cap") {
+    throw new Error("Не удалось просмотреть акты списания Quick Resto до конца — проверим ещё раз позже");
+  }
   return found;
+}
+
+const NOMENCLATURE_MODULE_BY_CLASS: Record<string, string> = {
+  [SINGLE_PRODUCT_CLASS]: SINGLE_PRODUCT_MODULE,
+  [SEMIPRODUCT_CLASS]: SEMIPRODUCT_MODULE,
+  [DISH_CLASS]: DISH_MODULE,
+};
+
+/**
+ * Товар номенклатуры из бэк-офиса (ингредиент, полуфабрикат, блюдо) — объект для
+ * строки акта, когда в каталоге Sheerly его нет.
+ */
+export async function readNomenclatureItemBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+  className: string;
+  id: number;
+}): Promise<unknown> {
+  const moduleName = NOMENCLATURE_MODULE_BY_CLASS[input.className];
+  if (!moduleName) throw new Error("Неизвестный вид товара Quick Resto");
+  return callQuickRestoBackOfficeData<unknown>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${moduleName}/read`,
+    query: { id: input.id, className: input.className },
+  });
 }
 
 /**

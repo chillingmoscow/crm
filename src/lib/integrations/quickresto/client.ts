@@ -1,4 +1,5 @@
 import { createQuickRestoRequestQueue } from "./request-queue.ts";
+import { findMarker } from "../../stock/acts/qr-body.ts";
 
 export { QuickRestoRateLimitError } from "./request-queue.ts";
 
@@ -344,8 +345,11 @@ function fetchQuickRestoData(url: string, init: RequestInit) {
   // Позиции акта создаются по одной: без паузы запросы идут раз в ~30 мс, и
   // nginx Quick Resto после пары десятков отвечает 429. С паузой 300 мс 265
   // позиций прошли без единого отказа (прод, 27.11.2026).
-  const inventoryItemCreate = method === "POST" &&
-    pathname === "/platform/data/warehouse.inventory.items/create";
+  const inventoryItemCreate = method === "POST" && (
+    pathname === "/platform/data/warehouse.inventory.items/create" ||
+    // Строки акта списания — та же очередь и та же пауза.
+    pathname === "/platform/data/warehouse.documents.items.discard/create"
+  );
   return queueQuickRestoRequest(url, async () => {
     // The timeout belongs to the HTTP attempt, not time spent in the queue.
     const controller = new AbortController();
@@ -1575,7 +1579,7 @@ export async function processInventoryDocumentBackOffice(input: {
   authorization: string;
   documentId: number;
 }) {
-  return runInventoryDocumentAction(input, "process");
+  return runDocumentAction(INVENTORY_ACTION_MODULE, input, "process");
 }
 
 /**
@@ -1600,10 +1604,14 @@ export async function unprocessInventoryDocumentBackOffice(input: {
    */
   timeZoneOffset: number;
 }) {
-  return runInventoryDocumentAction(input, "unprocess");
+  return runDocumentAction(INVENTORY_ACTION_MODULE, input, "unprocess");
 }
 
-async function runInventoryDocumentAction(
+const INVENTORY_ACTION_MODULE = "warehouse.inventory.document.v2";
+
+/** Действие над документом (`<модуль>/action`): проведение и его отмена. */
+async function runDocumentAction(
+  module: string,
   input: {
     layerName: string;
     baseUrl?: string | null;
@@ -1617,7 +1625,7 @@ async function runInventoryDocumentAction(
   const timeZone = input.timeZoneOffset ?? 0;
   const origin = buildQuickRestoBackOfficeOrigin(input);
   const url =
-    `${origin}/platform/data/warehouse.inventory.document.v2/action` +
+    `${origin}/platform/data/${module}/action` +
     `?businessDayOffsetInMs=32400000&timeZone=${timeZone}`;
 
   const controller = new AbortController();
@@ -1694,4 +1702,314 @@ export async function updateInventoryDocument(input: {
     objectId: input.document.id,
     body: input.document,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Акты списания (warehouse.documents.discard). Тела и поведение проверены на
+// проде 2026-12-19 (тестовый акт АС2486): docs/quickresto-integration.md,
+// «Операции над актом списания (backoffice)». Тела строит src/lib/stock/acts/qr-body.ts.
+// ---------------------------------------------------------------------------
+
+const DISCARD_MODULE = "warehouse.documents.discard";
+const DISCARD_ITEMS_MODULE = "warehouse.documents.items.discard";
+const DISCARD_INVOICE_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice";
+const DISCARD_REASON_MODULE = "core.dictionaries.orderdiscardreasons";
+const DISCARD_REASON_CLASS =
+  "ru.edgex.quickresto.modules.core.dictionaries.orderdiscardreasons.OrderDiscardReason";
+
+type BackOfficeAuth = {
+  layerName: string;
+  baseUrl?: string | null;
+  /** Authorization-заголовок сессии: «Bearer <access_token>». */
+  authorization: string;
+  /** Смещение пояса заведения (`backOfficeTimeZoneParam`, Москва → −180). */
+  timeZoneOffset: number;
+};
+
+export type QuickRestoDiscardItem = Record<string, unknown> & {
+  id: number;
+  product?: { id?: number } | null;
+  actualAmount?: number | null;
+  storeQuantity?: number | null;
+  costPrice?: number | null;
+};
+
+/** Шапка акта списания. Строк в back-office `read` и `select` нет. */
+export type QuickRestoDiscardInvoice = Record<string, unknown> & {
+  id: number;
+  version: number;
+  documentNumber?: string | null;
+  processed?: boolean | null;
+  processingState?: string | null;
+  deleted?: boolean | null;
+  comment?: string | null;
+  invoiceItems?: QuickRestoDiscardItem[];
+};
+
+/** Акт со строками (их читает `readDiscardInvoiceBackOffice`). */
+export type QuickRestoDiscardInvoiceWithItems = QuickRestoDiscardInvoice & {
+  invoiceItems: QuickRestoDiscardItem[];
+};
+
+function discardWriteQuery(timeZoneOffset: number) {
+  return {
+    regTime: Date.now(),
+    businessDayOffsetInMs: 32_400_000,
+    timeZone: timeZoneOffset,
+  };
+}
+
+/** Следующий номер акта («АС2486»). Не резервирует: повтор отдаёт тот же номер. */
+export async function preinitDiscardNumberBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+}): Promise<string> {
+  const draft = await callQuickRestoBackOfficeData<{ documentNumber?: unknown }>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_MODULE}/preinit`,
+    query: { className: DISCARD_INVOICE_CLASS },
+  });
+  const value = draft && typeof draft === "object" ? draft.documentNumber : null;
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Создать акт списания (шапка). `body` — `discardInvoiceBody` из qr-body.ts. */
+export async function createDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { body: object },
+): Promise<{ id: number; documentNumber: string }> {
+  const created = await callQuickRestoBackOfficeData<QuickRestoDiscardInvoice>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_MODULE}/create`,
+    query: { mode: "previous30Days", ...discardWriteQuery(input.timeZoneOffset) },
+    body: input.body,
+  });
+  if (!created || typeof created.id !== "number") {
+    throw new Error("Quick Resto не вернул номер созданного акта списания");
+  }
+  return { id: created.id, documentNumber: String(created.documentNumber ?? "") };
+}
+
+/**
+ * Добавить строку в акт списания. `body` — `discardItemBody`. Ответ сразу несёт
+ * остаток на дату акта (`storeQuantity`) и себестоимость — по ним показываем
+ * «было → станет». Паузу между строками держит очередь клиента; 429 на create
+ * не повторяется.
+ */
+export async function createDiscardItemBackOffice(
+  input: BackOfficeAuth & { documentId: number; body: object },
+): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }> {
+  if ((input.body as { measureUnit?: unknown }).measureUnit == null) {
+    throw new Error("У товара в Quick Resto не указана единица измерения — строку акта не отправить");
+  }
+  const created = await callQuickRestoBackOfficeData<QuickRestoDiscardItem>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_ITEMS_MODULE}/create`,
+    query: {
+      ownerContextId: input.documentId,
+      ownerContextClassName: DISCARD_INVOICE_CLASS,
+      ...discardWriteQuery(input.timeZoneOffset),
+    },
+    body: input.body,
+  });
+  if (!created || typeof created.id !== "number") {
+    throw new Error("Quick Resto не вернул созданную строку акта списания");
+  }
+  const num = (value: unknown) => (typeof value === "number" ? value : null);
+  return {
+    id: created.id,
+    storeQuantity: num(created.storeQuantity),
+    costPrice: num(created.costPrice),
+  };
+}
+
+/** Строки акта списания (back-office `read` их не отдаёт). */
+async function listDiscardItemsBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoDiscardItem[]> {
+  const pageSize = 150;
+  const rows: QuickRestoDiscardItem[] = [];
+  for (let page = 0; page < 100; page += 1) {
+    const response = await callQuickRestoBackOfficeData<
+      QuickRestoBackOfficeSelectResponse<QuickRestoDiscardItem>
+    >({
+      layerName: input.layerName,
+      baseUrl: input.baseUrl,
+      authorization: input.authorization,
+      path: `${DISCARD_ITEMS_MODULE}/select`,
+      query: {
+        start: page * pageSize,
+        count: pageSize,
+        ownerContextId: input.documentId,
+        ownerContextClassName: DISCARD_INVOICE_CLASS,
+        businessDayOffsetInMs: 32_400_000,
+        timeZone: input.timeZoneOffset,
+      },
+    });
+    const { rows: pageRows } = backOfficeSelectRows(response);
+    rows.push(...pageRows);
+    if (pageRows.length < pageSize) break;
+  }
+  return rows;
+}
+
+/** Шапка акта из back-office `read` — без строк; признак `deleted` достоверен только здесь. */
+async function readDiscardHeaderBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoDiscardInvoice> {
+  return callQuickRestoBackOfficeData<QuickRestoDiscardInvoice>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_MODULE}/read`,
+    query: { id: input.documentId, className: DISCARD_INVOICE_CLASS },
+  });
+}
+
+/** Акт списания целиком: шапка из `read` и строки из `items.discard/select`. */
+export async function readDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoDiscardInvoiceWithItems> {
+  const [header, items] = await Promise.all([
+    readDiscardHeaderBackOffice(input),
+    listDiscardItemsBackOffice(input),
+  ]);
+  return { ...header, invoiceItems: items };
+}
+
+/**
+ * Найти свой акт по метке в `comment` (`marker` — «Sheerly:<id акта>» из
+ * `actMarker` или просто id). Серверного фильтра по комментарию нет: идём по
+ * окну «30 дней» страницами по 150 от новых к старым и сравниваем у себя;
+ * `since` (мс) — граница, глубже которой не смотрим. Удалённые акты в select не
+ * попадают. Возвращает шапку без строк — строки читает `readDiscardInvoiceBackOffice`.
+ */
+export async function findDiscardByMarkerBackOffice(
+  input: BackOfficeAuth & { marker: string; since: number },
+): Promise<QuickRestoDiscardInvoice | null> {
+  const wanted = input.marker.replace(/^Sheerly:/, "");
+  const pageSize = 150;
+  for (let page = 0; page < 100; page += 1) {
+    const response = await callQuickRestoBackOfficeData<
+      QuickRestoBackOfficeSelectResponse<QuickRestoDiscardInvoice>
+    >({
+      layerName: input.layerName,
+      baseUrl: input.baseUrl,
+      authorization: input.authorization,
+      path: `${DISCARD_MODULE}/select`,
+      query: {
+        start: page * pageSize,
+        count: pageSize,
+        mode: "previous30Days",
+        "sortField[]": "invoiceDate",
+        "sortOrder[]": "desc",
+        businessDayOffsetInMs: 32_400_000,
+        timeZone: input.timeZoneOffset,
+      },
+    });
+    const { rows } = backOfficeSelectRows(response);
+    for (const row of rows) {
+      const comment = typeof row.comment === "string" ? row.comment : null;
+      if (comment && findMarker(comment) === wanted) return row;
+    }
+    if (rows.length < pageSize) return null;
+    const oldest = rows[rows.length - 1]?.invoiceDate;
+    if (typeof oldest === "number" && oldest < input.since) return null;
+  }
+  return null;
+}
+
+/**
+ * Сменить корреспондента акта на сотрудника (кто списывает). Тело — свежий
+ * back-office `read` с `customerType:"EMPLOYEE"`, `operator`, `customerName` =
+ * короткое имя, `discardReason:null` и `original_entity_sent` (как у
+ * `items/update`). Строк в теле нет и быть не должно.
+ */
+export async function updateDiscardCustomerBackOffice(
+  input: BackOfficeAuth & {
+    document: QuickRestoDiscardInvoice;
+    employee: { externalId: number; shortName: string };
+  },
+): Promise<void> {
+  const original = cloneJson(input.document) as Record<string, unknown>;
+  delete original.invoiceItems;
+  const body = {
+    ...original,
+    customerType: "EMPLOYEE",
+    operator: { id: input.employee.externalId, className: EMPLOYEE_CLASS },
+    customerName: input.employee.shortName,
+    discardReason: null,
+    original_entity_sent: cloneJson(original),
+  };
+  await callQuickRestoBackOfficeData<unknown>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_MODULE}/update`,
+    query: discardWriteQuery(input.timeZoneOffset),
+    body,
+  });
+}
+
+/** Провести акт списания. Остатки Quick Resto пересчитывает сам. */
+export async function processDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+) {
+  return runDocumentAction(DISCARD_MODULE, input, "process");
+}
+
+/** Отменить проведение акта списания. */
+export async function unprocessDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+) {
+  return runDocumentAction(DISCARD_MODULE, input, "unprocess");
+}
+
+/** Удалить акт списания (мягко, вместе со строками). `document` — свежий back-office `read`. */
+export async function removeDiscardInvoiceBackOffice(
+  input: BackOfficeAuth & { document: QuickRestoDiscardInvoice },
+) {
+  const body = cloneJson(input.document) as Record<string, unknown>;
+  delete body.invoiceItems;
+  return callQuickRestoBackOfficeRemove<unknown>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_MODULE}/remove`,
+    query: {
+      mode: "previous30Days",
+      contextModule: DISCARD_ITEMS_MODULE,
+      ...discardWriteQuery(input.timeZoneOffset),
+    },
+    body,
+  });
+}
+
+/** Справочник причин списания (public API). Объект причины для акта читают отдельно. */
+export async function listDiscardReasons(input: {
+  layerName: string;
+  login: string;
+  password: string;
+}): Promise<Array<{ id: number; description: string; withdrawFromStore: boolean; deleted: boolean }>> {
+  const rows = await callQuickResto<Array<Record<string, unknown>>>({
+    ...input,
+    path: "list",
+    moduleName: DISCARD_REASON_MODULE,
+    className: DISCARD_REASON_CLASS,
+  });
+  return (Array.isArray(rows) ? rows : [])
+    .filter((row) => typeof row.id === "number" && typeof row.description === "string")
+    .map((row) => ({
+      id: row.id as number,
+      description: row.description as string,
+      withdrawFromStore: row.withdrawFromStore === true,
+      deleted: row.deleted === true,
+    }));
 }

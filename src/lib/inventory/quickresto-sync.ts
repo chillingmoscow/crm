@@ -20,12 +20,14 @@ import {
   type NomenclatureSyncResult,
 } from "@/lib/inventory/nomenclature-sync";
 import {
+  listDiscardReasons,
   listInventoryDocuments,
   listStores,
   readInventoryDocument,
   type QuickRestoInventoryDocument2,
   type QuickRestoInventoryItem2,
 } from "@/lib/integrations/quickresto/client";
+import { syncDiscardReasons } from "@/lib/stock/acts/reasons-sync";
 import {
   type InventoryProductLookup,
   listStockProductLookups,
@@ -53,6 +55,26 @@ import {
   upsertExternalLink,
   writeInventoryResultEvent,
 } from "@/app/(dashboard)/inventory/actions-shared";
+
+async function syncDiscardReasonsForVenues(input: {
+  admin: LooseDb;
+  accountId: string;
+  auth: { layerName: string; login: string; password: string };
+}) {
+  const { admin, accountId, auth } = input;
+  const { data, error } = await admin
+    .from<Array<{ local_venue_id: string | null }>>("stores")
+    .select("local_venue_id")
+    .eq("account_id", accountId)
+    .not("local_venue_id", "is", null);
+  if (error) throw new Error(error.message);
+  const venueIds = [...new Set((data ?? []).map((row) => row.local_venue_id).filter((id): id is string => Boolean(id)))];
+  if (venueIds.length === 0) return;
+  const reasons = await listDiscardReasons(auth);
+  for (const venueId of venueIds) {
+    await syncDiscardReasons(admin, { accountId, venueId, reasons });
+  }
+}
 
 /**
  * Восстанавливает связь строк актов с каталогом.
@@ -194,6 +216,16 @@ export async function runQuickRestoInventorySync(input: {
     summary.products = nomenclature.totals.products;
     summary.warnings.push(...nomenclature.warnings);
     for (const [key, row] of nomenclature.productByExternalId) productByExternalId.set(key, row);
+
+    // Причины списания: справочник общий на аккаунт Quick Resto, копия — по
+    // заведениям, к которым привязаны склады. Сбой не роняет сверку.
+    try {
+      await syncDiscardReasonsForVenues({ admin, accountId, auth });
+    } catch (error) {
+      summary.warnings.push(
+        `Причины списания не обновлены: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
 
     // Обратная привязка строк актов к каталогу.
     //

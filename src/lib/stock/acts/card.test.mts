@@ -1,0 +1,69 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildStockActCards, type CardSources } from "./card.ts";
+
+const act = { id: "a1", kind: "writeoff", status: "pending", revision: 2, created_by: "u1", occurred_at: "2026-12-19T10:00:00Z", comment: null, payer_pool: null, payer_key: null, last_error: null };
+const line = (id: string, position: number, reason: number | null, fault = false) => ({
+  id, act_id: "a1", position, product_id: "p" + id, product_name: "Позиция " + id, unit_name: "кг", quantity: "1.5", reason_external_id: reason, my_fault: fault,
+});
+
+function sources(over: Partial<CardSources> = {}): CardSources {
+  return {
+    acts: [act],
+    lines: [line("l2", 2, 20), line("l1", 1, 10)],
+    photos: [
+      { act_id: "a1", line_id: "l2", file_id: "f2", position: 0 },
+      { act_id: "a1", line_id: "l1", file_id: "f1b", position: 1 },
+      { act_id: "a1", line_id: "l1", file_id: "f1a", position: 0 },
+    ],
+    docs: [
+      { act_id: "a1", qr_number: "АС-1", deleted: false },
+      { act_id: "a1", qr_number: "АС-0", deleted: true },
+    ],
+    authors: new Map([["u1", { name: "Иван Петров", avatarUrl: null }]]),
+    reasons: new Map([[10, "Бой посуды"], [20, "Бой посуды"]]),
+    fileUrls: new Map([["f1a", "/m/1a"], ["f1b", "/m/1b"], ["f2", "/m/2"]]),
+    catalogPhotos: new Map([["pl1", "/c/1"]]),
+    hint: null,
+    ...over,
+  };
+}
+
+test("карточка: порядок позиций и фото, номера Quick Resto, остаток неизвестен", () => {
+  const [card] = buildStockActCards(sources());
+  assert.deepEqual(card.lines.map((l) => l.id), ["l1", "l2"]);
+  assert.equal(card.lines[0].quantity, 1.5);
+  assert.equal(card.lines[0].photoUrl, "/m/1a");
+  assert.equal(card.lines[0].catalogPhotoUrl, "/c/1");
+  assert.equal(card.lines[0].reason, "Бой посуды");
+  assert.equal(card.lines[0].storeBefore, null);
+  assert.deepEqual(card.photos, ["/m/1a", "/m/1b", "/m/2"]);
+  assert.deepEqual(card.qrNumbers, ["АС-1"]);
+  assert.equal(card.author.name, "Иван Петров");
+  assert.equal(card.payer, null);
+});
+
+test("подсказка плательщика: без правил пусто, с правилами — по причине", () => {
+  const hint = {
+    rules: { teamReasons: ["Бой посуды"], masterReasons: [] },
+    mastersDepartmentId: null,
+    employeeByAuthor: new Map([["u1", "e1"]]),
+  };
+  assert.deepEqual(buildStockActCards(sources())[0].payerHint, { pool: null, key: null });
+  assert.deepEqual(buildStockActCards(sources({ hint }))[0].payerHint, { pool: "shared", key: null });
+});
+
+test("подсказка: позиции с разными плательщиками — без подсказки", () => {
+  const hint = {
+    rules: { teamReasons: ["Бой посуды"], masterReasons: [] },
+    mastersDepartmentId: null,
+    employeeByAuthor: new Map([["u1", "e1"]]),
+  };
+  const lines = [line("l1", 1, 10), line("l2", 2, 20, true)];
+  assert.deepEqual(buildStockActCards(sources({ hint, lines }))[0].payerHint, { pool: null, key: null });
+});
+
+test("выбранный плательщик попадает в карточку", () => {
+  const [card] = buildStockActCards(sources({ acts: [{ ...act, payer_pool: "department", payer_key: "d1" }] }));
+  assert.deepEqual(card.payer, { pool: "department", key: "d1" });
+});

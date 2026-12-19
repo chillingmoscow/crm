@@ -149,3 +149,32 @@ test("короткое имя сотрудника для Quick Resto", () => {
   assert.equal(employeeShortName("  Иван   Петров "), "Петров И.");
   assert.equal(employeeShortName("Анна"), "Анна");
 });
+
+test("I4: плательщик сменился с «Один сотрудник» — перед проведением документ снова «Особый» с причиной", async () => {
+  const employees = new Map([["emp-1", { quickrestoId: 45, name: "Sheerly Bot" }]]);
+  const { store, port, deps } = await sentAct({ payerPool: "personal", payerKey: "emp-1" }, {}, employees);
+  await postStockAct(deps, store.act.id, store.act.revision);
+  assert.equal(port.docs.get(11069).customerType, "EMPLOYEE");
+  settleCancelling(port);
+  port.opts.cancelReads = 0;
+  assert.deepEqual(await unpostStockAct(deps, store.act.id), { ok: true });
+
+  store.act.payerPool = "excluded";
+  store.act.payerKey = null;
+  const r = await postStockAct(deps, store.act.id, store.act.revision);
+  assert.equal(r.ok, true);
+  const special = port.calls.lastIndexOf("special:11069:7");
+  const processed = port.calls.lastIndexOf("process:11069");
+  assert.ok(special >= 0 && special < processed, "«Особый» до проведения");
+  const doc = port.docs.get(11069);
+  assert.equal(doc.customerType, "SPECIAL");
+  assert.equal(doc.operator, null);
+  assert.equal(doc.discardReason.id, 7);
+  assert.equal(doc.customerName, "Прочее");
+});
+
+test("I4: «Особый» документ при плательщике не-сотруднике не переписывается", async () => {
+  const { store, port, deps } = await sentAct({ payerPool: "shared" });
+  await postStockAct(deps, store.act.id, store.act.revision);
+  assert.ok(!port.calls.some((c) => c.startsWith("special:") || c.startsWith("customer:")));
+});

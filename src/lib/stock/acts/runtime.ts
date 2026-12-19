@@ -24,6 +24,7 @@ import {
   readDiscardInvoiceBackOffice,
   readNomenclatureItemBackOffice,
   removeDiscardInvoiceBackOffice,
+  restoreDiscardSpecialBackOffice,
   unprocessDiscardInvoiceBackOffice,
   updateDiscardCustomerBackOffice,
 } from "@/lib/integrations/quickresto/client";
@@ -38,7 +39,7 @@ import type {
   ReconcileStore,
 } from "./ports";
 import type { PostDeps, PostFollowUp } from "./post";
-import { reconcileStockActs, type ReconcileSummary } from "./reconcile";
+import { reconcileStockActs, stockActsStepDeadline, type ReconcileSummary } from "./reconcile";
 
 const DEFAULT_TIME_ZONE = "Europe/Moscow";
 const LIVE_STATUSES: ActStatus[] = ["saved", "send_failed", "send_unknown", "pending", "posting"];
@@ -72,6 +73,7 @@ type ActRow = {
   updated_at: string;
   payer_pool: PayerPool | null;
   payer_key: string | null;
+  last_error: string | null;
 };
 type LineRow = {
   id: string;
@@ -103,7 +105,7 @@ type ProductRow = {
 };
 
 const ACT_COLUMNS =
-  "id,account_id,venue_id,kind,status,revision,qr_synced_revision,comment,occurred_at,created_at,updated_at,payer_pool,payer_key";
+  "id,account_id,venue_id,kind,status,revision,qr_synced_revision,comment,occurred_at,created_at,updated_at,payer_pool,payer_key,last_error";
 
 async function loadAct(admin: LooseDb, actId: string): Promise<ActSnapshot | null> {
   const act = await admin.from<ActRow>("stock_acts").select(ACT_COLUMNS).eq("id", actId).maybeSingle();
@@ -185,6 +187,7 @@ async function loadAct(admin: LooseDb, actId: string): Promise<ActSnapshot | nul
     updatedAt: time(a.updated_at),
     payerPool: a.payer_pool,
     payerKey: a.payer_key,
+    lastError: a.last_error,
     lines: lineRows.map((l) => {
       const p = productById.get(l.product_id);
       return {
@@ -251,12 +254,12 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         throw new Error("Не удалось отметить проведённый документ");
     },
 
-    async setPostingError(actId, error) {
+    async setLastError(actId, status, error) {
       const r = await admin
         .from("stock_acts")
         .update({ last_error: error.slice(0, 500), updated_at: new Date().toISOString() })
         .eq("id", actId)
-        .eq("status", "posting");
+        .eq("status", status);
       if (r.error) throw new Error("Не удалось записать ошибку проведения");
     },
 
@@ -294,6 +297,18 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         .order("updated_at")
         .limit(1000);
       if (closed.error) throw new Error("Не удалось загрузить акты для сверки");
+      // «Проведён» с ошибкой — отмена проведения прошла не по всем документам.
+      const postedWithError = await admin
+        .from<Array<{ id: string; status: ActStatus; revision: number; qr_synced_revision: number | null; updated_at: string }>>(
+          "stock_acts",
+        )
+        .select("id,status,revision,qr_synced_revision,updated_at")
+        .eq("venue_id", venueId)
+        .eq("status", "posted")
+        .not("last_error", "is", null)
+        .order("updated_at")
+        .limit(ACTS_PER_VENUE);
+      if (postedWithError.error) throw new Error("Не удалось загрузить акты для сверки");
       const withOpenDocs = new Set<string>();
       for (const part of chunk(closed.data ?? [], 100)) {
         const docs = await admin
@@ -315,6 +330,7 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
       return [
         ...(live.data ?? []).map(brief),
         ...(closed.data ?? []).filter((a) => withOpenDocs.has(a.id)).slice(0, ACTS_PER_VENUE).map(brief),
+        ...(postedWithError.data ?? []).map(brief),
       ];
     },
 
@@ -390,6 +406,54 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         },
       });
       return true;
+    },
+
+    async markUnpostedFromQr(act) {
+      const now = new Date().toISOString();
+      const r = await admin
+        .from("stock_acts")
+        .update({
+          status: "pending",
+          posted_by: null,
+          posted_at: null,
+          last_error: null,
+          updated_at: now,
+          ...revisionPatch(act),
+        })
+        .eq("id", act.id)
+        .eq("status", "posted")
+        .eq("revision", act.revision)
+        .select("id");
+      if (r.error) throw new Error("Не удалось вернуть акт в «Ждёт проведения»");
+      if (!Array.isArray(r.data) || r.data.length === 0) return false;
+      await admin
+        .from("stock_act_qr_docs")
+        .update({ processed: false })
+        .eq("account_id", act.accountId)
+        .eq("act_id", act.id)
+        .eq("deleted", false);
+      await writeAuditEvent({
+        accountId: act.accountId,
+        venueId: act.venueId,
+        userId: null,
+        actionCode: "stock.acts.unposted",
+        entityType: "stock_act",
+        entityId: act.id,
+        details: { kind: act.kind, from: "posted", source: "quickresto" },
+      });
+      return true;
+    },
+
+    async clearLastError(act) {
+      const r = await admin
+        .from("stock_acts")
+        .update({ last_error: null })
+        .eq("id", act.id)
+        .eq("status", act.status)
+        .eq("revision", act.revision)
+        .select("id");
+      if (r.error) throw new Error("Не удалось снять ошибку акта");
+      return Array.isArray(r.data) && r.data.length > 0;
     },
 
     async markDocsGoneInQr(act, docIds) {
@@ -471,6 +535,10 @@ export function createStockActsQrPort(input: {
       write((authorization) =>
         updateDiscardCustomerBackOffice({ ...base, authorization, timeZoneOffset: tz(), document, employee }),
       ),
+    restoreSpecial: (document, reason) =>
+      write((authorization) =>
+        restoreDiscardSpecialBackOffice({ ...base, authorization, timeZoneOffset: tz(), document, reason }),
+      ),
     process: async (documentId) => {
       await write((authorization) =>
         processDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
@@ -503,6 +571,7 @@ function unavailableQrPort(message: string): QrPort {
     read: fail,
     findByMarker: fail,
     updateCustomer: fail,
+    restoreSpecial: fail,
     process: fail,
     unprocess: fail,
     remove: fail,
@@ -589,15 +658,18 @@ export type StockActsStepSummary = ReconcileSummary & { venues: number; venueErr
 
 /**
  * Шаг тика `/api/cron/sales-shifts`: сверка, досылка и уборка черновиков по всем
- * заведениям, где есть акты в работе. Новые акты после `deadline` не начинаются. Сбой
- * заведения не останавливает остальные; сам шаг не бросает.
+ * заведениям, где есть акты в работе. Бюджет — от начала шага
+ * (`STOCK_ACTS_STEP_BUDGET_MS`): после него новые акты не начинаются. Сбой заведения
+ * не останавливает остальные.
  */
-export async function runStockActsStep(input: { deadline: number }): Promise<StockActsStepSummary> {
+export async function runStockActsStep(): Promise<StockActsStepSummary> {
+  const input = { deadline: stockActsStepDeadline(Date.now()) };
   const total: StockActsStepSummary = {
     venues: 0,
     venueErrors: 0,
     checked: 0,
     posted: 0,
+    unposted: 0,
     deleted: 0,
     sent: 0,
     sendFailed: 0,
@@ -618,9 +690,16 @@ export async function runStockActsStep(input: { deadline: number }): Promise<Sto
     .in("status", ["rejected", "deleted"])
     .gte("updated_at", new Date(Date.now() - CLOSED_WINDOW_MS).toISOString())
     .limit(1000);
-  if (live.error || closed.error) throw new Error("Не удалось выбрать акты для сверки");
+  const postedWithError = await admin
+    .from<Array<{ account_id: string; venue_id: string }>>("stock_acts")
+    .select("account_id,venue_id")
+    .eq("status", "posted")
+    .not("last_error", "is", null)
+    .limit(1000);
+  if (live.error || closed.error || postedWithError.error) throw new Error("Не удалось выбрать акты для сверки");
   const venues = new Map<string, string>();
-  for (const row of [...(live.data ?? []), ...(closed.data ?? [])]) venues.set(row.venue_id, row.account_id);
+  for (const row of [...(live.data ?? []), ...(closed.data ?? []), ...(postedWithError.data ?? [])])
+    venues.set(row.venue_id, row.account_id);
 
   const connections = new Map<string, QuickRestoConnection | null>();
   const store = createStockActsStore(admin);
@@ -642,7 +721,7 @@ export async function runStockActsStep(input: { deadline: number }): Promise<Sto
         },
         venueId,
       );
-      for (const key of ["checked", "posted", "deleted", "sent", "sendFailed", "removed", "errors", "deferred"] as const)
+      for (const key of ["checked", "posted", "unposted", "deleted", "sent", "sendFailed", "removed", "errors", "deferred"] as const)
         total[key] += summary[key];
     } catch (error) {
       total.venueErrors += 1;

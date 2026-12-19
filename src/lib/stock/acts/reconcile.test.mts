@@ -98,3 +98,61 @@ test("отклонённый акт: черновики Quick Resto убираю
   assert.equal(port.docs.get(11069).deleted, true);
   assert.ok(store.act.docs.every((d) => d.deleted));
 });
+
+test("I2: бюджет шага тика считается от начала шага, а не тика", async () => {
+  const { stockActsStepDeadline, STOCK_ACTS_STEP_BUDGET_MS } = await import("./reconcile.ts");
+  assert.equal(STOCK_ACTS_STEP_BUDGET_MS, 20_000);
+  const stepStarted = SENT_AT + 55_000; // ответ тика пришёл почти через минуту
+  assert.equal(stockActsStepDeadline(stepStarted), stepStarted + 20_000);
+  assert.ok(stockActsStepDeadline(stepStarted) > stepStarted, "у шага остаётся время");
+});
+
+test("I3: отмена проведения прошла не везде — акт с ошибкой, сверка доводит статус до Quick Resto", async () => {
+  const { postStockAct, unpostStockAct } = await import("./post.ts");
+  const { fakeCommands, settleCancelling } = await import("./fakes.mts");
+  const { store, port, deps, at } = await setup({
+    lines: [line({ id: "l1", product: 2798, quantity: 0.5, reason: 7 }), line({ id: "l2", product: 2799, quantity: 1, reason: 8 })],
+  });
+  const postDeps = { ...deps, commands: fakeCommands(store), sleep: async () => {} };
+  assert.equal((await postStockAct(postDeps, store.act.id, store.act.revision)).ok, true);
+  settleCancelling(port);
+  port.opts.cancelReads = 0;
+  port.opts.failUnprocess = new Set([11070]);
+  const r = await unpostStockAct(postDeps, store.act.id);
+  assert.equal(r.ok, false);
+  assert.equal(port.docs.get(11069).processed, false, "первый документ уже не проведён");
+  assert.equal(store.act.status, "posted");
+  assert.equal(store.act.lastError, r.error, "несоответствие видно в карточке");
+
+  // Вперемешку — акт остаётся с ошибкой.
+  store.act.updatedAt = SENT_AT;
+  at(SENT_AT + 3 * MIN);
+  let s = await reconcileStockActs(deps, "ven");
+  assert.equal(s.checked, 1);
+  assert.equal(store.act.status, "posted");
+  assert.notEqual(store.act.lastError, null);
+
+  // Второй документ сняли с проведения в Quick Resto — сверка возвращает «Ждёт проведения».
+  port.docs.get(11070).processed = false;
+  port.docs.get(11070).processingState = "UNPROCESSED";
+  at(SENT_AT + 9 * MIN);
+  s = await reconcileStockActs(deps, "ven");
+  assert.equal(s.unposted, 1);
+  assert.equal(store.act.status, "pending");
+  assert.equal(store.act.lastError, null);
+});
+
+test("I3: отмена не прошла нигде — сверка снимает ошибку, акт остаётся «Проведён»", async () => {
+  const { postStockAct, unpostStockAct } = await import("./post.ts");
+  const { fakeCommands } = await import("./fakes.mts");
+  const { store, port, deps, at } = await setup();
+  const postDeps = { ...deps, commands: fakeCommands(store), sleep: async () => {} };
+  await postStockAct(postDeps, store.act.id, store.act.revision);
+  port.opts.failUnprocess = new Set([11069]);
+  assert.equal((await unpostStockAct(postDeps, store.act.id)).ok, false);
+  store.act.updatedAt = SENT_AT;
+  at(SENT_AT + 3 * MIN);
+  await reconcileStockActs(deps, "ven");
+  assert.equal(store.act.status, "posted");
+  assert.equal(store.act.lastError, null);
+});

@@ -56,7 +56,7 @@ test("таймаут после создания — send_unknown; повтор 
   const second = await sendStockAct(deps(store, port), store.act.id);
   assert.deepEqual(second, { status: "pending" });
   assert.equal(count(port, "create"), 1, "второй акт не создан");
-  assert.equal(count(port, "find"), 1);
+  assert.equal(count(port, "find"), 2, "по одному поиску на попытку");
   assert.equal(store.act.docs[0].qrExternalId, 11069);
   assert.equal(port.docs.get(11069).invoiceItems.length, 2, "недостающие строки дописаны");
   assert.equal(store.act.status, "pending");
@@ -76,7 +76,7 @@ test("две группы (разные причины) — два докуме�
   const r = await sendStockAct(deps(store, port), store.act.id);
   assert.deepEqual(r, { status: "pending" });
   assert.equal(count(port, "create"), 2);
-  assert.equal(count(port, "find"), 0, "свежий акт по метке не ищем");
+  assert.equal(count(port, "find"), 1, "поиск по метке — один на попытку, не на группу");
   assert.deepEqual(
     store.act.docs.map((d) => [d.reasonExternalId, d.qrExternalId]).sort(),
     [[7, 11069], [8, 11070]],
@@ -200,4 +200,76 @@ test("удаление отклонённого акта: известный ч�
   assert.equal(port.docs.get(11070).deleted, true);
   assert.ok(store.act.docs.every((d) => d.deleted));
   assert.equal(store.act.status, "rejected", "статус отклонённого акта не меняется");
+});
+
+test("C1: запись итога упала после создания — повтор не создаёт второй документ", async () => {
+  const store = fakeStore(makeAct());
+  const port = fakePort();
+  store.failRecordOnce = true;
+  await assert.rejects(sendStockAct(deps(store, port), store.act.id));
+  assert.equal(store.act.status, "saved", "итог не записан — акт свежий, без документов");
+  assert.equal(store.act.docs.length, 0);
+  const r = await sendStockAct(deps(store, port), store.act.id);
+  assert.deepEqual(r, { status: "pending" });
+  assert.equal(count(port, "create"), 1, "второй документ не создан");
+  assert.equal(store.act.docs[0].qrExternalId, 11069);
+  assert.equal(port.docs.get(11069).invoiceItems.length, 1);
+});
+
+test("C1: правка «удалить → создать» не записалась — повтор находит новый документ", async () => {
+  const store = fakeStore(makeAct());
+  const port = fakePort();
+  await sendStockAct(deps(store, port), store.act.id);
+  store.act.revision = 2;
+  store.act.lines = [line({ id: "l1", product: 2798, quantity: 0.7 })];
+  store.failRecordOnce = true;
+  await assert.rejects(syncStockActEdits(deps(store, port), store.act.id));
+  assert.equal(port.docs.get(11069).deleted, true);
+  assert.equal(store.act.docs[0].qrExternalId, 11069, "в базе остался старый документ");
+  const r = await syncStockActEdits(deps(store, port), store.act.id);
+  assert.deepEqual(r, { status: "pending" });
+  assert.equal(count(port, "create"), 2, "только исходный и пересозданный");
+  const live = store.act.docs.filter((d) => !d.deleted);
+  assert.deepEqual(live.map((d) => d.qrExternalId), [11070]);
+  assert.equal(port.docs.get(11070).invoiceItems[0].actualAmount, 0.7);
+});
+
+test("I1: причина не пришла в поиске, на складе две причины — дочитываем, чужой черновик не трогаем", async () => {
+  const store = fakeStore(
+    makeAct({
+      lines: [
+        line({ id: "l1", product: 2798, quantity: 0.5, reason: 7 }),
+        line({ id: "l2", product: 2799, quantity: 1, reason: 8 }),
+      ],
+    }),
+  );
+  const port = fakePort({ selectWithoutReason: true });
+  store.failRecordOnce = true;
+  await assert.rejects(sendStockAct(deps(store, port), store.act.id));
+  const r = await sendStockAct(deps(store, port), store.act.id);
+  assert.deepEqual(r, { status: "pending" });
+  assert.equal(count(port, "remove"), 0, "черновик второй группы не удалён");
+  assert.equal(count(port, "create"), 2);
+  assert.deepEqual(
+    store.act.docs.map((d) => [d.reasonExternalId, d.qrExternalId]).sort(),
+    [[7, 11069], [8, 11070]],
+  );
+});
+
+test("I1: причину не удалось узнать и чтением — ошибка, акт остаётся «проверить»", async () => {
+  const store = fakeStore(
+    makeAct({
+      lines: [
+        line({ id: "l1", product: 2798, quantity: 0.5, reason: 7 }),
+        line({ id: "l2", product: 2799, quantity: 1, reason: 8 }),
+      ],
+    }),
+  );
+  const port = fakePort({ selectWithoutReason: true, readWithoutReason: true });
+  store.failRecordOnce = true;
+  await assert.rejects(sendStockAct(deps(store, port), store.act.id));
+  const r = await sendStockAct(deps(store, port), store.act.id);
+  assert.equal(r.status, "send_unknown");
+  assert.equal(count(port, "create"), 2, "второй раз не создаём");
+  assert.equal(count(port, "remove"), 0);
 });

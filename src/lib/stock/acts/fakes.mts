@@ -20,6 +20,7 @@ export function makeAct(over = {}) {
     updatedAt: Date.UTC(2026, 11, 19, 20, 0, 0),
     payerPool: null,
     payerKey: null,
+    lastError: null,
     lines: [line({ id: "l1", product: 2798, quantity: 0.5, reason: 7 })],
     docs: [],
     reasons: new Map([
@@ -62,6 +63,10 @@ export function fakeStore(act, employees = new Map()) {
     },
     async recordSend({ actId, docs, status, error, revision }) {
       calls.push({ op: "recordSend", status, error, revision, docs: structuredClone(docs) });
+      if (store.failRecordOnce) {
+        store.failRecordOnce = false;
+        throw new Error("Supabase недоступен");
+      }
       if (actId !== act.id) throw new Error("Акт не найден");
       if (revision > act.revision) throw new Error("Проверьте ревизию отправленного акта");
       for (const d of docs) {
@@ -103,9 +108,9 @@ export function fakeStore(act, employees = new Map()) {
       calls.push({ op: "markDocProcessed", docId });
       act.docs.find((d) => d.id === docId).processed = true;
     },
-    async setPostingError(actId, error) {
-      calls.push({ op: "setPostingError", error });
-      act.lastError = error;
+    async setLastError(actId, status, error) {
+      calls.push({ op: "setLastError", status, error });
+      if (act.status === status) act.lastError = error;
     },
     async loadEmployee(accountId, employeeId) {
       return employees.get(employeeId) ?? null;
@@ -152,14 +157,17 @@ export function fakeCommands(store) {
           })),
       };
     },
+    // Как в 525: смена статуса содержимое не меняет — отметка синхронизации идёт вместе с ревизией.
     async markPosted() {
       calls.push("markPosted");
       act.status = "posted";
+      if (act.qrSyncedRevision === act.revision) act.qrSyncedRevision += 1;
       act.revision += 1;
     },
     async markUnposted() {
       calls.push("markUnposted");
       act.status = "pending";
+      if (act.qrSyncedRevision === act.revision) act.qrSyncedRevision += 1;
       act.revision += 1;
       for (const d of act.docs) d.processed = false;
     },
@@ -230,7 +238,9 @@ export function fakePort(opts = {}) {
     },
     async read(id) {
       calls.push(`read:${id}`);
-      return structuredClone(get(id));
+      const doc = structuredClone(get(id));
+      if (opts.readWithoutReason) delete doc.discardReason;
+      return doc;
     },
     async findByMarker(marker) {
       calls.push("find");
@@ -239,6 +249,7 @@ export function fakePort(opts = {}) {
         .map((d) => {
           const header = structuredClone(d);
           delete header.invoiceItems;
+          if (opts.selectWithoutReason) delete header.discardReason;
           return header;
         });
     },
@@ -248,6 +259,14 @@ export function fakePort(opts = {}) {
       d.customerType = "EMPLOYEE";
       d.operator = { id: employee.externalId };
       d.discardReason = null;
+    },
+    async restoreSpecial(document, reason) {
+      calls.push(`special:${document.id}:${reason.id}`);
+      const d = get(document.id);
+      d.customerType = "SPECIAL";
+      d.operator = null;
+      d.customerName = reason.description;
+      d.discardReason = reason.raw;
     },
     async process(id) {
       calls.push(`process:${id}`);
@@ -259,6 +278,7 @@ export function fakePort(opts = {}) {
     },
     async unprocess(id) {
       calls.push(`unprocess:${id}`);
+      if (opts.failUnprocess?.has(id)) throw new Error("Quick Resto вернул ошибку 400: нельзя");
       const d = get(id);
       d.processed = false;
       d.processingState = "CANCELLING";
@@ -296,7 +316,8 @@ export function fakeReconcileStore(store) {
     async listReconcileActs() {
       const live = ["saved", "send_failed", "send_unknown", "pending", "posting"].includes(act.status);
       const closedOpen = ["rejected", "deleted"].includes(act.status) && act.docs.some((d) => !d.deleted);
-      return live || closedOpen
+      const postedWithError = act.status === "posted" && act.lastError !== null;
+      return live || closedOpen || postedWithError
         ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt }]
         : [];
     },
@@ -314,6 +335,22 @@ export function fakeReconcileStore(store) {
       act.status = "deleted";
       act.revision += 1;
       for (const d of act.docs) d.deleted = true;
+      return true;
+    },
+    async markUnpostedFromQr(snapshot) {
+      store.calls.push({ op: "markUnpostedFromQr" });
+      if (act.status !== "posted" || snapshot.revision !== act.revision) return false;
+      act.status = "pending";
+      act.revision += 1;
+      act.qrSyncedRevision = act.revision;
+      act.lastError = null;
+      for (const d of act.docs) d.processed = false;
+      return true;
+    },
+    async clearLastError(snapshot) {
+      store.calls.push({ op: "clearLastError" });
+      if (act.status !== snapshot.status || snapshot.revision !== act.revision) return false;
+      act.lastError = null;
       return true;
     },
     async markDocsGoneInQr(snapshot, ids) {

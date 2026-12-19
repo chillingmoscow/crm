@@ -9,6 +9,8 @@
  *    «Не отправлен» / «проверить» — не чаще раза в 10 минут (по `updated_at`, его двигает
  *    каждая попытка).
  *  - Удалённые и отклонённые акты с неубранными черновиками — повтор удаления раз в 10 минут.
+ *  - «Проведён» с ошибкой (отмена проведения прошла не по всем документам) — статус
+ *    доводится до Quick Resto.
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
@@ -28,6 +30,8 @@ export type ReconcileDeps = {
 export type ReconcileSummary = {
   checked: number;
   posted: number;
+  /** «Проведён» с незавершённой отменой, а в Quick Resto проведение снято — «Ждёт проведения». */
+  unposted: number;
   deleted: number;
   sent: number;
   sendFailed: number;
@@ -35,6 +39,18 @@ export type ReconcileSummary = {
   errors: number;
   deferred: number;
 };
+
+/**
+ * Бюджет шага тика — от начала самого шага: он идёт в `after()`, уже после ответа тика,
+ * который сам может занять почти минуту. Наложение на следующий тик безопасно: операции
+ * над одним актом идут по очереди (`withActLock`).
+ */
+export const STOCK_ACTS_STEP_BUDGET_MS = 20_000;
+
+/** После этого момента шаг не начинает новый акт. */
+export function stockActsStepDeadline(stepStartedAt: number): number {
+  return stepStartedAt + STOCK_ACTS_STEP_BUDGET_MS;
+}
 
 const STATE_CHECK_AGE_MS = 2 * 60_000;
 const STATE_CHECK_EVERY_MS = 5 * 60_000;
@@ -102,6 +118,28 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
   });
 }
 
+/**
+ * «Проведён» с ошибкой отмены проведения: статус доводится до Quick Resto. Проведение
+ * снято везде — «Ждёт проведения»; проведено везде — ошибка снимается; вперемешку —
+ * акт остаётся с ошибкой (её видно в карточке, повтор отмены продолжит).
+ */
+async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: ReconcileSummary) {
+  await withActLock(actId, async () => {
+    const act = await deps.db.loadAct(actId);
+    if (!act || act.status !== "posted" || act.lastError === null) return;
+    const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
+    if (docs.length === 0) return;
+    summary.checked += 1;
+    const processed: boolean[] = [];
+    for (const doc of docs) processed.push((await deps.port.read(doc.qrExternalId as number)).processed === true);
+    if (processed.every((p) => !p)) {
+      if (await deps.db.markUnpostedFromQr(act)) summary.unposted += 1;
+    } else if (processed.every((p) => p)) {
+      await deps.db.clearLastError(act);
+    }
+  });
+}
+
 function needsSend(brief: ReconcileActBrief, age: number): boolean {
   if (brief.status === "saved") return age >= SEND_AGE_MS;
   if (brief.status === "send_failed" || brief.status === "send_unknown") return age >= RETRY_MS;
@@ -119,6 +157,11 @@ async function reconcileOne(deps: ReconcileDeps, brief: ReconcileActBrief, summa
     const r = await removeStockActDrafts(deps, brief.id);
     if (r.ok) summary.removed += 1;
     else summary.errors += 1;
+    return;
+  }
+
+  if (brief.status === "posted") {
+    if (age >= STATE_CHECK_AGE_MS && stateCheckDue(brief.id, now)) await checkUnpostState(deps, brief.id, summary);
     return;
   }
 
@@ -141,6 +184,7 @@ export async function reconcileStockActs(deps: ReconcileDeps, venueId: string): 
   const summary: ReconcileSummary = {
     checked: 0,
     posted: 0,
+    unposted: 0,
     deleted: 0,
     sent: 0,
     sendFailed: 0,

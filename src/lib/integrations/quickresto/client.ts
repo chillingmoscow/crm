@@ -2003,6 +2003,40 @@ export async function updateDiscardCustomerBackOffice(
   });
 }
 
+/**
+ * Вернуть акту корреспондента «Особый» с причиной (после того как плательщик «Один
+ * сотрудник» сменился на другого). Тот же путь `update`, что у
+ * `updateDiscardCustomerBackOffice`: свежий back-office `read`, `customerType:"SPECIAL"`,
+ * `operator:null`, `customerName` = описание причины, `discardReason` — объект причины
+ * (как при создании), `original_entity_sent`. На проде не проверялось (Task 0 проверял
+ * только переход на сотрудника).
+ */
+export async function restoreDiscardSpecialBackOffice(
+  input: BackOfficeAuth & {
+    document: QuickRestoDiscardInvoice;
+    reason: { description: string; raw: unknown };
+  },
+): Promise<void> {
+  const original = cloneJson(input.document) as Record<string, unknown>;
+  delete original.invoiceItems;
+  const body = {
+    ...original,
+    customerType: "SPECIAL",
+    operator: null,
+    customerName: input.reason.description,
+    discardReason: cloneJson(input.reason.raw),
+    original_entity_sent: cloneJson(original),
+  };
+  await callQuickRestoBackOfficeData<unknown>({
+    layerName: input.layerName,
+    baseUrl: input.baseUrl,
+    authorization: input.authorization,
+    path: `${DISCARD_MODULE}/update`,
+    query: discardWriteQuery(input.timeZoneOffset),
+    body,
+  });
+}
+
 /** Провести акт списания. Остатки Quick Resto пересчитывает сам. */
 export async function processDiscardInvoiceBackOffice(
   input: BackOfficeAuth & { documentId: number },

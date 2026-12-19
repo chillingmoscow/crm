@@ -6,6 +6,7 @@
  * проведения — «было → станет»), при плательщике «Один сотрудник» со связкой Quick Resto —
  * смена корреспондента на сотрудника, `process`, `read` до `processed` → отметка документа
  * → `stock_act_mark_posted` → обновление журнала «Списаний» и пересчёт удержания
+ * (документ, оставшийся «на сотрудника» от прежнего плательщика, сначала снова «Особый»)
  * (`followUp`). Частичный сбой: проведённые документы отмечены, акт остаётся «проводится»
  * с `last_error`; повтор продолжает с непроведённых.
  *
@@ -22,7 +23,7 @@ import {
   type PayerPool,
   type QrDoc,
 } from "./ports.ts";
-import type { SendDeps } from "./send.ts";
+import { qrReason, type SendDeps } from "./send.ts";
 
 export type PostedInfo = {
   accountId: string;
@@ -108,7 +109,7 @@ export function postStockAct(deps: PostDeps, actId: string, revision: number): P
     const fail = async (error: unknown): Promise<PostResult> => {
       const text = qrErrorText(error);
       try {
-        await deps.db.setPostingError(actId, text);
+        await deps.db.setLastError(actId, "posting", text);
       } catch {
         // Текст сбоя — подсказка; без него акт всё равно остаётся «проводится».
       }
@@ -139,8 +140,13 @@ export function postStockAct(deps: PostDeps, actId: string, revision: number): P
           throw new Error(`Акт ${label} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
         if (!current.processed) {
           shortages.push(...shortagesOf(current, names));
-          if (employee && !(current.customerType === "EMPLOYEE" && operatorId(current) === employee.externalId)) {
-            await deps.port.updateCustomer(current, employee);
+          if (employee) {
+            if (!(current.customerType === "EMPLOYEE" && operatorId(current) === employee.externalId))
+              await deps.port.updateCustomer(current, employee);
+          } else if (current.customerType === "EMPLOYEE") {
+            // Плательщик сменился с «Один сотрудник» (проведение отменяли): документ снова
+            // «Особый» с причиной своей группы, иначе журнал покажет прежнего сотрудника.
+            await deps.port.restoreSpecial(current, qrReason(act, doc.reasonExternalId));
           }
           await deps.port.process(id);
           const after = await readUntil(() => deps.port.read(id), (d) => d.processed === true, { ...WAIT, sleep });
@@ -182,6 +188,9 @@ export function postStockAct(deps: PostDeps, actId: string, revision: number): P
 /**
  * Отменить проведение: `unprocess` каждого документа, ожидание `UNPROCESSED` (до 5 с),
  * затем `stock_act_mark_unposted` (статус «Ждёт проведения», журнал `unposted`).
+ * Частичный сбой (часть документов уже не проведена) оставляет акт со статусом и
+ * `last_error`: повтор продолжает с проведённых, а фоновая сверка доводит статус до
+ * того, что в Quick Resto, если повтора не будет.
  * Право «Проводить акты» вызывающий проверяет до вызова: Quick Resto меняется раньше
  * команды базы.
  */
@@ -211,7 +220,13 @@ export function unpostStockAct(
             `Quick Resto ещё отменяет проведение акта ${current.documentNumber || doc.qrNumber || id} — обновите карточку через минуту`,
           );
       } catch (error) {
-        return { ok: false as const, error: qrErrorText(error) };
+        const text = qrErrorText(error);
+        try {
+          await deps.db.setLastError(actId, act.status, text);
+        } catch {
+          // Без отметки акт всё равно в прежнем статусе; ошибку человек видит в ответе.
+        }
+        return { ok: false as const, error: text };
       }
     }
     try {

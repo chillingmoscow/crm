@@ -73,10 +73,6 @@ const OPEN_ORDERS_WAIT_MS = 53000;
  * 20 с бюджета + 20 с последней части + начало тика укладываются в 55 с, после которых
  * cron хоста (`crm-module-workers`) бросает запрос. */
 const MANUAL_GUEST_BUDGET_MS = 20000;
-/** Акты списания из Sheerly: после этого (от начала тика) шаг не начинает новый акт. Один акт
- * (до 50 строк по 300 мс плюс чтения) укладывается до начала следующего минутного тика; если
- * нет — тот же акт в следующем тике ждёт блокировку акта, а не пишется дважды. */
-const STOCK_ACTS_DEADLINE_MS = 40000;
 export async function POST(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret)
@@ -266,14 +262,16 @@ export async function POST(request: NextRequest) {
     // Акты списания из Sheerly (src/lib/stock/acts): досылка черновиков в Quick Resto, сверка
     // статусов (провели или удалили прямо в Quick Resto) и уборка черновиков удалённых актов.
     // Шаг, не полоса: ротацию не занимает и идёт после ответа тика (`after()`, как гости из
-    // бота) — ни ответ, ни бюджет полосы он не задерживает; новый акт не начинается позже
-    // STOCK_ACTS_DEADLINE_MS от начала тика. Сбой пишется в лог и тик не роняет.
+    // бота) — ни ответ, ни бюджет полосы он не задерживает. Бюджет — 20 с от начала самого
+    // шага (STOCK_ACTS_STEP_BUDGET_MS): ответ тика бывает почти в минуту, и срок от начала
+    // тика оставлял бы шагу ноль. Наложение на следующий тик безопасно — операции над одним
+    // актом идут по очереди. Сбой пишется в лог и тик не роняет.
     after(async () => {
       try {
-        const r = await runStockActsStep({ deadline: tickStarted + STOCK_ACTS_DEADLINE_MS });
-        if (r.checked + r.posted + r.deleted + r.sent + r.sendFailed + r.removed + r.errors + r.venueErrors > 0)
+        const r = await runStockActsStep();
+        if (r.checked + r.posted + r.unposted + r.deleted + r.sent + r.sendFailed + r.removed + r.errors + r.venueErrors > 0)
           console.log(
-            `[stock-acts] заведений ${r.venues}, проверено ${r.checked}, проведено в Quick Resto ${r.posted}, удалено ${r.deleted}, отправлено ${r.sent}, не отправлено ${r.sendFailed}, черновиков убрано ${r.removed}, сбоев ${r.errors + r.venueErrors}, отложено ${r.deferred}`,
+            `[stock-acts] заведений ${r.venues}, проверено ${r.checked}, проведено в Quick Resto ${r.posted}, отмена проведения в Quick Resto ${r.unposted}, удалено ${r.deleted}, отправлено ${r.sent}, не отправлено ${r.sendFailed}, черновиков убрано ${r.removed}, сбоев ${r.errors + r.venueErrors}, отложено ${r.deferred}`,
           );
       } catch (error) {
         console.error("[stock-acts] шаг сверки актов:", error instanceof Error ? error.message : error);

@@ -35,6 +35,11 @@ export type QrPort = {
     document: QrDocHeader,
     employee: { externalId: number; shortName: string },
   ): Promise<void>;
+  /** Вернуть корреспондента «Особый» с причиной (`document` — свежий `read`). */
+  restoreSpecial(
+    document: QrDocHeader,
+    reason: { id: number; description: string; raw: unknown },
+  ): Promise<void>;
   process(documentId: number): Promise<void>;
   unprocess(documentId: number): Promise<void>;
   /** `document` — свежий `read`. */
@@ -98,6 +103,8 @@ export type ActSnapshot = {
   updatedAt: number;
   payerPool: PayerPool | null;
   payerKey: string | null;
+  /** `last_error`: у «Проводится» и «Проведён» — незавершённое проведение или его отмена. */
+  lastError: string | null;
   lines: ActLineRow[];
   docs: ActDocRow[];
   /** Причины заведения: внешний id → название и объект причины из справочника. */
@@ -137,8 +144,11 @@ export type ActsStore = {
     revision: number;
   }): Promise<void>;
   markDocProcessed(docId: string): Promise<void>;
-  /** `last_error` акта в проведении (частичный сбой). */
-  setPostingError(actId: string, error: string): Promise<void>;
+  /**
+   * `last_error` акта в этом статусе: частичный сбой проведения («Проводится») или его
+   * отмены («Проведён» — такой акт фоновая сверка сверяет с Quick Resto).
+   */
+  setLastError(actId: string, status: "posting" | "posted", error: string): Promise<void>;
   loadEmployee(
     accountId: string,
     employeeId: string,
@@ -155,6 +165,10 @@ export type ReconcileStore = ActsStore & {
   markDeletedFromQr(act: ActSnapshot): Promise<boolean>;
   /** Часть документов удалили в Quick Resto: отметить и сбросить синхронизацию (дослать заново). */
   markDocsGoneInQr(act: ActSnapshot, docIds: string[]): Promise<boolean>;
+  /** «Проведён» с незавершённой отменой: в Quick Resto проведение снято везде → «Ждёт проведения». */
+  markUnpostedFromQr(act: ActSnapshot): Promise<boolean>;
+  /** «Проведён» с ошибкой отмены, а в Quick Resto всё проведено: ошибка больше не нужна. */
+  clearLastError(act: ActSnapshot): Promise<boolean>;
 };
 
 /** Ответ `stock_act_mark_posting`. */

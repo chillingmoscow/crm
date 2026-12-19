@@ -6,8 +6,9 @@
  *  - документ уже известен (`stock_act_qr_docs.qr_external_id`) — читаем его и
  *    сравниваем строки: совпало — не трогаем, не хватает строк — дописываем, иначе
  *    (правка) — удаляем и создаём заново;
- *  - документ неизвестен, но попытка могла его создать (таймаут, обрыв, сбой процесса) —
- *    сначала ищем по метке `Sheerly:<id>` в комментарии, и только потом создаём;
+ *  - живого документа у группы нет — всегда сначала ищем по метке `Sheerly:<id>` в
+ *    комментарии и только потом создаём: прошлая попытка могла создать документ и не
+ *    записать его (таймаут, сбой записи итога, остановка процесса при выкатке);
  *  - группа исчезла после правки — документ удаляется.
  * Правка меняет строки удалением документа и созданием нового: проверены на проде
  * только создание строки и удаление документа (Task 0), правка и удаление отдельной
@@ -52,8 +53,6 @@ const PRODUCT_CLASS_BY_KIND: Record<string, string> = {
   dish: "ru.edgex.quickresto.modules.warehouse.nomenclature.dish.Dish",
 };
 
-/** Свежий акт (сохранён только что и ещё не отправлялся) по метке не ищем. */
-const FRESH_ACT_MS = 2 * 60_000;
 /** Окно поиска по метке: от даты акта назад (дата документа = дата акта). */
 const MARKER_WINDOW_MS = 10 * 60_000;
 /** Количество в Quick Resto — с точностью до тысячной. */
@@ -125,6 +124,24 @@ function fitsGroup(doc: QrDocHeader, key: GroupKey) {
   if (storeIdOf(doc) !== key.storeExternalId) return false;
   const reason = reasonIdOf(doc);
   return reason === undefined || reason === key.reasonExternalId;
+}
+
+/**
+ * Причина группы для Quick Resto: объект из справочника (`stock_discard_reasons.raw`),
+ * а если справочник ещё без него — ссылка `{id, className, description}`.
+ */
+export function qrReason(
+  act: ActSnapshot,
+  reasonExternalId: number | null,
+): { id: number; description: string; raw: unknown } {
+  const reason = reasonExternalId === null ? undefined : act.reasons.get(reasonExternalId);
+  if (reasonExternalId === null || !reason)
+    throw new Error("Причина списания не найдена — обновите справочник причин Quick Resto");
+  const raw =
+    isObject(reason.raw) && typeof reason.raw.id === "number"
+      ? reason.raw
+      : { id: reasonExternalId, className: REASON_CLASS, description: reason.title };
+  return { id: reasonExternalId, description: reason.title, raw };
 }
 
 /** Строки акта, проверенные для отправки. */
@@ -201,14 +218,15 @@ class ActSync {
   private readonly deps: SendDeps;
   private readonly act: ActSnapshot;
   private readonly out: Outcome;
-  /** Могла ли прежняя попытка создать документ, о котором мы не знаем. */
-  private readonly needLookup: boolean;
+  /** Все группы, к которым может относиться найденный документ: план и строки базы. */
+  private readonly keys: GroupKey[];
 
-  constructor(deps: SendDeps, act: ActSnapshot, out: Outcome, needLookup: boolean) {
+  constructor(deps: SendDeps, act: ActSnapshot, out: Outcome, planned: GroupKey[]) {
     this.deps = deps;
     this.act = act;
     this.out = out;
-    this.needLookup = needLookup;
+    this.keys = [...planned];
+    for (const row of act.docs) if (!this.keys.some((k) => sameGroup(k, row))) this.keys.push(this.key(row));
   }
 
   private key(row: GroupKey): GroupKey {
@@ -216,15 +234,41 @@ class ActSync {
   }
 
   /**
-   * Свой документ группы среди найденных по метке. Неоднозначный ответ (склад не
-   * пришёл) — ошибка: акт остаётся «проверить», второй документ не создаётся.
+   * Документы с меткой акта, о которых база не знает. Если причина в ответе `select` не
+   * пришла, а на том же складе у акта несколько причин, причина дочитывается `read`;
+   * не пришла и там — ошибка (иначе документ одной группы забрала бы другая).
+   */
+  private async loadMatches(): Promise<QrDocHeader[]> {
+    if (this.matches !== null) return this.matches;
+    const known = new Set(this.act.docs.map((d) => d.qrExternalId).filter((id): id is number => id !== null));
+    const found = await this.deps.port.findByMarker(actMarker(this.act.id), this.act.occurredAt - MARKER_WINDOW_MS);
+    const matches: QrDocHeader[] = [];
+    for (const doc of found) {
+      if (known.has(doc.id) || doc.deleted === true) continue;
+      const store = storeIdOf(doc);
+      const sharedStore = store !== null && this.keys.filter((k) => k.storeExternalId === store).length > 1;
+      if (sharedStore && reasonIdOf(doc) === undefined) {
+        const full = await this.deps.port.read(doc.id);
+        if (full.deleted) continue;
+        if (reasonIdOf(full) === undefined)
+          throw new Error("Не удалось сверить акт с Quick Resto — проверим ещё раз");
+        matches.push(full);
+        continue;
+      }
+      matches.push(doc);
+    }
+    this.matches = matches;
+    return matches;
+  }
+
+  /**
+   * Свой документ группы среди найденных по метке (найденный забирается: второй раз не
+   * отдаётся). Неоднозначный ответ (склад не пришёл) — ошибка: акт остаётся
+   * «проверить», второй документ не создаётся.
    */
   private async findFor(key: GroupKey): Promise<QrDocHeader | null> {
-    if (this.matches === null) {
-      const known = new Set(this.act.docs.map((d) => d.qrExternalId).filter((id): id is number => id !== null));
-      const found = await this.deps.port.findByMarker(actMarker(this.act.id), this.act.occurredAt - MARKER_WINDOW_MS);
-      this.matches = found.filter((doc) => !known.has(doc.id) && doc.deleted !== true);
-    }
+    await this.loadMatches();
+    if (this.matches === null) return null;
     const fits = this.matches.filter((doc) => fitsGroup(doc, key)).sort((a, b) => a.id - b.id);
     if (fits.length === 0) {
       if (this.matches.some((doc) => storeIdOf(doc) === null))
@@ -270,16 +314,9 @@ class ActSync {
   }
 
   private headerArgs(key: GroupKey): HeaderArgs {
-    const reason = key.reasonExternalId === null ? undefined : this.act.reasons.get(key.reasonExternalId);
-    if (key.reasonExternalId === null || !reason)
-      throw new Error("Причина списания не найдена — обновите справочник причин Quick Resto");
-    const raw =
-      isObject(reason.raw) && typeof reason.raw.id === "number"
-        ? reason.raw
-        : { id: key.reasonExternalId, className: REASON_CLASS, description: reason.title };
     return {
       invoiceDate: this.act.occurredAt,
-      reason: { id: key.reasonExternalId, description: reason.title, raw },
+      reason: qrReason(this.act, key.reasonExternalId),
       storeExternalId: key.storeExternalId,
       storeTitle: this.act.stores.get(key.storeExternalId) ?? "",
       actId: this.act.id,
@@ -350,7 +387,7 @@ class ActSync {
     try {
       let target = row.qrExternalId;
       if (target === null) {
-        const found = this.needLookup ? await this.findFor(key) : null;
+        const found = await this.findFor(key);
         if (!found) {
           this.out.doc({ ...key, qrExternalId: null, qrNumber: null, deleted: true });
           return;
@@ -370,76 +407,91 @@ class ActSync {
     }
   }
 
+  /**
+   * Довести известный документ группы до строк акта. done — группа решена (или сбой
+   * записан в итог); free — документа больше нет (удалён в Quick Resto или удалён нами
+   * для пересоздания), нужен другой.
+   */
+  private async useDoc(key: GroupKey, lines: SendLine[], documentId: number, knownNumber: string | null) {
+    let doc: QrDoc;
+    try {
+      doc = await this.deps.port.read(documentId);
+    } catch (error) {
+      this.out.doc({ ...key, qrExternalId: documentId, qrNumber: knownNumber });
+      this.out.fail(error, false);
+      return "done" as const;
+    }
+    const number = doc.documentNumber ?? knownNumber;
+    if (doc.deleted) {
+      this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number, deleted: true });
+      return "free" as const;
+    }
+    if (doc.processed) {
+      this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
+      this.out.fail(new Error(`Акт ${number ?? documentId} уже проведён в Quick Resto — правка в него не попадёт`), false);
+      return "done" as const;
+    }
+    const diff = compareDoc(doc, lines, discardComment(this.act.id, this.act.comment));
+    if (diff.kind === "same") {
+      this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
+      return "done" as const;
+    }
+    if (diff.kind === "missing") {
+      this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
+      let bodies: object[];
+      try {
+        bodies = await this.itemBodies(diff.missing);
+      } catch (error) {
+        this.out.fail(error, false);
+        return "done" as const;
+      }
+      await this.addLines(documentId, bodies, lines.length);
+      return "done" as const;
+    }
+    // Правка: черновик пересоздаётся (удалить старый, затем создать новый — иначе при
+    // сбое удаления в Quick Resto остались бы оба и провелись бы вместе).
+    try {
+      await this.deps.port.remove(doc);
+    } catch (error) {
+      this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
+      this.out.fail(error, isAmbiguousQrError(error));
+      return "done" as const;
+    }
+    this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number, deleted: true });
+    return "free" as const;
+  }
+
+  /**
+   * Группа плана. Пока у группы нет живого документа, перед созданием всегда ищем по
+   * метке: прошлая попытка могла создать документ и не успеть его записать (сбой записи
+   * итога, остановка процесса при выкатке) — в том числе после «удалить старый → создать
+   * новый» при правке.
+   */
   async syncGroup(group: QrDocumentPlan, linesById: Map<string, SendLine>) {
     const key = this.key(group);
     const lines = group.lineIds.map((id) => linesById.get(id) as SendLine);
     const known = this.act.docs.find((row) => !row.deleted && sameGroup(row, key) && row.qrExternalId !== null);
     let documentId = known?.qrExternalId ?? null;
     let number = known?.qrNumber ?? null;
-
-    if (documentId === null && this.needLookup) {
-      try {
-        const found = await this.findFor(key);
-        if (found) {
+    for (;;) {
+      if (documentId === null) {
+        try {
+          const found = await this.findFor(key);
+          if (!found) break;
           documentId = found.id;
           number = typeof found.documentNumber === "string" ? found.documentNumber : null;
           this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-        }
-      } catch (error) {
-        this.out.doc({ ...key, qrExternalId: null, qrNumber: null });
-        this.out.fail(error, true);
-        return;
-      }
-    }
-
-    if (documentId !== null) {
-      let doc: QrDoc;
-      try {
-        doc = await this.deps.port.read(documentId);
-      } catch (error) {
-        this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-        this.out.fail(error, false);
-        return;
-      }
-      number = doc.documentNumber ?? number;
-      if (doc.deleted) {
-        // Удалили в Quick Resto — создаём заново.
-        this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number, deleted: true });
-      } else if (doc.processed) {
-        this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-        this.out.fail(new Error(`Акт ${number ?? documentId} уже проведён в Quick Resto — правка в него не попадёт`), false);
-        return;
-      } else {
-        const diff = compareDoc(doc, lines, discardComment(this.act.id, this.act.comment));
-        if (diff.kind === "same") {
-          this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-          return;
-        }
-        if (diff.kind === "missing") {
-          this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-          let bodies: object[];
-          try {
-            bodies = await this.itemBodies(diff.missing);
-          } catch (error) {
-            this.out.fail(error, false);
-            return;
-          }
-          await this.addLines(documentId, bodies, lines.length);
-          return;
-        }
-        // Правка: черновик пересоздаётся (удалить старый, затем создать новый — иначе при
-        // сбое удаления в Quick Resto остались бы оба и провелись бы вместе).
-        try {
-          await this.deps.port.remove(doc);
         } catch (error) {
-          this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number });
-          this.out.fail(error, isAmbiguousQrError(error));
+          this.out.doc({ ...key, qrExternalId: null, qrNumber: null });
+          this.out.fail(error, true);
           return;
         }
-        this.out.doc({ ...key, qrExternalId: documentId, qrNumber: number, deleted: true });
       }
+      // Найденный документ забран из списка поиска, поэтому цикл конечен.
+      if ((await this.useDoc(key, lines, documentId, number)) === "done") return;
+      documentId = null;
+      number = null;
     }
-
     await this.createDoc(key, lines);
   }
 }
@@ -454,13 +506,11 @@ async function syncAct(deps: SendDeps, actId: string): Promise<SendResult> {
 
   const revision = act.revision;
   const out = new Outcome();
-  const needLookup =
-    act.status !== "saved" || act.docs.length > 0 || deps.now() - act.createdAt > FRESH_ACT_MS;
   try {
     const lines = sendLines(act);
     const groups = planGroups(lines);
     const linesById = new Map(lines.map((line) => [line.id, line]));
-    const sync = new ActSync(deps, act, out, needLookup);
+    const sync = new ActSync(deps, act, out, groups);
     await sync.removeVanished(groups);
     for (const group of groups) await sync.syncGroup(group, linesById);
   } catch (error) {
@@ -503,7 +553,7 @@ export function removeStockActDrafts(
       return { ok: false as const, error: "Акт не удалён и не отклонён" };
     if (!act.docs.some((row) => !row.deleted)) return { ok: true as const };
     const out = new Outcome();
-    await new ActSync(deps, act, out, true).removeVanished([]);
+    await new ActSync(deps, act, out, []).removeVanished([]);
     await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision: act.revision });
     return out.status === "pending"
       ? { ok: true as const }

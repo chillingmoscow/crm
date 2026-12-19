@@ -1,0 +1,69 @@
+/** Тела запросов Quick Resto для акта списания (проверены на проде, Task 0). */
+export const DISCARD_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice";
+export const DISCARD_ITEM_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.items.common.InvoiceItem";
+export const STORE_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.store.Store";
+
+const MARKER = "Sheerly:";
+
+export function actMarker(actId: string): string {
+  return MARKER + actId;
+}
+
+export function findMarker(comment: string | null): string | null {
+  if (!comment) return null;
+  const m = /Sheerly:([^\s]+)/.exec(comment);
+  return m ? m[1] : null;
+}
+
+export function discardInvoiceBody(input: {
+  number: string | null;
+  invoiceDate: number;
+  reason: { id: number; description: string; raw: unknown };
+  storeExternalId: number;
+  storeTitle: string;
+  actId: string;
+  comment: string | null;
+}): object {
+  const note = input.comment?.trim();
+  return {
+    className: DISCARD_CLASS,
+    ...(input.number
+      ? { documentNumber: input.number, title: input.number }
+      : {}),
+    invoiceDate: input.invoiceDate,
+    customerType: "SPECIAL",
+    customerName: input.reason.description,
+    discardReason: input.reason.raw,
+    store: {
+      id: input.storeExternalId,
+      title: input.storeTitle,
+      className: STORE_CLASS,
+    },
+    comment: note ? `${actMarker(input.actId)} ${note}` : actMarker(input.actId),
+    processed: false,
+    deleted: false,
+    external: false,
+    transactionRegTime: input.invoiceDate,
+    totalSum: 0,
+    hasInvoiceItems: false,
+    permanent: false,
+  };
+}
+
+/** product — объект товара из Quick Resto целиком; единица берётся из него. */
+export function discardItemBody(product: unknown, quantity: number): object {
+  const p =
+    product !== null && typeof product === "object"
+      ? (product as Record<string, unknown>)
+      : {};
+  return {
+    className: DISCARD_ITEM_CLASS,
+    product,
+    measureUnit: p.measureUnit ?? null,
+    actualAmount: quantity,
+    effectiveAmount: 0,
+  };
+}

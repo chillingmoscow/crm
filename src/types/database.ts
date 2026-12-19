@@ -4160,6 +4160,7 @@ export type Database = {
           act_id: string
           deleted: boolean
           id: string
+          payer_applied_at: string | null
           processed: boolean
           qr_external_id: number | null
           qr_number: string | null
@@ -4172,6 +4173,7 @@ export type Database = {
           act_id: string
           deleted?: boolean
           id?: string
+          payer_applied_at?: string | null
           processed?: boolean
           qr_external_id?: number | null
           qr_number?: string | null
@@ -4184,6 +4186,7 @@ export type Database = {
           act_id?: string
           deleted?: boolean
           id?: string
+          payer_applied_at?: string | null
           processed?: boolean
           qr_external_id?: number | null
           qr_number?: string | null
@@ -5354,6 +5357,41 @@ export type Database = {
       staff_begin_termination: {
         Args: { p_official_end?: string; p_reason: string; p_uvr: string }
         Returns: string
+      }
+      stock_act_save: {
+        Args: {
+          p_act: string | null
+          p_comment: string | null
+          p_kind: string
+          p_lines: Json
+          p_request_key: string
+          p_revision: number | null
+          p_venue: string
+        }
+        Returns: Json
+      }
+      stock_act_delete: {
+        Args: { p_act: string; p_revision: number }
+        Returns: number[]
+      }
+      stock_act_reject: {
+        Args: { p_act: string; p_reason: string; p_revision: number }
+        Returns: undefined
+      }
+      stock_act_set_payer: {
+        Args: { p_act: string; p_key: string | null; p_pool: string | null }
+        Returns: undefined
+      }
+      stock_act_mark_posting: {
+        Args: { p_act: string; p_revision: number }
+        Returns: Json
+      }
+      stock_act_mark_posted: { Args: { p_act: string }; Returns: undefined }
+      stock_act_mark_unposted: { Args: { p_act: string }; Returns: undefined }
+      stock_acts_pending: { Args: { p_venue: string }; Returns: Json }
+      stock_act_record_send: {
+        Args: { p_act: string; p_docs: Json; p_error: string | null; p_status: string }
+        Returns: undefined
       }
     }
     Enums: {

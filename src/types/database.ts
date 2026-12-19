@@ -4042,6 +4042,396 @@ export type Database = {
           },
         ]
       }
+      stock_act_lines: {
+        Row: {
+          account_id: string
+          act_id: string
+          id: string
+          measure_unit_id: number | null
+          my_fault: boolean
+          position: number
+          product_id: string
+          product_name: string
+          quantity: number
+          reason_external_id: number | null
+          role: string
+          store_external_id: number | null
+          unit_name: string | null
+        }
+        Insert: {
+          account_id: string
+          act_id: string
+          id?: string
+          measure_unit_id?: number | null
+          my_fault?: boolean
+          position: number
+          product_id: string
+          product_name: string
+          quantity: number
+          reason_external_id?: number | null
+          role?: string
+          store_external_id?: number | null
+          unit_name?: string | null
+        }
+        Update: {
+          account_id?: string
+          act_id?: string
+          id?: string
+          measure_unit_id?: number | null
+          my_fault?: boolean
+          position?: number
+          product_id?: string
+          product_name?: string
+          quantity?: number
+          reason_external_id?: number | null
+          role?: string
+          store_external_id?: number | null
+          unit_name?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_act_lines_account_id_act_id_fkey"
+            columns: ["account_id", "act_id"]
+            isOneToOne: false
+            referencedRelation: "stock_acts"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_act_lines_account_id_product_id_fkey"
+            columns: ["account_id", "product_id"]
+            isOneToOne: false
+            referencedRelation: "ingredients"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_act_photos: {
+        Row: {
+          account_id: string
+          act_id: string
+          file_id: string
+          id: string
+          line_id: string | null
+          position: number
+        }
+        Insert: {
+          account_id: string
+          act_id: string
+          file_id: string
+          id?: string
+          line_id?: string | null
+          position?: number
+        }
+        Update: {
+          account_id?: string
+          act_id?: string
+          file_id?: string
+          id?: string
+          line_id?: string | null
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_act_photos_account_id_act_id_fkey"
+            columns: ["account_id", "act_id"]
+            isOneToOne: false
+            referencedRelation: "stock_acts"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_act_photos_account_id_line_id_fkey"
+            columns: ["account_id", "line_id"]
+            isOneToOne: false
+            referencedRelation: "stock_act_lines"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_act_photos_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "account_files"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_act_qr_docs: {
+        Row: {
+          account_id: string
+          act_id: string
+          deleted: boolean
+          id: string
+          processed: boolean
+          qr_external_id: number | null
+          qr_number: string | null
+          reason_external_id: number | null
+          store_external_id: number
+          synced_at: string | null
+        }
+        Insert: {
+          account_id: string
+          act_id: string
+          deleted?: boolean
+          id?: string
+          processed?: boolean
+          qr_external_id?: number | null
+          qr_number?: string | null
+          reason_external_id?: number | null
+          store_external_id: number
+          synced_at?: string | null
+        }
+        Update: {
+          account_id?: string
+          act_id?: string
+          deleted?: boolean
+          id?: string
+          processed?: boolean
+          qr_external_id?: number | null
+          qr_number?: string | null
+          reason_external_id?: number | null
+          store_external_id?: number
+          synced_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_act_qr_docs_account_id_act_id_fkey"
+            columns: ["account_id", "act_id"]
+            isOneToOne: false
+            referencedRelation: "stock_acts"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_acts: {
+        Row: {
+          account_id: string
+          business_date: string
+          comment: string | null
+          created_at: string
+          created_by: string
+          id: string
+          kind: string
+          last_error: string | null
+          occurred_at: string
+          payer_applied_at: string | null
+          payer_key: string | null
+          payer_pool: string | null
+          posted_at: string | null
+          posted_by: string | null
+          reject_reason: string | null
+          rejected_at: string | null
+          rejected_by: string | null
+          request_key: string | null
+          revision: number
+          status: string
+          updated_at: string
+          venue_id: string
+        }
+        Insert: {
+          account_id: string
+          business_date: string
+          comment?: string | null
+          created_at?: string
+          created_by: string
+          id?: string
+          kind: string
+          last_error?: string | null
+          occurred_at?: string
+          payer_applied_at?: string | null
+          payer_key?: string | null
+          payer_pool?: string | null
+          posted_at?: string | null
+          posted_by?: string | null
+          reject_reason?: string | null
+          rejected_at?: string | null
+          rejected_by?: string | null
+          request_key?: string | null
+          revision?: number
+          status?: string
+          updated_at?: string
+          venue_id: string
+        }
+        Update: {
+          account_id?: string
+          business_date?: string
+          comment?: string | null
+          created_at?: string
+          created_by?: string
+          id?: string
+          kind?: string
+          last_error?: string | null
+          occurred_at?: string
+          payer_applied_at?: string | null
+          payer_key?: string | null
+          payer_pool?: string | null
+          posted_at?: string | null
+          posted_by?: string | null
+          reject_reason?: string | null
+          rejected_at?: string | null
+          rejected_by?: string | null
+          request_key?: string | null
+          revision?: number
+          status?: string
+          updated_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_acts_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_acts_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_acts_posted_by_fkey"
+            columns: ["posted_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_acts_rejected_by_fkey"
+            columns: ["rejected_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_deduction_rules: {
+        Row: {
+          account_id: string
+          actor_name: string
+          config: Json
+          created_at: string
+          created_by: string
+          id: string
+          reason: string
+          valid_from: string
+          venue_id: string
+          version: number
+        }
+        Insert: {
+          account_id: string
+          actor_name: string
+          config: Json
+          created_at?: string
+          created_by: string
+          id?: string
+          reason: string
+          valid_from: string
+          venue_id: string
+          version: number
+        }
+        Update: {
+          account_id?: string
+          actor_name?: string
+          config?: Json
+          created_at?: string
+          created_by?: string
+          id?: string
+          reason?: string
+          valid_from?: string
+          venue_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_deduction_rules_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_deduction_rules_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_discard_reasons: {
+        Row: {
+          account_id: string
+          deleted: boolean
+          external_id: number
+          hidden: boolean
+          photo_required: boolean
+          synced_at: string
+          title: string
+          venue_id: string
+          withdraw: boolean
+        }
+        Insert: {
+          account_id: string
+          deleted?: boolean
+          external_id: number
+          hidden?: boolean
+          photo_required?: boolean
+          synced_at?: string
+          title: string
+          venue_id: string
+          withdraw?: boolean
+        }
+        Update: {
+          account_id?: string
+          deleted?: boolean
+          external_id?: number
+          hidden?: boolean
+          photo_required?: boolean
+          synced_at?: string
+          title?: string
+          venue_id?: string
+          withdraw?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_discard_reasons_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_store_rules: {
+        Row: {
+          account_id: string
+          category_rules: Json
+          default_store_external_id: number | null
+          venue_id: string
+        }
+        Insert: {
+          account_id: string
+          category_rules?: Json
+          default_store_external_id?: number | null
+          venue_id: string
+        }
+        Update: {
+          account_id?: string
+          category_rules?: Json
+          default_store_external_id?: number | null
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_store_rules_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
       support_reports: {
         Row: {
           account_id: string | null

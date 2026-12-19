@@ -13,7 +13,7 @@ import { lateNeedsChoice } from "@/lib/hall/status";
 import { formatClock } from "@/lib/hall/time";
 import { randomUuid } from "@/lib/hall/uuid";
 import type { HallTable } from "@/lib/hall/types";
-import { cashSplit, reservationCommand } from "./hall-actions";
+import { cashSplit, reservationCommand, unseatReservation } from "./hall-actions";
 import { useHall } from "./hall-context";
 import type { SeatedResult } from "./seat-popover";
 import { firstName, partyName } from "./table-card";
@@ -355,8 +355,40 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [confirm, track, hall]);
 
+  /**
+   * «Ещё не пришли»: «Пришли» нажали по ошибке — резерв снова ждёт гостей, приход и опоздание
+   * стираются (`crm_reservation_unseat`). Без отмены резерва и без пятиминутного окна «Отменить».
+   */
+  const notArrived = useCallback(async (r: HallDayReservation, tables: HallTable[], onError?: (text: string) => void) => {
+    if (inFlight.current.has(r.id) || cashierAsking.current) return false;
+    cashierAsking.current = true;
+    const ok = await confirm({
+      tone: "warning", title: "Гости ещё не пришли?",
+      description: `Резерв снова будет ждать гостей, ${tables.length > 1 ? `столы ${tables.map((t) => t.code).join(", ")} останутся` : `стол ${tables[0]?.code ?? ""} останется`} за ним. Отметка прихода и опоздание сотрутся.`,
+      confirmLabel: "Ещё не пришли",
+    });
+    cashierAsking.current = false;
+    if (!ok) return false;
+    track(r.id, true);
+    const key = `unseat:${r.id}:${r.revision}`;
+    try {
+      await hall.apply(await unseatReservation(r.id, r.revision, requestFor(key)));
+      forget(key);
+      if (tables[0]) hall.flashTable(tables[0].id);
+      toast.success("Резерв снова ждёт гостей");
+      return true;
+    } catch (e) {
+      const text = errorText(e, "Не удалось вернуть резерв в «Ждём»");
+      if (onError) onError(text);
+      else toast.error(text);
+      return false;
+    } finally {
+      track(r.id, false);
+    }
+  }, [confirm, track, hall, requestFor, forget]);
+
   return {
-    arriving, arrive, lateAsk, finish, otherGuests, undo, requestFor, forget,
+    arriving, arrive, lateAsk, finish, otherGuests, notArrived, undo, requestFor, forget,
     cashierDialog: createElement(Fragment, null, cashierDialog, sameParty.dialog),
   };
 }

@@ -447,6 +447,43 @@ export async function cashSplit(id: string, revision: number): Promise<ActionRes
 }
 
 /**
+ * «Поменять столами»: два резерва одного дня меняются текущими столами одной командой
+ * (`crm_reservation_swap`, миграция 524). `request` — ключ запроса: повтор после обрыва
+ * сети база узнаёт и отвечает прежним результатом.
+ */
+export async function swapReservations(
+  a: { id: string; revision: number }, b: { id: string; revision: number }, request: string,
+): Promise<ActionResult<{ a: { id: string; revision: number }; b: { id: string; revision: number } }>> {
+  return actionResult(async () => {
+    const ref = z.object({ id: z.string().uuid(), revision: z.number().int().min(1) });
+    const x = ref.parse(a), y = ref.parse(b);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_swap", {
+      p_venue: venueId, p_a: x.id, p_a_revision: x.revision, p_b: y.id, p_b_revision: y.revision,
+      p_request: z.string().uuid("Повторите действие").parse(request),
+    });
+    if (error) throw new Error(error.message);
+    return z.object({ a: ref, b: ref }).parse(data);
+  }, "Не удалось поменять столы");
+}
+
+/**
+ * «Ещё не пришли»: «Пришли» нажали по ошибке — резерв снова ждёт гостей
+ * (`crm_reservation_unseat`, миграция 524).
+ */
+export async function unseatReservation(id: string, revision: number, request: string): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_unseat", {
+      p_venue: venueId, p_id: z.string().uuid().parse(id), p_revision: z.number().int().parse(revision),
+      p_request: z.string().uuid("Повторите действие").parse(request),
+    });
+    if (error) throw new Error(error.message);
+    return z.object({ id: z.string(), revision: z.number() }).parse(data);
+  }, "Не удалось вернуть резерв в «Ждём»");
+}
+
+/**
  * «Вернуть за стол»: стол закрыли, а чек на кассе открыт — те же гости снова сидят
  * (`crm_hall_cash_return`, миграция 513).
  */

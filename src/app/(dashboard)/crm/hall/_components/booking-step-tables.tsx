@@ -275,7 +275,7 @@ function TableFeatures({ table }: { table: HallTable }) {
 
 const vipPrice = (t: HallTable) => (t.isVip && t.vipHourPrice ? ` · ${formatRub(t.vipHourPrice)}/ч` : "");
 
-function RowShell({
+export function RowShell({
   on,
   disabled,
   onClick,

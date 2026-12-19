@@ -107,7 +107,7 @@ export type PanelParts = {
 
 const EDIT_STEPS = ["Когда", "Стол"] as const;
 
-function tablesOf(day: HallDay, ids: readonly string[]): HallTable[] {
+export function tablesOf(day: HallDay, ids: readonly string[]): HallTable[] {
   return ids.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
 }
 

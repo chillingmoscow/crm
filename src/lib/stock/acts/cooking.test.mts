@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRouteCardRows, parseCookingComponentRows, cookingDocComponents, cookingComponents, type RouteCardRow } from "./cooking.ts";
+import { parseRouteCardRows, parseCookingComponentRows, cookingDocComponents, cookingComponents, round5, type RouteCardRow } from "./cooking.ts";
 
 const row = (over: Partial<RouteCardRow>): RouteCardRow => ({
   componentId: 90,
@@ -105,4 +105,15 @@ test("финальное ревью II п. 13: одинаковые компон
   assert.equal(out[0].quantity, 0.00001);
   // Две строки одного компонента при pack 0,9: 0,7 и 0,2 на выход 0,35 → (0,7 + 0,2) × 0,35 / 0,9 = 0,35.
   assert.equal(cookingComponents([row({ qty: 0.7, pack: 0.9 }), row({ qty: 0.2, pack: 0.9 })], 0.35)[0].quantity, 0.35);
+});
+
+test("round5: до 5 знаков, половина от нуля, без −0 и без шума плавающей точки", () => {
+  assert.equal(round5(0.000015), 0.00002); // 0.000015 × 1e5 = 1.4999999999999998
+  assert.equal(round5(0.123454), 0.12345);
+  assert.equal(round5(0.123455), 0.12346);
+  assert.equal(round5(-0.000015), -0.00002);
+  assert.ok(Object.is(round5(-0.000001), 0), "−0 не возвращается");
+  assert.equal(round5(0.3 - 0.300001), 0);
+  assert.equal(round5(2.79975), 2.79975);
+  assert.equal(round5(0), 0);
 });

@@ -21,7 +21,15 @@ export type CookingComponent = {
   storeQuantity: number | null;
 };
 
-const round5 = (n: number) => Math.round(n * 1e5 + Number.EPSILON * Math.sign(n)) / 1e5;
+/**
+ * До 5 знаков, как считает Quick Resto; половина — от нуля. Шум плавающей точки не сдвигает
+ * половину (0,000015 × 10⁵ = 1,4999… → 0,00002), а остаток вроде 0,3 − 0,300001 даёт 0, не −0.
+ * Одно правило для расхода, остатков, нехватки и показа.
+ */
+export function round5(n: number): number {
+  const scaled = Number((Math.abs(n) * 1e5).toPrecision(12));
+  return (Math.sign(n) * Math.round(scaled)) / 1e5 || 0;
+}
 
 /**
  * Расход на выход `output`: Σ `qty × output / pack` по одинаковым компонентам,

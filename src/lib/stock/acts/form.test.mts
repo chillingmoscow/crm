@@ -15,6 +15,8 @@ import {
   setupBlocker,
   submitBlocker,
   formatComponentQuantity,
+  componentShort,
+  actKindLabel,
   toSaveLines,
   type ActForm,
   type ActFormLine,
@@ -228,7 +230,10 @@ test("черновик: вид сохраняется, старый чернов
   const legacy = JSON.parse(JSON.stringify(form([filled()]))) as Record<string, unknown>;
   delete legacy.kind;
   assert.equal(readFormDraft(legacy)?.kind, "writeoff");
-  assert.equal(readFormDraft({ ...legacy, kind: "processing" })?.kind, "writeoff");
+  // Вид, которого форма не знает, — не списание: черновик не возвращается.
+  assert.equal(readFormDraft({ ...legacy, kind: "processing" }), null);
+  assert.equal(readFormDraft({ ...legacy, kind: 5 }), null);
+  assert.equal(readFormDraft({ ...legacy, kind: "writeoff" })?.kind, "writeoff");
   // У приготовления причина и «по моей вине» из черновика не возвращаются.
   const dirty = readFormDraft({ ...ok, lines: [{ ...cooked(), reasonExternalId: 2, myFault: true }] });
   assert.equal(dirty?.lines[0].reasonExternalId, null);
@@ -259,4 +264,27 @@ test("финальное ревью II п. 6: расход компонента 
   assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
   assert.equal(formatComponentQuantity(-0.00278, "кг"), "-0,00278 кг");
   assert.equal(formatComponentQuantity(null, "кг"), "—");
+});
+
+test("бэклог II: крошечные значения — без «-< 0,00001», нехватка с точностью Quick Resto", () => {
+  // Отрицательное, которое округляется в ноль (шум вычитания), — «0», не «-< 0,00001».
+  assert.equal(formatComponentQuantity(-0.000001, "кг"), "0 кг");
+  assert.equal(formatComponentQuantity(0.3 - 0.300001, "кг"), "0 кг");
+  assert.equal(formatComponentQuantity(-0.00001, "кг"), "-0,00001 кг");
+  // Половина — от нуля, шум плавающей точки не мешает.
+  assert.equal(formatComponentQuantity(0.000015, "кг"), "0,00002 кг");
+  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
+  // Нехватка, которая округляется в ноль, — не нехватка.
+  const c = (quantity: number, storeQuantity: number | null) => ({ name: "Сахар", unitName: "кг", quantity, storeQuantity });
+  assert.equal(componentShort(c(0.30001, 0.300006)), false);
+  assert.equal(componentShort(c(0.30001, 0.3)), true);
+  assert.equal(componentShort(c(0.3, null)), false);
+});
+
+test("бэклог II: подпись вида акта — из одного словаря, незнакомый вид — «Акт»", () => {
+  assert.equal(actKindLabel("writeoff"), "Списание");
+  assert.equal(actKindLabel("cooking"), "Приготовление");
+  assert.equal(actKindLabel("processing"), "Переработка");
+  assert.equal(actKindLabel("toString"), "Акт");
+  assert.equal(actKindLabel("other"), "Акт");
 });

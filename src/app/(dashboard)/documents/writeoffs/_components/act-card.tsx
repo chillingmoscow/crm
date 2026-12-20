@@ -445,7 +445,6 @@ export function ActCard({
               );
             })}
           </ul>
-          {!posted && isCooking && stock.kind === "loading" && <Skeleton className="mt-3 h-4 w-40" />}
           {!posted && (stock.kind === "error" || stock.kind === "unavailable") && (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>
@@ -462,9 +461,19 @@ export function ActCard({
           )}
         </DrawerSection>
 
-        {isCooking && !posted && stock.kind === "ready" && (
+        {isCooking && !posted && (stock.kind === "loading" || stock.kind === "ready") && (
           <DrawerSection title="Спишется по техкарте">
-            {components.length === 0 ? (
+            {stock.kind === "loading" ? (
+              // Раздел виден сразу, с заглушками строк: карточка не прыгает, когда состав придёт.
+              <ul className="divide-y" aria-busy="true" aria-label="Состав загружается">
+                {[0, 1].map((i) => (
+                  <li key={i} className="flex flex-col gap-1.5 py-2 first:pt-0 last:pb-0">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-4 w-48" />
+                  </li>
+                ))}
+              </ul>
+            ) : components.length === 0 ? (
               <p role="note" className={warningClass}>
                 Состав не найден — проверьте техкарту в Quick Resto
               </p>

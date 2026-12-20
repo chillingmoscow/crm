@@ -367,6 +367,13 @@ test("приготовление с расходом — проводится, �
   assert.equal(followed.length, 0, "журнал «Списаний» после приготовления не обновляется");
 });
 
+test("приготовление: нехватка меньше точности Quick Resto (5 знаков) — не нехватка", async () => {
+  const tiny = { ...SUGAR, quantity: 0.30001, storeQuantity: 0.300006 };
+  const { store, deps } = await sentAct(makeCookingAct(), { cooking: true, components: [tiny, WATER] });
+  const r = await postStockAct(deps, store.act.id, store.act.revision);
+  assert.deepEqual(r, { ok: true, shortages: [], notice: null });
+});
+
 test("приготовление: отмена проведения — сразу UNPROCESSED, акт ждёт проведения", async () => {
   const { store, port, deps } = await sentAct(makeCookingAct(), { cooking: true, components: [WATER] });
   assert.equal((await postStockAct(deps, store.act.id, store.act.revision)).ok, true);

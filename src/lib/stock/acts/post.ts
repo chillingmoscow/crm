@@ -38,6 +38,7 @@ import {
   type QrDoc,
   type QrPort,
 } from "./ports.ts";
+import { round5 } from "./cooking.ts";
 import { loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
 
 export type { PostedInfo } from "./ports.ts";
@@ -125,13 +126,11 @@ async function checkCooking(port: QrPort, act: ActSnapshot): Promise<{ fresh: Ma
 function componentShortagesOf(doc: QrDoc): Shortage[] {
   const result: Shortage[] = [];
   for (const c of doc.components ?? []) {
-    if (c.storeQuantity === null || c.storeQuantity >= c.quantity) continue;
-    result.push({
-      name: c.name,
-      unitName: c.unitName,
-      before: round(c.storeQuantity),
-      after: round(c.storeQuantity - c.quantity),
-    });
+    if (c.storeQuantity === null) continue;
+    // Точность Quick Resto — 5 знаков: нехватка, которая округляется в ноль, — не нехватка.
+    const after = round5(c.storeQuantity - c.quantity);
+    if (after >= 0) continue;
+    result.push({ name: c.name, unitName: c.unitName, before: round5(c.storeQuantity), after });
   }
   return result;
 }

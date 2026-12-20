@@ -1729,7 +1729,8 @@ type BackOfficeAuth = {
   timeZoneOffset: number;
 };
 
-export type QuickRestoDiscardItem = Record<string, unknown> & {
+/** Строка складского документа: позиция списания или выход приготовления. */
+export type QuickRestoWarehouseItem = Record<string, unknown> & {
   id: number;
   product?: { id?: number } | null;
   actualAmount?: number | null;
@@ -1737,8 +1738,11 @@ export type QuickRestoDiscardItem = Record<string, unknown> & {
   costPrice?: number | null;
 };
 
-/** Шапка акта списания. Строк в back-office `read` и `select` нет. */
-export type QuickRestoDiscardInvoice = Record<string, unknown> & {
+/**
+ * Шапка складского документа (акт списания, акт приготовления). Строк в back-office
+ * `read` и `select` нет.
+ */
+export type QuickRestoWarehouseInvoice = Record<string, unknown> & {
   id: number;
   version: number;
   documentNumber?: string | null;
@@ -1746,12 +1750,12 @@ export type QuickRestoDiscardInvoice = Record<string, unknown> & {
   processingState?: string | null;
   deleted?: boolean | null;
   comment?: string | null;
-  invoiceItems?: QuickRestoDiscardItem[];
+  invoiceItems?: QuickRestoWarehouseItem[];
 };
 
-/** Акт со строками (их читает `readDiscardInvoiceBackOffice`). */
-export type QuickRestoDiscardInvoiceWithItems = QuickRestoDiscardInvoice & {
-  invoiceItems: QuickRestoDiscardItem[];
+/** Документ со строками (их читают `readDiscardInvoiceBackOffice`, `readCookingInvoiceBackOffice`). */
+export type QuickRestoWarehouseInvoiceWithItems = QuickRestoWarehouseInvoice & {
+  invoiceItems: QuickRestoWarehouseItem[];
 };
 
 function discardWriteQuery(timeZoneOffset: number) {
@@ -1793,7 +1797,7 @@ async function createInvoiceBackOffice(
   module: string,
   label: string,
 ): Promise<{ id: number; documentNumber: string }> {
-  const created = await callQuickRestoBackOfficeData<QuickRestoDiscardInvoice>({
+  const created = await callQuickRestoBackOfficeData<QuickRestoWarehouseInvoice>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
@@ -1815,10 +1819,9 @@ export function createDiscardInvoiceBackOffice(
 }
 
 /**
- * Добавить строку в акт списания. `body` — `discardItemBody`. Ответ сразу несёт
- * остаток на дату акта (`storeQuantity`) и себестоимость — по ним показываем
- * «было → станет». Паузу между строками держит очередь клиента; 429 на create
- * не повторяется.
+ * Добавить строку в акт списания. `body` — `discardItemBody`. Ответ несёт и остаток на
+ * дату акта (`storeQuantity`) с себестоимостью, но «было → станет» берётся из `read`
+ * документа. Паузу между строками держит очередь клиента; 429 на create не повторяется.
  */
 export function createDiscardItemBackOffice(
   input: BackOfficeAuth & { documentId: number; body: object },
@@ -1835,7 +1838,7 @@ async function createItemBackOffice(
   if ((input.body as { measureUnit?: unknown }).measureUnit == null) {
     throw new Error("У товара в Quick Resto не указана единица измерения — строку акта не отправить");
   }
-  const created = await callQuickRestoBackOfficeData<QuickRestoDiscardItem>({
+  const created = await callQuickRestoBackOfficeData<QuickRestoWarehouseItem>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
@@ -1892,8 +1895,8 @@ async function listOwnedRowsBackOffice<T>(
 
 function listDiscardItemsBackOffice(
   input: BackOfficeAuth & { documentId: number },
-): Promise<QuickRestoDiscardItem[]> {
-  return listOwnedRowsBackOffice<QuickRestoDiscardItem>(input, DISCARD_ITEMS_MODULE, DISCARD_INVOICE_CLASS);
+): Promise<QuickRestoWarehouseItem[]> {
+  return listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, DISCARD_ITEMS_MODULE, DISCARD_INVOICE_CLASS);
 }
 
 /** Шапка документа из back-office `read` — без строк; признак `deleted` достоверен только здесь. */
@@ -1901,8 +1904,8 @@ function readHeaderBackOffice(
   input: BackOfficeAuth & { documentId: number },
   module: string,
   className: string,
-): Promise<QuickRestoDiscardInvoice> {
-  return callQuickRestoBackOfficeData<QuickRestoDiscardInvoice>({
+): Promise<QuickRestoWarehouseInvoice> {
+  return callQuickRestoBackOfficeData<QuickRestoWarehouseInvoice>({
     layerName: input.layerName,
     baseUrl: input.baseUrl,
     authorization: input.authorization,
@@ -1913,14 +1916,14 @@ function readHeaderBackOffice(
 
 function readDiscardHeaderBackOffice(
   input: BackOfficeAuth & { documentId: number },
-): Promise<QuickRestoDiscardInvoice> {
+): Promise<QuickRestoWarehouseInvoice> {
   return readHeaderBackOffice(input, DISCARD_MODULE, DISCARD_INVOICE_CLASS);
 }
 
 /** Акт списания целиком: шапка из `read` и строки из `items.discard/select`. */
 export async function readDiscardInvoiceBackOffice(
   input: BackOfficeAuth & { documentId: number },
-): Promise<QuickRestoDiscardInvoiceWithItems> {
+): Promise<QuickRestoWarehouseInvoiceWithItems> {
   const [header, items] = await Promise.all([
     readDiscardHeaderBackOffice(input),
     listDiscardItemsBackOffice(input),
@@ -1941,7 +1944,7 @@ export async function readDiscardInvoiceBackOffice(
  */
 export function findDiscardsByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
-): Promise<QuickRestoDiscardInvoice[]> {
+): Promise<QuickRestoWarehouseInvoice[]> {
   return findByMarkerBackOffice(input, DISCARD_MODULE, "акты списания");
 }
 
@@ -1949,14 +1952,14 @@ async function findByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
   module: string,
   label: string,
-): Promise<QuickRestoDiscardInvoice[]> {
+): Promise<QuickRestoWarehouseInvoice[]> {
   const wanted = input.marker.replace(/^Sheerly:/, "");
   const pageSize = 150;
-  const found: QuickRestoDiscardInvoice[] = [];
-  const { stopped } = await scanPages<QuickRestoDiscardInvoice>(
+  const found: QuickRestoWarehouseInvoice[] = [];
+  const { stopped } = await scanPages<QuickRestoWarehouseInvoice>(
     async (start) => {
       const response = await callQuickRestoBackOfficeData<
-        QuickRestoBackOfficeSelectResponse<QuickRestoDiscardInvoice>
+        QuickRestoBackOfficeSelectResponse<QuickRestoWarehouseInvoice>
       >({
         layerName: input.layerName,
         baseUrl: input.baseUrl,
@@ -2030,7 +2033,7 @@ export async function readNomenclatureItemBackOffice(input: {
  */
 export async function updateDiscardCustomerBackOffice(
   input: BackOfficeAuth & {
-    document: QuickRestoDiscardInvoice;
+    document: QuickRestoWarehouseInvoice;
     employee: { externalId: number; shortName: string };
   },
 ): Promise<void> {
@@ -2064,7 +2067,7 @@ export async function updateDiscardCustomerBackOffice(
  */
 export async function restoreDiscardSpecialBackOffice(
   input: BackOfficeAuth & {
-    document: QuickRestoDiscardInvoice;
+    document: QuickRestoWarehouseInvoice;
     reason: { description: string; raw: unknown };
   },
 ): Promise<void> {
@@ -2104,7 +2107,7 @@ export async function unprocessDiscardInvoiceBackOffice(
 
 /** Удалить документ (мягко, вместе со строками). `document` — свежий back-office `read`. */
 function removeInvoiceBackOffice(
-  input: BackOfficeAuth & { document: QuickRestoDiscardInvoice },
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
   module: string,
   itemsModule: string,
 ) {
@@ -2127,7 +2130,7 @@ function removeInvoiceBackOffice(
 
 /** Удалить акт списания (мягко, вместе со строками). `document` — свежий back-office `read`. */
 export function removeDiscardInvoiceBackOffice(
-  input: BackOfficeAuth & { document: QuickRestoDiscardInvoice },
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
 ) {
   return removeInvoiceBackOffice(input, DISCARD_MODULE, DISCARD_ITEMS_MODULE);
 }
@@ -2152,8 +2155,8 @@ export type QuickRestoCookingComponent = Record<string, unknown> & {
 };
 
 /** Акт приготовления: шапка, строки выхода и строки расхода по техкарте. */
-export type QuickRestoCookingInvoiceWithItems = QuickRestoDiscardInvoice & {
-  invoiceItems: QuickRestoDiscardItem[];
+export type QuickRestoCookingInvoiceWithItems = QuickRestoWarehouseInvoice & {
+  invoiceItems: QuickRestoWarehouseItem[];
   components: QuickRestoCookingComponent[];
 };
 
@@ -2186,7 +2189,7 @@ export async function readCookingInvoiceBackOffice(
 ): Promise<QuickRestoCookingInvoiceWithItems> {
   const [header, items, components] = await Promise.all([
     readHeaderBackOffice(input, COOKING_MODULE, COOKING_INVOICE_CLASS),
-    listOwnedRowsBackOffice<QuickRestoDiscardItem>(input, COOKING_ITEMS_MODULE, COOKING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, COOKING_ITEMS_MODULE, COOKING_INVOICE_CLASS),
     listOwnedRowsBackOffice<QuickRestoCookingComponent>(
       input,
       COOKING_COMPONENTS_MODULE,
@@ -2199,7 +2202,7 @@ export async function readCookingInvoiceBackOffice(
 /** Найти свои акты приготовления по метке в `comment` (как `findDiscardsByMarkerBackOffice`; на потолке страниц бросает). */
 export function findCookingByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
-): Promise<QuickRestoDiscardInvoice[]> {
+): Promise<QuickRestoWarehouseInvoice[]> {
   return findByMarkerBackOffice(input, COOKING_MODULE, "акты приготовления");
 }
 
@@ -2219,7 +2222,7 @@ export function unprocessCookingInvoiceBackOffice(
 
 /** Удалить акт приготовления. `document` — свежий back-office `read`. */
 export function removeCookingInvoiceBackOffice(
-  input: BackOfficeAuth & { document: QuickRestoDiscardInvoice },
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
 ) {
   return removeInvoiceBackOffice(input, COOKING_MODULE, COOKING_ITEMS_MODULE);
 }

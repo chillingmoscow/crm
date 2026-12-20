@@ -6,8 +6,8 @@
  * Без импортов из `@/...` и без рантайм-зависимостей: node:test импортирует файл напрямую.
  */
 import type {
-  QuickRestoDiscardInvoice,
-  QuickRestoDiscardInvoiceWithItems,
+  QuickRestoWarehouseInvoice,
+  QuickRestoWarehouseInvoiceWithItems,
 } from "../../integrations/quickresto/client.ts";
 import type { CookingDocComponent } from "./cooking.ts";
 
@@ -21,7 +21,7 @@ export function stockActKind(kind: string): StockActKind {
 }
 
 /** Шапка акта Quick Resto (back-office `read`/`select`, без строк). */
-export type QrDocHeader = QuickRestoDiscardInvoice;
+export type QrDocHeader = QuickRestoWarehouseInvoice;
 
 /**
  * Строка расхода акта приготовления (`items.cooking.components/select`, считает Quick
@@ -34,7 +34,7 @@ export type QrCookingComponent = CookingDocComponent;
  * техкарте (заполняет порт приготовления; пустой — у позиции нет техкарты; null — Quick
  * Resto отдал расход, который не удалось разобрать: проверить состав нельзя).
  */
-export type QrDoc = QuickRestoDiscardInvoiceWithItems & { components?: QrCookingComponent[] | null };
+export type QrDoc = QuickRestoWarehouseInvoiceWithItems & { components?: QrCookingComponent[] | null };
 
 /**
  * Клиент Quick Resto для одного вида актов, уже привязанный к подключению аккаунта и
@@ -46,10 +46,11 @@ export type QrPort = {
   /** Следующий номер «АС…» / «ПР…» (не резервируется — см. `withAccountCreateLock`). */
   preinitNumber(): Promise<string>;
   create(body: object): Promise<{ id: number; documentNumber: string }>;
-  createItem(
-    documentId: number,
-    body: object,
-  ): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }>;
+  /**
+   * Добавить строку. Ответ — только id: что Quick Resto записал все строки, отправка
+   * проверяет следующим `read` (по числу строк), остатки читаются оттуда же.
+   */
+  createItem(documentId: number, body: object): Promise<{ id: number }>;
   /** Шапка (с достоверным `deleted`) и строки. */
   read(documentId: number): Promise<QrDoc>;
   /**

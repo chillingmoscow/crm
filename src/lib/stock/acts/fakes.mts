@@ -275,7 +275,7 @@ export function fakePort(opts = {}) {
         costPrice: 12.99,
       };
       doc.invoiceItems.push(item);
-      return { id: item.id, storeQuantity: item.storeQuantity, costPrice: item.costPrice };
+      return { id: item.id };
     },
     async read(id) {
       calls.push(`read:${id}`);

@@ -2,6 +2,8 @@
 // разбор количества, подсказка единицы, готовность к отправке, состав приготовления,
 // статус в «Моих актах», размер сжатого фото и разбор черновика после обновления приложения.
 
+import { round5 } from "./cooking.ts";
+
 export const MAX_QUANTITY = 10_000;
 export const MAX_LINES = 50;
 export const MAX_PHOTOS_PER_LINE = 10;
@@ -30,9 +32,11 @@ export type ActFormLine = {
 /** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
 export type ActKind = "writeoff" | "cooking";
 export const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
-/** Вид акта из базы (там есть и «переработка», формы у неё пока нет): подпись или «Акт». */
+/** Подписи всех видов акта из базы (`stock_acts.kind`), включая «переработку» без формы. */
+const STORED_KIND_LABEL: Record<string, string> = { ...ACT_KIND_LABEL, processing: "Переработка" };
+/** Вид акта из базы: подпись или «Акт», если вид незнакомый. */
 export function actKindLabel(kind: string): string {
-  return kind === "writeoff" || kind === "cooking" ? ACT_KIND_LABEL[kind] : kind === "processing" ? "Переработка" : "Акт";
+  return Object.hasOwn(STORED_KIND_LABEL, kind) ? STORED_KIND_LABEL[kind] : "Акт";
 }
 
 export type ActForm = {
@@ -230,16 +234,18 @@ export function currentCookingPreview(form: ActForm, preview: CookingPreviewStat
 
 /**
  * Количество компонента с единицей: расход по техкарте бывает в десятитысячных («0,0004 кг»),
- * поэтому до 5 знаков (как считает Quick Resto), лишние нули отбрасываются. Меньше
- * 0,00001 — «< 0,00001», не «0».
+ * поэтому до 5 знаков (как считает Quick Resto, `round5`), лишние нули отбрасываются.
+ * Положительное меньше 0,00001 — «< 0,00001», не «0»; отрицательное, которое округляется в
+ * ноль, — «0» (меньше точности Quick Resto — не нехватка).
  */
 export function formatComponentQuantity(value: number | null | undefined, unitName: string | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const unit = unitName ?? "ед.";
   const format = (n: number) =>
     new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 5 }).format(n);
-  if (value !== 0 && Math.abs(value) < 0.000005) return `${value < 0 ? "-" : ""}< ${format(0.00001)} ${unit}`;
-  return `${format(value)} ${unit}`;
+  const shown = round5(value);
+  if (shown === 0 && value > 0) return `< ${format(0.00001)} ${unit}`;
+  return `${format(shown)} ${unit}`;
 }
 
 /** Отказ строки по посчитанному составу (и когда Quick Resto не ответил, но отказ известен без него). */
@@ -249,9 +255,9 @@ export function cookingLineIssue(preview: CookingPreviewState, key: string): Coo
   return null;
 }
 
-/** Компонента на складе меньше, чем спишется. */
+/** Компонента на складе меньше, чем спишется (с точностью Quick Resto — 5 знаков). */
 export function componentShort(c: CookingComponentView): boolean {
-  return c.storeQuantity !== null && c.storeQuantity < c.quantity;
+  return c.storeQuantity !== null && round5(c.storeQuantity - c.quantity) < 0;
 }
 
 /** Строки, которые уйдут в акт: брошенная пустая строка (без позиции и ввода) не считается. */
@@ -354,7 +360,8 @@ function readLine(v: unknown, key: string, kind: ActKind): ActFormLine | null {
 /**
  * Форма из черновика (sessionStorage после обновления или закрытия окна). Чужое или
  * испорченное — null: форма откроется пустой. Черновик до приготовления (без вида) —
- * списание.
+ * списание; вид, которого форма не знает (например, из более новой версии), — null, а не
+ * списание: иначе позиции чужого вида молча стали бы списанием.
  */
 export function readFormDraft(raw: unknown): ActForm | null {
   if (!raw || typeof raw !== "object") return null;
@@ -363,6 +370,7 @@ export function readFormDraft(raw: unknown): ActForm | null {
   const actId = typeof d.actId === "string" && UUID.test(d.actId) ? d.actId : null;
   const revision = typeof d.revision === "number" && Number.isSafeInteger(d.revision) && d.revision > 0 ? d.revision : null;
   if (actId && revision === null) return null;
+  if (d.kind !== undefined && d.kind !== "writeoff" && d.kind !== "cooking") return null;
   const kind: ActKind = d.kind === "cooking" ? "cooking" : "writeoff";
   const lines = Array.isArray(d.lines)
     ? d.lines.slice(0, MAX_LINES).map((l, i) => readLine(l, `l${i}`, kind)).filter((l): l is ActFormLine => l !== null)

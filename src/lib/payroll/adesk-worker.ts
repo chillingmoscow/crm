@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { chunk } from "@/lib/supabase/fetch-all";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
   CreatedMismatchError,
@@ -8,6 +9,7 @@ import {
   decideBeforeCreate,
   isExactMatch,
   verifyCreated,
+  withoutClaimed,
   type AdeskExpense,
   type AdeskTransaction,
 } from "./adesk";
@@ -77,6 +79,24 @@ async function listDay(token: string, date: string, bankAccount: number): Promis
   return all;
 }
 
+/** The day's operations that no other payout holds. A failed read blocks any write. */
+async function listFreeDay(token: string, job: Job, e: AdeskExpense): Promise<AdeskTransaction[]> {
+  const list = await listDay(token, e.date, e.bankAccount);
+  // In portions: the ids travel in the URL, and one answer is capped at 1000 rows.
+  // adesk_id is unique (528), so a portion can never return more rows than it asks for.
+  const claimed: number[] = [];
+  for (const ids of chunk(list.map((t) => Number(t.id)), 200)) {
+    const linked = await asLooseDb(createAdminClient())
+      .from<{ adesk_id: number }[]>("payroll_adesk_sync")
+      .select("adesk_id")
+      .neq("payment_id", job.payment_id)
+      .in("adesk_id", ids);
+    if (linked.error) throw new Error("Не удалось прочитать связи выплат с Adesk");
+    claimed.push(...(linked.data ?? []).map((r) => r.adesk_id));
+  }
+  return withoutClaimed(list, claimed);
+}
+
 async function remove(token: string, id: number) {
   await call(token, `/transaction/${id}/remove`, { method: "POST" });
 }
@@ -102,7 +122,7 @@ function expenseFor(job: Job): AdeskExpense | string {
 async function createOrLink(token: string, job: Job): Promise<Outcome> {
   const expense = expenseFor(job);
   if (typeof expense === "string") return { state: "review", adeskId: null, error: expense };
-  const list = await listDay(token, expense.date, expense.bankAccount);
+  const list = await listFreeDay(token, job, expense);
   const decision = decideBeforeCreate(list, expense, job.adesk_id == null ? null : Number(job.adesk_id));
   if (decision.kind === "review") return { state: "review", adeskId: null, error: decision.reason };
   if (decision.kind === "link") return { state: "synced", adeskId: decision.id, error: null };
@@ -148,7 +168,7 @@ async function removeCancelled(token: string, job: Job): Promise<Outcome> {
   // Never linked: the create may still have reached Adesk before the cancel.
   const expense = expenseFor(job);
   if (typeof expense === "string") return { state: "synced", adeskId: null, error: null };
-  const exact = (await listDay(token, expense.date, expense.bankAccount)).filter((t) => isExactMatch(t, expense));
+  const exact = (await listFreeDay(token, job, expense)).filter((t) => isExactMatch(t, expense));
   if (exact.length > 1)
     return { state: "review", adeskId: null, error: `Выплата отменена, а в Adesk несколько похожих операций: ${exact.map((t) => t.id).join(", ")}` };
   if (exact.length === 1) await remove(token, Number(exact[0].id));

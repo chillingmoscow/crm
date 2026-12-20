@@ -882,6 +882,15 @@ const SPECS: Record<string, AuditEventSpec> = {
       );
     },
   },
+  "staff.medbook_reminder.sent": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        напомнил(а) в чате Telegram о медкнижке: <StaffName event={e} />
+      </>
+    ),
+  },
   "staff.access_removed": {
     icon: UserMinus,
     iconClass: "text-destructive bg-destructive/10",

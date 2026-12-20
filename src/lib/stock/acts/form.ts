@@ -30,6 +30,10 @@ export type ActFormLine = {
 /** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
 export type ActKind = "writeoff" | "cooking";
 export const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
+/** Вид акта из базы (там есть и «переработка», формы у неё пока нет): подпись или «Акт». */
+export function actKindLabel(kind: string): string {
+  return kind === "writeoff" || kind === "cooking" ? ACT_KIND_LABEL[kind] : kind === "processing" ? "Переработка" : "Акт";
+}
 
 export type ActForm = {
   /** Ключ запроса — на открытую форму, не на ввод. */

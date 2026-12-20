@@ -10,9 +10,8 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
-import { actStatusView } from "@/lib/stock/acts/form";
+import { actKindLabel, actStatusView } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
-import { ACT_KIND_LABEL } from "./act-card";
 
 export type QueueState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
 
@@ -107,7 +106,7 @@ function ActList({
                 <DrawerAvatar name={card.author.name} src={card.author.avatarUrl} />
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="break-words text-sm font-medium">
-                    {ACT_KIND_LABEL[card.kind] ?? "Акт"} · {card.author.name}
+                    {actKindLabel(card.kind)} · {card.author.name}
                   </p>
                   <p className="text-[13px] text-muted-foreground">
                     {[formatDayMonthTime(card.occurredAt, now, timezone), countRu(card.lines.length, "позиция", "позиции", "позиций")]

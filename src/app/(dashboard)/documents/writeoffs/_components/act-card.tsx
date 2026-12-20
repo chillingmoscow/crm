@@ -23,7 +23,7 @@ import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
-import { actStatusView } from "@/lib/stock/acts/form";
+import { actKindLabel, actStatusView } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import type { PayerPool } from "@/lib/stock/acts/ports";
 import { cn } from "@/lib/utils";
@@ -43,11 +43,6 @@ const rejectStockAct = deploySafe(rejectStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
 const unpostStockAct = deploySafe(unpostStockActActionRaw);
 
-export const ACT_KIND_LABEL: Record<string, string> = {
-  writeoff: "Списание",
-  cooking: "Приготовление",
-  processing: "Переработка",
-};
 const UNSENT = new Set(["saved", "send_failed", "send_unknown"]);
 const MAX_REJECT_REASON = 500;
 const warningClass = "rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm";
@@ -93,6 +88,7 @@ export function ActCard({
 }) {
   const view = actStatusView(card.status);
   const isWriteoff = card.kind === "writeoff";
+  const isCooking = card.kind === "cooking";
   const unsent = UNSENT.has(card.status);
   const posted = card.status === "posted";
   const posting = card.status === "posting";
@@ -115,7 +111,10 @@ export function ActCard({
     };
   }, [card.id, card.revision, posted, stockAttempt]);
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
-  const shortages = card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
+  const components = stock.kind === "ready" ? (stock.components ?? []) : [];
+  const shortages = isCooking
+    ? components.filter((c) => c.after < 0)
+    : card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
 
   // «Кто платит»: выбор ответственного; без выбора — подсказка по причине или «по моей вине».
   const hint = card.payerHint.pool ? { pool: card.payerHint.pool, key: card.payerHint.key } : null;
@@ -183,7 +182,13 @@ export function ActCard({
           await onChanged();
           throw e;
         }
-        const unitOf = new Map(card.lines.map((l) => [l.name, l.unitName]));
+        // Единица берётся из того же списка, что дал название: у приготовления нехватка —
+        // по составу (единицы в `components`), у списания — по позициям акта. Нет единицы — без неё.
+        const unitOf = new Map<string, string | null>(
+          isCooking
+            ? (stock.kind === "ready" ? (stock.components ?? []) : []).map((c) => [c.name, c.unitName])
+            : card.lines.map((l) => [l.name, l.unitName]),
+        );
         if (r.shortages.length)
           toast.warning("Акт проведён. На складе не хватало", {
             description: r.shortages
@@ -281,7 +286,7 @@ export function ActCard({
             >
               Отклонить
             </Button>
-            {isWriteoff && (
+            {(isWriteoff || isCooking) && (
               <Button
                 variant="outline"
                 disabled={busy !== null}
@@ -323,7 +328,7 @@ export function ActCard({
     <>
       <EditDrawer
         open={open}
-        title={ACT_KIND_LABEL[card.kind] ?? "Акт"}
+        title={actKindLabel(card.kind)}
         description={[author, formatDayMonthTime(card.occurredAt, new Date(), timezone)].filter(Boolean).join(" · ")}
         titleAccessory={view ? <DrawerStatus label={view.label} tone={view.tone} /> : undefined}
         footer={footer}
@@ -366,13 +371,13 @@ export function ActCard({
           <p role="note" className={cn(warningClass, "flex gap-2")}>
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
             <span>
-              На складе меньше, чем списываем:{" "}
+              {isCooking ? "На складе меньше, чем нужно по техкарте:" : "На складе меньше, чем списываем:"}{" "}
               {shortages.map((l) => l.name).join(", ")}. Провести всё равно можно — остаток уйдёт в минус
             </span>
           </p>
         )}
 
-        <DrawerSection title={`Позиции · ${card.lines.length}`}>
+        <DrawerSection title={`${isCooking ? "Что получилось" : "Позиции"} · ${card.lines.length}`}>
           <ul className="divide-y">
             {card.lines.map((line) => {
               const level = levels.get(line.id);
@@ -418,6 +423,7 @@ export function ActCard({
                       </div>
                     )}
                     {!posted &&
+                      !isCooking &&
                       (stock.kind === "loading" ? (
                         <Skeleton className="h-4 w-40" />
                       ) : level ? (
@@ -436,6 +442,7 @@ export function ActCard({
               );
             })}
           </ul>
+          {!posted && isCooking && stock.kind === "loading" && <Skeleton className="mt-3 h-4 w-40" />}
           {!posted && (stock.kind === "error" || stock.kind === "unavailable") && (
             <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>
@@ -451,6 +458,27 @@ export function ActCard({
             </p>
           )}
         </DrawerSection>
+
+        {isCooking && !posted && stock.kind === "ready" && components.length > 0 && (
+          <DrawerSection title="Спишется по техкарте">
+            <ul className="divide-y">
+              {components.map((c, i) => (
+                <li key={`${c.name}:${i}`} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+                  <p className="break-words text-sm font-medium">{c.name}</p>
+                  <p
+                    className={cn(
+                      "text-[13px] tabular-nums",
+                      c.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                    )}
+                  >
+                    На складе {formatInventoryQuantity(c.before, c.unitName)} → станет{" "}
+                    {formatInventoryQuantity(c.after, c.unitName)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </DrawerSection>
+        )}
 
         {isWriteoff && (
           <DrawerSection title="Кто платит">

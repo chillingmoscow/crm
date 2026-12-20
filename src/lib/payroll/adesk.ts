@@ -102,6 +102,15 @@ export function isPossibleBankImport(t: AdeskTransaction, e: AdeskExpense): bool
   );
 }
 
+/**
+ * Operations already linked to another payout are not candidates: two identical payouts
+ * must not share one operation, and cancelling one must not remove the other's expense.
+ */
+export function withoutClaimed(list: AdeskTransaction[], claimed: (number | string)[]): AdeskTransaction[] {
+  const taken = new Set(claimed.map(Number));
+  return list.filter((t) => !taken.has(Number(t.id)));
+}
+
 export type MatchDecision =
   | { kind: "create" }
   | { kind: "link"; id: number }

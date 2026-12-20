@@ -57,9 +57,9 @@ export function StockActsClient({
 
   return (
     <PageFrame className="space-y-6">
-      <Breadcrumbs items={[{ label: "Списания" }]} />
+      <Breadcrumbs items={[{ label: "Списания и приготовления" }]} />
       <TablePageHeader
-        title="Списания"
+        title="Списания и приготовления"
         actions={
           <Button size="sm" onClick={openNew}>
             <PackageMinus />

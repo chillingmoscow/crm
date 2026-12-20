@@ -9,7 +9,7 @@ import { getCachedActiveVenueId, getCachedPermissionChecker, getCachedUser } fro
 import { loadActFormOptions, loadMyStockActs } from "../../documents/writeoffs/acts-actions";
 import { StockActsClient } from "./stock-acts-client";
 
-export const metadata: Metadata = { title: "Списания" };
+export const metadata: Metadata = { title: "Списания и приготовления" };
 
 /**
  * Списания сотрудника: «Мои акты» и форма оформления. Один адрес для телефона (кнопка

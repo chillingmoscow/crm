@@ -14,7 +14,7 @@ import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
-import { actStatusView } from "@/lib/stock/acts/form";
+import { actKindLabel, actStatusView } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import {
   deleteStockAct as deleteStockActRaw,
@@ -24,8 +24,6 @@ import { ProductPhoto } from "./product-picker";
 
 const deleteStockAct = deploySafe(deleteStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
-
-const KIND_LABEL: Record<string, string> = { writeoff: "Списание", cooking: "Приготовление", processing: "Переработка" };
 
 /**
  * «Мои акты»: свои акты за 30 дней, новые сверху, со статусом. Пока акт не проведён, его
@@ -106,7 +104,7 @@ export function MyActs({
           icon={ClipboardList}
           illustration="empty"
           title="Актов пока нет"
-          description="Здесь будут ваши списания за последние 30 дней"
+          description="Здесь будут ваши списания и приготовления за последние 30 дней"
         />
       ) : (
         <ul className="space-y-3">
@@ -118,7 +116,7 @@ export function MyActs({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">
-                      {KIND_LABEL[card.kind] ?? "Акт"} · {formatDayMonthTime(card.occurredAt) ?? "—"}
+                      {actKindLabel(card.kind)} · {formatDayMonthTime(card.occurredAt) ?? "—"}
                     </p>
                     {card.qrNumbers.length > 0 && (
                       <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.join(", ")}</p>

@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sendStockAct, syncStockActEdits, removeStockActDrafts } from "./send.ts";
-import { SCOPE, fakePort, fakeStore, line, makeAct, TIMEOUT } from "./fakes.mts";
+import { SCOPE, fakePort, fakeStore, line, makeAct, makeCookingAct, portFor, TIMEOUT } from "./fakes.mts";
 
 const NOW = Date.UTC(2026, 11, 19, 20, 0, 30);
-const deps = (store, port) => ({ db: store, port, now: () => NOW, scope: SCOPE });
+const deps = (store, port, kind = "writeoff") => ({ db: store, portFor: portFor(port, kind), now: () => NOW, scope: SCOPE });
 const count = (port, prefix) => port.calls.filter((c) => c.startsWith(prefix)).length;
 
 test("двойной вызов — один акт в Quick Resto", async () => {
@@ -329,4 +329,135 @@ test("финальное ревью п. 4: убрали черновики уд�
   // Повтор: убирать нечего — журнал не дёргается.
   assert.deepEqual(await removeStockActDrafts(withJournal, store.act.id), { ok: true });
   assert.deepEqual(refreshed, [SCOPE]);
+});
+
+// ---------------------------------------------------------------------------
+// Приготовление
+// ---------------------------------------------------------------------------
+
+const COOKING_CLASS = "ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice";
+const COOKING_ITEM_CLASS = "ru.edgex.quickresto.modules.warehouse.documents.items.cooking.CookingItem";
+
+test("приготовление — один «ПР» на склад, строки через тело выхода", async () => {
+  const store = fakeStore(
+    makeCookingAct({
+      lines: [
+        line({ id: "l1", product: 1231, quantity: 0.01, reason: null, store: 1, kind: "semi_finished" }),
+        line({ id: "l2", product: 1232, quantity: 2, reason: null, store: 1, kind: "dish" }),
+        line({ id: "l3", product: 1233, quantity: 1, reason: null, store: 2, kind: "semi_finished" }),
+      ],
+    }),
+  );
+  const port = fakePort({ cooking: true });
+  const r = await sendStockAct(deps(store, port, "cooking"), store.act.id);
+  assert.deepEqual(r, { status: "pending" });
+  assert.equal(count(port, "create"), 2, "по документу на склад");
+  assert.deepEqual(
+    store.act.docs.map((d) => [d.storeExternalId, d.reasonExternalId, d.qrNumber]).sort(),
+    [
+      [1, null, "ПР799"],
+      [2, null, "ПР800"],
+    ],
+  );
+  const headers = port.bodies.filter((b) => b.op === "create").map((b) => b.body);
+  for (const h of headers) {
+    assert.equal(h.className, COOKING_CLASS);
+    assert.deepEqual(h.fromStore, h.store, "расход и выход — один склад");
+    assert.equal(h.comment, `Sheerly:${store.act.id}`);
+    assert.equal(h.invoiceDate, store.act.occurredAt);
+    assert.ok(!("discardReason" in h) && !("customerType" in h), "причины и корреспондента у приготовления нет");
+  }
+  const items = port.bodies.filter((b) => b.op === "item").map((b) => b.body);
+  assert.equal(items.length, 3);
+  for (const item of items) {
+    assert.equal(item.className, COOKING_ITEM_CLASS);
+    assert.ok(!("effectiveAmount" in item), "расход по техкарте Quick Resto считает сам");
+  }
+  assert.deepEqual(
+    items.map((i) => [i.product.id, i.actualAmount]).sort((a, b) => a[0] - b[0]),
+    [
+      [1231, 0.01],
+      [1232, 2],
+      [1233, 1],
+    ],
+  );
+  assert.equal(port.docs.get(11069).invoiceItems.length + port.docs.get(11070).invoiceItems.length, 3);
+});
+
+test("приготовление: таймаут после создания — повтор находит акт по метке, второго create нет", async () => {
+  const store = fakeStore(makeCookingAct());
+  const port = fakePort({ cooking: true, timeoutAfterCreate: true });
+  const first = await sendStockAct(deps(store, port, "cooking"), store.act.id);
+  assert.equal(first.status, "send_unknown");
+  assert.equal(store.act.docs[0].qrExternalId, null);
+
+  const second = await sendStockAct(deps(store, port, "cooking"), store.act.id);
+  assert.deepEqual(second, { status: "pending" });
+  assert.equal(count(port, "create"), 1, "второй акт не создан");
+  assert.equal(count(port, "find"), 2);
+  assert.equal(store.act.docs[0].qrExternalId, 11069);
+  assert.equal(store.act.docs[0].qrNumber, "ПР799");
+  assert.equal(port.docs.get(11069).invoiceItems.length, 1, "выход дописан");
+});
+
+test("приготовление: позиция не полуфабрикат и не блюдо — не отправляется", async () => {
+  const store = fakeStore(makeCookingAct({ lines: [line({ id: "l1", product: 90, quantity: 1, reason: null })] }));
+  const port = fakePort({ cooking: true });
+  const r = await sendStockAct(deps(store, port, "cooking"), store.act.id);
+  assert.equal(r.status, "send_failed");
+  assert.match(r.error, /полуфабрикат или блюдо/);
+  assert.equal(count(port, "create"), 0);
+});
+
+test("приготовление: правка пересоздаёт черновик «ПР» (удалить старый → поиск по метке → создать)", async () => {
+  const store = fakeStore(makeCookingAct());
+  const port = fakePort({ cooking: true });
+  assert.equal((await sendStockAct(deps(store, port, "cooking"), store.act.id)).status, "pending");
+  store.act.revision = 2;
+  store.act.lines = [line({ id: "l1", product: 1231, quantity: 0.02, reason: null, kind: "semi_finished" })];
+  port.calls.length = 0;
+  const r = await syncStockActEdits(deps(store, port, "cooking"), store.act.id);
+  assert.deepEqual(r, { status: "pending" });
+  const order = port.calls.filter((c) => c === "remove:11069" || c === "find" || c === "create");
+  assert.deepEqual(order, ["remove:11069", "find", "create"]);
+  assert.equal(port.docs.get(11069).deleted, true);
+  const live = store.act.docs.filter((d) => !d.deleted);
+  assert.deepEqual(live.map((d) => [d.qrExternalId, d.reasonExternalId]), [[11070, null]]);
+  assert.equal(port.docs.get(11070).invoiceItems[0].actualAmount, 0.02);
+  assert.equal(port.docs.get(11070).className, COOKING_CLASS);
+  assert.equal(store.act.qrSyncedRevision, 2);
+});
+
+test("приготовление: отклонённый акт — черновик «ПР» убирается", async () => {
+  const store = fakeStore(makeCookingAct());
+  const port = fakePort({ cooking: true });
+  assert.equal((await sendStockAct(deps(store, port, "cooking"), store.act.id)).status, "pending");
+  store.act.status = "rejected";
+  const r = await removeStockActDrafts(deps(store, port, "cooking"), store.act.id);
+  assert.deepEqual(r, { ok: true });
+  assert.ok(port.calls.includes("remove:11069"));
+  assert.equal(port.docs.get(11069).deleted, true);
+  assert.ok(store.act.docs.every((d) => d.deleted));
+});
+
+test("финальное ревью II п. 12: убрали черновики приготовления — журнал «Списаний» не трогается", async () => {
+  const store = fakeStore(makeCookingAct());
+  const port = fakePort({ cooking: true });
+  const refreshed = [];
+  const withJournal = {
+    ...deps(store, port, "cooking"),
+    followUp: {
+      async afterPosted() {
+        return null;
+      },
+      async refreshJournal(scope) {
+        refreshed.push(scope);
+      },
+    },
+  };
+  await sendStockAct(withJournal, store.act.id);
+  store.act.status = "deleted";
+  assert.deepEqual(await removeStockActDrafts(withJournal, store.act.id), { ok: true });
+  assert.equal(port.docs.get(11069).deleted, true);
+  assert.deepEqual(refreshed, []);
 });

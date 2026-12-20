@@ -1,6 +1,8 @@
-// Форма акта списания на телефоне и станции: чистые правила без React —
-// разбор количества, подсказка единицы, готовность к отправке, статус в «Моих актах»,
-// размер сжатого фото и разбор черновика после обновления приложения.
+// Форма акта списания и приготовления на телефоне и станции: чистые правила без React —
+// разбор количества, подсказка единицы, готовность к отправке, состав приготовления,
+// статус в «Моих актах», размер сжатого фото и разбор черновика после обновления приложения.
+
+import { round5 } from "./cooking.ts";
 
 export const MAX_QUANTITY = 10_000;
 export const MAX_LINES = 50;
@@ -27,9 +29,20 @@ export type ActFormLine = {
   myFault: boolean;
   photos: ActFormPhoto[];
 };
+/** Вид акта в форме: списание или приготовление (переработки в форме пока нет). */
+export type ActKind = "writeoff" | "cooking";
+export const ACT_KIND_LABEL: Record<ActKind, string> = { writeoff: "Списание", cooking: "Приготовление" };
+/** Подписи всех видов акта из базы (`stock_acts.kind`), включая «переработку» без формы. */
+const STORED_KIND_LABEL: Record<string, string> = { ...ACT_KIND_LABEL, processing: "Переработка" };
+/** Вид акта из базы: подпись или «Акт», если вид незнакомый. */
+export function actKindLabel(kind: string): string {
+  return Object.hasOwn(STORED_KIND_LABEL, kind) ? STORED_KIND_LABEL[kind] : "Акт";
+}
+
 export type ActForm = {
   /** Ключ запроса — на открытую форму, не на ввод. */
   requestKey: string;
+  kind: ActKind;
   /** Правка своего акта: id и ревизия, с которой открыли. */
   actId: string | null;
   revision: number | null;
@@ -42,12 +55,15 @@ export type ActFormReason = { externalId: number; title: string; photoRequired: 
 export type ActFormSetup = { reasons: ActFormReason[]; storeConfigured: boolean };
 
 export const NOT_CONFIGURED_TEXT = "Списание пока не настроено — обратитесь к управляющему";
+export const COOKING_NOT_CONFIGURED_TEXT = "Приготовление пока не настроено — обратитесь к управляющему";
 
 /**
- * Списание в заведении не настроено (нет склада для актов или ни одной причины): форма
- * говорит об этом сразу, вместо позиций, — база всё равно не примет акт.
+ * Вид акта в заведении не настроен: форма говорит об этом сразу, вместо позиций, — база всё
+ * равно не примет акт. Списанию нужны склад для актов и хотя бы одна причина, приготовлению —
+ * только склад (причины у него нет).
  */
-export function setupBlocker(setup: ActFormSetup): string | null {
+export function setupBlocker(setup: ActFormSetup, kind: ActKind = "writeoff"): string | null {
+  if (kind === "cooking") return setup.storeConfigured ? null : COOKING_NOT_CONFIGURED_TEXT;
   return !setup.storeConfigured || setup.reasons.length === 0 ? NOT_CONFIGURED_TEXT : null;
 }
 
@@ -55,8 +71,8 @@ export function emptyLine(key: string): ActFormLine {
   return { key, product: null, quantity: "", reasonExternalId: null, myFault: false, photos: [] };
 }
 
-export function emptyForm(requestKey: string, lineKey: string): ActForm {
-  return { requestKey, actId: null, revision: null, lines: [emptyLine(lineKey)], comment: "" };
+export function emptyForm(requestKey: string, lineKey: string, kind: ActKind = "writeoff"): ActForm {
+  return { requestKey, kind, actId: null, revision: null, lines: [emptyLine(lineKey)], comment: "" };
 }
 
 /**
@@ -86,10 +102,18 @@ export function quantityHint(unitName: string | null): string | null {
 
 export type LineIssue = "product" | "quantity" | "reason" | "photo";
 
-/** Чего не хватает строке, чтобы отправить; первое по порядку полей. */
-export function lineIssue(line: ActFormLine, reasons: readonly ActFormReason[]): LineIssue | null {
+/**
+ * Чего не хватает строке, чтобы отправить; первое по порядку полей. У приготовления причины
+ * нет, фото — по желанию.
+ */
+export function lineIssue(
+  line: ActFormLine,
+  reasons: readonly ActFormReason[],
+  kind: ActKind = "writeoff",
+): LineIssue | null {
   if (!line.product) return "product";
   if (parseActQuantity(line.quantity) === null) return "quantity";
+  if (kind === "cooking") return null;
   const reason = reasons.find((r) => r.externalId === line.reasonExternalId);
   if (!reason) return "reason";
   if (reason.photoRequired && line.photos.length === 0) return "photo";
@@ -103,24 +127,137 @@ const ISSUE_TEXT: Record<LineIssue, string> = {
   photo: "Приложите фото",
 };
 
+export const NO_TECH_CARD_TEXT = "У позиции нет техкарты в Quick Resto";
+export const PREVIEW_PENDING_TEXT = "Считаем состав…";
+export const PREVIEW_UNAVAILABLE_TEXT =
+  "Состав не загрузился — Quick Resto посчитает его сам; проведёт ответственный после проверки";
+/** Сколько ждать расчёта состава: дальше — «не загрузился», отправить можно. */
+export const PREVIEW_TIMEOUT_MS = 20_000;
+export const PREVIEW_TIMEOUT_TEXT = "Quick Resto не ответил вовремя";
+
+/**
+ * Почему строку приготовления нельзя отправить: нет техкарты, позиция не связана с Quick
+ * Resto (нет её id в каталоге) или её нельзя приготовить (не полуфабрикат и не порционное
+ * блюдо, в архиве).
+ */
+export type CookingLineIssue = "noTechCard" | "notLinked" | "notCookable";
+export const COOKING_ISSUE_TEXT: Record<CookingLineIssue, string> = {
+  noTechCard: NO_TECH_CARD_TEXT,
+  notLinked: "Позиция не связана с Quick Resto",
+  notCookable: "Позицию нельзя приготовить",
+};
+
 /**
  * Почему нельзя отправить: текст под кнопкой («Позиция 2: приложите фото») или null.
  * Пустая строка без позиции в конце списка не мешает, если есть хотя бы одна заполненная.
+ * Приготовление ждёт состава по текущему вводу (`preview`): строку с отказом (нет техкарты,
+ * не связана с Quick Resto, нельзя приготовить) отправить нельзя, отказ расчёта целиком
+ * («Нет доступа…») — тоже; а если Quick Resto состав не отдал — можно, его посчитает Quick Resto.
  */
-export function submitBlocker(form: ActForm, reasons: readonly ActFormReason[]): string | null {
+export function submitBlocker(
+  form: ActForm,
+  reasons: readonly ActFormReason[],
+  preview: CookingPreviewState | null = null,
+): string | null {
   const lines = meaningfulLines(form.lines);
   if (lines.length === 0) return "Добавьте позицию";
   if (form.comment.length > MAX_COMMENT) return "Комментарий — не длиннее 1000 символов";
+  const numbered = (line: ActFormLine, text: string) =>
+    lines.length === 1
+      ? text
+      : `Позиция ${form.lines.indexOf(line) + 1}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   for (const line of lines) {
-    const issue = lineIssue(line, reasons);
-    if (issue) {
-      const text = ISSUE_TEXT[issue];
-      if (lines.length === 1) return text;
-      const n = form.lines.indexOf(line) + 1;
-      return `Позиция ${n}: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
-    }
+    const issue = lineIssue(line, reasons, form.kind);
+    if (issue) return numbered(line, ISSUE_TEXT[issue]);
+  }
+  if (form.kind !== "cooking") return null;
+  const current = currentCookingPreview(form, preview);
+  if (!current) return PREVIEW_PENDING_TEXT;
+  if (current.kind === "refused") return current.reason;
+  for (const line of lines) {
+    const issue = cookingLineIssue(current, line.key);
+    if (issue) return numbered(line, COOKING_ISSUE_TEXT[issue]);
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Состав приготовления
+// ---------------------------------------------------------------------------
+
+export type CookingComponentView = {
+  name: string;
+  unitName: string | null;
+  quantity: number;
+  /** Остаток на складе сейчас; null — Quick Resto не отдал. */
+  storeQuantity: number | null;
+};
+export type CookingLinePreview = { issue: CookingLineIssue | null; components: CookingComponentView[] };
+/**
+ * Посчитанный состав и ввод, для которого он посчитан (`sig`). Строки — по ключу строки
+ * формы: ответ сервера идёт по порядку отправленных строк (одна позиция может стоять в
+ * двух строках), ключи кладёт форма. `unavailable` — Quick Resto не ответил (отправить
+ * можно, кроме строк с отказом, известным без Quick Resto, — `issues`), `refused` — расчёт
+ * отклонён по вводу или правам (текст показывается, отправить нельзя).
+ */
+export type CookingPreviewState =
+  | { kind: "ready"; sig: string; lines: Record<string, CookingLinePreview> }
+  | { kind: "unavailable"; sig: string; reason: string; issues?: Record<string, CookingLineIssue> }
+  | { kind: "refused"; sig: string; reason: string };
+
+/**
+ * Что отправить на расчёт состава: строки с позицией и верным количеством, в порядке формы.
+ * `sig` меняется вместе с позицией или количеством любой из них; пустой — считать нечего.
+ */
+export function cookingPreviewRequest(form: ActForm): {
+  sig: string;
+  keys: string[];
+  lines: Array<{ productId: string; quantity: number }>;
+} {
+  const keys: string[] = [];
+  const lines: Array<{ productId: string; quantity: number }> = [];
+  for (const l of form.lines) {
+    const quantity = parseActQuantity(l.quantity);
+    if (!l.product || quantity === null) continue;
+    keys.push(l.key);
+    lines.push({ productId: l.product.id, quantity });
+  }
+  return { sig: lines.length ? JSON.stringify([keys, lines]) : "", keys, lines };
+}
+
+/** Состав, посчитанный для нынешнего ввода, или null (ещё считается или ввод поменяли). */
+export function currentCookingPreview(form: ActForm, preview: CookingPreviewState | null): CookingPreviewState | null {
+  if (!preview) return null;
+  const { sig } = cookingPreviewRequest(form);
+  return sig && preview.sig === sig ? preview : null;
+}
+
+/**
+ * Количество компонента с единицей: расход по техкарте бывает в десятитысячных («0,0004 кг»),
+ * поэтому до 5 знаков (как считает Quick Resto, `round5`), лишние нули отбрасываются.
+ * Положительное меньше 0,00001 — «< 0,00001», не «0»; отрицательное, которое округляется в
+ * ноль, — «0» (меньше точности Quick Resto — не нехватка).
+ */
+export function formatComponentQuantity(value: number | null | undefined, unitName: string | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const unit = unitName ?? "ед.";
+  const format = (n: number) =>
+    new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 5 }).format(n);
+  const shown = round5(value);
+  if (shown === 0 && value > 0) return `< ${format(0.00001)} ${unit}`;
+  return `${format(shown)} ${unit}`;
+}
+
+/** Отказ строки по посчитанному составу (и когда Quick Resto не ответил, но отказ известен без него). */
+export function cookingLineIssue(preview: CookingPreviewState, key: string): CookingLineIssue | null {
+  if (preview.kind === "ready") return preview.lines[key]?.issue ?? null;
+  if (preview.kind === "unavailable") return preview.issues?.[key] ?? null;
+  return null;
+}
+
+/** Компонента на складе меньше, чем спишется (с точностью Quick Resto — 5 знаков). */
+export function componentShort(c: CookingComponentView): boolean {
+  return c.storeQuantity !== null && round5(c.storeQuantity - c.quantity) < 0;
 }
 
 /** Строки, которые уйдут в акт: брошенная пустая строка (без позиции и ввода) не считается. */
@@ -130,11 +267,12 @@ export function meaningfulLines(lines: readonly ActFormLine[]): ActFormLine[] {
 
 /** Строки для сохранения (форма уже проверена `submitBlocker`). */
 export function toSaveLines(form: ActForm) {
+  const cooking = form.kind === "cooking";
   return meaningfulLines(form.lines).map((l) => ({
     productId: l.product!.id,
     quantity: parseActQuantity(l.quantity)!,
-    reasonExternalId: l.reasonExternalId,
-    myFault: l.myFault,
+    reasonExternalId: cooking ? null : l.reasonExternalId,
+    myFault: cooking ? false : l.myFault,
     photoFileIds: l.photos.map((p) => p.fileId),
   }));
 }
@@ -196,10 +334,10 @@ function readProduct(v: unknown): ActFormProduct | null {
   return { id: p.id, name: p.name.slice(0, 500), unitName: str(p.unitName, 50), groupName: str(p.groupName), photoUrl: str(p.photoUrl, 2000) };
 }
 
-function readLine(v: unknown, key: string): ActFormLine | null {
+function readLine(v: unknown, key: string, kind: ActKind): ActFormLine | null {
   if (!v || typeof v !== "object") return null;
   const l = v as Record<string, unknown>;
-  const reason = typeof l.reasonExternalId === "number" && Number.isSafeInteger(l.reasonExternalId) && l.reasonExternalId > 0
+  const reason = kind === "writeoff" && typeof l.reasonExternalId === "number" && Number.isSafeInteger(l.reasonExternalId) && l.reasonExternalId > 0
     ? l.reasonExternalId
     : null;
   const photos = Array.isArray(l.photos)
@@ -214,14 +352,16 @@ function readLine(v: unknown, key: string): ActFormLine | null {
     product: readProduct(l.product),
     quantity: str(l.quantity, 20) ?? "",
     reasonExternalId: reason,
-    myFault: l.myFault === true,
+    myFault: kind === "writeoff" && l.myFault === true,
     photos,
   };
 }
 
 /**
  * Форма из черновика (sessionStorage после обновления или закрытия окна). Чужое или
- * испорченное — null: форма откроется пустой.
+ * испорченное — null: форма откроется пустой. Черновик до приготовления (без вида) —
+ * списание; вид, которого форма не знает (например, из более новой версии), — null, а не
+ * списание: иначе позиции чужого вида молча стали бы списанием.
  */
 export function readFormDraft(raw: unknown): ActForm | null {
   if (!raw || typeof raw !== "object") return null;
@@ -230,9 +370,18 @@ export function readFormDraft(raw: unknown): ActForm | null {
   const actId = typeof d.actId === "string" && UUID.test(d.actId) ? d.actId : null;
   const revision = typeof d.revision === "number" && Number.isSafeInteger(d.revision) && d.revision > 0 ? d.revision : null;
   if (actId && revision === null) return null;
+  if (d.kind !== undefined && d.kind !== "writeoff" && d.kind !== "cooking") return null;
+  const kind: ActKind = d.kind === "cooking" ? "cooking" : "writeoff";
   const lines = Array.isArray(d.lines)
-    ? d.lines.slice(0, MAX_LINES).map((l, i) => readLine(l, `l${i}`)).filter((l): l is ActFormLine => l !== null)
+    ? d.lines.slice(0, MAX_LINES).map((l, i) => readLine(l, `l${i}`, kind)).filter((l): l is ActFormLine => l !== null)
     : [];
   if (lines.length === 0) return null;
-  return { requestKey: d.requestKey, actId, revision: actId ? revision : null, lines, comment: str(d.comment, MAX_COMMENT) ?? "" };
+  return {
+    requestKey: d.requestKey,
+    kind,
+    actId,
+    revision: actId ? revision : null,
+    lines,
+    comment: str(d.comment, MAX_COMMENT) ?? "",
+  };
 }

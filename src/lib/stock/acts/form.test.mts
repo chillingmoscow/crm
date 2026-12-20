@@ -10,9 +10,13 @@ import {
   parseActQuantity,
   quantityHint,
   quantityText,
+  cookingPreviewRequest,
   readFormDraft,
   setupBlocker,
   submitBlocker,
+  formatComponentQuantity,
+  componentShort,
+  actKindLabel,
   toSaveLines,
   type ActForm,
   type ActFormLine,
@@ -143,4 +147,144 @@ test("финальное ревью п. 5: без склада или причи
   assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true }), null);
   assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false }), text);
   assert.equal(setupBlocker({ reasons: [], storeConfigured: true }), text);
+});
+
+// ---------------------------------------------------------------------------
+// Приготовление
+// ---------------------------------------------------------------------------
+
+const P2 = "44444444-4444-4444-8444-444444444444";
+const syrup = { id: P2, name: "Сироп ванильный", unitName: "л", groupName: "Заготовки", photoUrl: null };
+const cooked = (over: Partial<ActFormLine> = {}): ActFormLine => ({ ...emptyLine("c"), product: syrup, quantity: "0,35", ...over });
+const cookingForm = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({
+  ...emptyForm(KEY, "x", "cooking"),
+  lines,
+  ...over,
+});
+
+test("приготовление: строке не нужны причина и фото", () => {
+  assert.equal(lineIssue(cooked(), reasons, "cooking"), null);
+  assert.equal(lineIssue(cooked({ quantity: "" }), reasons, "cooking"), "quantity");
+  assert.equal(lineIssue({ ...emptyLine("c") }, reasons, "cooking"), "product");
+  // Списание по-прежнему требует причину.
+  assert.equal(lineIssue(cooked(), reasons), "reason");
+});
+
+test("приготовление: без причин в заведении форма открыта, без склада — закрыта", () => {
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true }, "cooking"), null);
+  assert.equal(
+    setupBlocker({ reasons: [], storeConfigured: false }, "cooking"),
+    "Приготовление пока не настроено — обратитесь к управляющему",
+  );
+});
+
+test("приготовление: состав считается по заполненным строкам, ответ — по порядку строк", () => {
+  const f = cookingForm([cooked({ key: "a" }), cooked({ key: "b", quantity: "1" }), cooked({ key: "c", quantity: "" })]);
+  const req = cookingPreviewRequest(f);
+  assert.deepEqual(req.keys, ["a", "b"]);
+  assert.deepEqual(req.lines, [
+    { productId: P2, quantity: 0.35 },
+    { productId: P2, quantity: 1 },
+  ]);
+  assert.notEqual(req.sig, cookingPreviewRequest(cookingForm([cooked({ key: "a" })])).sig);
+  assert.equal(cookingPreviewRequest(cookingForm([emptyLine("a")])).sig, "");
+});
+
+test("приготовление: без техкарты отправить нельзя, без связи с Quick Resto — можно", () => {
+  const f = cookingForm([cooked({ key: "a" })]);
+  const { sig } = cookingPreviewRequest(f);
+  const ready = (noTechCard: boolean) => ({
+    kind: "ready" as const,
+    sig,
+    lines: { a: { issue: noTechCard ? ("noTechCard" as const) : null, components: [] } },
+  });
+  assert.equal(submitBlocker(f, [], ready(true)), "У позиции нет техкарты в Quick Resto");
+  assert.equal(submitBlocker(f, [], ready(false)), null);
+  assert.equal(submitBlocker(f, [], { kind: "unavailable", sig, reason: "Quick Resto не подключён" }), null);
+  // Состав ещё не посчитан или посчитан для прежнего ввода.
+  assert.equal(submitBlocker(f, [], null), "Считаем состав…");
+  assert.equal(submitBlocker(f, [], { ...ready(false), sig: "old" }), "Считаем состав…");
+  // Номер позиции, если строк несколько.
+  const two = cookingForm([cooked({ key: "a" }), cooked({ key: "b", quantity: "1" })]);
+  const sig2 = cookingPreviewRequest(two).sig;
+  assert.equal(
+    submitBlocker(two, [], {
+      kind: "ready",
+      sig: sig2,
+      lines: { a: { issue: null, components: [] }, b: { issue: "noTechCard", components: [] } },
+    }),
+    "Позиция 2: у позиции нет техкарты в Quick Resto",
+  );
+  // Сначала — чего не хватает в строке.
+  assert.equal(submitBlocker(cookingForm([cooked({ quantity: "" })]), [], null), "Укажите количество");
+});
+
+test("приготовление: в сохранение не уходят причина и «по моей вине»", () => {
+  const lines = toSaveLines(cookingForm([cooked({ reasonExternalId: 2, myFault: true })]));
+  assert.deepEqual(lines, [{ productId: P2, quantity: 0.35, reasonExternalId: null, myFault: false, photoFileIds: [] }]);
+});
+
+test("черновик: вид сохраняется, старый черновик без вида — списание", () => {
+  const ok = cookingForm([cooked()]);
+  assert.deepEqual(readFormDraft(JSON.parse(JSON.stringify(ok))), ok);
+  const legacy = JSON.parse(JSON.stringify(form([filled()]))) as Record<string, unknown>;
+  delete legacy.kind;
+  assert.equal(readFormDraft(legacy)?.kind, "writeoff");
+  // Вид, которого форма не знает, — не списание: черновик не возвращается.
+  assert.equal(readFormDraft({ ...legacy, kind: "processing" }), null);
+  assert.equal(readFormDraft({ ...legacy, kind: 5 }), null);
+  assert.equal(readFormDraft({ ...legacy, kind: "writeoff" })?.kind, "writeoff");
+  // У приготовления причина и «по моей вине» из черновика не возвращаются.
+  const dirty = readFormDraft({ ...ok, lines: [{ ...cooked(), reasonExternalId: 2, myFault: true }] });
+  assert.equal(dirty?.lines[0].reasonExternalId, null);
+  assert.equal(dirty?.lines[0].myFault, false);
+});
+
+test("финальное ревью II п. 5: отказ расчёта и отказ строки блокируют отправку своим текстом", () => {
+  const f = cookingForm([cooked({ key: "a" })]);
+  const { sig } = cookingPreviewRequest(f);
+  assert.equal(submitBlocker(f, [], { kind: "refused", sig, reason: "Нет доступа к актам" }), "Нет доступа к актам");
+  const line = (issue: "notLinked" | "notCookable") => ({ kind: "ready" as const, sig, lines: { a: { issue, components: [] } } });
+  assert.equal(submitBlocker(f, [], line("notLinked")), "Позиция не связана с Quick Resto");
+  assert.equal(submitBlocker(f, [], line("notCookable")), "Позицию нельзя приготовить");
+  // Quick Resto не ответил — отправить можно, кроме строки с отказом, известным без него.
+  assert.equal(submitBlocker(f, [], { kind: "unavailable", sig, reason: "Quick Resto не ответил вовремя" }), null);
+  assert.equal(
+    submitBlocker(f, [], { kind: "unavailable", sig, reason: "Нет связи с Quick Resto", issues: { a: "notLinked" } }),
+    "Позиция не связана с Quick Resto",
+  );
+});
+
+test("финальное ревью II п. 6: расход компонента — до 5 знаков, малое не превращается в 0", () => {
+  assert.equal(formatComponentQuantity(0.0004, "кг"), "0,0004 кг");
+  assert.equal(formatComponentQuantity(0.00778, "кг"), "0,00778 кг");
+  assert.equal(formatComponentQuantity(0.35, "л"), "0,35 л");
+  assert.equal(formatComponentQuantity(2, null), "2 ед.");
+  assert.equal(formatComponentQuantity(0, "кг"), "0 кг");
+  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
+  assert.equal(formatComponentQuantity(-0.00278, "кг"), "-0,00278 кг");
+  assert.equal(formatComponentQuantity(null, "кг"), "—");
+});
+
+test("бэклог II: крошечные значения — без «-< 0,00001», нехватка с точностью Quick Resto", () => {
+  // Отрицательное, которое округляется в ноль (шум вычитания), — «0», не «-< 0,00001».
+  assert.equal(formatComponentQuantity(-0.000001, "кг"), "0 кг");
+  assert.equal(formatComponentQuantity(0.3 - 0.300001, "кг"), "0 кг");
+  assert.equal(formatComponentQuantity(-0.00001, "кг"), "-0,00001 кг");
+  // Половина — от нуля, шум плавающей точки не мешает.
+  assert.equal(formatComponentQuantity(0.000015, "кг"), "0,00002 кг");
+  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
+  // Нехватка, которая округляется в ноль, — не нехватка.
+  const c = (quantity: number, storeQuantity: number | null) => ({ name: "Сахар", unitName: "кг", quantity, storeQuantity });
+  assert.equal(componentShort(c(0.30001, 0.300006)), false);
+  assert.equal(componentShort(c(0.30001, 0.3)), true);
+  assert.equal(componentShort(c(0.3, null)), false);
+});
+
+test("бэклог II: подпись вида акта — из одного словаря, незнакомый вид — «Акт»", () => {
+  assert.equal(actKindLabel("writeoff"), "Списание");
+  assert.equal(actKindLabel("cooking"), "Приготовление");
+  assert.equal(actKindLabel("processing"), "Переработка");
+  assert.equal(actKindLabel("toString"), "Акт");
+  assert.equal(actKindLabel("other"), "Акт");
 });

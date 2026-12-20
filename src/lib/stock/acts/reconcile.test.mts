@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sendStockAct } from "./send.ts";
 import { reconcileStockActs } from "./reconcile.ts";
-import { SCOPE, fakePort, fakeReconcileStore, fakeStore, line, makeAct, uniqueActId } from "./fakes.mts";
+import { SCOPE, fakePort, fakeReconcileStore, fakeStore, line, makeAct, makeCookingAct, portFor, uniqueActId } from "./fakes.mts";
 
 const SENT_AT = Date.UTC(2026, 11, 19, 20, 0, 30);
 const MIN = 60_000;
@@ -10,12 +10,13 @@ const MIN = 60_000;
 async function setup(actOver = {}, portOpts = {}) {
   const store = fakeReconcileStore(fakeStore(makeAct({ id: uniqueActId(), ...actOver })));
   const port = fakePort(portOpts);
+  const kind = store.act.kind;
   const followed = [];
   const refreshed = [];
   let now = SENT_AT;
   const deps = {
     db: store,
-    port,
+    portFor: portFor(port, kind),
     now: () => now,
     scope: SCOPE,
     followUp: {
@@ -194,4 +195,44 @@ test("финальное ревью п. 1: сверка не трогает ак
   assert.equal(s.posted, 0);
   assert.equal(store.act.status, "pending");
   assert.equal(followed.length, 0);
+});
+
+test("приготовление, проведённое прямо в Quick Resto, становится «Проведён»", async () => {
+  const { store, port, deps, followed, sent, at } = await setup(
+    { kind: "cooking", lines: makeCookingAct().lines },
+    { cooking: true },
+  );
+  assert.equal(sent.status, "pending");
+  port.docs.get(11069).processed = true;
+  at(SENT_AT + 3 * MIN);
+  const s = await reconcileStockActs(deps);
+  assert.equal(s.posted, 1);
+  assert.equal(store.act.status, "posted");
+  assert.equal(followed.length, 0, "журнал «Списаний» после приготовления не обновляется");
+});
+
+test("приготовление с неразобранным расходом сверяется (чтение не ломается)", async () => {
+  const { store, port, deps, at } = await setup(
+    { kind: "cooking", lines: makeCookingAct().lines },
+    { cooking: true, components: null },
+  );
+  port.docs.get(11069).deleted = true;
+  at(SENT_AT + 3 * MIN);
+  const s = await reconcileStockActs(deps);
+  assert.equal(s.errors, 0);
+  assert.equal(s.deleted, 1);
+  assert.equal(store.act.status, "deleted");
+});
+
+test("финальное ревью II п. 12: приготовление, удалённое в Quick Resto, — журнал «Списаний» не трогается", async () => {
+  const { store, port, deps, refreshed, at } = await setup(
+    { kind: "cooking", lines: makeCookingAct().lines },
+    { cooking: true, components: [] },
+  );
+  port.docs.get(11069).deleted = true;
+  at(SENT_AT + 3 * MIN);
+  const s = await reconcileStockActs(deps);
+  assert.equal(s.deleted, 1);
+  assert.equal(store.act.status, "deleted");
+  assert.deepEqual(refreshed, []);
 });

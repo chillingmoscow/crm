@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isActProduct, productSearchFilter, productSearchPattern, productSearchWords } from "./product-search.ts";
+import { isActProduct, isCookingProduct, productSearchFilter, productSearchPattern, productSearchWords } from "./product-search.ts";
 
 test("шаблон: «е» и «ё» равны, служебные символы экранируются", () => {
   assert.equal(productSearchPattern("  Мёд "), "%М_д%");
@@ -32,4 +32,11 @@ test("что можно списывать: блюда только порцио
   assert.equal(isActProduct({ kind: "dish", unit: "порция", sellingType: "WEIGHT" }), false);
   assert.equal(isActProduct({ kind: "dish", unit: "кг", sellingType: "WHOLE" }), false);
   assert.equal(isActProduct({ kind: "modifier", unit: "шт", sellingType: null }), false);
+});
+
+test("что можно готовить: полуфабрикат и порционное блюдо", () => {
+  assert.equal(isCookingProduct({ kind: "ingredient", unit: "кг", sellingType: null }), false);
+  assert.equal(isCookingProduct({ kind: "semi_finished", unit: "л", sellingType: null }), true);
+  assert.equal(isCookingProduct({ kind: "dish", unit: "порция", sellingType: "WHOLE" }), true);
+  assert.equal(isCookingProduct({ kind: "dish", unit: "кг", sellingType: "WEIGHT" }), false);
 });

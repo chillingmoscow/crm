@@ -247,6 +247,70 @@ Content-Type: application/json; charset=utf-8
 | Провести акт | `warehouse.documents.discard/action` | POST | проверено 2026-12-20, тестовый акт АС2486 (id 11070): `processDiscardInvoiceBackOffice` (общий `runDocumentAction`, как у инвентаризации) — query `businessDayOffsetInMs=32400000&timeZone=-180`, тело `{actionName:"process", ids:[id], data:{start:0,count:150,mode:"previous30Days",sortField:["invoiceDate"],sortOrder:["desc"],timeZone}}`. Ответ 200 — **массив** актов (проведённый акт целиком, `version` 0→1). Первый же `read` через ~0,4 с: `processed:true`, `processingState:"PROCESSED"`, `version:2` (промежуточного состояния не видно). `storeQuantity` строки после проведения не меняется (4,987 до и после) — это остаток на дату акта, а не текущий. `version` растёт — `update`/`remove` после проведения только по свежему `read` |
 | Отменить проведение | `warehouse.documents.discard/action` | POST | проверено 2026-12-20, тестовый акт АС2486 (id 11070): `unprocessDiscardInvoiceBackOffice`, то же тело с `actionName:"unprocess"`. Ответ 200 — массив актов (`version:3`). Как у инвентаризации: первый `read` — `processed:false`, `processingState:"CANCELLING"` (`version:4`), через ~1 с — `UNPROCESSED`. После этого акт удалился обычным `remove` (`deleted:true`, `version:5`); строка при отмене не тронута |
 
+### Операции над актом приготовления (backoffice)
+
+Проверено 2026-12-20, тестовый акт ПР799 (id 11072, комментарий `Sheerly:test-cooking`):
+создан, получил строку «Сахарный сироп Simple (900 мл)» (SemiProduct 1231) 0,01 л,
+проведён, распроведён и удалён. Класс акта —
+`ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice` (далее
+`…CookingInvoice`), строки выхода — `…documents.items.cooking.CookingItem`, строки
+расхода — `…documents.items.cooking.components.CookingItemComponent`. Общие query записи
+те же, что у списания: `regTime=<now>`, `businessDayOffsetInMs=32400000`, `timeZone=-180`.
+Тела строит `src/lib/stock/acts/qr-body.ts`.
+
+| Операция | Путь | Метод | Особенности (проверено 2026-12-20, тестовый акт ПР799) |
+| --- | --- | --- | --- |
+| Номер нового акта | `warehouse.documents.cooking/preinit?className=…CookingInvoice` | GET | **есть**, как у списания: черновик с `documentNumber:"ПР799"`, `fromStore` и `store` = «Основной» (с вложенным юрлицом — его в тело create не переносить), `processingState:"UNPROCESSED"`. Номер не резервирует: после удаления акта preinit снова отдал ПР799 |
+| Создать акт | `warehouse.documents.cooking/create` | POST | query `mode=previous30Days` + общие. Тело: `className`, `documentNumber` и `title` (из preinit), `invoiceDate` (мс), `fromStore` (склад, откуда списываются исходные продукты) и `store` (куда приходит выход) — оба `{id,title,className:…store.Store}`, `comment`, `processed:false`, `deleted:false`, `external:false`, `transactionRegTime`, `totalSum:0`, `hasInvoiceItems:false`, `permanent:false`. Причины и корреспондента у приготовления нет. Ответ 200 — акт с `id`, `version:0`. `invoiceDate` с `timeZone=-180` сохранился ровно как прислан. `authorWeb` в ответе — сотрудник Quick Resto id 1, а не Sheerly Bot |
+| Добавить выход | `warehouse.documents.items.cooking/create` | POST | query `ownerContextId=<id акта>`, `ownerContextClassName=…CookingInvoice` + общие. Тело `{className:…CookingItem, product, measureUnit:product.measureUnit, actualAmount}` — **без** `effectiveAmount`. Объект товара из `ingredients.raw_payload` (полуфабрикат), дополненный как в `withMeasureUnit` (`measureUnit` `{id:3, className, name:"л"}`), принят как есть. Ответ — строка с `id`; в строке выхода `storeQuantity`/`toStoreQuantity` — остаток выхода на складе-получателе на дату акта (0,65651 л), `toStoreQuantityKg` = × `ratio`, `costPrice` — себестоимость 1 ед. выхода по техкарте (55,72 ₽/л) |
+| Прочитать акт | `warehouse.documents.cooking/read?id=&className=…CookingInvoice` | GET | шапка: `version`, `processed`, `processingState`, `deleted`, `comment`, `invoiceDate`, `totalSum` (= себестоимость расхода, 0,55734 после добавления выхода). Строк и `invoiceComponents` в back-office `read` **нет** |
+| Строки выхода | `warehouse.documents.items.cooking/select?ownerContextId=&ownerContextClassName=…CookingInvoice&start=0&count=150` | GET | `{ds:[{object}]}`; строка: `id`, `product`, `actualAmount`, `measureUnit`, `storeQuantity`, `toStoreQuantity(Kg)`, `costPrice`, `costPriceSum`, `ratio`, `effectivePack`, `emptyRouteCard` |
+| Расход по техкарте | `warehouse.documents.items.cooking.components/select?ownerContextId=&ownerContextClassName=…CookingInvoice&start=0&count=150` | GET | появляется сразу после добавления выхода, считает Quick Resto. Строка: `product` (`{id,className,title}`), `actualAmount` (в единицах компонента, округлено до 5 знаков: 0,00778 кг сахара), `measureUnit` (`{id,title}`), `storeQuantity` — остаток компонента на складе-отправителе на дату акта, `costPrice`, `costPriceSum`; `id` у строк **0** — это расчёт, не хранимые строки, править их нельзя. Режимы `mode=routeCardMode` (по умолчанию, техкарта без разложения) и `mode=recursiveMode` (до конечных ингредиентов): на этом акте совпали — в техкарте сиропа нет вложенных полуфабрикатов. Одинаковые компоненты разных выходов суммируются в одну строку (акт ПР790). Public `read` акта отдаёт то же: `invoiceItems[]` (выход) и `invoiceComponents[]` (расход) |
+| Найти акт по маркеру | `warehouse.documents.cooking/select?mode=previous30Days&start=&count=150&sortField[]=invoiceDate&sortOrder[]=desc` | GET | в строках есть `comment` — перебор с поиском метки работает, как у списания (за 30 дней на проде 12 актов). Удалённый акт в `select` не попадает |
+| Провести | `warehouse.documents.cooking/action` | POST | тело как у списания (`runDocumentAction`): `{actionName:"process", ids:[id], data:{start:0,count:150,mode:"previous30Days",sortField:["invoiceDate"],sortOrder:["desc"],timeZone:-180}}`, query `businessDayOffsetInMs=32400000&timeZone=-180`. Ответ 200 — массив актов (`version:1`); первый `read` через ~0,4 с — `processed:true`, `PROCESSED`, `version:2`. `storeQuantity` выхода и компонентов после проведения не меняются — это остаток на дату акта |
+| Отменить проведение | `warehouse.documents.cooking/action` | POST | то же тело с `actionName:"unprocess"`. Ответ 200 (`version:3`); первый же `read` — уже `processed:false`, `UNPROCESSED`, `version:4` (состояния `CANCELLING` не застали). Строки и расход не тронуты |
+| Удалить акт | `warehouse.documents.cooking/remove` | **DELETE с телом** | query `mode=previous30Days`, `contextModule=warehouse.documents.items.cooking` + общие; тело — шапка из свежего back-office `read`. Ответ 200 — `deleted:true`; back-office `read` — `deleted:true`, `version:5`. Public `read` удалённый акт отдаёт по-прежнему и без поля `deleted` — как у списания |
+
+### Техкарта: где взять состав
+
+Проверено 2026-12-20 (чтение; тестовый акт ПР799 и 12 настоящих актов приготовления за
+30 дней — ПР787–ПР798).
+
+- **В карточке товара состава нет.** Ни back-office, ни public `read`
+  `warehouse.nomenclature.semiproduct` / `…dish` не отдают компонентов; поле `recipe` —
+  текст рецепта (у большинства пустой). В `ingredients.raw_payload` (полуфабрикаты и
+  блюда) техкарты тоже нет: там те же поля public `list`. Из карточки полезны только
+  `pack` и `ratio`.
+- **Состав — модуль `warehouse.nomenclature.routecard`** (вкладка «Тех. карта» карточки;
+  нашли по `/platform/views/warehouse.nomenclature.semiproduct/view.json`):
+  `GET warehouse.nomenclature.routecard/select?ownerContextId=<id товара>&ownerContextClassName=<класс товара>&start=0&count=150`
+  (Bearer, как остальные чтения). Строка `…routecard.RouteCard`: `cardProduct` — компонент
+  целиком (с `measureUnit`, `className`), `cardProductQty` — количество брутто **в единицах
+  компонента** (кг, л, шт), `grossWeightKg` = `cardProductQty × cardProductEffectiveRatio`
+  (у компонента в шт — вес, бывает 0), `netWeight`/`finalWeight` после потерь `coldLoss`/`hotLoss`
+  (%), `productPrimeCost`, `storeQuantity` (текущий остаток компонента),
+  `storeProductVersion` — версия техкарты, из неё **`pack` = выход** в единицах
+  приготовляемого товара. `utilityData.aggregates` — суммы брутто/нетто/себестоимости.
+  Без `ownerContextVersion` отдаётся текущая версия; список версий —
+  `warehouse.nomenclature.version/select` с тем же owner-контекстом (`currentVersion`,
+  `effectiveDate`, `pack`). Работает и для блюд (`ownerContextClassName=…dish.Dish`).
+  `warehouse.nomenclature.routecard.version/select` с `ownerContextId` товара **не
+  годится**: id там понимается как id версии и отдаёт чужие техкарты;
+  `routecard_report/select` — «где используется», не состав.
+- **Что спишется за N единиц выхода:** `cardProductQty × N / storeProductVersion.pack`
+  по каждой строке, одинаковые компоненты разных выходов — сложить; Quick Resto округляет
+  до 5 знаков. Сверено: тестовый акт (0,01 л сиропа → сахар 0,7 × 0,01 / 0,9 = 0,00778 кг,
+  вода 0,00667 л) и все 52 строки расхода 12 настоящих актов, в том числе с `pack` ≠ `ratio`
+  (Негрони 10 пц при выходе 11, суперджус 1 л при выходе 1,5 л) — совпали все.
+- **Грабли единиц.** `ratio`/`effectiveRatio` товара — пересчёт его единицы в «кг» для
+  весовых полей (`…Kg`), в расчёт расхода не входит. `pack` брать из
+  `storeProductVersion`, а не из вложенного в строку `storeProduct`: там `pack` и
+  `effectivePack` бывают 1 при выходе 0,9. Техкарта берётся на текущую версию; Quick Resto
+  в акте считает по версии на дату акта — у актов «задним числом» после смены версии
+  расчёт может разойтись. Пустой расход у выхода = у товара нет техкарты — так в n8n
+  владельца, у нас не проверялось (в строке выхода и в карточке товара есть признак
+  `emptyRouteCard`).
+
 ### Auth-retry
 
 Access_token живёт недолго (обычно минуты). Если токен протух или отозван:

@@ -11,6 +11,7 @@ import {
   callQuickRestoBackOfficeData,
   createInventoryItemBackOffice,
   QuickRestoRateLimitError,
+  listRouteCardBackOffice,
 } from "./client.ts";
 
 const URL_UNDER_TEST = "https://id.quickresto.ru/realms/QR/protocol/openid-connect/auth";
@@ -261,3 +262,35 @@ for (const [name, read] of [
     assert.equal(failed, true);
   });
 }
+
+test("техкарта: строки отдаются как есть, чтение до пустой страницы", async (t) => {
+  const pages = [[{ object: { cardProduct: { id: 90 }, cardProductQty: 0.7 } }], [{ cardProduct: null }], []];
+  const starts: string[] = [];
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    starts.push(new URL(url).searchParams.get("start") ?? "");
+    return Promise.resolve(Response.json({ ds: pages[starts.length - 1] ?? [] }));
+  });
+  const rows = await listRouteCardBackOffice({
+    layerName: "routecard-rows", authorization: "Bearer hidden", timeZoneOffset: -180,
+    productClassName: "x.SemiProduct", productId: 1231,
+  });
+  // Строку, которую разбор не понял бы, чтение не отбрасывает и не роняет.
+  assert.deepEqual(rows, [{ cardProduct: { id: 90 }, cardProductQty: 0.7 }, { cardProduct: null }]);
+  assert.deepEqual(starts, ["0", "150", "300"]);
+});
+
+test("финальное ревью II п. 13: техкарта на потолке страниц — ошибка, а не обрезанный состав", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", () => {
+    calls += 1;
+    return Promise.resolve(Response.json([{ cardProduct: { id: calls }, cardProductQty: 1 }]));
+  });
+  await assert.rejects(
+    listRouteCardBackOffice({
+      layerName: "routecard-cap", authorization: "Bearer hidden", timeZoneOffset: -180,
+      productClassName: "x.SemiProduct", productId: 1231,
+    }),
+    /Не удалось прочитать техкарту Quick Resto до конца/,
+  );
+  assert.equal(calls, 20);
+});

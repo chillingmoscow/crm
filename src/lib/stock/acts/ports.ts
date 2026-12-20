@@ -6,24 +6,51 @@
  * Без импортов из `@/...` и без рантайм-зависимостей: node:test импортирует файл напрямую.
  */
 import type {
-  QuickRestoDiscardInvoice,
-  QuickRestoDiscardInvoiceWithItems,
+  QuickRestoWarehouseInvoice,
+  QuickRestoWarehouseInvoiceWithItems,
 } from "../../integrations/quickresto/client.ts";
+import type { CookingDocComponent } from "./cooking.ts";
 
-/** Шапка акта списания Quick Resto (back-office `read`/`select`, без строк). */
-export type QrDocHeader = QuickRestoDiscardInvoice;
-/** Акт списания со строками. */
-export type QrDoc = QuickRestoDiscardInvoiceWithItems;
+/** Вид акта, который ходит в Quick Resto: у каждого свой модуль документов и свой порт. */
+export type StockActKind = "writeoff" | "cooking";
 
-/** Клиент Quick Resto, уже привязанный к подключению аккаунта и поясу заведения. */
+/** Вид акта из `stock_acts.kind`; другой вид (переработка) в Quick Resto пока не ходит. */
+export function stockActKind(kind: string): StockActKind {
+  if (kind === "writeoff" || kind === "cooking") return kind;
+  throw new Error("Акт этого вида пока не отправляется в Quick Resto");
+}
+
+/** Шапка акта Quick Resto (back-office `read`/`select`, без строк). */
+export type QrDocHeader = QuickRestoWarehouseInvoice;
+
+/**
+ * Строка расхода акта приготовления (`items.cooking.components/select`, считает Quick
+ * Resto): расход в единицах компонента и его остаток на складе расхода на дату акта.
+ */
+export type QrCookingComponent = CookingDocComponent;
+
+/**
+ * Акт со строками. У приготовления `invoiceItems` — выход, `components` — расход по
+ * техкарте (заполняет порт приготовления; пустой — у позиции нет техкарты; null — Quick
+ * Resto отдал расход, который не удалось разобрать: проверить состав нельзя).
+ */
+export type QrDoc = QuickRestoWarehouseInvoiceWithItems & { components?: QrCookingComponent[] | null };
+
+/**
+ * Клиент Quick Resto для одного вида актов, уже привязанный к подключению аккаунта и
+ * поясу заведения. У порта приготовления `updateCustomer` и `restoreSpecial` — отказ
+ * «Только для списания»: корреспондента у приготовления нет; у порта списания `routeCard` —
+ * отказ «Только для приготовления».
+ */
 export type QrPort = {
-  /** Следующий номер «АС…» (не резервируется — см. `withAccountCreateLock`). */
+  /** Следующий номер «АС…» / «ПР…» (не резервируется — см. `withAccountCreateLock`). */
   preinitNumber(): Promise<string>;
   create(body: object): Promise<{ id: number; documentNumber: string }>;
-  createItem(
-    documentId: number,
-    body: object,
-  ): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }>;
+  /**
+   * Добавить строку. Ответ — только id: что Quick Resto записал все строки, отправка
+   * проверяет следующим `read` (по числу строк), остатки читаются оттуда же.
+   */
+  createItem(documentId: number, body: object): Promise<{ id: number }>;
   /** Шапка (с достоверным `deleted`) и строки. */
   read(documentId: number): Promise<QrDoc>;
   /**
@@ -46,6 +73,12 @@ export type QrPort = {
   remove(document: QrDocHeader): Promise<void>;
   /** Объект товара номенклатуры (когда в каталоге его нет). */
   readProduct(className: string, id: number): Promise<unknown>;
+  /**
+   * Строки техкарты полуфабриката или блюда как есть (пусто — техкарты нет); для расчёта
+   * расхода их разбирает `parseRouteCardRows`. Только у порта приготовления; у порта
+   * списания — отказ «Только для приготовления».
+   */
+  routeCard(productClassName: string, productId: number): Promise<unknown[]>;
 };
 
 /**
@@ -294,7 +327,7 @@ function keyedQueue(name: string) {
 export const withActLock = keyedQueue("act");
 
 /**
- * Номер «АС…» и создание акта — по одному на аккаунт. `preinit` Quick Resto номер
+ * Номер «АС…» / «ПР…» и создание акта — по одному на аккаунт. `preinit` Quick Resto номер
  * не резервирует: два создания подряд без очереди получили бы один номер.
  */
 export const withAccountCreateLock = keyedQueue("account-create");

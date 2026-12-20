@@ -1,5 +1,6 @@
 /**
  * Фоновая сверка актов заведения с Quick Resto — шаг тика `/api/cron/sales-shifts`.
+ * Списание и приготовление сверяются одинаково, каждое — через порт своего вида.
  *
  *  - «Ждёт проведения» / «Проводится» старше 2 минут: документы проведены прямо в Quick
  *    Resto — акт «Проведён» (журнал от «Системы»), удалены — «Удалён», удалена часть —
@@ -17,7 +18,7 @@
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
-import { loadScopedAct, removeStockActDrafts, sendStockAct } from "./send.ts";
+import { loadScopedAct, portForAct, removeStockActDrafts, sendStockAct } from "./send.ts";
 import {
   refreshJournalQuietly,
   withActLock,
@@ -26,12 +27,13 @@ import {
   type QrPort,
   type ReconcileActBrief,
   type ReconcileStore,
+  type StockActKind,
 } from "./ports.ts";
 
 /** `scope` — заведение, которое сверяется, и аккаунт его подключения Quick Resto. */
 export type ReconcileDeps = {
   db: ReconcileStore;
-  port: QrPort;
+  portFor: (kind: StockActKind) => QrPort;
   now: () => number;
   scope: ActScope;
   /** Мс: после этого момента новые акты не начинаются (дедлайн тика). */
@@ -95,9 +97,10 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
     const docs = act.docs.filter((d) => !d.deleted);
     if (docs.length === 0 || docs.some((d) => d.qrExternalId === null)) return "none";
     summary.checked += 1;
+    const port = portForAct(deps, act);
     const states: Array<{ id: string; processed: boolean; deleted: boolean }> = [];
     for (const doc of docs) {
-      const qr = await deps.port.read(doc.qrExternalId as number);
+      const qr = await port.read(doc.qrExternalId as number);
       states.push({ id: doc.id, processed: qr.processed === true, deleted: qr.deleted === true });
     }
     // Правка не дошла до Quick Resto: прерванная правка удаляет старый черновик раньше, чем
@@ -107,24 +110,28 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
     if (states.every((s) => s.deleted)) {
       if (await deps.db.markDeletedFromQr(act)) {
         summary.deleted += 1;
-        await refreshJournalQuietly(deps.followUp, deps.scope);
+        // Журнал «Списаний» — только у списания: приготовления в нём нет.
+        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope);
       }
       return "final";
     }
     if (states.every((s) => s.processed && !s.deleted)) {
       if (await deps.db.markPostedFromQr(act)) {
         summary.posted += 1;
-        try {
-          await deps.followUp?.afterPosted({
-            accountId: act.accountId,
-            venueId: act.venueId,
-            actId: act.id,
-            qrExternalIds: docs.map((d) => d.qrExternalId as number),
-            payerPool: act.payerPool,
-            source: "quickresto",
-          });
-        } catch (error) {
-          console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+        // Журнал «Списаний» и удержание — только у списания: приготовления в нём нет.
+        if (act.kind === "writeoff") {
+          try {
+            await deps.followUp?.afterPosted({
+              accountId: act.accountId,
+              venueId: act.venueId,
+              actId: act.id,
+              qrExternalIds: docs.map((d) => d.qrExternalId as number),
+              payerPool: act.payerPool,
+              source: "quickresto",
+            });
+          } catch (error) {
+            console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+          }
         }
       }
       return "final";
@@ -149,12 +156,13 @@ async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: Rec
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return;
     summary.checked += 1;
+    const port = portForAct(deps, act);
     const processed: boolean[] = [];
-    for (const doc of docs) processed.push((await deps.port.read(doc.qrExternalId as number)).processed === true);
+    for (const doc of docs) processed.push((await port.read(doc.qrExternalId as number)).processed === true);
     if (processed.every((p) => !p)) {
       if (await deps.db.markUnpostedFromQr(act)) {
         summary.unposted += 1;
-        await refreshJournalQuietly(deps.followUp, deps.scope);
+        if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope);
       }
     } else if (processed.every((p) => p)) {
       await deps.db.clearLastError(act);

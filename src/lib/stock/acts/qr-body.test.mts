@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   actMarker,
+  cookingInvoiceBody,
+  cookingItemBody,
   discardInvoiceBody,
   discardItemBody,
   findMarker,
@@ -56,4 +58,26 @@ test("маркер", () => {
   assert.equal(findMarker("Sheerly:abc"), "abc");
   assert.equal(findMarker("просто текст"), null);
   assert.equal(findMarker(null), null);
+});
+
+test("шапка акта приготовления", () => {
+  const b = cookingInvoiceBody({
+    number: "ПР799",
+    invoiceDate: 1,
+    storeExternalId: 1,
+    storeTitle: "Основной",
+    actId: "abc",
+    comment: null,
+  }) as Rec & { fromStore: { id: number }; store: { id: number } };
+  assert.match(String(b.className), /CookingInvoice$/);
+  assert.equal(b.fromStore.id, b.store.id);
+  assert.equal(b.processed, false);
+  assert.ok(String(b.comment).startsWith("Sheerly:"));
+});
+
+test("выход акта приготовления без effectiveAmount", () => {
+  const b = cookingItemBody({ id: 1, measureUnit: { id: 3 } }, 0.01) as Rec;
+  assert.match(String(b.className), /CookingItem$/);
+  assert.equal("effectiveAmount" in b, false);
+  assert.equal(b.actualAmount, 0.01);
 });

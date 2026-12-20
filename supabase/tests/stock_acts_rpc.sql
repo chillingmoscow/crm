@@ -10,7 +10,7 @@ declare
   a uuid := 'cccccccc-0000-0000-0000-000000000001';
   v uuid := 'dddddddd-0000-0000-0000-000000000001';
   g_tobacco uuid; g_sub uuid;
-  p1 uuid; p2 uuid; p_dish uuid; p_arch uuid; p_foreign uuid; foreign_acc uuid;
+  p1 uuid; p2 uuid; p_dish uuid; p_semi uuid; p_arch uuid; p_foreign uuid; foreign_acc uuid;
   r_staff uuid; r_mgr uuid;
   author uuid := gen_random_uuid();
   other uuid := gen_random_uuid();
@@ -29,6 +29,8 @@ begin
     values (a, 'sa-qa-2', 'Табак Мята SA QA', 7, 'г', g_sub) returning id into p2;
   insert into public.ingredients(account_id, external_id, name, measure_unit_id, measure_unit_name, kind)
     values (a, 'sa-qa-5', 'Лимонад SA QA', 4, 'порция', 'dish') returning id into p_dish;
+  insert into public.ingredients(account_id, external_id, name, measure_unit_id, measure_unit_name, kind)
+    values (a, 'sa-qa-6', 'Заготовка SA QA', 2, 'кг', 'semi_finished') returning id into p_semi;
   insert into public.ingredients(account_id, external_id, name, archived_at)
     values (a, 'sa-qa-3', 'Архивная SA QA', now()) returning id into p_arch;
   insert into public.ingredients(account_id, external_id, name)
@@ -72,6 +74,7 @@ begin
   perform set_config('test.sa_p2', p2::text, true);
   perform set_config('test.sa_parch', p_arch::text, true);
   perform set_config('test.sa_pdish', p_dish::text, true);
+  perform set_config('test.sa_psemi', p_semi::text, true);
   perform set_config('test.sa_pforeign', p_foreign::text, true);
   perform set_config('test.sa_author', author::text, true);
   perform set_config('test.sa_other', other::text, true);
@@ -204,12 +207,61 @@ begin
       jsonb_build_array(jsonb_build_object('productId', p1, 'quantity', 1)));
     raise exception 'FAIL 27: writeoff without reason accepted';
   exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Укажите причину%' then raise; end if; end;
-  -- Заход I: приготовление не принимается (в Quick Resto оно ещё не отправляется).
+  -- Заход II: приготовление принимается; строка — приход, причины нет, склад по группе позиции.
+  r := public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 0.35)));
+  if r->>'status' <> 'saved' then raise exception 'FAIL 28: cooking not created %', r; end if;
+  if not exists (select 1 from public.stock_acts where id = (r->>'id')::uuid and kind = 'cooking') then
+    raise exception 'FAIL 28a: act kind';
+  end if;
+  if not exists (select 1 from public.stock_act_lines where act_id = (r->>'id')::uuid
+                  and role = 'in' and reason_external_id is null and quantity = 0.35 and store_external_id = 1) then
+    raise exception 'FAIL 28b: cooking line';
+  end if;
+  perform set_config('test.sa_cook1', r->>'id', true);
+  -- Ингредиент готовить нельзя.
   begin
     perform public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
-      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_pdish'), 'quantity', 2)));
-    raise exception 'FAIL 28: cooking accepted in stage I';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Приготовление появится позже%' then raise; end if; end;
+      jsonb_build_array(jsonb_build_object('productId', p1, 'quantity', 1)));
+    raise exception 'FAIL 28c: ingredient cooked';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Приготовить можно только полуфабрикат или блюдо: «Бокал SA QA»%' then raise; end if; end;
+  -- У приготовления нет причины списания.
+  begin
+    perform public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
+      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 1, 'reasonExternalId', 103)));
+    raise exception 'FAIL 28d: cooking with reason accepted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'У приготовления нет причины списания%' then raise; end if; end;
+  -- Вид существующего акта менять нельзя.
+  begin
+    perform public.stock_act_save(v, id1, 1, gen_random_uuid(), 'cooking', null,
+      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 1)));
+    raise exception 'FAIL 28e: kind changed';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Вид акта менять нельзя%' then raise; end if; end;
+  -- У приготовления нет отметки «По моей вине».
+  begin
+    perform public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
+      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 1, 'myFault', true)));
+    raise exception 'FAIL 28f: cooking with my fault accepted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'У приготовления нет отметки «По моей вине»%' then raise; end if; end;
+  -- Правка приготовления с фото: ревизия растёт, строка — приход, фото привязано (у приготовления оно по желанию).
+  r := public.stock_act_save(v, current_setting('test.sa_cook1')::uuid, 1, gen_random_uuid(), 'cooking', null,
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 0.5, 'photoFileIds', jsonb_build_array(f1))));
+  if (r->>'id')::uuid <> current_setting('test.sa_cook1')::uuid or (r->>'revision')::int <> 2 or (r->>'repeated')::boolean then
+    raise exception 'FAIL 28g: cooking edit %', r;
+  end if;
+  select * into ln from public.stock_act_lines where act_id = current_setting('test.sa_cook1')::uuid;
+  if ln.role <> 'in' or ln.quantity <> 0.5 or ln.reason_external_id is not null or ln.my_fault then
+    raise exception 'FAIL 28h: cooking edit line %', row_to_json(ln);
+  end if;
+  if (select count(*) from public.stock_act_lines where act_id = current_setting('test.sa_cook1')::uuid) <> 1 then
+    raise exception 'FAIL 28i: cooking edit left old lines';
+  end if;
+  if (select count(*) from public.stock_act_photos where act_id = current_setting('test.sa_cook1')::uuid and line_id = ln.id and file_id = f1) <> 1 then
+    raise exception 'FAIL 28j: cooking photo';
+  end if;
+  if (select kind from public.stock_acts where id = current_setting('test.sa_cook1')::uuid) <> 'cooking' then
+    raise exception 'FAIL 28k: cooking edit kind';
+  end if;
 
   -- Правка своего акта: ревизия растёт; устаревшая ревизия — отказ.
   r := public.stock_act_save(v, id1, 1, gen_random_uuid(), 'writeoff', null,
@@ -228,11 +280,7 @@ begin
   perform set_config('test.sa_act1', id1::text, true);
 end $test$;
 reset role;
--- Неотправленный акт (saved) для плашки: приготовление записываем как сервер — команда его
--- в заходе I не принимает.
-insert into public.stock_acts(account_id, venue_id, kind, status, business_date, created_by)
-  values ('cccccccc-0000-0000-0000-000000000001', current_setting('test.sa_v')::uuid, 'cooking', 'saved', current_date,
-          current_setting('test.sa_author')::uuid);
+-- Неотправленный акт (saved) для плашки — приготовление автора, созданное командой выше.
 
 -- (б) Другой сотрудник без права проводить: чужой акт не видит и не трогает.
 select set_config('request.jwt.claim.sub', current_setting('test.sa_other'), true);
@@ -506,6 +554,33 @@ begin
   end if;
 end $test$;
 reset role;
+
+-- Приготовление: плательщик не выбирается (проведение не доходит до разнесения).
+do $test$
+declare x uuid; rev int;
+begin
+  insert into public.stock_acts(account_id, venue_id, kind, status, business_date, created_by, qr_synced_revision)
+    values ('cccccccc-0000-0000-0000-000000000001', current_setting('test.sa_v')::uuid, 'cooking', 'pending', current_date,
+            current_setting('test.sa_author')::uuid, 1)
+    returning id into x;
+  insert into public.stock_act_qr_docs(account_id, act_id, store_external_id, qr_external_id)
+    values ('cccccccc-0000-0000-0000-000000000001', x, 1, 900000888);
+  select revision into rev from public.stock_acts where id = x;
+  update public.stock_acts set qr_synced_revision = rev where id = x;
+  perform set_config('test.sa_cook_pending', x::text, true);
+end $test$;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_mgr'), true);
+set local role authenticated;
+do $test$
+declare x uuid := current_setting('test.sa_cook_pending')::uuid;
+begin
+  begin
+    perform public.stock_act_mark_posting(x, (select revision from public.stock_acts where id = x), 'shared', null);
+    raise exception 'FAIL 82a: payer accepted for cooking';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Плательщик выбирается только у списания%' then raise; end if; end;
+end $test$;
+reset role;
+delete from public.stock_acts where id = current_setting('test.sa_cook_pending')::uuid;
 
 -- Финальное ревью, п. 10: автор удалён (created_by null) — акт не «свой» ни для кого.
 do $test$

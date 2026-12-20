@@ -21,12 +21,15 @@ import { mediaUrl } from "@/lib/storage/media";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { masterDepartmentIds, type WriteoffSuggestionRuleVersion } from "@/lib/stock/writeoff-pool-suggestion";
 import { createStockActDeps } from "@/lib/stock/acts/runtime";
-import { removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
+import { portForAct, productClassOf, removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
 import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/post";
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
+import { runWithConcurrency } from "@/lib/run-with-concurrency";
+import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
+import { COOKING_ISSUE_TEXT, type CookingLineIssue } from "@/lib/stock/acts/form";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
-import { isActProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
+import { isActProduct, isCookingProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
 import {
   buildStockActCards,
   type RawAct,
@@ -38,7 +41,24 @@ import {
 import type { PayerPool } from "@/lib/stock/acts/ports";
 
 /** Остатки позиций акта: `unavailable` — Quick Resto не ответил или акт ещё не отправлен. */
-export type StockActStock = { kind: "ready"; lines: StockLevel[] } | { kind: "unavailable"; reason: string };
+export type StockActStock =
+  | {
+      kind: "ready";
+      lines: StockLevel[];
+      /**
+       * Только у приготовления: расход по составу (`quantity`) и «на складе сейчас → станет»;
+       * `before`/`after` — null, если Quick Resto не отдал остаток компонента.
+       */
+      components?: StockActComponent[];
+    }
+  | { kind: "unavailable"; reason: string };
+export type StockActComponent = {
+  name: string;
+  unitName: string | null;
+  quantity: number;
+  before: number | null;
+  after: number | null;
+};
 export type ActProductOption = {
   id: string;
   name: string;
@@ -94,8 +114,7 @@ const saveSchema = z.object({
   actId: uuid.optional(),
   revision: z.number().int().min(0).optional(),
   requestKey: uuid,
-  // Заход I: только списание (приготовление в Quick Resto ещё не отправляется; база тоже откажет).
-  kind: z.literal("writeoff"),
+  kind: z.enum(["writeoff", "cooking"]),
   comment: z.string().max(1000).nullable(),
   lines: z.array(lineSchema).min(1).max(50),
 });
@@ -108,7 +127,25 @@ export type SaveStockActInput = z.input<typeof saveSchema>;
 export async function saveStockAct(input: SaveStockActInput) {
   return actionResult(async () => {
     const value = saveSchema.parse(input);
+    // У приготовления причины и «моя вина» нет: понятная ошибка до базы.
+    if (value.kind === "cooking" && value.lines.some((l) => l.reasonExternalId !== null || l.myFault))
+      throw new Error("У приготовления нет причины и вины — обновите страницу");
     const s = await scope(value.venueId);
+    // Приготовление: позицию, которую не отправить в Quick Resto (не связана, нельзя
+    // приготовить), не сохраняем — форма могла не дождаться расчёта состава. Не найденную или
+    // архивную позицию отклонит база своим текстом.
+    if (value.kind === "cooking") {
+      // Каталог читается сервисным клиентом и отказ называет позицию — сначала право, как в
+      // базе: создать — оформлять акты; править — ещё и ответственный (проводить).
+      if (!canCreate(s) && (!value.actId || !canPost(s))) throw new Error("Нет права оформлять акты");
+      const catalog = await cookingCatalog(s.accountId, value.lines.map((l) => l.productId));
+      if (!catalog) throw new Error(CATALOG_UNREADABLE);
+      for (const l of value.lines) {
+        const issue = catalog.issues.get(l.productId);
+        const name = catalog.names.get(l.productId);
+        if (issue && name) throw new Error(`${COOKING_ISSUE_TEXT[issue]}: «${name}»`);
+      }
+    }
     const saved = await s.db.rpc("stock_act_save", {
       p_venue: s.venueId,
       p_act: value.actId ?? null,
@@ -474,7 +511,13 @@ export async function loadStockActStock(actId: string) {
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return { kind: "unavailable", reason: "Акт ещё не отправлен в Quick Resto" };
     try {
-      const read = await Promise.all(docs.map((d) => deps.port.read(d.qrExternalId as number)));
+      const port = portForAct(deps, act);
+      const read = await Promise.all(docs.map((d) => port.read(d.qrExternalId as number)));
+      if (act.kind === "cooking") {
+        if (read.some((r) => r.components === null || r.components === undefined))
+          return { kind: "unavailable", reason: "Не удалось прочитать состав в Quick Resto — попробуйте ещё раз" };
+        return { kind: "ready", lines: [], components: cookingLevels(act.stores, docs, read) };
+      }
       return {
         kind: "ready",
         lines: stockLevels(
@@ -490,6 +533,53 @@ export async function loadStockActStock(actId: string) {
       return { kind: "unavailable", reason: qrErrorText(error) };
     }
   }, "Остаток не загрузился");
+}
+
+/**
+ * Расход приготовления по документам: сколько спишется, на складе сейчас (`storeQuantity`
+ * до проведения) и что останется, до 5 знаков (`round5`). Одна позиция в нескольких
+ * документах одного склада — одна строка, расход суммируется; на разных складах — отдельные
+ * строки с названием склада. Компонент без остатка в ответе Quick Resto не прячется: у него
+ * только расход. Документ у приготовления один на склад; если их всё же два и остатки в них
+ * разные — остаток неизвестен (только расход), а не первый попавшийся.
+ */
+function cookingLevels(
+  stores: Map<number, string>,
+  docs: Array<{ storeExternalId: number }>,
+  read: Array<{ components?: Array<{ componentId: number; name: string; unitName: string | null; quantity: number; storeQuantity: number | null }> | null }>,
+): StockActComponent[] {
+  const rows = new Map<string, { storeId: number; componentId: number; name: string; unitName: string | null; before: number | null; spent: number }>();
+  docs.forEach((d, i) => {
+    for (const c of read[i].components ?? []) {
+      const key = `${d.storeExternalId}:${c.componentId}`;
+      const row = rows.get(key);
+      if (!row) {
+        rows.set(key, {
+          storeId: d.storeExternalId,
+          componentId: c.componentId,
+          name: c.name,
+          unitName: c.unitName,
+          before: c.storeQuantity,
+          spent: c.quantity,
+        });
+        continue;
+      }
+      row.spent += c.quantity;
+      if (row.before !== c.storeQuantity) row.before = null;
+    }
+  });
+  const storesOf = new Map<number, Set<number>>();
+  for (const r of rows.values()) storesOf.set(r.componentId, (storesOf.get(r.componentId) ?? new Set()).add(r.storeId));
+  return [...rows.values()].map((r) => {
+    const where = (storesOf.get(r.componentId)?.size ?? 0) > 1 ? stores.get(r.storeId) : undefined;
+    return {
+      name: where ? `${r.name} (${where})` : r.name,
+      unitName: r.unitName,
+      quantity: round5(r.spent),
+      before: r.before === null ? null : round5(r.before),
+      after: r.before === null ? null : round5(r.before - r.spent),
+    };
+  });
 }
 
 /** Свои акты за последние 30 дней, новые сверху. */
@@ -579,7 +669,7 @@ type ProductRow = {
   selling_type: string | null;
 };
 
-export async function loadActProducts(venueId: string, query: string) {
+export async function loadActProducts(venueId: string, query: string, mode: "writeoff" | "cooking" = "writeoff") {
   return actionResult(async (): Promise<ActProductOption[]> => {
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
@@ -592,13 +682,14 @@ export async function loadActProducts(venueId: string, query: string) {
       .select("id,name,kind,measure_unit_name,group_id,primary_image_file_id,selling_type:raw_payload->>sellingType")
       .eq("account_id", s.accountId)
       .is("archived_at", null)
-      .in("kind", ["ingredient", "semi_finished", "dish"])
+      .in("kind", mode === "cooking" ? ["semi_finished", "dish"] : ["ingredient", "semi_finished", "dish"])
       .or(filter)
       .order("name")
       .limit(150);
     if (r.error) throw new Error("Не удалось найти позиции");
+    const allowed = mode === "cooking" ? isCookingProduct : isActProduct;
     const rows = (r.data ?? [])
-      .filter((p) => isActProduct({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type }))
+      .filter((p) => allowed({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type }))
       .slice(0, 30);
     if (rows.length === 0) return [];
 
@@ -639,4 +730,134 @@ export async function loadActProducts(venueId: string, query: string) {
       };
     });
   }, "Не удалось найти позиции");
+}
+
+// ---------------------------------------------------------------------------
+// Приготовление: расчёт состава до сохранения
+// ---------------------------------------------------------------------------
+
+const previewSchema = z
+  .array(z.object({ productId: uuid, quantity: z.number().positive().max(10000) }))
+  .min(1)
+  .max(50);
+
+export type CookingPreviewLine = {
+  productId: string;
+  /** Почему строку нельзя отправить (нет техкарты, не связана с Quick Resto, нельзя приготовить); null — можно. */
+  issue: CookingLineIssue | null;
+  components: Array<{ name: string; unitName: string | null; quantity: number; storeQuantity: number | null }>;
+};
+export type CookingPreview =
+  | { kind: "ready"; lines: CookingPreviewLine[] }
+  /** `issues` — по порядку строк: отказы, известные без Quick Resto (не связана, нельзя приготовить). */
+  | { kind: "unavailable"; reason: string; issues: Array<CookingLineIssue | null> };
+
+/** Каталог позиций приготовления не прочитался. */
+const CATALOG_UNREADABLE = "Не удалось проверить позиции — попробуйте ещё раз";
+
+/**
+ * Что из позиций можно отправить на приготовление, — по каталогу, без Quick Resto: отказ
+ * строки (нельзя приготовить — не полуфабрикат или блюдо, в архиве или не найдена; не связана
+ * с Quick Resto — нет id или класса), связь с Quick Resto для чтения техкарты и названия
+ * найденных позиций. Одно правило для расчёта состава и сохранения. null — каталог не прочитался.
+ */
+async function cookingCatalog(accountId: string, productIds: string[]) {
+  const ids = [...new Set(productIds)];
+  const found = await asLooseDb(createAdminClient())
+    .from<
+      Array<{
+        id: string;
+        name: string;
+        kind: string;
+        external_id: string | number | null;
+        measure_unit_name: string | null;
+        class_name: string | null;
+        selling_type: string | null;
+      }>
+    >("ingredients")
+    .select(
+      "id,name,kind,external_id,measure_unit_name,class_name:raw_payload->>className,selling_type:raw_payload->>sellingType",
+    )
+    .eq("account_id", accountId)
+    .is("archived_at", null)
+    .in("id", ids);
+  if (found.error) return null;
+  const byId = new Map((found.data ?? []).map((p) => [p.id, p]));
+  const issues = new Map<string, CookingLineIssue>();
+  const linked = new Map<string, { className: string; externalId: number }>();
+  const names = new Map<string, string>();
+  for (const id of ids) {
+    const p = byId.get(id);
+    if (p) names.set(id, p.name);
+    if (!p || !isCookingProduct({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type })) {
+      issues.set(id, "notCookable");
+      continue;
+    }
+    const externalId = p.external_id === null ? NaN : Number(p.external_id);
+    const className = productClassOf({
+      productPayload: p.class_name ? { className: p.class_name } : null,
+      productKind: p.kind,
+    });
+    if (!Number.isFinite(externalId) || !className) issues.set(id, "notLinked");
+    else linked.set(id, { className, externalId });
+  }
+  return { issues, linked, names };
+}
+
+/**
+ * Что израсходуется на приготовление: состав по техкарте Quick Resto и остаток каждого
+ * компонента на складе сейчас. Ничего не сохраняет. Отказ по вводу или правам — ошибка
+ * (форма покажет текст и не даст отправить); позиция, которую нельзя приготовить или которая
+ * не связана с Quick Resto, — отказ своей строки; без связи с Quick Resto — `unavailable`
+ * (отправить можно, расход посчитает Quick Resto).
+ */
+export async function previewCooking(
+  venueId: string,
+  lines: Array<{ productId: string; quantity: number }>,
+) {
+  return actionResult(async (): Promise<CookingPreview> => {
+    const input = previewSchema.parse(lines);
+    const s = await scope(venueId);
+    if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
+    const catalog = await cookingCatalog(s.accountId, input.map((l) => l.productId));
+    // Каталог не прочитался — как сбой Quick Resto: отправить можно, позиции проверит сохранение.
+    if (!catalog) return { kind: "unavailable", reason: CATALOG_UNREADABLE, issues: input.map(() => null) };
+    const { issues, linked } = catalog;
+    // Сбой Quick Resto и техкарта, которую не разобрать (расход не посчитать), — `unavailable`.
+    try {
+      const cards = new Map<string, RouteCardRow[]>();
+      if (linked.size > 0) {
+        const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+        const port = deps.portFor("cooking");
+        await runWithConcurrency([...linked], 4, async ([id, p]) => {
+          cards.set(id, parseRouteCardRows(await port.routeCard(p.className, p.externalId)));
+        });
+      }
+      return {
+        kind: "ready",
+        lines: input.map((l) => {
+          const rows = cards.get(l.productId) ?? [];
+          const issue = issues.get(l.productId) ?? (rows.length === 0 ? "noTechCard" : null);
+          return {
+            productId: l.productId,
+            issue,
+            components: issue
+              ? []
+              : cookingComponents(rows, l.quantity).map((c) => ({
+                  name: c.name,
+                  unitName: c.unitName,
+                  quantity: c.quantity,
+                  storeQuantity: c.storeQuantity,
+                })),
+          };
+        }),
+      };
+    } catch (error) {
+      return {
+        kind: "unavailable",
+        reason: qrErrorText(error),
+        issues: input.map((l) => issues.get(l.productId) ?? null),
+      };
+    }
+  }, "Не удалось рассчитать состав");
 }

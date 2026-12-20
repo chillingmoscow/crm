@@ -32,16 +32,19 @@ export function ProductPhoto({ url, name, className }: { url: string | null; nam
 
 /**
  * Поиск позиции по каталогу заведения: название без учёта регистра и «ё», в выдаче — фото
- * крупно, категория и единица. Список — под полем, не всплывающим окном: на телефоне так
- * удобнее листать.
+ * крупно, категория и единица. У приготовления — только то, что можно приготовить. Список —
+ * под полем, не всплывающим окном: на телефоне так удобнее листать.
  */
 export function ProductPicker({
   venueId,
+  mode = "writeoff",
   onPick,
   disabled,
   autoFocus,
 }: {
   venueId: string;
+  /** Приготовление ищет только полуфабрикаты и порционные блюда. */
+  mode?: "writeoff" | "cooking";
   onPick: (product: ActFormProduct) => void;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -65,7 +68,7 @@ export function ProductPicker({
     }
     setState((s) => (s.kind === "ready" ? s : { kind: "loading" }));
     const timer = window.setTimeout(() => {
-      loadActProducts(venueId, text)
+      loadActProducts(venueId, text, mode)
         .then(unwrapAction)
         .then((items) => {
           if (n === seq.current)
@@ -86,7 +89,7 @@ export function ProductPicker({
         });
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [query, venueId]);
+  }, [query, venueId, mode]);
 
   return (
     <div className="space-y-2">
@@ -113,7 +116,11 @@ export function ProductPicker({
       <div id={`${id}-results`} aria-live="polite">
         {state.kind === "error" && <p className="text-xs text-destructive">{state.message}</p>}
         {state.kind === "ready" && state.items.length === 0 && (
-          <p className="text-[13px] text-muted-foreground">Ничего не нашлось. Попробуйте часть названия</p>
+          <p className="text-[13px] text-muted-foreground">
+            {mode === "cooking"
+              ? "Ничего не нашлось. Приготовить можно полуфабрикат или порционное блюдо"
+              : "Ничего не нашлось. Попробуйте часть названия"}
+          </p>
         )}
         {state.kind === "ready" && state.items.length > 0 && (
           <ul className="divide-y divide-border overflow-hidden rounded-lg border">

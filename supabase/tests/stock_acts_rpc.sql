@@ -237,6 +237,31 @@ begin
       jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 1)));
     raise exception 'FAIL 28e: kind changed';
   exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Вид акта менять нельзя%' then raise; end if; end;
+  -- У приготовления нет отметки «По моей вине».
+  begin
+    perform public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
+      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 1, 'myFault', true)));
+    raise exception 'FAIL 28f: cooking with my fault accepted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'У приготовления нет отметки «По моей вине»%' then raise; end if; end;
+  -- Правка приготовления с фото: ревизия растёт, строка — приход, фото привязано (у приготовления оно по желанию).
+  r := public.stock_act_save(v, current_setting('test.sa_cook1')::uuid, 1, gen_random_uuid(), 'cooking', null,
+    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_psemi'), 'quantity', 0.5, 'photoFileIds', jsonb_build_array(f1))));
+  if (r->>'id')::uuid <> current_setting('test.sa_cook1')::uuid or (r->>'revision')::int <> 2 or (r->>'repeated')::boolean then
+    raise exception 'FAIL 28g: cooking edit %', r;
+  end if;
+  select * into ln from public.stock_act_lines where act_id = current_setting('test.sa_cook1')::uuid;
+  if ln.role <> 'in' or ln.quantity <> 0.5 or ln.reason_external_id is not null or ln.my_fault then
+    raise exception 'FAIL 28h: cooking edit line %', row_to_json(ln);
+  end if;
+  if (select count(*) from public.stock_act_lines where act_id = current_setting('test.sa_cook1')::uuid) <> 1 then
+    raise exception 'FAIL 28i: cooking edit left old lines';
+  end if;
+  if (select count(*) from public.stock_act_photos where act_id = current_setting('test.sa_cook1')::uuid and line_id = ln.id and file_id = f1) <> 1 then
+    raise exception 'FAIL 28j: cooking photo';
+  end if;
+  if (select kind from public.stock_acts where id = current_setting('test.sa_cook1')::uuid) <> 'cooking' then
+    raise exception 'FAIL 28k: cooking edit kind';
+  end if;
 
   -- Правка своего акта: ревизия растёт; устаревшая ревизия — отказ.
   r := public.stock_act_save(v, id1, 1, gen_random_uuid(), 'writeoff', null,

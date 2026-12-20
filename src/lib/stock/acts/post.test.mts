@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sendStockAct } from "./send.ts";
 import { postStockAct, unpostStockAct, employeeShortName } from "./post.ts";
-import { SCOPE, fakeCommands, fakePort, fakeStore, line, makeAct, settleCancelling } from "./fakes.mts";
+import { SCOPE, fakeCommands, fakePort, fakeStore, line, makeAct, makeCookingAct, portFor, settleCancelling } from "./fakes.mts";
 
 const NOW = Date.UTC(2026, 11, 19, 20, 0, 30);
 
@@ -10,12 +10,13 @@ const NOW = Date.UTC(2026, 11, 19, 20, 0, 30);
 async function sentAct(actOver = {}, portOpts = {}, employees = new Map()) {
   const store = fakeStore(makeAct(actOver), employees);
   const port = fakePort(portOpts);
+  const kind = store.act.kind;
   const followed = [];
   const refreshed = [];
   const commands = fakeCommands(store);
   const deps = {
     db: store,
-    port,
+    portFor: portFor(port, kind),
     commands,
     now: () => NOW,
     scope: SCOPE,
@@ -249,4 +250,71 @@ test("финальное ревью п. 11: плательщик записыв�
   assert.equal(store.act.payerPool, "personal");
   assert.equal(store.act.payerKey, "emp-1");
   assert.ok(port.calls.includes("customer:11069:45:Bot S."), "выбранный при проведении сотрудник уходит в Quick Resto");
+});
+
+// ---------------------------------------------------------------------------
+// Приготовление
+// ---------------------------------------------------------------------------
+
+const SUGAR = { componentId: 90, name: "Сахар / Песок", quantity: 0.00778, storeQuantity: 0.005 };
+const WATER = { componentId: 2638, name: "Вода из фильтра", quantity: 0.00667, storeQuantity: 5 };
+
+test("приготовление без техкарты (пустой расход) — ok:false, ни одного process", async () => {
+  const { store, port, commands, deps, followed } = await sentAct(makeCookingAct(), { cooking: true, components: [] });
+  const r = await postStockAct(deps, store.act.id, store.act.revision);
+  assert.deepEqual(r, {
+    ok: false,
+    error: "У позиции нет техкарты в Quick Resto — проверьте техкарту и проведите ещё раз",
+  });
+  assert.equal(port.calls.filter((c) => c.startsWith("process:")).length, 0);
+  assert.equal(store.act.status, "posting");
+  assert.equal(store.act.lastError, r.error);
+  assert.ok(!commands.calls.includes("markPosted"));
+  assert.equal(followed.length, 0);
+});
+
+test("приготовление без техкарты в одном из документов — ни один документ не проводится", async () => {
+  const { store, port, deps } = await sentAct(
+    makeCookingAct({
+      lines: [
+        line({ id: "l1", product: 1231, quantity: 0.01, reason: null, store: 1, kind: "semi_finished" }),
+        line({ id: "l2", product: 1232, quantity: 1, reason: null, store: 2, kind: "semi_finished" }),
+      ],
+    }),
+    { cooking: true, components: (doc) => (doc.store.id === 2 ? [] : [WATER]) },
+  );
+  const r = await postStockAct(deps, store.act.id, store.act.revision);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /нет техкарты/);
+  assert.equal(port.calls.filter((c) => c.startsWith("process:")).length, 0);
+  assert.ok(store.act.docs.every((d) => !d.processed));
+});
+
+test("приготовление с расходом — проводится, нехватка по компоненту, корреспондент не трогается", async () => {
+  const { store, port, commands, deps, followed } = await sentAct(makeCookingAct(), {
+    cooking: true,
+    components: [SUGAR, WATER],
+  });
+  const r = await postStockAct(deps, store.act.id, store.act.revision);
+  assert.deepEqual(r, {
+    ok: true,
+    shortages: [{ name: "Сахар / Песок", before: 0.005, after: -0.00278 }],
+    notice: null,
+  });
+  assert.ok(port.calls.includes("process:11069"));
+  assert.ok(!port.calls.some((c) => c.startsWith("customer:") || c.startsWith("special:")));
+  assert.equal(store.act.status, "posted");
+  assert.ok(commands.calls.includes("markPosted"));
+  assert.equal(followed.length, 1);
+  assert.equal(followed[0].payerPool, null);
+});
+
+test("приготовление: отмена проведения — сразу UNPROCESSED, акт ждёт проведения", async () => {
+  const { store, port, deps } = await sentAct(makeCookingAct(), { cooking: true, components: [WATER] });
+  assert.equal((await postStockAct(deps, store.act.id, store.act.revision)).ok, true);
+  const r = await unpostStockAct(deps, store.act.id);
+  assert.deepEqual(r, { ok: true });
+  assert.ok(port.calls.includes("unprocess:11069"));
+  assert.equal(store.act.status, "pending");
+  assert.equal(port.docs.get(11069).processingState, "UNPROCESSED");
 });

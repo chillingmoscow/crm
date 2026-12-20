@@ -77,3 +77,36 @@ export function parseRouteCardRows(rows: unknown[]): RouteCardRow[] {
     };
   });
 }
+
+/** Строка расхода акта приготовления в Quick Resto (`items.cooking.components/select`). */
+export type CookingDocComponent = {
+  componentId: number;
+  name: string;
+  quantity: number;
+  storeQuantity: number | null;
+};
+
+/**
+ * Строки `items.cooking.components/select` (без обёртки `{object}`) → расход акта.
+ * Компонент — `product.id`, название — `productName` (иначе `product.title`), расход —
+ * `actualAmount`, остаток на дату акта — `storeQuantity`. Строка без компонента или без
+ * расхода — ошибка: молча потерять её значит провести акт без проверки нехватки.
+ */
+export function parseCookingComponentRows(rows: unknown[]): CookingDocComponent[] {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const rec = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : null);
+  return rows.map((raw) => {
+    const row = rec(raw);
+    const product = rec(row?.product);
+    const componentId = num(product?.id);
+    const quantity = num(row?.actualAmount);
+    if (!row || componentId === null || quantity === null)
+      throw new Error("Quick Resto вернул расход акта приготовления без позиции — попробуйте ещё раз");
+    const name =
+      (typeof row.productName === "string" && row.productName) ||
+      (typeof product?.title === "string" && product.title) ||
+      (typeof product?.name === "string" && product.name) ||
+      `Позиция ${componentId}`;
+    return { componentId, name, quantity, storeQuantity: num(row.storeQuantity) };
+  });
+}

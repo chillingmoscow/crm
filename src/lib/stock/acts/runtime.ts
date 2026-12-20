@@ -16,18 +16,27 @@ import {
 } from "@/app/(dashboard)/inventory/actions-shared";
 import { autoRecalculateInventoryDeduction } from "@/app/(dashboard)/inventory/deduction-service";
 import {
+  createCookingInvoiceBackOffice,
+  createCookingItemBackOffice,
   createDiscardInvoiceBackOffice,
   createDiscardItemBackOffice,
+  findCookingByMarkerBackOffice,
   findDiscardsByMarkerBackOffice,
+  preinitCookingNumberBackOffice,
   preinitDiscardNumberBackOffice,
+  processCookingInvoiceBackOffice,
   processDiscardInvoiceBackOffice,
+  readCookingInvoiceBackOffice,
   readDiscardInvoiceBackOffice,
   readNomenclatureItemBackOffice,
+  removeCookingInvoiceBackOffice,
   removeDiscardInvoiceBackOffice,
   restoreDiscardSpecialBackOffice,
+  unprocessCookingInvoiceBackOffice,
   unprocessDiscardInvoiceBackOffice,
   updateDiscardCustomerBackOffice,
 } from "@/lib/integrations/quickresto/client";
+import { parseCookingComponentRows } from "./cooking";
 import type {
   ActCommands,
   ActFollowUp,
@@ -38,12 +47,15 @@ import type {
   QrPort,
   ReconcileActBrief,
   ReconcileStore,
+  StockActKind,
 } from "./ports";
 import type { PostDeps } from "./post";
 import { reconcileStockActs, stockActsStepDeadline, type ReconcileSummary } from "./reconcile";
 
 const DEFAULT_TIME_ZONE = "Europe/Moscow";
 const LIVE_STATUSES: ActStatus[] = ["saved", "send_failed", "send_unknown", "pending", "posting"];
+/** Виды актов, которые ходят в Quick Resto (переработка — нет). */
+const QR_KINDS: StockActKind[] = ["writeoff", "cooking"];
 /** Удалённые/отклонённые акты смотрим не глубже окна поиска Quick Resto («30 дней»). */
 const CLOSED_WINDOW_MS = 30 * 24 * 60 * 60_000;
 /** Сколько актов заведения сверяется за тик. */
@@ -282,7 +294,7 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
         )
         .select("id,status,revision,qr_synced_revision,updated_at")
         .eq("venue_id", venueId)
-        .eq("kind", "writeoff")
+        .in("kind", QR_KINDS)
         .in("status", LIVE_STATUSES)
         .order("updated_at")
         .limit(ACTS_PER_VENUE);
@@ -510,19 +522,69 @@ export function stockActCommands(userDb: LooseDb): ActCommands {
 // Quick Resto
 // ---------------------------------------------------------------------------
 
-/** Клиент Quick Resto для актов списания одного аккаунта; пояс — заведения акта. */
+/**
+ * Клиент Quick Resto для актов одного вида (`kind`) одного аккаунта; пояс — заведения
+ * акта. У приготовления корреспондента нет: `updateCustomer`/`restoreSpecial` — отказ.
+ */
 export function createStockActsQrPort(input: {
   connection: QuickRestoConnection;
   admin: LooseDb;
   timeZone: string;
+  kind: StockActKind;
 }): QrPort {
-  const { connection, admin, timeZone } = input;
+  const { connection, admin, timeZone, kind } = input;
   const base = { layerName: connection.login, baseUrl: connection.backoffice_base_url };
   const tz = () => backOfficeTimeZoneParam(Date.now(), timeZone);
   // Чтения можно повторить после сбоя сети; записи — нет (исход сверяется отдельно).
   const read = <T>(run: (authorization: string) => Promise<T>) =>
     withBackOfficeSession({ connection, admin, run, retryTransient: true });
   const write = <T>(run: (authorization: string) => Promise<T>) => withBackOfficeSession({ connection, admin, run });
+  const readProduct: QrPort["readProduct"] = (className, id) =>
+    read((authorization) => readNomenclatureItemBackOffice({ ...base, authorization, className, id }));
+
+  if (kind === "cooking") {
+    const onlyWriteoff = async (): Promise<never> => {
+      throw new Error("Только для списания");
+    };
+    return {
+      preinitNumber: () => read((authorization) => preinitCookingNumberBackOffice({ ...base, authorization })),
+      create: (body) =>
+        write((authorization) => createCookingInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), body })),
+      createItem: (documentId, body) =>
+        write((authorization) =>
+          createCookingItemBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId, body }),
+        ),
+      read: async (documentId) => {
+        const doc = await read((authorization) =>
+          readCookingInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
+        );
+        return { ...doc, components: parseCookingComponentRows(doc.components) };
+      },
+      findByMarker: (marker, since) =>
+        read((authorization) =>
+          findCookingByMarkerBackOffice({ ...base, authorization, timeZoneOffset: tz(), marker, since }),
+        ),
+      updateCustomer: onlyWriteoff,
+      restoreSpecial: onlyWriteoff,
+      process: async (documentId) => {
+        await write((authorization) =>
+          processCookingInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
+        );
+      },
+      unprocess: async (documentId) => {
+        await write((authorization) =>
+          unprocessCookingInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
+        );
+      },
+      remove: async (document) => {
+        await write((authorization) =>
+          removeCookingInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), document }),
+        );
+      },
+      readProduct,
+    };
+  }
+
   return {
     preinitNumber: () => read((authorization) => preinitDiscardNumberBackOffice({ ...base, authorization })),
     create: (body) =>
@@ -560,9 +622,21 @@ export function createStockActsQrPort(input: {
         removeDiscardInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), document }),
       );
     },
-    readProduct: (className, id) =>
-      read((authorization) => readNomenclatureItemBackOffice({ ...base, authorization, className, id })),
+    readProduct,
   };
+}
+
+/** Порты обоих видов одного аккаунта и заведения: `SendDeps.portFor`. */
+function stockActsQrPorts(input: {
+  connection: QuickRestoConnection;
+  admin: LooseDb;
+  timeZone: string;
+}): (kind: StockActKind) => QrPort {
+  const ports: Record<StockActKind, QrPort> = {
+    writeoff: createStockActsQrPort({ ...input, kind: "writeoff" }),
+    cooking: createStockActsQrPort({ ...input, kind: "cooking" }),
+  };
+  return (kind) => ports[kind];
 }
 
 /** Клиент, у которого любой вызов — понятный отказ: отправка запишет «Не отправлен». */
@@ -649,9 +723,9 @@ export async function createStockActDeps(input: {
   return {
     db: createStockActsStore(admin),
     // Без подключения акт сохраняется у нас и получает «Не отправлен в Quick Resto».
-    port: connection
-      ? createStockActsQrPort({ connection, admin, timeZone: await venueTimeZone(admin, input.venueId) })
-      : unavailableQrPort("Подключение к Quick Resto не настроено"),
+    portFor: connection
+      ? stockActsQrPorts({ connection, admin, timeZone: await venueTimeZone(admin, input.venueId) })
+      : () => unavailableQrPort("Подключение к Quick Resto не настроено"),
     commands: stockActCommands(input.userDb),
     now: () => Date.now(),
     scope: { accountId: input.accountId, venueId: input.venueId },
@@ -690,7 +764,7 @@ export async function runStockActsStep(): Promise<StockActsStepSummary> {
   const live = await admin
     .from<Array<{ account_id: string; venue_id: string }>>("stock_acts")
     .select("account_id,venue_id")
-    .eq("kind", "writeoff")
+    .in("kind", QR_KINDS)
     .in("status", LIVE_STATUSES)
     .limit(1000);
   const closed = await admin
@@ -722,7 +796,7 @@ export async function runStockActsStep(): Promise<StockActsStepSummary> {
       total.venues += 1;
       const summary = await reconcileStockActs({
         db: store,
-        port: createStockActsQrPort({ connection, admin, timeZone: await venueTimeZone(admin, venueId) }),
+        portFor: stockActsQrPorts({ connection, admin, timeZone: await venueTimeZone(admin, venueId) }),
         now: () => Date.now(),
         scope: { accountId, venueId },
         deadline: input.deadline,

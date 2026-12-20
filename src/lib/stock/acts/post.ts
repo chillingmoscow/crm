@@ -1,5 +1,5 @@
 /**
- * Проведение акта в Quick Resto и его отмена.
+ * Проведение акта в Quick Resto и его отмена (списание и приготовление; порт — своего вида).
  *
  * Проведение: `stock_act_mark_posting` (права, «правка дошла до Quick Resto», статус
  * «проводится», затем выбранный плательщик — той же командой) → для каждого непроведённого документа: свежий `read` (остатки до
@@ -9,6 +9,9 @@
  * (документ, оставшийся «на сотрудника» от прежнего плательщика, сначала снова «Особый»)
  * (`followUp`). Частичный сбой: проведённые документы отмечены, акт остаётся «проводится»
  * с `last_error`; повтор продолжает с непроведённых.
+ * Приготовление: корреспондента и плательщика нет; до первого `process` читаются все
+ * непроведённые документы, и если у какого-то пуст расход по техкарте — ни один не
+ * проводится («нет техкарты»). Нехватка — по компонентам расхода (остаток на дату акта).
  * Акт другого заведения (`deps.scope`) не трогается: «Акт не найден» до любых вызовов.
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
@@ -26,7 +29,7 @@ import {
   type PayerChoice,
   type QrDoc,
 } from "./ports.ts";
-import { loadScopedAct, qrReason, type SendDeps } from "./send.ts";
+import { loadScopedAct, portForAct, qrReason, type SendDeps } from "./send.ts";
 
 export type { PostedInfo } from "./ports.ts";
 /** Что сделать после проведения и отмены: журнал «Списаний», пересчёт удержания. */
@@ -60,6 +63,19 @@ function operatorId(doc: QrDoc): number | null {
   return operator && typeof operator === "object" && typeof (operator as { id?: unknown }).id === "number"
     ? ((operator as { id: number }).id)
     : null;
+}
+
+/** Расход по техкарте пуст: у позиции нет техкарты в Quick Resto. */
+export const NO_ROUTE_CARD = "У позиции нет техкарты в Quick Resto — проверьте техкарту и проведите ещё раз";
+
+/** Компоненты расхода приготовления, которых на складе меньше, чем спишется. */
+function componentShortagesOf(doc: QrDoc): Shortage[] {
+  const result: Shortage[] = [];
+  for (const c of doc.components ?? []) {
+    if (c.storeQuantity === null || c.storeQuantity >= c.quantity) continue;
+    result.push({ name: c.name, before: round(c.storeQuantity), after: round(c.storeQuantity - c.quantity) });
+  }
+  return result;
 }
 
 /** Строки, которых на складе меньше, чем списываем (остаток до проведения). */
@@ -117,38 +133,63 @@ export function postStockAct(
       return { ok: false, error: text };
     };
 
+    let port: ReturnType<typeof portForAct>;
+    try {
+      port = portForAct(deps, act);
+    } catch (error) {
+      return fail(error);
+    }
+    const cooking = act.kind === "cooking";
     const names = new Map<number, string>();
     for (const line of act.lines) if (line.productExternalId !== null) names.set(line.productExternalId, line.productName);
 
     let employee: { externalId: number; shortName: string } | null;
     try {
-      employee = await employeeFor(deps, act.accountId, posting);
+      // У приготовления корреспондента нет (плательщика база не даёт).
+      employee = cooking ? null : await employeeFor(deps, act.accountId, posting);
     } catch (error) {
       return fail(error);
     }
 
+    const pending = posting.docs.filter((doc) => !doc.processed);
+    /** Свежие чтения до проведения: у приготовления — все сразу, чтобы проверить техкарту. */
+    const fresh = new Map<number, QrDoc>();
+    if (cooking) {
+      try {
+        for (const doc of pending) {
+          if (doc.qrExternalId === null) continue;
+          const current = await port.read(doc.qrExternalId);
+          fresh.set(doc.qrExternalId, current);
+          if (!current.deleted && !current.processed && (current.components ?? []).length === 0)
+            throw new Error(NO_ROUTE_CARD);
+        }
+      } catch (error) {
+        return fail(error);
+      }
+    }
+
     const shortages: Shortage[] = [];
-    for (const doc of posting.docs) {
-      if (doc.processed) continue;
+    for (const doc of pending) {
       try {
         const id = doc.qrExternalId;
         if (id === null) throw new Error("Акт ещё не отправлен в Quick Resto — дождитесь отправки");
-        const current = await deps.port.read(id);
+        const current = fresh.get(id) ?? (await port.read(id));
         const label = current.documentNumber || doc.qrNumber || String(id);
         if (current.deleted)
           throw new Error(`Акт ${label} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
         if (!current.processed) {
-          shortages.push(...shortagesOf(current, names));
-          if (employee) {
+          shortages.push(...(cooking ? componentShortagesOf(current) : shortagesOf(current, names)));
+          // У приготовления корреспондента нет: ни смены на сотрудника, ни возврата «Особого».
+          if (!cooking && employee) {
             if (!(current.customerType === "EMPLOYEE" && operatorId(current) === employee.externalId))
-              await deps.port.updateCustomer(current, employee);
-          } else if (current.customerType === "EMPLOYEE") {
+              await port.updateCustomer(current, employee);
+          } else if (!cooking && current.customerType === "EMPLOYEE") {
             // Плательщик сменился с «Один сотрудник» (проведение отменяли): документ снова
             // «Особый» с причиной своей группы, иначе журнал покажет прежнего сотрудника.
-            await deps.port.restoreSpecial(current, qrReason(act, doc.reasonExternalId));
+            await port.restoreSpecial(current, qrReason(act, doc.reasonExternalId));
           }
-          await deps.port.process(id);
-          const after = await readUntil(() => deps.port.read(id), (d) => d.processed === true, { ...WAIT, sleep });
+          await port.process(id);
+          const after = await readUntil(() => port.read(id), (d) => d.processed === true, { ...WAIT, sleep });
           if (after.processed !== true) throw new Error(`Quick Resto не провёл акт ${label} — попробуйте ещё раз`);
         }
         await deps.db.markDocProcessed(doc.id);
@@ -205,15 +246,22 @@ export function unpostStockAct(
     if (act.status !== "posted" && act.status !== "posting")
       return { ok: false as const, error: "Акт не проведён — обновите карточку" };
     const sleep = deps.sleep ?? realSleep;
+    let port: ReturnType<typeof portForAct>;
+    try {
+      port = portForAct(deps, act);
+    } catch (error) {
+      return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
+    }
+    // Приготовление после `unprocess` сразу UNPROCESSED; списание проходит через CANCELLING.
     const settled = (d: QrDoc) => d.processed !== true && (d.processingState == null || d.processingState === "UNPROCESSED");
     for (const doc of act.docs) {
       if (doc.deleted || doc.qrExternalId === null) continue;
       const id = doc.qrExternalId;
       try {
-        let current = await deps.port.read(id);
-        if (current.processed === true) await deps.port.unprocess(id);
+        let current = await port.read(id);
+        if (current.processed === true) await port.unprocess(id);
         if (!settled(current) || current.processed === true) {
-          current = await readUntil(() => deps.port.read(id), settled, { ...WAIT, sleep });
+          current = await readUntil(() => port.read(id), settled, { ...WAIT, sleep });
         }
         if (!settled(current))
           throw new Error(

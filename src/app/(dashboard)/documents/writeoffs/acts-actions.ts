@@ -21,7 +21,7 @@ import { mediaUrl } from "@/lib/storage/media";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { masterDepartmentIds, type WriteoffSuggestionRuleVersion } from "@/lib/stock/writeoff-pool-suggestion";
 import { createStockActDeps } from "@/lib/stock/acts/runtime";
-import { removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
+import { portForAct, removeStockActDrafts, sendStockAct, syncStockActEdits } from "@/lib/stock/acts/send";
 import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/post";
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
@@ -476,7 +476,8 @@ export async function loadStockActStock(actId: string) {
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return { kind: "unavailable", reason: "Акт ещё не отправлен в Quick Resto" };
     try {
-      const read = await Promise.all(docs.map((d) => deps.port.read(d.qrExternalId as number)));
+      const port = portForAct(deps, act);
+      const read = await Promise.all(docs.map((d) => port.read(d.qrExternalId as number)));
       return {
         kind: "ready",
         lines: stockLevels(

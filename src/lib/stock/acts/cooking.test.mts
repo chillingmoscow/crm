@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRouteCardRows, cookingComponents, type RouteCardRow } from "./cooking.ts";
+import { parseRouteCardRows, parseCookingComponentRows, cookingComponents, type RouteCardRow } from "./cooking.ts";
 
 const row = (over: Partial<RouteCardRow>): RouteCardRow => ({
   componentId: 90,
@@ -61,4 +61,24 @@ test("разбор техкарты: pack из версии, не из storeProd
 test("разбор техкарты: строка без компонента или количества — ошибка", () => {
   assert.throws(() => parseRouteCardRows([{ ...sugar, cardProduct: null }]), /заполнена неверно/);
   assert.throws(() => parseRouteCardRows([{ ...sugar, cardProductQty: undefined }]), /заполнена неверно/);
+});
+
+test("расход акта приготовления: компонент, название, расход и остаток на дату акта", () => {
+  const rows = [
+    {
+      className: "ru.edgex.quickresto.modules.warehouse.documents.items.cooking.components.CookingItemComponent",
+      id: 0,
+      product: { className: "x.SingleProduct", id: 90, title: "Сахар / Песок" },
+      productName: "Сахар / Песок",
+      actualAmount: 0.00778,
+      storeQuantity: 2.79975,
+    },
+    { id: 0, product: { id: 2638, title: "Вода из фильтра" }, actualAmount: 0.00667 },
+  ];
+  assert.deepEqual(parseCookingComponentRows(rows), [
+    { componentId: 90, name: "Сахар / Песок", quantity: 0.00778, storeQuantity: 2.79975 },
+    { componentId: 2638, name: "Вода из фильтра", quantity: 0.00667, storeQuantity: null },
+  ]);
+  assert.deepEqual(parseCookingComponentRows([]), []);
+  assert.throws(() => parseCookingComponentRows([{ actualAmount: 1 }]), /без позиции/);
 });

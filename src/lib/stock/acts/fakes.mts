@@ -35,14 +35,14 @@ export function makeAct(over = {}) {
   };
 }
 
-export function line({ id, product, quantity, reason = 7, store = 1, name = `Товар ${product}`, payload }) {
+export function line({ id, product, quantity, reason = 7, store = 1, name = `Товар ${product}`, payload, kind = "ingredient" }) {
   return {
     id,
     position: 1,
     productId: `p-${product}`,
     productName: name,
     productExternalId: product,
-    productKind: "ingredient",
+    productKind: kind,
     productPayload:
       payload === undefined
         ? { id: product, className: PRODUCT_CLASS, name, measureUnit: { id: 2 } }
@@ -51,6 +51,26 @@ export function line({ id, product, quantity, reason = 7, store = 1, name = `Т�
     quantity,
     reasonExternalId: reason,
     storeExternalId: store,
+  };
+}
+
+/** Акт приготовления: полуфабрикат на складе 1, без причины. */
+export function makeCookingAct(over = {}) {
+  return makeAct({
+    kind: "cooking",
+    lines: [line({ id: "l1", product: 1231, quantity: 0.01, reason: null, kind: "semi_finished", name: "Сахарный сироп" })],
+    ...over,
+  });
+}
+
+/**
+ * `SendDeps.portFor`, который отдаёт `port` только для ожидаемого вида акта: тест
+ * заодно проверяет, что акт идёт в Quick Resto через порт своего вида.
+ */
+export function portFor(port, kind = "writeoff") {
+  return (asked) => {
+    if (asked !== kind) throw new Error(`Порт «${asked}» не ожидался (ждали «${kind}»)`);
+    return port;
   };
 }
 
@@ -184,10 +204,16 @@ export function fakeCommands(store) {
   };
 }
 
-/** Quick Resto в памяти. `opts` управляет сбоями. */
+/**
+ * Quick Resto в памяти. `opts` управляет сбоями. `opts.cooking` — порт актов
+ * приготовления: `read` отдаёт `components` (`opts.components` — массив или функция от
+ * документа), смена корреспондента — отказ, как у настоящего порта.
+ */
 export function fakePort(opts = {}) {
   const docs = new Map();
   const calls = [];
+  /** Тела запросов записи: `{ op: "create" | "item", body }`. */
+  const bodies = [];
   let nextId = 11069;
   let nextItem = 70799;
   const get = (id) => {
@@ -199,15 +225,18 @@ export function fakePort(opts = {}) {
   return {
     calls,
     docs,
+    bodies,
     opts,
     async preinitNumber() {
       calls.push("preinit");
       await tick();
       if (opts.failPreinit) throw opts.failPreinit;
-      return `АС${2486 + [...docs.values()].filter((d) => !d.deleted).length}`;
+      const live = [...docs.values()].filter((d) => !d.deleted).length;
+      return opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
     },
     async create(body) {
       calls.push("create");
+      bodies.push({ op: "create", body: structuredClone(body) });
       await tick();
       if (opts.failCreate) throw opts.failCreate;
       const id = nextId++;
@@ -216,9 +245,9 @@ export function fakePort(opts = {}) {
         version: 0,
         documentNumber: body.documentNumber,
         comment: body.comment,
+        className: body.className,
         store: body.store,
-        discardReason: body.discardReason,
-        customerType: body.customerType,
+        ...(opts.cooking ? { fromStore: body.fromStore } : { discardReason: body.discardReason, customerType: body.customerType }),
         invoiceDate: body.invoiceDate,
         processed: false,
         processingState: "UNPROCESSED",
@@ -233,12 +262,14 @@ export function fakePort(opts = {}) {
     },
     async createItem(documentId, body) {
       calls.push(`item:${documentId}`);
+      bodies.push({ op: "item", documentId, body: structuredClone(body) });
       if (body.measureUnit == null) throw new Error("measureUnit пуст");
       const doc = get(documentId);
       const item = {
         id: nextItem++,
         product: body.product,
         productName: body.product.name,
+        className: body.className,
         actualAmount: body.actualAmount,
         storeQuantity: opts.stock?.[body.product.id] ?? 10,
         costPrice: 12.99,
@@ -250,6 +281,10 @@ export function fakePort(opts = {}) {
       calls.push(`read:${id}`);
       const doc = structuredClone(get(id));
       if (opts.readWithoutReason) delete doc.discardReason;
+      if (opts.cooking) {
+        const c = typeof opts.components === "function" ? opts.components(doc) : opts.components;
+        doc.components = structuredClone(c ?? []);
+      }
       return doc;
     },
     async findByMarker(marker) {
@@ -265,6 +300,7 @@ export function fakePort(opts = {}) {
     },
     async updateCustomer(document, employee) {
       calls.push(`customer:${document.id}:${employee.externalId}:${employee.shortName}`);
+      if (opts.cooking) throw new Error("Только для списания");
       const d = get(document.id);
       d.customerType = "EMPLOYEE";
       d.operator = { id: employee.externalId };
@@ -272,6 +308,7 @@ export function fakePort(opts = {}) {
     },
     async restoreSpecial(document, reason) {
       calls.push(`special:${document.id}:${reason.id}`);
+      if (opts.cooking) throw new Error("Только для списания");
       const d = get(document.id);
       d.customerType = "SPECIAL";
       d.operator = null;
@@ -291,7 +328,8 @@ export function fakePort(opts = {}) {
       if (opts.failUnprocess?.has(id)) throw new Error("Quick Resto вернул ошибку 400: нельзя");
       const d = get(id);
       d.processed = false;
-      d.processingState = "CANCELLING";
+      // Приготовление после отмены сразу UNPROCESSED (проверено на проде), списание — через CANCELLING.
+      d.processingState = opts.cooking ? "UNPROCESSED" : "CANCELLING";
       d.cancelReads = opts.cancelReads ?? 1;
     },
     async remove(document) {

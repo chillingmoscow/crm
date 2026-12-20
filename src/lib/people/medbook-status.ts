@@ -82,29 +82,59 @@ const escapeHtml = (value: string) =>
 /** Какие штрафы за медкнижку включены в настройках оплаты труда. */
 export type MedbookFines = { missing: boolean; expiry: boolean };
 
+/** Кусок строки сообщения: окно в приложении рисует их так же, как чат. */
+export type MedbookPart = { text: string; bold?: boolean; mention?: string };
+
+const partHtml = ({ text, bold, mention }: MedbookPart) => {
+  if (mention) return `<a href="tg://user?id=${mention}">${escapeHtml(text)}</a>`;
+  return bold ? `<b>${escapeHtml(text)}</b>` : escapeHtml(text);
+};
+
 /**
- * Текст напоминания: `html` — боту, `text` — в окно подтверждения. С числовым
- * Telegram ID имя становится упоминанием, и человеку приходит уведомление.
+ * Напоминание: `html` — боту, `lines` — в окно подтверждения (пустая строка —
+ * отступ между абзацами). С числовым Telegram ID имя становится упоминанием,
+ * и человеку приходит уведомление.
  */
 export function medbookReminder(
   status: Pick<MedbookStatus, "kind" | "until">,
   name: string,
   telegramId: string | null,
   fines: MedbookFines,
-): { html: string; text: string } {
-  const fine = status.kind === "missing" ? fines.missing : fines.expiry;
-  const body = {
-    missing: "тебе нужно принести медкнижку.",
-    expired: `твоя медкнижка просрочена, срок истёк ${status.until}. Обнови её.`,
-    soon: `твоя медкнижка действует до ${status.until}. Обнови её заранее.`,
+): { html: string; lines: MedbookPart[][] } {
+  const until = { text: status.until ?? "", bold: true };
+  const { icon, title, body } = {
+    missing: {
+      icon: "🩺",
+      title: "Нет медкнижки",
+      body: [{ text: ", тебе нужно принести медкнижку." }],
+    },
+    expired: {
+      icon: "🚨",
+      title: "Медкнижка просрочена",
+      body: [{ text: ", срок твоей медкнижки истёк " }, until, { text: ". Обнови её." }],
+    },
+    soon: {
+      icon: "⏳",
+      title: "Медкнижка скоро закончится",
+      body: [{ text: ", твоя медкнижка действует до " }, until, { text: ". Обнови её заранее." }],
+    },
   }[status.kind];
-  const warning = fine
-    ? ` ${status.kind === "missing" ? "За её отсутствие" : "За просроченную медкнижку"} полагается штраф.`
-    : "";
-  const tail = `, напоминаем: ${body}${warning}`;
-  const who =
+  const who: MedbookPart =
     telegramId && /^\d+$/.test(telegramId)
-      ? `<a href="tg://user?id=${telegramId}">${escapeHtml(name)}</a>`
-      : `<b>${escapeHtml(name)}</b>`;
-  return { html: `🩺 ${who}${tail}`, text: `🩺 ${name}${tail}` };
+      ? { text: name, mention: telegramId }
+      : { text: name, bold: true };
+  const lines: MedbookPart[][] = [
+    [{ text: `${icon} ` }, { text: title, bold: true }],
+    [],
+    [who, ...body],
+  ];
+  if (status.kind === "missing" ? fines.missing : fines.expiry)
+    lines.push([], [
+      {
+        text: `⚠️ ${status.kind === "missing" ? "За её отсутствие" : "За просроченную медкнижку"} `,
+      },
+      { text: "полагается штраф", bold: true },
+      { text: "." },
+    ]);
+  return { html: lines.map((line) => line.map(partHtml).join("")).join("\n"), lines };
 }

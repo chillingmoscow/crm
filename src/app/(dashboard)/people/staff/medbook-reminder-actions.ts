@@ -107,16 +107,16 @@ async function prepare(userId: string) {
 export async function previewMedbookReminder(userId: string) {
   return actionResult(async () => {
     const { message, chatTitle, lastSent } = await prepare(userId);
-    return { text: message.text, chatTitle, lastSent };
+    return { ...message, chatTitle, lastSent };
   }, "Не удалось подготовить напоминание");
 }
 
-/** `shownText` только сверяется: в чат уходит текст, собранный сервером. */
-export async function sendMedbookReminder(userId: string, shownText: string) {
+/** `shownHtml` только сверяется: в чат уходит текст, собранный сервером. */
+export async function sendMedbookReminder(userId: string, shownHtml: string) {
   return actionResult(async () => {
     const { db, accountId, venueId, actorId, chatId, name, kind, message, chatTitle } =
       await prepare(userId);
-    if (message.text !== shownText)
+    if (message.html !== shownHtml)
       throw new Error("Текст напоминания изменился. Нажмите на отметку ещё раз");
     const bot = await loadTelegramBot(db, accountId);
     if (!bot) throw new Error("Подключите Telegram-бота в «Настройки → Интеграции»");

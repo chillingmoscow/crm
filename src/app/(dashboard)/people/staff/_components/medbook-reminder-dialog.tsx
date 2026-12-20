@@ -7,9 +7,17 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useExitValue } from "@/hooks/use-exit-value";
 import { deploySafe } from "@/lib/deploy/client";
+import type { MedbookPart } from "@/lib/people/medbook-status";
+import { cn } from "@/lib/utils";
 import { previewMedbookReminder, sendMedbookReminder } from "../medbook-reminder-actions";
 
-type Preview = { userId: string; text: string; chatTitle: string; lastSent: string | null };
+type Preview = {
+  userId: string;
+  html: string;
+  lines: MedbookPart[][];
+  chatTitle: string;
+  lastSent: string | null;
+};
 
 const loadPreview = deploySafe(previewMedbookReminder);
 const send = deploySafe(sendMedbookReminder);
@@ -42,7 +50,7 @@ export function useMedbookReminder() {
     if (!preview) return;
     setSending(true);
     try {
-      const result = await send(preview.userId, preview.text);
+      const result = await send(preview.userId, preview.html);
       if (result.ok) toast.success("Напоминание отправлено");
       else toast.error(result.error);
     } catch (error) {
@@ -60,10 +68,23 @@ export function useMedbookReminder() {
       onOpenChange={(next) => {
         if (!next) setPreview(null);
       }}
-      title={`Напомнить в чат «${shown?.chatTitle ?? ""}»?`}
+      title={`Напомнить в «${shown?.chatTitle ?? ""}»?`}
       description={
         <>
-          <span className="block rounded-lg bg-muted px-3 py-2 text-foreground">{shown?.text}</span>
+          <span className="block rounded-lg bg-muted px-3 py-2.5 text-foreground">
+            {shown?.lines.map((line, i) => (
+              <span key={i} className={cn("block", !line.length && "h-2")}>
+                {line.map((part, j) => (
+                  <span
+                    key={j}
+                    className={cn(part.bold && "font-semibold", part.mention && "font-medium text-brand")}
+                  >
+                    {part.text}
+                  </span>
+                ))}
+              </span>
+            ))}
+          </span>
           {shown?.lastSent && (
             <span className="mt-2 block">Уже напоминали {shown.lastSent}.</span>
           )}

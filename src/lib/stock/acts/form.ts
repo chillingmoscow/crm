@@ -127,12 +127,28 @@ export const NO_TECH_CARD_TEXT = "У позиции нет техкарты в Q
 export const PREVIEW_PENDING_TEXT = "Считаем состав…";
 export const PREVIEW_UNAVAILABLE_TEXT =
   "Состав не загрузился — Quick Resto посчитает его сам; проведёт ответственный после проверки";
+/** Сколько ждать расчёта состава: дальше — «не загрузился», отправить можно. */
+export const PREVIEW_TIMEOUT_MS = 20_000;
+export const PREVIEW_TIMEOUT_TEXT = "Quick Resto не ответил вовремя";
+
+/**
+ * Почему строку приготовления нельзя отправить: нет техкарты, позиция не связана с Quick
+ * Resto (нет её id в каталоге) или её нельзя приготовить (не полуфабрикат и не порционное
+ * блюдо, в архиве).
+ */
+export type CookingLineIssue = "noTechCard" | "notLinked" | "notCookable";
+export const COOKING_ISSUE_TEXT: Record<CookingLineIssue, string> = {
+  noTechCard: NO_TECH_CARD_TEXT,
+  notLinked: "Позиция не связана с Quick Resto",
+  notCookable: "Позицию нельзя приготовить",
+};
 
 /**
  * Почему нельзя отправить: текст под кнопкой («Позиция 2: приложите фото») или null.
  * Пустая строка без позиции в конце списка не мешает, если есть хотя бы одна заполненная.
- * Приготовление ждёт состава по текущему вводу (`preview`): позицию без техкарты отправить
- * нельзя, а если Quick Resto состав не отдал — можно, его посчитает Quick Resto.
+ * Приготовление ждёт состава по текущему вводу (`preview`): строку с отказом (нет техкарты,
+ * не связана с Quick Resto, нельзя приготовить) отправить нельзя, отказ расчёта целиком
+ * («Нет доступа…») — тоже; а если Quick Resto состав не отдал — можно, его посчитает Quick Resto.
  */
 export function submitBlocker(
   form: ActForm,
@@ -154,8 +170,10 @@ export function submitBlocker(
   const current = currentCookingPreview(form, preview);
   if (!current) return PREVIEW_PENDING_TEXT;
   if (current.kind === "unavailable") return null;
+  if (current.kind === "refused") return current.reason;
   for (const line of lines) {
-    if (current.lines[line.key]?.noTechCard) return numbered(line, NO_TECH_CARD_TEXT);
+    const issue = current.lines[line.key]?.issue;
+    if (issue) return numbered(line, COOKING_ISSUE_TEXT[issue]);
   }
   return null;
 }
@@ -171,15 +189,18 @@ export type CookingComponentView = {
   /** Остаток на складе сейчас; null — Quick Resto не отдал. */
   storeQuantity: number | null;
 };
-export type CookingLinePreview = { noTechCard: boolean; components: CookingComponentView[] };
+export type CookingLinePreview = { issue: CookingLineIssue | null; components: CookingComponentView[] };
 /**
  * Посчитанный состав и ввод, для которого он посчитан (`sig`). Строки — по ключу строки
  * формы: ответ сервера идёт по порядку отправленных строк (одна позиция может стоять в
- * двух строках), ключи кладёт форма.
+ * двух строках), ключи кладёт форма. `unavailable` — Quick Resto не ответил (отправить
+ * можно), `refused` — расчёт отклонён по вводу или правам (текст показывается, отправить
+ * нельзя).
  */
 export type CookingPreviewState =
   | { kind: "ready"; sig: string; lines: Record<string, CookingLinePreview> }
-  | { kind: "unavailable"; sig: string; reason: string };
+  | { kind: "unavailable"; sig: string; reason: string }
+  | { kind: "refused"; sig: string; reason: string };
 
 /**
  * Что отправить на расчёт состава: строки с позицией и верным количеством, в порядке формы.
@@ -206,6 +227,20 @@ export function currentCookingPreview(form: ActForm, preview: CookingPreviewStat
   if (!preview) return null;
   const { sig } = cookingPreviewRequest(form);
   return sig && preview.sig === sig ? preview : null;
+}
+
+/**
+ * Количество компонента с единицей: расход по техкарте бывает в десятитысячных («0,0004 кг»),
+ * поэтому до 5 знаков (как считает Quick Resto), лишние нули отбрасываются. Меньше
+ * 0,00001 — «< 0,00001», не «0».
+ */
+export function formatComponentQuantity(value: number | null | undefined, unitName: string | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const unit = unitName ?? "ед.";
+  const format = (n: number) =>
+    new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 5 }).format(n);
+  if (value !== 0 && Math.abs(value) < 0.000005) return `${value < 0 ? "-" : ""}< ${format(0.00001)} ${unit}`;
+  return `${format(value)} ${unit}`;
 }
 
 /** Компонента на складе меньше, чем спишется. */

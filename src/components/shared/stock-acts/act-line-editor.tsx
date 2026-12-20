@@ -10,11 +10,11 @@ import { fileLabelFocusClass } from "@/components/ui/field-styles";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
-import { formatInventoryQuantity } from "@/lib/format/amount";
 import {
   componentShort,
+  COOKING_ISSUE_TEXT,
+  formatComponentQuantity,
   MAX_PHOTOS_PER_LINE,
-  NO_TECH_CARD_TEXT,
   PREVIEW_PENDING_TEXT,
   quantityHint,
   type ActFormLine,
@@ -38,6 +38,7 @@ export function ActLineEditor({
   line,
   venueId,
   composition,
+  onRecompute,
   reasons,
   reasonsLoading,
   uploading,
@@ -54,6 +55,8 @@ export function ActLineEditor({
   venueId: string;
   /** Состав приготовления по техкарте: посчитан, считается (`pending`) или нечего показать. */
   composition: CookingLinePreview | "pending" | null;
+  /** Посчитать состав заново (после отказа строки: техкарту могли поправить). */
+  onRecompute: () => void;
   reasons: ActFormReason[];
   reasonsLoading: boolean;
   /** Сколько фото строки сейчас загружается. */
@@ -151,7 +154,7 @@ export function ActLineEditor({
       </Field>
 
       {cooking ? (
-        composition && <CookingComposition composition={composition} />
+        composition && <CookingComposition composition={composition} disabled={disabled} onRecompute={onRecompute} />
       ) : (
         <>
           <Field
@@ -261,8 +264,18 @@ export function ActLineEditor({
 /**
  * «Спишется по техкарте:» — компоненты с количеством в своей единице. Если на складе меньше,
  * чем спишется, у компонента жёлтая пометка с остатком: отправить и провести это не мешает.
+ * Отказ строки (нет техкарты, не связана с Quick Resto, нельзя приготовить) — красным, с
+ * «Пересчитать»: техкарту или номенклатуру могли поправить, пока форма открыта.
  */
-function CookingComposition({ composition }: { composition: CookingLinePreview | "pending" }) {
+function CookingComposition({
+  composition,
+  disabled,
+  onRecompute,
+}: {
+  composition: CookingLinePreview | "pending";
+  disabled: boolean;
+  onRecompute: () => void;
+}) {
   if (composition === "pending")
     return (
       <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
@@ -270,12 +283,22 @@ function CookingComposition({ composition }: { composition: CookingLinePreview |
         {PREVIEW_PENDING_TEXT}
       </p>
     );
-  if (composition.noTechCard)
+  if (composition.issue)
     return (
-      <p role="alert" className="flex items-start gap-2 text-[13px] text-destructive">
+      <div role="alert" className="flex items-start gap-2 text-[13px] text-destructive">
         <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-        {NO_TECH_CARD_TEXT}
-      </p>
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span>{COOKING_ISSUE_TEXT[composition.issue]}</span>
+          <button
+            type="button"
+            className="text-brand hover:underline disabled:opacity-50"
+            disabled={disabled}
+            onClick={onRecompute}
+          >
+            Пересчитать
+          </button>
+        </p>
+      </div>
     );
   return (
     <div className="space-y-2 rounded-lg border p-3">
@@ -287,11 +310,11 @@ function CookingComposition({ composition }: { composition: CookingLinePreview |
             <li key={`${c.name}-${i}`} className="flex min-w-0 items-start justify-between gap-3 text-sm">
               <span className="min-w-0 break-words">{c.name}</span>
               <span className="shrink-0 text-right tabular-nums">
-                {formatInventoryQuantity(c.quantity, c.unitName)}
+                {formatComponentQuantity(c.quantity, c.unitName)}
                 {short && (
                   <span className="flex items-center justify-end gap-1 text-[13px] text-amber-700 dark:text-amber-400">
                     <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
-                    на складе {formatInventoryQuantity(c.storeQuantity, c.unitName)}
+                    на складе {formatComponentQuantity(c.storeQuantity, c.unitName)}
                   </span>
                 )}
               </span>

@@ -25,7 +25,6 @@ import { ProductPhoto } from "./product-picker";
 const deleteStockAct = deploySafe(deleteStockActRaw);
 const retrySendStockAct = deploySafe(retrySendStockActRaw);
 
-
 /**
  * «Мои акты»: свои акты за 30 дней, новые сверху, со статусом. Пока акт не проведён, его
  * можно изменить или удалить (удаление убирает и черновик в Quick Resto); неотправленный —

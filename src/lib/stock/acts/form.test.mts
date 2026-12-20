@@ -14,6 +14,7 @@ import {
   readFormDraft,
   setupBlocker,
   submitBlocker,
+  formatComponentQuantity,
   toSaveLines,
   type ActForm,
   type ActFormLine,
@@ -193,7 +194,7 @@ test("приготовление: без техкарты отправить н�
   const ready = (noTechCard: boolean) => ({
     kind: "ready" as const,
     sig,
-    lines: { a: { noTechCard, components: [] } },
+    lines: { a: { issue: noTechCard ? ("noTechCard" as const) : null, components: [] } },
   });
   assert.equal(submitBlocker(f, [], ready(true)), "У позиции нет техкарты в Quick Resto");
   assert.equal(submitBlocker(f, [], ready(false)), null);
@@ -208,7 +209,7 @@ test("приготовление: без техкарты отправить н�
     submitBlocker(two, [], {
       kind: "ready",
       sig: sig2,
-      lines: { a: { noTechCard: false, components: [] }, b: { noTechCard: true, components: [] } },
+      lines: { a: { issue: null, components: [] }, b: { issue: "noTechCard", components: [] } },
     }),
     "Позиция 2: у позиции нет техкарты в Quick Resto",
   );
@@ -232,4 +233,26 @@ test("черновик: вид сохраняется, старый чернов
   const dirty = readFormDraft({ ...ok, lines: [{ ...cooked(), reasonExternalId: 2, myFault: true }] });
   assert.equal(dirty?.lines[0].reasonExternalId, null);
   assert.equal(dirty?.lines[0].myFault, false);
+});
+
+test("финальное ревью II п. 5: отказ расчёта и отказ строки блокируют отправку своим текстом", () => {
+  const f = cookingForm([cooked({ key: "a" })]);
+  const { sig } = cookingPreviewRequest(f);
+  assert.equal(submitBlocker(f, [], { kind: "refused", sig, reason: "Нет доступа к актам" }), "Нет доступа к актам");
+  const line = (issue: "notLinked" | "notCookable") => ({ kind: "ready" as const, sig, lines: { a: { issue, components: [] } } });
+  assert.equal(submitBlocker(f, [], line("notLinked")), "Позиция не связана с Quick Resto");
+  assert.equal(submitBlocker(f, [], line("notCookable")), "Позицию нельзя приготовить");
+  // Quick Resto не ответил — отправить можно.
+  assert.equal(submitBlocker(f, [], { kind: "unavailable", sig, reason: "Quick Resto не ответил вовремя" }), null);
+});
+
+test("финальное ревью II п. 6: расход компонента — до 5 знаков, малое не превращается в 0", () => {
+  assert.equal(formatComponentQuantity(0.0004, "кг"), "0,0004 кг");
+  assert.equal(formatComponentQuantity(0.00778, "кг"), "0,00778 кг");
+  assert.equal(formatComponentQuantity(0.35, "л"), "0,35 л");
+  assert.equal(formatComponentQuantity(2, null), "2 ед.");
+  assert.equal(formatComponentQuantity(0, "кг"), "0 кг");
+  assert.equal(formatComponentQuantity(0.000001, "кг"), "< 0,00001 кг");
+  assert.equal(formatComponentQuantity(-0.00278, "кг"), "-0,00278 кг");
+  assert.equal(formatComponentQuantity(null, "кг"), "—");
 });

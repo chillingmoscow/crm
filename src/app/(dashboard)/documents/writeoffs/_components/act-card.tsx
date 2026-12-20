@@ -23,7 +23,7 @@ import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
-import { actKindLabel, actStatusView } from "@/lib/stock/acts/form";
+import { actKindLabel, actStatusView, formatComponentQuantity } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import type { PayerPool } from "@/lib/stock/acts/ports";
 import { cn } from "@/lib/utils";
@@ -113,7 +113,7 @@ export function ActCard({
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
   const components = stock.kind === "ready" ? (stock.components ?? []) : [];
   const shortages = isCooking
-    ? components.filter((c) => c.after < 0)
+    ? components.filter((c) => c.after !== null && c.after < 0)
     : card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
 
   // «Кто платит»: выбор ответственного; без выбора — подсказка по причине или «по моей вине».
@@ -182,17 +182,20 @@ export function ActCard({
           await onChanged();
           throw e;
         }
-        // Единица берётся из того же списка, что дал название: у приготовления нехватка —
-        // по составу (единицы в `components`), у списания — по позициям акта. Нет единицы — без неё.
-        const unitOf = new Map<string, string | null>(
-          isCooking
-            ? (stock.kind === "ready" ? (stock.components ?? []) : []).map((c) => [c.name, c.unitName])
-            : card.lines.map((l) => [l.name, l.unitName]),
-        );
+        // У приготовления нехватка — по компонентам, единица приходит вместе с ней (`unitName`;
+        // расход мелкий — до 5 знаков); у списания — по позициям акта, единица — из его строк.
+        const unitOf = new Map<string, string | null>(card.lines.map((l) => [l.name, l.unitName]));
         if (r.shortages.length)
           toast.warning("Акт проведён. На складе не хватало", {
             description: r.shortages
-              .map((s) => `${s.name}: станет ${formatInventoryQuantity(s.after, unitOf.get(s.name) ?? null)}`)
+              .map(
+                (s) =>
+                  `${s.name}: станет ${
+                    s.unitName !== undefined
+                      ? formatComponentQuantity(s.after, s.unitName)
+                      : formatInventoryQuantity(s.after, unitOf.get(s.name) ?? null)
+                  }`,
+              )
               .join("; "),
           });
         else toast.success("Акт проведён");
@@ -459,24 +462,37 @@ export function ActCard({
           )}
         </DrawerSection>
 
-        {isCooking && !posted && stock.kind === "ready" && components.length > 0 && (
+        {isCooking && !posted && stock.kind === "ready" && (
           <DrawerSection title="Спишется по техкарте">
-            <ul className="divide-y">
-              {components.map((c, i) => (
-                <li key={`${c.name}:${i}`} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
-                  <p className="break-words text-sm font-medium">{c.name}</p>
-                  <p
-                    className={cn(
-                      "text-[13px] tabular-nums",
-                      c.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+            {components.length === 0 ? (
+              <p role="note" className={warningClass}>
+                Состав не найден — проверьте техкарту в Quick Resto
+              </p>
+            ) : (
+              <ul className="divide-y">
+                {components.map((c, i) => (
+                  <li key={`${c.name}:${i}`} className="flex min-w-0 flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+                    <p className="break-words text-sm font-medium">{c.name}</p>
+                    {c.before === null || c.after === null ? (
+                      // Остаток Quick Resto не отдал: только расход.
+                      <p className="text-[13px] tabular-nums text-muted-foreground">
+                        Спишется {formatComponentQuantity(c.quantity, c.unitName)}
+                      </p>
+                    ) : (
+                      <p
+                        className={cn(
+                          "text-[13px] tabular-nums",
+                          c.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                        )}
+                      >
+                        На складе {formatComponentQuantity(c.before, c.unitName)} → станет{" "}
+                        {formatComponentQuantity(c.after, c.unitName)}
+                      </p>
                     )}
-                  >
-                    На складе {formatInventoryQuantity(c.before, c.unitName)} → станет{" "}
-                    {formatInventoryQuantity(c.after, c.unitName)}
-                  </p>
-                </li>
-              ))}
-            </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
           </DrawerSection>
         )}
 

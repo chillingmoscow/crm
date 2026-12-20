@@ -26,7 +26,8 @@ import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/po
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
-import { cookingComponents } from "@/lib/stock/acts/cooking";
+import { cookingComponents, parseRouteCardRows, type RouteCardRow } from "@/lib/stock/acts/cooking";
+import type { CookingLineIssue } from "@/lib/stock/acts/form";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
 import { isActProduct, isCookingProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
 import {
@@ -46,10 +47,20 @@ export type StockActStock =
   | {
       kind: "ready";
       lines: StockLevel[];
-      /** Только у приготовления: расход по составу — «на складе сейчас → станет». */
-      components?: Array<{ name: string; unitName: string | null; before: number; after: number }>;
+      /**
+       * Только у приготовления: расход по составу (`quantity`) и «на складе сейчас → станет»;
+       * `before`/`after` — null, если Quick Resto не отдал остаток компонента.
+       */
+      components?: StockActComponent[];
     }
   | { kind: "unavailable"; reason: string };
+export type StockActComponent = {
+  name: string;
+  unitName: string | null;
+  quantity: number;
+  before: number | null;
+  after: number | null;
+};
 export type ActProductOption = {
   id: string;
   name: string;
@@ -512,15 +523,16 @@ export async function loadStockActStock(actId: string) {
 }
 
 /**
- * Расход приготовления по документам: на складе сейчас (`storeQuantity` до проведения) и
- * что останется. Одна позиция в нескольких документах одного склада — одна строка, расход
- * суммируется; на разных складах — отдельные строки с названием склада.
+ * Расход приготовления по документам: сколько спишется, на складе сейчас (`storeQuantity`
+ * до проведения) и что останется. Одна позиция в нескольких документах одного склада — одна
+ * строка, расход суммируется; на разных складах — отдельные строки с названием склада.
+ * Компонент без остатка в ответе Quick Resto не прячется: у него только расход.
  */
 function cookingLevels(
   stores: Map<number, string>,
   docs: Array<{ storeExternalId: number }>,
   read: Array<{ components?: Array<{ componentId: number; name: string; unitName: string | null; quantity: number; storeQuantity: number | null }> | null }>,
-): Array<{ name: string; unitName: string | null; before: number; after: number }> {
+): StockActComponent[] {
   const round = (n: number) => Math.round(n * 1e6) / 1e6;
   const rows = new Map<string, { storeId: number; componentId: number; name: string; unitName: string | null; before: number | null; spent: number }>();
   docs.forEach((d, i) => {
@@ -541,18 +553,16 @@ function cookingLevels(
   });
   const storesOf = new Map<number, Set<number>>();
   for (const r of rows.values()) storesOf.set(r.componentId, (storesOf.get(r.componentId) ?? new Set()).add(r.storeId));
-  return [...rows.values()]
-    .filter((r) => r.before !== null)
-    .map((r) => {
-      const where = (storesOf.get(r.componentId)?.size ?? 0) > 1 ? stores.get(r.storeId) : undefined;
-      const before = r.before as number;
-      return {
-        name: where ? `${r.name} (${where})` : r.name,
-        unitName: r.unitName,
-        before: round(before),
-        after: round(before - r.spent),
-      };
-    });
+  return [...rows.values()].map((r) => {
+    const where = (storesOf.get(r.componentId)?.size ?? 0) > 1 ? stores.get(r.storeId) : undefined;
+    return {
+      name: where ? `${r.name} (${where})` : r.name,
+      unitName: r.unitName,
+      quantity: round(r.spent),
+      before: r.before === null ? null : round(r.before),
+      after: r.before === null ? null : round(r.before - r.spent),
+    };
+  });
 }
 
 /** Свои акты за последние 30 дней, новые сверху. */
@@ -716,8 +726,8 @@ const previewSchema = z
 
 export type CookingPreviewLine = {
   productId: string;
-  /** Техкарты в Quick Resto нет: приготовить нельзя. */
-  noTechCard: boolean;
+  /** Почему строку нельзя отправить (нет техкарты, не связана с Quick Resto, нельзя приготовить); null — можно. */
+  issue: CookingLineIssue | null;
   components: Array<{ name: string; unitName: string | null; quantity: number; storeQuantity: number | null }>;
 };
 export type CookingPreview =
@@ -726,7 +736,10 @@ export type CookingPreview =
 
 /**
  * Что израсходуется на приготовление: состав по техкарте Quick Resto и остаток каждого
- * компонента на складе сейчас. Ничего не сохраняет; без связи с Quick Resto — `unavailable`.
+ * компонента на складе сейчас. Ничего не сохраняет. Отказ по вводу или правам — ошибка
+ * (форма покажет текст и не даст отправить); позиция, которую нельзя приготовить или которая
+ * не связана с Quick Resto, — отказ своей строки; без связи с Quick Resto — `unavailable`
+ * (отправить можно, расход посчитает Quick Resto).
  */
 export async function previewCooking(
   venueId: string,
@@ -753,42 +766,52 @@ export async function previewCooking(
         "id,kind,external_id,measure_unit_name,class_name:raw_payload->>className,selling_type:raw_payload->>sellingType",
       )
       .eq("account_id", s.accountId)
+      .is("archived_at", null)
       .in("id", ids);
     if (found.error) throw new Error("Не удалось рассчитать состав");
     const byId = new Map((found.data ?? []).map((p) => [p.id, p]));
+    const issues = new Map<string, CookingLineIssue>();
+    const linked = new Map<string, { className: string; externalId: number }>();
     for (const id of ids) {
       const p = byId.get(id);
-      if (!p || !isCookingProduct({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type })) throw new Error("Позицию нельзя приготовить");
-    }
-    try {
-      const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
-      const port = deps.portFor("cooking");
-      const cards = new Map<string, Awaited<ReturnType<typeof port.routeCard>>>();
-      await runWithConcurrency(ids, 4, async (id) => {
-        const p = byId.get(id)!;
-        const externalId = p.external_id === null ? NaN : Number(p.external_id);
-        const className = productClassOf({
-          productPayload: p.class_name ? { className: p.class_name } : null,
-          productKind: p.kind,
-        });
-        cards.set(
-          id,
-          !Number.isFinite(externalId) || !className ? [] : await port.routeCard(className, externalId),
-        );
+      if (!p || !isCookingProduct({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type })) {
+        issues.set(id, "notCookable");
+        continue;
+      }
+      const externalId = p.external_id === null ? NaN : Number(p.external_id);
+      const className = productClassOf({
+        productPayload: p.class_name ? { className: p.class_name } : null,
+        productKind: p.kind,
       });
+      if (!Number.isFinite(externalId) || !className) issues.set(id, "notLinked");
+      else linked.set(id, { className, externalId });
+    }
+    // Сбой Quick Resto и техкарта, которую не разобрать (расход не посчитать), — `unavailable`.
+    try {
+      const cards = new Map<string, RouteCardRow[]>();
+      if (linked.size > 0) {
+        const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
+        const port = deps.portFor("cooking");
+        await runWithConcurrency([...linked], 4, async ([id, p]) => {
+          cards.set(id, parseRouteCardRows(await port.routeCard(p.className, p.externalId)));
+        });
+      }
       return {
         kind: "ready",
         lines: input.map((l) => {
           const rows = cards.get(l.productId) ?? [];
+          const issue = issues.get(l.productId) ?? (rows.length === 0 ? "noTechCard" : null);
           return {
             productId: l.productId,
-            noTechCard: rows.length === 0,
-            components: cookingComponents(rows, l.quantity).map((c) => ({
-              name: c.name,
-              unitName: c.unitName,
-              quantity: c.quantity,
-              storeQuantity: c.storeQuantity,
-            })),
+            issue,
+            components: issue
+              ? []
+              : cookingComponents(rows, l.quantity).map((c) => ({
+                  name: c.name,
+                  unitName: c.unitName,
+                  quantity: c.quantity,
+                  storeQuantity: c.storeQuantity,
+                })),
           };
         }),
       };

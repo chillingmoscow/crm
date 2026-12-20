@@ -26,6 +26,8 @@ import {
   MAX_COMMENT,
   MAX_LINES,
   meaningfulLines,
+  PREVIEW_TIMEOUT_MS,
+  PREVIEW_TIMEOUT_TEXT,
   PREVIEW_UNAVAILABLE_TEXT,
   quantityText,
   readFormDraft,
@@ -141,7 +143,11 @@ export function useStockActSheet({
   }, [open, reasons.kind, loadReasons]);
 
   // Состав приготовления: через паузу после последней правки позиции или количества.
-  // Ответ идёт по порядку отправленных строк и раскладывается по их ключам.
+  // Ответ идёт по порядку отправленных строк и раскладывается по их ключам. Отказ действия
+  // (ввод, права) — `refused`: текст виден, отправить нельзя; сбой сети или Quick Resto и
+  // ответ дольше `PREVIEW_TIMEOUT_MS` — `unavailable`: отправить можно. Открытие формы и
+  // «Пересчитать» сбрасывают посчитанное (`setPreview(null)`) — состав считается заново:
+  // техкарту могли поправить, пока форма была закрыта.
   const [preview, setPreview] = useState<CookingPreviewState | null>(null);
   const request = form?.kind === "cooking" ? cookingPreviewRequest(form) : null;
   const previewSig = open && request ? request.sig : "";
@@ -152,36 +158,48 @@ export function useStockActSheet({
   });
   useEffect(() => {
     if (!previewSig || doneSig === previewSig) return;
+    let settled = false;
+    let timeout: number | undefined;
+    const finish = (next: CookingPreviewState) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      if (requestRef.current?.sig === next.sig) setPreview(next);
+    };
     const timer = window.setTimeout(() => {
       const sent = requestRef.current;
       if (!sent || sent.sig !== previewSig) return;
-      previewCooking(venueId, sent.lines)
-        .then(unwrapAction)
-        .then((r): CookingPreviewState =>
-          r.kind === "ready"
-            ? {
-                kind: "ready",
-                sig: sent.sig,
-                lines: Object.fromEntries(
-                  sent.keys.map((key, i) => [
-                    key,
-                    { noTechCard: r.lines[i]?.noTechCard ?? false, components: r.lines[i]?.components ?? [] },
-                  ]),
-                ),
-              }
-            : { kind: "unavailable", sig: sent.sig, reason: r.reason },
-        )
-        .catch((e: unknown): CookingPreviewState => ({
-          kind: "unavailable",
-          sig: sent.sig,
-          reason: e instanceof Error ? e.message : PREVIEW_UNAVAILABLE_TEXT,
-        }))
-        .then((next) => {
-          if (requestRef.current?.sig === next.sig) setPreview(next);
-        });
+      const unavailable = (reason: string): CookingPreviewState => ({ kind: "unavailable", sig: sent.sig, reason });
+      timeout = window.setTimeout(() => finish(unavailable(PREVIEW_TIMEOUT_TEXT)), PREVIEW_TIMEOUT_MS);
+      previewCooking(venueId, sent.lines).then(
+        (result) => {
+          if (!result.ok) return finish({ kind: "refused", sig: sent.sig, reason: result.error });
+          const r = result.data;
+          finish(
+            r.kind === "ready"
+              ? {
+                  kind: "ready",
+                  sig: sent.sig,
+                  lines: Object.fromEntries(
+                    sent.keys.map((key, i) => [
+                      key,
+                      { issue: r.lines[i]?.issue ?? null, components: r.lines[i]?.components ?? [] },
+                    ]),
+                  ),
+                }
+              : unavailable(r.reason),
+          );
+        },
+        () => finish(unavailable(PREVIEW_UNAVAILABLE_TEXT)),
+      );
     }, PREVIEW_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return () => {
+      settled = true;
+      window.clearTimeout(timer);
+      window.clearTimeout(timeout);
+    };
   }, [previewSig, doneSig, venueId]);
+  const recompute = useCallback(() => setPreview(null), []);
 
   // Окно было открыто, когда приложение обновилось: открываем снова с введённым и тем же
   // ключом запроса.
@@ -193,6 +211,7 @@ export function useStockActSheet({
     if (!draft) return;
     setForm(draft);
     setBase(draft.actId ? draft : null);
+    setPreview(null);
     setOpenedAt(new Date().toISOString());
     setRestoredNote(true);
     setError(null);
@@ -203,6 +222,7 @@ export function useStockActSheet({
     setError(null);
     setRestoredNote(false);
     setPhotoErrors({});
+    setPreview(null);
     setOpenedAt(new Date().toISOString());
   };
 
@@ -294,6 +314,15 @@ export function useStockActSheet({
   // Состав не загрузился: отправить можно, Quick Resto посчитает его сам.
   const previewNote =
     shownPreview?.kind === "unavailable" && !blocker && !notConfigured ? PREVIEW_UNAVAILABLE_TEXT : null;
+  // «Пересчитать» у подписи под кнопкой — когда она про состав целиком (не загрузился, отклонён).
+  const previewRetry =
+    !error &&
+    !busy &&
+    (previewNote !== null || (shownPreview?.kind === "refused" && blocker === shownPreview.reason)) ? (
+      <button type="button" className="text-[13px] text-brand hover:underline" onClick={recompute}>
+        Пересчитать
+      </button>
+    ) : null;
 
   async function submit() {
     if (!form || busyRef.current || blocker) return;
@@ -413,9 +442,15 @@ export function useStockActSheet({
             {error ? (
               <p role="alert" className="text-xs text-destructive">{error}</p>
             ) : blocker && !notConfigured ? (
-              <p className="text-xs text-muted-foreground">{blocker}</p>
+              <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                <span>{blocker}</span>
+                {previewRetry}
+              </p>
             ) : previewNote ? (
-              <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{previewNote}</p>
+              <p role="status" className="flex flex-wrap items-center gap-x-2 text-xs text-amber-700 dark:text-amber-400">
+                <span>{previewNote}</span>
+                {previewRetry}
+              </p>
             ) : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" disabled={busy} onClick={close}>
@@ -489,6 +524,7 @@ export function useStockActSheet({
                               : null
                           : null
                       }
+                      onRecompute={recompute}
                       reasons={reasonList}
                       reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
                       uploading={uploading[line.key] ?? 0}

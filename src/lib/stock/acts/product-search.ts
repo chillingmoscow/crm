@@ -50,3 +50,8 @@ export function isActProduct(row: Candidate): boolean {
   if (row.kind !== "dish") return false;
   return row.sellingType === "WHOLE" && /порци/i.test(row.unit ?? "");
 }
+
+/** Что можно готовить: только полуфабрикат и блюдо (порционное, как в списании). */
+export function isCookingProduct(row: Candidate): boolean {
+  return row.kind !== "ingredient" && isActProduct(row);
+}

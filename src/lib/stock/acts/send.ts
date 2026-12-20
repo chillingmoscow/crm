@@ -183,7 +183,7 @@ export function qrReason(
 }
 
 /** Класс товара строки в Quick Resto: из объекта каталога, иначе по виду позиции. */
-export function productClassOf(line: ActLineRow): string | null {
+export function productClassOf(line: Pick<ActLineRow, "productPayload" | "productKind">): string | null {
   const payload = line.productPayload;
   if (isObject(payload) && typeof payload.className === "string") return payload.className;
   return PRODUCT_CLASS_BY_KIND[line.productKind] ?? null;

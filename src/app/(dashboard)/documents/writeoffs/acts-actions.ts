@@ -184,6 +184,7 @@ export async function retrySendStockAct(actId: string) {
   return actionResult(async () => {
     uuid.parse(actId);
     const s = await scope();
+    if (!canCreate(s) && !canPost(s)) throw new Error("Нет права оформлять акты");
     // Чтение идёт под RLS: видит автор и тот, кто проводит.
     const row = await s.db
       .from<{ id: string; status: string }>("stock_acts")

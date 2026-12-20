@@ -104,8 +104,11 @@ import { unwrapAction } from "@/lib/actions/result";
 
 type WriteoffsTab = "journal" | "pending" | "mine";
 type PendingActs = { count: number; oldestAt: string | null };
-/** Статусы, которые считает плашка (как `stock_acts_pending`): «Проводится» — уже в работе. */
-const PENDING_STATUSES = new Set(["saved", "send_failed", "send_unknown", "pending"]);
+/**
+ * Статусы, которые считает плашка (как `stock_acts_pending`): и «Проводится» — проведение,
+ * прерванное сбоем Quick Resto, не закончено, пока его не повторят или не доведёт сверка.
+ */
+const PENDING_STATUSES = new Set(["saved", "send_failed", "send_unknown", "pending", "posting"]);
 type MyActsState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
 
 const definitions = [

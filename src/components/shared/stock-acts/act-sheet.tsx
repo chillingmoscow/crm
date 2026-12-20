@@ -23,12 +23,13 @@ import {
   MAX_LINES,
   quantityText,
   readFormDraft,
+  setupBlocker,
   submitBlocker,
   toSaveLines,
   type ActForm,
   type ActFormLine,
   type ActFormPhoto,
-  type ActFormReason,
+  type ActFormSetup,
 } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import {
@@ -79,12 +80,12 @@ const sameForm = (a: ActForm | null, b: ActForm | null) =>
  */
 export function useStockActSheet({
   venueId,
-  initialReasons,
+  initialSetup,
   onSaved,
 }: {
   venueId: string;
-  /** Причины, уже загруженные страницей; иначе загрузятся при первом открытии. */
-  initialReasons?: ActFormReason[];
+  /** Причины и склад, уже загруженные страницей; иначе загрузятся при первом открытии. */
+  initialSetup?: ActFormSetup;
   onSaved?: (saved: StockActSaved) => Promise<unknown> | void;
 }): { openNew: () => void; openEdit: (card: StockActCard) => void; sheet: ReactNode } {
   const [open, setOpen] = useState(false);
@@ -99,8 +100,8 @@ export function useStockActSheet({
   const [uploading, setUploading] = useState<Record<string, number>>({});
   const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<
-    { kind: "ready"; list: ActFormReason[] } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "idle" }
-  >(initialReasons ? { kind: "ready", list: initialReasons } : { kind: "idle" });
+    { kind: "ready"; setup: ActFormSetup } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "idle" }
+  >(initialSetup ? { kind: "ready", setup: initialSetup } : { kind: "idle" });
   const { confirm, dialog: confirmDialog } = useConfirm();
   const editing = !!form?.actId;
   const dirtyEdit = editing && !sameForm(form, base);
@@ -116,7 +117,7 @@ export function useStockActSheet({
     setReasons({ kind: "loading" });
     loadActFormOptions(venueId)
       .then(unwrapAction)
-      .then((r) => setReasons({ kind: "ready", list: r.reasons }))
+      .then((r) => setReasons({ kind: "ready", setup: { reasons: r.reasons, storeConfigured: r.storeConfigured } }))
       .catch((e: unknown) =>
         setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
       );
@@ -210,17 +211,21 @@ export function useStockActSheet({
     }
   }
 
-  const reasonList = reasons.kind === "ready" ? reasons.list : [];
+  const reasonList = reasons.kind === "ready" ? reasons.setup.reasons : [];
+  // Нет склада или причин: позиции не показываем вовсе — заполненное всё равно не сохранится.
+  const notConfigured = reasons.kind === "ready" ? setupBlocker(reasons.setup) : null;
   const uploadingTotal = Object.values(uploading).reduce((a, b) => a + b, 0);
   const blocker = !form
     ? null
-    : uploadingTotal > 0
-      ? "Дождитесь загрузки фото"
-      : reasons.kind !== "ready"
-        ? reasons.kind === "error"
-          ? "Не загрузились причины списания"
-          : "Загружаем причины списания"
-        : submitBlocker(form, reasonList);
+    : notConfigured
+      ? notConfigured
+      : uploadingTotal > 0
+        ? "Дождитесь загрузки фото"
+        : reasons.kind !== "ready"
+          ? reasons.kind === "error"
+            ? "Не загрузились причины списания"
+            : "Загружаем причины списания"
+          : submitBlocker(form, reasonList);
 
   async function submit() {
     if (!form || busyRef.current || blocker) return;
@@ -291,7 +296,7 @@ export function useStockActSheet({
         title={title}
         description={description}
         headerActions={
-          !editing && form && formHasInput(form) ? (
+          !editing && !notConfigured && form && formHasInput(form) ? (
             <Button
               type="button"
               variant="ghost"
@@ -310,7 +315,7 @@ export function useStockActSheet({
           <div className="flex w-full flex-col gap-3">
             {error ? (
               <p role="alert" className="text-xs text-destructive">{error}</p>
-            ) : blocker ? (
+            ) : blocker && !notConfigured ? (
               <p className="text-xs text-muted-foreground">{blocker}</p>
             ) : null}
             <div className="flex justify-end gap-2">
@@ -337,9 +342,9 @@ export function useStockActSheet({
                 {RESTORED_TEXT}
               </p>
             )}
-            {reasons.kind === "ready" && reasons.list.length === 0 && (
+            {notConfigured && (
               <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-                Нет причин списания для формы. Обратитесь к управляющему
+                {notConfigured}
               </p>
             )}
             {reasons.kind === "error" && (
@@ -350,52 +355,56 @@ export function useStockActSheet({
                 </Button>
               </div>
             )}
-            <div className="divide-y divide-border">
-              {shownLines.map((line, i) => (
-                <ActLineEditor
-                  key={line.key}
-                  index={i}
-                  line={line}
-                  venueId={venueId}
-                  reasons={reasonList}
-                  reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
-                  uploading={uploading[line.key] ?? 0}
-                  photoError={photoErrors[line.key] || null}
-                  disabled={busy}
-                  canRemove={shownLines.length > 1}
-                  onChange={(next) => updateLine(line.key, next)}
-                  onRemove={() =>
-                    setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
-                  }
-                  onAddPhotos={(files) => void addPhotos(line.key, files)}
-                />
-              ))}
-            </div>
-            {canAddLine && (
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full"
-                disabled={busy}
-                onClick={() => setForm((f) => (f ? { ...f, lines: [...f.lines, emptyLine(randomUuid())] } : f))}
-              >
-                <Plus />
-                Ещё позиция
-              </Button>
+            {!notConfigured && (
+              <>
+                <div className="divide-y divide-border">
+                  {shownLines.map((line, i) => (
+                    <ActLineEditor
+                      key={line.key}
+                      index={i}
+                      line={line}
+                      venueId={venueId}
+                      reasons={reasonList}
+                      reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
+                      uploading={uploading[line.key] ?? 0}
+                      photoError={photoErrors[line.key] || null}
+                      disabled={busy}
+                      canRemove={shownLines.length > 1}
+                      onChange={(next) => updateLine(line.key, next)}
+                      onRemove={() =>
+                        setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
+                      }
+                      onAddPhotos={(files) => void addPhotos(line.key, files)}
+                    />
+                  ))}
+                </div>
+                {canAddLine && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={busy}
+                    onClick={() => setForm((f) => (f ? { ...f, lines: [...f.lines, emptyLine(randomUuid())] } : f))}
+                  >
+                    <Plus />
+                    Ещё позиция
+                  </Button>
+                )}
+                <Field label="Комментарий">
+                  {(control) => (
+                    <Textarea
+                      {...control}
+                      rows={2}
+                      maxLength={MAX_COMMENT}
+                      value={form.comment}
+                      disabled={busy}
+                      placeholder="Необязательно"
+                      onChange={(e) => setForm((f) => (f ? { ...f, comment: e.target.value } : f))}
+                    />
+                  )}
+                </Field>
+              </>
             )}
-            <Field label="Комментарий">
-              {(control) => (
-                <Textarea
-                  {...control}
-                  rows={2}
-                  maxLength={MAX_COMMENT}
-                  value={form.comment}
-                  disabled={busy}
-                  placeholder="Необязательно"
-                  onChange={(e) => setForm((f) => (f ? { ...f, comment: e.target.value } : f))}
-                />
-              )}
-            </Field>
           </>
         )}
       </EditDrawer>

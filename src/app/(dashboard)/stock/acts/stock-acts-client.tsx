@@ -10,7 +10,7 @@ import { MyActs } from "@/components/shared/stock-acts/my-acts";
 import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
 import { Button } from "@/components/ui/button";
 import { unwrapAction } from "@/lib/actions/result";
-import type { ActFormReason } from "@/lib/stock/acts/form";
+import type { ActFormSetup } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import { loadMyStockActs } from "../../documents/writeoffs/acts-actions";
 
@@ -20,13 +20,13 @@ export function StockActsClient({
   venueId,
   initialActs,
   initialError,
-  reasons,
+  setup,
   openOnLoad,
 }: {
   venueId: string;
   initialActs: StockActCard[] | null;
   initialError: string | null;
-  reasons?: ActFormReason[];
+  setup?: ActFormSetup;
   /** Пришли кнопкой «Списать» с главной (`?new=1`): форма открывается сразу. */
   openOnLoad: boolean;
 }) {
@@ -44,7 +44,7 @@ export function StockActsClient({
       setState({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить акты" });
     }
   }, [venueId]);
-  const { openNew, openEdit, sheet } = useStockActSheet({ venueId, initialReasons: reasons, onSaved: reload });
+  const { openNew, openEdit, sheet } = useStockActSheet({ venueId, initialSetup: setup, onSaved: reload });
 
   // `?new=1` чистится один раз при открытии страницы, до любых действий.
   const opened = useRef(false);

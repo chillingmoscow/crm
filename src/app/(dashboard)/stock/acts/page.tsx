@@ -27,8 +27,8 @@ export default async function StockActsPage({ searchParams }: { searchParams: Pr
         <EmptyState icon={Lock} title="Нет доступа к списаниям" description="Обратитесь к управляющему." />
       </PageFrame>
     );
-  // Список и причины — сервером, одной волной: страница открывается готовой. Сбой — клиент
-  // покажет ошибку с повтором (список) или загрузит причины при открытии формы.
+  // Список, причины и склад — сервером, одной волной: страница открывается готовой. Сбой —
+  // клиент покажет ошибку с повтором (список) или загрузит настройки при открытии формы.
   const [acts, options, params] = await Promise.all([
     loadMyStockActs(venueId),
     loadActFormOptions(venueId),
@@ -40,7 +40,7 @@ export default async function StockActsPage({ searchParams }: { searchParams: Pr
       venueId={venueId}
       initialActs={acts.ok ? acts.data : null}
       initialError={acts.ok ? null : acts.error}
-      reasons={options.ok ? options.data.reasons : undefined}
+      setup={options.ok ? { reasons: options.data.reasons, storeConfigured: options.data.storeConfigured } : undefined}
       openOnLoad={params.new === "1"}
     />
   );

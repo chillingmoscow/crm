@@ -112,7 +112,7 @@
     }
     button.addEventListener('click', function () {
       result.textContent = '';
-      say('Ждём ответ от Telegram…');
+      say('Ждём ответ от Telegram… Если окно не открылось, разрешите всплывающие окна и нажмите ещё раз.');
       window.Telegram.Login.open();
     });
     button.disabled = false;

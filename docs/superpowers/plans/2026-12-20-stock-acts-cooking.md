@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Всё из Global Constraints захода I (русские тексты и `raise exception`, `actionResult`, `set search_path`, композитные FK, проверка GRANT/REVOKE в миграции, `deploySafe`/`useDeployDraft`, ключ запроса на форму, `fetchAllRows`/`chunk`, `mediaUrl`, выдуманные данные в «Что нового»).
-- Номер миграции — следующий свободный по `origin/main` (сейчас последняя 527 → **528**), перепроверить перед мержем. Миграция пересоздаёт `public.stock_act_save` — тело брать из **526** этой ветки целиком (правило CLAUDE.md о `create or replace`).
+- Номер миграции — следующий свободный по `origin/main` (сейчас последняя 528 → **529**; была 528, перенумерована при мерже: 528 занял `payroll_adesk_unique_link`). Миграция пересоздаёт `public.stock_act_save` — тело брать из **526** этой ветки целиком (правило CLAUDE.md о `create or replace`).
 - Право — существующее `stock.create_acts` («Оформлять списания и приготовления»); новых прав нет.
 - Quick Resto: `timeZone` = пояс заведения (−180), запись не повторяется вслепую, создание — через `withAccountCreateLock`, маркер `Sheerly:<id>` в `comment`, номер — `warehouse.documents.cooking/preinit` («ПР…», не резервирует).
 - Расход по техкарте: `Σ cardProductQty × N / storeProductVersion.pack` по одинаковым `cardProduct.id`, округление до 5 знаков; `pack` — из `storeProductVersion`, не из `storeProduct`; `ratio` в расход не входит.
@@ -33,10 +33,10 @@
 
 ---
 
-## Task 1: База — приготовление принимается (миграция 528)
+## Task 1: База — приготовление принимается (миграция 529)
 
 **Files:**
-- Create: `supabase/migrations/528_stock_acts_cooking.sql`
+- Create: `supabase/migrations/529_stock_acts_cooking.sql`
 - Modify: `supabase/tests/stock_acts_rpc.sql`
 
 **Interfaces — Produces:**
@@ -45,9 +45,9 @@
 
 - [ ] **Step 1: Failing SQL test** в `stock_acts_rpc.sql`: (а) `stock_act_save(kind='cooking')` с полуфабрикатом и количеством 0,35 → акт создан, строка `role='in'`, `reason_external_id is null`; (б) с ингредиентом → «Приготовить можно только полуфабрикат или блюдо: «…»»; (в) с `reasonExternalId` → «У приготовления нет причины списания»; (г) правка акта списания с `p_kind='cooking'` → «Вид акта менять нельзя»; (д) `stock_act_mark_posting` с плательщиком для `cooking` → «Плательщик выбирается только у списания». Убрать прежний тест «Приготовление появится позже» (FAIL 28).
 - [ ] **Step 2:** `pnpm db:reset` + тест → FAIL на (а).
-- [ ] **Step 3:** Написать 528.
+- [ ] **Step 3:** Написать 529.
 - [ ] **Step 4:** `pnpm db:reset` + `stock_acts_schema.sql`, `stock_acts_rpc.sql` → PASS.
-- [ ] **Step 5: Commit** `Акты: приготовление принимается базой (528)`
+- [ ] **Step 5: Commit** `Акты: приготовление принимается базой (529)`
 
 ## Task 2: Quick Resto — акт приготовления и техкарта
 
@@ -146,4 +146,4 @@
 - [ ] **Step 1:** Тексты для пользователя, без технических слов.
 - [ ] **Step 2:** Полный набор CI локально + `pnpm db:reset` и SQL-тесты актов.
 - [ ] **Step 3: Commit** `Акты: справка и «Что нового» для приготовления`
-- [ ] **Step 4:** Выкатка (в описании PR): миграция 528 через SSH до деплоя; после выкатки — объявить сотрудникам; через неделю без заявок в Telegram — выключить сценарии приготовлений n8n (`C9kVr7TnNyESQQec`, `pZF4uLUIsJdj0cMr`, `xF1M2sZhh6YZrqUL`) по команде владельца.
+- [ ] **Step 4:** Выкатка (в описании PR): миграция 529 через SSH до деплоя; после выкатки — объявить сотрудникам; через неделю без заявок в Telegram — выключить сценарии приготовлений n8n (`C9kVr7TnNyESQQec`, `pZF4uLUIsJdj0cMr`, `xF1M2sZhh6YZrqUL`) по команде владельца.

@@ -78,7 +78,7 @@ const DialogContent = React.forwardRef<
         // высокое окно (или окно с полем при открытой клавиатуре) уходило за
         // край, и до кнопок было не добраться. Попапы внутри окна рисуются в
         // него же и уже ограничены его краями (`portalContainer` в popover.tsx).
-        "fixed left-[50%] top-[50%] z-50 grid w-full grid-cols-[minmax(0,1fr)] max-w-[480px] max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-xl motion-dialog sm:rounded-xl",
+        "fixed left-[50%] top-[50%] z-50 grid w-full grid-cols-[minmax(0,1fr)] max-w-[480px] max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-xl motion-dialog sm:rounded-xl",
         "group/dialog outline-none",
         className
       )}

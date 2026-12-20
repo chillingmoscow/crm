@@ -137,6 +137,9 @@ export async function saveStockAct(input: SaveStockActInput) {
     // приготовить), не сохраняем — форма могла не дождаться расчёта состава. Не найденную или
     // архивную позицию отклонит база своим текстом.
     if (value.kind === "cooking") {
+      // Каталог читается сервисным клиентом и отказ называет позицию — сначала право, как в
+      // базе: создать — оформлять акты; править — ещё и ответственный (проводить).
+      if (!canCreate(s) && (!value.actId || !canPost(s))) throw new Error("Нет права оформлять акты");
       const catalog = await cookingCatalog(s.accountId, value.lines.map((l) => l.productId));
       if (!catalog) throw new Error(CATALOG_UNREADABLE);
       for (const l of value.lines) {

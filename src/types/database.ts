@@ -4210,7 +4210,7 @@ export type Database = {
           business_date: string
           comment: string | null
           created_at: string
-          created_by: string
+          created_by: string | null
           id: string
           kind: string
           last_error: string | null
@@ -4235,7 +4235,7 @@ export type Database = {
           business_date: string
           comment?: string | null
           created_at?: string
-          created_by: string
+          created_by?: string | null
           id?: string
           kind: string
           last_error?: string | null
@@ -4260,7 +4260,7 @@ export type Database = {
           business_date?: string
           comment?: string | null
           created_at?: string
-          created_by?: string
+          created_by?: string | null
           id?: string
           kind?: string
           last_error?: string | null
@@ -5393,7 +5393,7 @@ export type Database = {
         Returns: undefined
       }
       stock_act_mark_posting: {
-        Args: { p_act: string; p_revision: number }
+        Args: { p_act: string; p_key?: string | null; p_pool?: string | null; p_revision: number }
         Returns: Json
       }
       stock_act_mark_posted: { Args: { p_act: string }; Returns: undefined }

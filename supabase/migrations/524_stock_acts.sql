@@ -25,7 +25,8 @@ create table public.stock_acts (
   business_date date not null,
   occurred_at timestamptz not null default now(),
   comment text,
-  created_by uuid not null references public.profiles(id),
+  -- Автор; удалённый профиль не удаляет акт — автор становится «Удалённый сотрудник».
+  created_by uuid references public.profiles(id) on delete set null,
   request_key uuid,
   posted_by uuid references public.profiles(id) on delete set null,
   posted_at timestamptz,

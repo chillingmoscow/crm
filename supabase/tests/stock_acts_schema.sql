@@ -38,5 +38,14 @@ begin
   end if;
   if not has_table_privilege('authenticated','public.'||t,'SELECT') then raise exception 'FAIL: нет SELECT на %',t; end if;
  end loop;
+ -- Автор: удаление профиля не удаляет акт и не падает на ссылке (финальное ревью, п. 10).
+ if (select attnotnull from pg_attribute where attrelid = 'public.stock_acts'::regclass and attname = 'created_by') then
+  raise exception 'FAIL: stock_acts.created_by должен допускать null';
+ end if;
+ if (select c.confdeltype from pg_constraint c
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+     where c.conrelid = 'public.stock_acts'::regclass and c.contype = 'f' and a.attname = 'created_by') is distinct from 'n' then
+  raise exception 'FAIL: stock_acts.created_by — нужен on delete set null';
+ end if;
  raise notice 'PASS: stock_acts_schema';
 end $$;

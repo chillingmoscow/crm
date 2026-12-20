@@ -106,7 +106,8 @@ begin
     raise exception 'Нет права проводить акты';
   end if;
   select * into r from public.stock_acts where id = p_act and account_id = a and venue_id = v for update;
-  if not found or not (can_post or (r.created_by = u and public.has_permission('stock.create_acts'))) then
+  -- Автор мог быть удалён (created_by null): такой акт — только для того, кто проводит.
+  if not found or not (can_post or (coalesce(r.created_by = u, false) and public.has_permission('stock.create_acts'))) then
     raise exception 'Акт не найден';
   end if;
   return r;
@@ -414,6 +415,11 @@ begin
   if p_kind is null or p_kind not in ('writeoff', 'cooking') then
     raise exception 'Проверьте вид акта';
   end if;
+  -- Заход I: приготовление в Quick Resto ещё не отправляется. Проверки приготовления ниже
+  -- остаются для захода II (вид в таблице — тоже).
+  if p_kind = 'cooking' then
+    raise exception 'Приготовление появится позже';
+  end if;
   if cmt is not null and char_length(cmt) > 1000 then
     raise exception 'Комментарий — не длиннее 1000 символов';
   end if;
@@ -632,18 +638,16 @@ begin
 end;
 $$;
 
--- «Кто платит» (только списание): право проводить и право разносить. Если документы акта
--- уже в зеркале «Списаний» — разнесение записывается сразу, иначе — триггером при появлении.
-create function public.stock_act_set_payer(p_act uuid, p_pool text, p_key uuid)
-returns void language plpgsql security definer set search_path = public, pg_catalog as $$
+-- «Кто платит» (только списание): право разносить (право проводить и заблокированный акт —
+-- у вызывающего). Если документы акта уже в зеркале «Списаний» — разнесение записывается
+-- сразу, иначе — триггером при появлении.
+create function private.stock_act_payer_set(r public.stock_acts, p_pool text, p_key uuid, u uuid)
+returns void language plpgsql set search_path = public, pg_catalog as $$
 declare
-  u uuid := (select auth.uid());
-  r public.stock_acts;
   dep uuid;
   emp uuid;
   q public.stock_act_qr_docs;
 begin
-  r := private.stock_act_for_command(p_act, true);
   if not public.has_permission('inventory.assign_writeoff_pool') then
     raise exception 'Нет доступа к разнесению списаний';
   end if;
@@ -681,10 +685,25 @@ begin
 end;
 $$;
 
+-- «Кто платит» без проведения (право проводить и право разносить).
+create function public.stock_act_set_payer(p_act uuid, p_pool text, p_key uuid)
+returns void language plpgsql security definer set search_path = public, pg_catalog as $$
+declare
+  u uuid := (select auth.uid());
+  r public.stock_acts;
+begin
+  r := private.stock_act_for_command(p_act, true);
+  perform private.stock_act_payer_set(r, p_pool, p_key, u);
+end;
+$$;
+
 -- Начало проведения: акт отправлен целиком, правка закрыта. Повтор по акту в проведении
 -- (частичный сбой Quick Resto) отдаёт те же документы. Ответ — то, что нужно серверу для
 -- проведения в Quick Resto.
-create function public.stock_act_mark_posting(p_act uuid, p_revision integer)
+-- p_pool/p_key — «кто платит», выбранный при проведении (null — не менять). Записывается
+-- только после всех проверок проведения и в той же транзакции: отказ в проведении (ревизия,
+-- неотправленная правка) плательщика не меняет.
+create function public.stock_act_mark_posting(p_act uuid, p_revision integer, p_pool text default null, p_key uuid default null)
 returns jsonb language plpgsql security definer set search_path = public, pg_catalog as $$
 declare
   u uuid := (select auth.uid());
@@ -713,6 +732,12 @@ begin
     update public.stock_acts set status = 'posting', posted_by = u, revision = revision + 1,
            qr_synced_revision = case when qr_synced_revision = revision then revision + 1 else qr_synced_revision end, updated_at = now()
      where id = r.id returning * into r;
+  end if;
+  if p_pool is not null then
+    perform private.stock_act_payer_set(r, p_pool, p_key, u);
+    select * into r from public.stock_acts where id = r.id;
+  elsif p_key is not null then
+    raise exception 'Проверьте плательщика';
   end if;
   return jsonb_build_object(
     'id', r.id, 'revision', r.revision, 'kind', r.kind, 'createdBy', r.created_by,
@@ -769,7 +794,7 @@ begin
   end if;
   was := r.status;
   update public.stock_act_qr_docs set processed = false where account_id = r.account_id and act_id = r.id and not deleted;
-  update public.stock_acts set status = 'pending', posted_by = null, posted_at = null,
+  update public.stock_acts set status = 'pending', posted_by = null, posted_at = null, last_error = null,
          revision = revision + 1, qr_synced_revision = case when qr_synced_revision = revision then revision + 1 else qr_synced_revision end, updated_at = now()
    where id = r.id returning * into r;
   perform private.stock_act_audit(r, 'stock.acts.unposted', u, jsonb_build_object('from', was));
@@ -777,7 +802,8 @@ end;
 $$;
 
 -- Плашка «Не проведено актов»: акты Sheerly, которые ждут проведения или не отправлены
--- (в том числе saved — отправку ещё не записали, такой акт не должен прятаться).
+-- (в том числе saved — отправку ещё не записали, такой акт не должен прятаться) и
+-- застрявшие в проведении (posting: частичный сбой Quick Resto — проведение не закончено).
 create function public.stock_acts_pending(p_venue uuid)
 returns jsonb language plpgsql stable security definer set search_path = public, pg_catalog as $$
 declare
@@ -795,7 +821,7 @@ begin
   select count(*), min(occurred_at) into n, oldest
     from public.stock_acts
    where account_id = a and venue_id = v
-     and status in ('saved', 'pending', 'send_failed', 'send_unknown') and kind in ('writeoff', 'cooking');
+     and status in ('saved', 'pending', 'posting', 'send_failed', 'send_unknown') and kind in ('writeoff', 'cooking');
   return jsonb_build_object('count', n, 'oldestAt', oldest);
 end;
 $$;
@@ -933,6 +959,7 @@ revoke all on function private.stock_act_assert_open(text) from public, anon, au
 revoke all on function private.writeoff_pool_check(uuid, uuid, text, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.writeoff_pool_write(uuid, uuid, bigint, text, uuid, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.stock_act_payer_apply(uuid, uuid, bigint) from public, anon, authenticated, service_role;
+revoke all on function private.stock_act_payer_set(public.stock_acts, text, uuid, uuid) from public, anon, authenticated, service_role;
 revoke all on function private.stock_act_apply_payer(uuid, uuid, bigint) from public, anon, authenticated, service_role;
 revoke all on function private.stock_writeoff_doc_apply_payer() from public, anon, authenticated, service_role;
 revoke all on function private.stock_act_record_send(uuid, jsonb, text, text, integer) from public, anon, authenticated, service_role;
@@ -944,7 +971,7 @@ revoke all on function public.stock_act_save(uuid, uuid, integer, uuid, text, te
 revoke all on function public.stock_act_delete(uuid, integer) from public, anon;
 revoke all on function public.stock_act_reject(uuid, integer, text) from public, anon;
 revoke all on function public.stock_act_set_payer(uuid, text, uuid) from public, anon;
-revoke all on function public.stock_act_mark_posting(uuid, integer) from public, anon;
+revoke all on function public.stock_act_mark_posting(uuid, integer, text, uuid) from public, anon;
 revoke all on function public.stock_act_mark_posted(uuid) from public, anon;
 revoke all on function public.stock_act_mark_unposted(uuid) from public, anon;
 revoke all on function public.stock_acts_pending(uuid) from public, anon;
@@ -953,7 +980,7 @@ grant execute on function public.stock_act_save(uuid, uuid, integer, uuid, text,
 grant execute on function public.stock_act_delete(uuid, integer) to authenticated;
 grant execute on function public.stock_act_reject(uuid, integer, text) to authenticated;
 grant execute on function public.stock_act_set_payer(uuid, text, uuid) to authenticated;
-grant execute on function public.stock_act_mark_posting(uuid, integer) to authenticated;
+grant execute on function public.stock_act_mark_posting(uuid, integer, text, uuid) to authenticated;
 grant execute on function public.stock_act_mark_posted(uuid) to authenticated;
 grant execute on function public.stock_act_mark_unposted(uuid) to authenticated;
 grant execute on function public.stock_acts_pending(uuid) to authenticated;
@@ -971,6 +998,7 @@ begin
     'private.writeoff_pool_check(uuid,uuid,text,uuid)',
     'private.writeoff_pool_write(uuid,uuid,bigint,text,uuid,uuid,uuid)',
     'private.stock_act_payer_apply(uuid,uuid,bigint)',
+    'private.stock_act_payer_set(public.stock_acts,text,uuid,uuid)',
     'private.stock_act_apply_payer(uuid,uuid,bigint)',
     'private.stock_writeoff_doc_apply_payer()',
     'private.stock_act_record_send(uuid,jsonb,text,text,integer)'
@@ -990,7 +1018,7 @@ begin
     'public.stock_act_delete(uuid,integer)',
     'public.stock_act_reject(uuid,integer,text)',
     'public.stock_act_set_payer(uuid,text,uuid)',
-    'public.stock_act_mark_posting(uuid,integer)',
+    'public.stock_act_mark_posting(uuid,integer,text,uuid)',
     'public.stock_act_mark_posted(uuid)',
     'public.stock_act_mark_unposted(uuid)',
     'public.stock_acts_pending(uuid)',

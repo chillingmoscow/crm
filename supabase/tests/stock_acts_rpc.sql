@@ -198,28 +198,18 @@ begin
     perform public.stock_act_save(v, null, null, gen_random_uuid(), 'writeoff', null, '[]'::jsonb);
     raise exception 'FAIL 26: empty act accepted';
   exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Добавьте позицию%' then raise; end if; end;
-  -- Списание без причины; приготовление с причиной.
+  -- Списание без причины.
   begin
     perform public.stock_act_save(v, null, null, gen_random_uuid(), 'writeoff', null,
       jsonb_build_array(jsonb_build_object('productId', p1, 'quantity', 1)));
     raise exception 'FAIL 27: writeoff without reason accepted';
   exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Укажите причину%' then raise; end if; end;
+  -- Заход I: приготовление не принимается (в Quick Resto оно ещё не отправляется).
   begin
     perform public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
-      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_pdish'), 'quantity', 1, 'reasonExternalId', 103)));
-    raise exception 'FAIL 28: cooking with reason accepted';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'У приготовления нет причины%' then raise; end if; end;
-  -- Приготовить ингредиент нельзя; блюдо — можно, строка «получилось».
-  begin
-    perform public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
-      jsonb_build_array(jsonb_build_object('productId', p1, 'quantity', 1)));
-    raise exception 'FAIL 28a: cooking an ingredient accepted';
-  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Приготовить можно только%' then raise; end if; end;
-  r := public.stock_act_save(v, null, null, gen_random_uuid(), 'cooking', null,
-    jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_pdish'), 'quantity', 2)));
-  if (select role || '|' || unit_name || '|' || coalesce(reason_external_id::text, '-') from public.stock_act_lines where act_id = (r->>'id')::uuid) <> 'in|порция|-' then
-    raise exception 'FAIL 28b: cooking line';
-  end if;
+      jsonb_build_array(jsonb_build_object('productId', current_setting('test.sa_pdish'), 'quantity', 2)));
+    raise exception 'FAIL 28: cooking accepted in stage I';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Приготовление появится позже%' then raise; end if; end;
 
   -- Правка своего акта: ревизия растёт; устаревшая ревизия — отказ.
   r := public.stock_act_save(v, id1, 1, gen_random_uuid(), 'writeoff', null,
@@ -238,6 +228,11 @@ begin
   perform set_config('test.sa_act1', id1::text, true);
 end $test$;
 reset role;
+-- Неотправленный акт (saved) для плашки: приготовление записываем как сервер — команда его
+-- в заходе I не принимает.
+insert into public.stock_acts(account_id, venue_id, kind, status, business_date, created_by)
+  values ('cccccccc-0000-0000-0000-000000000001', current_setting('test.sa_v')::uuid, 'cooking', 'saved', current_date,
+          current_setting('test.sa_author')::uuid);
 
 -- (б) Другой сотрудник без права проводить: чужой акт не видит и не трогает.
 select set_config('request.jwt.claim.sub', current_setting('test.sa_other'), true);
@@ -347,9 +342,13 @@ set local role authenticated;
 do $test$
 begin
   begin
-    perform public.stock_act_mark_posting(current_setting('test.sa_act5')::uuid, 2);
+    perform public.stock_act_mark_posting(current_setting('test.sa_act5')::uuid, 2, 'excluded', null);
     raise exception 'FAIL 66a: unsynced edit posted';
   exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Правка ещё не дошла до Quick Resto%' then raise; end if; end;
+  -- Финальное ревью, п. 11: отказ в проведении не меняет плательщика.
+  if (select payer_pool from public.stock_acts where id = current_setting('test.sa_act5')::uuid) is not null then
+    raise exception 'FAIL 66b: payer stored although posting was refused';
+  end if;
 end $test$;
 reset role;
 do $test$
@@ -434,10 +433,25 @@ begin
 
   -- Проведение: posting блокирует правку, posted — финал.
   rev := (select revision from public.stock_acts where id = id2);
-  r := public.stock_act_mark_posting(id2, rev);
+  begin
+    perform public.stock_act_mark_posting(id2, rev - 1, 'excluded', null);
+    raise exception 'FAIL 76a: stale revision posted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Акт изменили%' then raise; end if; end;
+  if (select payer_pool || '|' || status from public.stock_acts where id = id2) <> 'shared|pending' then
+    raise exception 'FAIL 76b: refused posting changed the payer or status';
+  end if;
+  begin
+    perform public.stock_act_mark_posting(id2, rev, null, current_setting('test.sa_e1')::uuid);
+    raise exception 'FAIL 76c: payer key without pool accepted';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Проверьте плательщика%' then raise; end if; end;
+  r := public.stock_act_mark_posting(id2, rev, 'shared', null);
   if (select status from public.stock_acts where id = id2) <> 'posting' or jsonb_array_length(r->'docs') <> 1
      or (r->'docs'->0->>'qrExternalId')::bigint <> 900000777 or r->>'payerPool' <> 'shared' then
     raise exception 'FAIL 77: mark_posting %', r;
+  end if;
+  -- Финальное ревью, п. 3: застрявший в проведении акт остаётся в плашке.
+  if (public.stock_acts_pending(v)->>'count')::int <> 2 then
+    raise exception 'FAIL 77a: posting act left the pending counter %', public.stock_acts_pending(v);
   end if;
   perform set_config('test.sa_rev2', (r->>'revision'), true);
 end $test$;
@@ -465,11 +479,24 @@ begin
      or (select posted_by from public.stock_acts where id = id2) <> current_setting('test.sa_mgr')::uuid then
     raise exception 'FAIL 81: mark_posted';
   end if;
+end $test$;
+reset role;
+-- Прошлая отмена проведения прошла не по всем документам (сервер записал ошибку).
+update public.stock_acts set last_error = 'Quick Resto не ответил вовремя' where id = current_setting('test.sa_act2')::uuid;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_mgr'), true);
+set local role authenticated;
+do $test$
+declare id2 uuid := current_setting('test.sa_act2')::uuid; r jsonb;
+begin
   -- Ревью 1: проведение → отмена → снова проведение без новой отправки.
   perform public.stock_act_mark_unposted(id2);
   if (select status from public.stock_acts where id = id2) <> 'pending'
      or (select qr_synced_revision = revision from public.stock_acts where id = id2) is not true then
     raise exception 'FAIL 81a: unpost lost the sync mark';
+  end if;
+  -- Финальное ревью, п. 12: отмена проведения снимает ошибку прошлой попытки.
+  if (select last_error from public.stock_acts where id = id2) is not null then
+    raise exception 'FAIL 81c: unpost kept last_error';
   end if;
   r := public.stock_act_mark_posting(id2, (select revision from public.stock_acts where id = id2));
   perform public.stock_act_mark_posted(id2);
@@ -477,6 +504,29 @@ begin
   if (select pending from (select (public.stock_acts_pending(current_setting('test.sa_v')::uuid)->>'count')::int as pending) s) <> 1 then
     raise exception 'FAIL 82: posted act still pending (only the saved cooking act must stay)';
   end if;
+end $test$;
+reset role;
+
+-- Финальное ревью, п. 10: автор удалён (created_by null) — акт не «свой» ни для кого.
+do $test$
+declare x uuid;
+begin
+  insert into public.stock_acts(account_id, venue_id, kind, status, business_date, created_by)
+    values ('cccccccc-0000-0000-0000-000000000001', current_setting('test.sa_v')::uuid, 'writeoff', 'deleted', current_date, null)
+    returning id into x;
+  perform set_config('test.sa_orphan', x::text, true);
+end $test$;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_other'), true);
+set local role authenticated;
+do $test$
+begin
+  if (select count(*) from public.stock_acts where id = current_setting('test.sa_orphan')::uuid) <> 0 then
+    raise exception 'FAIL 83: staff reads an act without author';
+  end if;
+  begin
+    perform public.stock_act_delete(current_setting('test.sa_orphan')::uuid, 1);
+    raise exception 'FAIL 84: staff touched an act without author';
+  exception when raise_exception then if sqlerrm like 'FAIL%' or sqlerrm not like 'Акт не найден%' then raise; end if; end;
 end $test$;
 reset role;
 

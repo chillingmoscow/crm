@@ -79,6 +79,9 @@ export function medbookStatus(
 const escapeHtml = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** Суммы штрафов из настроек оплаты труда; null — такого штрафа нет. */
+export type MedbookFines = { missing: number | null; expiry: number | null };
+
 /**
  * Текст напоминания: `html` — боту, `text` — в окно подтверждения. С числовым
  * Telegram ID имя становится упоминанием, и человеку приходит уведомление.
@@ -87,13 +90,18 @@ export function medbookReminder(
   status: Pick<MedbookStatus, "kind" | "until">,
   name: string,
   telegramId: string | null,
+  fines: MedbookFines,
 ): { html: string; text: string } {
+  const fine = status.kind === "missing" ? fines.missing : fines.expiry;
   const body = {
-    missing: "её пока нет. Принесите, пожалуйста.",
-    expired: `срок действия истёк ${status.until}. Продлите, пожалуйста.`,
-    soon: `действует до ${status.until}. Продлите заранее, пожалуйста.`,
+    missing: "тебе нужно принести медкнижку.",
+    expired: `твоя медкнижка просрочена, срок истёк ${status.until}. Обнови её.`,
+    soon: `твоя медкнижка действует до ${status.until}. Обнови её заранее.`,
   }[status.kind];
-  const tail = `, напоминаем про медкнижку: ${body}`;
+  const warning = fine
+    ? ` ${status.kind === "missing" ? "За её отсутствие" : "За просроченную медкнижку"} штраф ${fine.toLocaleString("ru-RU")} ₽.`
+    : "";
+  const tail = `, напоминаем: ${body}${warning}`;
   const who =
     telegramId && /^\d+$/.test(telegramId)
       ? `<a href="tg://user?id=${telegramId}">${escapeHtml(name)}</a>`

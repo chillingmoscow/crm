@@ -4,6 +4,7 @@ import { actionResult } from "@/lib/actions/result";
 import { writeAuditEvent } from "@/lib/audit/write";
 import { loadTelegramBot } from "@/lib/integrations/telegram-bot";
 import { telegramMessageReceipt } from "@/lib/integrations/telegram-response";
+import { TelegramNetworkError } from "@/lib/integrations/telegram-transport";
 import { medbookReminder, medbookStatus } from "@/lib/people/medbook-status";
 import { loadStaffMedicalStatuses } from "@/lib/people/medical-status-server";
 import { dateInZone } from "@/lib/schedule/utils";
@@ -18,6 +19,13 @@ import {
 import { getStaff } from "./actions";
 
 const ACTION_CODE = "staff.medbook_reminder.sent";
+
+type MedicalRules = {
+  submission_fine: boolean;
+  submission_amount: number;
+  expiry_fine: boolean;
+  expiry_amount: number;
+};
 
 /**
  * Всё для напоминания собирает сервер: из браузера приходит только, о ком
@@ -40,7 +48,7 @@ async function prepare(userId: string) {
   if (!member) throw new Error("Сотрудник не работает в этом заведении");
 
   const db = asLooseDb(createAdminClient());
-  const [role, venue, statuses, settings, last] = await Promise.all([
+  const [role, venue, statuses, settings, last, rules] = await Promise.all([
     db.from<{ requires_medical_book: boolean }>("roles")
       .select("requires_medical_book").eq("id", member.role_id).eq("venue_id", venueId).maybeSingle(),
     db.from<{ timezone: string | null }>("venues").select("timezone").eq("id", venueId).maybeSingle(),
@@ -51,8 +59,10 @@ async function prepare(userId: string) {
       .select("created_at").eq("account_id", accountId).eq("venue_id", venueId)
       .eq("action_code", ACTION_CODE).eq("entity_id", userId)
       .order("created_at", { ascending: false }).limit(1),
+    db.from<{ config: { medical?: MedicalRules } }>("payroll_automation_settings")
+      .select("config").eq("account_id", accountId).eq("venue_id", venueId).maybeSingle(),
   ]);
-  if (role.error || venue.error || settings.error || last.error)
+  if (role.error || venue.error || settings.error || last.error || rules.error)
     throw new Error("Не удалось подготовить напоминание");
 
   const timezone = venue.data?.timezone || "Europe/Moscow";
@@ -69,6 +79,7 @@ async function prepare(userId: string) {
   const chat = await db.from<{ title: string }>("telegram_chats")
     .select("title").eq("account_id", accountId).eq("chat_id", chatId).maybeSingle();
   const lastSentAt = last.data?.[0]?.created_at;
+  const medical = rules.data?.config.medical;
 
   return {
     db,
@@ -78,8 +89,11 @@ async function prepare(userId: string) {
     chatId,
     name,
     kind: status.kind,
-    message: medbookReminder(status, name, member.telegram_id),
-    chatTitle: chat.data?.title || "Рабочий чат",
+    message: medbookReminder(status, name, member.telegram_id, {
+      missing: medical?.submission_fine ? medical.submission_amount : null,
+      expiry: medical?.expiry_fine ? medical.expiry_amount : null,
+    }),
+    chatTitle: chat.data?.title || `Чат ${chatId}`,
     lastSent: lastSentAt
       ? new Intl.DateTimeFormat("ru-RU", {
           timeZone: timezone,
@@ -99,10 +113,13 @@ export async function previewMedbookReminder(userId: string) {
   }, "Не удалось подготовить напоминание");
 }
 
-export async function sendMedbookReminder(userId: string) {
+/** `shownText` только сверяется: в чат уходит текст, собранный сервером. */
+export async function sendMedbookReminder(userId: string, shownText: string) {
   return actionResult(async () => {
     const { db, accountId, venueId, actorId, chatId, name, kind, message, chatTitle } =
       await prepare(userId);
+    if (message.text !== shownText)
+      throw new Error("Текст напоминания изменился. Нажмите на отметку ещё раз");
     const bot = await loadTelegramBot(db, accountId);
     if (!bot) throw new Error("Подключите Telegram-бота в «Настройки → Интеграции»");
 
@@ -111,7 +128,10 @@ export async function sendMedbookReminder(userId: string) {
       .sendMessage(chatId, message.html, undefined, { html: true })
       .catch((error: unknown) => {
         console.error("medbook reminder:", error instanceof Error ? error.message : error);
-        throw new Error(unconfirmed);
+        const notSent = error instanceof TelegramNetworkError && error.delivery === "not_sent";
+        throw new Error(
+          notSent ? "Не удалось связаться с Telegram, сообщение не отправлено. Повторите" : unconfirmed,
+        );
       });
     const receipt = telegramMessageReceipt(result);
     if (receipt.messageId === null)

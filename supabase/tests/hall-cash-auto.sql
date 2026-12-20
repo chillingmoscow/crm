@@ -618,5 +618,29 @@ declare r uuid;r2 uuid;w uuid;x public.reservations;n integer;begin
  r:=pg_temp.book('A20',90);perform pg_temp.cmd('seat',r);
  r2:=pg_temp.book('A20',200);
  perform pg_temp.fails(format('select public.crm_hall_cash_merge(%L,%L,%L)',current_setting('test.va'),r,r2),'проверьте стол');
+
+ -- 48. Разделили «Это другие гости» — само («Пришли») назад не склеивается, руками — можно.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A21',10);
+ perform pg_temp.run('{"A21":[["H1",5]]}');
+ perform pg_temp.eq((pg_temp.res_row(r)).state,'seated','48: приход по кассе');
+ w:=(public.crm_hall_cash_split(current_setting('test.va')::uuid,r,(pg_temp.res_row(r)).revision)->>'walkInId')::uuid;
+ perform pg_temp.cmd('seat',r);
+ perform pg_temp.eq(public.crm_hall_cash_merge(current_setting('test.va')::uuid,r,w,true)->>'separate','true','48: само не берёт');
+ perform pg_temp.eq(cardinality(pg_temp.at_table('A21')),2,'48: две записи');
+ perform pg_temp.eq(public.crm_hall_cash_merge(current_setting('test.va')::uuid,r,w)->>'merged','true','48: руками объединяются');
+
+ -- 49. В посадке записаны двое — оба переходят в резерв.
+ perform pg_temp.reset();
+ r:=pg_temp.book('A22',90);
+ update public.reservations set guest_id=pg_temp.guest('QA бронь') where id=r;
+ perform pg_temp.run('{"A22":[["J1",5]]}');w:=pg_temp.one('A22');
+ update public.reservations set guest_id=pg_temp.guest('QA первый') where id=w;
+ insert into private.crm_reservation_companions(account_id,reservation_id,guest_id,position)
+  values(current_setting('test.a')::uuid,w,pg_temp.guest('QA спутник'),1);
+ perform pg_temp.cmd('seat',r);
+ perform public.crm_hall_cash_merge(current_setting('test.va')::uuid,r,w,true);
+ perform pg_temp.eq(pg_temp.one('A22'),r,'49: одна запись');
+ perform pg_temp.eq((select count(*)::integer from private.crm_reservation_companions c where c.reservation_id=r),2,'49: оба за столом');
 end $$;
 rollback;

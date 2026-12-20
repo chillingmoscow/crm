@@ -3,15 +3,18 @@
 -- До сих пор crm_hall_cash_merge забирала только посадку, записанную кассой и не тронутую
 -- человеком: указали в ней гостя и нажали «Пришли» у резерва — гость сидел дважды, а объединить
 -- было нечем (удаление отнимало у резерва чеки). Теперь в резерв входит любая сидящая посадка
--- без резерва за его столом, и ничего из записанного в ней не теряется. Подпись функции прежняя:
--- старый экран зовёт её так же.
+-- без резерва за его столом, и ничего из записанного в ней не теряется.
+-- p_auto — «Пришли» объединяет само: тогда чеки, про которые этому резерву уже сказали «не они»
+-- («Это другие гости», отмена прихода), не забираются. У параметра есть значение по умолчанию:
+-- старый экран зовёт функцию тремя аргументами, как раньше.
 --
 -- Прод: под supabase_admin, одной транзакцией, затем строка в реестр. Сначала миграция,
 -- потом приложение.
 
 set local lock_timeout='5s';
 
-create or replace function public.crm_hall_cash_merge(p_venue uuid,p_keep uuid,p_cash uuid) returns jsonb
+drop function public.crm_hall_cash_merge(uuid,uuid,uuid);
+create function public.crm_hall_cash_merge(p_venue uuid,p_keep uuid,p_cash uuid,p_auto boolean default false) returns jsonb
 language plpgsql security definer set search_path=public,pg_catalog as $$
 declare a uuid;k public.reservations;w public.reservations;arrived timestamptz;begin
  a:=private.crm_hall_access(p_venue,'crm.manage_reservations');
@@ -27,6 +30,10 @@ declare a uuid;k public.reservations;w public.reservations;arrived timestamptz;b
    or exists(select 1 from public.reservation_tables x where x.reservation_id=w.id and x.released_at is null
      and not exists(select 1 from public.reservation_tables y where y.reservation_id=k.id and y.released_at is null and y.table_id=x.table_id)) then
   raise exception 'Посадку уже изменили — проверьте стол';end if;
+ if p_auto and exists(select 1 from private.crm_reservation_orders l
+   join private.crm_hall_alert_acks h on h.table_id=l.table_id and h.opened_at=l.opened_at
+   where l.reservation_id=w.id and h.reservation_id=k.id and h.kind='order_match') then
+  return jsonb_build_object('merged',false,'separate',true);end if;
 
  update private.crm_reservation_orders set reservation_id=k.id where reservation_id=w.id;
  update private.crm_guest_checks set reservation_id=k.id where account_id=a and reservation_id=w.id;
@@ -36,7 +43,9 @@ declare a uuid;k public.reservations;w public.reservations;arrived timestamptz;b
  -- Приход раньше отметки — по кассе, опоздание по такому времени не пишем.
  update public.reservations set arrived_at=arrived,late_min=case when arrived<k.arrived_at then null else late_min end,
    guest_id=coalesce(k.guest_id,w.guest_id),party_size=greatest(k.party_size,w.party_size),
-   wishes=coalesce(k.wishes,w.wishes),hookah=coalesce(k.hookah,w.hookah),deposit=coalesce(k.deposit,w.deposit),
+   wishes=coalesce(k.wishes,w.wishes),hookah=coalesce(k.hookah,w.hookah),-- У мероприятия (2+ стола) депозита VIP не бывает.
+   deposit=case when(select count(*) from public.reservation_tables x where x.reservation_id=k.id and x.released_at is null)>1
+     then k.deposit else coalesce(k.deposit,w.deposit) end,
    wants=w.wants||k.wants,rules_ack=k.rules_ack or w.rules_ack,
    cars=k.cars||array(select c from unnest(w.cars)c where not c=any(k.cars)),
    revision=revision+1,updated_at=now() where id=k.id returning * into k;
@@ -69,13 +78,13 @@ declare a uuid;k public.reservations;w public.reservations;arrived timestamptz;b
  return jsonb_build_object('merged',true,'id',k.id,'revision',k.revision);
 end $$;
 
-revoke all on function public.crm_hall_cash_merge(uuid,uuid,uuid) from public,anon,service_role;
-grant execute on function public.crm_hall_cash_merge(uuid,uuid,uuid) to authenticated;
+revoke all on function public.crm_hall_cash_merge(uuid,uuid,uuid,boolean) from public,anon,service_role;
+grant execute on function public.crm_hall_cash_merge(uuid,uuid,uuid,boolean) to authenticated;
 
 do $$ begin
- if not has_function_privilege('authenticated','public.crm_hall_cash_merge(uuid,uuid,uuid)','execute')
-  or has_function_privilege('anon','public.crm_hall_cash_merge(uuid,uuid,uuid)','execute')
-  or has_function_privilege('service_role','public.crm_hall_cash_merge(uuid,uuid,uuid)','execute') then
+ if not has_function_privilege('authenticated','public.crm_hall_cash_merge(uuid,uuid,uuid,boolean)','execute')
+  or has_function_privilege('anon','public.crm_hall_cash_merge(uuid,uuid,uuid,boolean)','execute')
+  or has_function_privilege('service_role','public.crm_hall_cash_merge(uuid,uuid,uuid,boolean)','execute') then
   raise exception 'Права на crm_hall_cash_merge не применились';
  end if;
 end $$;

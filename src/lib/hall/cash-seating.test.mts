@@ -103,8 +103,8 @@ test("«Это другие гости»: у прихода по кассе мо
 test("«Пришли»: посадка кассы с тем же гостем или без гостя объединяется сама, даже правленая", () => {
   const touched = { ...walkIn, untouched: false };
   const rs = [
-    res("same", { cash: touched, guestId: "g1" }),
-    res("nobody", { cash: walkIn }),
+    res("same", { cash: touched, guestId: "g1", arrivedMin: 700 }),
+    res("nobody", { cash: walkIn, arrivedMin: 1050 }),
     res("other", { cash: walkIn, guestId: "g2" }),
     res("manual", { guestId: "g1" }),
     res("arrived", { cash: arrival, guestId: "g1" }),
@@ -112,10 +112,18 @@ test("«Пришли»: посадка кассы с тем же гостем и
     res("far", { cash: walkIn, guestId: "g1", tableIds: ["t9"] }),
     res("wider", { cash: walkIn, guestId: "g1", tableIds: ["t1", "t9"] }),
   ];
-  const booking = res("b", { state: "booked", channel: "call", guestId: "g1" });
+  const booking = res("b", { state: "booked", channel: "call", guestId: "g1", startMin: 1110 });
   assert.deepEqual(ownWalkInsAt(rs, booking, ["t1"]).map((r) => r.id), ["same", "nobody"]);
   // Гость резерва не указан — сами только посадки без гостя.
   assert.deepEqual(ownWalkInsAt(rs, { ...booking, guestId: null }, ["t1"]).map((r) => r.id), ["nobody"]);
+});
+
+test("«Пришли»: давно сидящую или одну из двух безымянных компаний сами не берём", () => {
+  const booking = res("b", { state: "booked", channel: "call", startMin: 1110 });
+  const ids = (rs: HallReservation[]) => ownWalkInsAt(rs, booking, ["t1"]).map((r) => r.id);
+  assert.deepEqual(ids([res("edge", { cash: walkIn, arrivedMin: 1050 })]), ["edge"]);
+  assert.deepEqual(ids([res("old", { cash: walkIn, arrivedMin: 1049 })]), []);
+  assert.deepEqual(ids([res("a", { cash: walkIn, arrivedMin: 1100 }), res("c", { cash: walkIn, arrivedMin: 1105 })]), []);
 });
 
 test("«Объединить»: остаётся резерв, посадка без резерва входит в него", () => {

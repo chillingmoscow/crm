@@ -19,16 +19,23 @@ function inside(r: HallReservation, tableIds: readonly string[]): boolean {
   return r.state === "seated" && r.tableIds.length > 0 && r.tableIds.every((id) => tableIds.includes(id));
 }
 
+/** Безымянную посадку берём сами, только если гости сели незадолго до резерва (минуты). */
+const OWN_EARLY_MIN = 60;
+
 /**
- * «Пришли»: посадки кассы за столами резерва, которые объединяются сами, без вопроса, — гость
- * тот же или не указан. Правил ли их человек, не важно: указал гостя в посадке по кассе и нажал
- * «Пришли» — это один человек, а не два.
+ * «Пришли»: посадки кассы за столами резерва, которые объединяются сами, без вопроса. С тем же
+ * гостем — всегда, правил их человек или нет: указал гостя в посадке и нажал «Пришли» — это один
+ * человек, а не два. Без гостя — только одна и начатая не раньше чем за час до резерва: давно
+ * сидящая может быть прежней компанией, о ней спрашивает «Это они же?».
  */
 export function ownWalkInsAt<R extends HallReservation>(
-  rs: readonly R[], booking: Pick<HallReservation, "id" | "guestId">, tableIds: readonly string[],
+  rs: readonly R[], booking: Pick<HallReservation, "id" | "guestId" | "startMin">, tableIds: readonly string[],
 ): R[] {
-  return rs.filter((r) => r.id !== booking.id && r.cash?.kind === "walk_in" && inside(r, tableIds)
-    && (r.guestId === null || r.guestId === booking.guestId));
+  const here = rs.filter((r) => r.id !== booking.id && r.cash?.kind === "walk_in" && inside(r, tableIds));
+  const same = here.filter((r) => r.guestId !== null && r.guestId === booking.guestId);
+  const nobody = here.filter((r) => r.guestId === null
+    && (r.arrivedMin ?? r.startMin) >= booking.startMin - OWN_EARLY_MIN);
+  return nobody.length === 1 ? [...same, ...nobody] : same;
 }
 
 /**

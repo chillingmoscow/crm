@@ -55,16 +55,22 @@ export function useSameParty() {
   /**
    * Забрать посадки кассы в `keepId`; ответ — новая ревизия (null — ничего не объединили).
    * Не бросает: действие, после которого объединяют, уже записано, а ревизию удачных шагов
-   * терять нельзя. Не вышедшее — в уведомлении с «Повторить».
+   * терять нельзя. Не вышедшее — в уведомлении с «Повторить». `auto` — посадки, которые берём
+   * без вопроса: про их чеки резерву уже могли сказать «не они» — тогда записи остаются разными.
    */
-  const merge = useCallback(async function run(keepId: string, cash: readonly HallDayReservation[]): Promise<number | null> {
+  const merge = useCallback(async function run(
+    keepId: string, cash: readonly HallDayReservation[], auto: readonly HallDayReservation[] = [],
+  ): Promise<number | null> {
     let revision: number | null = null;
     const left: HallDayReservation[] = [];
     let failure: unknown;
     for (const w of cash) {
       try {
-        const res = await hall.apply(await cashMerge(keepId, w.id));
+        const res = await hall.apply(await cashMerge(keepId, w.id, auto.some((x) => x.id === w.id)));
         if (res.merged) revision = res.revision;
+        else if (res.separate) {
+          toast.info("Посадка по кассе осталась отдельно. Если это те же гости — «Объединить записи»", { duration: 15_000 });
+        }
       } catch (e) {
         failure = e;
         left.push(w);
@@ -73,7 +79,7 @@ export function useSameParty() {
     if (left.length) {
       toast.error(`Не удалось объединить записи: ${errorText(failure, "проверьте стол")}`, {
         duration: 30_000,
-        action: { label: "Повторить", onClick: () => void run(keepId, left) },
+        action: { label: "Повторить", onClick: () => void run(keepId, left, auto) },
       });
     }
     return revision;

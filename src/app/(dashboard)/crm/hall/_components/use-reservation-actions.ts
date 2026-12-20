@@ -152,7 +152,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
    */
   const seat = useCallback(async (
     r: HallDayReservation, tables: HallTable[], onError: ((text: string) => void) | undefined, late: boolean | undefined,
-    join: readonly HallDayReservation[] = [],
+    join: readonly HallDayReservation[] = [], auto: readonly HallDayReservation[] = [],
   ) => {
     if (inFlight.current.has(r.id)) return false;
     track(r.id, true);
@@ -166,7 +166,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       // «Отменить» — по ревизии после объединения с посадкой кассы.
       let done: SeatedResult = result;
       if (join.length) {
-        const revision = await mergeCash(r.id, join);
+        const revision = await mergeCash(r.id, join, auto);
         if (revision !== null) done = { ...result, revision };
       }
       if (flashId) hall.flashTable(flashId);
@@ -218,6 +218,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
     cashierAsking.current = true;
     let join: readonly HallDayReservation[] = [];
+    let auto: readonly HallDayReservation[] = [];
     try {
       // Посадки кассы с тем же гостем или без гостя — это пришедшие по резерву: объединяются сами.
       const own = ownWalkInsAt(hall.occupancy, r, tables.map((t) => t.id));
@@ -225,6 +226,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       const party = await askSameParty(tables, "Посадить", r.id, own);
       if (!party) return false;
       join = party.same ? [...own, ...party.cash] : own;
+      auto = own;
       const asked = new Set([...own, ...party.cash].map((x) => x.id));
       const askedTables = new Set([...own, ...party.cash].flatMap((x) => x.tableIds));
       const rest = hall.occupancy.filter((x) => !asked.has(x.id));
@@ -251,7 +253,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
     r = since.r;
     // Они уже сидят по кассе — приход по ней, опоздание не спрашиваем и не пишем.
-    if (join.length) return seat(r, tables, onError, false, join);
+    if (join.length) return seat(r, tables, onError, false, join, auto);
     const lateMin = Math.max(0, now - r.startMin);
     if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
     return new Promise<boolean>((resolve) => {

@@ -564,7 +564,7 @@ export async function cashRemoveGuest(id: string, guest: string): Promise<Action
   }, "Не удалось убрать гостя");
 }
 
-/** «Это они»: посаженные человеком забирают посадку, записанную кассой (`crm_hall_cash_merge`). */
+/** «Это они» и «Объединить»: резерв забирает посадку без резерва за своим столом (`crm_hall_cash_merge`). */
 export async function cashMerge(
   keepId: string, cashId: string,
 ): Promise<ActionResult<{ merged: boolean; id?: string; revision: number | null }>> {
@@ -576,5 +576,5 @@ export async function cashMerge(
     if (error) throw new Error(error.message);
     const out = z.object({ merged: z.boolean(), id: z.string().optional(), revision: z.number().optional() }).parse(data);
     return { merged: out.merged, id: out.id, revision: out.revision ?? null };
-  }, "Не удалось объединить с посадкой по кассе");
+  }, "Не удалось объединить записи");
 }

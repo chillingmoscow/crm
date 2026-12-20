@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  ArrowLeftRight, Ban, Check, DoorOpen, ReceiptText, UserX,
+  ArrowLeftRight, Ban, Check, DoorOpen, Merge, ReceiptText, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -120,7 +120,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
   const swap = useReservationSwap({ r, active: mode === "swap", gone, onBack: toView, onSwapped: toView, onClosed: toView });
   const adjust = useSeatedEdit({ r, active: mode === "adjust", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
-  const { arriving, arrive, otherGuests, reopen, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
+  const { arriving, arrive, otherGuests, mergeActions, reopen, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
   // см. CLAUDE.md про запись адреса во время действия).
@@ -437,6 +437,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const sideActions = [
     ...(canAct && canSwap(r) ? [{ key: "swap", label: "Поменять столами", icon: <ArrowLeftRight />, run: () => { swap.begin(); setMode("swap"); } }] : []),
     ...otherGuestsActions.map((x) => ({ ...x, icon: <ReceiptText /> })),
+    ...(day.canManage && wide && isToday && !gone
+      ? mergeActions(r).map((x) => ({ key: x.key, label: x.label, icon: <Merge />, run: () => void x.run().then((ok) => ok && onClose()) }))
+      : []),
   ];
 
   // Статус в шапке — выпадашка: обычные шаги теми же действиями, что кнопки подвала, и шаг назад

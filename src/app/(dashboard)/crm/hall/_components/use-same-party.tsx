@@ -30,8 +30,12 @@ export function useSameParty() {
   const [same, setSame] = useState<"same" | "other">("same");
   const settle = useRef<((answer: SamePartyAnswer | null) => void) | null>(null);
 
-  const ask = useCallback((tables: readonly HallTable[], verb: string, excludeId?: string): Promise<SamePartyAnswer | null> => {
-    const cash = cashWalkInsAt(hall.occupancy, tables.map((t) => t.id), excludeId);
+  const ask = useCallback((
+    tables: readonly HallTable[], verb: string, excludeId?: string, joined: readonly HallDayReservation[] = [],
+  ): Promise<SamePartyAnswer | null> => {
+    // `joined` объединятся и без вопроса — о них не спрашиваем.
+    const cash = cashWalkInsAt(hall.occupancy, tables.map((t) => t.id), excludeId)
+      .filter((r) => !joined.some((j) => j.id === r.id));
     if (cash.length === 0) return Promise.resolve({ cash, same: false });
     if (settle.current) return Promise.resolve(null);
     const codes = tables.filter((t) => cash.some((r) => r.tableIds.includes(t.id))).map((t) => t.code).join(", ");
@@ -67,7 +71,7 @@ export function useSameParty() {
       }
     }
     if (left.length) {
-      toast.error(`Не удалось объединить с посадкой по кассе: ${errorText(failure, "проверьте стол")}`, {
+      toast.error(`Не удалось объединить записи: ${errorText(failure, "проверьте стол")}`, {
         duration: 30_000,
         action: { label: "Повторить", onClick: () => void run(keepId, left) },
       });

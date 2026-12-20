@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cashWalkInsAt, checksText, isCashArrival, partyText, splitDurationMin, splittableOrders, otherGuestsChoices } from "./cash-seating.ts";
+import { cashWalkInsAt, checksText, isCashArrival, partyText, splitDurationMin, splittableOrders, otherGuestsChoices, mergeChoices, ownWalkInsAt } from "./cash-seating.ts";
 import { cashierText, checksCount, tableOrders, type HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation } from "./types.ts";
 
@@ -98,4 +98,39 @@ test("«Это другие гости»: у прихода по кассе мо
   assert.deepEqual(otherGuestsChoices({ ...arrival, cash: null }, tables, two, 0), [
     { key: "t1", tableId: "t1", label: "Это другие гости" },
   ]);
+});
+
+test("«Пришли»: посадка кассы с тем же гостем или без гостя объединяется сама, даже правленая", () => {
+  const touched = { ...walkIn, untouched: false };
+  const rs = [
+    res("same", { cash: touched, guestId: "g1" }),
+    res("nobody", { cash: walkIn }),
+    res("other", { cash: walkIn, guestId: "g2" }),
+    res("manual", { guestId: "g1" }),
+    res("arrived", { cash: arrival, guestId: "g1" }),
+    res("gone", { cash: walkIn, guestId: "g1", state: "finished" }),
+    res("far", { cash: walkIn, guestId: "g1", tableIds: ["t9"] }),
+    res("wider", { cash: walkIn, guestId: "g1", tableIds: ["t1", "t9"] }),
+  ];
+  const booking = res("b", { state: "booked", channel: "call", guestId: "g1" });
+  assert.deepEqual(ownWalkInsAt(rs, booking, ["t1"]).map((r) => r.id), ["same", "nobody"]);
+  // Гость резерва не указан — сами только посадки без гостя.
+  assert.deepEqual(ownWalkInsAt(rs, { ...booking, guestId: null }, ["t1"]).map((r) => r.id), ["nobody"]);
+});
+
+test("«Объединить»: остаётся резерв, посадка без резерва входит в него", () => {
+  const booking = res("b", { channel: "call" });
+  const walk = res("w", { arrivedMin: 1060 });
+  const pairs = (r: HallReservation, rs: HallReservation[]) => mergeChoices(r, rs).map((c) => [c.keep.id, c.absorbed.id]);
+  assert.deepEqual(pairs(booking, [booking, walk]), [["b", "w"]]);
+  assert.deepEqual(pairs(walk, [booking, walk]), [["b", "w"]]);
+  // Две посадки без резерва — остаётся та, из меню которой объединяют.
+  assert.deepEqual(pairs(walk, [walk, res("w2")]), [["w", "w2"]]);
+  // Два резерва, разные столы, не сидят — объединять нечего.
+  assert.deepEqual(pairs(booking, [booking, res("b2", { channel: "call" })]), []);
+  assert.deepEqual(pairs(booking, [booking, res("far", { tableIds: ["t9"] })]), []);
+  assert.deepEqual(pairs(booking, [booking, res("done", { state: "finished" })]), []);
+  assert.deepEqual(pairs({ ...booking, state: "booked" }, [walk]), []);
+  // Посадка занимает стол, которого у резерва нет, — сначала пересадить.
+  assert.deepEqual(pairs(booking, [booking, res("wide", { tableIds: ["t1", "t9"] })]), []);
 });

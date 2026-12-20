@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { ArrowLeftRight, Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
+import { ArrowLeftRight, Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, Merge, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
 import type { TableRowMenuAction } from "@/components/shared/table";
 import {
   DropdownMenu,
@@ -23,10 +23,11 @@ import { useHall, type ReservationIntent } from "./hall-context";
  * (`selectReservation(id, intent)`): правка, пересадка, продление, подтверждение
  * неявки или отмены — там же, где эти действия с кнопок.
  */
-export function useReservationMenu({ arrive, finish, otherGuests }: {
+export function useReservationMenu({ arrive, finish, otherGuests, mergeActions }: {
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   finish: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   otherGuests: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
+  mergeActions: (r: HallDayReservation) => { label: string; run: () => Promise<boolean> }[];
 }) {
   const { day, today, nowMin, openSplit, selectReservation, runOnDay, canDelete, removeReservation } = useHall();
   /**
@@ -81,12 +82,16 @@ export function useReservationMenu({ arrive, finish, otherGuests }: {
         });
       }
     }
+    // Задвоенные записи одного стола — в одну (только сегодня: чужой день ещё не на экране).
+    if (day.canManage && isToday && !foreign) {
+      for (const x of mergeActions(r)) items.push({ label: x.label, icon: <Merge />, onSelect: () => void x.run() });
+    }
     // Удалить совсем (право удалять резервы, по умолчанию — владелец): в любом состоянии.
     if (canDelete) {
       items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
     }
     return items;
-  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, otherGuests, canDelete, removeReservation, openSplit, day.openOrders, day.dayStartHour]);
+  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, otherGuests, mergeActions, canDelete, removeReservation, openSplit, day.openOrders, day.dayStartHour]);
 }
 
 /** Действия свободного стола: «Разместить» (сегодня) и «Резерв». */

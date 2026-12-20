@@ -12,7 +12,8 @@ import guestBot from "./2026-12-10-guest-bot.ts";
 import touchFixes from "./2026-12-20-touch-fixes.ts";
 import touchTips from "./2026-12-20-touch-tips.ts";
 import hallSwapStatus from "./2026-12-20-hall-swap-status.ts";
+import mergeRecords from "./2026-12-20-merge-records.ts";
 import type { StationRelease } from "./types.ts";
 
 /** Все обновления станции. Новый файл — строка импорта и строка здесь (проверяет index.test.mts). */
-export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot, touchFixes, touchTips, hallSwapStatus];
+export const STATION_RELEASES: readonly StationRelease[] = [whatsNew, cashSeating, hallFixes, cashAuto, guestChecks, editSeated, cashTable, seatGuests, cashGuests, saveTimeout, guestBot, touchFixes, touchTips, hallSwapStatus, mergeRecords];

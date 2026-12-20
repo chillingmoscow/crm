@@ -182,7 +182,7 @@ export function StepAccount({
               id="accountName"
               placeholder="Например: Ресторан «Берёзка» или Иванов Иван"
               className={[
-                "h-12 w-full rounded-xl border px-4 text-sm bg-white",
+                "h-12 w-full rounded-xl border px-4 text-base sm:text-sm bg-white",
                 "placeholder:text-gray-400 outline-none transition-colors duration-150",
                 errors.accountName
                   ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
@@ -240,7 +240,7 @@ export function StepAccount({
                   value={data.legalName}
                   onChange={(e) => onUpdate({ legalName: e.target.value })}
                   placeholder='ООО "Хорошее" / ИП Иванов И.И.'
-                  className="h-10 w-full rounded-xl border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 px-3 text-sm bg-white outline-none transition-colors duration-150"
+                  className="h-10 w-full rounded-xl border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 px-3 text-base sm:text-sm bg-white outline-none transition-colors duration-150"
                 />
               </div>
               <div className="space-y-1.5">

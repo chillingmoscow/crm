@@ -161,7 +161,7 @@ export function ShiftAttendancePopover({ shiftId, version, mark, canReview, onRe
                 onChange={(event) => setReason(event.target.value)}
                 placeholder="Обязательна для исключения"
                 maxLength={1000}
-                className="h-8 text-sm"
+                className="h-8 text-base md:text-sm"
               />
             </div>
             <div className="flex flex-wrap gap-2">

@@ -97,12 +97,12 @@ export function AcceptForm({
               onChange={(e) => setPassword(e.target.value)}
               placeholder={existingUser ? "Ваш пароль" : "Придумайте пароль"}
               autoComplete={existingUser ? "current-password" : "new-password"}
-              className="w-full h-12 pl-10 pr-10 rounded-xl bg-gray-50 border border-gray-200 text-sm text-gray-900 outline-none focus:border-blue-500 focus:bg-white transition-colors"
+              className="w-full h-12 pl-10 pr-10 rounded-xl bg-gray-50 border border-gray-200 text-base sm:text-sm text-gray-900 outline-none focus:border-blue-500 focus:bg-white transition-colors"
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              className="touch-target absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
               aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -125,7 +125,7 @@ export function AcceptForm({
                   onChange={(e) => setConfirm(e.target.value)}
                   placeholder="Повторите пароль"
                   autoComplete="new-password"
-                  className="w-full h-12 pl-10 pr-4 rounded-xl bg-gray-50 border border-gray-200 text-sm text-gray-900 outline-none focus:border-blue-500 focus:bg-white transition-colors"
+                  className="w-full h-12 pl-10 pr-4 rounded-xl bg-gray-50 border border-gray-200 text-base sm:text-sm text-gray-900 outline-none focus:border-blue-500 focus:bg-white transition-colors"
                 />
               </div>
               {confirm && !confirmOk && (

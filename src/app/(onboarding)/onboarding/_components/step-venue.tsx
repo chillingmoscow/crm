@@ -41,7 +41,7 @@ interface Props {
 
 const inputCls = (hasError: boolean) =>
   [
-    "h-12 w-full rounded-xl border px-4 text-sm placeholder:text-gray-400",
+    "h-12 w-full rounded-xl border px-4 text-base sm:text-sm placeholder:text-gray-400",
     "outline-none transition-colors duration-150",
     hasError
       ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"

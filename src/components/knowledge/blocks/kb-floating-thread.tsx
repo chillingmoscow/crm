@@ -275,7 +275,8 @@ function CommentRow({
     <div className="group flex items-start gap-2.5 px-3 py-2.5 relative">
       <Avatar user={user} userId={comment.userId} />
       <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-2">
+        {/* Справа поверх строки — кнопки действий; на сенсорном экране они видны всегда. */}
+        <div className="flex items-baseline gap-2 [@media(pointer:coarse)]:pr-16">
           <a
             href={`/people/staff/${comment.userId}`}
             className="text-sm font-semibold text-foreground truncate hover:underline"
@@ -351,14 +352,17 @@ function CommentActions({
   if (!canEdit && !canDelete && !canReact) return null;
 
   return (
-    <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+    // С мышью — по наведению (как в Notion). На сенсорном экране наведения
+    // нет, а этот же список стоит в телефонном листе обсуждения: там кнопки
+    // видны всегда, а промежуток растёт под зону нажатия `touch-target`.
+    <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity [@media(pointer:coarse)]:gap-2.5 [@media(pointer:coarse)]:opacity-100">
       {canReact && (
         <Popover open={reactOpen} onOpenChange={setReactOpen}>
           <PopoverTrigger asChild>
             <button
               type="button"
               aria-label="Добавить реакцию"
-              className="inline-flex items-center justify-center size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="touch-target inline-flex items-center justify-center size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
             >
               <SmilePlus className="size-3.5" />
             </button>
@@ -385,7 +389,7 @@ function CommentActions({
             <button
               type="button"
               aria-label="Действия"
-              className="inline-flex items-center justify-center size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+              className="touch-target inline-flex items-center justify-center size-6 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
             >
               <MoreHorizontal className="size-3.5" />
             </button>

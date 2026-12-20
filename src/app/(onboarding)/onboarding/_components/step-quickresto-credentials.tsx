@@ -86,7 +86,7 @@ export function StepQuickRestoCredentials({
             value={login}
             onChange={(e) => setLogin(e.target.value)}
             placeholder="fb417"
-            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-base sm:text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
         </div>
 
@@ -97,7 +97,7 @@ export function StepQuickRestoCredentials({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="••••••••"
-            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-base sm:text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
         </div>
       </div>

@@ -80,7 +80,7 @@ export function StepQuickRestoBackOfficeCredentials({
             value={login}
             onChange={(event) => setLogin(event.target.value)}
             placeholder="sheerly.bot"
-            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-base sm:text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
         </div>
 
@@ -91,7 +91,7 @@ export function StepQuickRestoBackOfficeCredentials({
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="••••••••"
-            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            className="h-12 w-full rounded-xl border border-gray-200 px-4 text-base sm:text-sm placeholder:text-gray-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           />
         </div>
       </div>

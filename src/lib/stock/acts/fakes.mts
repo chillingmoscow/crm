@@ -340,14 +340,20 @@ export function fakePort(opts = {}) {
       calls.push(`readProduct:${id}`);
       return opts.products?.[id] ?? null;
     },
-    // Техкарта: `opts.routeCards[id]` (по умолчанию — одна строка), `opts.failRouteCard` — сбой.
+    // Техкарта — строки `routecard/select` как есть: `opts.routeCards[id]` (по умолчанию —
+    // одна строка), `opts.failRouteCard` — сбой.
     async routeCard(className, id) {
       calls.push(`routeCard:${id}`);
       if (!opts.cooking) throw new Error("Только для приготовления");
       if (opts.failRouteCard) throw opts.failRouteCard;
       return structuredClone(
         opts.routeCards?.[id] ?? [
-          { componentId: 2638, componentClassName: "", name: "Вода из фильтра", unitName: "л", qty: 0.6, pack: 0.9, storeQuantity: 5, component: {} },
+          {
+            cardProduct: { id: 2638, title: "Вода из фильтра", measureUnit: { name: "л" } },
+            cardProductQty: 0.6,
+            storeProductVersion: { pack: 0.9 },
+            storeQuantity: 5,
+          },
         ],
       );
     },

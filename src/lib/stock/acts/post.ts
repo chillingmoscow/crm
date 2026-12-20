@@ -10,11 +10,15 @@
  * (`followUp`). Частичный сбой: проведённые документы отмечены, акт остаётся «проводится»
  * с `last_error`; повтор продолжает с непроведённых.
  * Приготовление: корреспондента и плательщика нет. До `stock_act_mark_posting` (только
- * чтения, статус акта не меняется) проверяется состав: все непроведённые черновики
- * читаются, и пустой или неразобранный расход — отказ; у каждой позиции выхода должна быть
- * непустая техкарта (в одном черновике позиция с техкартой скрыла бы позицию без неё).
- * Нехватка — по компонентам расхода (остаток на дату акта). Журнал «Списаний» после
- * проведения приготовления не обновляется: этих актов в нём нет.
+ * чтения, статус акта не меняется) сверяются ревизия и «правка дошла до Quick Resto» (те
+ * же отказы, что у команды, — чтобы не читать Quick Resto зря) и проверяется состав:
+ * непроведённые черновики читаются, и пустой или неразобранный расход — отказ; у каждой
+ * позиции выхода в этих черновиках (по складу) должна быть непустая техкарта (в одном
+ * черновике позиция с техкартой скрыла бы позицию без неё). Строки техкарты при этом не
+ * разбираются: достаточно, что они есть. Не осталось непроведённых черновиков — проверять
+ * нечего. Отказ повтора «проводится» пишется в `last_error`: карточка показывает причину.
+ * Нехватка — по компонентам расхода (остаток на дату акта, с единицей компонента). Журнал
+ * «Списаний» после проведения и отмены приготовления не обновляется: этих актов в нём нет.
  * Акт другого заведения (`deps.scope`) не трогается: «Акт не найден» до любых вызовов.
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
@@ -45,7 +49,8 @@ export type PostDeps = SendDeps & {
   sleep?: (ms: number) => Promise<void>;
 };
 
-export type Shortage = { name: string; before: number; after: number };
+/** Нехватка «было → станет». `unitName` — только у приготовления (единица компонента). */
+export type Shortage = { name: string; unitName?: string | null; before: number; after: number };
 
 export type PostResult =
   | { ok: true; shortages: Shortage[]; notice: string | null }
@@ -76,27 +81,38 @@ export const NO_ROUTE_CARD = "У позиции нет техкарты в Quick
 /** Расход черновика пришёл, но не разобран: состав не проверить. */
 export const COMPONENTS_UNREADABLE = "Не удалось проверить состав в Quick Resto — попробуйте ещё раз";
 
+/** Те же тексты, что у `stock_act_mark_posting` (526). */
+export const ACT_CHANGED = "Акт изменили — обновите карточку и проверьте";
+export const EDIT_NOT_SYNCED = "Правка ещё не дошла до Quick Resto — подождите минуту и попробуйте снова";
+
 /**
  * Проверка состава приготовления до начала проведения (только чтения). Отказ — текст для
  * человека; иначе свежие чтения непроведённых черновиков (по id Quick Resto) для «нехватки».
+ * Проверяются только черновики, которые ещё предстоит провести, и позиции их складов.
  */
 async function checkCooking(port: QrPort, act: ActSnapshot): Promise<{ fresh: Map<number, QrDoc> } | { error: string }> {
   const fresh = new Map<number, QrDoc>();
+  const open = act.docs.filter((doc) => !doc.deleted && !doc.processed && doc.qrExternalId !== null);
+  if (open.length === 0) return { fresh };
   try {
-    for (const doc of act.docs) {
-      if (doc.deleted || doc.processed || doc.qrExternalId === null) continue;
-      const current = await port.read(doc.qrExternalId);
-      fresh.set(doc.qrExternalId, current);
+    const stores = new Set<number>();
+    for (const doc of open) {
+      const current = await port.read(doc.qrExternalId as number);
+      fresh.set(doc.qrExternalId as number, current);
       if (current.deleted || current.processed) continue;
       if (current.components === null) return { error: COMPONENTS_UNREADABLE };
       if ((current.components ?? []).length === 0) return { error: NO_ROUTE_CARD };
+      stores.add(doc.storeExternalId);
     }
     const checked = new Set<number>();
     for (const line of act.lines) {
-      if (line.productExternalId === null || checked.has(line.productExternalId)) continue;
-      checked.add(line.productExternalId);
+      if (line.storeExternalId === null || !stores.has(line.storeExternalId)) continue;
       const className = productClassOf(line);
-      const rows = className ? await port.routeCard(className, line.productExternalId) : [];
+      if (line.productExternalId === null || !className)
+        return { error: `Позиция «${line.productName}» не связана с Quick Resto — синхронизируйте номенклатуру` };
+      if (checked.has(line.productExternalId)) continue;
+      checked.add(line.productExternalId);
+      const rows = await port.routeCard(className, line.productExternalId);
       if (rows.length === 0) return { error: `У позиции «${line.productName}» нет техкарты в Quick Resto` };
     }
   } catch (error) {
@@ -110,7 +126,12 @@ function componentShortagesOf(doc: QrDoc): Shortage[] {
   const result: Shortage[] = [];
   for (const c of doc.components ?? []) {
     if (c.storeQuantity === null || c.storeQuantity >= c.quantity) continue;
-    result.push({ name: c.name, before: round(c.storeQuantity), after: round(c.storeQuantity - c.quantity) });
+    result.push({
+      name: c.name,
+      unitName: c.unitName,
+      before: round(c.storeQuantity),
+      after: round(c.storeQuantity - c.quantity),
+    });
   }
   return result;
 }
@@ -162,11 +183,24 @@ export function postStockAct(
     const cooking = act.kind === "cooking";
     // Приготовление без состава провести нельзя: отказ до начала проведения — акт
     // остаётся в прежнем статусе (его можно поправить или удалить). Неотправленный акт
-    // проверять нечем — откажет команда проведения.
+    // проверять нечем — откажет команда проведения. Устаревшую карточку и не дошедшую
+    // правку команда отклонит всё равно — отказ сразу, без чтений Quick Resto.
     let fresh = new Map<number, QrDoc>();
     if (cooking && (act.status === "pending" || act.status === "posting")) {
+      if (act.status === "pending" && (act.qrSyncedRevision === null || act.qrSyncedRevision < act.revision))
+        return { ok: false, error: EDIT_NOT_SYNCED };
+      if (act.revision !== revision) return { ok: false, error: ACT_CHANGED };
       const checked = await checkCooking(port, act);
-      if ("error" in checked) return { ok: false, error: checked.error };
+      if ("error" in checked) {
+        if (act.status === "posting") {
+          try {
+            await deps.db.setLastError(actId, "posting", checked.error);
+          } catch {
+            // Причина — подсказка карточке; отказ человек видит и в ответе.
+          }
+        }
+        return { ok: false, error: checked.error };
+      }
       fresh = checked.fresh;
     }
     let posting: MarkPostingResult;
@@ -263,8 +297,9 @@ export function postStockAct(
  * `last_error`: повтор продолжает с проведённых, а фоновая сверка доводит статус до
  * того, что в Quick Resto, если повтора не будет.
  * Право «Проводить акты» вызывающий проверяет до вызова, а заведение акта — сама функция
- * (`deps.scope`): Quick Resto меняется раньше команды базы. После отмены обновляется журнал
- * «Списаний» (`followUp.refreshJournal`): иначе он показывал бы акт проведённым.
+ * (`deps.scope`): Quick Resto меняется раньше команды базы. После отмены списания
+ * обновляется журнал «Списаний» (`followUp.refreshJournal`): иначе он показывал бы акт
+ * проведённым.
  */
 export function unpostStockAct(
   deps: PostDeps,
@@ -313,7 +348,8 @@ export function unpostStockAct(
     } catch (error) {
       return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
     }
-    await refreshJournalQuietly(deps.followUp, deps.scope);
+    // Приготовления в журнале «Списаний» нет.
+    if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope);
     return { ok: true as const };
   });
 }

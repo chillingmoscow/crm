@@ -97,3 +97,12 @@ test("единица расхода: measureUnitName, иначе measureUnit.tit
   ]);
   assert.deepEqual(out.map((c) => c.unitName), ["кг", "л"]);
 });
+
+test("финальное ревью II п. 13: одинаковые компоненты при pack ≠ 1 — сначала сумма, потом округление", () => {
+  // Каждая строка даёт 0,000004 (до 5 знаков — 0), вместе — 0,000008 → 0,00001.
+  const out = cookingComponents([row({ qty: 0.0036, pack: 0.9 }), row({ qty: 0.0036, pack: 0.9 })], 0.001);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].quantity, 0.00001);
+  // Две строки одного компонента при pack 0,9: 0,7 и 0,2 на выход 0,35 → (0,7 + 0,2) × 0,35 / 0,9 = 0,35.
+  assert.equal(cookingComponents([row({ qty: 0.7, pack: 0.9 }), row({ qty: 0.2, pack: 0.9 })], 0.35)[0].quantity, 0.35);
+});

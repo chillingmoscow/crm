@@ -439,3 +439,25 @@ test("приготовление: отклонённый акт — чернов
   assert.equal(port.docs.get(11069).deleted, true);
   assert.ok(store.act.docs.every((d) => d.deleted));
 });
+
+test("финальное ревью II п. 12: убрали черновики приготовления — журнал «Списаний» не трогается", async () => {
+  const store = fakeStore(makeCookingAct());
+  const port = fakePort({ cooking: true });
+  const refreshed = [];
+  const withJournal = {
+    ...deps(store, port, "cooking"),
+    followUp: {
+      async afterPosted() {
+        return null;
+      },
+      async refreshJournal(scope) {
+        refreshed.push(scope);
+      },
+    },
+  };
+  await sendStockAct(withJournal, store.act.id);
+  store.act.status = "deleted";
+  assert.deepEqual(await removeStockActDrafts(withJournal, store.act.id), { ok: true });
+  assert.equal(port.docs.get(11069).deleted, true);
+  assert.deepEqual(refreshed, []);
+});

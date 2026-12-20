@@ -223,3 +223,16 @@ test("приготовление с неразобранным расходом 
   assert.equal(s.deleted, 1);
   assert.equal(store.act.status, "deleted");
 });
+
+test("финальное ревью II п. 12: приготовление, удалённое в Quick Resto, — журнал «Списаний» не трогается", async () => {
+  const { store, port, deps, refreshed, at } = await setup(
+    { kind: "cooking", lines: makeCookingAct().lines },
+    { cooking: true, components: [] },
+  );
+  port.docs.get(11069).deleted = true;
+  at(SENT_AT + 3 * MIN);
+  const s = await reconcileStockActs(deps);
+  assert.equal(s.deleted, 1);
+  assert.equal(store.act.status, "deleted");
+  assert.deepEqual(refreshed, []);
+});

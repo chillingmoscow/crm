@@ -9,7 +9,7 @@ import type {
   QuickRestoDiscardInvoice,
   QuickRestoDiscardInvoiceWithItems,
 } from "../../integrations/quickresto/client.ts";
-import type { CookingDocComponent, RouteCardRow } from "./cooking.ts";
+import type { CookingDocComponent } from "./cooking.ts";
 
 /** Вид акта, который ходит в Quick Resto: у каждого свой модуль документов и свой порт. */
 export type StockActKind = "writeoff" | "cooking";
@@ -73,10 +73,11 @@ export type QrPort = {
   /** Объект товара номенклатуры (когда в каталоге его нет). */
   readProduct(className: string, id: number): Promise<unknown>;
   /**
-   * Состав техкарты полуфабриката или блюда (пусто — техкарты нет). Только у порта
-   * приготовления; у порта списания — отказ «Только для приготовления».
+   * Строки техкарты полуфабриката или блюда как есть (пусто — техкарты нет); для расчёта
+   * расхода их разбирает `parseRouteCardRows`. Только у порта приготовления; у порта
+   * списания — отказ «Только для приготовления».
    */
-  routeCard(productClassName: string, productId: number): Promise<RouteCardRow[]>;
+  routeCard(productClassName: string, productId: number): Promise<unknown[]>;
 };
 
 /**

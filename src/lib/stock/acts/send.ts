@@ -607,8 +607,9 @@ export function syncStockActEdits(deps: SendDeps, actId: string): Promise<SendRe
 /**
  * Убрать черновики Quick Resto удалённого или отклонённого акта (`stock_act_delete`,
  * `stock_act_reject`). Документ без номера (исход создания неизвестен) ищется по метке.
- * Проведённый в Quick Resto документ не удаляется — ошибка. Удалённый документ мог уже
- * попасть в журнал «Списаний» черновиком — журнал обновляется (`followUp.refreshJournal`).
+ * Проведённый в Quick Resto документ не удаляется — ошибка. Удалённый документ списания
+ * мог уже попасть в журнал «Списаний» черновиком — журнал обновляется
+ * (`followUp.refreshJournal`); приготовления в журнале нет.
  */
 export function removeStockActDrafts(
   deps: SendDeps,
@@ -623,7 +624,9 @@ export function removeStockActDrafts(
     const out = new Outcome();
     await new ActSync(deps, act, out, []).removeVanished([]);
     await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision: act.revision });
-    if (out.docs.some((d) => d.deleted && d.qrExternalId !== null)) await refreshJournalQuietly(deps.followUp, deps.scope);
+    // Приготовления в журнале «Списаний» нет.
+    if (act.kind === "writeoff" && out.docs.some((d) => d.deleted && d.qrExternalId !== null))
+      await refreshJournalQuietly(deps.followUp, deps.scope);
     return out.status === "pending"
       ? { ok: true as const }
       : { ok: false as const, error: out.error ?? "Не удалось удалить акт в Quick Resto" };

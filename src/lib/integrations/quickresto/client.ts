@@ -1,6 +1,5 @@
 import { createQuickRestoRequestQueue } from "./request-queue.ts";
 import { scanPages } from "./paging.ts";
-import { parseRouteCardRows, type RouteCardRow } from "../../stock/acts/cooking.ts";
 import { findMarker } from "../../stock/acts/qr-body.ts";
 
 export { QuickRestoRateLimitError } from "./request-queue.ts";
@@ -2225,16 +2224,16 @@ export function removeCookingInvoiceBackOffice(
   return removeInvoiceBackOffice(input, COOKING_MODULE, COOKING_ITEMS_MODULE);
 }
 
-export type { RouteCardRow };
-
 /**
- * Состав техкарты полуфабриката или блюда (`routecard/select`). `pack` — из
- * `storeProductVersion` (в `storeProduct` он 1 и расход не сходится); `ratio` не
- * используется. Без техкарты — пустой список.
+ * Строки техкарты полуфабриката или блюда (`routecard/select`, без обёртки `{object}`) как
+ * есть. Без техкарты — пустой список. Разбор для расчёта расхода — `parseRouteCardRows`
+ * (`stock/acts/cooking.ts`; `pack` — из `storeProductVersion`, `ratio` не используется):
+ * проверке «техкарта не пуста» перед проведением разбор не нужен, и строка, которую он не
+ * понял, не должна мешать провести акт — расход посчитает Quick Resto.
  */
 export async function listRouteCardBackOffice(
   input: BackOfficeAuth & { productClassName: string; productId: number },
-): Promise<RouteCardRow[]> {
+): Promise<unknown[]> {
   const pageSize = 150;
   const { rows, stopped } = await scanPages<Record<string, unknown>>(
     async (start) => {
@@ -2261,7 +2260,7 @@ export async function listRouteCardBackOffice(
   if (stopped === "cap") {
     throw new Error("Не удалось прочитать техкарту Quick Resto до конца — попробуйте ещё раз");
   }
-  return parseRouteCardRows(rows);
+  return rows;
 }
 
 /**

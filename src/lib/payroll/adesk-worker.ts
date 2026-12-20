@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { chunk } from "@/lib/supabase/fetch-all";
 import { asLooseDb } from "@/lib/supabase/loose";
 import {
   CreatedMismatchError,
@@ -81,15 +82,19 @@ async function listDay(token: string, date: string, bankAccount: number): Promis
 /** The day's operations that no other payout holds. A failed read blocks any write. */
 async function listFreeDay(token: string, job: Job, e: AdeskExpense): Promise<AdeskTransaction[]> {
   const list = await listDay(token, e.date, e.bankAccount);
-  if (!list.length) return list;
-  const linked = await asLooseDb(createAdminClient())
-    .from<{ adesk_id: number }[]>("payroll_adesk_sync")
-    .select("adesk_id")
-    .eq("account_id", job.account_id)
-    .neq("payment_id", job.payment_id)
-    .in("adesk_id", list.map((t) => Number(t.id)));
-  if (linked.error) throw new Error("Не удалось прочитать связи выплат с Adesk");
-  return withoutClaimed(list, (linked.data ?? []).map((r) => r.adesk_id));
+  // In portions: the ids travel in the URL, and one answer is capped at 1000 rows.
+  // adesk_id is unique (528), so a portion can never return more rows than it asks for.
+  const claimed: number[] = [];
+  for (const ids of chunk(list.map((t) => Number(t.id)), 200)) {
+    const linked = await asLooseDb(createAdminClient())
+      .from<{ adesk_id: number }[]>("payroll_adesk_sync")
+      .select("adesk_id")
+      .neq("payment_id", job.payment_id)
+      .in("adesk_id", ids);
+    if (linked.error) throw new Error("Не удалось прочитать связи выплат с Adesk");
+    claimed.push(...(linked.data ?? []).map((r) => r.adesk_id));
+  }
+  return withoutClaimed(list, claimed);
 }
 
 async function remove(token: string, id: number) {

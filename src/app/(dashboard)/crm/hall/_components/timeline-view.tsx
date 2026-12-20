@@ -86,8 +86,8 @@ export function TimelineView() {
   // В режиме подбора бронирует только подходящий отрезок подбора.
   const pointerBooking = canBook && fits === null;
   const [hover, setHover] = useState<Hover | null>(null);
-  const { arrive, finish, otherGuests, lateAsk, cashierDialog } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish, otherGuests });
+  const { arrive, finish, otherGuests, mergeActions, lateAsk, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests, mergeActions });
   const pointer = usePointerMenu();
   // Правая кнопка по плашке — те же действия, что в «Списке» и на карточке стола.
   const onBarMenu = (e: MouseEvent<HTMLDivElement>) => {

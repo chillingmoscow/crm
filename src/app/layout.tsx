@@ -29,9 +29,12 @@ export const metadata: Metadata = {
 
 // Цвет строки состояния и панели браузера на телефоне — фон приложения
 // (`--background`) в теме системы; выбранную в приложении тему досинхронизирует
-// ThemeColorMeta (providers.tsx). `viewportFit` не включаем: тогда шапке и
-// нижним панелям нужны отступы под вырез и полосу «домой».
+// ThemeColorMeta (providers.tsx).
+// `viewportFit: "cover"` — страница до краёв экрана (под вырезом и полосой
+// «домой»), отступы от них — env(safe-area-inset-*): body и safe-edge-* в
+// globals.css, плавающие полосы, боковое меню. docs/mobile-web.md §18.
 export const viewport: Viewport = {
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fafafa" },
     { media: "(prefers-color-scheme: dark)", color: "#09090b" },

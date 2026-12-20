@@ -75,6 +75,8 @@ export function EditDrawer({
           className={cn(
             // Выезд справа — .motion-sheet (globals.css, docs/motion.md).
             "fixed inset-y-0 right-0 z-50 h-full bg-background shadow-lg outline-none motion-sheet",
+            // Отступ под вырез и полосу «домой» (globals.css): кнопки подвала не под ней.
+            "safe-edge-t safe-edge-b safe-edge-r",
             "border-l flex flex-col w-full sm:max-w-[520px]",
             className,
           )}

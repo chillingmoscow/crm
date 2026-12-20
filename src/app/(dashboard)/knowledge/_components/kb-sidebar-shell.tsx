@@ -123,6 +123,8 @@ export function KbSidebarShell({
       className={cn(
         "fixed bottom-0 top-[var(--impersonation-offset,0px)] z-40 shrink-0 flex flex-col",
         "border-r bg-sidebar shadow-lg",
+        // Низ дерева — не под полосой «домой» на iPad (globals.css).
+        "safe-edge-b",
         // Выезжает от основного меню вправо (docs/motion.md).
         "motion-slide-in-left",
       )}

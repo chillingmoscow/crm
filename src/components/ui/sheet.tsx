@@ -47,12 +47,14 @@ const sheetVariants = cva(
   {
     variants: {
       side: {
-        top: "inset-x-0 top-0 border-b",
+        // safe-edge-* — отступ под вырез и полосу «домой» с той стороны,
+        // которой панель касается края экрана (globals.css).
+        top: "inset-x-0 top-0 border-b safe-edge-t safe-edge-l safe-edge-r",
         bottom:
-          "inset-x-0 bottom-0 border-t",
-        left: "inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm",
+          "inset-x-0 bottom-0 border-t safe-edge-b safe-edge-l safe-edge-r",
+        left: "inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm safe-edge-t safe-edge-b safe-edge-l",
         right:
-          "inset-y-0 right-0 h-full w-3/4  border-l sm:max-w-sm",
+          "inset-y-0 right-0 h-full w-3/4  border-l sm:max-w-sm safe-edge-t safe-edge-b safe-edge-r",
       },
     },
     defaultVariants: {

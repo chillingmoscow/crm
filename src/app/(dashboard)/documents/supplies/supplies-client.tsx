@@ -845,7 +845,7 @@ export function SuppliesClient({
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9"
+                className="h-9 max-sm:hidden"
                 onClick={() => change({ month: currentMonth })}
               >
                 Сегодня

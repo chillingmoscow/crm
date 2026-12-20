@@ -263,7 +263,7 @@ export function LegalEntitiesClient({
   const createButton = canManage ? (
     <Button size="sm" className="h-9 gap-2" onClick={() => setCreateOpen(true)}>
       <Plus className="size-4" />
-      Добавить юрлицо
+      <span className="max-sm:sr-only">Добавить юрлицо</span>
     </Button>
   ) : null;
 

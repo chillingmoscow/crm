@@ -955,7 +955,8 @@ export function TransactionsPage({
       <DropdownMenuTrigger asChild>
         <Button size="sm">
           <Plus className="size-4" />
-          Добавить операцию
+          <span className="sm:hidden">Добавить</span>
+          <span className="hidden sm:inline">Добавить операцию</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">

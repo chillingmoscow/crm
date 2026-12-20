@@ -1037,7 +1037,7 @@ export function AdditionalClient({
             </PeriodStepper>
             {month !== currentMonth ? (
               <Button
-                variant="ghost"
+                variant="ghost" className="max-sm:hidden"
                 size="sm"
                 onClick={() => setMonth(currentMonth)}
               >

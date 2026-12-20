@@ -37,8 +37,6 @@ import {
 } from "@/lib/stock/acts/card";
 import type { PayerPool } from "@/lib/stock/acts/ports";
 
-export type { StockActCard } from "@/lib/stock/acts/card";
-export type { StockLevel } from "@/lib/stock/acts/stock-levels";
 /** Остатки позиций акта: `unavailable` — Quick Resto не ответил или акт ещё не отправлен. */
 export type StockActStock = { kind: "ready"; lines: StockLevel[] } | { kind: "unavailable"; reason: string };
 export type ActProductOption = {

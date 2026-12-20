@@ -696,7 +696,7 @@ export function ShiftsClient({
             </PeriodStepper>
             {month !== currentMonth ? (
               <Button
-                variant="ghost"
+                variant="ghost" className="max-sm:hidden"
                 size="sm"
                 onClick={() => setMonth(currentMonth)}
               >
@@ -803,7 +803,7 @@ export function ShiftsClient({
 
       {!data.connected && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
-          <p className="min-w-0 flex-1">
+          <p className="min-w-0 basis-full sm:flex-1 sm:basis-0">
             Quick Resto не подключён: показатели смен не обновляются
           </p>
           {can("configure") && (

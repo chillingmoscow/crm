@@ -668,7 +668,7 @@ export function RecurringPage({
               canManage && !showArchive ? (
                 <Button size="sm" onClick={() => setFormMode({ kind: "create" })}>
                   <Plus className="size-4" />
-                  Новый платёж
+                  <span className="max-sm:sr-only">Новый платёж</span>
                 </Button>
               ) : null
             }

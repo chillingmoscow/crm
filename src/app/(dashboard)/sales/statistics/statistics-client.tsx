@@ -528,6 +528,14 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
       <TablePageHeader
         title="Статистика"
         count={isFiltered ? `${rows.length} из ${months.length}` : months.length}
+        period={
+          <StatisticsPeriodButton
+            value={period}
+            onChange={setPeriod}
+            months={monthOptions}
+            currentMonth={currentMonth}
+          />
+        }
         actions={
           <TableControls
             search={{
@@ -584,15 +592,10 @@ export function StatisticsClient({ initial }: { initial: StatisticsData }) {
             }
             primaryActions={
               <>
-                <StatisticsPeriodButton
-                  value={period}
-                  onChange={setPeriod}
-                  months={monthOptions}
-                  currentMonth={currentMonth}
-                />
                 <Button size="sm" variant="outline" onClick={() => setPlanMonth(currentMonth)}>
                   <Target className="size-4" />
-                  План продаж
+                  <span className="sm:hidden">План</span>
+                  <span className="hidden sm:inline">План продаж</span>
                 </Button>
                 {reportsButton}
               </>

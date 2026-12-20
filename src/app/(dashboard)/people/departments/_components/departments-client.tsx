@@ -349,7 +349,7 @@ export function DepartmentsClient({
               canCreate ? (
                 <Button size="sm" className="h-9 gap-2" onClick={openCreate}>
                   <Plus className="size-4" />
-                  Добавить подразделение
+                  <span className="max-sm:sr-only">Добавить подразделение</span>
                 </Button>
               ) : null
             }

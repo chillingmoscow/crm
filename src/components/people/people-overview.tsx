@@ -399,7 +399,7 @@ export function usePeopleOverview(
   initialData?: PeopleOverviewData,
 ) {
   const id = useId();
-  const [open, setOpen, known] = useOverviewOpen(kind === "staff" ? OVERVIEW_KEYS.staff : OVERVIEW_KEYS.candidates, initialOpen);
+  const [open, setOpen, known] = useOverviewOpen(kind === "staff" ? OVERVIEW_KEYS.staff : OVERVIEW_KEYS.candidates, initialOpen, true, true);
   const [period, setPeriod] = useState<string | null>(null),
     [refresh, setRefresh] = useState(0);
   const [data, setData] = useState<PeopleOverviewData | null>(initialData ?? null),
@@ -482,7 +482,9 @@ export function usePeopleOverview(
   // Панель раскрывается плавно; при каждом раскрытии содержимое
   // перерисовывается, чтобы полоски и столбики росли заново.
   const panel = (
-    <ExpandPanel open={open} id={id} replayOnOpen>
+    // Пока выбор не известен, сервер рисует панель открытой — на телефоне
+    // прячем её стилем, чтобы она не мелькнула до свёртывания.
+    <ExpandPanel open={open} id={id} replayOnOpen className={known ? undefined : "max-sm:hidden"}>
     <section
       className={styles.panel}
       aria-label={label}

@@ -86,7 +86,7 @@ export function TableFilterChip({
               if (multiple) onChange([]);
               else onChange("");
             }}
-            className="absolute right-1.5 top-1/2 inline-flex size-4 -translate-y-1/2 items-center justify-center rounded-full bg-brand text-brand-foreground hover:bg-brand-hover"
+            className="touch-target absolute right-1.5 top-1/2 inline-flex size-4 -translate-y-1/2 items-center justify-center rounded-full bg-brand text-brand-foreground hover:bg-brand-hover"
           >
             <X className="size-3" />
           </button>

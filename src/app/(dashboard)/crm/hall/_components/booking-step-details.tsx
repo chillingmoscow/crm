@@ -466,7 +466,7 @@ export function CarsPicker({ cars, selected, onToggle, onAdd, remember = null }:
             }
           }}
           onBlur={add}
-          className="h-8 w-36 rounded-full border border-dashed border-input bg-transparent px-3 font-mono text-[13px] uppercase tracking-wide outline-none transition-colors placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground focus:border-solid focus:border-brand focus:ring-2 focus:ring-brand/30"
+          className="h-8 w-36 rounded-full border border-dashed border-input bg-transparent px-3 font-mono text-base sm:text-[13px] uppercase tracking-wide outline-none transition-colors placeholder:normal-case placeholder:tracking-normal placeholder:text-muted-foreground focus:border-solid focus:border-brand focus:ring-2 focus:ring-brand/30"
         />
       </div>
       {remember && (

@@ -119,3 +119,17 @@ export function formatWeekdayDayMonth(
     ...dayMonthParts(z.date, now, z.timeZone, timeZone),
   }).format(z.date);
 }
+
+/** «сб, 19 декабря» — то же с коротким днём недели (узкая шапка на телефоне). */
+export function formatShortWeekdayDayMonth(
+  value: string | Date | null | undefined,
+  now: Date = new Date(),
+  timeZone?: string,
+): string | null {
+  const z = zoned(value, timeZone);
+  if (!z) return null;
+  return new Intl.DateTimeFormat("ru-RU", {
+    weekday: "short",
+    ...dayMonthParts(z.date, now, z.timeZone, timeZone),
+  }).format(z.date);
+}

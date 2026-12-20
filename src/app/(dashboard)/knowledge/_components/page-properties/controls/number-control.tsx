@@ -102,7 +102,7 @@ export function NumberValueControl({
           }
         }}
         placeholder="—"
-        className="text-[13px] tabular-nums outline-none bg-transparent
+        className="text-base sm:text-[13px] tabular-nums outline-none bg-transparent
                    border-0 p-0 m-0
                    [appearance:textfield]
                    [&::-webkit-outer-spin-button]:appearance-none

@@ -262,14 +262,8 @@ export function GuestsClient({
     [baseTotal, setBaseTotal] = useState<{ active?: number; archive?: number }>(
       initialTab === "all" ? { active: initial.total } : {},
     );
-  // На телефоне ряд вкладок прокручивается: открытая по ссылке вкладка (`?tab=lost`) видна
-  // сразу, а не за краем экрана.
-  const tabsListRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    tabsListRef.current
-      ?.querySelector<HTMLElement>('[data-state="active"]')
-      ?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, []);
+  // Открытая по ссылке вкладка (`?tab=lost`) на телефоне прокручивается в видимую часть
+  // ряда сама — это делает общий TabsList.
   // В архиве вкладок нет: список — как на «Все».
   const shownTab: GuestTab = archived ? "all" : tab;
   // Вкладка выбрана (выбор сортировки), а строки на экране — ещё прежней вкладки, пока не
@@ -1023,7 +1017,7 @@ export function GuestsClient({
         // Вкладки по статусам (507): пресет фильтра того же списка; числа — по всей живой базе
         // заведения, без поиска и фильтров. На телефоне ряд прокручивается.
         <Tabs value={tab} onValueChange={(v) => changeTab(v as GuestTab)} className={tabStyle.tabs}>
-          <TabsList ref={tabsListRef} aria-label="Гости по статусам">
+          <TabsList aria-label="Гости по статусам">
             {GUEST_TABS.map((t) => (
               <TabsTrigger key={t} value={t} className="tabular-nums">
                 {counts ? `${GUEST_TAB_LABELS[t]} (${counts[t].toLocaleString("ru-RU")})` : GUEST_TAB_LABELS[t]}

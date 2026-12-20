@@ -1725,9 +1725,11 @@ export function ScheduleClient({
           <PopoverTrigger asChild>
             <button type="button" className={periodTriggerClass} aria-label="Выбрать неделю расписания">
               <CalendarDays className="size-4 shrink-0" />
+              {/* Год на телефоне не пишем: с ним «Сегодня» уезжало одно на следующую строку. */}
               <span className="whitespace-nowrap">
                 {dayLabel(days[0], { day: "numeric", month: "short" })} –{" "}
-                {dayLabel(days[6], { day: "numeric", month: "short", year: "numeric" })}
+                <span className="sm:hidden">{dayLabel(days[6], { day: "numeric", month: "short" })}</span>
+                <span className="hidden sm:inline">{dayLabel(days[6], { day: "numeric", month: "short", year: "numeric" })}</span>
               </span>
               <ChevronDown className="size-3 shrink-0" />
             </button>

@@ -39,21 +39,24 @@ export function TablePageHeader({
 }: TablePageHeaderProps) {
   const heading = (
     <div className="min-w-0">
-      <h1 className="truncate text-[28px] font-bold leading-[1.2] tracking-[-0.5px] sm:text-[36px]">
+      {/* Длинный заголовок переносится, а не обрезается многоточием
+          («Акты инвентаризац…» на телефоне). */}
+      <h1 className="break-words text-[28px] font-bold leading-[1.2] tracking-[-0.5px] [text-wrap:balance] sm:text-[36px]">
         {count === undefined ? (
           title
         ) : (
-          // Длинный заголовок на телефоне обрезается многоточием, а счётчик
-          // остаётся виден: раньше обрезка съедала счётчик целиком.
-          <span className="flex min-w-0 items-center gap-3">
-            <span className="min-w-0 truncate">{title}</span>
+          // Длинный заголовок переносится, счётчик идёт в строку сразу за
+          // последним словом (во флексе перенесённый заголовок занимал всю
+          // ширину, и счётчик уезжал к правому краю).
+          <>
+            {title}
             <span
-              className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md bg-muted px-2 text-sm font-normal tracking-normal tabular-nums text-muted-foreground"
+              className="ml-3 inline-flex h-7 min-w-7 items-center justify-center rounded-md bg-muted px-2 align-middle text-sm font-normal leading-none tracking-normal tabular-nums text-muted-foreground"
               aria-label={`Всего: ${count}`}
             >
               {count}
             </span>
-          </span>
+          </>
         )}
       </h1>
       {subtitle ? (

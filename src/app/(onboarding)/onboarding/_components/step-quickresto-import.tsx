@@ -124,26 +124,26 @@ export function StepQuickRestoImport({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
-      <div className="px-8 pt-8 pb-6 border-b border-gray-50">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <PlayCircle className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <PlayCircle className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">{stepLabel}</span>
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">{stepLabel}</span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">Импорт данных</h1>
-        <p className="text-sm text-gray-500">Запустите импорт и дождитесь результата.</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-1">Импорт данных</h1>
+        <p className="text-sm text-muted-foreground">Запустите импорт и дождитесь результата.</p>
       </div>
 
       <div className="px-8 py-6 space-y-4">
         {!summary && nothingSelected ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-400">
             Для импорта не выбрано ни одной сущности.
           </div>
         ) : summary ? (
-          <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 space-y-2 text-sm text-gray-700">
-            <div className="flex items-center gap-2 text-green-700 font-medium">
+          <div className="rounded-xl border border-border bg-muted/50 p-4 space-y-2 text-sm text-foreground">
+            <div className="flex items-center gap-2 text-green-700 dark:text-green-400 font-medium">
               <CheckCircle2 className="w-4 h-4" /> Итог импорта
             </div>
             <p>Заведения: создано {summaryView.venuesCreated}, обновлено {summaryView.venuesUpdated}</p>
@@ -154,7 +154,7 @@ export function StepQuickRestoImport({
             <p>Ингредиенты: синхронизировано {summaryView.inventoryProductsSynced}</p>
             {summaryView.warnings && summaryView.warnings.length > 0 ? (
               <div>
-                <p className="font-medium text-amber-700">Предупреждения:</p>
+                <p className="font-medium text-amber-700 dark:text-amber-400">Предупреждения:</p>
                 <ul className="list-disc pl-5">
                   {summaryView.warnings.slice(0, 8).map((warning) => (
                     <li key={warning}>{warning}</li>
@@ -165,7 +165,7 @@ export function StepQuickRestoImport({
             ) : null}
             {summaryView.errors.length > 0 ? (
               <div>
-                <p className="font-medium text-red-600">Ошибки:</p>
+                <p className="font-medium text-destructive">Ошибки:</p>
                 <ul className="list-disc pl-5">
                   {summaryView.errors.slice(0, 8).map((err) => (
                     <li key={err}>{err}</li>
@@ -182,7 +182,7 @@ export function StepQuickRestoImport({
           type="button"
           onClick={onBack}
           disabled={loading}
-          className="h-12 flex-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors disabled:opacity-50"
+          className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50 text-foreground text-sm font-medium transition-colors disabled:opacity-50"
         >
           Назад
         </button>
@@ -190,7 +190,7 @@ export function StepQuickRestoImport({
           type="button"
           onClick={summary ? () => onDone({ needsVenueSetup }) : handleRun}
           disabled={summary ? (!canFinish || loading) : (nothingSelected || loading)}
-          className="h-12 flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center"
+          className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm font-medium transition-colors disabled:opacity-50 flex items-center justify-center"
         >
           {summary ? "Завершить" : (
             <>
@@ -205,7 +205,7 @@ export function StepQuickRestoImport({
           <button
             type="button"
             onClick={onSkipIntegration}
-            className="text-sm text-gray-500 hover:text-gray-700 underline underline-offset-2"
+            className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2"
           >
             Пропустить интеграцию и заполнить вручную
           </button>

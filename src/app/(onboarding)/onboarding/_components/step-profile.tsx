@@ -196,20 +196,20 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
 
       {/* ── Header ─────────────────────────────────────────────────────────── */}
-      <div className="px-8 pt-8 pb-6 border-b border-gray-100">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <UserRound className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <UserRound className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">
             {stepLabel}
           </span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">Ваш профиль</h1>
-        <p className="text-sm text-gray-500">Расскажите немного о себе</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-1">Ваш профиль</h1>
+        <p className="text-sm text-muted-foreground">Расскажите немного о себе</p>
       </div>
 
       {/* ── Body ───────────────────────────────────────────────────────────── */}
@@ -221,19 +221,19 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="relative w-20 h-20 rounded-full border-2 border-dashed border-gray-200
-                         hover:border-blue-400 transition-colors duration-150 overflow-hidden
-                         flex items-center justify-center bg-gray-50 shrink-0"
+              className="relative w-20 h-20 rounded-full border-2 border-dashed border-border
+                         hover:border-brand/60 transition-colors duration-150 overflow-hidden
+                         flex items-center justify-center bg-muted/50 shrink-0"
             >
               {photoPreview ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={photoPreview} alt="Фото" className="w-full h-full object-cover" />
               ) : (
-                <Upload className="w-5 h-5 text-gray-400" />
+                <Upload className="w-5 h-5 text-muted-foreground" />
               )}
               {uploading && (
-                <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
-                  <Loader2 className="w-4 h-4 animate-spin text-gray-500" />
+                <div className="absolute inset-0 bg-card/80 flex items-center justify-center">
+                  <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
                 </div>
               )}
             </button>
@@ -242,13 +242,13 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                 type="button"
                 onClick={() => fileRef.current?.click()}
                 disabled={uploading}
-                className="h-9 px-4 rounded-xl border border-gray-200 bg-white hover:bg-gray-50
-                           text-gray-700 text-sm font-medium transition-colors duration-150
+                className="h-9 px-4 rounded-xl border border-border bg-card hover:bg-muted/50
+                           text-foreground text-sm font-medium transition-colors duration-150
                            disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {photoPreview ? "Заменить фото" : "Загрузить фото"}
               </button>
-              <p className="text-xs text-gray-400 mt-1.5">PNG, JPG до 5 МБ</p>
+              <p className="text-xs text-muted-foreground mt-1.5">PNG, JPG до 5 МБ</p>
             </div>
             <input
               ref={fileRef}
@@ -261,14 +261,14 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
 
           {/* ── Личные данные ─────────────────────────────────────────────── */}
           <div className="space-y-4">
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
               Личные данные
             </p>
 
             {/* Имя + Фамилия */}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <label htmlFor="firstName" className="text-sm font-medium text-gray-700">Имя</label>
+                <label htmlFor="firstName" className="text-sm font-medium text-foreground">Имя</label>
                 <input
                   id="firstName"
                   placeholder="Иван"
@@ -276,11 +276,11 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                   {...register("firstName")}
                 />
                 {errors.firstName && (
-                  <p className="text-xs text-red-500">{errors.firstName.message}</p>
+                  <p className="text-xs text-destructive">{errors.firstName.message}</p>
                 )}
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="lastName" className="text-sm font-medium text-gray-700">Фамилия</label>
+                <label htmlFor="lastName" className="text-sm font-medium text-foreground">Фамилия</label>
                 <input
                   id="lastName"
                   placeholder="Иванов"
@@ -288,14 +288,14 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                   {...register("lastName")}
                 />
                 {errors.lastName && (
-                  <p className="text-xs text-red-500">{errors.lastName.message}</p>
+                  <p className="text-xs text-destructive">{errors.lastName.message}</p>
                 )}
               </div>
             </div>
 
             {/* Пол — только 2 варианта */}
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-gray-700">Пол</label>
+              <label className="text-sm font-medium text-foreground">Пол</label>
               <div className="flex gap-2">
                 {GENDERS.map(({ value, label }) => (
                   <button
@@ -305,8 +305,8 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                     className={[
                       "flex-1 h-11 rounded-xl border text-sm transition-colors duration-150 font-medium",
                       selectedGender === value
-                        ? "bg-blue-50 border-blue-500 text-blue-700"
-                        : "border-gray-200 text-gray-600 hover:border-gray-300 hover:bg-gray-50",
+                        ? "bg-brand/10 border-brand text-brand"
+                        : "border-border text-muted-foreground hover:border-foreground/20 hover:bg-muted/50",
                     ].join(" ")}
                   >
                     {label}
@@ -314,13 +314,13 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                 ))}
               </div>
               {errors.gender && (
-                <p className="text-xs text-red-500">{errors.gender.message}</p>
+                <p className="text-xs text-destructive">{errors.gender.message}</p>
               )}
             </div>
 
             {/* Дата рождения — 3 селекта */}
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-gray-700">Дата рождения</label>
+              <label className="text-sm font-medium text-foreground">Дата рождения</label>
               <div className="grid grid-cols-3 gap-2">
                 {/* День */}
                 <Controller
@@ -331,7 +331,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                       <SelectTrigger className={selectTriggerCls(!!errors.birthDay)}>
                         <SelectValue placeholder="День" />
                       </SelectTrigger>
-                      <SelectContent className="max-h-60 rounded-xl border-gray-100 shadow-lg">
+                      <SelectContent className="max-h-60 rounded-xl border-border shadow-lg">
                         {dayOptions.map((d) => (
                           <SelectItem key={d} value={d}>{parseInt(d, 10)}</SelectItem>
                         ))}
@@ -348,7 +348,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                       <SelectTrigger className={selectTriggerCls(!!errors.birthMonth)}>
                         <SelectValue placeholder="Месяц" />
                       </SelectTrigger>
-                      <SelectContent className="max-h-60 rounded-xl border-gray-100 shadow-lg">
+                      <SelectContent className="max-h-60 rounded-xl border-border shadow-lg">
                         {MONTHS.map((m, i) => (
                           <SelectItem key={i} value={String(i + 1).padStart(2, "0")}>{m}</SelectItem>
                         ))}
@@ -365,7 +365,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                       <SelectTrigger className={selectTriggerCls(!!errors.birthYear)}>
                         <SelectValue placeholder="Год" />
                       </SelectTrigger>
-                      <SelectContent className="max-h-60 rounded-xl border-gray-100 shadow-lg">
+                      <SelectContent className="max-h-60 rounded-xl border-border shadow-lg">
                         {yearOptions.map((y) => (
                           <SelectItem key={y} value={y}>{y}</SelectItem>
                         ))}
@@ -375,20 +375,20 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                 />
               </div>
               {(errors.birthDay || errors.birthMonth || errors.birthYear) && (
-                <p className="text-xs text-red-500">Укажите дату рождения</p>
+                <p className="text-xs text-destructive">Укажите дату рождения</p>
               )}
             </div>
           </div>
 
           {/* ── Контакты ──────────────────────────────────────────────────── */}
           <div className="space-y-4">
-            <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
               Контакты
             </p>
 
             {/* Телефон */}
             <div className="space-y-1.5">
-              <label htmlFor="phone" className="text-sm font-medium text-gray-700">Телефон</label>
+              <label htmlFor="phone" className="text-sm font-medium text-foreground">Телефон</label>
               <input
                 id="phone"
                 type="tel"
@@ -397,14 +397,14 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                 {...register("phone")}
               />
               {errors.phone && (
-                <p className="text-xs text-red-500">{errors.phone.message}</p>
+                <p className="text-xs text-destructive">{errors.phone.message}</p>
               )}
             </div>
 
             {/* Telegram ID */}
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5">
-                <label htmlFor="telegramId" className="text-sm font-medium text-gray-700">
+                <label htmlFor="telegramId" className="text-sm font-medium text-foreground">
                   Telegram ID
                 </label>
                 <div
@@ -412,26 +412,36 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                   onMouseEnter={showTooltip}
                   onMouseLeave={hideTooltip}
                 >
-                  <HelpCircle className="w-4 h-4 text-gray-400 cursor-pointer hover:text-gray-600 transition-colors" />
+                  {/* Кнопка, а не голый значок: на телефоне наведения нет, подсказка
+                      открывается нажатием (и, как с мышью, сама прячется через 5 секунд). */}
+                  <button
+                    type="button"
+                    aria-label="Как узнать Telegram ID"
+                    aria-expanded={tooltipVisible}
+                    onClick={showTooltip}
+                    className="touch-target inline-flex rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <HelpCircle className="w-4 h-4" />
+                  </button>
                   {tooltipVisible && (
                     <div
                       onMouseEnter={showTooltip}
                       onMouseLeave={hideTooltip}
                       className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2
-                                 w-64 rounded-xl bg-gray-900 px-3 py-2.5 text-xs text-white shadow-lg z-10"
+                                 w-64 rounded-xl bg-foreground px-3 py-2.5 text-xs text-background shadow-lg z-10"
                     >
                       Чтобы узнать свой числовой ID, напишите боту{" "}
                       <a
                         href="https://t.me/userinfobot"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-semibold text-blue-300 hover:text-blue-200 underline"
+                        className="font-semibold text-background underline hover:opacity-80"
                       >
                         @userinfobot
                       </a>{" "}
                       в Telegram — он пришлёт ваш ID в ответ.
                       <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px
-                                      border-4 border-transparent border-t-gray-900" />
+                                      border-4 border-transparent border-t-foreground" />
                     </div>
                   )}
                 </div>
@@ -444,15 +454,15 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                 {...register("telegramId")}
               />
               {errors.telegramId && (
-                <p className="text-xs text-red-500">{errors.telegramId.message}</p>
+                <p className="text-xs text-destructive">{errors.telegramId.message}</p>
               )}
             </div>
 
             {/* Адрес */}
             <div className="space-y-1.5">
-              <label htmlFor="address" className="text-sm font-medium text-gray-700">
+              <label htmlFor="address" className="text-sm font-medium text-foreground">
                 Адрес проживания
-                <span className="ml-1.5 text-xs font-normal text-gray-400">(необязательно)</span>
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">(необязательно)</span>
               </label>
               <input
                 id="address"
@@ -469,7 +479,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
           <button
             type="submit"
             disabled={isSubmitting || uploading}
-            className="h-12 w-full rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm
+            className="h-12 w-full rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm
                        font-medium transition-colors duration-150 flex items-center justify-center
                        disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -486,19 +496,19 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
 
 function inputCls(hasError: boolean) {
   return [
-    "h-12 w-full rounded-xl border px-4 text-sm bg-white placeholder:text-gray-400",
+    "h-12 w-full rounded-xl border px-4 text-base sm:text-sm bg-card placeholder:text-muted-foreground",
     "outline-none transition-colors duration-150",
     hasError
-      ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
-      : "border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100",
+      ? "border-destructive/50 focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+      : "border-border hover:border-foreground/20 focus:border-brand focus:ring-2 focus:ring-brand/20",
   ].join(" ");
 }
 
 function selectTriggerCls(hasError: boolean) {
   return [
-    "h-12 rounded-xl text-sm bg-white transition-colors duration-150",
+    "h-12 rounded-xl text-sm bg-card transition-colors duration-150",
     hasError
-      ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
-      : "border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100",
+      ? "border-destructive/50 focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+      : "border-border hover:border-foreground/20 focus:border-brand focus:ring-2 focus:ring-brand/20",
   ].join(" ");
 }

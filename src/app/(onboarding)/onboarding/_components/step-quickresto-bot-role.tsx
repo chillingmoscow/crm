@@ -58,24 +58,24 @@ export function StepQuickRestoBotRole({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
-      <div className="px-8 pt-8 pb-6 border-b border-gray-50">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <ShieldCheck className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <ShieldCheck className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">{stepLabel}</span>
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">{stepLabel}</span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">Должность для Sheerly</h1>
-        <p className="text-sm text-gray-500">
+        <h1 className="text-2xl font-semibold text-foreground mb-1">Должность для Sheerly</h1>
+        <p className="text-sm text-muted-foreground">
           Публичный API Quick Resto не дает менять строки актов инвентаризации. Поэтому нужен отдельный
           ограниченный back-office пользователь, от имени которого Sheerly сможет работать с содержимым актов.
         </p>
       </div>
 
       <div className="px-8 py-6 space-y-4">
-        <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-4 text-sm text-gray-700 space-y-3">
-          <p className="font-medium text-gray-900">В Quick Resto создайте должность «Sheerly».</p>
+        <div className="rounded-xl border border-border bg-muted/50 px-4 py-4 text-sm text-foreground space-y-3">
+          <p className="font-medium text-foreground">В Quick Resto создайте должность «Sheerly».</p>
           <ol className="list-decimal pl-5 space-y-1">
             <li>Откройте Персонал → Должности.</li>
             <li>Создайте должность с названием Sheerly.</li>
@@ -83,11 +83,11 @@ export function StepQuickRestoBotRole({
             <li>В разделе «Складские документы» поставьте режим «Изменение» для нужных документов.</li>
           </ol>
           <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-gray-500 mb-2">Проверяемые права</p>
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground mb-2">Проверяемые права</p>
             <div className="grid gap-1 sm:grid-cols-2">
               {REQUIRED_RIGHTS.map((right) => (
-                <div key={right} className="flex items-center gap-2 text-xs text-gray-600">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                <div key={right} className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-brand" />
                   {right}
                 </div>
               ))}
@@ -96,7 +96,7 @@ export function StepQuickRestoBotRole({
         </div>
 
         {checkResult && !checkResult.ok ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-400">
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <div className="space-y-2">
@@ -123,7 +123,7 @@ export function StepQuickRestoBotRole({
           type="button"
           onClick={onBack}
           disabled={loading}
-          className="h-12 flex-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors disabled:opacity-50"
+          className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50 text-foreground text-sm font-medium transition-colors disabled:opacity-50"
         >
           Назад
         </button>
@@ -131,7 +131,7 @@ export function StepQuickRestoBotRole({
           type="button"
           disabled={loading}
           onClick={handleCheck}
-          className="h-12 flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors flex items-center justify-center disabled:opacity-50"
+          className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm font-medium transition-colors flex items-center justify-center disabled:opacity-50"
         >
           {loading && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
           Проверить должность
@@ -142,7 +142,7 @@ export function StepQuickRestoBotRole({
           <button
             type="button"
             onClick={onSkipIntegration}
-            className="text-sm text-gray-500 hover:text-gray-700 underline underline-offset-2"
+            className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2"
           >
             Пропустить интеграцию и заполнить вручную
           </button>

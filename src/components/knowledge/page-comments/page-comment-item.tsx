@@ -157,8 +157,10 @@ export function PageCommentItem({
               · изменён
             </span>
           )}
-          {/* Action-меню справа, видимо на hover (как в Notion). */}
-          <div className="ml-auto flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+          {/* Action-меню справа, видимо на hover (как в Notion). На сенсорном
+              экране наведения нет — там видно всегда, промежуток под зону
+              нажатия `touch-target`. */}
+          <div className="ml-auto flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity [@media(pointer:coarse)]:gap-2.5 [@media(pointer:coarse)]:opacity-100">
             {canComment && (
               <ReactPopover
                 onPick={async (emoji) => {
@@ -184,7 +186,7 @@ export function PageCommentItem({
                 <button
                   type="button"
                   aria-label="Действия с комментарием"
-                  className="inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+                  className="touch-target inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                 >
                   <MoreHorizontal className="size-4" />
                 </button>
@@ -267,7 +269,7 @@ function ReactPopover({ onPick }: { onPick: (emoji: string) => void }) {
           type="button"
           aria-label="Добавить реакцию"
           data-tip="Добавить реакцию"
-          className="inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+          className="touch-target inline-flex items-center justify-center size-6 rounded text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
         >
           <SmilePlus className="size-4" />
         </button>

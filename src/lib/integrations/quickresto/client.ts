@@ -1,6 +1,6 @@
 import { createQuickRestoRequestQueue } from "./request-queue.ts";
 import { scanPages } from "./paging.ts";
-import type { RouteCardRow } from "../../stock/acts/cooking.ts";
+import { parseRouteCardRows, type RouteCardRow } from "../../stock/acts/cooking.ts";
 import { findMarker } from "../../stock/acts/qr-body.ts";
 
 export { QuickRestoRateLimitError } from "./request-queue.ts";
@@ -1943,7 +1943,7 @@ export async function readDiscardInvoiceBackOffice(
 export function findDiscardsByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
 ): Promise<QuickRestoDiscardInvoice[]> {
-  return findByMarkerBackOffice(input, DISCARD_MODULE, "актов списания");
+  return findByMarkerBackOffice(input, DISCARD_MODULE, "акты списания");
 }
 
 async function findByMarkerBackOffice(
@@ -2201,7 +2201,7 @@ export async function readCookingInvoiceBackOffice(
 export function findCookingByMarkerBackOffice(
   input: BackOfficeAuth & { marker: string; since: number },
 ): Promise<QuickRestoDiscardInvoice[]> {
-  return findByMarkerBackOffice(input, COOKING_MODULE, "актов приготовления");
+  return findByMarkerBackOffice(input, COOKING_MODULE, "акты приготовления");
 }
 
 /** Провести акт приготовления. */
@@ -2236,7 +2236,7 @@ export async function listRouteCardBackOffice(
   input: BackOfficeAuth & { productClassName: string; productId: number },
 ): Promise<RouteCardRow[]> {
   const pageSize = 150;
-  const { rows } = await scanPages<Record<string, unknown>>(
+  const { rows, stopped } = await scanPages<Record<string, unknown>>(
     async (start) => {
       const response = await callQuickRestoBackOfficeData<
         QuickRestoBackOfficeSelectResponse<Record<string, unknown>>
@@ -2258,31 +2258,10 @@ export async function listRouteCardBackOffice(
     },
     { pageSize, maxPages: 20 },
   );
-  const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
-  const out: RouteCardRow[] = [];
-  for (const row of rows) {
-    const card = row.cardProduct as Record<string, unknown> | null | undefined;
-    const componentId = num(card?.id);
-    if (!card || componentId === null) continue;
-    const unit = card.measureUnit as Record<string, unknown> | null | undefined;
-    const version = row.storeProductVersion as Record<string, unknown> | null | undefined;
-    const unitName =
-      (typeof unit?.name === "string" && unit.name) ||
-      (typeof unit?.title === "string" && unit.title) ||
-      (typeof row.measureUnitShortName === "string" && row.measureUnitShortName) ||
-      null;
-    out.push({
-      componentId,
-      componentClassName: typeof card.className === "string" ? card.className : "",
-      name: String(card.title ?? card.name ?? ""),
-      unitName,
-      qty: num(row.cardProductQty) ?? 0,
-      pack: num(version?.pack) ?? 0,
-      storeQuantity: num(row.storeQuantity),
-      component: card,
-    });
+  if (stopped === "cap") {
+    throw new Error("Не удалось прочитать техкарту Quick Resto до конца — попробуйте ещё раз");
   }
-  return out;
+  return parseRouteCardRows(rows);
 }
 
 /**

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cookingComponents, type RouteCardRow } from "./cooking.ts";
+import { parseRouteCardRows, cookingComponents, type RouteCardRow } from "./cooking.ts";
 
 const row = (over: Partial<RouteCardRow>): RouteCardRow => ({
   componentId: 90,
@@ -37,4 +37,28 @@ test("пустая техкарта", () => {
 
 test("pack 0 — ошибка", () => {
   assert.throws(() => cookingComponents([row({ pack: 0 })], 1), /заполнена неверно/);
+});
+
+const sugar = {
+  cardProduct: { id: 90, className: "SingleProduct", title: "Сахар / Песок", measureUnit: { id: 2, name: "кг" } },
+  cardProductQty: 0.7,
+  storeQuantity: 2.79975,
+  storeProduct: { id: 1231, pack: 1 },
+  storeProductVersion: { id: 452, pack: 0.9 },
+};
+
+test("разбор техкарты: pack из версии, не из storeProduct", () => {
+  const water = { ...sugar, cardProduct: { id: 2638, title: "Вода из фильтра", measureUnit: { name: "л" } }, cardProductQty: 0.6 };
+  const [a, b] = parseRouteCardRows([sugar, water]);
+  assert.equal(a.pack, 0.9);
+  assert.equal(a.qty, 0.7);
+  assert.equal(a.name, "Сахар / Песок");
+  assert.equal(a.unitName, "кг");
+  assert.equal(b.qty, 0.6);
+  assert.equal(b.unitName, "л");
+});
+
+test("разбор техкарты: строка без компонента или количества — ошибка", () => {
+  assert.throws(() => parseRouteCardRows([{ ...sugar, cardProduct: null }]), /заполнена неверно/);
+  assert.throws(() => parseRouteCardRows([{ ...sugar, cardProductQty: undefined }]), /заполнена неверно/);
 });

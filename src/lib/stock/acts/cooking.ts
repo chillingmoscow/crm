@@ -46,3 +46,34 @@ export function cookingComponents(rows: RouteCardRow[], output: number): Cooking
   }
   return [...byId.values()].map((c) => ({ ...c, quantity: round5(c.quantity) }));
 }
+
+const BAD_CARD = "Техкарта в Quick Resto заполнена неверно";
+
+/** Строки `routecard/select` (уже без обёртки `{object}`) → строки техкарты. `pack` — из `storeProductVersion`. */
+export function parseRouteCardRows(rows: unknown[]): RouteCardRow[] {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const rec = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : null);
+  return rows.map((raw) => {
+    const row = rec(raw);
+    const card = rec(row?.cardProduct);
+    const componentId = num(card?.id);
+    const qty = num(row?.cardProductQty);
+    if (!row || !card || componentId === null || qty === null) throw new Error(BAD_CARD);
+    const unit = rec(card.measureUnit);
+    const unitName =
+      (typeof unit?.name === "string" && unit.name) ||
+      (typeof unit?.title === "string" && unit.title) ||
+      (typeof row.measureUnitShortName === "string" && row.measureUnitShortName) ||
+      null;
+    return {
+      componentId,
+      componentClassName: typeof card.className === "string" ? card.className : "",
+      name: String(card.title ?? card.name ?? ""),
+      unitName,
+      qty,
+      pack: num(rec(row.storeProductVersion)?.pack) ?? 0,
+      storeQuantity: num(row.storeQuantity),
+      component: card,
+    };
+  });
+}

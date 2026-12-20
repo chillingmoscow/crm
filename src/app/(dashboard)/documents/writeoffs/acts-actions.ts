@@ -732,7 +732,8 @@ export type CookingPreviewLine = {
 };
 export type CookingPreview =
   | { kind: "ready"; lines: CookingPreviewLine[] }
-  | { kind: "unavailable"; reason: string };
+  /** `issues` — по порядку строк: отказы, известные без Quick Resto (не связана, нельзя приготовить). */
+  | { kind: "unavailable"; reason: string; issues: Array<CookingLineIssue | null> };
 
 /**
  * Что израсходуется на приготовление: состав по техкарте Quick Resto и остаток каждого
@@ -816,7 +817,11 @@ export async function previewCooking(
         }),
       };
     } catch (error) {
-      return { kind: "unavailable", reason: qrErrorText(error) };
+      return {
+        kind: "unavailable",
+        reason: qrErrorText(error),
+        issues: input.map((l) => issues.get(l.productId) ?? null),
+      };
     }
   }, "Не удалось рассчитать состав");
 }

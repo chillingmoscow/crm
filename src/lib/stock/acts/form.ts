@@ -169,10 +169,9 @@ export function submitBlocker(
   if (form.kind !== "cooking") return null;
   const current = currentCookingPreview(form, preview);
   if (!current) return PREVIEW_PENDING_TEXT;
-  if (current.kind === "unavailable") return null;
   if (current.kind === "refused") return current.reason;
   for (const line of lines) {
-    const issue = current.lines[line.key]?.issue;
+    const issue = cookingLineIssue(current, line.key);
     if (issue) return numbered(line, COOKING_ISSUE_TEXT[issue]);
   }
   return null;
@@ -194,12 +193,12 @@ export type CookingLinePreview = { issue: CookingLineIssue | null; components: C
  * Посчитанный состав и ввод, для которого он посчитан (`sig`). Строки — по ключу строки
  * формы: ответ сервера идёт по порядку отправленных строк (одна позиция может стоять в
  * двух строках), ключи кладёт форма. `unavailable` — Quick Resto не ответил (отправить
- * можно), `refused` — расчёт отклонён по вводу или правам (текст показывается, отправить
- * нельзя).
+ * можно, кроме строк с отказом, известным без Quick Resto, — `issues`), `refused` — расчёт
+ * отклонён по вводу или правам (текст показывается, отправить нельзя).
  */
 export type CookingPreviewState =
   | { kind: "ready"; sig: string; lines: Record<string, CookingLinePreview> }
-  | { kind: "unavailable"; sig: string; reason: string }
+  | { kind: "unavailable"; sig: string; reason: string; issues?: Record<string, CookingLineIssue> }
   | { kind: "refused"; sig: string; reason: string };
 
 /**
@@ -241,6 +240,13 @@ export function formatComponentQuantity(value: number | null | undefined, unitNa
     new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 0, maximumFractionDigits: 5 }).format(n);
   if (value !== 0 && Math.abs(value) < 0.000005) return `${value < 0 ? "-" : ""}< ${format(0.00001)} ${unit}`;
   return `${format(value)} ${unit}`;
+}
+
+/** Отказ строки по посчитанному составу (и когда Quick Resto не ответил, но отказ известен без него). */
+export function cookingLineIssue(preview: CookingPreviewState, key: string): CookingLineIssue | null {
+  if (preview.kind === "ready") return preview.lines[key]?.issue ?? null;
+  if (preview.kind === "unavailable") return preview.issues?.[key] ?? null;
+  return null;
 }
 
 /** Компонента на складе меньше, чем спишется. */

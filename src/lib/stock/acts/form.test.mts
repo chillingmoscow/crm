@@ -242,8 +242,12 @@ test("финальное ревью II п. 5: отказ расчёта и от�
   const line = (issue: "notLinked" | "notCookable") => ({ kind: "ready" as const, sig, lines: { a: { issue, components: [] } } });
   assert.equal(submitBlocker(f, [], line("notLinked")), "Позиция не связана с Quick Resto");
   assert.equal(submitBlocker(f, [], line("notCookable")), "Позицию нельзя приготовить");
-  // Quick Resto не ответил — отправить можно.
+  // Quick Resto не ответил — отправить можно, кроме строки с отказом, известным без него.
   assert.equal(submitBlocker(f, [], { kind: "unavailable", sig, reason: "Quick Resto не ответил вовремя" }), null);
+  assert.equal(
+    submitBlocker(f, [], { kind: "unavailable", sig, reason: "Нет связи с Quick Resto", issues: { a: "notLinked" } }),
+    "Позиция не связана с Quick Resto",
+  );
 });
 
 test("финальное ревью II п. 6: расход компонента — до 5 знаков, малое не превращается в 0", () => {

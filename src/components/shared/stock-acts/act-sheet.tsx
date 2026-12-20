@@ -18,6 +18,7 @@ import { formatDayMonthTime } from "@/lib/format/date";
 import { randomUuid } from "@/lib/hall/uuid";
 import {
   ACT_KIND_LABEL,
+  cookingLineIssue,
   cookingPreviewRequest,
   currentCookingPreview,
   emptyForm,
@@ -39,6 +40,7 @@ import {
   type ActFormPhoto,
   type ActFormSetup,
   type ActKind,
+  type CookingLineIssue,
   type CookingPreviewState,
 } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
@@ -169,7 +171,14 @@ export function useStockActSheet({
     const timer = window.setTimeout(() => {
       const sent = requestRef.current;
       if (!sent || sent.sig !== previewSig) return;
-      const unavailable = (reason: string): CookingPreviewState => ({ kind: "unavailable", sig: sent.sig, reason });
+      const unavailable = (reason: string, issues?: Array<CookingLineIssue | null>): CookingPreviewState => ({
+        kind: "unavailable",
+        sig: sent.sig,
+        reason,
+        issues: Object.fromEntries(
+          sent.keys.flatMap((key, i) => (issues?.[i] ? [[key, issues[i]] as const] : [])),
+        ),
+      });
       timeout = window.setTimeout(() => finish(unavailable(PREVIEW_TIMEOUT_TEXT)), PREVIEW_TIMEOUT_MS);
       previewCooking(venueId, sent.lines).then(
         (result) => {
@@ -187,7 +196,7 @@ export function useStockActSheet({
                     ]),
                   ),
                 }
-              : unavailable(r.reason),
+              : unavailable(r.reason, r.issues),
           );
         },
         () => finish(unavailable(PREVIEW_UNAVAILABLE_TEXT)),
@@ -519,9 +528,11 @@ export function useStockActSheet({
                         cooking
                           ? shownPreview?.kind === "ready"
                             ? (shownPreview.lines[line.key] ?? null)
-                            : request?.keys.includes(line.key) && !shownPreview
-                              ? "pending"
-                              : null
+                            : shownPreview && cookingLineIssue(shownPreview, line.key)
+                              ? { issue: cookingLineIssue(shownPreview, line.key), components: [] }
+                              : request?.keys.includes(line.key) && !shownPreview
+                                ? "pending"
+                                : null
                           : null
                       }
                       onRecompute={recompute}

@@ -117,17 +117,20 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
     if (states.every((s) => s.processed && !s.deleted)) {
       if (await deps.db.markPostedFromQr(act)) {
         summary.posted += 1;
-        try {
-          await deps.followUp?.afterPosted({
-            accountId: act.accountId,
-            venueId: act.venueId,
-            actId: act.id,
-            qrExternalIds: docs.map((d) => d.qrExternalId as number),
-            payerPool: act.payerPool,
-            source: "quickresto",
-          });
-        } catch (error) {
-          console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+        // Журнал «Списаний» и удержание — только у списания: приготовления в нём нет.
+        if (act.kind === "writeoff") {
+          try {
+            await deps.followUp?.afterPosted({
+              accountId: act.accountId,
+              venueId: act.venueId,
+              actId: act.id,
+              qrExternalIds: docs.map((d) => d.qrExternalId as number),
+              payerPool: act.payerPool,
+              source: "quickresto",
+            });
+          } catch (error) {
+            console.error("[stock-acts] после проведения в Quick Resto:", error instanceof Error ? error.message : error);
+          }
         }
       }
       return "final";

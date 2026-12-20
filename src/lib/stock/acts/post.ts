@@ -9,9 +9,12 @@
  * (документ, оставшийся «на сотрудника» от прежнего плательщика, сначала снова «Особый»)
  * (`followUp`). Частичный сбой: проведённые документы отмечены, акт остаётся «проводится»
  * с `last_error`; повтор продолжает с непроведённых.
- * Приготовление: корреспондента и плательщика нет; до первого `process` читаются все
- * непроведённые документы, и если у какого-то пуст расход по техкарте — ни один не
- * проводится («нет техкарты»). Нехватка — по компонентам расхода (остаток на дату акта).
+ * Приготовление: корреспондента и плательщика нет. До `stock_act_mark_posting` (только
+ * чтения, статус акта не меняется) проверяется состав: все непроведённые черновики
+ * читаются, и пустой или неразобранный расход — отказ; у каждой позиции выхода должна быть
+ * непустая техкарта (в одном черновике позиция с техкартой скрыла бы позицию без неё).
+ * Нехватка — по компонентам расхода (остаток на дату акта). Журнал «Списаний» после
+ * проведения приготовления не обновляется: этих актов в нём нет.
  * Акт другого заведения (`deps.scope`) не трогается: «Акт не найден» до любых вызовов.
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
@@ -26,10 +29,12 @@ import {
   type ActCommands,
   type ActFollowUp,
   type MarkPostingResult,
+  type ActSnapshot,
   type PayerChoice,
   type QrDoc,
+  type QrPort,
 } from "./ports.ts";
-import { loadScopedAct, portForAct, qrReason, type SendDeps } from "./send.ts";
+import { loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
 
 export type { PostedInfo } from "./ports.ts";
 /** Что сделать после проведения и отмены: журнал «Списаний», пересчёт удержания. */
@@ -67,6 +72,38 @@ function operatorId(doc: QrDoc): number | null {
 
 /** Расход по техкарте пуст: у позиции нет техкарты в Quick Resto. */
 export const NO_ROUTE_CARD = "У позиции нет техкарты в Quick Resto — проверьте техкарту и проведите ещё раз";
+
+/** Расход черновика пришёл, но не разобран: состав не проверить. */
+export const COMPONENTS_UNREADABLE = "Не удалось проверить состав в Quick Resto — попробуйте ещё раз";
+
+/**
+ * Проверка состава приготовления до начала проведения (только чтения). Отказ — текст для
+ * человека; иначе свежие чтения непроведённых черновиков (по id Quick Resto) для «нехватки».
+ */
+async function checkCooking(port: QrPort, act: ActSnapshot): Promise<{ fresh: Map<number, QrDoc> } | { error: string }> {
+  const fresh = new Map<number, QrDoc>();
+  try {
+    for (const doc of act.docs) {
+      if (doc.deleted || doc.processed || doc.qrExternalId === null) continue;
+      const current = await port.read(doc.qrExternalId);
+      fresh.set(doc.qrExternalId, current);
+      if (current.deleted || current.processed) continue;
+      if (current.components === null) return { error: COMPONENTS_UNREADABLE };
+      if ((current.components ?? []).length === 0) return { error: NO_ROUTE_CARD };
+    }
+    const checked = new Set<number>();
+    for (const line of act.lines) {
+      if (line.productExternalId === null || checked.has(line.productExternalId)) continue;
+      checked.add(line.productExternalId);
+      const className = productClassOf(line);
+      const rows = className ? await port.routeCard(className, line.productExternalId) : [];
+      if (rows.length === 0) return { error: `У позиции «${line.productName}» нет техкарты в Quick Resto` };
+    }
+  } catch (error) {
+    return { error: qrErrorText(error) };
+  }
+  return { fresh };
+}
 
 /** Компоненты расхода приготовления, которых на складе меньше, чем спишется. */
 function componentShortagesOf(doc: QrDoc): Shortage[] {
@@ -116,6 +153,22 @@ export function postStockAct(
   return withActLock(actId, async (): Promise<PostResult> => {
     const act = await loadScopedAct(deps, actId);
     if (!act) return { ok: false, error: "Акт не найден" };
+    let port: QrPort;
+    try {
+      port = portForAct(deps, act);
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, "Не удалось начать проведение акта") };
+    }
+    const cooking = act.kind === "cooking";
+    // Приготовление без состава провести нельзя: отказ до начала проведения — акт
+    // остаётся в прежнем статусе (его можно поправить или удалить). Неотправленный акт
+    // проверять нечем — откажет команда проведения.
+    let fresh = new Map<number, QrDoc>();
+    if (cooking && (act.status === "pending" || act.status === "posting")) {
+      const checked = await checkCooking(port, act);
+      if ("error" in checked) return { ok: false, error: checked.error };
+      fresh = checked.fresh;
+    }
     let posting: MarkPostingResult;
     try {
       posting = await deps.commands.markPosting(actId, revision, payer);
@@ -133,13 +186,6 @@ export function postStockAct(
       return { ok: false, error: text };
     };
 
-    let port: ReturnType<typeof portForAct>;
-    try {
-      port = portForAct(deps, act);
-    } catch (error) {
-      return fail(error);
-    }
-    const cooking = act.kind === "cooking";
     const names = new Map<number, string>();
     for (const line of act.lines) if (line.productExternalId !== null) names.set(line.productExternalId, line.productName);
 
@@ -152,22 +198,6 @@ export function postStockAct(
     }
 
     const pending = posting.docs.filter((doc) => !doc.processed);
-    /** Свежие чтения до проведения: у приготовления — все сразу, чтобы проверить техкарту. */
-    const fresh = new Map<number, QrDoc>();
-    if (cooking) {
-      try {
-        for (const doc of pending) {
-          if (doc.qrExternalId === null) continue;
-          const current = await port.read(doc.qrExternalId);
-          fresh.set(doc.qrExternalId, current);
-          if (!current.deleted && !current.processed && (current.components ?? []).length === 0)
-            throw new Error(NO_ROUTE_CARD);
-        }
-      } catch (error) {
-        return fail(error);
-      }
-    }
-
     const shortages: Shortage[] = [];
     for (const doc of pending) {
       try {
@@ -206,7 +236,8 @@ export function postStockAct(
     }
 
     let notice: string | null = null;
-    if (deps.followUp) {
+    // Журнал «Списаний» и удержание — только у списания.
+    if (deps.followUp && !cooking) {
       try {
         notice = await deps.followUp.afterPosted({
           accountId: act.accountId,

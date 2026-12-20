@@ -110,3 +110,16 @@ export function parseCookingComponentRows(rows: unknown[]): CookingDocComponent[
     return { componentId, name, quantity, storeQuantity: num(row.storeQuantity) };
   });
 }
+
+/**
+ * Расход для `QrDoc.components`: строка, которую не удалось разобрать, не должна ломать
+ * каждое чтение акта (отправку, сверку, отмену проведения) — тогда `null`, и проведение
+ * отказывает «не удалось проверить состав».
+ */
+export function cookingDocComponents(rows: unknown[]): CookingDocComponent[] | null {
+  try {
+    return parseCookingComponentRows(rows);
+  } catch {
+    return null;
+  }
+}

@@ -22,6 +22,7 @@ import {
   createDiscardItemBackOffice,
   findCookingByMarkerBackOffice,
   findDiscardsByMarkerBackOffice,
+  listRouteCardBackOffice,
   preinitCookingNumberBackOffice,
   preinitDiscardNumberBackOffice,
   processCookingInvoiceBackOffice,
@@ -36,7 +37,7 @@ import {
   unprocessDiscardInvoiceBackOffice,
   updateDiscardCustomerBackOffice,
 } from "@/lib/integrations/quickresto/client";
-import { parseCookingComponentRows } from "./cooking";
+import { cookingDocComponents } from "./cooking";
 import type {
   ActCommands,
   ActFollowUp,
@@ -524,7 +525,8 @@ export function stockActCommands(userDb: LooseDb): ActCommands {
 
 /**
  * Клиент Quick Resto для актов одного вида (`kind`) одного аккаунта; пояс — заведения
- * акта. У приготовления корреспондента нет: `updateCustomer`/`restoreSpecial` — отказ.
+ * акта. У приготовления корреспондента нет: `updateCustomer`/`restoreSpecial` — отказ; у
+ * списания нет техкарты: `routeCard` — отказ.
  */
 export function createStockActsQrPort(input: {
   connection: QuickRestoConnection;
@@ -558,7 +560,9 @@ export function createStockActsQrPort(input: {
         const doc = await read((authorization) =>
           readCookingInvoiceBackOffice({ ...base, authorization, timeZoneOffset: tz(), documentId }),
         );
-        return { ...doc, components: parseCookingComponentRows(doc.components) };
+        // Неразобранный расход — null: чтение (отправка, сверка, отмена) не ломается, а
+        // проведение откажет «не удалось проверить состав».
+        return { ...doc, components: cookingDocComponents(doc.components) };
       },
       findByMarker: (marker, since) =>
         read((authorization) =>
@@ -582,6 +586,10 @@ export function createStockActsQrPort(input: {
         );
       },
       readProduct,
+      routeCard: (productClassName, productId) =>
+        read((authorization) =>
+          listRouteCardBackOffice({ ...base, authorization, timeZoneOffset: tz(), productClassName, productId }),
+        ),
     };
   }
 
@@ -623,6 +631,9 @@ export function createStockActsQrPort(input: {
       );
     },
     readProduct,
+    routeCard: async () => {
+      throw new Error("Только для приготовления");
+    },
   };
 }
 
@@ -656,6 +667,7 @@ function unavailableQrPort(message: string): QrPort {
     unprocess: fail,
     remove: fail,
     readProduct: fail,
+    routeCard: fail,
   };
 }
 

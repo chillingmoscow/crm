@@ -206,8 +206,8 @@ export function fakeCommands(store) {
 
 /**
  * Quick Resto в памяти. `opts` управляет сбоями. `opts.cooking` — порт актов
- * приготовления: `read` отдаёт `components` (`opts.components` — массив или функция от
- * документа), смена корреспондента — отказ, как у настоящего порта.
+ * приготовления: `read` отдаёт `components` (`opts.components` — массив, null или функция
+ * от документа), смена корреспондента — отказ, как у настоящего порта.
  */
 export function fakePort(opts = {}) {
   const docs = new Map();
@@ -283,7 +283,7 @@ export function fakePort(opts = {}) {
       if (opts.readWithoutReason) delete doc.discardReason;
       if (opts.cooking) {
         const c = typeof opts.components === "function" ? opts.components(doc) : opts.components;
-        doc.components = structuredClone(c ?? []);
+        doc.components = c === null ? null : structuredClone(c ?? []);
       }
       return doc;
     },
@@ -339,6 +339,17 @@ export function fakePort(opts = {}) {
     async readProduct(className, id) {
       calls.push(`readProduct:${id}`);
       return opts.products?.[id] ?? null;
+    },
+    // Техкарта: `opts.routeCards[id]` (по умолчанию — одна строка), `opts.failRouteCard` — сбой.
+    async routeCard(className, id) {
+      calls.push(`routeCard:${id}`);
+      if (!opts.cooking) throw new Error("Только для приготовления");
+      if (opts.failRouteCard) throw opts.failRouteCard;
+      return structuredClone(
+        opts.routeCards?.[id] ?? [
+          { componentId: 2638, componentClassName: "", name: "Вода из фильтра", unitName: "л", qty: 0.6, pack: 0.9, storeQuantity: 5, component: {} },
+        ],
+      );
     },
   };
 }

@@ -208,6 +208,18 @@ test("приготовление, проведённое прямо в Quick Res
   const s = await reconcileStockActs(deps);
   assert.equal(s.posted, 1);
   assert.equal(store.act.status, "posted");
-  assert.equal(followed.length, 1);
-  assert.equal(followed[0].source, "quickresto");
+  assert.equal(followed.length, 0, "журнал «Списаний» после приготовления не обновляется");
+});
+
+test("приготовление с неразобранным расходом сверяется (чтение не ломается)", async () => {
+  const { store, port, deps, at } = await setup(
+    { kind: "cooking", lines: makeCookingAct().lines },
+    { cooking: true, components: null },
+  );
+  port.docs.get(11069).deleted = true;
+  at(SENT_AT + 3 * MIN);
+  const s = await reconcileStockActs(deps);
+  assert.equal(s.errors, 0);
+  assert.equal(s.deleted, 1);
+  assert.equal(store.act.status, "deleted");
 });

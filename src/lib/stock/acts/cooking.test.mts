@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRouteCardRows, parseCookingComponentRows, cookingComponents, type RouteCardRow } from "./cooking.ts";
+import { parseRouteCardRows, parseCookingComponentRows, cookingDocComponents, cookingComponents, type RouteCardRow } from "./cooking.ts";
 
 const row = (over: Partial<RouteCardRow>): RouteCardRow => ({
   componentId: 90,
@@ -81,4 +81,11 @@ test("расход акта приготовления: компонент, на
   ]);
   assert.deepEqual(parseCookingComponentRows([]), []);
   assert.throws(() => parseCookingComponentRows([{ actualAmount: 1 }]), /без позиции/);
+});
+
+test("расход для чтения акта: неразобранная строка — null, а не ошибка", () => {
+  assert.equal(cookingDocComponents([{ actualAmount: 1 }]), null);
+  assert.deepEqual(cookingDocComponents([{ product: { id: 90, title: "Сахар" }, actualAmount: 0.1 }]), [
+    { componentId: 90, name: "Сахар", quantity: 0.1, storeQuantity: null },
+  ]);
 });

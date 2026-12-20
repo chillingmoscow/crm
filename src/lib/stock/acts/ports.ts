@@ -9,7 +9,7 @@ import type {
   QuickRestoDiscardInvoice,
   QuickRestoDiscardInvoiceWithItems,
 } from "../../integrations/quickresto/client.ts";
-import type { CookingDocComponent } from "./cooking.ts";
+import type { CookingDocComponent, RouteCardRow } from "./cooking.ts";
 
 /** Вид акта, который ходит в Quick Resto: у каждого свой модуль документов и свой порт. */
 export type StockActKind = "writeoff" | "cooking";
@@ -31,14 +31,16 @@ export type QrCookingComponent = CookingDocComponent;
 
 /**
  * Акт со строками. У приготовления `invoiceItems` — выход, `components` — расход по
- * техкарте (заполняет порт приготовления; пустой — у позиции нет техкарты).
+ * техкарте (заполняет порт приготовления; пустой — у позиции нет техкарты; null — Quick
+ * Resto отдал расход, который не удалось разобрать: проверить состав нельзя).
  */
-export type QrDoc = QuickRestoDiscardInvoiceWithItems & { components?: QrCookingComponent[] };
+export type QrDoc = QuickRestoDiscardInvoiceWithItems & { components?: QrCookingComponent[] | null };
 
 /**
  * Клиент Quick Resto для одного вида актов, уже привязанный к подключению аккаунта и
  * поясу заведения. У порта приготовления `updateCustomer` и `restoreSpecial` — отказ
- * «Только для списания»: корреспондента у приготовления нет.
+ * «Только для списания»: корреспондента у приготовления нет; у порта списания `routeCard` —
+ * отказ «Только для приготовления».
  */
 export type QrPort = {
   /** Следующий номер «АС…» / «ПР…» (не резервируется — см. `withAccountCreateLock`). */
@@ -70,6 +72,11 @@ export type QrPort = {
   remove(document: QrDocHeader): Promise<void>;
   /** Объект товара номенклатуры (когда в каталоге его нет). */
   readProduct(className: string, id: number): Promise<unknown>;
+  /**
+   * Состав техкарты полуфабриката или блюда (пусто — техкарты нет). Только у порта
+   * приготовления; у порта списания — отказ «Только для приготовления».
+   */
+  routeCard(productClassName: string, productId: number): Promise<RouteCardRow[]>;
 };
 
 /**

@@ -259,22 +259,30 @@ test("финальное ревью п. 11: плательщик записыв�
 const SUGAR = { componentId: 90, name: "Сахар / Песок", quantity: 0.00778, storeQuantity: 0.005 };
 const WATER = { componentId: 2638, name: "Вода из фильтра", quantity: 0.00667, storeQuantity: 5 };
 
-test("приготовление без техкарты (пустой расход) — ok:false, ни одного process", async () => {
-  const { store, port, commands, deps, followed } = await sentAct(makeCookingAct(), { cooking: true, components: [] });
-  const r = await postStockAct(deps, store.act.id, store.act.revision);
+/** Отказ до начала проведения: статус и команды не тронуты, в Quick Resto ничего не провели. */
+function assertRefusedBeforePosting({ store, port, commands, followed }, revision) {
+  assert.equal(store.act.status, "pending", "акт остаётся «Ждёт проведения»");
+  assert.equal(store.act.revision, revision);
+  assert.equal(store.act.lastError, null);
+  assert.deepEqual(commands.calls, [], "команда проведения не вызывалась");
+  assert.equal(port.calls.filter((c) => c.startsWith("process:")).length, 0);
+  assert.ok(!store.calls.some((c) => c.op === "setLastError"));
+  assert.equal(followed.length, 0);
+}
+
+test("приготовление без техкарты (пустой расход) — отказ до проведения, акт остаётся «Ждёт проведения»", async () => {
+  const sent = await sentAct(makeCookingAct(), { cooking: true, components: [] });
+  const revision = sent.store.act.revision;
+  const r = await postStockAct(sent.deps, sent.store.act.id, revision);
   assert.deepEqual(r, {
     ok: false,
     error: "У позиции нет техкарты в Quick Resto — проверьте техкарту и проведите ещё раз",
   });
-  assert.equal(port.calls.filter((c) => c.startsWith("process:")).length, 0);
-  assert.equal(store.act.status, "posting");
-  assert.equal(store.act.lastError, r.error);
-  assert.ok(!commands.calls.includes("markPosted"));
-  assert.equal(followed.length, 0);
+  assertRefusedBeforePosting(sent, revision);
 });
 
 test("приготовление без техкарты в одном из документов — ни один документ не проводится", async () => {
-  const { store, port, deps } = await sentAct(
+  const sent = await sentAct(
     makeCookingAct({
       lines: [
         line({ id: "l1", product: 1231, quantity: 0.01, reason: null, store: 1, kind: "semi_finished" }),
@@ -283,11 +291,62 @@ test("приготовление без техкарты в одном из до
     }),
     { cooking: true, components: (doc) => (doc.store.id === 2 ? [] : [WATER]) },
   );
-  const r = await postStockAct(deps, store.act.id, store.act.revision);
+  const revision = sent.store.act.revision;
+  const r = await postStockAct(sent.deps, sent.store.act.id, revision);
   assert.equal(r.ok, false);
   assert.match(r.error, /нет техкарты/);
-  assert.equal(port.calls.filter((c) => c.startsWith("process:")).length, 0);
-  assert.ok(store.act.docs.every((d) => !d.processed));
+  assertRefusedBeforePosting(sent, revision);
+  assert.ok(sent.store.act.docs.every((d) => !d.processed));
+});
+
+test("приготовление: в одном черновике позиция с техкартой и позиция без неё — отказ по названию позиции", async () => {
+  const sent = await sentAct(
+    makeCookingAct({
+      lines: [
+        line({ id: "l1", product: 1231, quantity: 0.01, reason: null, kind: "semi_finished", name: "Сахарный сироп" }),
+        line({ id: "l2", product: 1232, quantity: 1, reason: null, kind: "dish", name: "Негрони" }),
+      ],
+    }),
+    // Расход черновика не пуст — его дала позиция с техкартой.
+    { cooking: true, components: [WATER], routeCards: { 1232: [] } },
+  );
+  const revision = sent.store.act.revision;
+  const r = await postStockAct(sent.deps, sent.store.act.id, revision);
+  assert.deepEqual(r, { ok: false, error: "У позиции «Негрони» нет техкарты в Quick Resto" });
+  assert.deepEqual(
+    sent.port.calls.filter((c) => c.startsWith("routeCard:")),
+    ["routeCard:1231", "routeCard:1232"],
+    "техкарта — по разу на позицию",
+  );
+  assertRefusedBeforePosting(sent, revision);
+});
+
+test("приготовление: техкарта не прочиталась — отказ с текстом сбоя Quick Resto, проведение не начато", async () => {
+  const sent = await sentAct(makeCookingAct(), {
+    cooking: true,
+    components: [WATER],
+    failRouteCard: new Error("Quick Resto request timed out after 20s"),
+  });
+  const revision = sent.store.act.revision;
+  const r = await postStockAct(sent.deps, sent.store.act.id, revision);
+  assert.deepEqual(r, { ok: false, error: "Quick Resto не ответил вовремя" });
+  assertRefusedBeforePosting(sent, revision);
+});
+
+test("приготовление: расход не разобран (null) — «не удалось проверить состав», проведение не начато", async () => {
+  const sent = await sentAct(makeCookingAct(), { cooking: true, components: null });
+  const revision = sent.store.act.revision;
+  const r = await postStockAct(sent.deps, sent.store.act.id, revision);
+  assert.deepEqual(r, { ok: false, error: "Не удалось проверить состав в Quick Resto — попробуйте ещё раз" });
+  assertRefusedBeforePosting(sent, revision);
+});
+
+test("приготовление с неразобранным расходом всё равно отменяет проведение (чтение не ломается)", async () => {
+  const { store, port, deps } = await sentAct(makeCookingAct(), { cooking: true, components: [WATER] });
+  assert.equal((await postStockAct(deps, store.act.id, store.act.revision)).ok, true);
+  port.opts.components = null;
+  assert.deepEqual(await unpostStockAct(deps, store.act.id), { ok: true });
+  assert.equal(store.act.status, "pending");
 });
 
 test("приготовление с расходом — проводится, нехватка по компоненту, корреспондент не трогается", async () => {
@@ -305,8 +364,7 @@ test("приготовление с расходом — проводится, �
   assert.ok(!port.calls.some((c) => c.startsWith("customer:") || c.startsWith("special:")));
   assert.equal(store.act.status, "posted");
   assert.ok(commands.calls.includes("markPosted"));
-  assert.equal(followed.length, 1);
-  assert.equal(followed[0].payerPool, null);
+  assert.equal(followed.length, 0, "журнал «Списаний» после приготовления не обновляется");
 });
 
 test("приготовление: отмена проведения — сразу UNPROCESSED, акт ждёт проведения", async () => {

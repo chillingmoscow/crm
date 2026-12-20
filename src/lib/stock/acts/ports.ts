@@ -48,6 +48,50 @@ export type QrPort = {
   readProduct(className: string, id: number): Promise<unknown>;
 };
 
+/**
+ * Аккаунт и заведение, к которым привязаны клиент Quick Resto (`QrPort`: подключение
+ * аккаунта, пояс заведения) и вызов. Акт другого заведения через такие зависимости не
+ * трогается: Quick Resto меняется раньше команд базы, которые сами проверяют заведение.
+ */
+export type ActScope = { accountId: string; venueId: string };
+
+/** Акт принадлежит этому аккаунту и заведению. */
+export function actInScope(act: { accountId: string; venueId: string }, scope: ActScope): boolean {
+  return act.accountId === scope.accountId && act.venueId === scope.venueId;
+}
+
+export type PostedInfo = {
+  accountId: string;
+  venueId: string;
+  actId: string;
+  qrExternalIds: number[];
+  payerPool: PayerPool | null;
+  /** manager — провёл ответственный в Sheerly; quickresto — провели прямо в Quick Resto. */
+  source: "manager" | "quickresto";
+};
+
+/** Что сделать после смены состояния акта в Quick Resto. */
+export type ActFollowUp = {
+  /** После проведения: обновить месяц журнала «Списаний», пересчитать удержание. */
+  afterPosted(info: PostedInfo): Promise<string | null>;
+  /**
+   * Акт в Quick Resto изменился без проведения (отмена проведения, удаление черновиков —
+   * нами или прямо в Quick Resto): журнал «Списаний» и расчёт удержания иначе считали бы
+   * его по старому состоянию до следующей синхронизации.
+   */
+  refreshJournal(scope: ActScope): Promise<void>;
+};
+
+/** Обновление журнала — подсказка, не часть действия: сбой не роняет то, что уже сделано. */
+export async function refreshJournalQuietly(followUp: ActFollowUp | undefined, scope: ActScope): Promise<void> {
+  if (!followUp) return;
+  try {
+    await followUp.refreshJournal(scope);
+  } catch (error) {
+    console.error("[stock-acts] обновление журнала списаний:", error instanceof Error ? error.message : error);
+  }
+}
+
 export type ActStatus =
   | "saved"
   | "send_failed"
@@ -176,7 +220,8 @@ export type MarkPostingResult = {
   id: string;
   revision: number;
   kind: string;
-  createdBy: string;
+  /** null — профиль автора удалён. */
+  createdBy: string | null;
   payerPool: PayerPool | null;
   payerKey: string | null;
   docs: Array<{
@@ -189,9 +234,16 @@ export type MarkPostingResult = {
   }>;
 };
 
+/** «Кто платит», выбранный при проведении. */
+export type PayerChoice = { pool: PayerPool; key: string | null };
+
 /** Команды пользователя (RPC 525 под сессией того, кто проводит). Бросают текст базы. */
 export type ActCommands = {
-  markPosting(actId: string, revision: number): Promise<MarkPostingResult>;
+  /**
+   * Начать проведение. `payer` записывается той же командой после проверок проведения:
+   * отказ (ревизия, неотправленная правка) плательщика не меняет.
+   */
+  markPosting(actId: string, revision: number, payer?: PayerChoice | null): Promise<MarkPostingResult>;
   markPosted(actId: string): Promise<void>;
   markUnposted(actId: string): Promise<void>;
 };

@@ -4,6 +4,9 @@ const PRODUCT_CLASS = "ru.edgex.quickresto.modules.warehouse.nomenclature.single
 
 export const TIMEOUT = () => new Error("Quick Resto request timed out after 20s");
 
+/** Аккаунт и заведение акта из `makeAct` — к ним привязаны зависимости тестов. */
+export const SCOPE = { accountId: "acc", venueId: "ven" };
+
 /** Акт в памяти в том виде, в каком его отдаёт `ActsStore.loadAct`. */
 export function makeAct(over = {}) {
   return {
@@ -125,7 +128,8 @@ export function fakeCommands(store) {
   const act = store.act;
   return {
     calls,
-    async markPosting(actId, revision) {
+    // Как в 525: плательщик записывается после всех проверок проведения.
+    async markPosting(actId, revision, payer = null) {
       calls.push("markPosting");
       if (act.status !== "posting") {
         if (act.status !== "pending") throw new Error("Акт ещё не отправлен в Quick Resto — дождитесь отправки");
@@ -137,6 +141,10 @@ export function fakeCommands(store) {
         act.status = "posting";
         act.revision += 1;
         act.qrSyncedRevision = act.revision;
+      }
+      if (payer) {
+        act.payerPool = payer.pool;
+        act.payerKey = payer.key;
       }
       return {
         id: act.id,
@@ -164,9 +172,11 @@ export function fakeCommands(store) {
       if (act.qrSyncedRevision === act.revision) act.qrSyncedRevision += 1;
       act.revision += 1;
     },
+    // Как в 525: отмена проведения снимает ошибку прошлой попытки.
     async markUnposted() {
       calls.push("markUnposted");
       act.status = "pending";
+      act.lastError = null;
       if (act.qrSyncedRevision === act.revision) act.qrSyncedRevision += 1;
       act.revision += 1;
       for (const d of act.docs) d.processed = false;

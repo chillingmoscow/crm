@@ -38,6 +38,19 @@ export type ActForm = {
 };
 export type ActFormReason = { externalId: number; title: string; photoRequired: boolean };
 
+/** Настройки заведения для формы: причины и задан ли склад для актов. */
+export type ActFormSetup = { reasons: ActFormReason[]; storeConfigured: boolean };
+
+export const NOT_CONFIGURED_TEXT = "Списание пока не настроено — обратитесь к управляющему";
+
+/**
+ * Списание в заведении не настроено (нет склада для актов или ни одной причины): форма
+ * говорит об этом сразу, вместо позиций, — база всё равно не примет акт.
+ */
+export function setupBlocker(setup: ActFormSetup): string | null {
+  return !setup.storeConfigured || setup.reasons.length === 0 ? NOT_CONFIGURED_TEXT : null;
+}
+
 export function emptyLine(key: string): ActFormLine {
   return { key, product: null, quantity: "", reasonExternalId: null, myFault: false, photos: [] };
 }

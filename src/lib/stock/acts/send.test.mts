@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sendStockAct, syncStockActEdits, removeStockActDrafts } from "./send.ts";
-import { fakePort, fakeStore, line, makeAct, TIMEOUT } from "./fakes.mts";
+import { SCOPE, fakePort, fakeStore, line, makeAct, TIMEOUT } from "./fakes.mts";
 
 const NOW = Date.UTC(2026, 11, 19, 20, 0, 30);
-const deps = (store, port) => ({ db: store, port, now: () => NOW });
+const deps = (store, port) => ({ db: store, port, now: () => NOW, scope: SCOPE });
 const count = (port, prefix) => port.calls.filter((c) => c.startsWith(prefix)).length;
 
 test("двойной вызов — один акт в Quick Resto", async () => {
@@ -272,4 +272,61 @@ test("I1: причину не удалось узнать и чтением — 
   assert.equal(r.status, "send_unknown");
   assert.equal(count(port, "create"), 2, "второй раз не создаём");
   assert.equal(count(port, "remove"), 0);
+});
+
+test("финальное ревью п. 1: акт другого заведения не отправляется и не убирается", async () => {
+  const store = fakeStore(makeAct());
+  const port = fakePort();
+  const foreign = { ...deps(store, port), scope: { accountId: "acc", venueId: "другое" } };
+  await assert.rejects(sendStockAct(foreign, store.act.id), /Акт не найден/);
+  store.act.status = "deleted";
+  await assert.rejects(removeStockActDrafts(foreign, store.act.id), /Акт не найден/);
+  assert.deepEqual(port.calls, []);
+  assert.equal(store.calls.length, 0);
+});
+
+test("финальное ревью п. 7: у группы два известных черновика — лишний убирается", async () => {
+  const store = fakeStore(makeAct());
+  const port = fakePort();
+  assert.equal((await sendStockAct(deps(store, port), store.act.id)).status, "pending");
+  // Второй живой черновик той же группы, о котором база знает (прежняя попытка).
+  const first = port.docs.get(11069);
+  const extra = await port.create({ ...first, documentNumber: "АС9999" });
+  port.docs.get(extra.id).invoiceItems = structuredClone(first.invoiceItems);
+  store.act.docs.push({ id: "doc-extra", storeExternalId: 1, reasonExternalId: 7, qrExternalId: extra.id, qrNumber: "АС9999", processed: false, deleted: false });
+  store.act.revision += 1;
+  port.calls.length = 0;
+
+  const r = await sendStockAct(deps(store, port), store.act.id);
+  assert.equal(r.status, "pending");
+  assert.ok(port.calls.includes(`remove:${extra.id}`));
+  assert.ok(!port.calls.includes("remove:11069"));
+  assert.ok(!port.calls.includes("create"), "свой черновик группы остаётся");
+  assert.equal(port.docs.get(extra.id).deleted, true);
+  assert.equal(port.docs.get(11069).deleted, false);
+  assert.deepEqual(store.act.docs.filter((d) => !d.deleted).map((d) => d.qrExternalId), [11069]);
+});
+
+test("финальное ревью п. 4: убрали черновики удалённого акта — журнал «Списаний» обновляется", async () => {
+  const store = fakeStore(makeAct());
+  const port = fakePort();
+  const refreshed = [];
+  const withJournal = {
+    ...deps(store, port),
+    followUp: {
+      async afterPosted() {
+        return null;
+      },
+      async refreshJournal(scope) {
+        refreshed.push(scope);
+      },
+    },
+  };
+  await sendStockAct(withJournal, store.act.id);
+  store.act.status = "deleted";
+  assert.deepEqual(await removeStockActDrafts(withJournal, store.act.id), { ok: true });
+  assert.deepEqual(refreshed, [SCOPE]);
+  // Повтор: убирать нечего — журнал не дёргается.
+  assert.deepEqual(await removeStockActDrafts(withJournal, store.act.id), { ok: true });
+  assert.deepEqual(refreshed, [SCOPE]);
 });

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sendStockAct } from "./send.ts";
 import { postStockAct, unpostStockAct, employeeShortName } from "./post.ts";
-import { fakeCommands, fakePort, fakeStore, line, makeAct, settleCancelling } from "./fakes.mts";
+import { SCOPE, fakeCommands, fakePort, fakeStore, line, makeAct, settleCancelling } from "./fakes.mts";
 
 const NOW = Date.UTC(2026, 11, 19, 20, 0, 30);
 
@@ -11,23 +11,28 @@ async function sentAct(actOver = {}, portOpts = {}, employees = new Map()) {
   const store = fakeStore(makeAct(actOver), employees);
   const port = fakePort(portOpts);
   const followed = [];
+  const refreshed = [];
   const commands = fakeCommands(store);
   const deps = {
     db: store,
     port,
     commands,
     now: () => NOW,
+    scope: SCOPE,
     sleep: async () => {},
     followUp: {
       async afterPosted(info) {
         followed.push(info);
         return null;
       },
+      async refreshJournal(scope) {
+        refreshed.push(scope);
+      },
     },
   };
   const sent = await sendStockAct(deps, store.act.id);
   assert.equal(sent.status, "pending");
-  return { store, port, commands, deps, followed };
+  return { store, port, commands, deps, followed, refreshed };
 }
 
 test("Quick Resto не провёл акт (processed:false после process) — ok:false, акт остаётся в проведении", async () => {
@@ -177,4 +182,71 @@ test("I4: «Особый» документ при плательщике не-�
   const { store, port, deps } = await sentAct({ payerPool: "shared" });
   await postStockAct(deps, store.act.id, store.act.revision);
   assert.ok(!port.calls.some((c) => c.startsWith("special:") || c.startsWith("customer:")));
+});
+
+test("финальное ревью п. 1: отмена проведения акта другого заведения — отказ до Quick Resto", async () => {
+  const { store, port, deps } = await sentAct();
+  assert.equal((await postStockAct(deps, store.act.id, store.act.revision)).ok, true);
+  port.calls.length = 0;
+  const foreign = { ...deps, scope: { accountId: "acc", venueId: "другое" } };
+  const r = await unpostStockAct(foreign, store.act.id);
+  assert.deepEqual(r, { ok: false, error: "Акт не найден" });
+  assert.deepEqual(port.calls, [], "Quick Resto не вызывается");
+  assert.equal(store.act.status, "posted");
+  const otherAccount = { ...deps, scope: { accountId: "чужой", venueId: "ven" } };
+  assert.deepEqual(await unpostStockAct(otherAccount, store.act.id), { ok: false, error: "Акт не найден" });
+  assert.deepEqual(port.calls, []);
+});
+
+test("финальное ревью п. 1: проведение акта другого заведения — отказ до команды и Quick Resto", async () => {
+  const { store, port, commands, deps } = await sentAct();
+  port.calls.length = 0;
+  const r = await postStockAct({ ...deps, scope: { accountId: "acc", venueId: "другое" } }, store.act.id, store.act.revision);
+  assert.deepEqual(r, { ok: false, error: "Акт не найден" });
+  assert.ok(!commands.calls.includes("markPosting"));
+  assert.deepEqual(port.calls, []);
+  assert.equal(store.act.status, "pending");
+});
+
+test("финальное ревью п. 4: после отмены проведения журнал «Списаний» обновляется", async () => {
+  const { store, port, deps, refreshed } = await sentAct();
+  settleCancelling(port);
+  assert.equal((await postStockAct(deps, store.act.id, store.act.revision)).ok, true);
+  assert.deepEqual(refreshed, []);
+  assert.deepEqual(await unpostStockAct(deps, store.act.id), { ok: true });
+  assert.equal(store.act.status, "pending");
+  assert.deepEqual(refreshed, [SCOPE]);
+});
+
+test("финальное ревью п. 4: сбой обновления журнала не ломает отмену проведения", async () => {
+  const { store, port, deps } = await sentAct();
+  settleCancelling(port);
+  await postStockAct(deps, store.act.id, store.act.revision);
+  const failing = {
+    ...deps,
+    followUp: {
+      ...deps.followUp,
+      async refreshJournal() {
+        throw new Error("Supabase недоступен");
+      },
+    },
+  };
+  assert.deepEqual(await unpostStockAct(failing, store.act.id), { ok: true });
+  assert.equal(store.act.status, "pending");
+});
+
+test("финальное ревью п. 11: плательщик записывается только вместе с началом проведения", async () => {
+  const employees = new Map([["emp-1", { quickrestoId: 45, name: "Sheerly Bot" }]]);
+  const { store, port, deps } = await sentAct({}, {}, employees);
+  const stale = await postStockAct(deps, store.act.id, store.act.revision - 1, { pool: "personal", key: "emp-1" });
+  assert.equal(stale.ok, false);
+  assert.match(stale.error, /Акт изменили/);
+  assert.equal(store.act.payerPool, null, "отказ в проведении не меняет плательщика");
+  assert.ok(!port.calls.some((c) => c.startsWith("process:")));
+
+  const r = await postStockAct(deps, store.act.id, store.act.revision, { pool: "personal", key: "emp-1" });
+  assert.equal(r.ok, true);
+  assert.equal(store.act.payerPool, "personal");
+  assert.equal(store.act.payerKey, "emp-1");
+  assert.ok(port.calls.includes("customer:11069:45:Bot S."), "выбранный при проведении сотрудник уходит в Quick Resto");
 });

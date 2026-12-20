@@ -3,7 +3,9 @@
  *
  *  - «Ждёт проведения» / «Проводится» старше 2 минут: документы проведены прямо в Quick
  *    Resto — акт «Проведён» (журнал от «Системы»), удалены — «Удалён», удалена часть —
- *    недостающее досылается. Проверка одного акта — не чаще раза в 5 минут (в памяти
+ *    недостающее досылается. Пока правка не записана в Quick Resto, «все документы удалены»
+ *    не значит «акт удалён»: правка сама удаляет старый черновик перед созданием нового, и
+ *    прерванная правка оставляет именно такую картину — акт досылается. Проверка одного акта — не чаще раза в 5 минут (в памяти
  *    процесса): ждущих проведения актов может быть много, а тик — каждую минуту.
  *  - Досылка: «сохранён» (отправка не записалась) и неотправленная правка — через 2 минуты,
  *    «Не отправлен» / «проверить» — не чаще раза в 10 минут (по `updated_at`, его двигает
@@ -11,20 +13,30 @@
  *  - Удалённые и отклонённые акты с неубранными черновиками — повтор удаления раз в 10 минут.
  *  - «Проведён» с ошибкой (отмена проведения прошла не по всем документам) — статус
  *    доводится до Quick Resto.
+ * После «Удалён» и «Ждёт проведения» из Quick Resto обновляется журнал «Списаний».
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
-import { removeStockActDrafts, sendStockAct } from "./send.ts";
-import { withActLock, type QrPort, type ReconcileActBrief, type ReconcileStore } from "./ports.ts";
-import type { PostFollowUp } from "./post.ts";
+import { loadScopedAct, removeStockActDrafts, sendStockAct } from "./send.ts";
+import {
+  refreshJournalQuietly,
+  withActLock,
+  type ActFollowUp,
+  type ActScope,
+  type QrPort,
+  type ReconcileActBrief,
+  type ReconcileStore,
+} from "./ports.ts";
 
+/** `scope` — заведение, которое сверяется, и аккаунт его подключения Quick Resto. */
 export type ReconcileDeps = {
   db: ReconcileStore;
   port: QrPort;
   now: () => number;
+  scope: ActScope;
   /** Мс: после этого момента новые акты не начинаются (дедлайн тика). */
   deadline?: number;
-  followUp?: PostFollowUp;
+  followUp?: ActFollowUp;
 };
 
 export type ReconcileSummary = {
@@ -78,7 +90,7 @@ function stateCheckDue(actId: string, now: number): boolean {
 /** Состояние документов акта в Quick Resto: final — акт закрыт, resend — нужно дослать. */
 async function checkQrState(deps: ReconcileDeps, actId: string, summary: ReconcileSummary) {
   return withActLock(actId, async (): Promise<"none" | "final" | "resend"> => {
-    const act = await deps.db.loadAct(actId);
+    const act = await loadScopedAct(deps, actId);
     if (!act || (act.status !== "pending" && act.status !== "posting")) return "none";
     const docs = act.docs.filter((d) => !d.deleted);
     if (docs.length === 0 || docs.some((d) => d.qrExternalId === null)) return "none";
@@ -88,8 +100,15 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
       const qr = await deps.port.read(doc.qrExternalId as number);
       states.push({ id: doc.id, processed: qr.processed === true, deleted: qr.deleted === true });
     }
+    // Правка не дошла до Quick Resto: прерванная правка удаляет старый черновик раньше, чем
+    // создаёт новый, — это не «удалили в Quick Resto». Досылка найдёт или создаст черновик.
+    const synced = act.qrSyncedRevision !== null && act.qrSyncedRevision >= act.revision;
+    if (!synced && states.some((s) => s.deleted)) return "resend";
     if (states.every((s) => s.deleted)) {
-      if (await deps.db.markDeletedFromQr(act)) summary.deleted += 1;
+      if (await deps.db.markDeletedFromQr(act)) {
+        summary.deleted += 1;
+        await refreshJournalQuietly(deps.followUp, deps.scope);
+      }
       return "final";
     }
     if (states.every((s) => s.processed && !s.deleted)) {
@@ -125,7 +144,7 @@ async function checkQrState(deps: ReconcileDeps, actId: string, summary: Reconci
  */
 async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: ReconcileSummary) {
   await withActLock(actId, async () => {
-    const act = await deps.db.loadAct(actId);
+    const act = await loadScopedAct(deps, actId);
     if (!act || act.status !== "posted" || act.lastError === null) return;
     const docs = act.docs.filter((d) => !d.deleted && d.qrExternalId !== null);
     if (docs.length === 0) return;
@@ -133,7 +152,10 @@ async function checkUnpostState(deps: ReconcileDeps, actId: string, summary: Rec
     const processed: boolean[] = [];
     for (const doc of docs) processed.push((await deps.port.read(doc.qrExternalId as number)).processed === true);
     if (processed.every((p) => !p)) {
-      if (await deps.db.markUnpostedFromQr(act)) summary.unposted += 1;
+      if (await deps.db.markUnpostedFromQr(act)) {
+        summary.unposted += 1;
+        await refreshJournalQuietly(deps.followUp, deps.scope);
+      }
     } else if (processed.every((p) => p)) {
       await deps.db.clearLastError(act);
     }
@@ -179,8 +201,8 @@ async function reconcileOne(deps: ReconcileDeps, brief: ReconcileActBrief, summa
   }
 }
 
-/** Сверить, дослать и подчистить акты одного заведения. Сбой акта не останавливает остальные. */
-export async function reconcileStockActs(deps: ReconcileDeps, venueId: string): Promise<ReconcileSummary> {
+/** Сверить, дослать и подчистить акты заведения `deps.scope`. Сбой акта не останавливает остальные. */
+export async function reconcileStockActs(deps: ReconcileDeps): Promise<ReconcileSummary> {
   const summary: ReconcileSummary = {
     checked: 0,
     posted: 0,
@@ -192,7 +214,7 @@ export async function reconcileStockActs(deps: ReconcileDeps, venueId: string): 
     errors: 0,
     deferred: 0,
   };
-  const acts = await deps.db.listReconcileActs(venueId);
+  const acts = await deps.db.listReconcileActs(deps.scope.venueId);
   for (let i = 0; i < acts.length; i += 1) {
     if (deps.deadline !== undefined && deps.now() >= deps.deadline) {
       summary.deferred = acts.length - i;

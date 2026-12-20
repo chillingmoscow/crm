@@ -76,3 +76,17 @@ test("выбранный плательщик попадает в карточк
   const [card] = buildStockActCards(sources({ acts: [{ ...act, payer_pool: "department", payer_key: "d1" }] }));
   assert.deepEqual(card.payer, { pool: "department", key: "d1" });
 });
+
+test("финальное ревью п. 10: автор удалён — «Удалённый сотрудник», подсказки по автору нет", () => {
+  const [card] = buildStockActCards(
+    sources({
+      acts: [{ ...act, created_by: null }],
+      hint: {
+        rules: { teamReasons: [], masterReasons: [] },
+        mastersDepartmentId: null,
+        employeeByAuthor: new Map([["u1", "e1"]]),
+      },
+    }),
+  );
+  assert.deepEqual(card.author, { id: null, name: "Удалённый сотрудник", avatarUrl: null });
+});

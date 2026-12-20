@@ -26,7 +26,7 @@ import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/po
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
-import { isActProduct, productSearchPattern } from "@/lib/stock/acts/product-search";
+import { isActProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
 import {
   buildStockActCards,
   type RawAct,
@@ -96,7 +96,8 @@ const saveSchema = z.object({
   actId: uuid.optional(),
   revision: z.number().int().min(0).optional(),
   requestKey: uuid,
-  kind: z.enum(["writeoff", "cooking"]),
+  // Заход I: только списание (приготовление в Quick Resto ещё не отправляется; база тоже откажет).
+  kind: z.literal("writeoff"),
   comment: z.string().max(1000).nullable(),
   lines: z.array(lineSchema).min(1).max(50),
 });
@@ -219,8 +220,9 @@ const payerSchema = z
   .nullable();
 
 /**
- * Провести акт. `payer` — выбор ответственного (только у списания; записывается до проведения,
- * право разносить проверяет база); null — плательщик не меняется.
+ * Провести акт. `payer` — выбор ответственного (только у списания; null — плательщик не
+ * меняется). Его записывает команда начала проведения после своих проверок (право разносить,
+ * ревизия, правка дошла до Quick Resto): отказ в проведении плательщика не меняет.
  */
 export async function postStockActAction(
   actId: string,
@@ -233,18 +235,17 @@ export async function postStockActAction(
     const chosen = payerSchema.parse(payer);
     const s = await scope();
     requirePost(s);
-    if (chosen) {
-      const r = await s.db.rpc("stock_act_set_payer", { p_act: actId, p_pool: chosen.pool, p_key: chosen.key });
-      if (r.error) throw new Error(errorText(r.error, "Не удалось записать, кто платит"));
-    }
     const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
-    const out = await postStockAct(deps, actId, revision);
+    const out = await postStockAct(deps, actId, revision, chosen);
     if (!out.ok) throw new Error(errorText(new Error(out.error), "Не удалось провести акт"));
     return { shortages: out.shortages, notice: out.notice };
   }, "Не удалось провести акт");
 }
 
-/** Отменить проведение. Право проверяется здесь: Quick Resto меняется раньше команды базы. */
+/**
+ * Отменить проведение. Право проверяется здесь, заведение акта — в `unpostStockAct`
+ * (`deps.scope`): Quick Resto меняется раньше команды базы.
+ */
 export async function unpostStockActAction(actId: string) {
   return actionResult(async () => {
     uuid.parse(actId);
@@ -291,7 +292,7 @@ async function loadCards(s: Scope, acts: RawAct[], withHint: boolean): Promise<S
   ]);
 
   const productIds = [...new Set(lines.map((l) => l.product_id))];
-  const authorIds = [...new Set(acts.map((a) => a.created_by))];
+  const authorIds = [...new Set(acts.map((a) => a.created_by).filter((id): id is string => id !== null))];
   const [products, authors, reasons] = await Promise.all([
     read<{ id: string; primary_image_file_id: string | null }>(
       "ingredients",
@@ -396,7 +397,7 @@ async function loadHintContext(s: Scope, admin: LooseDb, acts: RawAct[]) {
       .select("id,local_user_id")
       .eq("account_id", s.accountId)
       .eq("venue_id", s.venueId)
-      .in("local_user_id", [...new Set(acts.map((a) => a.created_by))]),
+      .in("local_user_id", [...new Set(acts.map((a) => a.created_by).filter((id): id is string => id !== null))]),
   ]);
   // Подсказка — не расчёт: что не прочиталось, просто не подсказывает.
   const ruleVersions: WriteoffSuggestionRuleVersion[] = versions.error
@@ -515,30 +516,52 @@ export async function loadMyStockActs(venueId: string) {
 // ---------------------------------------------------------------------------
 
 export type ActFormReasonOption = { externalId: number; title: string; photoRequired: boolean };
+export type ActFormOptions = {
+  reasons: ActFormReasonOption[];
+  /** Склад для актов задан: склад по умолчанию или хотя бы одно правило «категория → склад». */
+  storeConfigured: boolean;
+  /** Есть причины для формы (без них списание не оформить). */
+  reasonsAvailable: boolean;
+};
 
 /**
  * Причины для формы: только видимые (не скрытые владельцем), списывающие со склада и не
- * удалённые в Quick Resto. Читается под RLS (право оформлять или проводить акты).
+ * удалённые в Quick Resto. И настроен ли склад: без него база не примет акт, и форма
+ * говорит об этом сразу, а не после заполнения. Читается под RLS (право оформлять или
+ * проводить акты).
  */
 export async function loadActFormOptions(venueId: string) {
-  return actionResult(async (): Promise<{ reasons: ActFormReasonOption[] }> => {
+  return actionResult(async (): Promise<ActFormOptions> => {
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
-    const r = await s.db
-      .from<Array<{ external_id: number | string; title: string; photo_required: boolean }>>("stock_discard_reasons")
-      .select("external_id,title,photo_required")
-      .eq("venue_id", s.venueId)
-      .eq("hidden", false)
-      .eq("withdraw", true)
-      .eq("deleted", false)
-      .order("title");
+    const [r, store] = await Promise.all([
+      s.db
+        .from<Array<{ external_id: number | string; title: string; photo_required: boolean }>>("stock_discard_reasons")
+        .select("external_id,title,photo_required")
+        .eq("venue_id", s.venueId)
+        .eq("hidden", false)
+        .eq("withdraw", true)
+        .eq("deleted", false)
+        .order("title"),
+      s.db
+        .from<{ default_store_external_id: number | string | null; category_rules: unknown }>("stock_store_rules")
+        .select("default_store_external_id,category_rules")
+        .eq("venue_id", s.venueId)
+        .maybeSingle(),
+    ]);
     if (r.error) throw new Error("Не удалось загрузить причины списания");
+    if (store.error) throw new Error("Не удалось загрузить настройки склада");
+    const reasons = (r.data ?? []).map((x) => ({
+      externalId: Number(x.external_id),
+      title: x.title,
+      photoRequired: x.photo_required,
+    }));
+    const rules = store.data?.category_rules;
     return {
-      reasons: (r.data ?? []).map((x) => ({
-        externalId: Number(x.external_id),
-        title: x.title,
-        photoRequired: x.photo_required,
-      })),
+      reasons,
+      storeConfigured:
+        store.data?.default_store_external_id != null || (Array.isArray(rules) && rules.length > 0),
+      reasonsAvailable: reasons.length > 0,
     };
   }, "Не удалось загрузить причины списания");
 }
@@ -561,8 +584,8 @@ export async function loadActProducts(venueId: string, query: string) {
   return actionResult(async (): Promise<ActProductOption[]> => {
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
-    const pattern = productSearchPattern(z.string().max(200).parse(query));
-    if (!pattern) return [];
+    const filter = productSearchFilter(z.string().max(200).parse(query));
+    if (!filter) return [];
     const admin = asLooseDb(createAdminClient());
     // Берём с запасом: блюда не на порцию отсеиваются после запроса.
     const r = await admin
@@ -571,7 +594,7 @@ export async function loadActProducts(venueId: string, query: string) {
       .eq("account_id", s.accountId)
       .is("archived_at", null)
       .in("kind", ["ingredient", "semi_finished", "dish"])
-      .ilike("name", pattern)
+      .or(filter)
       .order("name")
       .limit(150);
     if (r.error) throw new Error("Не удалось найти позиции");

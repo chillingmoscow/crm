@@ -2,13 +2,14 @@
  * Проведение акта в Quick Resto и его отмена.
  *
  * Проведение: `stock_act_mark_posting` (права, «правка дошла до Quick Resto», статус
- * «проводится») → для каждого непроведённого документа: свежий `read` (остатки до
+ * «проводится», затем выбранный плательщик — той же командой) → для каждого непроведённого документа: свежий `read` (остатки до
  * проведения — «было → станет»), при плательщике «Один сотрудник» со связкой Quick Resto —
  * смена корреспондента на сотрудника, `process`, `read` до `processed` → отметка документа
  * → `stock_act_mark_posted` → обновление журнала «Списаний» и пересчёт удержания
  * (документ, оставшийся «на сотрудника» от прежнего плательщика, сначала снова «Особый»)
  * (`followUp`). Частичный сбой: проведённые документы отмечены, акт остаётся «проводится»
  * с `last_error`; повтор продолжает с непроведённых.
+ * Акт другого заведения (`deps.scope`) не трогается: «Акт не найден» до любых вызовов.
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
  */
@@ -17,31 +18,23 @@ import {
   qrErrorText,
   readUntil,
   realSleep,
+  refreshJournalQuietly,
   withActLock,
   type ActCommands,
+  type ActFollowUp,
   type MarkPostingResult,
-  type PayerPool,
+  type PayerChoice,
   type QrDoc,
 } from "./ports.ts";
-import { qrReason, type SendDeps } from "./send.ts";
+import { loadScopedAct, qrReason, type SendDeps } from "./send.ts";
 
-export type PostedInfo = {
-  accountId: string;
-  venueId: string;
-  actId: string;
-  qrExternalIds: number[];
-  payerPool: PayerPool | null;
-  /** manager — провёл ответственный в Sheerly; quickresto — провели прямо в Quick Resto. */
-  source: "manager" | "quickresto";
-};
-
-/** Что сделать после проведения: обновить месяц журнала «Списаний», пересчитать удержание. */
-export type PostFollowUp = { afterPosted(info: PostedInfo): Promise<string | null> };
+export type { PostedInfo } from "./ports.ts";
+/** Что сделать после проведения и отмены: журнал «Списаний», пересчёт удержания. */
+export type PostFollowUp = ActFollowUp;
 
 export type PostDeps = SendDeps & {
   commands: ActCommands;
   sleep?: (ms: number) => Promise<void>;
-  followUp?: PostFollowUp;
 };
 
 export type Shortage = { name: string; before: number; after: number };
@@ -94,14 +87,22 @@ async function employeeFor(deps: PostDeps, accountId: string, posting: MarkPosti
 }
 
 /**
- * Провести акт. `revision` — ревизия карточки, которую видел ответственный. Плательщик
- * должен быть записан до вызова (`stock_act_set_payer`).
+ * Провести акт. `revision` — ревизия карточки, которую видел ответственный; `payer` —
+ * «кто платит», выбранный при проведении (null — не менять): его записывает команда начала
+ * проведения после своих проверок, так что отказ в проведении плательщика не меняет.
  */
-export function postStockAct(deps: PostDeps, actId: string, revision: number): Promise<PostResult> {
+export function postStockAct(
+  deps: PostDeps,
+  actId: string,
+  revision: number,
+  payer: PayerChoice | null = null,
+): Promise<PostResult> {
   return withActLock(actId, async (): Promise<PostResult> => {
+    const act = await loadScopedAct(deps, actId);
+    if (!act) return { ok: false, error: "Акт не найден" };
     let posting: MarkPostingResult;
     try {
-      posting = await deps.commands.markPosting(actId, revision);
+      posting = await deps.commands.markPosting(actId, revision, payer);
     } catch (error) {
       return { ok: false, error: errorMessage(error, "Не удалось начать проведение акта") };
     }
@@ -116,8 +117,6 @@ export function postStockAct(deps: PostDeps, actId: string, revision: number): P
       return { ok: false, error: text };
     };
 
-    const act = await deps.db.loadAct(actId);
-    if (!act) return { ok: false, error: "Акт не найден" };
     const names = new Map<number, string>();
     for (const line of act.lines) if (line.productExternalId !== null) names.set(line.productExternalId, line.productName);
 
@@ -191,15 +190,16 @@ export function postStockAct(deps: PostDeps, actId: string, revision: number): P
  * Частичный сбой (часть документов уже не проведена) оставляет акт со статусом и
  * `last_error`: повтор продолжает с проведённых, а фоновая сверка доводит статус до
  * того, что в Quick Resto, если повтора не будет.
- * Право «Проводить акты» вызывающий проверяет до вызова: Quick Resto меняется раньше
- * команды базы.
+ * Право «Проводить акты» вызывающий проверяет до вызова, а заведение акта — сама функция
+ * (`deps.scope`): Quick Resto меняется раньше команды базы. После отмены обновляется журнал
+ * «Списаний» (`followUp.refreshJournal`): иначе он показывал бы акт проведённым.
  */
 export function unpostStockAct(
   deps: PostDeps,
   actId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return withActLock(actId, async () => {
-    const act = await deps.db.loadAct(actId);
+    const act = await loadScopedAct(deps, actId);
     if (!act) return { ok: false as const, error: "Акт не найден" };
     if (act.status === "pending") return { ok: true as const };
     if (act.status !== "posted" && act.status !== "posting")
@@ -234,6 +234,7 @@ export function unpostStockAct(
     } catch (error) {
       return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
     }
+    await refreshJournalQuietly(deps.followUp, deps.scope);
     return { ok: true as const };
   });
 }

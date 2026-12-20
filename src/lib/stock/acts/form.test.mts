@@ -11,6 +11,7 @@ import {
   quantityHint,
   quantityText,
   readFormDraft,
+  setupBlocker,
   submitBlocker,
   toSaveLines,
   type ActForm,
@@ -134,4 +135,12 @@ test("черновик: целый возвращается, испорченн�
     lines: [{ key: "a", product: { id: "bad", name: "x" }, quantity: 5, reasonExternalId: -1, photos: [{ fileId: "bad", url: "/m" }] }],
   });
   assert.deepEqual(dirty?.lines[0], { key: "a", product: null, quantity: "", reasonExternalId: null, myFault: false, photos: [] });
+});
+
+test("финальное ревью п. 5: без склада или причин форма закрыта сразу", () => {
+  const reason = { externalId: 1, title: "Бой посуды", photoRequired: false };
+  const text = "Списание пока не настроено — обратитесь к управляющему";
+  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true }), null);
+  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false }), text);
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true }), text);
 });

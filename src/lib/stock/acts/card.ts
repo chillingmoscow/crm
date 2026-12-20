@@ -4,12 +4,16 @@
 import { payerHint } from "./payer-hint.ts";
 import type { PayerPool } from "./payer-hint.ts";
 
+/** Автор, чей профиль удалён: акт остаётся, имени нет. */
+export const DELETED_AUTHOR = "Удалённый сотрудник";
+
 export type StockActCard = {
   id: string;
   kind: string;
   status: string;
   revision: number;
-  author: { id: string; name: string; avatarUrl: string | null };
+  /** id null — профиль автора удалён («Удалённый сотрудник»). */
+  author: { id: string | null; name: string; avatarUrl: string | null };
   occurredAt: string;
   comment: string | null;
   lines: Array<{
@@ -47,7 +51,8 @@ export type RawAct = {
   kind: string;
   status: string;
   revision: number;
-  created_by: string;
+  /** null — профиль автора удалён. */
+  created_by: string | null;
   occurred_at: string;
   comment: string | null;
   payer_pool: PayerPool | null;
@@ -118,7 +123,7 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
         (lineOrder.get(a.line_id ?? "") ?? Number.MAX_SAFE_INTEGER) -
           (lineOrder.get(b.line_id ?? "") ?? Number.MAX_SAFE_INTEGER) || a.position - b.position,
     );
-    const author = src.authors.get(act.created_by);
+    const author = act.created_by === null ? undefined : src.authors.get(act.created_by);
     const reasonTitle = (line: RawLine) =>
       line.reason_external_id === null ? null : (src.reasons.get(Number(line.reason_external_id)) ?? null);
 
@@ -127,7 +132,7 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
       const perLine = lines.map((line) =>
         payerHint({
           myFault: line.my_fault,
-          authorEmployeeId: src.hint!.employeeByAuthor.get(act.created_by) ?? null,
+          authorEmployeeId: act.created_by === null ? null : (src.hint!.employeeByAuthor.get(act.created_by) ?? null),
           reasonTitle: reasonTitle(line),
           rules: src.hint!.rules,
           mastersDepartmentId: src.hint!.mastersDepartmentId,
@@ -143,7 +148,11 @@ export function buildStockActCards(src: CardSources): StockActCard[] {
       kind: act.kind,
       status: act.status,
       revision: act.revision,
-      author: { id: act.created_by, name: author?.name ?? "Сотрудник", avatarUrl: author?.avatarUrl ?? null },
+      author: {
+        id: act.created_by,
+        name: act.created_by === null ? DELETED_AUTHOR : (author?.name ?? "Сотрудник"),
+        avatarUrl: author?.avatarUrl ?? null,
+      },
       occurredAt: act.occurred_at,
       comment: act.comment,
       lines: lines.map((line) => {

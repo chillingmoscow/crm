@@ -24,12 +24,16 @@
 import { planQrDocuments, type QrDocumentPlan } from "./plan.ts";
 import { actMarker, discardComment, discardInvoiceBody, discardItemBody } from "./qr-body.ts";
 import {
+  actInScope,
   isAmbiguousQrError,
   qrErrorText,
+  refreshJournalQuietly,
   withAccountCreateLock,
   withActLock,
   type ActDocRow,
+  type ActFollowUp,
   type ActLineRow,
+  type ActScope,
   type ActSnapshot,
   type ActsStore,
   type QrDoc,
@@ -40,7 +44,18 @@ import {
 
 export type { QrPort } from "./ports.ts";
 
-export type SendDeps = { db: ActsStore; port: QrPort; now: () => number };
+/**
+ * `scope` — аккаунт и заведение, к которым привязан `port`: акт другого заведения не
+ * отправляется и не правится («Акт не найден»). `followUp` — обновление журнала после
+ * удаления черновиков.
+ */
+export type SendDeps = { db: ActsStore; port: QrPort; now: () => number; scope: ActScope; followUp?: ActFollowUp };
+
+/** Акт для операции с Quick Resto: только своего аккаунта и заведения. */
+export async function loadScopedAct(deps: Pick<SendDeps, "db" | "scope">, actId: string): Promise<ActSnapshot | null> {
+  const act = await deps.db.loadAct(actId);
+  return act && actInScope(act, deps.scope) ? act : null;
+}
 
 type SendStatus = "pending" | "send_failed" | "send_unknown";
 export type SendResult = { status: SendStatus; error?: string };
@@ -470,7 +485,12 @@ class ActSync {
   async syncGroup(group: QrDocumentPlan, linesById: Map<string, SendLine>) {
     const key = this.key(group);
     const lines = group.lineIds.map((id) => linesById.get(id) as SendLine);
-    const known = this.act.docs.find((row) => !row.deleted && sameGroup(row, key) && row.qrExternalId !== null);
+    const [known, ...extra] = this.act.docs
+      .filter((row) => !row.deleted && sameGroup(row, key) && row.qrExternalId !== null)
+      .sort((a, b) => (a.qrExternalId as number) - (b.qrExternalId as number));
+    // Лишние известные черновики той же группы (как и найденные по метке дубли) — свои,
+    // непроведённые: убираем, иначе они провелись бы вместе с актом.
+    for (const row of extra) await this.removeRow(row);
     let documentId = known?.qrExternalId ?? null;
     let number = known?.qrNumber ?? null;
     for (;;) {
@@ -497,7 +517,7 @@ class ActSync {
 }
 
 async function syncAct(deps: SendDeps, actId: string): Promise<SendResult> {
-  const act = await deps.db.loadAct(actId);
+  const act = await loadScopedAct(deps, actId);
   if (!act) throw new Error("Акт не найден");
   if (act.status === "posting" || act.status === "posted") return { status: "pending" };
   if (act.status === "rejected" || act.status === "deleted")
@@ -540,14 +560,15 @@ export function syncStockActEdits(deps: SendDeps, actId: string): Promise<SendRe
 /**
  * Убрать черновики Quick Resto удалённого или отклонённого акта (`stock_act_delete`,
  * `stock_act_reject`). Документ без номера (исход создания неизвестен) ищется по метке.
- * Проведённый в Quick Resto документ не удаляется — ошибка.
+ * Проведённый в Quick Resto документ не удаляется — ошибка. Удалённый документ мог уже
+ * попасть в журнал «Списаний» черновиком — журнал обновляется (`followUp.refreshJournal`).
  */
 export function removeStockActDrafts(
   deps: SendDeps,
   actId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   return withActLock(actId, async () => {
-    const act = await deps.db.loadAct(actId);
+    const act = await loadScopedAct(deps, actId);
     if (!act) throw new Error("Акт не найден");
     if (act.status !== "rejected" && act.status !== "deleted")
       return { ok: false as const, error: "Акт не удалён и не отклонён" };
@@ -555,6 +576,7 @@ export function removeStockActDrafts(
     const out = new Outcome();
     await new ActSync(deps, act, out, []).removeVanished([]);
     await deps.db.recordSend({ actId, docs: out.docs, status: out.status, error: out.error, revision: act.revision });
+    if (out.docs.some((d) => d.deleted && d.qrExternalId !== null)) await refreshJournalQuietly(deps.followUp, deps.scope);
     return out.status === "pending"
       ? { ok: true as const }
       : { ok: false as const, error: out.error ?? "Не удалось удалить акт в Quick Resto" };

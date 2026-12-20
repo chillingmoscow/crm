@@ -30,6 +30,7 @@ import {
 } from "@/lib/integrations/quickresto/client";
 import type {
   ActCommands,
+  ActFollowUp,
   ActSnapshot,
   ActStatus,
   MarkPostingResult,
@@ -38,7 +39,7 @@ import type {
   ReconcileActBrief,
   ReconcileStore,
 } from "./ports";
-import type { PostDeps, PostFollowUp } from "./post";
+import type { PostDeps } from "./post";
 import { reconcileStockActs, stockActsStepDeadline, type ReconcileSummary } from "./reconcile";
 
 const DEFAULT_TIME_ZONE = "Europe/Moscow";
@@ -488,8 +489,13 @@ export function stockActCommands(userDb: LooseDb): ActCommands {
     return r.data;
   };
   return {
-    async markPosting(actId, revision) {
-      return (await call("stock_act_mark_posting", { p_act: actId, p_revision: revision })) as MarkPostingResult;
+    async markPosting(actId, revision, payer) {
+      return (await call("stock_act_mark_posting", {
+        p_act: actId,
+        p_revision: revision,
+        p_pool: payer?.pool ?? null,
+        p_key: payer ? payer.key : null,
+      })) as MarkPostingResult;
     },
     async markPosted(actId) {
       await call("stock_act_mark_posted", { p_act: actId });
@@ -611,8 +617,10 @@ export async function requestWriteoffMonthRefresh(admin: LooseDb, accountId: str
  * его сессия. Пересчёт находит акт в зеркале журнала; сразу после первого проведения
  * акта там ещё нет — тогда пересчитывать нечего.
  */
-export function stockActsFollowUp(input: { admin: LooseDb; recalc: boolean }): PostFollowUp {
+export function stockActsFollowUp(input: { admin: LooseDb; recalc: boolean }): ActFollowUp {
   return {
+    // Отмена проведения, удаление черновиков: журнал и расчёт удержания догоняют Quick Resto.
+    refreshJournal: (scope) => requestWriteoffMonthRefresh(input.admin, scope.accountId, scope.venueId),
     async afterPosted(info) {
       await requestWriteoffMonthRefresh(input.admin, info.accountId, info.venueId);
       if (!input.recalc || !info.payerPool || info.qrExternalIds.length === 0) return null;
@@ -646,6 +654,7 @@ export async function createStockActDeps(input: {
       : unavailableQrPort("Подключение к Quick Resto не настроено"),
     commands: stockActCommands(input.userDb),
     now: () => Date.now(),
+    scope: { accountId: input.accountId, venueId: input.venueId },
     followUp: stockActsFollowUp({ admin, recalc: true }),
   };
 }
@@ -711,16 +720,14 @@ export async function runStockActsStep(): Promise<StockActsStepSummary> {
       const connection = connections.get(accountId);
       if (!connection) continue;
       total.venues += 1;
-      const summary = await reconcileStockActs(
-        {
-          db: store,
-          port: createStockActsQrPort({ connection, admin, timeZone: await venueTimeZone(admin, venueId) }),
-          now: () => Date.now(),
-          deadline: input.deadline,
-          followUp,
-        },
-        venueId,
-      );
+      const summary = await reconcileStockActs({
+        db: store,
+        port: createStockActsQrPort({ connection, admin, timeZone: await venueTimeZone(admin, venueId) }),
+        now: () => Date.now(),
+        scope: { accountId, venueId },
+        deadline: input.deadline,
+        followUp,
+      });
       for (const key of ["checked", "posted", "unposted", "deleted", "sent", "sendFailed", "removed", "errors", "deferred"] as const)
         total[key] += summary[key];
     } catch (error) {

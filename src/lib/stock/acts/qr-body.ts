@@ -3,6 +3,10 @@ export const DISCARD_CLASS =
   "ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice";
 export const DISCARD_ITEM_CLASS =
   "ru.edgex.quickresto.modules.warehouse.documents.items.common.InvoiceItem";
+export const COOKING_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice";
+export const COOKING_ITEM_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.items.cooking.CookingItem";
 export const STORE_CLASS =
   "ru.edgex.quickresto.modules.warehouse.store.Store";
 
@@ -70,5 +74,51 @@ export function discardItemBody(product: unknown, quantity: number): object {
     measureUnit: p.measureUnit ?? null,
     actualAmount: quantity,
     effectiveAmount: 0,
+  };
+}
+
+/** Шапка акта приготовления: склад выхода и склад расхода — один (`fromStore` = `store`). */
+export function cookingInvoiceBody(input: {
+  number: string;
+  invoiceDate: number;
+  storeExternalId: number;
+  storeTitle: string;
+  actId: string;
+  comment: string | null;
+}): object {
+  const store = () => ({
+    id: input.storeExternalId,
+    title: input.storeTitle,
+    className: STORE_CLASS,
+  });
+  return {
+    className: COOKING_CLASS,
+    documentNumber: input.number,
+    title: input.number,
+    invoiceDate: input.invoiceDate,
+    fromStore: store(),
+    store: store(),
+    comment: discardComment(input.actId, input.comment),
+    processed: false,
+    deleted: false,
+    external: false,
+    transactionRegTime: input.invoiceDate,
+    totalSum: 0,
+    hasInvoiceItems: false,
+    permanent: false,
+  };
+}
+
+/** Выход акта приготовления; расход по техкарте Quick Resto считает сам (без `effectiveAmount`). */
+export function cookingItemBody(product: unknown, quantity: number): object {
+  const p =
+    product !== null && typeof product === "object"
+      ? (product as Record<string, unknown>)
+      : {};
+  return {
+    className: COOKING_ITEM_CLASS,
+    product,
+    measureUnit: p.measureUnit ?? null,
+    actualAmount: quantity,
   };
 }

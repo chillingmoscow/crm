@@ -22,9 +22,7 @@ const ACTION_CODE = "staff.medbook_reminder.sent";
 
 type MedicalRules = {
   submission_fine: boolean;
-  submission_amount: number;
   expiry_fine: boolean;
-  expiry_amount: number;
 };
 
 /**
@@ -90,8 +88,8 @@ async function prepare(userId: string) {
     name,
     kind: status.kind,
     message: medbookReminder(status, name, member.telegram_id, {
-      missing: medical?.submission_fine ? medical.submission_amount : null,
-      expiry: medical?.expiry_fine ? medical.expiry_amount : null,
+      missing: Boolean(medical?.submission_fine),
+      expiry: Boolean(medical?.expiry_fine),
     }),
     chatTitle: chat.data?.title || `Чат ${chatId}`,
     lastSent: lastSentAt

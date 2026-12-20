@@ -79,8 +79,8 @@ export function medbookStatus(
 const escapeHtml = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-/** Суммы штрафов из настроек оплаты труда; null — такого штрафа нет. */
-export type MedbookFines = { missing: number | null; expiry: number | null };
+/** Какие штрафы за медкнижку включены в настройках оплаты труда. */
+export type MedbookFines = { missing: boolean; expiry: boolean };
 
 /**
  * Текст напоминания: `html` — боту, `text` — в окно подтверждения. С числовым
@@ -99,7 +99,7 @@ export function medbookReminder(
     soon: `твоя медкнижка действует до ${status.until}. Обнови её заранее.`,
   }[status.kind];
   const warning = fine
-    ? ` ${status.kind === "missing" ? "За её отсутствие" : "За просроченную медкнижку"} штраф ${fine.toLocaleString("ru-RU")} ₽.`
+    ? ` ${status.kind === "missing" ? "За её отсутствие" : "За просроченную медкнижку"} полагается штраф.`
     : "";
   const tail = `, напоминаем: ${body}${warning}`;
   const who =

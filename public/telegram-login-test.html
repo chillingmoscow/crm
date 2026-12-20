@@ -91,11 +91,9 @@
     addRow('exp (время)', readableTime(claims.exp));
   }
 
-  var clientId = new URLSearchParams(location.search).get('client_id');
-  if (!clientId || !/^[0-9]+$/.test(clientId)) {
-    say('В адресе нет номера приложения. Добавьте в конец адреса ?client_id= и Client ID из BotFather (только цифры).');
-    return;
-  }
+  // Номер приложения @ChillingHelperBot (открытый). Из адреса не берём: по чужой ссылке
+  // с нашего сайта можно было бы предложить вход в чужого бота.
+  var clientId = '2120644179';
 
   say('Загружаем кнопку входа…');
   var script = document.createElement('script');

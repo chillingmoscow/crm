@@ -586,6 +586,11 @@ touch-нативный.
 - **Ряд вкладок** затухает у края, за которым есть вкладки, и сам прокручивает
   выбранную в видимую часть ([`tabs.tsx`](../src/components/ui/tabs.tsx),
   CSS — globals.css «Ряд вкладок»). Своих `scrollIntoView` на экранах не нужно.
+  Ширина ряда меняется и без смены его размера — подписи с числами приходят
+  позже, догружается шрифт, — поэтому `TabsList` следит за размером каждой
+  вкладки и за текстом в ряду; выбранная прокручивается при смене выбора и
+  в момент, когда ряд перестал помещаться, а не на любую смену `data-state`
+  (её меняют и подсказки на тех же кнопках).
 - **Заголовок страницы** переносится, а не режется многоточием
   (`TablePageHeader`).
 - **Строка периода.** «Сегодня» уезжало одно на следующую строку: на телефоне
@@ -619,6 +624,10 @@ touch-нативный.
 | Сайдбар (Sheet, collapsed, авто-закрытие) | [`src/components/shared/sidebar.tsx`](../src/components/shared/sidebar.tsx) |
 | Тулбар таблиц | [`src/components/shared/table/table-controls.tsx`](../src/components/shared/table/table-controls.tsx) |
 | Зона нажатия `touch-target` | [`src/app/globals.css`](../src/app/globals.css) |
+| Ряд вкладок (затухание, прокрутка к выбранной) | [`src/components/ui/tabs.tsx`](../src/components/ui/tabs.tsx) |
+| Путь в шапке на телефоне | [`src/components/shared/breadcrumbs.tsx`](../src/components/shared/breadcrumbs.tsx) |
+| Карточки списка, скрытие прочерков `data-empty` | [`src/components/shared/table/data-table.module.css`](../src/components/shared/table/data-table.module.css) |
+| Цвет строки состояния (`theme-color`) | [`src/app/layout.tsx`](../src/app/layout.tsx), [`src/components/shared/providers.tsx`](../src/components/shared/providers.tsx) |
 | Расписание «По шаблонам» (список на телефоне) | [`src/app/(dashboard)/schedule/_components/template-week.tsx`](../src/app/(dashboard)/schedule/_components/template-week.tsx) |
 | Менеджер столбцов | [`src/components/shared/table/table-column-manager.tsx`](../src/components/shared/table/table-column-manager.tsx) |
 | Bulk-бар | [`src/components/shared/table/table-bulk-bar.tsx`](../src/components/shared/table/table-bulk-bar.tsx) |

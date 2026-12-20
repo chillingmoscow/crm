@@ -128,6 +128,11 @@ export function GlobalTooltip() {
     // Подсказка, открытая касанием: на какой элемент и когда спрятать.
     let touchShown: HTMLElement | null = null;
     let touchHideTimer: ReturnType<typeof setTimeout> | null = null;
+    // Элемент подсказки ушёл со страницы (тап открыл другую запись) — прячем
+    // сразу, а не через 4 с поверх новой страницы.
+    const gone = new MutationObserver(() => {
+      if (touchShown && !touchShown.isConnected) hideTouch();
+    });
     let pressTimer: ReturnType<typeof setTimeout> | null = null;
     // Начало касания: где, когда и над какой подсказкой. Короткое касание без
     // сдвига — «тап»; ловим его по pointerup, а не по click: iOS не шлёт click
@@ -150,6 +155,7 @@ export function GlobalTooltip() {
       if (touchHideTimer) clearTimeout(touchHideTimer);
       touchHideTimer = null;
       touchShown = null;
+      gone.disconnect();
       hide();
     };
     const showTouch = (found: Resolved) => {
@@ -157,11 +163,13 @@ export function GlobalTooltip() {
       touchShown = found.el;
       show(found, true);
       touchHideTimer = setTimeout(hideTouch, TOUCH_HIDE_MS);
+      gone.disconnect();
+      gone.observe(document.body, { childList: true, subtree: true });
     };
 
     const onPointerDown = (event: Event) => {
       if (!isTouch(event)) {
-        hide();
+        hideTouch();
         return;
       }
       lastTouchAt = Date.now();
@@ -210,7 +218,8 @@ export function GlobalTooltip() {
     const onOver = (event: Event) => {
       // Касание даёт pointerover перед каждым нажатием — подсказки касанием
       // ведут onPointerDown / onClick.
-      if (event.type === "pointerover" && isTouch(event)) return;
+      // Только палец: у стилуса с наведением (Apple Pencil) подсказка по наведению остаётся.
+      if (event.type === "pointerover" && (event as PointerEvent).pointerType === "touch") return;
       // Фокус от касания (Android фокусирует кнопку по тапу) — не клавиатура.
       if (event.type === "focusin" && Date.now() - lastTouchAt < 1000) return;
       const found = resolve(event.target);
@@ -230,7 +239,7 @@ export function GlobalTooltip() {
     };
 
     const onOut = (event: Event) => {
-      if (event.type === "pointerout" && isTouch(event)) return;
+      if (event.type === "pointerout" && (event as PointerEvent).pointerType === "touch") return;
       const el = elRef.current;
       if (!el) return;
       const related = (event as PointerEvent).relatedTarget;
@@ -262,12 +271,13 @@ export function GlobalTooltip() {
     document.addEventListener("click", onClick, true);
     document.addEventListener("scroll", onScroll, true);
     document.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", hide);
+    window.addEventListener("blur", hideTouch);
 
     return () => {
       clearTimer();
       clearPress();
       if (touchHideTimer) clearTimeout(touchHideTimer);
+      gone.disconnect();
       document.removeEventListener("pointermove", onPointerMove, true);
       document.removeEventListener("pointerup", onPointerUp, true);
       document.removeEventListener("pointercancel", onPointerCancel, true);
@@ -279,7 +289,7 @@ export function GlobalTooltip() {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", hide);
+      window.removeEventListener("blur", hideTouch);
     };
   }, []);
 

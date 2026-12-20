@@ -72,6 +72,10 @@ export function TableMobileCards<T>({
                 className={cn(
                   styles.mobileCard,
                   row.getIsSelected() && styles.mobileCardSelected,
+                  // Карточка открывает запись: курсор-указатель нужен iOS, чтобы
+                  // тап давал click, и подсказкам по касанию (GlobalTooltip) — тап
+                  // по имени в карточке открывает запись, а не подсказку.
+                  onOpen && "cursor-pointer",
                 )}
                 onClick={(event) => {
                   if (isRowNavigationClick(event)) onOpen?.(row);

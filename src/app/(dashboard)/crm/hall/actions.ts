@@ -482,7 +482,12 @@ export async function reopenReservation(
       p_state: z.enum(["booked", "seated"]).parse(state), p_request: z.string().uuid("Повторите действие").parse(request),
     });
     if (error) throw new Error(error.message);
-    return z.object({ id: z.string(), revision: z.number() }).parse(data);
+    const out = z.object({ id: z.string(), revision: z.number() }).parse(data);
+    // Визит, неявка и отмена гостя поменялись — статус гостя сразу, как после `revert`
+    // (VISIT_ACTIONS у reservationCommand), а не со следующим полным пересчётом.
+    const now = await reservationGuest(supabase, venueId, out.id);
+    if (now?.guestId) after(() => refreshGuestMetricsQuietly(venueId, [now.guestId]));
+    return out;
   }, "Не удалось исправить статус резерва");
 }
 

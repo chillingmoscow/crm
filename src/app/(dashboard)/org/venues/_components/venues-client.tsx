@@ -297,7 +297,8 @@ export function VenuesClient({
               canCreate ? (
                 <Button size="sm" className="h-9 gap-2" onClick={() => setCreateOpen(true)}>
                   <Plus className="size-4" />
-                  Добавить заведение
+                  <span className="sm:hidden">Добавить</span>
+                  <span className="hidden sm:inline">Добавить заведение</span>
                 </Button>
               ) : null
             }

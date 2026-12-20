@@ -50,6 +50,7 @@ import {
   useTableState,
   type TableStateColumn,
 } from "@/components/shared/table";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -243,6 +244,7 @@ export function DocumentsTable({
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const isPhone = useIsMobile();
 
   // ── URL sync ───────────────────────────────────────────────
   const updateUrl = useCallback(
@@ -888,33 +890,41 @@ export function DocumentsTable({
                   />
                 ),
               }}
-              secondaryActions={
-                canManage ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 gap-2 sm:h-9"
-                    onClick={() => setCreateOpen(true)}
-                  >
-                    <Plus className="size-4" />
-                    Создать акт
-                  </Button>
-                ) : null
-              }
               primaryActions={
-                canSync ? (
-                  <TableSplitButton
-                    label={isSyncing ? "Синхронизируем…" : "Синхронизировать"}
-                    icon={isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-                    primaryTooltip="Загрузить акты из Quick Resto"
-                    menuTooltip="Выбрать, что синхронизировать"
-                    disabled={isSyncing}
-                    onPrimaryClick={() => runSync("documents")}
-                    options={[
-                      { label: "Только акты", onSelect: () => runSync("documents") },
-                      { label: "Акты, ингредиенты и склады", onSelect: () => runSync("full") },
-                    ]}
-                  />
+                canManage || canSync ? (
+                  <>
+                    {canManage ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        // На телефоне при синхронизации — пунктом её меню: три кнопки
+                        // и длинный заголовок не помещаются в одну строку.
+                        className={cn("h-8 gap-2 sm:h-9", canSync && "max-sm:hidden")}
+                        onClick={() => setCreateOpen(true)}
+                      >
+                        <Plus className="size-4" />
+                        Создать акт
+                      </Button>
+                    ) : null}
+                    {canSync ? (
+                      <TableSplitButton
+                        iconOnPhone
+                        label={isSyncing ? "Синхронизируем…" : "Синхронизировать"}
+                        icon={isSyncing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                        primaryTooltip="Загрузить акты из Quick Resto"
+                        menuTooltip="Выбрать, что синхронизировать"
+                        disabled={isSyncing}
+                        onPrimaryClick={() => runSync("documents")}
+                        options={[
+                          ...(canManage && isPhone
+                          ? [{ label: "Создать акт", icon: <Plus />, onSelect: () => setCreateOpen(true) }]
+                          : []),
+                        { label: "Только акты", onSelect: () => runSync("documents") },
+                          { label: "Акты, ингредиенты и склады", onSelect: () => runSync("full") },
+                        ]}
+                      />
+                    ) : null}
+                  </>
                 ) : null
               }
               summary={

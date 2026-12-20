@@ -548,7 +548,8 @@ export function AccountsList({
   const createButton = canManage && !showArchive ? (
     <Button size="sm" onClick={() => setCreateOpen(true)}>
       <Plus className="size-4" />
-      Добавить счёт
+      <span className="sm:hidden">Добавить</span>
+      <span className="hidden sm:inline">Добавить счёт</span>
     </Button>
   ) : null;
 

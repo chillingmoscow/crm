@@ -805,7 +805,8 @@ export function WriteoffsClient({
   const createActButton = canCreateActs ? (
     <Button size="sm" onClick={openNewAct}>
       <PackageMinus />
-      Оформить списание
+      <span className="sm:hidden">Списать</span>
+      <span className="hidden sm:inline">Оформить списание</span>
     </Button>
   ) : null;
   const journal = tab === "journal";

@@ -81,7 +81,7 @@ export function MyUpsells({ initial, currentMonth }: { initial: { month: string 
               />
             </PeriodStepper>
             {month !== currentMonth ? (
-              <Button variant="ghost" size="sm" onClick={() => setMonth(currentMonth)}>
+              <Button variant="ghost" className="max-sm:hidden" size="sm" onClick={() => setMonth(currentMonth)}>
                 Сегодня
               </Button>
             ) : null}

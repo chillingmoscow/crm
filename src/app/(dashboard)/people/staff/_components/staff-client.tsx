@@ -1,5 +1,7 @@
 "use client";
 
+import { TableIconButton } from "@/components/shared/table";
+
 import { useEffect, useState, useTransition, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,7 +11,6 @@ import { isGender } from "@/lib/people/gender";
 import { toast } from "sonner";
 import { UserPlus, Calendar, FileCheck2, Clock, Archive, HeartPulse, Cake, CalendarClock, UserRound, UserCheck, UserMinus, RotateCcw, AlertTriangle, ArchiveRestore, MailX } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { formatPhoneDisplay } from "@/lib/format/phone";
 import { badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -938,28 +939,18 @@ export function StaffClient({
         overviewPanel={overview.panel}
         secondaryActions={
           <>
-            <IconTooltip
+            <TableIconButton
               label={
                 firedOpen
                   ? "Вернуться к действующим сотрудникам"
                   : `Уволенные сотрудники (${fired.length})`
               }
+              active={firedOpen}
+              pressed={firedOpen}
+              onClick={() => setFiredOpen((value) => !value)}
             >
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label={
-                  firedOpen
-                    ? "Показать действующих сотрудников"
-                    : `Показать уволенных сотрудников (${fired.length})`
-                }
-                aria-pressed={firedOpen}
-                onClick={() => setFiredOpen((value) => !value)}
-                className={`size-8 sm:size-9 text-muted-foreground ${firedOpen ? "border-brand bg-brand/5 text-brand" : ""}`}
-              >
-                <Archive className="size-4" />
-              </Button>
-            </IconTooltip>
+              <Archive />
+            </TableIconButton>
             {overview.button}
           </>
         }

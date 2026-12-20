@@ -4984,3 +4984,54 @@ html.theme-transition *::after {
   .safe-edge-l { border-left-width: env(safe-area-inset-left); border-left-style: solid; border-left-color: transparent !important; }
   .safe-edge-r { border-right-width: env(safe-area-inset-right); border-right-style: solid; border-right-color: transparent !important; }
 }
+
+/* Шапка страницы-списка на телефоне — две строки: «Заголовок … главная кнопка»
+   и «период … поиск, фильтр, ⋯» (docs/design-system.md → «Шапка
+   страницы-списка»). Перестановка только когда главная кнопка есть: обёртки
+   раскрываются (display: contents), порядок задаёт order. Прямые потомки (`>`),
+   чтобы инструменты, вставленные в шапку порталом, остались как были. */
+[data-table-primary] {
+  display: contents;
+}
+@media (max-width: 639px) {
+  [data-page-head]:has([data-table-primary] > *) {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  [data-page-head]:has([data-table-primary] > *) :is([data-head-row], [data-head-tools], [data-head-tools] > [data-table-controls], [data-head-tools] > [data-table-controls] > div:first-child) {
+    display: contents;
+  }
+  [data-page-head]:has([data-table-primary] > *) :is([data-head-tools] > *, [data-table-controls] > div:first-child > *) {
+    order: 5;
+  }
+  [data-page-head]:has([data-table-primary] > *) [data-head-title] {
+    order: 1;
+    /* Длинное название переносится на две строки, а не выталкивает кнопку. */
+    flex: 1 1 0;
+    min-width: min-content;
+  }
+  /* Повтор атрибутов — чтобы перебить order: 5 соседнего правила. */
+  [data-page-head][data-page-head]:has([data-table-primary] > *) [data-table-primary][data-table-primary]:has(> *) {
+    display: flex;
+    order: 2;
+  }
+  /* Перенос строки между заголовком и инструментами. */
+  [data-page-head]:has([data-table-primary] > *)::after {
+    content: "";
+    order: 3;
+    flex-basis: 100%;
+  }
+  [data-page-head]:has([data-table-primary] > *) [data-head-period] {
+    order: 4;
+    margin-right: auto;
+  }
+  [data-page-head]:has([data-table-primary] > *) [data-table-search="open"] {
+    order: 6;
+    flex-basis: 100%;
+  }
+  [data-page-head]:has([data-table-primary] > *) [data-table-search="closed"] {
+    display: none;
+  }
+}

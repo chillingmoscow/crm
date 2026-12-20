@@ -154,6 +154,7 @@ export function DashboardShell({
             <Button
               variant="ghost"
               size="sm"
+              className="max-sm:hidden"
               disabled={isCurrent}
               onClick={() => navigate({ period: defaultPeriod(today) })}
             >
@@ -166,6 +167,7 @@ export function DashboardShell({
             <>
               {compare ? (
                 <CompareSwitch
+                  compactOnPhone
                   value={compare.mode}
                   previousLabel={compare.previousLabel}
                   onChange={(mode) => navigate({ compare: mode })}
@@ -179,7 +181,11 @@ export function DashboardShell({
                   }}
                 />
               ) : null}
-              {canCreate ? <CreateMenu /> : null}
+              {canCreate ? (
+                <div data-table-primary>
+                  <CreateMenu />
+                </div>
+              ) : null}
             </>
           ) : undefined
         }

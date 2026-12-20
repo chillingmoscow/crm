@@ -480,7 +480,8 @@ export function RolesClient({
               accountId ? (
                 <Button size="sm" className="h-9 gap-2" onClick={openCreate}>
                   <Plus className="size-4" />
-                  Добавить должность
+                  <span className="sm:hidden">Добавить</span>
+                  <span className="hidden sm:inline">Добавить должность</span>
                 </Button>
               ) : null
             }

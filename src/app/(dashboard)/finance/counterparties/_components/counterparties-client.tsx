@@ -817,7 +817,8 @@ export function CounterpartiesClient({
               canManage ? (
                 <Button size="sm" onClick={() => setCreateOpen(true)}>
                   <Plus className="size-4" />
-                  Новый контрагент
+                  <span className="sm:hidden">Добавить</span>
+                  <span className="hidden sm:inline">Новый контрагент</span>
                 </Button>
               ) : null
             }

@@ -1599,6 +1599,7 @@ export function InventoryResultsTable({
               />
             ),
           }}
+          collapseOnPhone={false}
           secondaryActions={
             <>
               {canRequestAi || aiLoading ? (

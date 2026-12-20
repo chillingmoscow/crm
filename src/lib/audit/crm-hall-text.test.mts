@@ -303,7 +303,7 @@ test("откаты автоматики человеком: «Это други�
   );
   assert.equal(
     reservationPhrase("crm.reservation.updated", { fromCash: true, action: "merge", tables: ["2"] }).text,
-    "объединил(а) гостей с посадкой по кассе за столом 2",
+    "объединил(а) две записи гостей за столом 2",
   );
 });
 

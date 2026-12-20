@@ -354,7 +354,9 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         return { text: `изменил(а) депозит резерва: ${dep.amount}`, lines };
       }
       if (action === "merge") {
-        return { text: `объединил(а) гостей с посадкой по кассе ${zaSat(tables)}`.trim(), lines };
+        const from = str(d, "mergedStart");
+        if (from) lines.push(`Вошла посадка с ${from}`);
+        return { text: `объединил(а) две записи гостей ${zaSat(tables)}`.trim(), lines };
       }
       if (action === "companions") {
         const added = codes(d.added), removed = codes(d.removed);

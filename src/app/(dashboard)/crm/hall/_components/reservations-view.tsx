@@ -334,8 +334,8 @@ export function ReservationsView() {
   const { scope, day, today, isToday, isPast, selectedReservationId, selectReservation, period, periodState, hallIds } = hall;
   const canAct = day.canManage;
   const wide = useWideScreen();
-  const { arrive, finish, otherGuests, lateAsk, cashierDialog } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish, otherGuests });
+  const { arrive, finish, otherGuests, mergeActions, lateAsk, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests, mergeActions });
   const pointer = usePointerMenu();
   const st = useTableState({ tableId: "hall-reservations.v1", columns: COLUMNS });
 

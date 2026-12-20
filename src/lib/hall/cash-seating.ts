@@ -14,6 +14,43 @@ export function cashWalkInsAt<R extends HallReservation>(rs: readonly R[], table
     && r.tableIds.some((id) => tableIds.includes(id)));
 }
 
+/** Сидят за этими столами и не занимают других: такую посадку можно забрать целиком. */
+function inside(r: HallReservation, tableIds: readonly string[]): boolean {
+  return r.state === "seated" && r.tableIds.length > 0 && r.tableIds.every((id) => tableIds.includes(id));
+}
+
+/** Безымянную посадку берём сами, только если гости сели незадолго до резерва (минуты). */
+const OWN_EARLY_MIN = 60;
+
+/**
+ * «Пришли»: посадки кассы за столами резерва, которые объединяются сами, без вопроса. С тем же
+ * гостем — всегда, правил их человек или нет: указал гостя в посадке и нажал «Пришли» — это один
+ * человек, а не два. Без гостя — только одна и начатая не раньше чем за час до резерва: давно
+ * сидящая может быть прежней компанией, о ней спрашивает «Это они же?».
+ */
+export function ownWalkInsAt<R extends HallReservation>(
+  rs: readonly R[], booking: Pick<HallReservation, "id" | "guestId" | "startMin">, tableIds: readonly string[],
+): R[] {
+  const here = rs.filter((r) => r.id !== booking.id && r.cash?.kind === "walk_in" && inside(r, tableIds));
+  const same = here.filter((r) => r.guestId !== null && r.guestId === booking.guestId);
+  const nobody = here.filter((r) => r.guestId === null
+    && (r.arrivedMin ?? r.startMin) >= booking.startMin - OWN_EARLY_MIN);
+  return nobody.length === 1 ? [...same, ...nobody] : same;
+}
+
+/**
+ * «Объединить» у задвоенных записей одного стола: посадка без резерва входит в резерв (две
+ * посадки — в ту, из меню которой объединяют). Два резерва не объединяются.
+ */
+export function mergeChoices<R extends HallReservation>(r: R, rs: readonly R[]): { keep: R; absorbed: R }[] {
+  if (r.state !== "seated") return [];
+  return rs.flatMap((other) => {
+    if (other.id === r.id || other.state !== "seated") return [];
+    const [keep, absorbed] = r.channel === "walk_in" && other.channel !== "walk_in" ? [other, r] : [r, other];
+    return absorbed.channel === "walk_in" && inside(absorbed, keep.tableIds) ? [{ keep, absorbed }] : [];
+  });
+}
+
 /** Приход по резерву отметила касса — его можно вернуть в «Ждём» («Это другие гости»). */
 export function isCashArrival(r: Pick<HallReservation, "state" | "cash">): boolean {
   return r.cash?.kind === "arrival" && (r.state === "seated" || r.state === "finished");

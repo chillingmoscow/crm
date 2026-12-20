@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { errorText } from "@/lib/actions/error-text";
 import { shiftDayMinutes } from "@/lib/hall/booking";
+import { mergeChoices, ownWalkInsAt } from "@/lib/hall/cash-seating";
 import { changedSince } from "@/lib/hall/live-reservation";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { cashierSeatQuestion } from "@/lib/hall/open-orders";
@@ -151,7 +152,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
    */
   const seat = useCallback(async (
     r: HallDayReservation, tables: HallTable[], onError: ((text: string) => void) | undefined, late: boolean | undefined,
-    join: readonly HallDayReservation[] = [],
+    join: readonly HallDayReservation[] = [], auto: readonly HallDayReservation[] = [],
   ) => {
     if (inFlight.current.has(r.id)) return false;
     track(r.id, true);
@@ -165,7 +166,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
       // «Отменить» — по ревизии после объединения с посадкой кассы.
       let done: SeatedResult = result;
       if (join.length) {
-        const revision = await mergeCash(r.id, join);
+        const revision = await mergeCash(r.id, join, auto);
         if (revision !== null) done = { ...result, revision };
       }
       if (flashId) hall.flashTable(flashId);
@@ -217,13 +218,17 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
     cashierAsking.current = true;
     let join: readonly HallDayReservation[] = [];
+    let auto: readonly HallDayReservation[] = [];
     try {
-      // За столом посадка, записанная кассой, — «Это они же?»; о ней дальше не спрашиваем.
-      const party = await askSameParty(tables, "Посадить", r.id);
+      // Посадки кассы с тем же гостем или без гостя — это пришедшие по резерву: объединяются сами.
+      const own = ownWalkInsAt(hall.occupancy, r, tables.map((t) => t.id));
+      // За столом другая посадка, записанная кассой, — «Это они же?»; о ней дальше не спрашиваем.
+      const party = await askSameParty(tables, "Посадить", r.id, own);
       if (!party) return false;
-      if (party.same) join = party.cash;
-      const asked = new Set(party.cash.map((x) => x.id));
-      const askedTables = new Set(party.cash.flatMap((x) => x.tableIds));
+      join = party.same ? [...own, ...party.cash] : own;
+      auto = own;
+      const asked = new Set([...own, ...party.cash].map((x) => x.id));
+      const askedTables = new Set([...own, ...party.cash].flatMap((x) => x.tableIds));
       const rest = hall.occupancy.filter((x) => !asked.has(x.id));
       // Стол занят другой компанией, держит резерв или открыт заказ на кассе — посадка после «Посадить».
       const question = seatWarning(
@@ -248,7 +253,7 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
     r = since.r;
     // Они уже сидят по кассе — приход по ней, опоздание не спрашиваем и не пишем.
-    if (join.length) return seat(r, tables, onError, false, join);
+    if (join.length) return seat(r, tables, onError, false, join, auto);
     const lateMin = Math.max(0, now - r.startMin);
     if (!lateNeedsChoice(lateMin)) return seat(r, tables, onError, undefined);
     return new Promise<boolean>((resolve) => {
@@ -357,6 +362,33 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
   }, [confirm, track, hall]);
 
   /**
+   * «Объединить» у задвоенных записей одного стола: `absorbed` входит в `keep` — чеки, гости и
+   * время прихода переезжают, отдельной записи не остаётся.
+   */
+  const mergeRecords = useCallback(async (keep: HallDayReservation, absorbed: HallDayReservation) => {
+    if (inFlight.current.has(keep.id) || cashierAsking.current) return false;
+    cashierAsking.current = true;
+    const name = (r: HallDayReservation) => `«${r.guest?.name ?? "Гость не указан"}» с ${formatClock(r.arrivedMin ?? r.startMin)}`;
+    const ok = await confirm({
+      tone: "warning", title: "Объединить записи?",
+      description: `Запись ${name(absorbed)} войдёт в запись ${name(keep)}: чеки, гости и время прихода перейдут к ней. Разъединить обратно нельзя.`,
+      confirmLabel: "Объединить",
+    });
+    cashierAsking.current = false;
+    if (!ok) return false;
+    track(keep.id, true);
+    try {
+      if (await mergeCash(keep.id, [absorbed]) === null) return false;
+      const tableId = absorbed.tableIds[0];
+      if (tableId) hall.flashTable(tableId);
+      toast.success("Записи объединены");
+      return true;
+    } finally {
+      track(keep.id, false);
+    }
+  }, [confirm, track, hall, mergeCash]);
+
+  /**
    * Шаг назад из выпадашки статуса (`crm_reservation_reopen`): сидят → ждём («Пришли» по ошибке),
    * ушли → сидят, отменён / не пришли → ждём. В любое время сегодня, не только своё действие за
    * 5 минут, как «Отменить» в уведомлении. Перед шагом — подтверждение.
@@ -387,8 +419,21 @@ export function useReservationActions({ onDone }: { onDone?: (tableId: string) =
     }
   }, [confirm, track, hall, requestFor, forget]);
 
+  /** Действия «Объединить» резерва — для меню и карточки; объединять нечего — пусто. */
+  const mergeActions = useCallback((r: HallDayReservation) => {
+    const choices = mergeChoices(r, hall.occupancy.filter((x) => !x.carriedFrom));
+    return choices.map(({ keep, absorbed }) => {
+      const other = keep.id === r.id ? absorbed : keep;
+      return {
+        key: other.id,
+        label: choices.length === 1 ? "Объединить записи" : `Объединить с записью с ${formatClock(other.arrivedMin ?? other.startMin)}`,
+        run: () => mergeRecords(keep, absorbed),
+      };
+    });
+  }, [hall.occupancy, mergeRecords]);
+
   return {
-    arriving, arrive, lateAsk, finish, otherGuests, reopen, undo, requestFor, forget,
+    arriving, arrive, lateAsk, finish, otherGuests, mergeActions, reopen, undo, requestFor, forget,
     cashierDialog: createElement(Fragment, null, cashierDialog, sameParty.dialog),
   };
 }

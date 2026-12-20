@@ -34,8 +34,9 @@ type Series = { label: string; count: number; color: string };
 type Column = { label: string; description: string; values: Series[] };
 function Hint({ text }: { text: string }) {
   // Подсказка открывается и нажатием: на телефоне наведения нет, и без этого
-  // значок «i» ничего не показывал. `preventDefault` — чтобы Radix не закрыл
-  // её тем же нажатием.
+  // значок «i» ничего не показывал. Нажатие только открывает (с мышью она уже
+  // открыта наведением — переключение закрыло бы её); закрывает нажатие мимо.
+  // `preventDefault` — чтобы Radix не закрыл её тем же нажатием.
   const [open, setOpen] = useState(false);
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
@@ -45,7 +46,7 @@ function Hint({ text }: { text: string }) {
           aria-label={text}
           onClick={(event) => {
             event.preventDefault();
-            setOpen((value) => !value);
+            setOpen(true);
           }}
           className="touch-target inline-flex shrink-0 rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand"
         >

@@ -66,7 +66,9 @@ export function Breadcrumbs({
             // Ближайшее звено (ссылка назад по пути) на телефоне не сжимается:
             // «Сот… / Иван…» не читалось. Сокращается текущая страница — её
             // название и так стоит заголовком ниже.
-            index === items.length - 2 && index > 0 && "max-sm:shrink-0",
+            // Не шире 60% строки: длинное звено (страница базы после импорта)
+            // иначе съедало место текущей целиком.
+            index === items.length - 2 && index > 0 && "max-sm:max-w-[60%] max-sm:shrink-0",
           );
           return (
             <span key={`${index}.${item.label}`} className="contents">

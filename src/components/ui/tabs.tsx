@@ -23,14 +23,21 @@ function useTabStripScroll(node: HTMLElement | null) {
   React.useEffect(() => {
     if (!node) return
     const sync = () => {
+      reveal(false)
       const max = node.scrollWidth - node.clientWidth
       node.toggleAttribute("data-scroll-start", max > 1 && node.scrollLeft > 1)
       node.toggleAttribute("data-scroll-end", max > 1 && node.scrollLeft < max - 1)
     }
+    // Последняя выбранная вкладка: прокручиваем только при смене выбора, а не на
+    // любую смену data-state (её меняют и подсказки на тех же кнопках).
+    let shown: HTMLElement | null = null
     const reveal = (smooth: boolean) => {
-      if (node.scrollWidth <= node.clientWidth) return
       const active = node.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
-      if (!active) return
+      if (!active || active === shown) return
+      // Ряд пока помещается — запомним позже, когда он перестанет помещаться
+      // (подписи с числами пришли) и выбранную надо будет показать.
+      if (node.scrollWidth <= node.clientWidth) return
+      shown = active
       // Не scrollIntoView: он прокрутил бы и страницу, если ряд вне экрана.
       const pad = 24
       const box = active.getBoundingClientRect()
@@ -41,17 +48,24 @@ function useTabStripScroll(node: HTMLElement | null) {
       else if (right + pad > node.scrollLeft + node.clientWidth) target = right + pad - node.clientWidth
       if (target !== node.scrollLeft) node.scrollTo({ left: Math.max(0, target), behavior: smooth ? "smooth" : "auto" })
     }
-    reveal(false)
     sync()
     node.addEventListener("scroll", sync, { passive: true })
+    // Ширина ряда меняется и без смены его размера: подписи вкладок с числами
+    // приходят позже («Все (0)» → «Все (4 350)»), шрифт догружается. Поэтому
+    // следим и за каждой вкладкой, и за текстом внутри ряда.
     const resize = new ResizeObserver(sync)
-    resize.observe(node)
+    const observeAll = () => {
+      resize.disconnect()
+      resize.observe(node)
+      for (const child of Array.from(node.children)) resize.observe(child)
+    }
+    observeAll()
     const changes = new MutationObserver((records) => {
-      if (records.some((r) => r.type === "childList")) sync()
-      // Только смена выбранной вкладки: data-state есть и у подсказок внутри ряда.
-      if (records.some((r) => r.type === "attributes" && (r.target as Element).getAttribute("role") === "tab")) reveal(true)
+      if (records.some((r) => r.type === "childList")) observeAll()
+      if (records.some((r) => r.type !== "attributes")) sync()
+      if (records.some((r) => r.type === "attributes")) reveal(true)
     })
-    changes.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"] })
+    changes.observe(node, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-state"] })
     return () => {
       node.removeEventListener("scroll", sync)
       resize.disconnect()

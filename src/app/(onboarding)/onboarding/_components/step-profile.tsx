@@ -412,7 +412,17 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                   onMouseEnter={showTooltip}
                   onMouseLeave={hideTooltip}
                 >
-                  <HelpCircle className="w-4 h-4 text-muted-foreground cursor-pointer hover:text-muted-foreground transition-colors" />
+                  {/* Кнопка, а не голый значок: на телефоне наведения нет, подсказка
+                      открывается нажатием (и, как с мышью, сама прячется через 5 секунд). */}
+                  <button
+                    type="button"
+                    aria-label="Как узнать Telegram ID"
+                    aria-expanded={tooltipVisible}
+                    onClick={showTooltip}
+                    className="touch-target inline-flex rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <HelpCircle className="w-4 h-4" />
+                  </button>
                   {tooltipVisible && (
                     <div
                       onMouseEnter={showTooltip}
@@ -431,7 +441,7 @@ export function StepProfile({ initial, stepLabel, onNext, onSaved }: Props) {
                       </a>{" "}
                       в Telegram — он пришлёт ваш ID в ответ.
                       <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px
-                                      border-4 border-transparent border-t-gray-900" />
+                                      border-4 border-transparent border-t-foreground" />
                     </div>
                   )}
                 </div>

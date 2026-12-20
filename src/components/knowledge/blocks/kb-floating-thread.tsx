@@ -275,8 +275,9 @@ function CommentRow({
     <div className="group flex items-start gap-2.5 px-3 py-2.5 relative">
       <Avatar user={user} userId={comment.userId} />
       <div className="flex-1 min-w-0">
-        {/* Справа поверх строки — кнопки действий; на сенсорном экране они видны всегда. */}
-        <div className="flex items-baseline gap-2 [@media(pointer:coarse)]:pr-16">
+        {/* Справа поверх строки — кнопки действий; на сенсорном экране они видны
+            всегда, и строка оставляет под них место (если хоть одна есть). */}
+        <div className={cn("flex items-baseline gap-2", (canEdit || canDelete || store.auth.canAddReaction(comment)) && "[@media(pointer:coarse)]:pr-16")}>
           <a
             href={`/people/staff/${comment.userId}`}
             className="text-sm font-semibold text-foreground truncate hover:underline"

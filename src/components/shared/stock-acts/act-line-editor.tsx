@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { Camera, ImagePlus, Loader2, Trash2, X } from "lucide-react";
+import { AlertTriangle, Camera, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,24 +10,34 @@ import { fileLabelFocusClass } from "@/components/ui/field-styles";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { OptionSelect } from "@/components/ui/option-select";
+import { formatInventoryQuantity } from "@/lib/format/amount";
 import {
+  componentShort,
   MAX_PHOTOS_PER_LINE,
+  NO_TECH_CARD_TEXT,
+  PREVIEW_PENDING_TEXT,
   quantityHint,
   type ActFormLine,
   type ActFormReason,
+  type ActKind,
+  type CookingLinePreview,
 } from "@/lib/stock/acts/form";
 import { cn } from "@/lib/utils";
 import { ProductPhoto, ProductPicker } from "./product-picker";
 
 /**
  * Строка акта: позиция (поиск с фото), количество в единице позиции, причина (только
- * видимые), «По моей вине», фото с камеры или из файла. Чего не хватает для отправки, форма
- * пишет одной строкой у кнопки «Отправить».
+ * видимые), «По моей вине», фото с камеры или из файла. У приготовления — что получилось
+ * (только полуфабрикаты и порционные блюда) и сколько, без причины и «по моей вине», фото
+ * по желанию; под количеством — что спишется по техкарте. Чего не хватает для отправки,
+ * форма пишет одной строкой у кнопки «Отправить».
  */
 export function ActLineEditor({
   index,
+  kind,
   line,
   venueId,
+  composition,
   reasons,
   reasonsLoading,
   uploading,
@@ -39,8 +49,11 @@ export function ActLineEditor({
   onAddPhotos,
 }: {
   index: number;
+  kind: ActKind;
   line: ActFormLine;
   venueId: string;
+  /** Состав приготовления по техкарте: посчитан, считается (`pending`) или нечего показать. */
+  composition: CookingLinePreview | "pending" | null;
   reasons: ActFormReason[];
   reasonsLoading: boolean;
   /** Сколько фото строки сейчас загружается. */
@@ -53,6 +66,7 @@ export function ActLineEditor({
   onAddPhotos: (files: File[]) => void;
 }) {
   const id = useId();
+  const cooking = kind === "cooking";
   const reason = reasons.find((r) => r.externalId === line.reasonExternalId) ?? null;
   const photoRequired = reason?.photoRequired ?? false;
   const unit = line.product?.unitName ?? null;
@@ -106,6 +120,7 @@ export function ActLineEditor({
         <div className="space-y-2">
           <ProductPicker
             venueId={venueId}
+            mode={kind}
             disabled={disabled}
             onPick={(product) => onChange({ ...line, product })}
           />
@@ -135,31 +150,37 @@ export function ActLineEditor({
         )}
       </Field>
 
-      <Field
-        label="Причина"
-        required
-      >
-        {(control) => (
-          <OptionSelect
-            {...control}
-            aria-required
-            value={line.reasonExternalId === null ? "" : String(line.reasonExternalId)}
-            onValueChange={(v) => onChange({ ...line, reasonExternalId: v ? Number(v) : null })}
-            placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
-            disabled={disabled || reasonsLoading || reasons.length === 0}
-            options={reasons.map((r) => ({ value: String(r.externalId), label: r.title }))}
-          />
-        )}
-      </Field>
+      {cooking ? (
+        composition && <CookingComposition composition={composition} />
+      ) : (
+        <>
+          <Field
+            label="Причина"
+            required
+          >
+            {(control) => (
+              <OptionSelect
+                {...control}
+                aria-required
+                value={line.reasonExternalId === null ? "" : String(line.reasonExternalId)}
+                onValueChange={(v) => onChange({ ...line, reasonExternalId: v ? Number(v) : null })}
+                placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
+                disabled={disabled || reasonsLoading || reasons.length === 0}
+                options={reasons.map((r) => ({ value: String(r.externalId), label: r.title }))}
+              />
+            )}
+          </Field>
 
-      <label className="flex min-h-10 cursor-pointer items-center gap-3 text-sm">
-        <Checkbox
-          checked={line.myFault}
-          disabled={disabled}
-          onCheckedChange={(v) => onChange({ ...line, myFault: v === true })}
-        />
-        По моей вине
-      </label>
+          <label className="flex min-h-10 cursor-pointer items-center gap-3 text-sm">
+            <Checkbox
+              checked={line.myFault}
+              disabled={disabled}
+              onCheckedChange={(v) => onChange({ ...line, myFault: v === true })}
+            />
+            По моей вине
+          </label>
+        </>
+      )}
 
       <div className="space-y-2">
         <Label id={`${id}-photos`}>
@@ -234,5 +255,50 @@ export function ActLineEditor({
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * «Спишется по техкарте:» — компоненты с количеством в своей единице. Если на складе меньше,
+ * чем спишется, у компонента жёлтая пометка с остатком: отправить и провести это не мешает.
+ */
+function CookingComposition({ composition }: { composition: CookingLinePreview | "pending" }) {
+  if (composition === "pending")
+    return (
+      <p role="status" className="flex items-center gap-2 text-[13px] text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" aria-hidden />
+        {PREVIEW_PENDING_TEXT}
+      </p>
+    );
+  if (composition.noTechCard)
+    return (
+      <p role="alert" className="flex items-start gap-2 text-[13px] text-destructive">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+        {NO_TECH_CARD_TEXT}
+      </p>
+    );
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <p className="text-[13px] text-muted-foreground">Спишется по техкарте:</p>
+      <ul className="space-y-1.5">
+        {composition.components.map((c, i) => {
+          const short = componentShort(c);
+          return (
+            <li key={`${c.name}-${i}`} className="flex min-w-0 items-start justify-between gap-3 text-sm">
+              <span className="min-w-0 break-words">{c.name}</span>
+              <span className="shrink-0 text-right tabular-nums">
+                {formatInventoryQuantity(c.quantity, c.unitName)}
+                {short && (
+                  <span className="flex items-center justify-end gap-1 text-[13px] text-amber-700 dark:text-amber-400">
+                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                    на складе {formatInventoryQuantity(c.storeQuantity, c.unitName)}
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

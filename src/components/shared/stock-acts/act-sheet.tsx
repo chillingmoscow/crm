@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
+import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
@@ -16,11 +17,16 @@ import { RESTORED_TEXT } from "@/lib/deploy/failure";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { randomUuid } from "@/lib/hall/uuid";
 import {
+  ACT_KIND_LABEL,
+  cookingPreviewRequest,
+  currentCookingPreview,
   emptyForm,
   emptyLine,
   formHasInput,
   MAX_COMMENT,
   MAX_LINES,
+  meaningfulLines,
+  PREVIEW_UNAVAILABLE_TEXT,
   quantityText,
   readFormDraft,
   setupBlocker,
@@ -30,10 +36,13 @@ import {
   type ActFormLine,
   type ActFormPhoto,
   type ActFormSetup,
+  type ActKind,
+  type CookingPreviewState,
 } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import {
   loadActFormOptions,
+  previewCooking,
   saveStockAct as saveStockActRaw,
   uploadStockActPhoto as uploadStockActPhotoRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
@@ -49,12 +58,16 @@ const uploadStockActPhoto = deploySafe(uploadStockActPhotoRaw);
 const DEPLOY_FORM = "stock.act";
 /** Ввод новой формы, который переживает закрытие окна (не правка своего акта). */
 const KEPT_FORM = "stock.act.kept";
+/** Состав приготовления считается после паузы в вводе позиции или количества. */
+const PREVIEW_DELAY_MS = 600;
+const KIND_OPTIONS = (["writeoff", "cooking"] as const).map((value) => ({ value, label: ACT_KIND_LABEL[value] }));
 
 export type StockActSaved = { id: string; revision: number; status: string; repeated: boolean };
 
 function formFromCard(card: StockActCard): ActForm {
   return {
     requestKey: randomUuid(),
+    kind: card.kind === "cooking" ? "cooking" : "writeoff",
     actId: card.id,
     revision: card.revision,
     comment: card.comment ?? "",
@@ -73,8 +86,9 @@ const sameForm = (a: ActForm | null, b: ActForm | null) =>
   JSON.stringify(a && { lines: a.lines, comment: a.comment }) === JSON.stringify(b && { lines: b.lines, comment: b.comment });
 
 /**
- * Форма акта списания: окно на весь экран телефона, боковая панель на компьютере.
- * `openNew` — новое списание (введённое переживает закрытие окна, обновление приложения и
+ * Форма акта списания или приготовления: окно на весь экран телефона, боковая панель на
+ * компьютере. Вид выбирается переключателем вверху (у своего акта не меняется).
+ * `openNew` — новый акт (введённое переживает закрытие окна, обновление приложения и
  * сбой сети), `openEdit` — правка своего непроведённого акта. После сохранения —
  * `onSaved`, где экран перечитывает «Мои акты» серверным действием.
  */
@@ -125,6 +139,49 @@ export function useStockActSheet({
   useEffect(() => {
     if (open && reasons.kind === "idle") loadReasons();
   }, [open, reasons.kind, loadReasons]);
+
+  // Состав приготовления: через паузу после последней правки позиции или количества.
+  // Ответ идёт по порядку отправленных строк и раскладывается по их ключам.
+  const [preview, setPreview] = useState<CookingPreviewState | null>(null);
+  const request = form?.kind === "cooking" ? cookingPreviewRequest(form) : null;
+  const previewSig = open && request ? request.sig : "";
+  const doneSig = preview?.sig ?? null;
+  const requestRef = useRef(request);
+  useEffect(() => {
+    requestRef.current = request;
+  });
+  useEffect(() => {
+    if (!previewSig || doneSig === previewSig) return;
+    const timer = window.setTimeout(() => {
+      const sent = requestRef.current;
+      if (!sent || sent.sig !== previewSig) return;
+      previewCooking(venueId, sent.lines)
+        .then(unwrapAction)
+        .then((r): CookingPreviewState =>
+          r.kind === "ready"
+            ? {
+                kind: "ready",
+                sig: sent.sig,
+                lines: Object.fromEntries(
+                  sent.keys.map((key, i) => [
+                    key,
+                    { noTechCard: r.lines[i]?.noTechCard ?? false, components: r.lines[i]?.components ?? [] },
+                  ]),
+                ),
+              }
+            : { kind: "unavailable", sig: sent.sig, reason: r.reason },
+        )
+        .catch((e: unknown): CookingPreviewState => ({
+          kind: "unavailable",
+          sig: sent.sig,
+          reason: e instanceof Error ? e.message : PREVIEW_UNAVAILABLE_TEXT,
+        }))
+        .then((next) => {
+          if (requestRef.current?.sig === next.sig) setPreview(next);
+        });
+    }, PREVIEW_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [previewSig, doneSig, venueId]);
 
   // Окно было открыто, когда приложение обновилось: открываем снова с введённым и тем же
   // ключом запроса.
@@ -211,10 +268,14 @@ export function useStockActSheet({
     }
   }
 
+  const kind: ActKind = form?.kind ?? "writeoff";
+  const cooking = kind === "cooking";
   const reasonList = reasons.kind === "ready" ? reasons.setup.reasons : [];
-  // Нет склада или причин: позиции не показываем вовсе — заполненное всё равно не сохранится.
-  const notConfigured = reasons.kind === "ready" ? setupBlocker(reasons.setup) : null;
+  // Вид не настроен (нет склада, у списания — ещё и причин): позиции не показываем вовсе —
+  // заполненное всё равно не сохранится.
+  const notConfigured = reasons.kind === "ready" ? setupBlocker(reasons.setup, kind) : null;
   const uploadingTotal = Object.values(uploading).reduce((a, b) => a + b, 0);
+  const shownPreview = form && cooking ? currentCookingPreview(form, preview) : null;
   const blocker = !form
     ? null
     : notConfigured
@@ -223,9 +284,16 @@ export function useStockActSheet({
         ? "Дождитесь загрузки фото"
         : reasons.kind !== "ready"
           ? reasons.kind === "error"
-            ? "Не загрузились причины списания"
-            : "Загружаем причины списания"
-          : submitBlocker(form, reasonList);
+            ? cooking
+              ? "Не загрузились настройки приготовления"
+              : "Не загрузились причины списания"
+            : cooking
+              ? "Загружаем настройки приготовления"
+              : "Загружаем причины списания"
+          : submitBlocker(form, reasonList, preview);
+  // Состав не загрузился: отправить можно, Quick Resto посчитает его сам.
+  const previewNote =
+    shownPreview?.kind === "unavailable" && !blocker && !notConfigured ? PREVIEW_UNAVAILABLE_TEXT : null;
 
   async function submit() {
     if (!form || busyRef.current || blocker) return;
@@ -239,7 +307,7 @@ export function useStockActSheet({
           actId: form.actId ?? undefined,
           revision: form.revision ?? undefined,
           requestKey: form.requestKey,
-          kind: "writeoff",
+          kind: form.kind,
           comment: form.comment.trim() || null,
           lines: toSaveLines(form),
         }),
@@ -251,7 +319,13 @@ export function useStockActSheet({
       setRestoredNote(false);
       if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
         toast.success(
-          saved.repeated ? "Этот акт уже был отправлен" : form.actId ? "Акт сохранён" : "Готово, акт ждёт проведения",
+          saved.repeated
+            ? "Этот акт уже был отправлен"
+            : form.actId
+              ? "Акт сохранён"
+              : form.kind === "cooking"
+                ? "Готово, приготовление ждёт проведения"
+                : "Готово, акт ждёт проведения",
         );
       else
         toast.warning("Акт сохранён, но не отправлен в Quick Resto", {
@@ -278,12 +352,35 @@ export function useStockActSheet({
     )
       return;
     reset();
-    setForm(emptyForm(randomUuid(), randomUuid()));
+    setForm(emptyForm(randomUuid(), randomUuid(), form.kind));
+  }
+
+  /**
+   * Смена вида: позиции другого вида не подходят (у приготовления нет причин, другие
+   * позиции), поэтому форма начинается заново — с вопросом, если терять есть что.
+   * Комментарий остаётся. Новый ключ запроса: это уже другой акт.
+   */
+  async function changeKind(next: ActKind) {
+    if (!form || form.actId || busyRef.current || next === form.kind) return;
+    if (
+      meaningfulLines(form.lines).length > 0 &&
+      !(await confirm({
+        title: next === "cooking" ? "Перейти к приготовлению?" : "Перейти к списанию?",
+        description: "Позиции и фото уберутся из формы, комментарий останется",
+        confirmLabel: next === "cooking" ? "К приготовлению" : "К списанию",
+        tone: "destructive",
+      }))
+    )
+      return;
+    reset();
+    setForm((f) =>
+      f && !f.actId ? { ...emptyForm(randomUuid(), randomUuid(), next), comment: f.comment } : f,
+    );
   }
 
   const shownLines = form?.lines ?? [];
   const canAddLine = shownLines.length < MAX_LINES;
-  const title = editing ? "Изменение списания" : "Списание";
+  const title = editing ? (cooking ? "Изменение приготовления" : "Изменение списания") : ACT_KIND_LABEL[kind];
   const description = formatDayMonthTime(openedAt) ?? undefined;
 
   const sheet = (
@@ -317,6 +414,8 @@ export function useStockActSheet({
               <p role="alert" className="text-xs text-destructive">{error}</p>
             ) : blocker && !notConfigured ? (
               <p className="text-xs text-muted-foreground">{blocker}</p>
+            ) : previewNote ? (
+              <p role="status" className="text-xs text-amber-700 dark:text-amber-400">{previewNote}</p>
             ) : null}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" disabled={busy} onClick={close}>
@@ -337,6 +436,22 @@ export function useStockActSheet({
       >
         {form && (
           <>
+            <SegmentSwitch<ActKind>
+              ariaLabel="Вид акта"
+              value={form.kind}
+              // У своего акта вид не меняется: другой вариант бледнее.
+              options={
+                editing
+                  ? KIND_OPTIONS.map((o) =>
+                      o.value === form.kind ? o : { ...o, disabled: true },
+                    )
+                  : KIND_OPTIONS
+              }
+              onChange={(next) => void changeKind(next)}
+              disabled={busy || editing}
+              className="flex w-full"
+              buttonClassName="flex-1 text-sm"
+            />
             {restoredNote && !error && (
               <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                 {RESTORED_TEXT}
@@ -362,8 +477,18 @@ export function useStockActSheet({
                     <ActLineEditor
                       key={line.key}
                       index={i}
+                      kind={kind}
                       line={line}
                       venueId={venueId}
+                      composition={
+                        cooking
+                          ? shownPreview?.kind === "ready"
+                            ? (shownPreview.lines[line.key] ?? null)
+                            : request?.keys.includes(line.key) && !shownPreview
+                              ? "pending"
+                              : null
+                          : null
+                      }
                       reasons={reasonList}
                       reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
                       uploading={uploading[line.key] ?? 0}

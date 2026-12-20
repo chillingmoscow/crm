@@ -106,7 +106,7 @@ export function MyActs({
           icon={ClipboardList}
           illustration="empty"
           title="Актов пока нет"
-          description="Здесь будут ваши списания за последние 30 дней"
+          description="Здесь будут ваши списания и приготовления за последние 30 дней"
         />
       ) : (
         <ul className="space-y-3">

@@ -10,6 +10,7 @@ import {
   parseActQuantity,
   quantityHint,
   quantityText,
+  cookingPreviewRequest,
   readFormDraft,
   setupBlocker,
   submitBlocker,
@@ -143,4 +144,92 @@ test("финальное ревью п. 5: без склада или причи
   assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true }), null);
   assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false }), text);
   assert.equal(setupBlocker({ reasons: [], storeConfigured: true }), text);
+});
+
+// ---------------------------------------------------------------------------
+// Приготовление
+// ---------------------------------------------------------------------------
+
+const P2 = "44444444-4444-4444-8444-444444444444";
+const syrup = { id: P2, name: "Сироп ванильный", unitName: "л", groupName: "Заготовки", photoUrl: null };
+const cooked = (over: Partial<ActFormLine> = {}): ActFormLine => ({ ...emptyLine("c"), product: syrup, quantity: "0,35", ...over });
+const cookingForm = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm => ({
+  ...emptyForm(KEY, "x", "cooking"),
+  lines,
+  ...over,
+});
+
+test("приготовление: строке не нужны причина и фото", () => {
+  assert.equal(lineIssue(cooked(), reasons, "cooking"), null);
+  assert.equal(lineIssue(cooked({ quantity: "" }), reasons, "cooking"), "quantity");
+  assert.equal(lineIssue({ ...emptyLine("c") }, reasons, "cooking"), "product");
+  // Списание по-прежнему требует причину.
+  assert.equal(lineIssue(cooked(), reasons), "reason");
+});
+
+test("приготовление: без причин в заведении форма открыта, без склада — закрыта", () => {
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true }, "cooking"), null);
+  assert.equal(
+    setupBlocker({ reasons: [], storeConfigured: false }, "cooking"),
+    "Приготовление пока не настроено — обратитесь к управляющему",
+  );
+});
+
+test("приготовление: состав считается по заполненным строкам, ответ — по порядку строк", () => {
+  const f = cookingForm([cooked({ key: "a" }), cooked({ key: "b", quantity: "1" }), cooked({ key: "c", quantity: "" })]);
+  const req = cookingPreviewRequest(f);
+  assert.deepEqual(req.keys, ["a", "b"]);
+  assert.deepEqual(req.lines, [
+    { productId: P2, quantity: 0.35 },
+    { productId: P2, quantity: 1 },
+  ]);
+  assert.notEqual(req.sig, cookingPreviewRequest(cookingForm([cooked({ key: "a" })])).sig);
+  assert.equal(cookingPreviewRequest(cookingForm([emptyLine("a")])).sig, "");
+});
+
+test("приготовление: без техкарты отправить нельзя, без связи с Quick Resto — можно", () => {
+  const f = cookingForm([cooked({ key: "a" })]);
+  const { sig } = cookingPreviewRequest(f);
+  const ready = (noTechCard: boolean) => ({
+    kind: "ready" as const,
+    sig,
+    lines: { a: { noTechCard, components: [] } },
+  });
+  assert.equal(submitBlocker(f, [], ready(true)), "У позиции нет техкарты в Quick Resto");
+  assert.equal(submitBlocker(f, [], ready(false)), null);
+  assert.equal(submitBlocker(f, [], { kind: "unavailable", sig, reason: "Quick Resto не подключён" }), null);
+  // Состав ещё не посчитан или посчитан для прежнего ввода.
+  assert.equal(submitBlocker(f, [], null), "Считаем состав…");
+  assert.equal(submitBlocker(f, [], { ...ready(false), sig: "old" }), "Считаем состав…");
+  // Номер позиции, если строк несколько.
+  const two = cookingForm([cooked({ key: "a" }), cooked({ key: "b", quantity: "1" })]);
+  const sig2 = cookingPreviewRequest(two).sig;
+  assert.equal(
+    submitBlocker(two, [], {
+      kind: "ready",
+      sig: sig2,
+      lines: { a: { noTechCard: false, components: [] }, b: { noTechCard: true, components: [] } },
+    }),
+    "Позиция 2: у позиции нет техкарты в Quick Resto",
+  );
+  // Сначала — чего не хватает в строке.
+  assert.equal(submitBlocker(cookingForm([cooked({ quantity: "" })]), [], null), "Укажите количество");
+});
+
+test("приготовление: в сохранение не уходят причина и «по моей вине»", () => {
+  const lines = toSaveLines(cookingForm([cooked({ reasonExternalId: 2, myFault: true })]));
+  assert.deepEqual(lines, [{ productId: P2, quantity: 0.35, reasonExternalId: null, myFault: false, photoFileIds: [] }]);
+});
+
+test("черновик: вид сохраняется, старый черновик без вида — списание", () => {
+  const ok = cookingForm([cooked()]);
+  assert.deepEqual(readFormDraft(JSON.parse(JSON.stringify(ok))), ok);
+  const legacy = JSON.parse(JSON.stringify(form([filled()]))) as Record<string, unknown>;
+  delete legacy.kind;
+  assert.equal(readFormDraft(legacy)?.kind, "writeoff");
+  assert.equal(readFormDraft({ ...legacy, kind: "processing" })?.kind, "writeoff");
+  // У приготовления причина и «по моей вине» из черновика не возвращаются.
+  const dirty = readFormDraft({ ...ok, lines: [{ ...cooked(), reasonExternalId: 2, myFault: true }] });
+  assert.equal(dirty?.lines[0].reasonExternalId, null);
+  assert.equal(dirty?.lines[0].myFault, false);
 });

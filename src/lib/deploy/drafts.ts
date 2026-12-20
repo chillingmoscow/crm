@@ -76,6 +76,16 @@ function readStored(s: DraftStorage, form: string): Stored | null {
   }, null);
 }
 
+/**
+ * Черновик формы этого владельца, если он не старше `maxAgeMs` (для формы, которая держит
+ * ввод и после закрытия окна, не только на время выкатки). Чужой или старый — null.
+ */
+export function readDraft(s: DraftStorage, form: string, owner: string | null, now: number, maxAgeMs: number): unknown {
+  const d = readStored(s, form);
+  if (!d || owner === null || d.owner !== owner || now - d.at > maxAgeMs) return null;
+  return d.data;
+}
+
 function draftForms(s: DraftStorage): string[] {
   return safe(() => {
     const out: string[] = [];

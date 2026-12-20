@@ -15,6 +15,7 @@ export const ATTENTION_KINDS = [
   "shiftless_marks",
   "candidates",
   "inventory_acts",
+  "stock_acts",
   "payout_plan",
   "medical_books",
   "station_pins",
@@ -68,6 +69,37 @@ export function attendanceTitle(count: number): string {
 /** «2 акта инвентаризации не проведены». */
 export function inventoryActsTitle(count: number): string {
   return `${countRu(count, "акт", "акта", "актов")} инвентаризации ${pluralRu(count, "не проведён", "не проведены", "не проведены")}`;
+}
+
+/** «Не проведено актов: 5» — акты списания и приготовления из Sheerly, ждущие проведения. */
+export function stockActsTitle(count: number): string {
+  return `Не проведено актов: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** Календарная дата `YYYY-MM-DD` момента в поясе. */
+function zonedDay(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+/**
+ * «Самый старый — вчера, 23:10»: когда оформлен самый старый непроведённый акт, по поясу
+ * заведения. Сегодня и вчера — словом, раньше — датой («17 декабря, 00:30»).
+ */
+export function stockActsOldestDetail(oldestAt: string | null, now: Date, timeZone: string): string | null {
+  if (!oldestAt) return null;
+  const at = new Date(oldestAt);
+  if (Number.isNaN(at.getTime())) return null;
+  const day = zonedDay(at, timeZone);
+  const today = zonedDay(now, timeZone);
+  const yesterday = zonedDay(new Date(Date.parse(`${today}T12:00:00Z`) - 24 * 60 * 60 * 1000), "UTC");
+  const label =
+    day === today
+      ? "сегодня"
+      : day === yesterday
+        ? "вчера"
+        : new Intl.DateTimeFormat("ru-RU", { timeZone, day: "numeric", month: "long" }).format(at);
+  const time = new Intl.DateTimeFormat("ru-RU", { timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
+  return `Самый старый — ${label}, ${time}`;
 }
 
 /** «Из них 1 ждёт проверки» / `null`, если проверки никто не ждёт. */

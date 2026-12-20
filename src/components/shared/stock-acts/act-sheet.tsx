@@ -1,0 +1,417 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Eraser, Plus } from "lucide-react";
+import { toast } from "sonner";
+
+import { useConfirm } from "@/components/shared/confirm-dialog";
+import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
+import { Button } from "@/components/ui/button";
+import { EditDrawer } from "@/components/ui/edit-drawer";
+import { Field } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
+import { unwrapAction } from "@/lib/actions/result";
+import { deploySafe, keepDraft, readKeptDraft, useDeployDraft, useRestoredDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
+import { formatDayMonthTime } from "@/lib/format/date";
+import { randomUuid } from "@/lib/hall/uuid";
+import {
+  emptyForm,
+  emptyLine,
+  formHasInput,
+  MAX_COMMENT,
+  MAX_LINES,
+  quantityText,
+  readFormDraft,
+  setupBlocker,
+  submitBlocker,
+  toSaveLines,
+  type ActForm,
+  type ActFormLine,
+  type ActFormPhoto,
+  type ActFormSetup,
+} from "@/lib/stock/acts/form";
+import type { StockActCard } from "@/lib/stock/acts/card";
+import {
+  loadActFormOptions,
+  saveStockAct as saveStockActRaw,
+  uploadStockActPhoto as uploadStockActPhotoRaw,
+} from "@/app/(dashboard)/documents/writeoffs/acts-actions";
+import { ActLineEditor } from "./act-line-editor";
+import { compressActPhoto } from "./compress-photo";
+
+// Пишущие действия — через `deploySafe`: «старая страница» перезагружает экран, форма
+// возвращается из черновика с тем же ключом запроса (повтор не создаст второй акт).
+const saveStockAct = deploySafe(saveStockActRaw);
+const uploadStockActPhoto = deploySafe(uploadStockActPhotoRaw);
+
+/** Черновик открытой формы на время выкатки (`useDeployDraft`). */
+const DEPLOY_FORM = "stock.act";
+/** Ввод новой формы, который переживает закрытие окна (не правка своего акта). */
+const KEPT_FORM = "stock.act.kept";
+
+export type StockActSaved = { id: string; revision: number; status: string; repeated: boolean };
+
+function formFromCard(card: StockActCard): ActForm {
+  return {
+    requestKey: randomUuid(),
+    actId: card.id,
+    revision: card.revision,
+    comment: card.comment ?? "",
+    lines: card.lines.map((l) => ({
+      key: l.id,
+      product: { id: l.productId, name: l.name, unitName: l.unitName, groupName: null, photoUrl: l.catalogPhotoUrl },
+      quantity: quantityText(l.quantity),
+      reasonExternalId: l.reasonExternalId,
+      myFault: l.myFault,
+      photos: l.lineFiles,
+    })),
+  };
+}
+
+const sameForm = (a: ActForm | null, b: ActForm | null) =>
+  JSON.stringify(a && { lines: a.lines, comment: a.comment }) === JSON.stringify(b && { lines: b.lines, comment: b.comment });
+
+/**
+ * Форма акта списания: окно на весь экран телефона, боковая панель на компьютере.
+ * `openNew` — новое списание (введённое переживает закрытие окна, обновление приложения и
+ * сбой сети), `openEdit` — правка своего непроведённого акта. После сохранения —
+ * `onSaved`, где экран перечитывает «Мои акты» серверным действием.
+ */
+export function useStockActSheet({
+  venueId,
+  initialSetup,
+  onSaved,
+}: {
+  venueId: string;
+  /** Причины и склад, уже загруженные страницей; иначе загрузятся при первом открытии. */
+  initialSetup?: ActFormSetup;
+  onSaved?: (saved: StockActSaved) => Promise<unknown> | void;
+}): { openNew: () => void; openEdit: (card: StockActCard) => void; sheet: ReactNode } {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<ActForm | null>(null);
+  /** Правка: форма на момент открытия — чтобы спросить «Не сохранять изменения?». */
+  const [base, setBase] = useState<ActForm | null>(null);
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const [restoredNote, setRestoredNote] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<Record<string, number>>({});
+  const [photoErrors, setPhotoErrors] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<
+    { kind: "ready"; setup: ActFormSetup } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "idle" }
+  >(initialSetup ? { kind: "ready", setup: initialSetup } : { kind: "idle" });
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const editing = !!form?.actId;
+  const dirtyEdit = editing && !sameForm(form, base);
+  const { guard, dialog: discardDialog } = useDiscardGuard(dirtyEdit);
+
+  // Пока окно открыто — черновик на случай выкатки; ввод нового акта — ещё и после закрытия.
+  useDeployDraft(DEPLOY_FORM, open && !!form, form);
+  useEffect(() => {
+    if (form && !form.actId) keepDraft(KEPT_FORM, formHasInput(form) ? form : null);
+  }, [form]);
+
+  const loadReasons = useCallback(() => {
+    setReasons({ kind: "loading" });
+    loadActFormOptions(venueId)
+      .then(unwrapAction)
+      .then((r) => setReasons({ kind: "ready", setup: { reasons: r.reasons, storeConfigured: r.storeConfigured } }))
+      .catch((e: unknown) =>
+        setReasons({ kind: "error", message: e instanceof Error ? e.message : "Не удалось загрузить причины списания" }),
+      );
+  }, [venueId]);
+  useEffect(() => {
+    if (open && reasons.kind === "idle") loadReasons();
+  }, [open, reasons.kind, loadReasons]);
+
+  // Окно было открыто, когда приложение обновилось: открываем снова с введённым и тем же
+  // ключом запроса.
+  const [restored, dropRestored] = useRestoredDraft<unknown>(DEPLOY_FORM);
+  useEffect(() => {
+    if (!restored) return;
+    dropRestored();
+    const draft = readFormDraft(restored);
+    if (!draft) return;
+    setForm(draft);
+    setBase(draft.actId ? draft : null);
+    setOpenedAt(new Date().toISOString());
+    setRestoredNote(true);
+    setError(null);
+    setOpen(true);
+  }, [restored, dropRestored]);
+
+  const reset = () => {
+    setError(null);
+    setRestoredNote(false);
+    setPhotoErrors({});
+    setOpenedAt(new Date().toISOString());
+  };
+
+  const openNew = useCallback(() => {
+    if (busyRef.current) return;
+    reset();
+    setBase(null);
+    setForm((current) => {
+      if (current && !current.actId) return current;
+      return readFormDraft(readKeptDraft(KEPT_FORM)) ?? emptyForm(randomUuid(), randomUuid());
+    });
+    setOpen(true);
+  }, []);
+
+  const openEdit = useCallback((card: StockActCard) => {
+    if (busyRef.current) return;
+    reset();
+    const next = formFromCard(card);
+    setForm(next);
+    setBase(next);
+    setOpenedAt(card.occurredAt);
+    setOpen(true);
+  }, []);
+
+  const close = () => {
+    if (busyRef.current) return;
+    guard(() => {
+      setOpen(false);
+      setRestoredNote(false);
+      // Новый акт остаётся в форме (и в черновике): открыли снова — всё на месте.
+      // Правка своего акта при закрытии сбрасывается.
+      setForm((current) => (current?.actId ? null : current));
+    });
+  };
+
+  const updateLine = (key: string, next: ActFormLine) =>
+    setForm((f) => (f ? { ...f, lines: f.lines.map((l) => (l.key === key ? next : l)) } : f));
+
+  async function addPhotos(key: string, files: File[]) {
+    setPhotoErrors((e) => ({ ...e, [key]: "" }));
+    for (const file of files) {
+      setUploading((u) => ({ ...u, [key]: (u[key] ?? 0) + 1 }));
+      try {
+        const compressed = await compressActPhoto(file);
+        const data = new FormData();
+        data.append("file", compressed);
+        const photo: ActFormPhoto = unwrapAction(await uploadStockActPhoto(data));
+        setForm((f) =>
+          f
+            ? {
+                ...f,
+                lines: f.lines.map((l) =>
+                  l.key === key ? { ...l, photos: [...l.photos, { fileId: photo.fileId, url: photo.url }] } : l,
+                ),
+              }
+            : f,
+        );
+      } catch (e) {
+        setPhotoErrors((x) => ({ ...x, [key]: e instanceof Error ? e.message : "Не удалось загрузить фотографию" }));
+      } finally {
+        setUploading((u) => ({ ...u, [key]: Math.max(0, (u[key] ?? 1) - 1) }));
+      }
+    }
+  }
+
+  const reasonList = reasons.kind === "ready" ? reasons.setup.reasons : [];
+  // Нет склада или причин: позиции не показываем вовсе — заполненное всё равно не сохранится.
+  const notConfigured = reasons.kind === "ready" ? setupBlocker(reasons.setup) : null;
+  const uploadingTotal = Object.values(uploading).reduce((a, b) => a + b, 0);
+  const blocker = !form
+    ? null
+    : notConfigured
+      ? notConfigured
+      : uploadingTotal > 0
+        ? "Дождитесь загрузки фото"
+        : reasons.kind !== "ready"
+          ? reasons.kind === "error"
+            ? "Не загрузились причины списания"
+            : "Загружаем причины списания"
+          : submitBlocker(form, reasonList);
+
+  async function submit() {
+    if (!form || busyRef.current || blocker) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const saved = unwrapAction(
+        await saveStockAct({
+          venueId,
+          actId: form.actId ?? undefined,
+          revision: form.revision ?? undefined,
+          requestKey: form.requestKey,
+          kind: "writeoff",
+          comment: form.comment.trim() || null,
+          lines: toSaveLines(form),
+        }),
+      );
+      if (!form.actId) keepDraft(KEPT_FORM, null);
+      setOpen(false);
+      setForm(null);
+      setBase(null);
+      setRestoredNote(false);
+      if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
+        toast.success(
+          saved.repeated ? "Этот акт уже был отправлен" : form.actId ? "Акт сохранён" : "Готово, акт ждёт проведения",
+        );
+      else
+        toast.warning("Акт сохранён, но не отправлен в Quick Resto", {
+          description: "Отправим ещё раз автоматически. Можно не оформлять заново",
+        });
+      await onSaved?.(saved);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось сохранить акт");
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function clearForm() {
+    if (!form || form.actId) return;
+    if (
+      !(await confirm({
+        title: "Очистить форму?",
+        description: "Позиции, фото и комментарий уберутся из формы",
+        confirmLabel: "Очистить форму",
+        tone: "destructive",
+      }))
+    )
+      return;
+    reset();
+    setForm(emptyForm(randomUuid(), randomUuid()));
+  }
+
+  const shownLines = form?.lines ?? [];
+  const canAddLine = shownLines.length < MAX_LINES;
+  const title = editing ? "Изменение списания" : "Списание";
+  const description = formatDayMonthTime(openedAt) ?? undefined;
+
+  const sheet = (
+    <>
+      <EditDrawer
+        open={open && !!form}
+        onOpenChange={(next) => {
+          if (!next) close();
+        }}
+        title={title}
+        description={description}
+        headerActions={
+          !editing && !notConfigured && form && formHasInput(form) ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="touch-target size-8 text-muted-foreground"
+              aria-label="Очистить форму"
+              data-tip="Очистить форму"
+              disabled={busy}
+              onClick={() => void clearForm()}
+            >
+              <Eraser />
+            </Button>
+          ) : null
+        }
+        footer={
+          <div className="flex w-full flex-col gap-3">
+            {error ? (
+              <p role="alert" className="text-xs text-destructive">{error}</p>
+            ) : blocker && !notConfigured ? (
+              <p className="text-xs text-muted-foreground">{blocker}</p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={close}>
+                {editing ? "Отмена" : "Закрыть"}
+              </Button>
+              <Button
+                type="button"
+                className="min-w-32"
+                status={busy ? "pending" : "idle"}
+                disabled={busy || !!blocker}
+                onClick={() => void submit()}
+              >
+                {editing ? "Сохранить" : "Отправить"}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {form && (
+          <>
+            {restoredNote && !error && (
+              <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+                {RESTORED_TEXT}
+              </p>
+            )}
+            {notConfigured && (
+              <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+                {notConfigured}
+              </p>
+            )}
+            {reasons.kind === "error" && (
+              <div role="alert" className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+                <p>{reasons.message}</p>
+                <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={loadReasons}>
+                  Повторить
+                </Button>
+              </div>
+            )}
+            {!notConfigured && (
+              <>
+                <div className="divide-y divide-border">
+                  {shownLines.map((line, i) => (
+                    <ActLineEditor
+                      key={line.key}
+                      index={i}
+                      line={line}
+                      venueId={venueId}
+                      reasons={reasonList}
+                      reasonsLoading={reasons.kind === "loading" || reasons.kind === "idle"}
+                      uploading={uploading[line.key] ?? 0}
+                      photoError={photoErrors[line.key] || null}
+                      disabled={busy}
+                      canRemove={shownLines.length > 1}
+                      onChange={(next) => updateLine(line.key, next)}
+                      onRemove={() =>
+                        setForm((f) => (f ? { ...f, lines: f.lines.filter((l) => l.key !== line.key) } : f))
+                      }
+                      onAddPhotos={(files) => void addPhotos(line.key, files)}
+                    />
+                  ))}
+                </div>
+                {canAddLine && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={busy}
+                    onClick={() => setForm((f) => (f ? { ...f, lines: [...f.lines, emptyLine(randomUuid())] } : f))}
+                  >
+                    <Plus />
+                    Ещё позиция
+                  </Button>
+                )}
+                <Field label="Комментарий">
+                  {(control) => (
+                    <Textarea
+                      {...control}
+                      rows={2}
+                      maxLength={MAX_COMMENT}
+                      value={form.comment}
+                      disabled={busy}
+                      placeholder="Необязательно"
+                      onChange={(e) => setForm((f) => (f ? { ...f, comment: e.target.value } : f))}
+                    />
+                  )}
+                </Field>
+              </>
+            )}
+          </>
+        )}
+      </EditDrawer>
+      {confirmDialog}
+      {discardDialog}
+    </>
+  );
+
+  return { openNew, openEdit, sheet };
+}

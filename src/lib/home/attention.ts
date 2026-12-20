@@ -31,6 +31,8 @@ import {
   payoutName,
   peopleDative,
   stationPinsTitle,
+  stockActsOldestDetail,
+  stockActsTitle,
   unassignedShiftsTitle,
   type AttentionItem,
   type AttentionKind,
@@ -61,6 +63,8 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
+  // Акты из Sheerly ждут того, кто их проводит; очередь — на «Списаниях» (они за `inventory.view_results`).
+  stock_acts: (can) => can("stock.post_acts") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),
   // Состояние медкнижки база отдаёт с правом настройки зарплаты; кнопка — в список сотрудников.
   medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
@@ -259,6 +263,26 @@ const SOURCES: Record<AttentionKind, Source> = {
       detail: inventoryReviewDetail(ready, count),
       href: "/documents/inventory",
       action: "Открыть",
+    };
+  },
+
+  // Списания и приготовления, оформленные сотрудниками в Sheerly и ждущие проведения
+  // (и застрявшие в отправке в Quick Resto). Число и самый старый считает база.
+  stock_acts: async (ctx) => {
+    const db = asLooseDb(await createClient());
+    const { data, error } = await db.rpc("stock_acts_pending", { p_venue: ctx.venueId });
+    if (error) throw new Error(error.message);
+    const r = (data ?? {}) as { count?: number; oldestAt?: string | null };
+    const count = Number(r.count ?? 0);
+    if (!count) return null;
+    return {
+      kind: "stock_acts",
+      count,
+      tone: "warning",
+      title: stockActsTitle(count),
+      detail: stockActsOldestDetail(r.oldestAt ?? null, new Date(), ctx.timezone),
+      href: "/documents/writeoffs?tab=pending",
+      action: "Провести",
     };
   },
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  adoptOwner, clearAllDrafts, clearDraft, markDraftsForRestore, ownerKey, RESTORE_MAX_AGE_MS, takeRestoreMarks, writeDraft, type DraftStorage,
+  adoptOwner, clearAllDrafts, clearDraft, markDraftsForRestore, ownerKey, readDraft, RESTORE_MAX_AGE_MS, takeRestoreMarks, writeDraft, type DraftStorage,
 } from "./drafts.ts";
 
 const ME = ownerKey({ userId: "u1", venueId: "v1", station: false });
@@ -99,4 +99,20 @@ test("смена владельца вкладки стирает все чер�
   writeDraft(s, "guest.page", "/crm/guests/a", {}, 1_000, ME);
   clearAllDrafts(s);
   assert.equal([...s.map.keys()].filter((k) => k.startsWith("sheerly:draft:")).length, 0, "выход — всё стёрто");
+});
+
+test("ввод закрытой формы: тот же владелец на любой странице, чужой и старый — нет, смена владельца стирает", () => {
+  const s = memory();
+  adoptOwner(s, ME);
+  writeDraft(s, "stock.act.kept", "/stock/acts", { lines: 1 }, 1_000, ME);
+  assert.deepEqual(readDraft(s, "stock.act.kept", ME, 2_000, 10_000), { lines: 1 });
+  assert.equal(readDraft(s, "stock.act.kept", ME, 20_000, 10_000), null, "старше срока");
+  assert.equal(readDraft(s, "stock.act.kept", null, 2_000, 10_000), null, "никто не вошёл");
+  const other = ownerKey({ userId: "u2", venueId: "v1", station: true });
+  assert.equal(readDraft(s, "stock.act.kept", other, 2_000, 10_000), null, "другой человек");
+  // В отметки выкатки ввод закрытой формы не попадает, если форма не открыта.
+  assert.equal(markDraftsForRestore(s, 2_000, ["stock.act"]), 0);
+  adoptOwner(s, other);
+  assert.equal(readDraft(s, "stock.act.kept", other, 2_000, 10_000), null);
+  assert.equal(s.map.has("sheerly:draft:stock.act.kept"), false);
 });

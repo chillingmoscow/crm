@@ -53,6 +53,7 @@ import { financeDirectoryAuditSpecs } from "./finance-directory";
 import { financeRecurringAuditSpecs } from "./finance-recurring";
 import { bankReconciliationAuditSpecs } from "./bank-reconciliation";
 import { writeoffAuditSpecs } from "./writeoffs";
+import { stockActAuditSpecs } from "./stock-acts";
 import { payrollOfficialAuditSpecs } from "./payroll-official";
 import { payrollPayoutAuditSpecs } from "./payroll-payout";
 import { checkInPhrase } from "./payroll-attendance-text";
@@ -356,6 +357,7 @@ const SPECS: Record<string, AuditEventSpec> = {
   ...financeRecurringAuditSpecs,
   ...bankReconciliationAuditSpecs,
   ...writeoffAuditSpecs,
+  ...stockActAuditSpecs,
   ...payrollOfficialAuditSpecs,
   ...payrollPayoutAuditSpecs,
   "integration.updated": {
@@ -417,6 +419,10 @@ const SPECS: Record<string, AuditEventSpec> = {
     icon: Settings2, iconClass: "text-brand bg-brand/10",
     buildHeadline: () => <>изменил(а) правила инвентаризации и удержаний</>,
     buildDetails: e => <div className="space-y-1 text-xs text-muted-foreground"><p>Версия {Number(e.details.version??0)} · действует с {formatDate(e.details.valid_from)}</p><p>{String(e.details.reason??'')}</p></div>,
+  },
+  "stock.acts.settings_saved": {
+    icon: Settings2, iconClass: "text-brand bg-brand/10",
+    buildHeadline: () => <>изменил(а) настройки актов списания: склады и причины</>,
   },
   "finance.supply.rules_saved": {
     icon: Settings2, iconClass: "text-brand bg-brand/10",

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { clearStationPages } from "../workstation/station-sw.ts";
 import {
-  adoptOwner, clearDraft, markDraftsForRestore, ownerKey, takeRestoreMarks, writeDraft,
+  adoptOwner, clearDraft, markDraftsForRestore, ownerKey, readDraft, takeRestoreMarks, writeDraft,
 } from "./drafts.ts";
 import { classifyActionFailure, RELOADING_TEXT, STALE_BLOCKED_TEXT } from "./failure.ts";
 import { unloadGuardActive } from "./unload-guard.ts";
@@ -358,6 +358,28 @@ export function useRestoredDraft<T>(form: string): [T | null, () => void] {
   }, [form]);
   const drop = useCallback(() => setDraft(null), []);
   return [draft, drop];
+}
+
+/** Сколько живёт ввод, оставленный в закрытой форме. */
+const KEPT_DRAFT_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/**
+ * Ввод, который переживает закрытие формы, а не только выкатку (акт списания: закрыл окно —
+ * открыл снова, всё на месте). Тот же владелец, что у черновиков выкатки: смена человека,
+ * заведения или выход его стирают. `null` — стереть. Имя — не то же, что у `useDeployDraft`.
+ */
+export function keepDraft(form: string, data: unknown): void {
+  const s = storage();
+  if (!s || owner === null) return;
+  if (data === null) clearDraft(s, form);
+  else writeDraft(s, form, path(), data, Date.now(), owner);
+}
+
+/** Ввод, оставленный в закрытой форме этим человеком (не старше суток), или null. */
+export function readKeptDraft<T>(form: string): T | null {
+  const s = storage();
+  if (!s) return null;
+  return (readDraft(s, form, owner, Date.now(), KEPT_DRAFT_MAX_AGE_MS) as T | null) ?? null;
 }
 
 // ── Наблюдатель версии ───────────────────────────────────────────────────

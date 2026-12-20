@@ -61,7 +61,7 @@ export function TableBulkBar({ selectedCount, onClear, actions, summary, colSpan
           // Ширина фиксированная (w-[calc(100%-2rem)] до max-w-3xl, центр через
           // translate): бар не «прыгает» в размере, когда кнопки действий
           // появляются/исчезают в зависимости от выборки.
-          ? "fixed bottom-4 left-1/2 z-50 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 rounded-lg border-border bg-background/95 shadow-md backdrop-blur"
+          ? "fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 z-50 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 rounded-lg border-border bg-background/95 shadow-md backdrop-blur"
           : "border-x-0 border-t-0",
       )}
     >

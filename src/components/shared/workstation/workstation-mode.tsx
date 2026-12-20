@@ -176,7 +176,7 @@ export function WorkstationModeProvider({
               {/* Вошёл другой человек — его окно с чистого листа. */}
               <StationNews key={`news:${value.userId}`} request={newsRequest} onCheckIn={openCheckIn} />
               {/* Правый нижний угол: напоминания стопкой, под ними — подсказки. */}
-              <div className="pointer-events-none fixed bottom-4 right-4 z-40 flex w-[320px] max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+              <div className="pointer-events-none fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-[calc(1rem+env(safe-area-inset-right))] z-40 flex w-[320px] max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
                 {value.hallAlerts.view && (
                   <StationHallAlerts key={`alerts:${value.userId}`} canAck={value.hallAlerts.ack} hidden={checkIn.open} />
                 )}

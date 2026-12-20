@@ -818,6 +818,7 @@ declare
   ext bigint;
   before_state jsonb;
   after_state jsonb;
+  had_visible boolean;
 begin
   if u is null or p_venue is null then
     raise exception 'Не авторизован';
@@ -883,6 +884,10 @@ begin
                                   from public.stock_discard_reasons x where x.venue_id = p_venue and x.account_id = acc), '[]'::jsonb))
     into before_state;
 
+  select exists (select 1 from public.stock_discard_reasons x
+                  where x.venue_id = p_venue and x.account_id = acc and x.withdraw and not x.deleted and not x.hidden)
+    into had_visible;
+
   insert into public.stock_store_rules (account_id, venue_id, default_store_external_id, category_rules)
     values (acc, p_venue, p_default_store, rules)
   on conflict (venue_id) do update
@@ -894,6 +899,15 @@ begin
        set hidden = (e->>'hidden')::boolean, photo_required = (e->>'photoRequired')::boolean
      where r.venue_id = p_venue and r.account_id = acc and r.external_id = ext;
   end loop;
+
+  -- Форма без причин не даёт оформить акт: нельзя скрыть последнюю видимую причину.
+  -- Если видимых причин не было и до сохранения (синхронизация не шла) — не мешаем.
+  if had_visible and not exists (
+    select 1 from public.stock_discard_reasons x
+     where x.venue_id = p_venue and x.account_id = acc and x.withdraw and not x.deleted and not x.hidden
+  ) then
+    raise exception 'Оставьте в форме хотя бы одну причину списания';
+  end if;
 
   select jsonb_build_object(
            'defaultStore', p_default_store,

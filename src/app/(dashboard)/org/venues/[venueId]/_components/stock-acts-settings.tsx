@@ -18,7 +18,7 @@ import {
   type StockActsSettings,
 } from "../stock-acts-settings-actions";
 
-type RuleRow = { key: number; groupId: string; storeId: string };
+type RuleRow = { key: number; groupId: string; storeId: string; invalid?: boolean };
 type ReasonState = Record<number, { hidden: boolean; photoRequired: boolean }>;
 
 function toRows(settings: StockActsSettings): RuleRow[] {
@@ -26,6 +26,7 @@ function toRows(settings: StockActsSettings): RuleRow[] {
     key: i,
     groupId: r.groupId,
     storeId: String(r.storeExternalId),
+    invalid: r.invalid,
   }));
 }
 
@@ -106,14 +107,26 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
   }, [data, canEdit, defaultStore, rows, reasons]);
 
   const incomplete = rows.some((r) => !r.groupId || !r.storeId);
+  const hasInvalid = rows.some((r) => r.invalid);
+  const hadVisible = (data?.reasons ?? []).some((r) => !r.hidden);
+  const noneVisible =
+    hadVisible && (data?.reasons ?? []).every((r) => (reasons[r.externalId]?.hidden ?? r.hidden));
 
   const saveBar = useSaveSection({
     dirty,
     saving,
-    blocked: dirty && incomplete ? "Выберите категорию и склад в каждой строке исключений" : null,
+    blocked: !dirty
+      ? null
+      : noneVisible
+        ? "Оставьте в форме хотя бы одну причину списания"
+        : hasInvalid
+          ? "Удалите исключения с недоступной категорией или складом"
+          : incomplete
+            ? "Выберите категорию и склад в каждой строке исключений"
+            : null,
     reset: () => data && apply(data),
     save: async () => {
-      if (!data || incomplete) return false;
+      if (!data || incomplete || hasInvalid || noneVisible) return false;
       setSaving(true);
       try {
         const next = unwrapAction(
@@ -191,17 +204,25 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
                   value={row.groupId}
                   onValueChange={(v) => setRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, groupId: v } : r)))}
                   placeholder="Категория"
-                  options={groupOptions.map((o) => ({
-                    ...o,
-                    disabled: rows.some((r) => r.key !== row.key && r.groupId === o.value),
-                  }))}
+                  options={[
+                    ...(row.groupId && !paths.has(row.groupId) ? [{ value: row.groupId, label: "(недоступно)" }] : []),
+                    ...groupOptions.map((o) => ({
+                      ...o,
+                      disabled: rows.some((r) => r.key !== row.key && r.groupId === o.value),
+                    })),
+                  ]}
                 />
                 <OptionSelect
                   aria-label="Склад"
                   value={row.storeId}
                   onValueChange={(v) => setRows((prev) => prev.map((r) => (r.key === row.key ? { ...r, storeId: v } : r)))}
                   placeholder="Склад"
-                  options={storeOptions}
+                  options={[
+                    ...(row.storeId && !storeOptions.some((o) => o.value === row.storeId)
+                      ? [{ value: row.storeId, label: "(недоступно)" }]
+                      : []),
+                    ...storeOptions,
+                  ]}
                 />
                 <Button
                   type="button"
@@ -214,6 +235,11 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
                 </Button>
               </div>
             ))}
+            {hasInvalid && (
+              <p className="text-xs text-destructive">
+                У строк с пометкой «(недоступно)» категория удалена из каталога или склад в архиве — удалите такие строки.
+              </p>
+            )}
             <div>
               <Button
                 type="button"
@@ -267,6 +293,9 @@ export function StockActsSettings({ venueId, canEdit }: { venueId: string; canEd
                   );
                 })}
               </div>
+            )}
+            {noneVisible && (
+              <p className="text-xs text-destructive">Оставьте в форме хотя бы одну причину списания.</p>
             )}
           </div>
         </fieldset>

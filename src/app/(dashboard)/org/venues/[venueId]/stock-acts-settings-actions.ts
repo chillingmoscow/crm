@@ -13,13 +13,15 @@ export type StockActsStore = { externalId: number; title: string };
 export type StockActsGroup = { id: string; name: string; parentId: string | null };
 export type StockActsReason = { externalId: number; title: string; hidden: boolean; photoRequired: boolean };
 export type StockActsCategoryRule = { groupId: string; storeExternalId: number };
+/** Правило из базы; invalid — категория удалена из каталога или склад ушёл в архив. */
+export type StockActsRuleRead = StockActsCategoryRule & { invalid: boolean };
 
 export type StockActsSettings = {
   stores: StockActsStore[];
   groups: StockActsGroup[];
   reasons: StockActsReason[];
   defaultStore: number | null;
-  categoryRules: StockActsCategoryRule[];
+  categoryRules: StockActsRuleRead[];
 };
 
 const NO_RIGHTS = "Нет права менять настройки заведения";
@@ -70,10 +72,15 @@ async function readSettings(venueId: string): Promise<StockActsSettings> {
   if (stores.error || reasons.error || rules.error) throw new Error("Не удалось загрузить настройки актов");
 
   const rawRules = Array.isArray(rules.data?.category_rules) ? (rules.data.category_rules as unknown[]) : [];
+  const storeList = (stores.data ?? [])
+    .map((s) => ({ externalId: Number(s.external_id), title: s.title }))
+    .filter((s) => Number.isFinite(s.externalId));
+  const storeIds = new Set(storeList.map((s) => s.externalId));
+  const groupIds = new Set(groups.map((g) => g.id));
+  const savedDefault =
+    rules.data?.default_store_external_id == null ? null : Number(rules.data.default_store_external_id);
   return {
-    stores: (stores.data ?? [])
-      .map((s) => ({ externalId: Number(s.external_id), title: s.title }))
-      .filter((s) => Number.isFinite(s.externalId)),
+    stores: storeList,
     groups: groups.map((g) => ({ id: g.id, name: g.name, parentId: g.parent_group_id })),
     reasons: (reasons.data ?? []).map((r) => ({
       externalId: Number(r.external_id),
@@ -81,12 +88,18 @@ async function readSettings(venueId: string): Promise<StockActsSettings> {
       hidden: r.hidden,
       photoRequired: r.photo_required,
     })),
-    defaultStore:
-      rules.data?.default_store_external_id == null ? null : Number(rules.data.default_store_external_id),
+    // Склад по умолчанию, ушедший в архив, показываем как «не выбран»: иначе сохранение упрётся в проверку.
+    defaultStore: savedDefault != null && storeIds.has(savedDefault) ? savedDefault : null,
     categoryRules: rawRules.flatMap((e) => {
       const r = e as { groupId?: unknown; storeExternalId?: unknown };
       return typeof r.groupId === "string" && typeof r.storeExternalId === "number"
-        ? [{ groupId: r.groupId, storeExternalId: r.storeExternalId }]
+        ? [
+            {
+              groupId: r.groupId,
+              storeExternalId: r.storeExternalId,
+              invalid: !groupIds.has(r.groupId) || !storeIds.has(r.storeExternalId),
+            },
+          ]
         : [];
     }),
   };

@@ -702,6 +702,41 @@ begin
     '[{"externalId": 101, "hidden": true, "photoRequired": false}]');
   reset role;
   if (select count(*) from public.audit_logs where action_code = 'stock.acts.settings_saved' and entity_id = v) <> 1 then raise exception 'FAIL 142: повтор'; end if;
+
+  -- I2: нельзя скрыть последнюю видимую причину; настройки склада при этом сохраняются.
+  declare all_hidden jsonb; begin
+    select jsonb_agg(jsonb_build_object('externalId', external_id, 'hidden', true, 'photoRequired', photo_required))
+      into all_hidden from public.stock_discard_reasons where venue_id = v and withdraw and not deleted;
+    begin
+      perform public.stock_acts_settings_save(v, 9001, '[]', all_hidden);
+      raise exception 'FAIL 150: скрыли все причины';
+    exception when others then
+      if sqlerrm not like 'Оставьте в форме хотя бы одну причину%' then raise; end if;
+    end;
+    if not exists (select 1 from public.stock_discard_reasons where venue_id = v and withdraw and not deleted and not hidden) then
+      raise exception 'FAIL 151: откат не сработал';
+    end if;
+    -- Видимых причин не было и до сохранения (синхронизация не шла): настройки склада не блокируются.
+    reset role;
+    update public.stock_discard_reasons set hidden = true where venue_id = v;
+    set local role authenticated;
+    perform public.stock_acts_settings_save(v, 9002, '[]', all_hidden);
+    if (select default_store_external_id from public.stock_store_rules where venue_id = v) <> 9002 then raise exception 'FAIL 152: склад без причин'; end if;
+  end;
+
+  -- I1: правило с архивным складом отказывается, очищенные правила сохраняются.
+  reset role;
+  update public.stores set archived_at = now() where account_id = 'cccccccc-0000-0000-0000-000000000001' and external_id = '9002';
+  update public.stock_discard_reasons set hidden = false where venue_id = v and external_id = 103;
+  set local role authenticated;
+  begin
+    perform public.stock_acts_settings_save(v, 9001, jsonb_build_array(jsonb_build_object('groupId', g, 'storeExternalId', 9002)), '[]');
+    raise exception 'FAIL 153: архивный склад принят';
+  exception when others then
+    if sqlerrm not like 'Склад категории не относится%' then raise; end if;
+  end;
+  perform public.stock_acts_settings_save(v, 9001, '[]', '[]');
+  if (select jsonb_array_length(category_rules) from public.stock_store_rules where venue_id = v) <> 0 then raise exception 'FAIL 154: очищенные правила'; end if;
 end $test$;
 reset role;
 

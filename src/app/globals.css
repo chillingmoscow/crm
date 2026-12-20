@@ -859,7 +859,7 @@ input:-webkit-autofill {
    BN опускает его вниз без flip'а и список вылезает за viewport.
    Прижимаем по высоте viewport'а вручную. */
 .bn-suggestion-menu {
-  max-height: min(360px, calc(100vh - 24px)) !important;
+  max-height: min(360px, calc(100dvh - 24px)) !important;
   overflow-y: auto !important;
 }
 
@@ -1033,6 +1033,21 @@ input:-webkit-autofill {
  * Соседние цели не должны залезать на видимую часть друг друга: промежуток
  * между ними — не меньше (44 − размер) / 2 (у кнопки 32 px — gap 6 px). Предок
  * с overflow: hidden обрезает зону — у края такого контейнера оставляй место. */
+/* Ряд вкладок: пока за краем есть вкладки, край затухает — видно, что ряд
+ * листается (полосы прокрутки скрыты). Атрибуты ставит TabsList (ui/tabs.tsx). */
+[role="tablist"][data-scroll-end] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+[role="tablist"][data-scroll-start] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+[role="tablist"][data-scroll-start][data-scroll-end] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+
 :where(.touch-target) {
   position: relative;
 }

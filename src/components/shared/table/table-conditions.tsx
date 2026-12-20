@@ -151,7 +151,7 @@ export function TableSearchPin({
         type="button"
         aria-label="Сбросить поиск"
         onClick={onClear}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-brand/15"
+        className="touch-target inline-flex size-6 shrink-0 items-center justify-center rounded-full hover:bg-brand/15"
       >
         <X className="size-3.5" />
       </button>

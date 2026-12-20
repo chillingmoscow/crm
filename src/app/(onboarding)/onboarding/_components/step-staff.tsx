@@ -59,20 +59,20 @@ export function StepStaff({ venueId, roles, onNext, onSkip, stepLabel = "Шаг 
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
 
       {/* Header */}
-      <div className="px-8 pt-8 pb-6 border-b border-gray-50">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <Users className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <Users className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">
             {stepLabel}
           </span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">Пригласить сотрудников</h1>
-        <p className="text-sm text-gray-500">Необязательный шаг — можно добавить позже в настройках</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-1">Пригласить сотрудников</h1>
+        <p className="text-sm text-muted-foreground">Необязательный шаг — можно добавить позже в настройках</p>
       </div>
 
       {/* Body */}
@@ -80,12 +80,12 @@ export function StepStaff({ venueId, roles, onNext, onSkip, stepLabel = "Шаг 
 
         {/* Invited list */}
         {invited.length > 0 && (
-          <div className="rounded-xl bg-gray-50 px-4 py-3 space-y-2">
+          <div className="rounded-xl bg-muted/50 px-4 py-3 space-y-2">
             {invited.map((inv) => (
               <div key={inv.email} className="flex items-center gap-2.5">
-                <CheckCircle className="w-4 h-4 text-green-500 shrink-0" />
-                <span className="flex-1 truncate text-sm text-gray-700">{inv.email}</span>
-                <span className="text-xs font-medium text-gray-500 bg-white border border-gray-200
+                <CheckCircle className="w-4 h-4 text-green-600 dark:text-green-400 shrink-0" />
+                <span className="flex-1 truncate text-sm text-foreground">{inv.email}</span>
+                <span className="text-xs font-medium text-muted-foreground bg-card border border-border
                                  px-2.5 py-0.5 rounded-full shrink-0">
                   {inv.roleName}
                 </span>
@@ -97,53 +97,53 @@ export function StepStaff({ venueId, roles, onNext, onSkip, stepLabel = "Шаг 
         {/* Form */}
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
-            <label htmlFor="email" className="text-sm font-medium text-gray-700">
+            <label htmlFor="email" className="text-sm font-medium text-foreground">
               Email сотрудника
             </label>
             <input
               id="email"
               type="email"
               placeholder="employee@example.com"
-              className={`h-12 w-full rounded-xl border px-4 text-sm
-                         placeholder:text-gray-400 outline-none transition-colors duration-150
+              className={`h-12 w-full rounded-xl border px-4 text-base sm:text-sm
+                         placeholder:text-muted-foreground outline-none transition-colors duration-150
                          ${errors.email
-                           ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
-                           : "border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                           ? "border-destructive/50 focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+                           : "border-border focus:border-brand focus:ring-2 focus:ring-brand/20"
                          }`}
               {...register("email")}
             />
             {errors.email && (
-              <p className="text-xs text-red-600">{errors.email.message}</p>
+              <p className="text-xs text-destructive">{errors.email.message}</p>
             )}
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-gray-700">Роль</label>
+            <label className="text-sm font-medium text-foreground">Роль</label>
             <Select onValueChange={(v) => setValue("roleId", v)}>
               <SelectTrigger className={`h-12 rounded-xl text-sm transition-colors duration-150
                 ${errors.roleId
-                  ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
-                  : "border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                  ? "border-destructive/50 focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+                  : "border-border focus:border-brand focus:ring-2 focus:ring-brand/20"
                 }`}
               >
                 <SelectValue placeholder="Выберите роль" />
               </SelectTrigger>
-              <SelectContent className="rounded-xl border-gray-100 shadow-lg">
+              <SelectContent className="rounded-xl border-border shadow-lg">
                 {roles.map((r) => (
                   <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
             {errors.roleId && (
-              <p className="text-xs text-red-600">{errors.roleId.message}</p>
+              <p className="text-xs text-destructive">{errors.roleId.message}</p>
             )}
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="h-12 w-full rounded-xl border border-gray-200 bg-white hover:bg-gray-50
-                       text-gray-700 text-sm font-medium transition-colors duration-150
+            className="h-12 w-full rounded-xl border border-border bg-card hover:bg-muted/50
+                       text-foreground text-sm font-medium transition-colors duration-150
                        flex items-center justify-center gap-2
                        disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -161,7 +161,7 @@ export function StepStaff({ venueId, roles, onNext, onSkip, stepLabel = "Шаг 
         <button
           type="button"
           onClick={onSkip}
-          className="h-12 flex-1 rounded-xl hover:bg-gray-100 text-gray-500 text-sm font-medium
+          className="h-12 flex-1 rounded-xl hover:bg-muted text-muted-foreground text-sm font-medium
                      transition-colors duration-150"
         >
           Пропустить
@@ -170,7 +170,7 @@ export function StepStaff({ venueId, roles, onNext, onSkip, stepLabel = "Шаг 
           type="button"
           onClick={onNext}
           disabled={invited.length === 0}
-          className="h-12 flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm
+          className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm
                      font-medium transition-colors duration-150
                      disabled:opacity-50 disabled:cursor-not-allowed"
         >

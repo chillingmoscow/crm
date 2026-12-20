@@ -18,7 +18,9 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/",
     display: "standalone",
     background_color: "#ffffff",
-    theme_color: "#ffffff",
+    // Одно значение на обе темы (манифест не умеет по теме) — светлый фон
+    // приложения; в браузере цвет задаёт viewport.themeColor по теме.
+    theme_color: "#fafafa",
     lang: "ru",
     icons: [
       { src: "/icon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },

@@ -558,6 +558,9 @@ function CardFooter({ info, infoKey, action, quiet }: { info: ReactNode; infoKey
         "mt-auto flex h-12 shrink-0 items-center gap-3 overflow-hidden border-t px-4 text-[13px] text-muted-foreground",
         quiet && empty ? "border-transparent" : "border-border/60",
         action && "md:pr-3",
+        // На телефоне кнопки строки нет (там только просмотр), и строка без сведений
+        // оставалась пустой полосой с чертой под каждой карточкой.
+        !info && "max-md:hidden",
       )}
     >
       {/* Сведения слева, постоянная кнопка — в правом конце строки. */}

@@ -14,6 +14,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
@@ -163,6 +164,7 @@ export function ProfileSettingsPage({
   const [photoFile, setPhotoFile]                = useState<File | null>(null);
   const [uploadingAvatar, setUploadingAvatar]    = useState(false);
   const [pendingEmailChange, setPendingEmailChange] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   // После того как юзер сохранил 100% профиль — карточка-онбординг исчезает.
   // Если он вернётся и опустошит поле — карточка вернётся с этим пустым шагом.
   // null — ещё не решали: скрыта, если профиль уже заполнен. Решение — при
@@ -332,6 +334,7 @@ export function ProfileSettingsPage({
 
   return (
     <ProfilePageFrame>
+      {confirmDialog}
       {/* Welcome для новых юзеров — теперь живёт в колокольчике
           (notifications.staff.welcome, добавляется в acceptInvitation).
           Раньше был баннер на этой странице, но перегружал верх.
@@ -414,7 +417,7 @@ export function ProfileSettingsPage({
               <button
                 type="button"
                 onClick={() => setPhotoModalOpen(true)}
-                className="text-brand hover:underline"
+                className="touch-target text-brand hover:underline"
               >
                 {avatarUrl ? "Изменить фото" : "Загрузить фото"}
               </button>
@@ -424,12 +427,21 @@ export function ProfileSettingsPage({
                   <button
                     type="button"
                     onClick={async () => {
+                      // Ссылка мелкая и стоит вплотную к «Изменить фото»:
+                      // на телефоне легко промахнуться, поэтому спрашиваем.
+                      const ok = await confirm({
+                        title: "Удалить фото профиля?",
+                        description: "Коллеги снова будут видеть ваши инициалы. Новое фото можно загрузить в любой момент.",
+                        confirmLabel: "Удалить фото",
+                        tone: "destructive",
+                      });
+                      if (!ok) return;
                       const result = await updateOwnProfile({ avatar_url: null });
                       if (result.error) { toast.error(result.error); return; }
                       setAvatarUrl(null);
                       toast.success("Фото удалено");
                     }}
-                    className="text-muted-foreground hover:text-destructive"
+                    className="touch-target text-muted-foreground hover:text-destructive"
                   >
                     Удалить
                   </button>

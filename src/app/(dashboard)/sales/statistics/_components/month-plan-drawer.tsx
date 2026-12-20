@@ -365,7 +365,9 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
 
         <TabsContent value="season" className="mt-5">
           {!view ? loading("h-96") : (
-            <table className="w-full text-sm">
+            // На узкой панели таблица прокручивается сама, а не распирает панель.
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[22rem] text-sm">
               <thead className="text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="pb-2 font-medium">
@@ -397,6 +399,7 @@ export function MonthPlanDrawer({ open, onOpenChange, month: initialMonth, curre
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </TabsContent>
       </Tabs>

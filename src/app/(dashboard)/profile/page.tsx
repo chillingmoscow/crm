@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ProfileSettingsPage } from "./_components/profile-settings-page";
 import type { OwnProfile } from "./actions";
+
+export const metadata: Metadata = { title: "Профиль" };
 
 // force-dynamic: эта страница per-user (читает auth-cookie) и должна
 // всегда показывать свежие данные после save. См. комментарий в

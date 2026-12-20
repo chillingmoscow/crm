@@ -221,8 +221,11 @@ Content-Type: application/json; charset=utf-8
 ### Операции над актом списания (backoffice)
 
 Проверено 2026-12-19, тестовый акт АС2486 (id 11069): создан непроведённым, со
-строкой «Соль Поваренная» 0,001 кг, переписан на сотрудника, удалён. **Не
-проводился.** Класс акта — `ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice`
+строкой «Соль Поваренная» 0,001 кг, переписан на сотрудника, удалён. Не
+проводился. Проведение, отмена проведения и строка из объекта каталога проверены
+2026-12-20 на втором тестовом акте АС2486 (id 11070, комментарий `Sheerly:test-post`,
+причина «Прочее», склад «Основной»): создан нашим кодом (`discardInvoiceBody`,
+`discardItemBody`, функции `client.ts`), проведён, распроведён и удалён. Класс акта — `ru.edgex.quickresto.modules.warehouse.documents.discard.DiscardInvoice`
 (далее `…DiscardInvoice`), строки — `…documents.items.common.InvoiceItem`.
 Общие query записи: `regTime=<now>`, `businessDayOffsetInMs=32400000`,
 `timeZone=-180` (пояс заведения, `backOfficeTimeZoneParam`). Точные тела —
@@ -240,7 +243,9 @@ Content-Type: application/json; charset=utf-8
 | Найти акт по маркеру в `comment` | `warehouse.documents.discard/select?mode=previous30Days&start=&count=150&sortField[]=invoiceDate&sortOrder[]=desc` | GET | фильтра по `comment` на сервере **нет**: public `list` игнорирует `filters` по `comment` (`like`, `contains`, `eq` — отдаёт все ~4 200 актов), back-office `select` игнорирует `search`/`filter`. Ищем перебором окна 30 дней (страницы по 150) и сравнением `comment` у себя — тестовый акт нашёлся. Удалённые акты в `select` и public `list` не попадают |
 | Сменить корреспондента на сотрудника | `warehouse.documents.discard/update` | POST | тело — акт из back-office `read` с `customerType:"EMPLOYEE"`, `operator:{id,className:…personnel.employee.Employee}` (хватает id и класса — Quick Resto сам развернул сотрудника), `customerName` = `shortName` сотрудника, `discardReason:null`, плюс `original_entity_sent` (копия прочитанного акта), как у `items/update`. Ответ 200, `version` 0→1; `read` и public `read` показали `EMPLOYEE` и `operator` 45 (Sheerly Bot), дата и строки не тронуты. Так же выглядят акты «на сотрудника», сделанные в интерфейсе (`discardReason` пуст, `customerName` — короткое имя) |
 | Удалить акт | `warehouse.documents.discard/remove` | **DELETE с телом** | query `mode=previous30Days`, `contextModule=warehouse.documents.items.discard` + общие; тело — акт целиком из back-office `read` (с `version`). Ответ 200 — акт с `deleted:true`. Удаление мягкое: back-office `read` по id отдаёт `deleted:true`, `processed:false`; **public `read` по id удалённый акт по-прежнему отдаёт, и поля `deleted` в нём нет** — признак удаления брать из back-office `read` или из отсутствия в `select`/`list`. Акт со строкой удаляется целиком |
-| Провести / отменить проведение | `warehouse.documents.discard/action` | POST | `{actionName:"process", ids:[id], data:{…}}` — по сценариям n8n; **в этой проверке не вызывалось** |
+| Товар строки из каталога Sheerly | — | — | проверено 2026-12-20, тестовый акт АС2486 (id 11070): `ingredients.raw_payload` «Соль Поваренная» (SingleProduct 2798) с `measureUnit` только `{id, className}`, дополненный `withMeasureUnit` (`send.ts`) до `{id:2, className, name:"кг"}` (`fullName`/`code` в каталоге пустые), Quick Resto принял как есть: строка создана, `storeQuantity` 4,987, `costPrice` 12,99, `totalSum` акта 0,01299. Читать товар из back-office ради строки не нужно |
+| Провести акт | `warehouse.documents.discard/action` | POST | проверено 2026-12-20, тестовый акт АС2486 (id 11070): `processDiscardInvoiceBackOffice` (общий `runDocumentAction`, как у инвентаризации) — query `businessDayOffsetInMs=32400000&timeZone=-180`, тело `{actionName:"process", ids:[id], data:{start:0,count:150,mode:"previous30Days",sortField:["invoiceDate"],sortOrder:["desc"],timeZone}}`. Ответ 200 — **массив** актов (проведённый акт целиком, `version` 0→1). Первый же `read` через ~0,4 с: `processed:true`, `processingState:"PROCESSED"`, `version:2` (промежуточного состояния не видно). `storeQuantity` строки после проведения не меняется (4,987 до и после) — это остаток на дату акта, а не текущий. `version` растёт — `update`/`remove` после проведения только по свежему `read` |
+| Отменить проведение | `warehouse.documents.discard/action` | POST | проверено 2026-12-20, тестовый акт АС2486 (id 11070): `unprocessDiscardInvoiceBackOffice`, то же тело с `actionName:"unprocess"`. Ответ 200 — массив актов (`version:3`). Как у инвентаризации: первый `read` — `processed:false`, `processingState:"CANCELLING"` (`version:4`), через ~1 с — `UNPROCESSED`. После этого акт удалился обычным `remove` (`deleted:true`, `version:5`); строка при отмене не тронута |
 
 ### Auth-retry
 

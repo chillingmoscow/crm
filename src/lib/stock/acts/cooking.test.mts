@@ -76,8 +76,8 @@ test("расход акта приготовления: компонент, на
     { id: 0, product: { id: 2638, title: "Вода из фильтра" }, actualAmount: 0.00667 },
   ];
   assert.deepEqual(parseCookingComponentRows(rows), [
-    { componentId: 90, name: "Сахар / Песок", quantity: 0.00778, storeQuantity: 2.79975 },
-    { componentId: 2638, name: "Вода из фильтра", quantity: 0.00667, storeQuantity: null },
+    { componentId: 90, name: "Сахар / Песок", unitName: null, quantity: 0.00778, storeQuantity: 2.79975 },
+    { componentId: 2638, name: "Вода из фильтра", unitName: null, quantity: 0.00667, storeQuantity: null },
   ]);
   assert.deepEqual(parseCookingComponentRows([]), []);
   assert.throws(() => parseCookingComponentRows([{ actualAmount: 1 }]), /без позиции/);
@@ -86,6 +86,14 @@ test("расход акта приготовления: компонент, на
 test("расход для чтения акта: неразобранная строка — null, а не ошибка", () => {
   assert.equal(cookingDocComponents([{ actualAmount: 1 }]), null);
   assert.deepEqual(cookingDocComponents([{ product: { id: 90, title: "Сахар" }, actualAmount: 0.1 }]), [
-    { componentId: 90, name: "Сахар", quantity: 0.1, storeQuantity: null },
+    { componentId: 90, name: "Сахар", unitName: null, quantity: 0.1, storeQuantity: null },
   ]);
+});
+
+test("единица расхода: measureUnitName, иначе measureUnit.title", () => {
+  const out = parseCookingComponentRows([
+    { product: { id: 1, title: "A" }, actualAmount: 1, measureUnitName: "кг", measureUnit: { id: 2, title: "г" } },
+    { product: { id: 2, title: "B" }, actualAmount: 1, measureUnit: { id: 3, title: "л" } },
+  ]);
+  assert.deepEqual(out.map((c) => c.unitName), ["кг", "л"]);
 });

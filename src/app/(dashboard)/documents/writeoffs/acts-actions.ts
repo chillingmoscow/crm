@@ -25,6 +25,7 @@ import { portForAct, productClassOf, removeStockActDrafts, sendStockAct, syncSto
 import { postStockAct, unpostStockAct, type Shortage } from "@/lib/stock/acts/post";
 import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
+import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents } from "@/lib/stock/acts/cooking";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
 import { isActProduct, isCookingProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
@@ -518,10 +519,10 @@ export async function loadStockActStock(actId: string) {
 function cookingLevels(
   stores: Map<number, string>,
   docs: Array<{ storeExternalId: number }>,
-  read: Array<{ components?: Array<{ componentId: number; name: string; quantity: number; storeQuantity: number | null }> | null }>,
+  read: Array<{ components?: Array<{ componentId: number; name: string; unitName: string | null; quantity: number; storeQuantity: number | null }> | null }>,
 ): Array<{ name: string; unitName: string | null; before: number; after: number }> {
   const round = (n: number) => Math.round(n * 1e6) / 1e6;
-  const rows = new Map<string, { storeId: number; componentId: number; name: string; before: number | null; spent: number }>();
+  const rows = new Map<string, { storeId: number; componentId: number; name: string; unitName: string | null; before: number | null; spent: number }>();
   docs.forEach((d, i) => {
     for (const c of read[i].components ?? []) {
       const key = `${d.storeExternalId}:${c.componentId}`;
@@ -529,6 +530,7 @@ function cookingLevels(
         storeId: d.storeExternalId,
         componentId: c.componentId,
         name: c.name,
+        unitName: c.unitName,
         before: c.storeQuantity,
         spent: 0,
       };
@@ -546,7 +548,7 @@ function cookingLevels(
       const before = r.before as number;
       return {
         name: where ? `${r.name} (${where})` : r.name,
-        unitName: null,
+        unitName: r.unitName,
         before: round(before),
         after: round(before - r.spent),
       };
@@ -737,32 +739,43 @@ export async function previewCooking(
     const admin = asLooseDb(createAdminClient());
     const ids = [...new Set(input.map((l) => l.productId))];
     const found = await admin
-      .from<Array<{ id: string; kind: string; external_id: string | number | null; class_name: string | null }>>(
-        "ingredients",
+      .from<
+        Array<{
+          id: string;
+          kind: string;
+          external_id: string | number | null;
+          measure_unit_name: string | null;
+          class_name: string | null;
+          selling_type: string | null;
+        }>
+      >("ingredients")
+      .select(
+        "id,kind,external_id,measure_unit_name,class_name:raw_payload->>className,selling_type:raw_payload->>sellingType",
       )
-      .select("id,kind,external_id,class_name:raw_payload->>className")
       .eq("account_id", s.accountId)
       .in("id", ids);
     if (found.error) throw new Error("Не удалось рассчитать состав");
     const byId = new Map((found.data ?? []).map((p) => [p.id, p]));
     for (const id of ids) {
       const p = byId.get(id);
-      if (!p || !["semi_finished", "dish"].includes(p.kind)) throw new Error("Позицию нельзя приготовить");
+      if (!p || !isCookingProduct({ kind: p.kind, unit: p.measure_unit_name, sellingType: p.selling_type })) throw new Error("Позицию нельзя приготовить");
     }
     try {
       const deps = await createStockActDeps({ accountId: s.accountId, venueId: s.venueId, userDb: s.db });
       const port = deps.portFor("cooking");
       const cards = new Map<string, Awaited<ReturnType<typeof port.routeCard>>>();
-      for (const id of ids) {
+      await runWithConcurrency(ids, 4, async (id) => {
         const p = byId.get(id)!;
         const externalId = p.external_id === null ? NaN : Number(p.external_id);
-        const className = productClassOf({ productPayload: p.class_name ? { className: p.class_name } : null, productKind: p.kind });
-        if (!Number.isFinite(externalId) || !className) {
-          cards.set(id, []);
-          continue;
-        }
-        cards.set(id, await port.routeCard(className, externalId));
-      }
+        const className = productClassOf({
+          productPayload: p.class_name ? { className: p.class_name } : null,
+          productKind: p.kind,
+        });
+        cards.set(
+          id,
+          !Number.isFinite(externalId) || !className ? [] : await port.routeCard(className, externalId),
+        );
+      });
       return {
         kind: "ready",
         lines: input.map((l) => {

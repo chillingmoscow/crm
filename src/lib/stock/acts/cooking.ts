@@ -82,6 +82,8 @@ export function parseRouteCardRows(rows: unknown[]): RouteCardRow[] {
 export type CookingDocComponent = {
   componentId: number;
   name: string;
+  /** Единица расхода (`measureUnitName`, иначе `measureUnit.title`/`name`); null — не указана. */
+  unitName: string | null;
   quantity: number;
   storeQuantity: number | null;
 };
@@ -107,7 +109,13 @@ export function parseCookingComponentRows(rows: unknown[]): CookingDocComponent[
       (typeof product?.title === "string" && product.title) ||
       (typeof product?.name === "string" && product.name) ||
       `Позиция ${componentId}`;
-    return { componentId, name, quantity, storeQuantity: num(row.storeQuantity) };
+    const unit = rec(row.measureUnit);
+    const unitName =
+      (typeof row.measureUnitName === "string" && row.measureUnitName) ||
+      (typeof unit?.title === "string" && unit.title) ||
+      (typeof unit?.name === "string" && unit.name) ||
+      null;
+    return { componentId, name, unitName, quantity, storeQuantity: num(row.storeQuantity) };
   });
 }
 

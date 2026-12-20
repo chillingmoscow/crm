@@ -34,6 +34,8 @@ import { CasualDismissDialog } from "./casual-dismiss-dialog";
 import { TableRowMenu } from "@/components/shared/table";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import type { StaffMedicalStatus } from "@/lib/people/medical-status-server";
+import { medbookStatus } from "@/lib/people/medbook-status";
+import { useMedbookReminder } from "./medbook-reminder-dialog";
 
 // ── Helpers ──────────────────────────────────────────────────
 
@@ -143,64 +145,6 @@ function genderShort(g: string | null) {
 function localIsoDate(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/**
- * Статус медкнижки для бейджа в списке. null — медкнижка не требуется,
- * не заполнена у сотрудника без зарплатной карточки или срок > 30 дней.
- *
- * У сотрудника с зарплатной карточкой источник — блок «Медкнижка» карточки
- * (`status`): «Нет» тоже видно в списке.
- * Без неё — простой срок «Действует до» из профиля.
- *
- * Дата сравнивается по календарному дню заведения (без UTC-сдвига),
- * чтобы «истекает сегодня» считалось одинаково в Москве и Калининграде.
- */
-function medbookStatus(
-  medicalBookDate: string | null,
-  /** Сегодня в поясе заведения, «2026-11-27» — с сервера, одинаково в разметке и в браузере. */
-  todayIso: string,
-  status?: StaffMedicalStatus,
-): { kind: "expired" | "soon" | "missing"; label: string; title: string } | null {
-  if (status) {
-    if (status.required === false) return null;
-    if (status.state === "missing")
-      return {
-        kind: "missing",
-        label: "Нет медкнижки",
-        title:
-          "Медкнижки нет. Когда сотрудник принесёт её, отметьте «Есть» и даты в карточке → «Документы».",
-      };
-    medicalBookDate = status.validUntil;
-  }
-  if (!medicalBookDate) return null;
-  const today = new Date(todayIso + "T00:00:00");
-  const expiry = new Date(medicalBookDate + "T00:00:00");
-  if (Number.isNaN(expiry.getTime())) return null;
-  const diffDays = Math.round(
-    (expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-  );
-  const dateStr = expiry.toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-  if (diffDays < 0) {
-    return {
-      kind: "expired",
-      label: "Медкнижка просрочена",
-      title: `Срок действия медкнижки истёк ${dateStr}.`,
-    };
-  }
-  if (diffDays <= 30) {
-    return {
-      kind: "soon",
-      label:
-        diffDays === 0 ? "Истекает сегодня" : `Истекает через ${diffDays} дн.`,
-      title: `Срок действия медкнижки заканчивается ${dateStr}.`,
-    };
-  }
-  return null;
 }
 
 /**
@@ -478,6 +422,8 @@ export function StaffClient({
     });
   };
 
+  const medbookReminder = useMedbookReminder();
+
   // ── Cell renderers ─────────────────────────────────────────
   const officialSet = new Set(officialUserIds);
   const medicalRoleIds = new Set(medicalRoleIdList);
@@ -561,16 +507,38 @@ export function StaffClient({
                 </StatusBadge>
               </span>
             )}
-            {medbook && (
-              <span className="inline-flex shrink-0" data-tip={medbook.title}>
-                <StatusBadge
-                  tone={medbook.kind === "expired" ? "danger" : "warning"}
-                  icon={<HeartPulse />}
+            {medbook &&
+              (canEdit ? (
+                // Нажатие не должно открывать строку.
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+                  data-tip={medbook.title}
+                  data-tip-sub="Нажмите, чтобы напомнить в рабочий чат"
+                  aria-label={`${medbook.label}. Напомнить в рабочий чат`}
+                  disabled={medbookReminder.loadingId === member.user_id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void medbookReminder.open(member.user_id);
+                  }}
                 >
-                  {medbook.label}
-                </StatusBadge>
-              </span>
-            )}
+                  <StatusBadge
+                    tone={medbook.kind === "expired" ? "danger" : "warning"}
+                    icon={<HeartPulse />}
+                  >
+                    {medbook.label}
+                  </StatusBadge>
+                </button>
+              ) : (
+                <span className="inline-flex shrink-0" data-tip={medbook.title}>
+                  <StatusBadge
+                    tone={medbook.kind === "expired" ? "danger" : "warning"}
+                    icon={<HeartPulse />}
+                  >
+                    {medbook.label}
+                  </StatusBadge>
+                </span>
+              ))}
             {bday && (
               <span className="inline-flex shrink-0" data-tip={bday.title}>
                 {/* Свой цвет: синий занят ссылками и бренд-кнопками, в строке
@@ -1086,6 +1054,7 @@ export function StaffClient({
           else if (confirmAction) onCancelInvitation(confirmAction.id);
         }}
       />
+      {medbookReminder.dialog}
     </PageFrame>
   );
 }

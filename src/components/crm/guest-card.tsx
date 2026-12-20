@@ -142,7 +142,9 @@ export function guestBirthday(g: Guest) {
   });
 }
 /** Пустое значение — один приглушённый «—» (design-system, «Деньги, числа, даты»). */
-export const EMPTY = <span className="text-muted-foreground">—</span>;
+/** Прочерк пустого значения. `data-empty`: в карточках списка на телефоне такая строка
+ *  скрывается (data-table.module.css, `.cardFields`), в таблице прочерк остаётся. */
+export const EMPTY = <span data-empty className="text-muted-foreground">—</span>;
 const LOGIN_LABEL: Record<string, string> = { telegram: "Telegram", whatsapp: "WhatsApp", instagram: "Instagram" };
 const show = (v: unknown): string =>
   Array.isArray(v)

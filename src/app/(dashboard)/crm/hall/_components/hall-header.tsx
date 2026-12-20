@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { formatWeekdayDayMonth } from "@/lib/format/date";
+import { formatShortWeekdayDayMonth, formatWeekdayDayMonth } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
 import { monthPeriod, normalizePeriod, periodKind, periodTitle, shiftPeriod, weekPeriod, MAX_PERIOD_DAYS } from "@/lib/hall/period";
 import { ordersDownText } from "@/lib/hall/open-orders";
@@ -38,6 +38,10 @@ export function HallHeader() {
   const list = hall.view === "list";
   const kind = period ? periodKind(period) : "day";
   const label = period ? periodTitle(period, hall.today) : weekday.charAt(0).toUpperCase() + weekday.slice(1);
+  // На телефоне день недели короткий («Сб, 19 декабря»): с полным «Сегодня» уезжало
+  // одно на следующую строку.
+  const shortWeekday = formatShortWeekdayDayMonth(shown, new Date(`${hall.today}T12:00:00`)) ?? shown;
+  const phoneLabel = period ? label : shortWeekday.charAt(0).toUpperCase() + shortWeekday.slice(1);
   const step = (dir: 1 | -1) => (period ? hall.setPeriod(shiftPeriod(period, dir)) : hall.setDate(addDays(shown, dir)));
   const [pickerOpen, setPickerOpen] = useState(false);
   const noTables = hall.day.tables.length === 0;
@@ -62,7 +66,8 @@ export function HallHeader() {
                 <button type="button" className={periodTriggerClass} aria-label={list ? "Выбрать день или период" : "Выбрать день"} aria-busy={hall.loading || undefined}>
                   {/* Пока день грузится — вместо календаря крутится индикатор. */}
                   {hall.loading ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CalendarDays className="size-4 shrink-0" />}
-                  <span className="whitespace-nowrap">{label}</span>
+                  <span className="whitespace-nowrap sm:hidden">{phoneLabel}</span>
+                  <span className="hidden whitespace-nowrap sm:inline">{label}</span>
                   <ChevronDown className="size-3 shrink-0" />
                 </button>
               </PopoverTrigger>

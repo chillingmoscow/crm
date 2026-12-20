@@ -226,7 +226,7 @@ async function loadAct(admin: LooseDb, actId: string): Promise<ActSnapshot | nul
   };
 }
 
-/** Новая ревизия для служебного перехода: отметка синхронизации идёт вместе с ней (как в 525). */
+/** Новая ревизия для служебного перехода: отметка синхронизации идёт вместе с ней (как в 526). */
 function revisionPatch(act: ActSnapshot) {
   return {
     revision: act.revision + 1,
@@ -481,7 +481,7 @@ export function createStockActsStore(admin: LooseDb): ReconcileStore {
   };
 }
 
-/** Команды проведения под сессией пользователя (права и журнал — в базе, миграция 525). */
+/** Команды проведения под сессией пользователя (права и журнал — в базе, миграция 526). */
 export function stockActCommands(userDb: LooseDb): ActCommands {
   const call = async (fn: string, args: Record<string, unknown>) => {
     const r = await userDb.rpc(fn, args);

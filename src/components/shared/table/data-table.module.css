@@ -161,12 +161,20 @@
     padding-top: 14px;
     border-top: 1px solid hsl(var(--border));
   }
-  /* Пустое значение (строка-группа дерева, ячейка без данных) — без строки. */
-  .cardFields > div:has(> dd:empty) {
+  /* Пустое значение (строка-группа дерева, ячейка без данных, прочерк с
+     `data-empty`) — без строки: карточка из восьми строк «—» ничего не говорит. */
+  .cardFields > div:has(> dd:empty),
+  .cardFields > div:has(> dd > [data-empty]:only-child) {
     display: none;
   }
-  /* …а если пусто всё — без блока полей и линии над ним. */
+  /* …а если пусто всё — без блока полей и линии над ним. Прочерки `data-empty`
+     здесь не учитываются: вложенный `:has()` в CSS недопустим, и правило целиком
+     перестало бы работать. */
   .cardFields:not(:has(> div > dd:not(:empty))) {
+    display: none;
+  }
+  /* Статус под именем без значения — тоже без строки. */
+  .cardStatus:has(> [data-empty]:only-child) {
     display: none;
   }
   .cardFields > div {

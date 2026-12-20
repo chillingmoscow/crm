@@ -137,7 +137,7 @@ export function StationCorner({
             type="button"
             onClick={() => setTip(null)}
             aria-label="Закрыть подсказку"
-            className="absolute right-2 top-2 flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="touch-target absolute right-2 top-2 flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="size-4" />
           </button>

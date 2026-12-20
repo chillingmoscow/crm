@@ -301,21 +301,21 @@ export function StepQuickRestoOptions({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
-      <div className="px-8 pt-8 pb-6 border-b border-gray-50">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <ListChecks className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <ListChecks className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">{stepLabel}</span>
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">{stepLabel}</span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">{stageTitle}</h1>
-        <p className="text-sm text-gray-500">{stageHint}</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-1">{stageTitle}</h1>
+        <p className="text-sm text-muted-foreground">{stageHint}</p>
       </div>
 
       <div className="px-8 py-6">
         {!loading && loadError ? (
-          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-400">
             <p>{loadError}</p>
             <button
               type="button"
@@ -328,56 +328,56 @@ export function StepQuickRestoOptions({
         ) : null}
 
         {loading ? (
-          <div className="h-32 flex items-center justify-center text-gray-500 text-sm">
+          <div className="h-32 flex items-center justify-center text-muted-foreground text-sm">
             <Loader2 className="w-4 h-4 animate-spin mr-2" /> Загружаем...
           </div>
         ) : null}
 
         {!loading && stage === "entities" ? (
           <div className="space-y-3">
-            <label className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
               <Checkbox checked={importVenues} onCheckedChange={(v) => onUpdate({ importVenues: Boolean(v) })} />
-              <span className="text-sm text-gray-700">Заведения</span>
+              <span className="text-sm text-foreground">Заведения</span>
             </label>
 
-            <label className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
               <Checkbox
                 checked={importRoles}
                 onCheckedChange={(v) => onUpdate({ importRoles: Boolean(v) })}
               />
-              <span className="text-sm text-gray-700">Должности</span>
+              <span className="text-sm text-foreground">Должности</span>
             </label>
 
-            <label className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
               <Checkbox
                 checked={importEmployees}
                 onCheckedChange={(v) => onUpdate({ importEmployees: Boolean(v) })}
               />
-              <span className="text-sm text-gray-700">Сотрудники</span>
+              <span className="text-sm text-foreground">Сотрудники</span>
             </label>
 
-            <label className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
               <Checkbox
                 checked={importStores}
                 onCheckedChange={(v) => onUpdate({ importStores: Boolean(v) })}
               />
-              <span className="text-sm text-gray-700">Склады</span>
+              <span className="text-sm text-foreground">Склады</span>
             </label>
 
-            <label className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
               <Checkbox
                 checked={importIngredientGroups}
                 onCheckedChange={(v) => onUpdate({ importIngredientGroups: Boolean(v) })}
               />
-              <span className="text-sm text-gray-700">Группы ингредиентов</span>
+              <span className="text-sm text-foreground">Группы ингредиентов</span>
             </label>
 
-            <label className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+            <label className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
               <Checkbox
                 checked={importIngredients}
                 onCheckedChange={(v) => onUpdate({ importIngredients: Boolean(v) })}
               />
-              <span className="text-sm text-gray-700">Ингредиенты</span>
+              <span className="text-sm text-foreground">Ингредиенты</span>
             </label>
           </div>
         ) : null}
@@ -385,28 +385,28 @@ export function StepQuickRestoOptions({
         {!loading && stage === "venues" ? (
           <div className="space-y-3">
             {venues.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-gray-300 px-4 py-6 text-sm text-gray-500">
+              <div className="rounded-xl border border-dashed border-foreground/20 px-4 py-6 text-sm text-muted-foreground">
                 В Quick Resto не найдено заведений для импорта. Нажмите «Далее», чтобы продолжить без них.
               </div>
             ) : null}
-            <div className="flex items-center justify-between text-xs text-gray-500">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Выбрано: {selectedVenueExternalIds.length} из {venues.length}</span>
               <div className="flex items-center gap-3">
-                <button type="button" className="hover:text-gray-700" onClick={() => setAll("selectedVenueExternalIds", venues.map((v) => v.id))}>Выбрать все</button>
-                <button type="button" className="hover:text-gray-700" onClick={() => setAll("selectedVenueExternalIds", [])}>Очистить</button>
+                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedVenueExternalIds", venues.map((v) => v.id))}>Выбрать все</button>
+                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedVenueExternalIds", [])}>Очистить</button>
               </div>
             </div>
 
             <div className="max-h-72 overflow-auto space-y-2 pr-1">
               {venues.map((venue) => (
-                <label key={venue.id} className="flex items-start gap-3 rounded-xl border border-gray-200 px-3 py-2">
+                <label key={venue.id} className="flex items-start gap-3 rounded-xl border border-border px-3 py-2">
                   <Checkbox
                     checked={selectedVenueExternalIds.includes(venue.id)}
                     onCheckedChange={(v) => toggle(selectedVenueExternalIds, venue.id, Boolean(v), "selectedVenueExternalIds")}
                   />
-                  <span className="text-sm text-gray-700">
+                  <span className="text-sm text-foreground">
                     <strong className="font-medium">{venue.name}</strong>
-                    {venue.address ? <span className="block text-gray-500">{venue.address}</span> : null}
+                    {venue.address ? <span className="block text-muted-foreground">{venue.address}</span> : null}
                   </span>
                 </label>
               ))}
@@ -416,30 +416,30 @@ export function StepQuickRestoOptions({
 
         {!loading && stage === "roles" ? (
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-gray-500">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Выбрано: {selectedRoleExternalIds.length} из {roles.length}</span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  className="hover:text-gray-700"
+                  className="hover:text-foreground"
                   onClick={() => setAll("selectedRoleExternalIds", roles.filter((r) => r.systemRole === "Custom").map((r) => r.id))}
                 >
                   Выбрать Custom
                 </button>
-                <button type="button" className="hover:text-gray-700" onClick={() => setAll("selectedRoleExternalIds", [])}>Очистить</button>
+                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedRoleExternalIds", [])}>Очистить</button>
               </div>
             </div>
 
             <div className="max-h-72 overflow-auto space-y-2 pr-1">
               {roles.map((role) => (
-                <label key={role.id} className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+                <label key={role.id} className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
                   <Checkbox
                     checked={selectedRoleExternalIds.includes(role.id)}
                     onCheckedChange={(v) => toggle(selectedRoleExternalIds, role.id, Boolean(v), "selectedRoleExternalIds")}
                   />
-                  <span className="text-sm text-gray-700 flex-1">{role.title}</span>
+                  <span className="text-sm text-foreground flex-1">{role.title}</span>
                   {role.systemRole ? (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-500">{role.systemRole}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-muted text-muted-foreground">{role.systemRole}</span>
                   ) : null}
                 </label>
               ))}
@@ -449,30 +449,30 @@ export function StepQuickRestoOptions({
 
         {!loading && stage === "employees" ? (
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-xs text-gray-500">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Выбрано: {selectedEmployeeExternalIds.length} из {employees.length}</span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  className="hover:text-gray-700"
+                  className="hover:text-foreground"
                   onClick={() => setAll("selectedEmployeeExternalIds", employees.filter((e) => !e.blocked).map((e) => e.id))}
                 >
                   Выбрать активных
                 </button>
-                <button type="button" className="hover:text-gray-700" onClick={() => setAll("selectedEmployeeExternalIds", [])}>Очистить</button>
+                <button type="button" className="hover:text-foreground" onClick={() => setAll("selectedEmployeeExternalIds", [])}>Очистить</button>
               </div>
             </div>
 
             <div className="max-h-72 overflow-auto space-y-2 pr-1">
               {employees.map((employee) => (
-                <label key={employee.id} className="flex items-center gap-3 rounded-xl border border-gray-200 px-3 py-2">
+                <label key={employee.id} className="flex items-center gap-3 rounded-xl border border-border px-3 py-2">
                   <Checkbox
                     checked={selectedEmployeeExternalIds.includes(employee.id)}
                     onCheckedChange={(v) => toggle(selectedEmployeeExternalIds, employee.id, Boolean(v), "selectedEmployeeExternalIds")}
                   />
-                  <span className="text-sm text-gray-700 flex-1">{employee.fullName}</span>
+                  <span className="text-sm text-foreground flex-1">{employee.fullName}</span>
                   {employee.blocked ? (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-50 text-red-500">blocked</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-destructive/10 text-destructive">blocked</span>
                   ) : null}
                 </label>
               ))}
@@ -485,14 +485,14 @@ export function StepQuickRestoOptions({
         <button
           type="button"
           onClick={goBackStage}
-          className="h-12 flex-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 text-sm font-medium transition-colors"
+          className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50 text-foreground text-sm font-medium transition-colors"
         >
           Назад
         </button>
         <button
           type="button"
           onClick={goNextStage}
-          className="h-12 flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
+          className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm font-medium transition-colors"
         >
           {stage === "entities" ? "Продолжить" : flow.indexOf(stage) === flow.length - 1 ? "К импорту" : "Далее"}
         </button>
@@ -502,7 +502,7 @@ export function StepQuickRestoOptions({
           <button
             type="button"
             onClick={onSkipIntegration}
-            className="text-sm text-gray-500 hover:text-gray-700 underline underline-offset-2"
+            className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-2"
           >
             Пропустить интеграцию и заполнить вручную
           </button>

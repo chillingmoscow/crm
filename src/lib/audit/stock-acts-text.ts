@@ -1,4 +1,4 @@
-// Фразы журнала актов из Sheerly (`stock.acts.*`, миграция 525 и src/lib/stock/acts/runtime.ts).
+// Фразы журнала актов из Sheerly (`stock.acts.*`, миграция 526 и src/lib/stock/acts/runtime.ts).
 // Чистый модуль без JSX: его гоняет node --test, разметку добавляет stock-acts.tsx.
 // Автора действия ставит лента перед фразой («Система» для событий без автора); «(а)» согласует
 // с полом автора gender.ts.

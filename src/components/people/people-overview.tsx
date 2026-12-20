@@ -33,13 +33,22 @@ import { unwrapAction } from "@/lib/actions/result";
 type Series = { label: string; count: number; color: string };
 type Column = { label: string; description: string; values: Series[] };
 function Hint({ text }: { text: string }) {
+  // Подсказка открывается и нажатием: на телефоне наведения нет, и без этого
+  // значок «i» ничего не показывал. Нажатие только открывает (с мышью она уже
+  // открыта наведением — переключение закрыло бы её); закрывает нажатие мимо.
+  // `preventDefault` — чтобы Radix не закрыл её тем же нажатием.
+  const [open, setOpen] = useState(false);
   return (
-    <Tooltip>
+    <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild>
         <button
           type="button"
           aria-label={text}
-          className="inline-flex shrink-0 rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          onClick={(event) => {
+            event.preventDefault();
+            setOpen(true);
+          }}
+          className="touch-target inline-flex shrink-0 rounded-md text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-brand"
         >
           <Info className="size-3.5" />
         </button>

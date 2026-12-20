@@ -122,13 +122,13 @@ export function fakeStore(act, employees = new Map()) {
   return store;
 }
 
-/** Команды пользователя (RPC 525) поверх той же памяти. */
+/** Команды пользователя (RPC 526) поверх той же памяти. */
 export function fakeCommands(store) {
   const calls = [];
   const act = store.act;
   return {
     calls,
-    // Как в 525: плательщик записывается после всех проверок проведения.
+    // Как в 526: плательщик записывается после всех проверок проведения.
     async markPosting(actId, revision, payer = null) {
       calls.push("markPosting");
       if (act.status !== "posting") {
@@ -165,14 +165,14 @@ export function fakeCommands(store) {
           })),
       };
     },
-    // Как в 525: смена статуса содержимое не меняет — отметка синхронизации идёт вместе с ревизией.
+    // Как в 526: смена статуса содержимое не меняет — отметка синхронизации идёт вместе с ревизией.
     async markPosted() {
       calls.push("markPosted");
       act.status = "posted";
       if (act.qrSyncedRevision === act.revision) act.qrSyncedRevision += 1;
       act.revision += 1;
     },
-    // Как в 525: отмена проведения снимает ошибку прошлой попытки.
+    // Как в 526: отмена проведения снимает ошибку прошлой попытки.
     async markUnposted() {
       calls.push("markUnposted");
       act.status = "pending";

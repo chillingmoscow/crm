@@ -1,5 +1,5 @@
 -- Акты списания и приготовления из Sheerly: команды базы (заход I, задача 2).
--- Дизайн: docs/superpowers/specs/2026-12-19-stock-acts-design.md. Таблицы и права — 524.
+-- Дизайн: docs/superpowers/specs/2026-12-19-stock-acts-design.md. Таблицы и права — 525.
 --
 --  * stock_act_save — создание и правка акта с ключом запроса (повтор не создаёт второй акт);
 --  * stock_act_delete / stock_act_reject — удаление (автор до проведения или ответственный) и

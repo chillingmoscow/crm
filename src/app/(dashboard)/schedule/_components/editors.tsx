@@ -337,7 +337,7 @@ function Colors({
             aria-pressed={c.name === value}
             onClick={() => onChange(c.name)}
             className={cn(
-              "flex size-7 items-center justify-center rounded-full text-white ring-offset-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "touch-target flex size-7 items-center justify-center rounded-full text-white ring-offset-2 ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               paletteDot(c.name),
               value === c.name && "ring-2 ring-foreground",
             )}

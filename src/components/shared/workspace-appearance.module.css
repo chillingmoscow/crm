@@ -368,10 +368,12 @@
   color: hsl(var(--foreground));
 }
 
-/* Mobile navigation is portaled outside the dashboard wrapper. */
+/* Mobile navigation is portaled outside the dashboard wrapper. Отступ под
+   вырез и полосу «домой» уже даёт сама выезжающая панель (Sheet, safe-edge-*
+   в globals.css) — здесь только свои поля, иначе отступ удваивался. */
 @media (max-width: 767px) {
-  .modernHeader { padding-top: max(20px, env(safe-area-inset-top)); }
-  .modernFooter { height: auto; min-height: 80px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .modernHeader { padding-top: 20px; }
+  .modernFooter { height: auto; min-height: 80px; padding-bottom: 12px; }
 }
 /* Радиус — общий 10px у PopoverContent (DS «Радиус всплывающих окон»). */
 .notificationSettings {

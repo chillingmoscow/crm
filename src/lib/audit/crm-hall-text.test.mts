@@ -321,3 +321,16 @@ test("гостей записала касса — без «записал(а)»
   assert.equal(p.text, "гости записаны по кассе за столом 2");
   assert.deepEqual(p.lines, ["Добавили: Борис"]);
 });
+
+test("«Поменять столами» и «Ещё не пришли» (524)", () => {
+  const swap = reservationPhrase("crm.reservation.moved", { swap: true, swapGuest: "Анна", tables: ["5"], tablesBefore: ["3"], state: "booked" });
+  assert.equal(swap.text, "поменял(а) столами резерв с резервом «Анна»");
+  assert.deepEqual(swap.lines, ["Стол: 3 → 5"]);
+  assert.equal(
+    reservationPhrase("crm.reservation.moved", { swap: true, swapGuest: "Борис", tables: ["3"], tablesBefore: ["5"], state: "seated" }).text,
+    "поменял(а) столами гостей с резервом «Борис»",
+  );
+  const back = reservationPhrase("crm.reservation.reverted", { reverted: "seat", notArrived: true, arrived: "20:15", tables: ["4"] });
+  assert.equal(back.text, "отметил(а), что гости ещё не пришли: резерв снова ждёт");
+  assert.deepEqual(back.lines, ["Отметка прихода в 20:15 стёрта"]);
+});

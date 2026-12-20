@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element */
+import { SheerlyLogo } from "@/app/(auth)/_components/sheerly-logo";
 import Link from "next/link";
 import { AlertCircle } from "lucide-react";
 
@@ -169,23 +169,23 @@ export default async function InviteAcceptPage({ searchParams }: PageProps) {
 
 function Failure({ title, message }: { title: string; message: string }) {
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white px-6">
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-12" />
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-card px-6">
+      <SheerlyLogo className="h-8 w-auto mb-12" />
 
-      <div className="w-16 h-16 rounded-full bg-red-100 flex items-center justify-center mb-6">
-        <AlertCircle className="w-8 h-8 text-red-600" />
+      <div className="w-16 h-16 rounded-full bg-destructive/15 flex items-center justify-center mb-6">
+        <AlertCircle className="w-8 h-8 text-destructive" />
       </div>
 
-      <h1 className="text-[28px] leading-[36px] font-semibold text-gray-900 text-center mb-3">
+      <h1 className="text-[28px] leading-[36px] font-semibold text-foreground text-center mb-3">
         {title}
       </h1>
 
-      <p className="text-[16px] leading-[24px] text-gray-500 text-center max-w-sm mb-10">
+      <p className="text-[16px] leading-[24px] text-muted-foreground text-center max-w-sm mb-10">
         {message}
       </p>
 
       <Link href="/login">
-        <button className="h-[50px] px-10 bg-blue-600 hover:bg-blue-700 text-white text-base font-medium rounded-xl transition-colors duration-200">
+        <button className="h-[50px] px-10 bg-brand hover:bg-brand-hover text-brand-foreground text-base font-medium rounded-xl transition-colors duration-200">
           На страницу входа
         </button>
       </Link>

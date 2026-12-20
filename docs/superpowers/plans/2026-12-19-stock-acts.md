@@ -45,10 +45,10 @@
 - [ ] **Step 2:** Зафиксировать в `docs/quickresto-integration.md`: пути, обязательные поля, нужен ли `\uXXXX`, как найти акт по `comment` (фильтр `list`), поведение `update` корреспондента, дата с −180. Дату проверки — 2026-12-xx.
 - [ ] **Step 3: Commit** `docs: Quick Resto — запись акта списания (проверено на тестовом акте)`
 
-## Task 1: Схема и права (миграция 524)
+## Task 1: Схема и права (миграция 526)
 
 **Files:**
-- Create: `supabase/migrations/524_stock_acts.sql`
+- Create: `supabase/migrations/525_stock_acts.sql`
 - Create: `supabase/tests/stock_acts_schema.sql`
 
 **Interfaces — Produces (таблицы):**
@@ -67,10 +67,10 @@
 - [ ] **Step 4:** `pnpm db:reset` + тест → PASS. `pnpm regen:types` (или ручная вставка блоков в `src/types/database.ts`, см. CLAUDE.md).
 - [ ] **Step 5: Commit** `Акты: таблицы и права (524)`
 
-## Task 2: RPC актов (миграция 525)
+## Task 2: RPC актов (миграция 526)
 
 **Files:**
-- Create: `supabase/migrations/525_stock_acts_rpc.sql`
+- Create: `supabase/migrations/526_stock_acts_rpc.sql`
 - Create: `supabase/tests/stock_acts_rpc.sql`
 
 **Interfaces — Produces:**
@@ -213,7 +213,7 @@
 
 **Files:**
 - Create: `src/app/(dashboard)/org/venues/[id]/_components/stock-acts-settings.tsx` (вкладка «Склад» карточки заведения — там, куда сейчас ведёт `?tab=inventory`)
-- Modify: `supabase/migrations/525_stock_acts_rpc.sql` (до мержа) — `public.stock_acts_settings_save(p_venue uuid, p_default_store bigint, p_category_rules jsonb, p_reasons jsonb) returns void` за `org.manage_venues`, журнал `stock.acts.settings_saved`
+- Modify: `supabase/migrations/526_stock_acts_rpc.sql` (до мержа) — `public.stock_acts_settings_save(p_venue uuid, p_default_store bigint, p_category_rules jsonb, p_reasons jsonb) returns void` за `org.manage_venues`, журнал `stock.acts.settings_saved`
 
 - [ ] **Step 1:** Блок «Акты списания»: склад по умолчанию (склады заведения из `inventory_stores.local_venue_id`), исключения «категория каталога → склад» (добавить/удалить строку), список причин Quick Resto с переключателями «Показывать в форме» и «Фото обязательно».
 - [ ] **Step 2:** Проверка в браузере: скрыть «Перемещение табака» — пропала из формы; категория табака → склад «Кальяны / Зал» — строка табака в акте уходит отдельным документом.

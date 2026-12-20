@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Ban, Check, DoorOpen, ReceiptText, UserX,
+  ArrowLeftRight, Ban, Check, DoorOpen, ReceiptText, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -11,7 +11,6 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
-import { DrawerStatus } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -24,6 +23,8 @@ import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
 } from "@/lib/hall/mini-card";
 import { reservationBadge } from "@/lib/hall/reservations";
+import { statusChoices, type StatusChoice } from "@/lib/hall/status-choices";
+import { canSwap } from "@/lib/hall/swap";
 import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
@@ -31,7 +32,9 @@ import { guestCardActions, reservationCommand } from "./hall-actions";
 import { useHall, type ReservationIntent } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
+import { useReservationSwap } from "./reservation-swap";
 import { ReservationViewBody, useReservationHeader, type GuestRef } from "./reservation-view";
+import { ReservationStatusMenu } from "./status-menu";
 import { firstName } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useSeatedEdit } from "./use-seated-edit";
@@ -74,7 +77,7 @@ export function ReservationDrawer({ open, reservationId, intent, onClose }: {
   return <ReservationPanel r={r} gone={live === null} open={open && live !== null} intent={intent} onClose={onClose} />;
 }
 
-type Mode = "view" | "edit" | "adjust" | "move" | "guest";
+type Mode = "view" | "edit" | "adjust" | "move" | "swap" | "guest";
 const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
 type ConfirmKind = "no_show" | "cancel";
 /** Открытое подтверждение: что и по какой ревизии брони (её видела хостес, открывая окно). */
@@ -115,8 +118,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
+  const swap = useReservationSwap({ r, active: mode === "swap", gone, onBack: toView, onSwapped: toView, onClosed: toView });
   const adjust = useSeatedEdit({ r, active: mode === "adjust", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
-  const { arriving, arrive, otherGuests, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
+  const { arriving, arrive, otherGuests, reopen, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
   // см. CLAUDE.md про запись адреса во время действия).
@@ -282,6 +286,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     } else if (intent === "move" && canAct && r.state === "seated") {
       move.begin();
       setMode("move");
+    } else if (intent === "swap" && canAct && canSwap(r)) {
+      swap.begin();
+      setMode("swap");
     } else if (intent === "extend" && canAct && r.state === "seated") {
       setCustom(null);
       setExtendError(null);
@@ -426,6 +433,25 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         : () => hall.openSplit(r.id, tableId),
     }));
 
+  // «Поменять столами» — то же действие, что в меню стола (на планшете правой кнопки нет).
+  const sideActions = [
+    ...(canAct && canSwap(r) ? [{ key: "swap", label: "Поменять столами", icon: <ArrowLeftRight />, run: () => { swap.begin(); setMode("swap"); } }] : []),
+    ...otherGuestsActions.map((x) => ({ ...x, icon: <ReceiptText /> })),
+  ];
+
+  // Статус в шапке — выпадашка: обычные шаги теми же действиями, что кнопки подвала, и шаг назад
+  // (`reopen`) в любое время сегодня. Телефон и чужая копия (резерв ушёл из дня) — только бейдж.
+  const choices = wide && !gone && mode === "view" && !attach
+    ? statusChoices(r, { isToday, isPast, nowMin, canManage: day.canManage, canCancel: day.canCancel })
+    : [];
+  const pickStatus = (c: StatusChoice) => {
+    setError(null);
+    if (c.step === "arrive") void arrive(r, tables, setError).then((ok) => ok && onClose());
+    else if (c.step === "finish") void finish(r, tables, setError).then((ok) => ok && onClose());
+    else if (c.step === "no_show" || c.step === "cancel") openConfirm(c.step);
+    else if (c.step === "reopen") void reopen(r, tables, setError);
+  };
+
   const header = useReservationHeader(r, tables);
   const viewParts: PanelParts = {
     title: header.title,
@@ -438,12 +464,16 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         attach={attachable ? { value: attach, onChange: setAttach } : null}
         onOpenGuest={openGuestCard}
       />
-      {otherGuestsActions.map((x) => (
-        <Button key={x.key} variant="ghost" size="sm" disabled={busy} className="-ml-3 mt-4 self-start justify-self-start text-muted-foreground" onClick={x.run}>
-          <ReceiptText />
-          {x.label}
-        </Button>
-      ))}
+      {sideActions.length > 0 && (
+        <div className="mt-4 flex flex-col items-start">
+          {sideActions.map((x) => (
+            <Button key={x.key} variant="ghost" size="sm" disabled={busy} className="-ml-3 text-muted-foreground" onClick={x.run}>
+              {x.icon}
+              {x.label}
+            </Button>
+          ))}
+        </div>
+      )}
       </>
     ),
     footer: viewFooter,
@@ -458,7 +488,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     stepKey: card.detail ? "ready" : "loading",
   };
   const parts =
-    shownMode === "edit" ? edit.parts : shownMode === "adjust" ? adjust.parts : shownMode === "move" ? move.parts : shownMode === "guest" ? guestParts : viewParts;
+    shownMode === "edit" ? edit.parts : shownMode === "adjust" ? adjust.parts : shownMode === "move" ? move.parts : shownMode === "swap" ? swap.parts : shownMode === "guest" ? guestParts : viewParts;
   const { guard, dialog } = useDiscardGuard(
     (shownMode === "edit" && edit.parts.dirty) || (shownMode === "guest" && card.dirty),
     shownMode === "guest" ? "Изменения карточки гостя не сохранятся." : "Изменения резерва не сохранятся.",
@@ -490,7 +520,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         description={parts.description}
         titleLeading={shownMode === "guest" ? card.titleLeading : undefined}
         titleAccessory={
-          shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : shownMode === "guest" ? card.titleAccessory : undefined
+          shownMode === "view" ? <ReservationStatusMenu badge={badge} choices={choices} busy={busy} onPick={pickStatus} /> : shownMode === "guest" ? card.titleAccessory : undefined
         }
         headerBottom={parts.headerBottom}
         onEscapeKeyDown={(e) => {

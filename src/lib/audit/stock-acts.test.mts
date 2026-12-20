@@ -9,7 +9,7 @@ import { auditModuleOf } from "./modules.ts";
 import { STOCK_ACT_AUDIT_CODES, stockActPhrase } from "./stock-acts-text.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const SQL = readFileSync(join(root, "supabase/migrations/525_stock_acts_rpc.sql"), "utf8");
+const SQL = readFileSync(join(root, "supabase/migrations/526_stock_acts_rpc.sql"), "utf8");
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -19,7 +19,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("у каждого кода stock.acts.* из миграции 525 и кода приложения есть фраза, и наоборот", () => {
+test("у каждого кода stock.acts.* из миграции 526 и кода приложения есть фраза, и наоборот", () => {
   const used = new Set<string>(SQL.match(/'stock\.acts\.[a-z_]+'/g)?.map((s) => s.slice(1, -1)));
   for (const file of sourceFiles(join(root, "src/lib/stock/acts"))) {
     if (file.endsWith(".test.mts")) continue;

@@ -144,7 +144,8 @@ function TeamToday({
           <p className="text-sm font-medium">
             {countRu(people.length, "человек", "человека", "человек")} на смене
           </p>
-          <p className="truncate text-xs text-muted-foreground">
+          {/* Имена переносятся, а не режутся многоточием. */}
+          <p className="text-xs text-muted-foreground">
             {names.join(", ")}
             {people.length > names.length ? ` и ещё ${people.length - names.length}` : ""}
           </p>

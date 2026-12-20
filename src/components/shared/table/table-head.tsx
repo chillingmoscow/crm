@@ -91,6 +91,7 @@ export function ResizableTableHead<TData>({
                 <th
                   key={header.id}
                   aria-sort={headerAriaSort(columnId)}
+                  data-control-cell={isControl || undefined}
                   className={cn(
                     "relative border-b px-3 py-3",
                     isRightAligned?.(columnId) ? "text-right" : "text-left",

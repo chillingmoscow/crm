@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { CalendarPlus, RotateCcw } from "lucide-react";
+import { Armchair, CalendarPlus, RotateCcw } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { tableCard, type TableCardModel } from "@/lib/hall/card";
 import type { GuestHit, HallDayReservation } from "@/lib/hall/map";
 import { hallGroups } from "@/lib/hall/overview";
+import { hookahCardFor } from "@/lib/hall/hookah";
 import { passPlates, showPassReminder } from "@/lib/hall/pass";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
@@ -16,8 +17,10 @@ import { errorText } from "@/lib/actions/error-text";
 import { setTableClosedToday } from "./hall-actions";
 import { useHall } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
-import { SeatPopover, type SeatedResult } from "./seat-popover";
-import { TableCard, firstName, guestCount, type CardPass } from "./table-card";
+import { SEAT_DRAFT_FORM, SeatPopover, type SeatDraft, type SeatedResult } from "./seat-popover";
+import { peekRestoredDraft } from "@/lib/deploy/client";
+import { TableCard, firstName, guestCount, type CardHookah, type CardPass } from "./table-card";
+import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { useTableDrag } from "./use-table-drag";
@@ -38,6 +41,14 @@ export function TablesView() {
   const wide = useWideScreen();
   const interactive = canAct && wide;
   const [seatId, setSeatId] = useState<string | null>(null);
+  // Окно посадки было открыто, когда страница перезагрузилась на новую версию, — открыть снова.
+  const seatRestoreChecked = useRef(false);
+  useEffect(() => {
+    if (seatRestoreChecked.current || !interactive) return;
+    seatRestoreChecked.current = true;
+    const d = peekRestoredDraft<SeatDraft>(SEAT_DRAFT_FORM);
+    if (d && hall.scope.tables.some((t) => t.id === d.tableId)) setSeatId(d.tableId);
+  }, [interactive, hall.scope.tables]);
 
   const { scope, day, nowMin, isToday, finder, fits } = hall;
   const fitRange = `${formatClock(finder.startMin)}–${formatClock(finder.startMin + finder.durationMin)}`;
@@ -80,10 +91,14 @@ export function TablesView() {
   // Подсветка стола — общая (`hall.flashTable`): её ставят и действия из мини-карточки.
   const highlight = hall.flashTable;
 
-  const { arriving, arrive, finish, lateAsk, undo } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish });
+  const { arriving, arrive, finish, otherGuests, mergeActions, lateAsk, undo, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests, mergeActions });
+  /** Все столы резерва (у мероприятия их несколько), стол карточки — первым: его подсвечивают. */
+  const tablesOf = (r: { tableIds: string[] }, t: HallTable) =>
+    [t, ...day.tables.filter((x) => x.id !== t.id && r.tableIds.includes(x.id))];
   const pointer = usePointerMenu();
   const passMark = usePassMark();
+  const hookahMark = useHookahMark();
   const drag = useTableDrag({ enabled: interactive, onDone: highlight });
   // Начали тащить — окно посадки закрывается.
   useEffect(() => {
@@ -95,9 +110,9 @@ export function TablesView() {
   const { isPast } = hall;
   const models = useMemo(() => {
     const out = new Map<string, TableCardModel<HallDayReservation>>();
-    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, drag.occupancy, nowMin, isToday, isPast));
+    for (const g of groups) for (const t of g.tables) out.set(t.id, tableCard(t, drag.occupancy, nowMin, isToday, isPast, hall.cashier.get(t.id) ?? null));
     return out;
-  }, [groups, drag.occupancy, nowMin, isToday, isPast]);
+  }, [groups, drag.occupancy, nowMin, isToday, isPast, hall.cashier]);
 
   const book = useCallback((t: HallTable) => {
     setSeatId(null);
@@ -172,7 +187,7 @@ export function TablesView() {
             {g.tables.map((t, i) => {
               const model = models.get(t.id)!;
               // Пропуск — гостям, которых ждём за этим столом (или следующим за сидящими).
-              const passFor = model.kind === "free" ? null
+              const passFor = model.kind === "free" || model.kind === "cashier" ? null
                 : [model.main, model.following].find((x) => x && showPassReminder(x, nowMin, isToday)) ?? null;
               const pass: CardPass | null = passFor && {
                 r: passFor,
@@ -181,6 +196,16 @@ export function TablesView() {
                 ordered: passMark.ordered(passFor),
                 busy: passMark.busy(passFor),
                 onToggle: (next) => void passMark.toggle(passFor, next),
+              };
+              // Кальян к приходу: пока не передан — у гостей в теле карточки (и когда сели),
+              // у следующих — за 15 минут до начала.
+              const hookahFor = model.kind === "unclosed" ? null : hookahCardFor(model.main, model.following, nowMin, isToday);
+              const hookah: CardHookah | null = hookahFor && {
+                r: hookahFor,
+                forTime: hookahFor === model.main ? null : formatClock(hookahFor.startMin),
+                handed: hookahMark.handed(hookahFor),
+                busy: hookahMark.busy(hookahFor),
+                onToggle: (next) => void hookahMark.toggle(hookahFor, next),
               };
               const card = (
                 <TableCard
@@ -196,14 +221,18 @@ export function TablesView() {
                   arriving={model.main !== null && arriving.has(model.main.id)}
                   onSeat={() => setSeatId(t.id)}
                   onBook={() => book(t)}
-                  onArrive={(r) => void arrive(r, [t])}
+                  onArrive={(r) => void arrive(r, tablesOf(r, t))}
                   onOpen={(r) => hall.selectReservation(r.id)}
                   onOpenGuest={hall.canViewGuests ? (r) => hall.selectReservation(r.id, "guest") : undefined}
+                  onRowMenu={interactive ? (e, r) => pointer.open(e, menuOf(r, tablesOf(r, t))) : undefined}
                   variant={hall.cardVariant}
                   drag={drag.cardDrag(t, model)}
                   onReopen={() => void reopen(t)}
                   reopening={reopening.has(t.id)}
                   pass={pass}
+                  hookah={hookah}
+                  timezone={hall.day.timezone}
+                  nowMin={nowMin}
                 />
               );
               // Окно посадки открывается у свободного стола сегодня (`onSeat` есть только у него).
@@ -215,18 +244,31 @@ export function TablesView() {
                   key={t.id}
                   table={t}
                   open={interactive && isToday && seatId === t.id}
+                  // Окно с заказом кассы высокое: сбоку от стола ему хватает всей высоты экрана.
+                  side={model.kind === "cashier" ? "right" : "bottom"}
                   onOpenChange={(open) => setSeatId(open ? t.id : null)}
                   style={{ animationDelay: `${Math.min(i, 12) * 30}ms` }}
                   defaultParty={hall.finderOpen ? finder.partySize : Math.min(2, t.maxGuests)}
                   onBook={() => book(t)}
                   onSeated={(result, party, guest) => seated(t, result, party, guest)}
                   // Правая кнопка — те же действия, что на карточке и в мини-карточке резерва.
-                  onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free"
+                  onContextMenu={interactive ? (e) => pointer.open(e, model.kind === "free" || model.kind === "cashier"
                     ? freeTableMenu({ isToday, onSeat: () => setSeatId(t.id), onBook: () => book(t) })
                     : model.kind === "closed"
                       ? (isToday ? [{ label: "Вернуть в работу", icon: <RotateCcw />, onSelect: () => void reopen(t) }] : [])
                       : [
-                        ...(model.main ? menuOf(model.main, [t]) : []),
+                        ...(model.main ? menuOf(model.main, tablesOf(model.main, t)) : []),
+                        // За столом посадка по кассе, а резерв ещё ждут — его действия тоже отсюда.
+                        ...(model.main?.cash?.kind === "walk_in" && model.following?.state === "booked"
+                          ? menuOf(model.following, tablesOf(model.following, t))
+                            .filter((a) => a.label === "Открыть" || a.label === "Пришли" || a.label === "Не пришли")
+                            .map((a, n) => ({ ...a, label: `${a.label}: резерв ${formatClock(model.following!.startMin)}`, separatorBefore: n === 0 }))
+                          : []),
+                        // Стол ждёт резерв, а за ним пусто (или остался незакрытым с прошлого дня) —
+                        // гостей можно посадить. Сидящим число гостей меняют в «Изменить».
+                        ...(isToday && (model.main?.state !== "seated" || model.main.carriedFrom)
+                          ? [{ label: "Разместить", icon: <Armchair />, onSelect: () => setSeatId(t.id), separatorBefore: true }]
+                          : []),
                         // Занятый стол: резерв на потом — в подборе на его время, иначе «Новый резерв».
                         {
                           label: fits?.get(t.id)?.ok ? `Резерв на ${formatClock(finder.startMin)}` : "Новый резерв",
@@ -248,6 +290,7 @@ export function TablesView() {
         </section>
       ))}
       <LateArrivalDialog ask={lateAsk} />
+      {cashierDialog}
       {pointer.element}
       {drag.dialog}
     </div>
@@ -258,6 +301,7 @@ export function TablesView() {
 function SeatAnchor({
   table,
   open,
+  side,
   onOpenChange,
   style,
   defaultParty,
@@ -269,6 +313,7 @@ function SeatAnchor({
 }: {
   table: HallTable;
   open: boolean;
+  side: "bottom" | "right";
   onOpenChange: (open: boolean) => void;
   style: CSSProperties;
   defaultParty: number;
@@ -295,11 +340,12 @@ function SeatAnchor({
         {children}
       </PopoverAnchor>
       <PopoverContent
-        side="bottom"
+        side={side}
         align="center"
         sideOffset={8}
         collisionPadding={12}
-        className="w-[340px] max-w-[calc(100vw-24px)] p-0"
+        // С предупреждениями окно бывает выше места у карточки — тогда прокручивается.
+        className="max-h-[var(--radix-popover-content-available-height)] w-[340px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain p-0"
         // Клик по самой карточке не закрывает окно (иначе оно мигнёт: закрылось и открылось).
         onInteractOutside={(e) => {
           if (anchor.current?.contains(e.target as Node)) e.preventDefault();
@@ -311,7 +357,7 @@ function SeatAnchor({
           // Триггера у окна нет (оно привязано к карточке) — фокус возвращаем сами.
           e.preventDefault();
           if (viaPointer.current) return;
-          const target = opener.current?.isConnected ? opener.current : anchor.current?.querySelector<HTMLElement>('[role="group"], [role="button"]');
+          const target = opener.current?.isConnected ? opener.current : (anchor.current?.querySelector<HTMLElement>("[data-card-hit]") ?? anchor.current?.querySelector<HTMLElement>('[role="group"]'));
           target?.focus();
         }}
       >

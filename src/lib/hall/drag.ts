@@ -15,6 +15,8 @@ import type { HallReservation, HallTable } from "./types.ts";
 /** Чью бронь можно схватить с карточки стола; null — карточка не тащится. */
 export function dragSource<R extends HallReservation>(model: TableCardModel<R>): R | null {
   const r = model.main;
+  // Несколько компаний за столом: непонятно, кого тащат, — пересаживают из мини-карточки.
+  if (model.others.length > 0) return null;
   if (!r || (model.kind !== "seated" && model.kind !== "waiting" && model.kind !== "soon")) return null;
   if (r.state !== "seated" && r.state !== "booked") return null;
   // Гости прошлого дня, которых не закрыли, закрываются в том дне.
@@ -29,7 +31,8 @@ export type DropVerdict<R extends HallReservation = HallReservation> =
    * `deposit` — перенос на VIP-стол или с него: база пересчитает депозит. В обоих
    * случаях бросить можно, но сначала хостес подтверждает.
    */
-  | { ok: true; soon?: R; deposit?: true }
+  /** `shared` — за столом уже сидят или он держит резерв: гостей подсадят после вопроса (499). */
+  | { ok: true; soon?: R; deposit?: true; shared?: true }
   | { ok: false; reason: DropRefusal; busy?: { from: number; to: number; overstay: boolean } };
 
 /**
@@ -60,6 +63,7 @@ export function dropTargets<R extends HallReservation>(
       ok: true,
       ...(soon ? { soon } : {}),
       ...(row.table.isVip !== fromVip ? { deposit: true as const } : {}),
+      ...(row.shared ? { shared: true as const } : {}),
     });
   }
   for (const row of ranking.unfit) {

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import {
   formatPhoneDisplay,
   formatPhonePartial,
+  isForeignPhone,
   normalizePhone,
 } from "@/lib/format/phone";
 
@@ -28,10 +29,17 @@ export interface PhoneInputProps
   value: string;
   /** Receives E.164 (`+7XXXXXXXXXX`) or empty string when cleared. */
   onChange: (e164: string) => void;
+  /** Принимать и номера других стран: набор начинается с «+» и кода страны. */
+  international?: boolean;
+  /**
+   * Отдавать родителю и недописанный номер (как набран), а не "": тогда он не стирается
+   * при уходе из поля, а форма сама отказывает в сохранении (`isPhoneComplete`).
+   */
+  keepIncomplete?: boolean;
 }
 
 export const PhoneInput = React.forwardRef<HTMLInputElement, PhoneInputProps>(
-  ({ value, onChange, onBlur, placeholder, className, ...rest }, ref) => {
+  ({ value, onChange, onBlur, placeholder, className, international, keepIncomplete, ...rest }, ref) => {
     // Display state is derived from `value` but kept locally so partial
     // typing (5 of 10 digits) doesn't cause the parent to round-trip
     // through E.164 (which would erase the trailing digits).
@@ -48,6 +56,15 @@ export const PhoneInput = React.forwardRef<HTMLInputElement, PhoneInputProps>(
 
     const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
       const raw = e.target.value;
+      // Буквы и подписи из вставленного текста («тел: +992…») не мешают увидеть «+».
+      const compact = raw.replace(/[^\d+]/g, "");
+      if (international && (compact === "+" || isForeignPhone(compact))) {
+        const digits = raw.replace(/\D+/g, "").slice(0, 15);
+        const next = `+${digits}`;
+        setDisplay(next);
+        onChange(digits.length >= 8 || (keepIncomplete && digits) ? next : "");
+        return;
+      }
       const partial = formatPhonePartial(raw);
       // Backspace через всю маску: пользователь стирает посимвольно и
       // доходит до состояния `+7 ` (всё subscriber-digits уже удалены).
@@ -62,7 +79,8 @@ export const PhoneInput = React.forwardRef<HTMLInputElement, PhoneInputProps>(
       }
       setDisplay(partial);
       const e164 = normalizePhone(partial);
-      onChange(e164 ?? "");
+      // Меньше двух цифр — это только «+7» от маски, а не номер.
+      onChange(e164 ?? (keepIncomplete && /\d\D*\d/.test(partial) ? partial : ""));
     };
 
     const handleBlur = (e: React.FocusEvent<HTMLInputElement>) => {

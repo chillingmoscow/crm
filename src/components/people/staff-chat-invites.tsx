@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Send } from "lucide-react";
+import { Send, UserMinus } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { TELEGRAM_ID_HINT } from "@/lib/people/telegram-id";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
-import { ProfileSection } from "@/components/shared/profile-section";
 import { unwrapAction } from "@/lib/actions/result";
 import { countRu } from "@/lib/format/plural";
-import { reissueStaffChatInvites } from "@/app/(dashboard)/people/staff/chat-invites-actions";
+import { reissueStaffChatInvites, removeStaffFromChats } from "@/app/(dashboard)/people/staff/chat-invites-actions";
 
 export type StaffChatInvitesState = {
   /** Когда бот прислал действующие ссылки; null — ссылок нет. */
@@ -21,7 +23,8 @@ export type StaffChatInvitesState = {
 };
 
 /**
- * Приглашения в Telegram-чаты должности в карточке сотрудника. Ссылки
+ * Приглашения в Telegram-чаты должности: кнопки рядом с полем Telegram ID
+ * (оно приходит в `children`) и состояние ссылок под ним. Ссылки
  * одноразовые: если сотрудник не успел вступить или ссылку открыл кто-то
  * другой, отсюда старые ссылки отзываются, а бот присылает новые в чат
  * приглашений — их пересылают сотруднику.
@@ -31,16 +34,40 @@ export function StaffChatInvites({
   name,
   state,
   timezone,
+  telegramId = null,
+  children,
 }: {
+  /** Поле Telegram ID. */
+  children: ReactNode;
   userId: string;
   name: string;
   state: StaffChatInvitesState;
   timezone: string;
+  /** Telegram ID из карточки — подсказка для «Убрать из чатов». */
+  telegramId?: string | null;
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeId, setRemoveId] = useState("");
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const remove = async () => {
+    setRemoveBusy(true);
+    setRemoveError(null);
+    try {
+      unwrapAction(await removeStaffFromChats(userId, removeId));
+      setRemoving(false);
+      toast.success("Аккаунт убран из чатов организации");
+      router.refresh();
+    } catch (e) {
+      setRemoveError(e instanceof Error ? e.message : "Не удалось убрать из чатов");
+    } finally {
+      setRemoveBusy(false);
+    }
+  };
   const sent = state.sentAt
     ? new Intl.DateTimeFormat("ru-RU", {
         day: "numeric",
@@ -76,12 +103,23 @@ export function StaffChatInvites({
   };
 
   return (
-    <ProfileSection
-      title="Чаты Telegram"
-      actions={
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap gap-2">
+        <div className="min-w-[200px] flex-1">{children}</div>
         <Button
           type="button"
-          size="sm"
+          variant="outline"
+          onClick={() => {
+            setRemoveError(null);
+            setRemoveId(telegramId ?? "");
+            setRemoving(true);
+          }}
+        >
+          <UserMinus />
+          Убрать из чатов
+        </Button>
+        <Button
+          type="button"
           variant="outline"
           disabled={state.queued}
           onClick={() => {
@@ -92,9 +130,29 @@ export function StaffChatInvites({
           <Send />
           {sent ? "Отправить новые" : "Пригласить в чаты"}
         </Button>
-      }
-    >
-      <p className="text-sm text-muted-foreground">{status}</p>
+      </div>
+      <p className="text-xs text-muted-foreground">{status}</p>
+      <ConfirmDialog
+        icon={UserMinus}
+        tone="destructive"
+        open={removing}
+        onOpenChange={(open) => {
+          if (!removeBusy) setRemoving(open);
+        }}
+        title="Убрать из чатов Telegram?"
+        description={`Сотрудник: ${name}. Бот исключит этот аккаунт из всех чатов организации и отзовёт выданные ссылки. Если у сотрудника сменился Telegram, впишите прежний ID — после этого нажмите «Отправить новые», и приглашения придут для нового аккаунта.`}
+        confirmLabel="Убрать из чатов"
+        pendingLabel="Убираем…"
+        busy={removeBusy}
+        error={removeError}
+        onConfirm={() => void remove()}
+      >
+        <div className="space-y-1.5">
+          <Label htmlFor="remove-telegram-id">Telegram ID, который убрать</Label>
+          <Input id="remove-telegram-id" inputMode="numeric" value={removeId} onChange={(e) => setRemoveId(e.target.value)} />
+          <p className="text-xs text-muted-foreground">{TELEGRAM_ID_HINT}</p>
+        </div>
+      </ConfirmDialog>
       <ConfirmDialog
         icon={Send}
         open={confirming}
@@ -113,6 +171,6 @@ export function StaffChatInvites({
         error={error}
         onConfirm={() => void reissue()}
       />
-    </ProfileSection>
+    </div>
   );
 }

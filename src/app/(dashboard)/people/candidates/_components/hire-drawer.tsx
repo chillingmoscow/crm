@@ -5,6 +5,7 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { DrawerSection } from "@/components/ui/drawer-blocks";
+import { TELEGRAM_ID_HINT, telegramIdError } from "@/lib/people/telegram-id";
 import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import {
   getCandidateOptions,
 } from "../actions";
 import { Field, FieldSelect, dateLabel } from "./fields";
+import { ruleLines, splitFullName } from "@/lib/candidates/hire-display";
 import { GENDER_OPTIONS, isGender } from "@/lib/people/gender";
 import { unwrapAction } from "@/lib/actions/result";
 import { celebrate } from "@/lib/celebrate";
@@ -38,10 +40,10 @@ export function HireDrawer({
     old = detail.hire?.state === "reserved" ? detail.hire.input : null;
   const [options, setOptions] = useState(initialOptions),
     [first, setFirst] = useState(
-      String(old?.first_name ?? c.full_name.split(/\s+/)[0] ?? ""),
+      String(old?.first_name ?? splitFullName(c.full_name).first),
     ),
     [last, setLast] = useState(
-      String(old?.last_name ?? c.full_name.split(/\s+/).slice(1).join(" ")),
+      String(old?.last_name ?? splitFullName(c.full_name).last),
     ),
     [venue, setVenue] = useState(
       String(
@@ -61,9 +63,11 @@ export function HireDrawer({
           new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Moscow" }),
       ),
     ),
-    [existing, setExisting] = useState(String(old?.existing_user_id ?? "")),
+    [telegramId, setTelegramId] = useState(String(old?.telegram_id ?? "")),
     [busy, start] = useTransition(),
     [showRole, setShowRole] = useState(false);
+  // Продолжение найма, начатого раньше с привязкой к сотруднику; новую привязку не создаём.
+  const existing = String(old?.existing_user_id ?? "");
   const [roleName, setRoleName] = useState(""),
     [copyRole, setCopyRole] = useState(""),
     [qrRole, setQrRole] = useState(""),
@@ -125,7 +129,7 @@ export function HireDrawer({
             role_id: role,
             first_name: first,
             last_name: last,
-            ...(existing ? {} : { gender }),
+            ...(existing ? {} : { gender, telegram_id: telegramId }),
             employment_date: date,
             existing_user_id: existing || null,
             attendance_source: "quickresto",
@@ -186,6 +190,7 @@ export function HireDrawer({
               // Продолжение найма, начатого до обязательного пола, идёт
               // с сохранённым входом — пол там может быть пустым.
               (!existing && !locked && !isGender(gender)) ||
+              (!existing && !locked && telegramIdError(telegramId, true) !== null) ||
               showRole
             }
             onClick={hire}
@@ -234,7 +239,6 @@ export function HireDrawer({
         onChange={(id) => {
           setVenue(id);
           setRole("");
-          setExisting("");
           setShowRole(false);
         }}
         options={[
@@ -275,6 +279,23 @@ export function HireDrawer({
           </button>
         ) : null}
       </div>
+      {existing ? null : (
+        <div className="space-y-1">
+          <Field label="Telegram ID" required={!locked}>
+            <Input
+              inputMode="numeric"
+              autoComplete="off"
+              placeholder="123456789"
+              value={telegramId}
+              disabled={busy || locked}
+              onChange={(e) => setTelegramId(e.target.value.replace(/\s+/g, ""))}
+            />
+          </Field>
+          <p className="text-xs text-muted-foreground">
+            {(telegramId && telegramIdError(telegramId, false)) || TELEGRAM_ID_HINT}
+          </p>
+        </div>
+      )}
       <Field label="Дата трудоустройства" required>
         <DatePicker
           value={date}
@@ -286,10 +307,18 @@ export function HireDrawer({
         <DrawerSection title="Условия должности">
           {rule ? (
             <div className="space-y-1 text-sm">
-              <p>
-                <span className="text-muted-foreground">Оклад: </span>
-                <Money value={Number(rule.monthly_amount)} fraction="auto" />
-              </p>
+              {Number(rule.monthly_amount) > 0 ? (
+                <p>
+                  <span className="text-muted-foreground">Оклад: </span>
+                  <Money value={Number(rule.monthly_amount)} fraction="auto" />
+                </p>
+              ) : null}
+              {ruleLines(rule).map((line) => (
+                <p key={line.label}>
+                  <span className="text-muted-foreground">{line.label}: </span>
+                  {line.value}
+                </p>
+              ))}
               <p className="text-xs text-muted-foreground">
                 Действуют с {dateLabel(rule.valid_from)} · Смены по отметкам
                 Quick Resto ·{" "}
@@ -398,31 +427,6 @@ export function HireDrawer({
             Условия создаются с первого числа месяца трудоустройства. Подробные
             условия и права можно изменить в карточке должности.
           </p>
-        </DrawerSection>
-      ) : null}
-      {!locked && !showRole ? (
-        <DrawerSection title="Сотрудник в Sheerly">
-          <FieldSelect
-            label="Если сотрудник уже есть в Sheerly"
-            value={existing}
-            onChange={(id) => {
-              setExisting(id);
-              const member = options.staff.find(
-                (m) => m.id === id && m.venue_id === venue,
-              );
-              if (member) {
-                setRole(member.role_id);
-                setFirst(member.name.split(/\s+/)[0]);
-                setLast(member.name.split(/\s+/).slice(1).join(" "));
-              }
-            }}
-            options={[
-              { value: "", label: "Создать нового сотрудника" },
-              ...options.staff
-                .filter((m) => m.venue_id === venue)
-                .map((m) => ({ value: m.id, label: m.name })),
-            ]}
-          />
         </DrawerSection>
       ) : null}
       {!options.venues.some((v) => v.can_hire) ? (

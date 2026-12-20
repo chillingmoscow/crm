@@ -53,3 +53,20 @@ export function sinceLabel(date: string): string | null {
   };
   return `с ${genitive[month] ?? month} ${t.getUTCFullYear()}`;
 }
+
+/**
+ * Источники гостя для строк «Источник» — по одной строке на источник и дату карточки в нём.
+ * Страницы одного кластера Notion приходят с одной датой (датой первой страницы), поэтому
+ * сворачиваются в одну строку; `pages` — сколько их. Порядок — как пришли.
+ */
+export function originGroups<S extends string>(
+  origins: { source: S; createdAt: string | null }[],
+): { source: S; createdAt: string | null; pages: number }[] {
+  const out: { source: S; createdAt: string | null; pages: number }[] = [];
+  for (const o of origins) {
+    const same = out.find((g) => g.source === o.source && g.createdAt === o.createdAt);
+    if (same) same.pages += 1;
+    else out.push({ source: o.source, createdAt: o.createdAt, pages: 1 });
+  }
+  return out;
+}

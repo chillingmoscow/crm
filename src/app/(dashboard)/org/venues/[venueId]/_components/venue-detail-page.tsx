@@ -29,11 +29,13 @@ import { PayrollSettings } from "@/app/(dashboard)/people/payroll/_components/pa
 import { restoreVenue, type VenueArchiveImpact } from "../../actions";
 import { RecountThresholdsSection } from "./recount-thresholds-section";
 import { StockSettingsTab } from "./stock-settings-tab";
+import { StockActsSettings } from "./stock-acts-settings";
 import { VenueDangerZone } from "./venue-danger-zone";
 import { VenueTablesTab, type VenueHallRow, type VenueTableRow } from "./venue-tables-tab";
 import { VenueMainSections } from "./venue-main-sections";
 import { WorkstationsTab } from "./workstations-tab";
 import type { WorkstationRow } from "../workstation-read";
+import type { HomeBlockSetting } from "@/lib/workstation/home-blocks";
 
 export type VenueDetail = {
   id: string;
@@ -89,7 +91,7 @@ export function VenueDetailPage({
   /** «Оплата труда» — по праву настройки зарплаты, а не продаж. */
   canConfigurePayroll: boolean;
   /** Список станций; null — вкладка недоступна (нет права в этом заведении). */
-  workstations: { rows: WorkstationRow[] | null } | null;
+  workstations: { rows: WorkstationRow[] | null; homeBlocks: HomeBlockSetting[] | null; checkInSound: boolean | null } | null;
   halls: VenueHallRow[];
   tables: VenueTableRow[];
   archiveImpact: VenueArchiveImpact;
@@ -330,12 +332,19 @@ export function VenueDetailPage({
                   currency={venue.currency}
                 />
                 <StockSettingsTab key={venue.id} venueId={venue.id} />
+                {canManageTables && <StockActsSettings key={`acts:${venue.id}`} venueId={venue.id} canEdit={!readOnly} />}
               </TabsContent>
             )}
 
             {available.workstations && workstations && kept("workstations") && (
               <TabsContent value="workstations" forceMount className="data-[state=inactive]:hidden">
-                <WorkstationsTab venueId={venue.id} timezone={venue.timezone} initialStations={workstations.rows} />
+                <WorkstationsTab
+                  venueId={venue.id}
+                  timezone={venue.timezone}
+                  initialStations={workstations.rows}
+                  initialHomeBlocks={workstations.homeBlocks}
+                  initialCheckInSound={workstations.checkInSound}
+                />
               </TabsContent>
             )}
 

@@ -136,6 +136,11 @@ export function ConfirmDialog({
     >
       <DialogContent
         hideClose
+        onEscapeKeyDown={(event) => {
+          // Esc закрыл раскрытый список поля (время в «Закрыть стол?») — окно остаётся.
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest('[role="combobox"][aria-expanded="true"]')) event.preventDefault();
+        }}
         onKeyDown={(event) => {
           if (!isConfirmHotkey(hotkeyEventFrom(event))) return;
           if (hotkeyFromPopup(event.target as HTMLElement)) return;

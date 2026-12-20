@@ -56,7 +56,21 @@ interface KbNotificationRowProps {
 }
 
 const ROW_ACTION_BTN =
-  "inline-flex items-center justify-center size-7 rounded-md bg-background text-muted-foreground hover:bg-accent hover:text-foreground border border-border/60";
+  "touch-target inline-flex items-center justify-center size-7 rounded-md bg-background text-muted-foreground hover:bg-accent hover:text-foreground border border-border/60";
+
+/**
+ * Действия строки. С мышью — Notion-паттерн: на наведении кнопки встают на
+ * место даты. На сенсорном экране наведения нет, а прозрачные кнопки поверх
+ * даты всё равно ловили нажатие (тап по времени молча отправлял уведомление
+ * в архив), поэтому там кнопки видны всегда и стоят под датой. Промежуток
+ * 8px — под зону нажатия `touch-target` у кнопок 28px.
+ */
+const ROW_ACTIONS_HOVER =
+  "[@media(pointer:fine)]:absolute [@media(pointer:fine)]:right-0 [@media(pointer:fine)]:top-0 [@media(pointer:fine)]:gap-1 [@media(pointer:fine)]:opacity-0 [@media(pointer:fine)]:group-hover:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100";
+const ROW_ACTIONS_BASE = "mt-2 flex items-center justify-end gap-2 transition-opacity [@media(pointer:fine)]:mt-0";
+/** Дата уступает место кнопкам только там, где кнопки поверх неё (мышь). */
+const ROW_DATE_HIDE_ON_HOVER =
+  "[@media(pointer:fine)]:group-hover:opacity-0 [@media(pointer:fine)]:group-focus-visible:opacity-0 [@media(pointer:fine)]:group-has-[:focus-visible]:opacity-0";
 
 export function KbNotificationRow({
   notification,
@@ -150,12 +164,13 @@ export function KbNotificationRow({
       </div>
 
       {/* Правая колонка: дата + dot непрочитанного. На hover дата
-          сменяется кнопками действий (Notion-паттерн). */}
+          сменяется кнопками действий (Notion-паттерн), на сенсорном
+          экране кнопки стоят под датой (ROW_ACTIONS_HOVER). */}
       <div className="relative shrink-0 self-start pt-0.5">
         <div
           className={cn(
-            "flex items-center gap-1.5 transition-opacity",
-            hasHoverActions && "group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0",
+            "flex items-center justify-end gap-1.5 transition-opacity",
+            hasHoverActions && ROW_DATE_HIDE_ON_HOVER,
           )}
         >
           <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
@@ -170,7 +185,7 @@ export function KbNotificationRow({
         </div>
 
         {hasHoverActions && (
-          <div className="absolute right-0 top-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 transition-opacity">
+          <div className={cn(ROW_ACTIONS_BASE, ROW_ACTIONS_HOVER)}>
             {showMarkRead && (
               <IconTooltip label="Отметить прочитанным">
                 <button
@@ -388,11 +403,11 @@ export function NotificationStackRow({
       <div className="relative shrink-0 self-start pt-0.5">
         <div
           className={cn(
-            "flex items-center gap-1.5 transition-opacity",
-            hasHoverActions && "group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0",
-            // Раскрытая стопка держит действия на виду: на телефоне
-            // наведения нет, а «Прочитать» нужен и там.
-            hasHoverActions && open && "opacity-0",
+            "flex items-center justify-end gap-1.5 transition-opacity",
+            hasHoverActions && ROW_DATE_HIDE_ON_HOVER,
+            // Раскрытая стопка держит действия на виду и с мышью. На
+            // сенсорном экране они и так под датой — дату не прячем.
+            hasHoverActions && open && "[@media(pointer:fine)]:opacity-0",
           )}
         >
           <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
@@ -405,8 +420,9 @@ export function NotificationStackRow({
         {hasHoverActions && (
           <div
             className={cn(
-              "absolute right-0 top-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 group-has-[:focus-visible]:opacity-100 transition-opacity",
-              open && "opacity-100",
+              ROW_ACTIONS_BASE,
+              ROW_ACTIONS_HOVER,
+              open && "[@media(pointer:fine)]:opacity-100",
             )}
           >
             {showMarkRead && (

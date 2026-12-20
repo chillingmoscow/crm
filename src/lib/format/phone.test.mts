@@ -5,6 +5,8 @@ import {
   normalizePhone,
   formatPhoneDisplay,
   formatPhonePartial,
+  isForeignPhone,
+  isPhoneComplete,
 } from "./phone.ts";
 
 test("normalizePhone: 8XXXXXXXXXX → +7XXXXXXXXXX", () => {
@@ -83,4 +85,19 @@ test("round-trip: normalize → format → normalize стабильно", () => 
   const display = formatPhoneDisplay(e164!);
   assert.equal(display, "+7 (925) 447-99-34");
   assert.equal(normalizePhone(display), "+79254479934");
+});
+
+test("иностранный номер: не переписывается в российскую маску", () => {
+  assert.equal(formatPhoneDisplay("+3721234567"), "+3721234567");
+  assert.equal(isForeignPhone("+992 90 123 45 67"), true);
+  assert.equal(isForeignPhone("+7 (925) 447-99-34"), false);
+  assert.equal(isForeignPhone("89254479934"), false);
+});
+
+test("isPhoneComplete: пусто и целый номер — да, обрывок — нет", () => {
+  assert.equal(isPhoneComplete(""), true);
+  assert.equal(isPhoneComplete("+79254479934"), true);
+  assert.equal(isPhoneComplete("+992901234567"), true);
+  assert.equal(isPhoneComplete("+7 (925) 44"), false);
+  assert.equal(isPhoneComplete("+99290"), false);
 });

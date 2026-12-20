@@ -3,12 +3,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { CheckInGreeting, GREETING_MS } from "@/components/shared/workstation/check-in-greeting";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useWorkstationHeartbeat } from "@/components/shared/workstation/use-workstation-heartbeat";
+import { celebrate } from "@/lib/celebrate";
 import { cn } from "@/lib/utils";
 import { writeArrival } from "@/lib/workstation/arrival";
+import { clearOfflineData } from "@/lib/workstation/offline-store";
+import { clearStationPages } from "@/lib/workstation/station-sw";
+import { clearDeployDrafts } from "@/lib/deploy/client";
+import { checkInTone, playCheckInTone, unlockCheckInSound } from "@/lib/workstation/check-in-sound";
+import {
+  checkInGreeting,
+  phraseSet,
+  pickCheckInPhrase,
+  type CheckInGreeting as Greeting,
+  type CheckInResult,
+} from "@/lib/workstation/check-in-text";
 import { pickGreeting, tidyPhrase } from "@/lib/workstation/greetings";
-import { endStaleSession, loginWithPin, type StationPerson } from "../actions";
-import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, type EntryPhase } from "./entry-greeting";
+import { markNewsDue } from "@/lib/workstation/news-flag";
+import { STATION_HOME } from "@/lib/workstation/station-paths";
+import { endStaleSession, loginWithPin, type StationLogin, type StationPerson } from "../actions";
+import { AVATAR_LIFT, AVATAR_SIZE, EntryGreeting, entryHello, type EntryPhase } from "./entry-greeting";
 import { PIN_LENGTH, PinDots, PinKeypad } from "./pin-pad";
 import { StationScreen, StationSubtitle, StationTitle } from "./station-top";
 import { useRefState } from "./use-ref-state";
@@ -16,7 +32,6 @@ import styles from "./workstation.module.css";
 
 const STALE_FAILED = "Не удалось завершить прежний вход. Обновите страницу";
 const LAST_GREETING_KEY = "ws_last_greeting";
-const HALL = "/crm/hall";
 
 /** Пауза после четвёртой цифры до ответа на экране (как в макете). */
 const SUBMIT_PAUSE_MS = 250;
@@ -54,7 +69,7 @@ function saveLastGreeting(phrase: string): void {
  * 3×4 и ввод с физической клавиатуры. После четвёртой цифры — `loginWithPin`;
  * отказ — точки краснеют, встряхиваются, текст с сервера. Успех — анимация
  * входа по макету: точки слетаются → одна вырастает в аватар → «Доброй
- * смены, <имя>!» по буквам, фраза, полоска → «Резервы» (клик, Enter — сразу).
+ * смены, <имя>!» по буквам, фраза, полоска → «Главная» (клик, Enter — сразу).
  */
 export function PinScreen({
   top,
@@ -68,6 +83,16 @@ export function PinScreen({
 }) {
   const router = useRouter();
   useWorkstationHeartbeat();
+
+  // Экран ПИНа без открытого входа: сохранённое для просмотра без интернета
+  // (страницы и снимки прошлого входа) стереть — следующий войдёт с чистого листа.
+  const signedInAtMount = useRef(signedIn);
+  useEffect(() => {
+    if (signedInAtMount.current) return;
+    void clearOfflineData();
+    void clearStationPages();
+    clearDeployDrafts();
+  }, []);
 
   const [pin, pinRef, setPin] = useRefState("");
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +109,8 @@ export function PinScreen({
   const [leaving, setLeaving] = useState(false);
   const [person, setPerson] = useState<StationPerson | null>(null);
   const [phrase, setPhrase] = useState("");
+  // Доступа к станции нет, приход отмечен: приветствие вместо входа (станция остаётся на экране ПИНа).
+  const [marked, setMarked] = useState<{ data: CheckInResult; greeting: Greeting } | null>(null);
   const [gather, setGather] = useState<{ x: number; y: number }[] | null>(null);
 
   const dotsRef = useRef<HTMLDivElement>(null);
@@ -103,6 +130,8 @@ export function PinScreen({
     timers.current.forEach((t) => window.clearTimeout(t));
     timers.current = [];
   }, []);
+  // Звук браузер разрешает только после нажатия: будим его на вводе ПИНа (фанфары в день рождения).
+  useEffect(() => unlockCheckInSound(), []);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -134,12 +163,12 @@ export function PinScreen({
   }, [stale, setReady]);
 
   // Вход открыт, а приветствия нет (страницу перерисовали вне нашего входа) —
-  // здесь делать нечего, уходим в «Резервы».
+  // здесь делать нечего, уходим на «Главную».
   useEffect(() => {
-    if (signedIn && phaseRef.current === "input" && !busyRef.current) router.replace(HALL);
+    if (signedIn && phaseRef.current === "input" && !busyRef.current) router.replace(STATION_HOME);
   }, [signedIn, phaseRef, busyRef, router]);
 
-  /** Уход в «Резервы» (по таймеру, клику, Enter). */
+  /** Уход на «Главную» (по таймеру, клику, Enter). */
   const leave = useCallback(() => setLeaving(true), []);
 
   // Где сейчас аватар — для «прилёта в меню», затем переход.
@@ -161,7 +190,7 @@ export function PinScreen({
         at: Date.now(),
       });
     }
-    router.replace(HALL);
+    router.replace(STATION_HOME);
   }, [leaving, person, router, clearTimers]);
 
   /** Успешный вход: анимация по шагам макета. */
@@ -171,11 +200,20 @@ export function PinScreen({
       saveLastGreeting(next);
       setPerson(who);
       setPhrase(next);
-      router.prefetch(HALL);
+      router.prefetch(STATION_HOME);
       if (who.avatarUrl) new Image().src = who.avatarUrl;
 
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      // День рождения: конфетти на весь экран (без них при reduced-motion — `celebrate`
+      // проверяет сам) и фанфары, если в заведении включён звук отметки.
+      const greet = () => {
         setPhase("greet");
+        if (!who.birthday) return;
+        void celebrate();
+        if (who.sound) playCheckInTone("birthday");
+      };
+
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        greet();
         later(REDUCED_HOLD_MS, leave);
         return;
       }
@@ -197,29 +235,52 @@ export function PinScreen({
       // 2. Сливаются в одну, она вырастает. 3. Аватар и кольцо. 4. Подъём и приветствие.
       later(AT_MERGE, () => setPhase("merge"));
       later(AT_AVATAR, () => setPhase("avatar"));
-      later(AT_GREET, () => setPhase("greet"));
+      later(AT_GREET, greet);
       later(AT_LEAVE, leave);
     },
     [later, leave, router, setPhase],
+  );
+
+  const closeMarked = useCallback(() => {
+    clearTimers();
+    setMarked(null);
+    setPin("");
+    setBusy(false);
+  }, [clearTimers, setPin, setBusy]);
+
+  /** Приход отмечен без входа в станцию: приветствие на 4 с (или нажатие), затем снова ввод ПИНа. */
+  const showMarked = useCallback(
+    (data: CheckInResult & { sound: boolean }) => {
+      const phrase = pickCheckInPhrase(data.gender, phraseSet(data), readLastGreeting());
+      if (data.status === "marked") saveLastGreeting(phrase);
+      setMarked({ data, greeting: checkInGreeting(data, phrase) });
+      if (data.sound) playCheckInTone(checkInTone(data));
+      later(GREETING_MS, closeMarked);
+    },
+    [later, closeMarked],
   );
 
   const submit = useCallback(
     async (value: string) => {
       setBusy(true);
       const started = Date.now();
-      let outcome: { ok: true; person: StationPerson } | { ok: false; error: string };
+      let outcome: { ok: true; login: StationLogin } | { ok: false; error: string };
       try {
         const result = await loginWithPin(value);
-        outcome = result.ok ? { ok: true, person: result.data } : { ok: false, error: result.error };
+        outcome = result.ok ? { ok: true, login: result.data } : { ok: false, error: result.error };
       } catch {
         outcome = { ok: false, error: "Не удалось войти по ПИНу. Проверьте соединение" };
       }
+      const final = outcome;
       later(Math.max(0, SUBMIT_PAUSE_MS - (Date.now() - started)), () => {
-        if (outcome.ok) {
-          enter(outcome.person);
+        if (final.ok) {
+          if (final.login.kind === "login") {
+            markNewsDue();
+            enter(final.login.person);
+          } else showMarked(final.login.result);
           return;
         }
-        setError(outcome.error);
+        setError(final.error);
         setShake(true);
         later(SHAKE_MS, () => {
           setShake(false);
@@ -228,7 +289,7 @@ export function PinScreen({
         });
       });
     },
-    [enter, later, setBusy, setPin],
+    [enter, later, setBusy, setPin, showMarked],
   );
 
   const press = useCallback(
@@ -285,7 +346,7 @@ export function PinScreen({
       </p>
       <p aria-live="polite" className="sr-only">
         {phase === "greet" && person
-          ? `${person.firstName ? `Доброй смены, ${person.firstName}!` : "Доброй смены!"} ${phrase}`
+          ? `${entryHello(person)} ${phrase}`
           : ""}
       </p>
       <div className="flex flex-col items-center" aria-hidden={entering || undefined}>
@@ -313,10 +374,15 @@ export function PinScreen({
           onKey={press}
         />
       </div>
+      <Dialog open={marked !== null} onOpenChange={(open) => !open && closeMarked()}>
+        <DialogContent>
+          {marked && <CheckInGreeting result={marked.data} greeting={marked.greeting} onClose={closeMarked} />}
+        </DialogContent>
+      </Dialog>
       {person && greeting && (
         <EntryGreeting phase={phase} leaving={leaving} person={person} phrase={phrase} />
       )}
-      {/* Клик в любом месте во время приветствия — сразу в «Резервы». */}
+      {/* Клик в любом месте во время приветствия — сразу на «Главную». */}
       {greeting && (
         <button
           type="button"

@@ -1,79 +1,323 @@
 "use client";
-import type { ReactNode } from "react";
-import { ChefHat, Lock, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Lock, Trash2, X } from "lucide-react";
 import { ProfileSection } from "@/components/shared/profile-section";
-import { EmptyState } from "@/components/ui/empty-state";
+import { useConfirm } from "@/components/shared/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { formatRub } from "@/components/shared/money";
+import { pluralRu } from "@/lib/format/plural";
+import { NOTION_SHOWN_KEYS } from "@/lib/guests/types";
+import type { GuestBotProfile } from "@/lib/guests/bot-profile";
+import {
+  portraitCheckTrend,
+  portraitHiddenNotionKeys,
+  portraitShareText,
+  portraitTableText,
+  portraitUsualTime,
+  portraitVisitTrend,
+  type GuestPortrait,
+} from "@/lib/guests/portrait";
 import type { GuestVisitSummary, GuestVisits } from "@/lib/guests/visits";
+import { GuestBotBlock } from "./guest-bot-block";
+import { Chips, Row } from "./pref-rows";
 
 /**
- * Вкладка «Предпочтения»: что гость любит заказывать. Сейчас — то, что уже
- * собирается из резервов (кальян, приставка и VIP, пожелания). Любимые позиции
- * и категории дадут чеки Quick Resto, миксы и крепость — Telegram-бот; пока их
- * нет, на их месте — тихая плашка «появится», а не пустые поля.
+ * Вкладка «Предпочтения»: что гость любит заказывать и во что играет. «Игры» —
+ * поля анкеты (правка через общую форму и полосу «Сохранить»). «Визиты» и «Заказы» — портрет
+ * по чекам Quick Resto и резервам (когда приходит, за какими столами сидит; что обычно
+ * заказывает, какие категории любит); его видит каждый, кто видит гостя, суммы — с правом
+ * на подробности. Ниже — «Из бота» (крепость, вкусы, миксы с оценками и избранное из
+ * Telegram-бота, с правом на подробности) и кальян из резервов.
+ * Пожелания к столу (приставка, VIP, «просили в резервах») — в подробностях каждого визита. Отметки «Из Notion» — временные, со
+ * страниц прежней базы: только чтение, но устаревшее значение или строку можно убрать
+ * (с правом менять гостей; блока нет, если пусто). Показываются только «Любимые зоны» и
+ * «Время посещения» (`NOTION_SHOWN_KEYS`; кальянные отметки Notion не показываются — кальян из
+ * бота); зоны скрываются, как только в портрете есть столы, время — как только есть «Обычно
+ * приходит» (решение R3).
  */
 
-function Chips({ items }: { items: string[] }) {
+/**
+ * Портрет двумя блоками: «Визиты» (когда приходит, любимые столы, визитов за год, средний
+ * чек) и «Заказы» (что обычно заказывает, что любит). Строка — только если в ней есть что
+ * показать. Визитов с чеками за год нет — вместо позиций одна тихая строка.
+ */
+function PortraitSection({
+  portrait,
+  error,
+  canDetails,
+  visits12m,
+}: {
+  portrait: GuestPortrait | null;
+  error: string | null;
+  canDetails: boolean;
+  /** Визитов за 12 месяцев из метрик гостя (все источники, как статус); нет — из портрета. */
+  visits12m: number | null;
+}) {
+  const quiet = (t: string) => <p className="text-sm text-muted-foreground">{t}</p>;
+  if (error || !portrait)
+    return (
+      <ProfileSection title="Визиты" description="По чекам и резервам этого заведения">
+        {quiet("Не удалось загрузить привычки гостя. Обновите страницу")}
+      </ProfileSection>
+    );
+  const usual = portraitUsualTime(portrait);
+  const year = visits12m ?? portrait.visits12m;
+  const tastes = portrait.items.length > 0 || portrait.loves.length > 0;
+  const m = portrait.metrics;
+  // Тренды — по метрикам гостя: визиты — правило «Ходит реже» заведения, чек — ±20% к году.
+  const visitTrend = portraitVisitTrend(m);
+  const checkTrend = canDetails ? portraitCheckTrend(m) : null;
+  // Тренд — словами и числами на виду (подсказки на телефоне нет): с чем сравнивали и что вышло.
+  const trendNote = (text: string) => <span className="text-[13px] text-muted-foreground">{text}</span>;
+  // Средний чек и база его сравнения — из одного источника (метрики гостя); нет — из портрета.
+  const avgCheck = m?.avgCheck12m ?? portrait.avgCheck12m;
+  const days = m?.trendDays ?? 90;
+  const checkShift =
+    checkTrend && m?.avgCheck12m && m.avgCheck90d != null
+      ? Math.round((Math.abs(m.avgCheck90d - m.avgCheck12m) / m.avgCheck12m) * 100)
+      : null;
+  const visitRows = [
+    ...(usual
+      ? [
+          <Row key="usual" label="Обычно приходит">
+            <span className="text-sm">{usual.replace(/^обычно /, "")}</span>
+          </Row>,
+        ]
+      : []),
+    ...(portrait.tables.length > 0
+      ? [
+          <Row key="tables" label="Любимые столы">
+            <Chips items={portrait.tables.map(portraitTableText)} />
+          </Row>,
+        ]
+      : []),
+    ...(year > 0
+      ? [
+          <Row key="year" label="Визитов за год">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-sm tabular-nums">{year}</span>
+              {visitTrend &&
+                m &&
+                trendNote(
+                  `${visitTrend === "less" ? "реже" : "чаще"}, чем раньше: за последние ${days} ${pluralRu(days, "день", "дня", "дней")} — ${m.visits90d ?? 0}, за предыдущие ${days} — ${m.visitsPrev90d ?? 0}`,
+                )}
+            </span>
+          </Row>,
+        ]
+      : []),
+    ...(canDetails && avgCheck != null
+      ? [
+          <Row key="check" label="Средний чек за год">
+            <span className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-sm tabular-nums">{formatRub(avgCheck)}</span>
+              {checkTrend &&
+                m?.avgCheck90d != null &&
+                checkShift != null &&
+                trendNote(
+                  `за последние 90 дней — ${formatRub(m.avgCheck90d)}, на ${checkShift}% ${checkTrend === "up" ? "выше" : "ниже"}`,
+                )}
+            </span>
+          </Row>,
+        ]
+      : []),
+  ];
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {items.map((x) => (
-        <span key={x} className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 text-[13px]">
-          {x}
-        </span>
-      ))}
-    </div>
+    <>
+      <ProfileSection title="Визиты" description="Когда приходит и как часто, по чекам и резервам этого заведения">
+        {visitRows.length > 0 ? (
+          <div className="flex flex-col gap-4">{visitRows}</div>
+        ) : (
+          quiet("Стол и время прихода ещё дочитываются из Quick Resto")
+        )}
+      </ProfileSection>
+      <ProfileSection title="Заказы" description="Что гость берёт по чекам этого заведения">
+        {tastes ? (
+          <div className="flex flex-col gap-4">
+            {portrait.items.length > 0 && (
+              <Row label="Обычно заказывает">
+                <ul className="flex flex-col gap-1.5 text-sm">
+                  {portrait.items.map((i) => (
+                    <li key={i.name} className="flex flex-wrap items-baseline gap-x-2">
+                      <span>{i.name}</span>
+                      <span className="text-[13px] text-muted-foreground">{portraitShareText(i.share)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Row>
+            )}
+            {portrait.loves.length > 0 && (
+              <Row label="Любит">
+                <Chips items={portrait.loves.map((l) => l.name)} />
+              </Row>
+            )}
+          </div>
+        ) : (
+          // Чеков за год нет — так и пишем; чеки есть, а позиций нет (всё «не считать заказом» или
+          // позиции без названия в номенклатуре) — набираются.
+          quiet(portrait.checks12m > 0 ? "Позиции по чекам пока не набрались" : "Пока нет визитов с чеками за год")
+        )}
+      </ProfileSection>
+    </>
   );
 }
 
-/** Источник, которого ещё нет: значок и одна строка, без пустых полей. */
-function Upcoming({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
+/** Значение «Из Notion» с крестиком «убрать» (с правом менять гостей). */
+function NotionChip({ value, onRemove, busy }: { value: string; onRemove?: () => void; busy: boolean }) {
+  if (!onRemove)
+    return <span className="inline-flex h-7 items-center rounded-md bg-muted px-2.5 text-[13px]">{value}</span>;
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-dashed px-4 py-3 text-[13px] text-muted-foreground">
-      <Icon className="size-4 shrink-0" aria-hidden />
-      <span>{children}</span>
-    </div>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <div className="min-w-0">{children}</div>
-    </div>
+    <span className="inline-flex h-7 items-center gap-0.5 rounded-md bg-muted pl-2.5 pr-1 text-[13px]">
+      {value}
+      <button
+        type="button"
+        aria-label={`Убрать отметку: ${value}`}
+        data-tip="Убрать"
+        disabled={busy}
+        onClick={onRemove}
+        className="flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      >
+        <X className="size-3.5" />
+      </button>
+    </span>
   );
 }
 
 export function GuestPreferencesTab({
   canDetails,
+  notionPrefs,
   visits,
   summary,
+  portrait,
+  portraitError,
+  bot,
+  botError,
+  visits12m,
+  gamesForm,
+  boardGames,
+  consoleGames,
+  onRemoveNotion,
 }: {
   canDetails: boolean;
+  notionPrefs?: Record<string, string[]>;
   visits: GuestVisits | null;
   summary: GuestVisitSummary | null;
+  portrait: GuestPortrait | null;
+  portraitError: string | null;
+  /** Предпочтения из Telegram-бота; null — снимка нет (или нет права на подробности). */
+  bot: GuestBotProfile | null;
+  botError: string | null;
+  /** Визитов за 12 месяцев из метрик гостя; null — не посчитан. */
+  visits12m: number | null;
+  /** Раздел «Игры» общей формы гостя — с правом менять живого гостя; иначе игры видны чипами. */
+  gamesForm: ReactNode | null;
+  boardGames?: string[];
+  consoleGames?: string[];
+  /** Убрать значение (`value`) или всю строку (`null`) «Из Notion»; без права менять — не задано. */
+  onRemoveNotion?: (key: string, value: string | null) => Promise<void>;
 }) {
+  const [busy, setBusy] = useState(false);
+  const { confirm, dialog } = useConfirm();
+  const habits = (
+    <PortraitSection portrait={portrait} error={portraitError} canDetails={canDetails} visits12m={visits12m} />
+  );
+  // Привычки — факты визитов, их видит каждый, кто видит гостя; остальное — с правом на подробности.
   if (!canDetails)
     return (
-      <EmptyState
-        icon={Lock}
-        title="Предпочтения скрыты"
-        description="Предпочтения гостя видны с правом просмотра подробностей гостей"
-      />
+      <div className="flex flex-col gap-5">
+        {habits}
+        <p className="flex items-center gap-2 px-1 text-[13px] text-muted-foreground">
+          <Lock className="size-3.5 shrink-0" aria-hidden />
+          Игры, кальян и предпочтения из бота видны с правом просмотра подробностей гостей
+        </p>
+      </div>
     );
   const fromVisits = visits?.canView ? summary : null;
-  const table = fromVisits
-    ? [
-        ...(fromVisits.wantsConsole ? [fromVisits.wantsConsole === "ps5" ? "PlayStation 5" : "PlayStation 4"] : []),
-        ...(fromVisits.wantsVip ? ["VIP-стол"] : []),
-      ]
-    : [];
+  const hidden = portraitHiddenNotionKeys(portraitError ? null : portrait);
+  const fromNotion = NOTION_SHOWN_KEYS.flatMap((k) =>
+    notionPrefs?.[k]?.length && !hidden.includes(k) ? [[k, notionPrefs[k]] as const] : [],
+  );
+  const remove = onRemoveNotion
+    ? async (key: string, value: string | null) => {
+        setBusy(true);
+        try {
+          await onRemoveNotion(key, value);
+        } finally {
+          setBusy(false);
+        }
+      }
+    : null;
+  async function removeRow(key: string, items: readonly string[]) {
+    if (!remove) return;
+    const ok = await confirm({
+      title: `Убрать «${key}» из отметок Notion?`,
+      description: `Уберутся все значения: ${items.join(", ")}. Вернуть их будет нельзя`,
+      confirmLabel: "Убрать",
+      tone: "destructive",
+      icon: Trash2,
+    });
+    if (ok) await remove(key, null);
+  }
+  const games = [
+    ["Настольные игры", boardGames ?? []],
+    ["Игры PlayStation", consoleGames ?? []],
+  ] as const;
   return (
     <div className="flex flex-col gap-5">
-      <ProfileSection title="Кухня и бар" description="Любимые позиции и категории по чекам гостя">
-        <Upcoming icon={ChefHat}>Появится, когда подключим чеки Quick Resto</Upcoming>
-      </ProfileSection>
+      {/* Привычки — сверху (спецификация, «Где ещё показывается»). */}
+      {habits}
 
-      <ProfileSection title="Кальян" description="Миксы из резервов; крепость и любимые миксы добавит Telegram-бот">
+      {gamesForm ?? (
+        <ProfileSection title="Игры" description="Во что гость играет">
+          <div className="flex flex-col gap-4">
+            {games.some(([, items]) => items.length > 0) ? (
+              games.map(([label, items]) => (
+                <Row key={label} label={label}>
+                  {items.length > 0 ? <Chips items={[...items]} /> : <span className="text-sm text-muted-foreground">Не указано</span>}
+                </Row>
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground">Игры гостя пока не указаны</p>
+            )}
+          </div>
+        </ProfileSection>
+      )}
+
+      <GuestBotBlock bot={bot} error={botError} />
+
+      {fromNotion.length > 0 && (
+        <ProfileSection
+          title="Из Notion"
+          description="Что записали о госте в прежней базе. Отметки временные: зоны и время посещения скрываются, когда появятся по чекам"
+        >
+          <div className="flex flex-col gap-4">
+            {fromNotion.map(([label, items]) => (
+              <Row key={label} label={label}>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {items.map((x) => (
+                    <NotionChip key={x} value={x} busy={busy} onRemove={remove ? () => void remove(label, x) : undefined} />
+                  ))}
+                  {remove && items.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      className="size-7 text-muted-foreground hover:text-foreground"
+                      aria-label={`Убрать строку «${label}»`}
+                      data-tip="Убрать строку"
+                      disabled={busy}
+                      onClick={() => void removeRow(label, items)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  )}
+                </div>
+              </Row>
+            ))}
+          </div>
+        </ProfileSection>
+      )}
+
+      <ProfileSection title="Кальян" description="Миксы, которые заказывали к приходу в резервах">
         <div className="flex flex-col gap-4">
           {fromVisits ? (
             fromVisits.hookahMixes.length > 0 ? (
@@ -89,29 +333,7 @@ export function GuestPreferencesTab({
         </div>
       </ProfileSection>
 
-      {fromVisits && (
-        <ProfileSection title="Стол" description="Что гость просит при резерве">
-          <div className="flex flex-col gap-4">
-            {table.length > 0 && (
-              <Row label="Пожелания к столу">
-                <Chips items={table} />
-              </Row>
-            )}
-            {fromVisits.wishes.length > 0 && (
-              <Row label="Просили в резервах">
-                <ul className="flex flex-col gap-1.5 text-sm">
-                  {fromVisits.wishes.map((w) => (
-                    <li key={w}>«{w}»</li>
-                  ))}
-                </ul>
-              </Row>
-            )}
-            {table.length === 0 && fromVisits.wishes.length === 0 && (
-              <p className="text-sm text-muted-foreground">Особых пожеланий в резервах пока не было</p>
-            )}
-          </div>
-        </ProfileSection>
-      )}
+      {dialog}
     </div>
   );
 }

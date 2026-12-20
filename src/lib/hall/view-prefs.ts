@@ -79,3 +79,10 @@ export const HALL_CARD_COOKIE = "sheerly_hall_card";
 export function parseHallCardVariant(value: string | null | undefined): HallCardVariant {
   return HALL_CARD_VARIANTS.find((v) => v.value === value)?.value ?? "classic";
 }
+
+/**
+ * «Список»: показывать ли завершённые и отменённые резервы — выбор сотрудника в этом
+ * браузере. По умолчанию скрыты: список — про тех, кто ещё придёт или сидит.
+ */
+export const HALL_DONE_COOKIE = "sheerly_hall_done";
+export const parseHallShowDone = (value: string | null | undefined) => value === "1";

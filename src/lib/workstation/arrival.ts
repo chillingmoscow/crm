@@ -1,6 +1,6 @@
 /**
  * «Прилёт в меню»: после приветствия на `/workstation` аватар сотрудника
- * перелетает в подвал меню на «Резервах» (`/crm/hall`); на телефоне — в
+ * перелетает в подвал меню на «Главной» (`/station`); на телефоне — в
  * аватар верхней панели.
  *
  * Экран приветствия перед переходом пишет в `sessionStorage[WS_ARRIVAL_KEY]`
@@ -64,7 +64,7 @@ export function parseArrival(raw: string | null, now: number = Date.now()): Work
   };
 }
 
-/** Записать флаг перед переходом в «Резервы». Ошибки хранилища глотает. */
+/** Записать флаг перед переходом на «Главную». Ошибки хранилища глотает. */
 export function writeArrival(arrival: WorkstationArrival): void {
   try {
     window.sessionStorage.setItem(WS_ARRIVAL_KEY, JSON.stringify(arrival));

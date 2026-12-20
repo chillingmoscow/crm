@@ -158,7 +158,7 @@
   animation: ws-up 500ms var(--ease-soft) forwards;
 }
 
-/* Полоска до перехода в «Резервы». */
+/* Полоска до перехода на «Главную». */
 @keyframes ws-fade-in {
   to {
     opacity: 1;
@@ -181,7 +181,7 @@
   animation: ws-fill 3.2s linear 1.2s forwards;
 }
 
-/* Уход в «Резервы»: приветствие гаснет и чуть поднимается. */
+/* Уход на «Главную»: приветствие гаснет и чуть поднимается. */
 .greetOut {
   opacity: 0;
   transform: translateY(-10px);

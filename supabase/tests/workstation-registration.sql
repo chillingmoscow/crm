@@ -50,7 +50,11 @@ declare o uuid;a uuid;va uuid;ha uuid;hk uuid;dr uuid;uh uuid:=gen_random_uuid()
  insert into public.profiles(id,first_name,last_name,active_venue_id)select u,'QA',n,va from unnest(array[uh,uk,ud,uh2,ub],array['Хостес','Кальянщик','Директор','Хостес2','Бан'])x(u,n)
   on conflict(id)do update set active_venue_id=excluded.active_venue_id,first_name=excluded.first_name,last_name=excluded.last_name;
  insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(uh,va,ha,'active','8801'),
-  (uk,va,hk,'active','8802'),(ud,va,dr,'active','8804'),(uh2,va,ha,'active','8804'),(ub,va,ha,'active','8806');
+  (uk,va,hk,'active','8802'),(ud,va,dr,'active','8804'),(ub,va,ha,'active','8806');
+ -- Совпавший ПИН — старые данные: триггер ПИНа (469) такое не пропустит, вставка в обход триггеров.
+ set local session_replication_role=replica;
+ insert into public.user_venue_roles(user_id,venue_id,role_id,status,terminal_pin)values(uh2,va,ha,'active','8804');
+ set local session_replication_role=origin;
  update auth.users set banned_until=now()+interval '1 day' where id=ub;
  perform set_config('test.'||k,v::text,true)from(values('o',o),('a',a),('va',va),('ha',ha),('hk',hk),('dr',dr),
   ('uh',uh),('uk',uk),('ud',ud),('uh2',uh2),('ub',ub))x(k,v);
@@ -419,13 +423,13 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('nope'),'8801','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Станция не узнана','unknown key: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','unrestricted without shift: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean and not r ? 'userId' and not r ? 'error','unrestricted without shift: '||r::text);
  select * into c from private.crm_hall_clock(pg_temp.id('va'));
  st:=((d::timestamp+make_interval(hours=>c.day_start+2)) at time zone c.tz);
  insert into public.schedule_shifts(venue_id,user_id,role_id,title,starts_at,ends_at,published)
   values(pg_temp.id('va'),pg_temp.id('uk'),pg_temp.id('ha'),'QA hostess shift',st,st+interval '6 hours',false);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','unpublished shift: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean and not r ? 'userId' and not r ? 'error','unpublished shift: '||r::text);
  update public.schedule_shifts set published=true where user_id=pg_temp.id('uk') and title='QA hostess shift';
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8802','10.2.2.2');
  perform pg_temp.ok((r->>'userId')::uuid=pg_temp.id('uk'),'shift in restricted role today: '||r::text);
@@ -435,7 +439,12 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
  perform pg_temp.ok(r->>'error'='Неверный ПИН','fired: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8806','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Неверный ПИН','banned: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean,'banned: '||r::text);
+ -- Без доступа к станции (ответ noAccess, в том числе заблокированная учётная запись) в счёт не идёт:
+ -- три промаха добираем неверным ПИНом.
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  -- Пятая неудача за 15 минут закрывает ввод, удачный вход между ними счёт не сбрасывает.
  -- Неудачи старше 15 минут не считаются.
  perform pg_temp.ok((select cardinality(pin_fail_at)=0 and pin_locked_until>now() from private.workstations where id=pg_temp.id('w')),
@@ -471,14 +480,17 @@ declare r jsonb;c record;d date:=private.crm_venue_today(pg_temp.id('va'));st ti
  -- Любой неуспех идёт в счётчик: общий ПИН и «станция не нужна» тоже (иначе ответы
  -- подсказывают, чей ПИН).
  update auth.users set banned_until=null where id=pg_temp.id('ub');
+ set local session_replication_role=replica; -- совпавший ПИН в обход триггера 469
  update public.user_venue_roles set terminal_pin='8804' where user_id=pg_temp.id('ub');
+ set local session_replication_role=origin;
  update public.user_venue_roles set fired_at=null,role_id=pg_temp.id('hk') where user_id=pg_temp.id('uh2');
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
  perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix ambiguous: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
- perform pg_temp.ok(r->>'error'='Рабочая станция нужна только для работы в зале','mix not eligible: '||r::text);
+ perform pg_temp.ok((r->>'noAccess')::boolean and not r ? 'userId' and not r ? 'error','mix not eligible: '||r::text);
  perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
- perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8805','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
+ perform public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'0000','10.2.2.2');
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8804','10.2.2.2');
  perform pg_temp.ok(r->>'error'='У этого ПИНа несколько сотрудников — обратитесь к управляющему','mix 5th keeps its text: '||r::text);
  r:=public.workstation_pin_login(pg_temp.id('w'),pg_temp.h('k2'),'8801','10.2.2.2');

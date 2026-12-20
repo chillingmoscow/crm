@@ -172,3 +172,12 @@ test("carryOver holds its table through busySpans: no free slot now, «Разм�
   const later = fitsTable(table("t1"), [carried], { startMin: 1260, durationMin: 60, partySize: 2, nowMin: 1215 });
   assert.equal(later.ok, true);
 });
+
+test("table state lists every seated party by arrival", () => {
+  const t = { id: "t1", hallId: "h", code: "1", name: "1", comfortGuests: 4, maxGuests: 4, seatingNote: null, description: null, console: null, isVip: false, vipHourPrice: null, sortOrder: 0, closedToday: false, archived: false };
+  const seated = (id: string, arrivedMin: number) => ({ id, revision: 1, tableIds: ["t1"], guestId: null, startMin: 1100, durationMin: 200, partySize: 2, state: "seated" as const, confirmed: true, arrivedMin, finishedMin: null, channel: "walk_in" as const });
+  const s = tableState(t, [seated("b", 1150), seated("a", 1120)], 1200);
+  assert.deepEqual(s.seated.map((r) => r.id), ["a", "b"]);
+  assert.equal(s.current?.id, "a");
+  assert.deepEqual(tableState(t, [], 1200).seated, []);
+});

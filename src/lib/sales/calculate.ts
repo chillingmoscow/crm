@@ -12,6 +12,12 @@ export type OrderDetail = {
   returned: boolean;
   deleted: boolean;
   service: number;
+  /** Стол чека (id и название в Quick Resto); null, если стола нет. */
+  table_id?: number | null;
+  table_title?: string | null;
+  /** Открытие и закрытие чека, ISO с зоной; null, если время не разобрать. */
+  opened_at?: string | null;
+  closed_at?: string | null;
   lines: {
     product_id: number;
     amount: number;
@@ -65,6 +71,32 @@ export function normalizeOrder(row: Record<string, unknown>): Order {
     status: String(o.status ?? o.state ?? ""),
   };
 }
+const QR_ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}(:?\d{2})?)$/i;
+/** Нижний предел времени Quick Resto — как в private.crm_guest_check_ts (миграция 480). */
+const QR_TIME_MIN_MS = Date.UTC(2010, 0, 1);
+/** Верхний предел — сейчас плюс двое суток, тоже как в базе. */
+const QR_TIME_AHEAD_MS = 2 * 24 * 60 * 60 * 1000;
+/** Вид времени Quick Resto знаком: число мс (числом или строкой цифр) или ISO с поясом.
+ * Знакомый вид с неправдоподобным значением — не сбой формата: `qrTime` вернёт null. */
+export function qrTimeFormatKnown(value: unknown): boolean {
+  if (typeof value === "number") return true;
+  if (typeof value !== "string") return false;
+  const t = value.trim();
+  return /^\d+$/.test(t) || QR_ISO_ZONED.test(t);
+}
+/** Время Quick Resto (мс или ISO с зоной) в ISO; иначе null. Значения вне пределов
+ * [2010-01-01 UTC; сейчас + 2 суток] — тоже null (пределы те же, что в базе). Живая
+ * проверка 01.12.2026: front.orders отдаёт createDate/tableOrderCreateTime строкой
+ * "2026-11-30T23:59:47.000Z". */
+export function qrTime(value: unknown, now: number = Date.now()): string | null {
+  if (typeof value === "string" && value.trim() === "") return null;
+  if (!qrTimeFormatKnown(value)) return null;
+  const t = typeof value === "string" ? value.trim() : value;
+  const ms = typeof t === "number" ? t : /^\d+$/.test(t as string) ? Number(t) : new Date(t as string).getTime();
+  if (!Number.isFinite(ms) || ms < QR_TIME_MIN_MS || ms > now + QR_TIME_AHEAD_MS) return null;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
 export function normalizeDetail(
   raw: Record<string, unknown>,
   id: number,
@@ -74,11 +106,17 @@ export function normalizeDetail(
     throw new Error(`Нет позиций чека ${id}`);
   if (d.id != null && Number(d.id) !== id)
     throw new Error("Детали относятся к другому чеку");
+  const table = d.table as { id?: unknown; title?: unknown } | null | undefined;
+  const tableId = table?.id == null || table.id === "" ? NaN : Number(table.id);
   return {
     id,
     returned: d.returned === true,
     deleted: d.deleted === true,
     service: number(d.frontTotalAbsoluteCharge ?? 0, "сервисный сбор"),
+    table_id: Number.isFinite(tableId) ? tableId : null,
+    table_title: table?.title == null ? null : String(table.title),
+    opened_at: qrTime(d.tableOrderCreateTime),
+    closed_at: qrTime(d.createDate),
     lines: d.orderItemList.map((l: Record<string, unknown>) => {
       const kind = lineKind(l.product);
       return {

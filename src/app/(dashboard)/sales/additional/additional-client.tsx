@@ -28,6 +28,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { AnimatedMoney, AnimatedNumber } from "@/components/shared/animated-money";
 import { Metric, MetricStrip } from "@/components/shared/metric-strip";
+import { OverviewPager } from "@/components/shared/overview-pager";
 import { Money, formatRub } from "@/components/shared/money";
 import { MonthPicker } from "@/components/shared/month-picker";
 import { ExpandPanel, OverviewToggle, TabsRow, useOverviewOpen } from "@/components/shared/overview-toggle";
@@ -53,6 +54,8 @@ import {
   additionalCoverage,
   additionalNeedsRefresh,
   departmentRows,
+  monthlyTrend,
+  trendGroups,
   readyUpsellResult,
   upsellUnknown,
   type AdditionalRow,
@@ -532,10 +535,28 @@ export function AdditionalClient({
   /** Колонки старых категорий — пока у подразделения есть дни до перехода. */
   const legacyGroups = useMemo(() => {
     if (!kind || !hasLegacyRows) return [];
-    const map = new Map(defaultAdditionalRules[kind].map((g) => [g.id, g]));
+    const map = new Map(
+      defaultAdditionalRules[kind].map((g) => [
+        g.id,
+        { id: g.id, label: g.label, branches: new Set(g.branches) },
+      ]),
+    );
+    // Название — из новейшей версии, ветки — все, что были у категории.
     for (const r of [...allRows].reverse())
-      if (!r.upsell) for (const g of r.rules[kind]) map.set(g.id, g);
-    return [...map.values()].map((g) => ({ id: g.id, label: g.label }));
+      if (!r.upsell)
+        for (const g of r.rules[kind]) {
+          const prev = map.get(g.id);
+          map.set(g.id, {
+            id: g.id,
+            label: g.label,
+            branches: new Set([...(prev?.branches ?? []), ...g.branches]),
+          });
+        }
+    return [...map.values()].map((g) => ({
+      id: g.id,
+      label: g.label,
+      branches: [...g.branches],
+    }));
   }, [allRows, kind, hasLegacyRows]);
   /** Колонки строк правил: порядок и названия — из новейшей версии. */
   const upsellGroups = useMemo(() => {
@@ -547,6 +568,7 @@ export function AdditionalClient({
     return [...map.entries()].map(([id, name]) => ({
       id,
       label: picker.get(id)?.name ?? name,
+      names: [name, ...(picker.get(id)?.name ? [picker.get(id)!.name] : [])],
     }));
   }, [data.upsellRules, tab, picker]);
   const groups = useMemo(
@@ -800,50 +822,30 @@ export function AdditionalClient({
     }
   }
 
-  const months = [...new Set(allRows.map((r) => r.date.slice(0, 7)))].sort();
-  const series: Record<string, TrendSeries> = Object.fromEntries(
-    groups.map((g) => [
-      g.id,
-      {
-        label: g.label,
-        unit: "шт. / день",
-        points: months.map((m) => {
-          const sum = additionalTotal(
-            allRows.filter((r) => r.date.startsWith(m)),
-            g.id,
-          );
-          return {
-            month: m,
-            value:
-              sum.value === null
-                ? null
-                : Math.round((sum.value / sum.known) * 100) / 100,
-          };
-        }),
-      },
-    ]),
-  );
-  if (hasPoints)
-    series.points = {
-      label: "Баллы за месяц",
-      unit: "б.",
-      title: "Баллы по месяцам",
-      points: months.map((m) => ({
-        month: m,
-        value: additionalTotal(
-          allRows.filter((r) => r.date.startsWith(m)),
-          "points",
-        ).value,
-      })),
-    };
-  const chartSeries = hasPoints
-    ? {
-        points: series.points,
-        ...Object.fromEntries(
-          Object.entries(series).filter(([k]) => k !== "points"),
-        ),
-      }
-    : series;
+  // Ряды графика по месяцам: суммы за месяц (прибавка, выручка) и среднее в
+  // день по группам; у каждого — сравнение с тем же месяцем год назад. Группы
+  // прежнего учёта и строки правил по чекам сведены в один список без дублей.
+  const money = (key: "bonus" | "revenue"): TrendSeries => ({
+    label: labels[key],
+    unit: "₽",
+    title: `${labels[key]} по месяцам`,
+    points: monthlyTrend(allRows, key, "sum"),
+  });
+  const chartSeries: Record<string, TrendSeries> = {
+    bonus: money("bonus"),
+    revenue: money("revenue"),
+    ...Object.fromEntries(
+      trendGroups(legacyGroups, upsellGroups).map((g) => [
+        `group:${g.id}`,
+        {
+          label: g.label,
+          unit: "шт. / день",
+          title: "Среднее количество в день с данными",
+          points: monthlyTrend(allRows, g.keys, "avg"),
+        },
+      ]),
+    ),
+  };
   const switchDate = tab?.switchDate ?? null;
   const workedDays = rows.filter((r) => additionalValue(r, "bonus") !== null).length;
   const stripKeys = ["bonus", "revenue", "primeCost"];
@@ -851,7 +853,6 @@ export function AdditionalClient({
   const unknown = upsellUnknown(monthRows);
   const showOverview = allRows.length > 0 && monthRows.length > 0;
   const showTrend =
-    groups.length > 0 &&
     Object.values(chartSeries).some(
       (s) => s.points.filter((p) => p.value !== null).length >= 3,
     );
@@ -920,23 +921,43 @@ export function AdditionalClient({
       <div className="min-w-0">
         {showOverview && tab && (
           <ExpandPanel id="additional-overview" open={overviewOpen} replayOnOpen>
-            <div className="space-y-4 pb-4">
-              <UpsellRankingCard
-                venueId={data.venueId}
-                month={month}
-                initial={initialRanking}
-                // Вкладка старого вида без подразделения сама называется «legacy:bar».
-                groups={[...new Set([tab.id, ...(kind ? [legacyGroup(kind)] : [])])]}
+            <div className="pb-4">
+              {/* Блоки по одному, стрелками: подряд они занимали весь экран.
+                  По одной-двум точкам динамика ничего не говорит: график — от
+                  трёх месяцев. */}
+              <OverviewPager
+                storageKey="sales.additional.overview-module"
+                modules={[
+                  {
+                    id: "ranking",
+                    label: "Рейтинг сотрудников",
+                    content: (
+                      <UpsellRankingCard
+                        venueId={data.venueId}
+                        month={month}
+                        initial={initialRanking}
+                        // Вкладка старого вида без подразделения сама называется «legacy:bar».
+                        groups={[...new Set([tab.id, ...(kind ? [legacyGroup(kind)] : [])])]}
+                      />
+                    ),
+                  },
+                  ...(showTrend
+                    ? [
+                        {
+                          id: "trend",
+                          label: "Динамика по месяцам",
+                          content: (
+                            <SalesTrend
+                              key={tab.id}
+                              series={chartSeries}
+                              highlight={month}
+                            />
+                          ),
+                        },
+                      ]
+                    : []),
+                ]}
               />
-              {/* По одной-двум точкам динамика ничего не говорит: график — от трёх месяцев. */}
-              {showTrend && (
-                <SalesTrend
-                  key={tab.id}
-                  series={chartSeries}
-                  highlight={month}
-                  title="Среднее количество в день с данными"
-                />
-              )}
             </div>
           </ExpandPanel>
         )}

@@ -3,7 +3,8 @@
 import { z } from "zod";
 import { actionResult, type ActionResult } from "@/lib/actions/result";
 import { createClient } from "@/lib/supabase/server";
-import { readWorkstations, type WorkstationRow } from "./workstation-read";
+import { HOME_BLOCKS, normalizeHomeBlocks, type HomeBlockSetting } from "@/lib/workstation/home-blocks";
+import { readCheckInSound, readStationHome, readWorkstations, type WorkstationRow } from "./workstation-read";
 
 const idSchema = z.string().uuid("Заведение не найдено");
 const stationSchema = z.string().uuid("Станция не найдена");
@@ -79,4 +80,46 @@ export async function revokeWorkstation(
     if (error) throw new Error(error.message);
     return readWorkstations(venueId);
   }, "Не удалось отозвать станцию");
+}
+
+const homeBlocksSchema = z
+  .array(z.object({ block: z.enum(HOME_BLOCKS), enabled: z.boolean() }))
+  .length(HOME_BLOCKS.length, "Неверный список блоков главного экрана")
+  .refine((list) => new Set(list.map((b) => b.block)).size === list.length, "Неверный список блоков главного экрана");
+
+export async function loadStationHome(venueId: string): Promise<ActionResult<HomeBlockSetting[]>> {
+  return actionResult(() => readStationHome(venueId), "Не удалось загрузить главный экран");
+}
+
+/** Порядок и видимость блоков главного экрана станций заведения — список целиком. */
+export async function saveStationHome(
+  venueId: string,
+  blocks: HomeBlockSetting[],
+): Promise<ActionResult<HomeBlockSetting[]>> {
+  return actionResult(async () => {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("station_home_set", {
+      p_venue: idSchema.parse(venueId),
+      p_blocks: homeBlocksSchema.parse(blocks),
+    });
+    if (error) throw new Error(error.message);
+    return normalizeHomeBlocks(data);
+  }, "Не удалось сохранить главный экран");
+}
+
+export async function loadCheckInSound(venueId: string): Promise<ActionResult<boolean>> {
+  return actionResult(() => readCheckInSound(venueId), "Не удалось загрузить настройку звука");
+}
+
+/** «Звук при отметке прихода» на станциях заведения. */
+export async function saveCheckInSound(venueId: string, on: boolean): Promise<ActionResult<boolean>> {
+  return actionResult(async () => {
+    const supabase = await createClient();
+    const { data, error } = await supabase.rpc("station_check_in_sound_set", {
+      p_venue: idSchema.parse(venueId),
+      p_on: z.boolean().parse(on),
+    });
+    if (error) throw new Error(error.message);
+    return data !== false;
+  }, "Не удалось сохранить настройку звука");
 }

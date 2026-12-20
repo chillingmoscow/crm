@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useExitValue } from "@/hooks/use-exit-value";
 import {
-  Ban, Check, UserX,
+  ArrowLeftRight, Ban, Check, DoorOpen, Merge, ReceiptText, UserX,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useGuestCard } from "@/components/crm/guest-card";
@@ -11,18 +11,20 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
 import { TimeCombobox } from "@/components/shared/time-combobox";
 import { Button } from "@/components/ui/button";
-import { DrawerStatus } from "@/components/ui/drawer-blocks";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/actions/error-text";
 import { contactValid, dayLabel, durationOptions, guestInput, type BookingGuest } from "@/lib/hall/booking";
-import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
+import { otherGuestsChoices } from "@/lib/hall/cash-seating";
+import type { HallDayReservation } from "@/lib/hall/map";
 import {
   departureWindow, extendBase, extendOptions, MAX_DURATION_MIN, nextOnTables, type DepartureWindow,
 } from "@/lib/hall/mini-card";
 import { reservationBadge } from "@/lib/hall/reservations";
+import { statusChoices, type StatusChoice } from "@/lib/hall/status-choices";
+import { canSwap } from "@/lib/hall/swap";
 import { dayMinutesToIso, formatClock, formatDuration, parseDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { cn } from "@/lib/utils";
@@ -30,9 +32,12 @@ import { guestCardActions, reservationCommand } from "./hall-actions";
 import { useHall, type ReservationIntent } from "./hall-context";
 import { LateArrivalDialog } from "./late-arrival-dialog";
 import { useReservationEdit, useReservationMove, type PanelParts } from "./reservation-edit";
-import { ReservationViewBody, useReservationHeader } from "./reservation-view";
+import { useReservationSwap } from "./reservation-swap";
+import { ReservationViewBody, useReservationHeader, type GuestRef } from "./reservation-view";
+import { ReservationStatusMenu } from "./status-menu";
 import { firstName } from "./table-card";
 import { UNDO_TOAST_MS, useReservationActions, useWideScreen } from "./use-reservation-actions";
+import { useSeatedEdit } from "./use-seated-edit";
 
 /**
  * Мини-карточка брони — панель «Просмотр» (DS «Боковая панель», тип Б;
@@ -72,7 +77,7 @@ export function ReservationDrawer({ open, reservationId, intent, onClose }: {
   return <ReservationPanel r={r} gone={live === null} open={open && live !== null} intent={intent} onClose={onClose} />;
 }
 
-type Mode = "view" | "edit" | "move" | "guest";
+type Mode = "view" | "edit" | "adjust" | "move" | "swap" | "guest";
 const FROZEN_TEXT = "Нет ответа от сервера. Повторите: уйдёт та же причина, двойной записи не будет";
 type ConfirmKind = "no_show" | "cancel";
 /** Открытое подтверждение: что и по какой ревизии брони (её видела хостес, открывая окно). */
@@ -113,7 +118,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
   const backGuard = useRef<(action: () => void) => void>((action) => action());
   const edit = useReservationEdit({ r, active: mode === "edit", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
   const move = useReservationMove({ r, active: mode === "move", gone, onBack: toView, onMoved: toView, onClosed: toView });
-  const { arriving, arrive, lateAsk, finish, undo, requestFor, forget } = useReservationActions();
+  const swap = useReservationSwap({ r, active: mode === "swap", gone, onBack: toView, onSwapped: toView, onClosed: toView });
+  const adjust = useSeatedEdit({ r, active: mode === "adjust", gone, onBack: () => backGuard.current(toView), onSaved: toView, onClosed: toView });
+  const { arriving, arrive, otherGuests, mergeActions, reopen, lateAsk, finish, undo, requestFor, forget, cashierDialog } = useReservationActions();
   // Полная карточка гостя в этой же панели. Правки перечитывают день: имя, телефон
   // и метки в резерве обновятся (перечитывает серверное действие, не revalidatePath —
   // см. CLAUDE.md про запись адреса во время действия).
@@ -126,9 +133,9 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     allowArchive: false,
   });
   // Шапка карточки гостя — сразу из резерва (имя, фото, группа), тело — заглушкой до ответа.
-  const openGuestCard = (g: HallGuest) => {
+  const openGuestCard = (g: GuestRef) => {
     setMode("guest");
-    void card.openGuest(g.id, { name: g.name, photoUrl: g.photoUrl, group: g.group, discount: g.discount });
+    void card.openGuest(g.id, { name: g.name, photoUrl: g.photoUrl ?? null, group: g.group ?? null, discount: g.discount ?? null });
   };
 
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
@@ -273,9 +280,15 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     if (intent === "edit" && canAct && r.state === "booked") {
       edit.begin();
       setMode("edit");
+    } else if (intent === "edit" && canAct && r.state === "seated" && !r.carriedFrom) {
+      adjust.begin();
+      setMode("adjust");
     } else if (intent === "move" && canAct && r.state === "seated") {
       move.begin();
       setMode("move");
+    } else if (intent === "swap" && canAct && canSwap(r)) {
+      swap.begin();
+      setMode("swap");
     } else if (intent === "extend" && canAct && r.state === "seated") {
       setCustom(null);
       setExtendError(null);
@@ -302,42 +315,16 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     }
     if (pastAct && departure) {
       return (
-        <Popover
-          open={departOpen}
-          onOpenChange={(o) => {
-            if (arriving.has(r.id)) return;
-            setDepartOpen(o);
-            if (o) {
-              setDepartMin(departure.initial);
-              setDepartError(null);
-            }
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setDepartMin(departure.initial);
+            setDepartError(null);
+            setDepartOpen(true);
           }}
         >
-          <PopoverTrigger asChild>
-            <Button disabled={busy}>Закрыть стол</Button>
-          </PopoverTrigger>
-          <PopoverContent
-            side="top"
-            align="end"
-            sideOffset={8}
-            className="w-80 p-4"
-            onEscapeKeyDown={(e) => {
-              // Esc закрыл раскрытый список «Ушли в» — окно остаётся.
-              const target = e.target instanceof Element ? e.target : null;
-              if (target?.closest('[role="combobox"][aria-expanded="true"]')) e.preventDefault();
-            }}
-          >
-            <DepartureForm
-              r={r}
-              window={departure}
-              value={departMin}
-              onChange={setDepartMin}
-              pending={arriving.has(r.id)}
-              error={departError}
-              onClose={(min) => void closeAt(min)}
-            />
-          </PopoverContent>
-        </Popover>
+          Закрыть стол
+        </Button>
       );
     }
     if (!canAct) return undefined;
@@ -382,6 +369,10 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     }
     return (
       <>
+        {/* Гости прошлого дня, стол которых не закрыли, не правятся — только закрыть. */}
+        {!r.carriedFrom && (
+          <Button variant="outline" disabled={busy} onClick={() => { adjust.begin(); setMode("adjust"); }}>Изменить</Button>
+        )}
         <Button variant="outline" disabled={busy} onClick={() => { move.begin(); setMode("move"); }}>Пересадить</Button>
         <Popover
           open={extendOpen}
@@ -432,17 +423,61 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     );
   })();
 
+  // «Это другие гости» — те же действия, что в меню стола: на планшете правой кнопки нет.
+  // Приход, отмеченный кассой, откатывается и после расчёта — стол уже закрыт (`canAct` — нет).
+  const otherGuestsActions = !day.canManage || !wide || !isToday ? []
+    : otherGuestsChoices(r, tables, day.openOrders, day.dayStartHour * 60).map(({ key, tableId, label }) => ({
+      key, label,
+      run: tableId === null
+        ? () => void otherGuests(r, tables, setError).then((ok) => ok && onClose())
+        : () => hall.openSplit(r.id, tableId),
+    }));
+
+  // «Поменять столами» — то же действие, что в меню стола (на планшете правой кнопки нет).
+  const sideActions = [
+    ...(canAct && canSwap(r) ? [{ key: "swap", label: "Поменять столами", icon: <ArrowLeftRight />, run: () => { swap.begin(); setMode("swap"); } }] : []),
+    ...otherGuestsActions.map((x) => ({ ...x, icon: <ReceiptText /> })),
+    ...(day.canManage && wide && isToday && !gone
+      ? mergeActions(r).map((x) => ({ key: x.key, label: x.label, icon: <Merge />, run: () => void x.run().then((ok) => ok && onClose()) }))
+      : []),
+  ];
+
+  // Статус в шапке — выпадашка: обычные шаги теми же действиями, что кнопки подвала, и шаг назад
+  // (`reopen`) в любое время сегодня. Телефон и чужая копия (резерв ушёл из дня) — только бейдж.
+  const choices = wide && !gone && mode === "view" && !attach
+    ? statusChoices(r, { isToday, isPast, nowMin, canManage: day.canManage, canCancel: day.canCancel })
+    : [];
+  const pickStatus = (c: StatusChoice) => {
+    setError(null);
+    if (c.step === "arrive") void arrive(r, tables, setError).then((ok) => ok && onClose());
+    else if (c.step === "finish") void finish(r, tables, setError).then((ok) => ok && onClose());
+    else if (c.step === "no_show" || c.step === "cancel") openConfirm(c.step);
+    else if (c.step === "reopen") void reopen(r, tables, setError);
+  };
+
   const header = useReservationHeader(r, tables);
   const viewParts: PanelParts = {
     title: header.title,
     description: header.description,
     body: (
+      <>
       <ReservationViewBody
         r={r}
         error={error}
         attach={attachable ? { value: attach, onChange: setAttach } : null}
         onOpenGuest={openGuestCard}
       />
+      {sideActions.length > 0 && (
+        <div className="mt-4 flex flex-col items-start">
+          {sideActions.map((x) => (
+            <Button key={x.key} variant="ghost" size="sm" disabled={busy} className="-ml-3 text-muted-foreground" onClick={x.run}>
+              {x.icon}
+              {x.label}
+            </Button>
+          ))}
+        </div>
+      )}
+      </>
     ),
     footer: viewFooter,
     dirty: false,
@@ -456,7 +491,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
     stepKey: card.detail ? "ready" : "loading",
   };
   const parts =
-    shownMode === "edit" ? edit.parts : shownMode === "move" ? move.parts : shownMode === "guest" ? guestParts : viewParts;
+    shownMode === "edit" ? edit.parts : shownMode === "adjust" ? adjust.parts : shownMode === "move" ? move.parts : shownMode === "swap" ? swap.parts : shownMode === "guest" ? guestParts : viewParts;
   const { guard, dialog } = useDiscardGuard(
     (shownMode === "edit" && edit.parts.dirty) || (shownMode === "guest" && card.dirty),
     shownMode === "guest" ? "Изменения карточки гостя не сохранятся." : "Изменения резерва не сохранятся.",
@@ -488,7 +523,7 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
         description={parts.description}
         titleLeading={shownMode === "guest" ? card.titleLeading : undefined}
         titleAccessory={
-          shownMode === "view" ? <DrawerStatus label={badge.label} tone={badge.tone} /> : shownMode === "guest" ? card.titleAccessory : undefined
+          shownMode === "view" ? <ReservationStatusMenu badge={badge} choices={choices} busy={busy} onPick={pickStatus} /> : shownMode === "guest" ? card.titleAccessory : undefined
         }
         headerBottom={parts.headerBottom}
         onEscapeKeyDown={(e) => {
@@ -505,6 +540,20 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
       {dialog}
       {card.dialogs}
       <LateArrivalDialog ask={lateAsk} />
+      {cashierDialog}
+      <DepartureDialog
+        open={departOpen && departure !== null}
+        onOpenChange={(o) => {
+          if (!arriving.has(r.id)) setDepartOpen(o);
+        }}
+        tables={tables}
+        window={departure}
+        value={departMin}
+        onChange={setDepartMin}
+        pending={arriving.has(r.id)}
+        error={departError}
+        onClose={(min) => void closeAt(min)}
+      />
       <ConfirmDialog
         open={confirm !== null}
         onOpenChange={(o) => { if (!o) setConfirm(null); }}
@@ -543,12 +592,16 @@ function ReservationPanel({ r, gone, open, intent, onClose }: {
 }
 
 /**
- * Окно «Закрыть стол» прошедшего дня: когда ушли гости — от прихода до
- * «сейчас» (`departureWindow`), по умолчанию конец брони. Период стола от
- * этого времени считает база по общему правилу.
+ * Окно «Закрыть стол» прошедшего дня (`ConfirmDialog`, DS «Правила подтверждений»):
+ * одно поле «Ушли в» и одна кнопка. Варианты — от прихода до «сейчас»
+ * (`departureWindow`), по умолчанию конец резерва; у прихода и конца резерва в
+ * списке подписи «пришли» / «конец резерва» — отдельной строкой их не повторяем.
+ * Период стола от этого времени считает база по общему правилу.
  */
-function DepartureForm({
-  r,
+function DepartureDialog({
+  open,
+  onOpenChange,
+  tables,
   window: w,
   value,
   onChange,
@@ -556,41 +609,44 @@ function DepartureForm({
   error,
   onClose,
 }: {
-  r: HallDayReservation;
-  window: DepartureWindow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  tables: HallTable[];
+  window: DepartureWindow | null;
   value: number | null;
   onChange: (min: number) => void;
   pending: boolean;
   error: string | null;
   onClose: (min: number) => void;
 }) {
+  const codes = tables.map((t) => t.code).join(", ");
   return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <p className="text-sm font-semibold">Когда ушли гости</p>
-        <p className="text-[13px] text-muted-foreground">
-          Пришли в {formatClock(r.arrivedMin ?? r.startMin)} · резерв до {formatClock(r.startMin + r.durationMin)}
-        </p>
-      </div>
-      <TimeCombobox
-        label="Ушли в"
-        value={value}
-        onChange={onChange}
-        options={w.options}
-        parse={w.parse}
-        format={formatClock}
-        placeholder="Например, 0130"
-        inputMode="numeric"
-      />
-      {error && (
-        <p role="alert" className="rounded-lg bg-destructive/10 p-2.5 text-[13px] text-destructive">
-          {error}
-        </p>
+    <ConfirmDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      tone="default"
+      icon={DoorOpen}
+      title={tables.length > 1 ? `Закрыть столы ${codes}?` : tables.length === 1 ? `Закрыть стол ${codes}?` : "Закрыть стол?"}
+      description="Укажите, когда ушли гости: с этого времени стол свободен."
+      confirmLabel="Закрыть стол"
+      busy={pending}
+      confirmDisabled={value === null}
+      error={error}
+      onConfirm={() => value !== null && onClose(value)}
+    >
+      {w && (
+        <TimeCombobox
+          label="Ушли в"
+          value={value}
+          onChange={onChange}
+          options={w.options}
+          parse={w.parse}
+          format={formatClock}
+          placeholder="Например, 0130"
+          inputMode="numeric"
+        />
       )}
-      <Button disabled={value === null} status={pending ? "pending" : undefined} onClick={() => value !== null && onClose(value)}>
-        {value !== null ? `Закрыть стол · ушли в ${formatClock(value)}` : "Закрыть стол"}
-      </Button>
-    </div>
+    </ConfirmDialog>
   );
 }
 

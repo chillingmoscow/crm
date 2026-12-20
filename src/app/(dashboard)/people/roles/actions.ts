@@ -15,7 +15,7 @@ import {
   type DeleteBlockerSection,
 } from "@/lib/org/delete-blockers";
 import { revalidatePath } from "next/cache";
-import { actionResult } from "@/lib/actions/result";
+import { requeuePayrollFrom } from "../payroll/actions";
 import {
   findTemplate,
   templateCodes,
@@ -102,6 +102,8 @@ export async function updateRole(
     comment: string | null;
     icon?: string | null;
     iconColor?: string | null;
+    /** Нужна ли медкнижка сотрудникам должности. */
+    requiresMedicalBook?: boolean;
   }
 ): Promise<{ error: string | null }> {
   const supabase = await createClient();
@@ -112,7 +114,7 @@ export async function updateRole(
 
   const { data: role } = await supabase
     .from("roles")
-    .select("code")
+    .select("code, venue_id, requires_medical_book")
     .eq("id", roleId)
     .maybeSingle();
 
@@ -129,6 +131,7 @@ export async function updateRole(
     comment: string | null;
     icon?: string | null;
     icon_color?: string | null;
+    requires_medical_book?: boolean;
   } = {
     name: trimmed,
     comment: data.comment,
@@ -141,12 +144,40 @@ export async function updateRole(
       data.iconColor && data.iconColor.trim() ? data.iconColor : null;
   }
 
-  const { error } = await supabase
+  const medicalChanged =
+    typeof data.requiresMedicalBook === "boolean" &&
+    !!role &&
+    data.requiresMedicalBook !== role.requires_medical_book;
+  if (medicalChanged) {
+    updatePayload.requires_medical_book = data.requiresMedicalBook;
+  }
+
+  // .select: под RLS запрет даёт не ошибку, а 0 строк — журнал пишем только
+  // о настоящем изменении.
+  const { data: updated, error } = await supabase
     .from("roles")
     .update(updatePayload as never)
-    .eq("id", roleId);
+    .eq("id", roleId)
+    .select("id");
 
   if (error) return { error: error.message };
+  if (!updated?.length) return { error: "Нет прав на изменение должности" };
+
+  // Требование медкнижки меняет штрафы и напоминания сотрудников — в журнал.
+  if (medicalChanged) {
+    const accountId = await getCachedActiveAccountId();
+    if (accountId) {
+      await writeAuditEvent({
+        accountId,
+        venueId: role?.venue_id ?? null,
+        userId: user.id,
+        actionCode: "role.medical_book_changed",
+        entityType: "role",
+        entityId: roleId,
+        details: { name: trimmed, required: data.requiresMedicalBook },
+      });
+    }
+  }
 
   revalidatePath("/people/roles");
   return { error: null };
@@ -189,6 +220,27 @@ export async function setRoleScheduleVisibility(roleId: string, visible: boolean
   revalidatePath("/schedule");
   revalidatePath(`/people/roles/${roleId}`);
   return { error: null };
+}
+
+/**
+ * «Отмечает приход» у должности (миграция 492): выключено — сотрудники по умолчанию «по
+ * графику». Версия с сегодняшней рабочей даты. Права (должности и зарплата), принадлежность
+ * должности заведению и запись в журнал — в базе (`role_set_marks_attendance`); после
+ * настоящего изменения ставим пересчёт зарплаты с этой даты, как при смене источника сотрудника.
+ */
+export async function setRoleMarksAttendance(roleId: string, marks: boolean): Promise<{ error: string | null }> {
+  try {
+    if (typeof marks !== "boolean") throw new Error("Не указано, отмечает ли должность приход");
+    const db = await createClient();
+    const changed = await asLooseDb(db).rpc("role_set_marks_attendance", { p_role_id: roleId, p_marks: marks });
+    if (changed.error) throw new Error(changed.error.message);
+    if (typeof changed.data === "string") await requeuePayrollFrom(changed.data);
+    revalidatePath(`/people/roles/${roleId}`);
+    revalidatePath("/people/payroll");
+    return { error: null };
+  } catch (e) {
+    return { error: errorText(e, "Не удалось сохранить настройку отметки прихода") };
+  }
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -559,10 +611,6 @@ async function applyRoleTemplateImpl(roleId: string, templateId: TemplateId | nu
   revalidatePath(`/people/roles/${roleId}`);
 }
 
-/** Применить шаблон прав (`null` — снять отметку шаблона, права не трогать). */
-export async function applyRoleTemplate(roleId: string, templateId: TemplateId | null) {
-  return actionResult(() => applyRoleTemplateImpl(roleId, templateId), "Не удалось применить шаблон");
-}
 
 /**
  * Текущие права должности из БД. Вкладка перечитывает их, если запись

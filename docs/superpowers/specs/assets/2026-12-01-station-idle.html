@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Станция: отметка с клавиатуры и экран ожидания</title>
+<style>
+:root{--brand:#1570EF;--fg:#fafafa;--muted:#a1a1aa;--border:#27272a;--card:#18181b;--green:#22c55e;--amber:#f59e0b}
+*{box-sizing:border-box;margin:0}
+body{font-family:Inter,-apple-system,system-ui,sans-serif;background:#09090b;color:var(--fg);padding:22px 26px 50px}
+h1.t{font-size:22px;font-weight:600}.sub{color:var(--muted);font-size:14px;margin:6px 0 14px;line-height:1.55;max-width:1100px}
+.tabs{display:flex;gap:8px;margin-bottom:14px}.tabs button{font:inherit;font-size:13px;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:6px;padding:7px 12px;cursor:pointer}.tabs button.on{border-color:var(--brand);color:#93c5fd;background:#1570ef1f}
+.app{position:relative;display:grid;grid-template-columns:220px 1fr;border:1px solid var(--border);border-radius:14px;overflow:hidden;background:#0b0b0c;max-width:1280px;height:720px}
+.side{border-right:1px solid var(--border);padding:14px 10px;font-size:13px;display:flex;flex-direction:column;gap:2px}
+.side .h{padding:6px 10px 14px;font-weight:600}.side .h span{display:block;font-weight:400;color:var(--muted);font-size:12px}
+.side div.i{padding:8px 10px;border-radius:8px;color:#d4d4d8}.side .on{background:#1570ef26;color:#93c5fd;font-weight:600}
+.side .g{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;padding:12px 10px 4px}
+.main{padding:24px 28px;overflow:hidden}
+.main h2{font-size:26px;font-weight:650}.main p.s{color:var(--muted);font-size:13px;margin:4px 0 18px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+.tile,.col{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.tile .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:600}.tile .v{font-size:24px;font-weight:650;margin-top:6px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.col{height:330px}.col b{font-size:13px}
+.ln{height:10px;border-radius:5px;background:#27272a;margin-top:14px}.ln.s{width:60%}
+.hint{position:absolute;right:16px;bottom:14px;font-size:12px;color:var(--muted);background:#18181bcc;border:1px solid var(--border);border-radius:8px;padding:6px 10px}
+.hint kbd{font:inherit;background:#27272a;border-radius:4px;padding:1px 6px;margin:0 2px}
+/* pin overlay */
+.pin{position:absolute;inset:0;background:#09090bcc;backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center}
+.pin.on{display:flex;animation:fade .2s both}
+.pbox{background:#0f0f11;border:1px solid var(--border);border-radius:18px;width:460px;padding:30px;text-align:center}
+.pbox h3{font-size:20px}.pbox p{color:var(--muted);font-size:14px;margin-top:6px}
+.dots{display:flex;gap:16px;justify-content:center;margin:28px 0 8px}.dots i{width:18px;height:18px;border-radius:50%;border:2px solid #52525b;transition:.15s}.dots i.f{background:var(--fg);border-color:var(--fg);transform:scale(1.1)}
+.esc{font-size:12px;color:var(--muted);margin-top:14px}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+/* idle */
+.idle{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 0%,#1e293b 0%,#09090b 60%);display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.idle.on{display:flex;animation:fade .6s both}
+.clock{font-size:120px;font-weight:300;letter-spacing:-4px;font-variant-numeric:tabular-nums;line-height:1}
+.date{font-size:18px;color:var(--muted);margin-top:10px}
+.cta{margin-top:40px;font-size:22px;font-weight:600}.cta span{display:block;font-size:14px;color:var(--muted);font-weight:400;margin-top:8px}
+.idots{display:flex;gap:16px;justify-content:center;margin-top:22px}.idots i{width:16px;height:16px;border-radius:50%;border:2px solid #52525b}.idots i.f{background:#fff;border-color:#fff}
+.strip{position:absolute;bottom:26px;left:50%;transform:translateX(-50%);display:flex;gap:12px}
+.chip{background:#18181bcc;border:1px solid var(--border);border-radius:10px;padding:10px 14px;font-size:13px;text-align:left;min-width:180px}.chip b{display:block;font-size:12px;color:var(--muted);font-weight:500;margin-bottom:2px}
+.wake{position:absolute;top:18px;right:20px;font-size:12px;color:var(--muted)}
+/* greeting */
+.gr{display:none;flex-direction:column;align-items:center}.gr.on{display:flex}
+.photo{width:104px;height:104px;border-radius:50%;background:linear-gradient(135deg,#3f3f46,#18181b);display:grid;place-items:center;font-size:34px;font-weight:700;position:relative;animation:pop .5s cubic-bezier(.2,1.4,.4,1) both;outline:3px solid var(--green);outline-offset:4px}
+.hi{font-size:28px;font-weight:700;margin-top:22px}.chipg{margin-top:14px;font-size:13px;padding:6px 12px;border-radius:999px;background:#22c55e1f;color:#4ade80}
+@keyframes pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+.note{font-size:13px;color:var(--muted);margin-top:14px;line-height:1.55;max-width:1100px}
+</style></head><body>
+<h1 class="t">Отметка с клавиатуры и экран ожидания — прототип</h1>
+<p class="sub">Это живой прототип: <b>нажми в окне ниже и набери 4 цифры</b> на клавиатуре (любые) — откроется отметка и приветствие. Вкладка «Экран ожидания» показывает, что видно, когда за станцией 3 минуты никто ничего не делает: тот же ввод цифр работает и там, а движение мыши или клик возвращают к обычной работе.</p>
+<div class="tabs"><button class="on" onclick="mode('work',this)">Обычная работа</button><button onclick="mode('idle',this)">Экран ожидания (через 3 мин без действий)</button></div>
+
+<div class="app" id="app" tabindex="0">
+ <div class="side"><div class="h">Рабочая станция<span>Стойка · CHILLING</span></div>
+  <div class="i on">⌂ Главная</div><div class="g">Зал</div><div class="i">▦ Резервы</div><div class="i">☺ Гости</div><div class="g">Смена</div><div class="i">▤ График</div><div class="i">☑ Задачи</div><div class="i">❐ База знаний</div></div>
+ <div class="main"><h2>Смена · понедельник, 1 декабря</h2><p class="s">CHILLING MOSCOW · рабочий день с 09:00 до 09:00</p>
+  <div class="tiles"><div class="tile"><div class="l">Оборот</div><div class="v">88 225 ₽</div></div><div class="tile"><div class="l">Чаевые</div><div class="v">1 850 ₽</div></div><div class="tile"><div class="l">Депозиты</div><div class="v">8 000 ₽</div></div><div class="tile"><div class="l">На смене</div><div class="v">5 из 6</div></div></div>
+  <div class="cols"><div class="col"><b>Смена сейчас</b><div class="ln"></div><div class="ln s"></div><div class="ln"></div></div><div class="col"><b>Резервы сегодня</b><div class="ln"></div><div class="ln s"></div></div><div class="col"><b>Задачи на сегодня</b><div class="ln"></div><div class="ln"></div><div class="ln s"></div></div></div>
+ </div>
+ <div class="hint">Пришли на смену? Наберите свой ПИН <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd> — прямо сейчас, на клавиатуре</div>
+
+ <div class="idle" id="idle"><span class="wake">Двиньте мышью — вернуться к работе</span>
+  <div id="idleBody"><div class="clock" id="clk">18:42</div><div class="date">понедельник, 1 декабря · CHILLING MOSCOW</div>
+   <div class="cta">Пришли на смену — наберите свой ПИН<span>на клавиатуре, нажимать никуда не нужно</span></div>
+   <div class="idots" id="idots"><i></i><i></i><i></i><i></i></div></div>
+  <div class="gr" id="igr"><div class="photo">НВ</div><div class="hi">Привет, Никита!</div><div class="chipg">Пришёл 18:42 · вовремя</div></div>
+  <div class="strip"><div class="chip"><b>Ближайший резерв</b>19:00 · Анна, 4 гостя · стол 7</div><div class="chip"><b>Ещё ждём</b>Иван · смена с 18:00</div><div class="chip"><b>Сейчас в зале</b>3 стола заняты</div></div>
+ </div>
+
+ <div class="pin" id="pin"><div class="pbox">
+  <div id="pinBody"><h3>Отметить приход</h3><p>Набирайте ПИН — цифры уже ловятся</p><div class="dots" id="dots"><i></i><i></i><i></i><i></i></div><div class="esc">Esc — закрыть · хостес остаётся в своём входе</div></div>
+  <div class="gr" id="gr"><div class="photo">НВ</div><div class="hi">Привет, Никита!</div><div class="chipg">Пришёл 18:42 · вовремя</div></div>
+ </div></div>
+</div>
+<p class="note"><b>Как это работает.</b> 1) В обычной работе: если курсор не стоит в поле ввода (поиск, форма резерва), первая же нажатая цифра открывает окно отметки и сразу ставит в него точку — пришедшему не нужно ничего искать и кликать, просто набрать 4 цифры. Хостес, которая печатает в поле, ничего не замечает: цифры идут в поле, как обычно. Внизу справа неброская подсказка. 2) Экран ожидания: если 3 минуты никто не трогал мышь и клавиатуру, поверх главной плавно появляются крупные часы, приглашение «наберите свой ПИН» и три плашки (ближайший резерв, кого ещё ждём, сколько столов занято). Ввод цифр — сразу отметка с приветствием прямо на этом экране. Любое движение мыши или клик — экран уходит, хостес на той же странице, вход не менялся. Время до экрана ожидания можно поменять или выключить.</p>
+<script>
+let buf='',tab='work';
+const $=id=>document.getElementById(id);
+function mode(m,b){tab=m;document.querySelectorAll('.tabs button').forEach(x=>x.classList.remove('on'));b.classList.add('on');reset();$('idle').classList.toggle('on',m==='idle');$('app').focus()}
+function reset(){buf='';paint();$('pin').classList.remove('on');$('pinBody').style.display='';$('gr').classList.remove('on');$('idleBody').style.display='';$('igr').classList.remove('on')}
+function paint(){[...$('dots').children].forEach((d,i)=>d.classList.toggle('f',i<buf.length));[...$('idots').children].forEach((d,i)=>d.classList.toggle('f',i<buf.length))}
+function done(){if(tab==='idle'){$('idleBody').style.display='none';$('igr').classList.add('on')}else{$('pinBody').style.display='none';$('gr').classList.add('on')}setTimeout(reset,2600)}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){reset();return}if(!/^[0-9]$/.test(e.key))return;if(tab==='work')$('pin').classList.add('on');buf+=e.key;paint();if(buf.length===4)setTimeout(done,250)});
+$('idle').addEventListener('mousemove',()=>{});
+setInterval(()=>{const d=new Date();$('clk').textContent=d.toTimeString().slice(0,5)},1000);
+$('app').focus();
+</script>
+</body></html>

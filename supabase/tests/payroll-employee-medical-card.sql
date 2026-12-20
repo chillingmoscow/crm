@@ -39,7 +39,7 @@ begin
  -- document editor can confirm the renewed book without technical checkboxes.
  perform public.upsert_staff_account_details(a,u,jsonb_build_object('medical_book_date',current_date+400));
  select * into s from public.payroll_automation_people where employee_id=e;
- if s.reimbursement_state<>'recorded' or s.medical_state<>'unknown' then raise exception 'HR edit lost compensation';end if;
+ if s.reimbursement_state<>'recorded' or s.medical_state<>'present' then raise exception 'HR edit lost compensation';end if;
  medical:=medical||jsonb_build_object('examined_on',current_date,'valid_until',current_date+400);
  perform public.payroll_save_employee_medical(e,s.version,medical,'fixture book','fixture book',current_date+400);
  if not exists(select 1 from public.payroll_automation_people where employee_id=e and reimbursement_state='recorded' and medical_state='present' and expiry_fine_state='not_recorded') then raise exception 'Renewed HR document cannot be confirmed';end if;

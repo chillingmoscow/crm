@@ -31,7 +31,7 @@ const changesSchema = z.object({
       first_name: z.string().min(1, "Укажите имя"),
       last_name: z.string().min(1, "Укажите фамилию"),
       phone: text,
-      telegram_id: text,
+      telegram_id: z.string().regex(/^\d{1,15}$/, "Telegram ID — только цифры, до 15 знаков").nullable(),
       gender: genderSchema,
       birth_date: text,
       address: text,
@@ -83,7 +83,7 @@ async function save(input: StaffCardChanges): Promise<SaveStaffCardResult> {
     getCachedActiveAccountId(),
   ]);
   // Карточку правит только тот, у кого есть право редактировать сотрудников;
-  // PIN кассы по тому же праву и виден, и меняется.
+  // ПИН кассы и станции по тому же праву и виден, и меняется.
   if (!can("people.edit_staff")) return { error: "Нет права редактировать сотрудников" };
   if (!accountId) return { error: "Выберите заведение" };
 
@@ -118,7 +118,7 @@ async function save(input: StaffCardChanges): Promise<SaveStaffCardResult> {
           .select("id")
           .then(({ data, error }) =>
             error || !data?.length
-              ? { error: errorText(error ?? NO_ROWS, "Не удалось сохранить PIN кассы") }
+              ? { error: errorText(error ?? NO_ROWS, "Не удалось сохранить ПИН") }
               : { error: null },
           )
       : null,

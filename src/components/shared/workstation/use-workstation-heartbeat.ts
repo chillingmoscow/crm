@@ -2,6 +2,8 @@
 
 import { useEffect, useRef } from "react";
 
+import { isNetworkOffline, onReconnect, reportNetworkFailure } from "@/lib/workstation/network";
+
 const INTERVAL_MS = 60_000;
 /** Возврат на вкладку не чаще раза в 10 с: переключения вкладок не плодят запросы. */
 const VISIBLE_MIN_GAP_MS = 10_000;
@@ -11,7 +13,10 @@ const VISIBLE_MIN_GAP_MS = 10_000;
  * Заодно меняет ключ станции. Запрос всегда один: параллельные запросы со
  * сменой ключа выглядели бы для базы как копия ключа.
  *
- * Временный сбой (сеть, 5xx) игнорируется — повтор на следующем тике. Если
+ * Временный сбой (сеть, 5xx) игнорируется — повтор на следующем тике. Без связи
+ * (`network.ts`) сигнал не шлём и вход не трогаем: ключ станции в cookie остаётся
+ * прежним, а база принимает его и через час (смена ключа — только по ответу на
+ * сигнал, `workstation_touch`); связь вернулась — сигнал уходит сразу. Если
  * станцию не узнали, заблокировали или отозвали, или вход станции закончился
  * (`ended`) — уходим на /workstation.
  */
@@ -23,7 +28,7 @@ export function useWorkstationHeartbeat(): void {
     let cancelled = false;
 
     async function beat() {
-      if (inFlight.current || cancelled) return;
+      if (inFlight.current || cancelled || isNetworkOffline()) return;
       inFlight.current = true;
       try {
         const res = await fetch("/api/workstation/heartbeat", {
@@ -44,7 +49,8 @@ export function useWorkstationHeartbeat(): void {
           window.location.assign("/workstation");
         }
       } catch {
-        // сеть пропала — повторим на следующем тике
+        // сеть пропала — повторим на следующем тике; станция проверит связь
+        reportNetworkFailure();
       } finally {
         inFlight.current = false;
         lastDone.current = Date.now();
@@ -61,8 +67,10 @@ export function useWorkstationHeartbeat(): void {
       if (!document.hidden) void beat();
     }, INTERVAL_MS);
     document.addEventListener("visibilitychange", onVisible);
+    const offReconnect = onReconnect(() => void beat());
     return () => {
       cancelled = true;
+      offReconnect();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };

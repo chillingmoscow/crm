@@ -1,3 +1,8 @@
+import { countRu } from "../format/plural.ts";
+import type { EventTerms } from "./event.ts";
+import type { HookahState } from "./hookah.ts";
+import type { HallOpenOrder } from "./open-orders.ts";
+import { guestStatus, type GuestStatus } from "../guests/status.ts";
 import type { PassMark } from "./pass.ts";
 import { toDayMinutes } from "./time.ts";
 import type { Channel, HallReservation, HallTable, ReservationState } from "./types.ts";
@@ -12,7 +17,17 @@ export type HallGuest = {
   name: string;
   phone: string | null;
   flags: { regular: boolean; faceId: boolean; birthdayToday: boolean; oftenLate: boolean };
-  stats: { visits: number; late: number; avgLate: number; noshow: number; cancel: number };
+  /**
+   * Резервы гостя по аккаунту. `isNew` — «новый гость»: ни наших визитов, ни чеков Quick Resto,
+   * ни визита в Notion (миграция 475); `visits` — только наши визиты. `status` — статус гостя
+   * в активном заведении (миграция 481); null — визитов нет или ещё не посчитан. `brief` —
+   * выжимка портрета гостя в активном заведении (миграция 489) для подсказки «Обычно: …»;
+   * null — портрета нет или ещё не посчитан.
+   */
+  stats: {
+    visits: number; late: number; avgLate: number; noshow: number; cancel: number; isNew: boolean;
+    status: GuestStatus | null; brief: GuestBrief | null;
+  };
   /** Группа Quick Resto этого заведения и её скидка, %. */
   group: string | null;
   discount: number | null;
@@ -22,17 +37,26 @@ export type HallGuest = {
   prefs: GuestPref[];
   /** Номера машин гостя (с правом на подробности). */
   cars: string[];
-  /** Любимые столы заведения: от двух визитов, чаще — первыми. */
+  /** Любимые столы заведения по чекам и резервам (498): от двух визитов, до трёх, чаще — первыми. */
   favTableIds: string[];
   /** Фото гостя (постоянный адрес `/api/media`); только с правом на базу гостей (`withGuestExtras`). */
   photoUrl: string | null;
-  /** Последний визит раньше дня на экране, рабочая дата YYYY-MM-DD (`withGuestExtras`). */
+  /** Последний визит раньше дня на экране — резерв, чек Quick Resto или Notion (475), рабочая дата YYYY-MM-DD (`withGuestExtras`). */
   lastVisit: string | null;
   /** «обычно пт–сб, 21:00–23:00» по резервам за полгода (`withGuestExtras`). */
   usualTime: string | null;
   /** Знакомые гостя — id гостей (`withGuestExtras`): к кому можно подсадить. */
   friendIds: string[];
 };
+
+/**
+ * Выжимка портрета гостя (`crm_guest_portrait_brief`, миграция 489): до трёх позиций, которые
+ * гость обычно заказывает, и до трёх любимых категорий. Стол из выжимки экран не берёт:
+ * любимые столы — только `favTableIds` (498).
+ */
+export type GuestBrief = { items: string[]; loves: string[] };
+
+export { firstName } from "./guest-name.ts";
 export type GuestHit = HallGuest & {
   /** Телефон записан (сам номер — только с правом на подробности). */
   hasPhone: boolean;
@@ -40,13 +64,18 @@ export type GuestHit = HallGuest & {
   rulesAckAt: string | null;
 };
 export type Deposit = { calculated: number; final: number; reason: string | null; changedBy: string | null };
-export type Hookah = { prepare: boolean; mix: string | null };
+/** «Кальян к приходу»; `handed` — мастер отметил «Передал(а)» к нынешнему началу резерва (486). */
+export type Hookah = HookahState;
 
 export type HallDayReservation = HallReservation & {
   guest: HallGuest | null;
+  /** Кто сидит вместе с главным гостем (`guest`), в порядке добавления (миграция 514). */
+  companions: { id: string; name: string }[];
   wishes: string | null;
   cars: string[];
   deposit: Deposit | null;
+  /** «Условия» мероприятия (резерв на 2+ стола); null — не заполнялись. */
+  eventTerms: EventTerms | null;
   hookah: Hookah | null;
   rulesAck: boolean;
   /** В резерве записан автомобиль — нужен пропуск (и без права видеть сами номера). */
@@ -65,7 +94,8 @@ export type HallDay = {
   timezone: string;
   dayStartHour: number;
   nowMin: number;
-  halls: { id: string; name: string }[];
+  /** Залы по порядку (`sortOrder`). */
+  halls: { id: string; name: string; sortOrder: number }[];
   tables: HallTable[];
   reservations: HallDayReservation[];
   /**
@@ -83,6 +113,13 @@ export type HallDay = {
    * сегодняшнего дня; `firstDate` — самый ранний такой день. null — нет.
    */
   unclosed: { count: number; firstDate: string } | null;
+  /**
+   * Открытые заказы Quick Resto на столах (миграция 486): только у сегодняшнего дня. По столу
+   * — `tableOrders`.
+   */
+  openOrders: HallOpenOrder[];
+  /** С какого момента опрос кассы не удаётся (null — касса отвечает); подпись — `ordersDownText`. */
+  ordersDownSince: string | null;
 };
 
 type Obj = Record<string, unknown>;
@@ -114,6 +151,55 @@ export function isOftenLate(visits: number, late: number): boolean {
 }
 
 /**
+ * Подпись о визитах гостя в поиске и «Списке»: «3 визита» — по нашим резервам; «новый
+ * гость» — нигде не бывал (ни резервов, ни чеков Quick Resto, ни визита в Notion); «бывал
+ * у нас» — резервов нет, но есть чек Quick Resto или визит из Notion.
+ */
+export function guestVisitsText(stats: Pick<HallGuest["stats"], "visits" | "isNew">): string {
+  if (stats.visits > 0) return countRu(stats.visits, "визит", "визита", "визитов");
+  return stats.isNew ? "новый гость" : "бывал у нас";
+}
+
+const briefNames = (v: unknown): string[] =>
+  strs(v).map((x) => x.trim()).filter(Boolean).slice(0, 3);
+
+/** Выжимка портрета из статистики гостя; пустая (ни позиций, ни категорий) — null. */
+export function mapBrief(raw: unknown): GuestBrief | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const b = obj(raw);
+  const items = briefNames(b.items);
+  const loves = briefNames(b.loves);
+  if (!items.length && !loves.length) return null;
+  return { items, loves };
+}
+
+/**
+ * Подсказка о госте в «Резервах», по строке на факт: «Любимые столы 3, V1» (`favCodes` — из
+ * `favTableIds`, одно правило с шагом «Стол», миграция 498) и «Обычно: …» из выжимки портрета.
+ * Нечего сказать — пустой список.
+ */
+export function guestBriefLines(brief: GuestBrief | null | undefined, favCodes: readonly string[] = []): string[] {
+  return [
+    favCodes.length ? `${favCodes.length > 1 ? "Любимые столы" : "Любимый стол"} ${favCodes.join(", ")}` : null,
+    brief?.items.length ? `Обычно: ${brief.items.join(", ")}` : null,
+  ].filter((x): x is string => !!x);
+}
+
+/**
+ * Статус гостя, который стоит показать бейджем в «Резервах»: «Активный» и «Разовый» — нет
+ * (ничего не подсказывают у стола). Рядом с подписью о визитах (`withVisitsText`: поиск
+ * гостя, окно посадки) «Новый» тоже не показываем — там уже есть «новый гость» / «1 визит».
+ */
+export function hallGuestStatus(
+  stats: Pick<HallGuest["stats"], "status">,
+  withVisitsText = false,
+): GuestStatus | null {
+  const s = stats.status;
+  if (!s || s === "active" || s === "one_time" || (withVisitsText && s === "new")) return null;
+  return s;
+}
+
+/**
  * Занятость столов дня: брони дня и гости прошлых дней, которые по базе ещё сидят
  * (`carryOver`, есть только у сегодняшнего дня). Единственный вход для всего, что
  * решает «свободен ли стол» (карточка, подбор, «Разместить», шаг «Стол» новой брони
@@ -132,6 +218,10 @@ export function mapGuest(raw: unknown, canSeeDetails: boolean): HallGuest | null
   const stats = {
     visits: num(st.visits), late: num(st.late), avgLate: num(st.avgLate),
     noshow: num(st.noshow), cancel: num(st.cancel),
+    // До 475 признака не было — тогда «новый» значило «нет наших визитов».
+    isNew: typeof st.isNew === "boolean" ? st.isNew : num(st.visits) === 0,
+    status: guestStatus(st.status),
+    brief: mapBrief(st.brief),
   };
   return {
     id: String(g.id),
@@ -178,6 +268,16 @@ export function withGuestExtras(day: HallDay, extras: GuestExtras): HallDay {
   return { ...day, reservations: day.reservations.map(add), carryOver: day.carryOver.map(add) };
 }
 
+/** Фоновая копия дня читается без фото и прошлых визитов — берём их из прежней копии. */
+export function keepGuestExtras(prev: HallDay | undefined, next: HallDay): HallDay {
+  if (!prev) return next;
+  const extras = new Map<string, GuestExtras extends ReadonlyMap<string, infer V> ? V : never>();
+  for (const { guest } of [...prev.reservations, ...prev.carryOver]) {
+    if (guest) extras.set(guest.id, { photoUrl: guest.photoUrl, lastVisit: guest.lastVisit, usualTime: guest.usualTime, friendIds: guest.friendIds });
+  }
+  return withGuestExtras(next, extras);
+}
+
 export function mapGuestHit(raw: unknown, canSeeDetails: boolean): GuestHit | null {
   const base = mapGuest(raw, canSeeDetails);
   if (!base) return null;
@@ -203,10 +303,20 @@ function mapDeposit(raw: unknown): Deposit | null {
   };
 }
 
+function mapEventTerms(raw: unknown): EventTerms | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const t = obj(raw);
+  const money = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    deposit: money(t.deposit), prepayment: money(t.prepayment), note: str(t.note),
+    changedBy: str(t.changedBy), changedAt: str(t.changedAt),
+  };
+}
+
 function mapHookah(raw: unknown): Hookah | null {
   if (!raw || typeof raw !== "object") return null;
   const h = obj(raw);
-  return { prepare: h.prepare === true, mix: str(h.mix) };
+  return { prepare: h.prepare === true, mix: str(h.mix), handed: h.handed === true };
 }
 
 function mapUnclosed(raw: unknown): HallDay["unclosed"] {
@@ -255,6 +365,13 @@ export function mapHallDay(raw: unknown): HallDay {
     };
   });
 
+  const mapCash = (x: unknown): Pick<HallDayReservation, "cash"> => {
+    const c = obj(x);
+    return c.kind === "walk_in" || c.kind === "arrival"
+      ? { cash: { kind: c.kind, untouched: c.untouched === true, guestsUnknown: c.guestsUnknown === true } }
+      : {};
+  };
+
   const mapReservation = (x: unknown): HallDayReservation => {
     const v = obj(x);
     const guest = mapGuest(v.guest, canSeeDetails);
@@ -271,6 +388,9 @@ export function mapHallDay(raw: unknown): HallDay {
       confirmed: v.confirmed === true,
       arrivedMin: min(v.arrivedAt),
       finishedMin: min(v.finishedAt),
+      ...(v.autoFinished === true ? { autoFinished: true } : {}),
+      ...(v.cashResolved === true ? { cashResolved: true } : {}),
+      ...mapCash(v.cash),
       channel: String(v.channel) as Channel,
       // Занятость столов как в базе: проверки столов на клиенте идут по ней (`busySpans`).
       stints: Array.isArray(v.stints)
@@ -287,9 +407,14 @@ export function mapHallDay(raw: unknown): HallDay {
         ? Object.fromEntries(Object.entries(v.tableSince as Record<string, unknown>).map(([id, at]) => [id, min(at)]))
         : undefined,
       guest,
+      companions: (Array.isArray(v.companions) ? v.companions : []).flatMap((x) => {
+        const c = obj(x);
+        return typeof c.id === "string" ? [{ id: c.id, name: str(c.name) ?? "без имени" }] : [];
+      }),
       wishes: str(v.wishes),
       cars: strs(v.cars),
       deposit: mapDeposit(v.deposit),
+      eventTerms: mapEventTerms(v.eventTerms),
       hookah: mapHookah(v.hookah),
       rulesAck: v.rulesAck === true || obj(rawGuest.flags).rulesAck === true,
       needsPass: v.needsPass === true,
@@ -302,6 +427,13 @@ export function mapHallDay(raw: unknown): HallDay {
     };
   };
   const reservations = (Array.isArray(r.reservations) ? r.reservations : []).map(mapReservation);
+  const openOrders: HallOpenOrder[] = (Array.isArray(r.openOrders) ? r.openOrders : []).flatMap((x) => {
+    const o = obj(x);
+    const openedMin = min(o.openedAt);
+    return typeof o.tableId === "string" && typeof o.openedAt === "string" && openedMin !== null
+      ? [{ tableId: o.tableId, orderId: num(o.orderId), openedAt: o.openedAt, openedMin, total: num(o.total), guests: num(o.guests), waiter: str(o.waiter), reservationId: str(o.reservationId) }]
+      : [];
+  });
   const carryOver = (Array.isArray(r.carryOver) ? r.carryOver : []).map(mapReservation);
 
   return {
@@ -309,11 +441,13 @@ export function mapHallDay(raw: unknown): HallDay {
     now, businessDate, timezone,
     dayStartHour: num(r.dayStartHour),
     nowMin: toDayMinutes(now, businessDate, timezone),
-    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name) })),
+    halls: (Array.isArray(r.halls) ? r.halls : []).map((h) => ({ id: String(obj(h).id), name: String(obj(h).name), sortOrder: num(obj(h).sortOrder) })),
     tables, reservations, carryOver,
     canManage: r.canManage === true,
     canCancel: r.canCancel === true,
     canSeeDetails,
     unclosed: mapUnclosed(r.unclosed),
+    openOrders,
+    ordersDownSince: str(r.ordersDownSince),
   };
 }

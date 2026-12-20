@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayGuestIds, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
+import { dayGuestIds, guestBriefLines, guestVisitsText, hallGuestStatus, keepGuestExtras, mapGuestHit, mapHallDay, sameHallDay, withGuestExtras } from "./map.ts";
 
 const guest = (stats: Record<string, number>, phone: string | null = null) => ({
   id: "g1", name: "Анна", phone,
@@ -198,4 +198,69 @@ test("фото и прошлый визит гостей дня: один спи
   assert.equal(next.reservations[3].guest?.photoUrl, null);
   assert.equal(next.reservations[3].guest?.lastVisit, null);
   assert.equal(withGuestExtras(d, new Map()), d);
+});
+
+test("guestVisitsText: визиты по резервам, «новый гость» только если нигде не бывал", () => {
+  assert.equal(guestVisitsText({ visits: 3, isNew: false }), "3\u00a0визита");
+  assert.equal(guestVisitsText({ visits: 0, isNew: true }), "новый гость");
+  // Резервов нет, но был по чеку Quick Resto или в Notion — не «новый».
+  assert.equal(guestVisitsText({ visits: 0, isNew: false }), "бывал у нас");
+});
+
+test("кальян: «передан» приходит из базы; в старом ответе его нет — не передан", () => {
+  const h = (hookah: unknown) => mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}), { hookah })])).reservations[0].hookah;
+  assert.deepEqual(h({ prepare: true, mix: "крепкий", handed: true }), { prepare: true, mix: "крепкий", handed: true });
+  assert.deepEqual(h({ prepare: true, mix: null }), { prepare: true, mix: null, handed: false });
+  assert.equal(h(null), null);
+});
+
+test("статус гостя: из ответа базы, незнакомый или без статуса — null", () => {
+  const hit = (status: unknown) => mapGuestHit({ id: "g", name: "Игорь", stats: { visits: 2, status } }, true)!.stats.status;
+  assert.equal(hit("cooling"), "cooling");
+  assert.equal(hit("gone"), null);
+  assert.equal(hit(undefined), null);
+});
+
+test("hallGuestStatus: без «Активного» и «Разового», рядом с подписью о визитах — и без «Нового»", () => {
+  assert.equal(hallGuestStatus({ status: "active" }), null);
+  assert.equal(hallGuestStatus({ status: "one_time" }), null);
+  assert.equal(hallGuestStatus({ status: null }), null);
+  assert.equal(hallGuestStatus({ status: "lost" }), "lost");
+  assert.equal(hallGuestStatus({ status: "new" }), "new");
+  assert.equal(hallGuestStatus({ status: "new" }, true), null);
+  assert.equal(hallGuestStatus({ status: "returned" }, true), "returned");
+});
+
+test("выжимка портрета: из статистики гостя, пустая или кривая — null", () => {
+  const hit = (brief: unknown) => mapGuestHit({ id: "g", name: "Игорь", stats: { visits: 2, brief } }, false)!.stats.brief;
+  assert.deepEqual(hit({ items: ["Кальян / Классика", " ", 5, "Молочный улун"], loves: ["Чай"], table: "5" }), {
+    items: ["Кальян / Классика", "Молочный улун"], loves: ["Чай"],
+  });
+  // Без права на подробности выжимка та же: позиции и столы видит каждый, кто видит гостя.
+  assert.equal(hit({ items: ["a", "b", "c", "d"], loves: [], table: "5" })!.items.length, 3);
+  // Стол из выжимки экран не берёт (498): любимые столы — только из favTables.
+  assert.equal(hit({ items: [], loves: [], table: "V1" }), null);
+  assert.equal(hit(null), null);
+  assert.equal(hit(undefined), null);
+  assert.equal(hit("мусор"), null);
+  assert.equal(hit([]), null);
+});
+
+test("guestBriefLines: favourite tables come from the favourites list, each fact is its own line", () => {
+  const brief = { items: ["Кальян / Классика", "Молочный улун"], loves: ["Чай"] };
+  assert.deepEqual(guestBriefLines(brief, ["5"]), ["Любимый стол 5", "Обычно: Кальян / Классика, Молочный улун"]);
+  assert.deepEqual(guestBriefLines(brief, ["5", "V1"]), ["Любимые столы 5, V1", "Обычно: Кальян / Классика, Молочный улун"]);
+  assert.deepEqual(guestBriefLines({ items: ["Морс"], loves: [] }), ["Обычно: Морс"]);
+  // Портрета нет, а любимые столы есть (по резервам) — строка всё равно нужна.
+  assert.deepEqual(guestBriefLines(null, ["V1"]), ["Любимый стол V1"]);
+  // Только категории — без «Обычно»: категории видны в карточке гостя.
+  assert.deepEqual(guestBriefLines({ items: [], loves: ["Чай"] }), []);
+  assert.deepEqual(guestBriefLines(undefined), []);
+});
+
+test("keepGuestExtras: фоновая копия дня без фото не стирает уже загруженные", () => {
+  const day2 = mapHallDay(day([reservation("2026-11-28T17:00:00Z", guest({}))]));
+  const full = withGuestExtras(day2, new Map([[day2.reservations[0]!.guest!.id, { photoUrl: "/p", lastVisit: null, usualTime: "19:00", friendIds: ["x"] }]]));
+  assert.equal(keepGuestExtras(full, day2).reservations[0]!.guest!.photoUrl, "/p");
+  assert.equal(keepGuestExtras(undefined, day2), day2);
 });

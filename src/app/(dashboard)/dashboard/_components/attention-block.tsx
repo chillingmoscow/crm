@@ -6,6 +6,10 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  ClipboardX,
+  HeartPulse,
+  ClockAlert,
+  KeyRound,
   RefreshCw,
   UserPlus,
   type LucideIcon,
@@ -22,9 +26,13 @@ const ICON: Record<AttentionKind, LucideIcon> = {
   finance_inbox: AlertCircle,
   unassigned_shifts: CalendarX2,
   attendance: ClipboardCheck,
+  shiftless_marks: ClockAlert,
   candidates: UserPlus,
   inventory_acts: ClipboardList,
+  stock_acts: ClipboardX,
   payout_plan: Banknote,
+  medical_books: HeartPulse,
+  station_pins: KeyRound,
 };
 
 /** Подложка значка — тона `StatusBadge` (DS → «Статусные бейджи»). */
@@ -41,9 +49,13 @@ const FAILED_LABEL: Record<AttentionKind, string> = {
   finance_inbox: "платежи на разбор",
   unassigned_shifts: "смены без сотрудника",
   attendance: "отметки",
+  shiftless_marks: "отметки без смены",
   candidates: "анкеты кандидатов",
   inventory_acts: "акты инвентаризации",
+  stock_acts: "акты списания",
   payout_plan: "план выплат",
+  medical_books: "медкнижки",
+  station_pins: "ПИНы для рабочей станции",
 };
 
 /**

@@ -1,0 +1,578 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { AlertTriangle, Hash, MessageSquare } from "lucide-react";
+import { toast } from "sonner";
+
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { EditDrawer } from "@/components/ui/edit-drawer";
+import {
+  DrawerAvatar,
+  DrawerSection,
+  DrawerStatus,
+  DrawerSummary,
+  DrawerSummaryItem,
+} from "@/components/ui/drawer-blocks";
+import { Field } from "@/components/ui/field";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
+import { unwrapAction } from "@/lib/actions/result";
+import { deploySafe } from "@/lib/deploy/client";
+import { formatDayMonthTime } from "@/lib/format/date";
+import { formatInventoryQuantity } from "@/lib/format/amount";
+import { actStatusView } from "@/lib/stock/acts/form";
+import type { StockActCard } from "@/lib/stock/acts/card";
+import type { PayerPool } from "@/lib/stock/acts/ports";
+import { cn } from "@/lib/utils";
+import {
+  loadStockActStock,
+  postStockActAction as postStockActActionRaw,
+  rejectStockAct as rejectStockActRaw,
+  retrySendStockAct as retrySendStockActRaw,
+  unpostStockActAction as unpostStockActActionRaw,
+  type StockActStock,
+} from "../acts-actions";
+import type { WriteoffPoolTargets } from "../actions";
+import { PayerFields, poolNames } from "../pool-section";
+
+const postStockAct = deploySafe(postStockActActionRaw);
+const rejectStockAct = deploySafe(rejectStockActRaw);
+const retrySendStockAct = deploySafe(retrySendStockActRaw);
+const unpostStockAct = deploySafe(unpostStockActActionRaw);
+
+export const ACT_KIND_LABEL: Record<string, string> = {
+  writeoff: "Списание",
+  cooking: "Приготовление",
+  processing: "Переработка",
+};
+const UNSENT = new Set(["saved", "send_failed", "send_unknown"]);
+const MAX_REJECT_REASON = 500;
+const warningClass = "rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm";
+
+type StockState = { kind: "loading" } | { kind: "error"; message: string } | StockActStock;
+type Busy = "post" | "reject" | "unpost" | "resend" | null;
+
+/** Подпись плательщика: «Один сотрудник: Анна Петрова», «Вся команда». */
+function payerLabel(payer: { pool: PayerPool; key: string | null }, targets: WriteoffPoolTargets): string {
+  const name =
+    payer.pool === "department"
+      ? targets.departments.find((d) => d.id === payer.key)?.name
+      : payer.pool === "personal"
+        ? targets.employees.find((e) => e.id === payer.key)?.name
+        : undefined;
+  return name ? `${poolNames[payer.pool]}: ${name}` : poolNames[payer.pool];
+}
+
+/**
+ * Карточка акта из Sheerly для ответственного (DS § «Боковая панель», тип Б): позиции с фото
+ * каталога и сотрудника, остатки «на складе → станет» из черновиков Quick Resto, «Кто платит»
+ * (у списания, только с правом разносить). Действия — в подвале; после каждого —
+ * `onChanged`: очередь перечитывается серверным действием.
+ */
+export function ActCard({
+  open,
+  card,
+  targets,
+  canAssign,
+  timezone,
+  onClose,
+  onEdit,
+  onChanged,
+}: {
+  open: boolean;
+  card: StockActCard;
+  targets: WriteoffPoolTargets;
+  canAssign: boolean;
+  timezone: string;
+  onClose: () => void;
+  onEdit: (card: StockActCard) => void;
+  onChanged: () => Promise<unknown> | void;
+}) {
+  const view = actStatusView(card.status);
+  const isWriteoff = card.kind === "writeoff";
+  const unsent = UNSENT.has(card.status);
+  const posted = card.status === "posted";
+  const posting = card.status === "posting";
+
+  // Остатки — только у непроведённого акта, уже отправленного в Quick Resto.
+  const [stock, setStock] = useState<StockState>({ kind: "loading" });
+  const [stockAttempt, setStockAttempt] = useState(0);
+  useEffect(() => {
+    if (posted) return;
+    let active = true;
+    setStock({ kind: "loading" });
+    loadStockActStock(card.id)
+      .then(unwrapAction)
+      .then((r) => active && setStock(r))
+      .catch((e: unknown) =>
+        active && setStock({ kind: "error", message: e instanceof Error ? e.message : "Остаток не загрузился" }),
+      );
+    return () => {
+      active = false;
+    };
+  }, [card.id, card.revision, posted, stockAttempt]);
+  const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
+  const shortages = card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
+
+  // «Кто платит»: выбор ответственного; без выбора — подсказка по причине или «по моей вине».
+  const hint = card.payerHint.pool ? { pool: card.payerHint.pool, key: card.payerHint.key } : null;
+  const start = card.payer ?? hint;
+  const [pool, setPool] = useState<PayerPool | "">(start?.pool ?? "");
+  const [payerKey, setPayerKey] = useState(start?.key ?? "");
+  const noKey = pool === "shared" || pool === "excluded";
+  const complete = noKey || ((pool === "department" || pool === "personal") && !!payerKey);
+  const suggested = !card.payer && !!hint && pool === hint.pool && (payerKey || null) === (hint.key ?? null);
+  const hintText = suggested
+    ? hint?.pool === "personal" && card.lines.some((l) => l.myFault)
+      ? "Сотрудник отметил: по моей вине"
+      : "Подставлено по причине"
+    : undefined;
+  const choosePayer = isWriteoff && canAssign && !posted;
+
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejectError, setRejectError] = useState<string | null>(null);
+  const [unpostOpen, setUnpostOpen] = useState(false);
+  const [unpostError, setUnpostError] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{ url: string; name: string } | null>(null);
+
+  // Неотправленный акт провести нельзя: главная кнопка у него — «Отправить ещё раз».
+  const blocker =
+    choosePayer && pool && !complete
+      ? pool === "department"
+        ? "Выберите подразделение"
+        : "Выберите сотрудника"
+      : null;
+
+  const run = useCallback(
+    async (kind: Exclude<Busy, null>, fn: () => Promise<void>, onError: (message: string) => void) => {
+      if (busy) return;
+      setBusy(kind);
+      onError("");
+      try {
+        await fn();
+      } catch (e) {
+        onError(e instanceof Error && e.message ? e.message : "Не удалось выполнить действие");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy],
+  );
+  const setPanelError = (m: string) => setError(m || null);
+
+  const post = () =>
+    run(
+      "post",
+      async () => {
+        const payer =
+          choosePayer && pool && complete && (pool !== card.payer?.pool || (payerKey || null) !== (card.payer?.key ?? null))
+            ? { pool, key: noKey ? null : payerKey }
+            : null;
+        let r;
+        try {
+          r = unwrapAction(await postStockAct(card.id, card.revision, payer));
+        } catch (e) {
+          // Сбой мог оставить акт «Проводится» (часть документов проведена): карточка
+          // перечитывается, ошибка остаётся в подвале.
+          await onChanged();
+          throw e;
+        }
+        const unitOf = new Map(card.lines.map((l) => [l.name, l.unitName]));
+        if (r.shortages.length)
+          toast.warning("Акт проведён. На складе не хватало", {
+            description: r.shortages
+              .map((s) => `${s.name}: станет ${formatInventoryQuantity(s.after, unitOf.get(s.name) ?? null)}`)
+              .join("; "),
+          });
+        else toast.success("Акт проведён");
+        if (r.notice) toast.message(r.notice);
+        onClose();
+        await onChanged();
+      },
+      setPanelError,
+    );
+
+  const resend = () =>
+    run(
+      "resend",
+      async () => {
+        const r = unwrapAction(await retrySendStockAct(card.id));
+        if (r.status === "pending") toast.success("Акт отправлен и ждёт проведения");
+        else toast.warning("Quick Resto пока не принял акт", { description: r.error ?? "Отправим ещё раз автоматически" });
+        await onChanged();
+        setStockAttempt((n) => n + 1);
+      },
+      setPanelError,
+    );
+
+  const reject = () =>
+    run(
+      "reject",
+      async () => {
+        const r = unwrapAction(await rejectStockAct(card.id, card.revision, rejectReason.trim()));
+        setRejectOpen(false);
+        toast.success("Акт отклонён", {
+          description: r.removedInQuickResto ? undefined : "Черновик в Quick Resto уберём автоматически",
+        });
+        onClose();
+        await onChanged();
+      },
+      (m) => setRejectError(m || null),
+    );
+
+  const unpost = () =>
+    run(
+      "unpost",
+      async () => {
+        try {
+          unwrapAction(await unpostStockAct(card.id));
+        } catch (e) {
+          // Сбой отмены записан в акт (`last_error`): карточка перечитывается, текст — в окне.
+          await onChanged();
+          throw e;
+        }
+        setUnpostOpen(false);
+        toast.success("Проведение отменено", { description: "Акт снова ждёт проведения" });
+        onClose();
+        await onChanged();
+      },
+      (m) => setUnpostError(m || null),
+    );
+
+  const author = card.author.name;
+  const footer = (
+    <div className="flex w-full flex-col gap-3">
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : blocker && !posted ? (
+        <p className="text-xs text-muted-foreground">{blocker}</p>
+      ) : null}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {posted || posting ? (
+          <Button
+            variant="outline"
+            className={cn(posted && "min-w-32")}
+            disabled={busy !== null}
+            onClick={() => {
+              setUnpostError(null);
+              setUnpostOpen(true);
+            }}
+          >
+            Отменить проведение
+          </Button>
+        ) : (
+          <>
+            <Button
+              variant="ghost"
+              className="mr-auto text-destructive hover:text-destructive"
+              disabled={busy !== null}
+              onClick={() => {
+                setRejectError(null);
+                setRejectOpen(true);
+              }}
+            >
+              Отклонить
+            </Button>
+            {isWriteoff && (
+              <Button
+                variant="outline"
+                disabled={busy !== null}
+                onClick={() => {
+                  onClose();
+                  onEdit(card);
+                }}
+              >
+                Изменить
+              </Button>
+            )}
+          </>
+        )}
+        {unsent && (
+          <Button
+            className="min-w-32"
+            status={busy === "resend" ? "pending" : "idle"}
+            disabled={busy !== null}
+            onClick={() => void resend()}
+          >
+            Отправить ещё раз
+          </Button>
+        )}
+        {!posted && !unsent && (
+          <Button
+            className="min-w-32"
+            status={busy === "post" ? "pending" : "idle"}
+            disabled={busy !== null || !!blocker}
+            onClick={() => void post()}
+          >
+            {posting ? "Провести ещё раз" : "Провести"}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <EditDrawer
+        open={open}
+        title={ACT_KIND_LABEL[card.kind] ?? "Акт"}
+        description={[author, formatDayMonthTime(card.occurredAt, new Date(), timezone)].filter(Boolean).join(" · ")}
+        titleAccessory={view ? <DrawerStatus label={view.label} tone={view.tone} /> : undefined}
+        footer={footer}
+        onOpenChange={(v) => !v && busy === null && onClose()}
+      >
+        <DrawerSummary label="Данные акта">
+          <DrawerSummaryItem icon={<DrawerAvatar name={author} src={card.author.avatarUrl} />} avatar label="Оформил">
+            {author}
+          </DrawerSummaryItem>
+          {card.qrNumbers.length > 0 && (
+            <DrawerSummaryItem icon={<Hash />} label="Номер в Quick Resto">
+              {card.qrNumbers.join(", ")}
+            </DrawerSummaryItem>
+          )}
+          {card.comment && (
+            <DrawerSummaryItem icon={<MessageSquare />} label="Комментарий">
+              {card.comment}
+            </DrawerSummaryItem>
+          )}
+        </DrawerSummary>
+
+        {unsent && (
+          <p role="note" className={warningClass}>
+            Не отправлен в Quick Resto{card.lastError ? `: ${card.lastError}` : ""}. Отправим ещё раз автоматически. Провести акт
+            можно после отправки
+          </p>
+        )}
+        {posting && (
+          <p role="note" className={warningClass}>
+            Проведение не закончилось{card.lastError ? `: ${card.lastError}` : ""}. Проведите ещё раз — продолжим с
+            того, что не провелось
+          </p>
+        )}
+        {posted && card.lastError && (
+          <p role="note" className={warningClass}>
+            Отмена проведения не закончилась: {card.lastError}
+          </p>
+        )}
+        {shortages.length > 0 && (
+          <p role="note" className={cn(warningClass, "flex gap-2")}>
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
+            <span>
+              На складе меньше, чем списываем:{" "}
+              {shortages.map((l) => l.name).join(", ")}. Провести всё равно можно — остаток уйдёт в минус
+            </span>
+          </p>
+        )}
+
+        <DrawerSection title={`Позиции · ${card.lines.length}`}>
+          <ul className="divide-y">
+            {card.lines.map((line) => {
+              const level = levels.get(line.id);
+              const short = level !== undefined && level.after < 0;
+              return (
+                <li key={line.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="flex shrink-0 gap-1.5">
+                    <PhotoButton
+                      url={line.catalogPhotoUrl}
+                      fullUrl={line.catalogPhotoFullUrl}
+                      name={line.name}
+                      label={`Фото из каталога: ${line.name}`}
+                      onOpen={setViewer}
+                    />
+                    {line.photoUrl && (
+                      <PhotoButton
+                        url={line.photoUrl}
+                        name={line.name}
+                        label={`Фото сотрудника: ${line.name}`}
+                        onOpen={setViewer}
+                      />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="break-words text-sm font-medium">{line.name}</p>
+                    <p className="text-[13px] text-muted-foreground">
+                      {[formatInventoryQuantity(line.quantity, line.unitName), line.reason, line.myFault ? "по моей вине" : null]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    {line.lineFiles.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {line.lineFiles.slice(1).map((f) => (
+                          <PhotoButton
+                            key={f.fileId}
+                            url={f.url}
+                            name={line.name}
+                            label={`Фото сотрудника: ${line.name}`}
+                            onOpen={setViewer}
+                            small
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {!posted &&
+                      (stock.kind === "loading" ? (
+                        <Skeleton className="h-4 w-40" />
+                      ) : level ? (
+                        <p
+                          className={cn(
+                            "text-[13px] tabular-nums",
+                            short ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
+                          )}
+                        >
+                          На складе {formatInventoryQuantity(level.before, line.unitName)} → станет{" "}
+                          {formatInventoryQuantity(level.after, line.unitName)}
+                        </p>
+                      ) : null)}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {!posted && (stock.kind === "error" || stock.kind === "unavailable") && (
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              <span>
+                Остаток не загрузился: {stock.kind === "error" ? stock.message : stock.reason}
+              </span>
+              <button
+                type="button"
+                className="text-[13px] text-brand hover:underline"
+                onClick={() => setStockAttempt((n) => n + 1)}
+              >
+                Повторить
+              </button>
+            </p>
+          )}
+        </DrawerSection>
+
+        {isWriteoff && (
+          <DrawerSection title="Кто платит">
+            {choosePayer ? (
+              <PayerFields
+                idPrefix="stock-act"
+                targets={targets}
+                pool={pool}
+                payerKey={payerKey}
+                keepKey={card.payer?.key ?? null}
+                disabled={busy !== null}
+                hint={hintText}
+                onPoolChange={(next) => {
+                  setPool(next);
+                  setPayerKey("");
+                }}
+                onKeyChange={setPayerKey}
+              />
+            ) : (
+              <p className="break-words text-sm">
+                {card.payer ? payerLabel(card.payer, targets) : "Без разнесения"}
+              </p>
+            )}
+            {choosePayer && !pool && (
+              <p className="text-xs text-muted-foreground">
+                Можно провести без разнесения — выбрать плательщика можно и потом, в журнале
+              </p>
+            )}
+          </DrawerSection>
+        )}
+      </EditDrawer>
+
+      <ConfirmDialog
+        open={rejectOpen}
+        onOpenChange={(v) => {
+          if (!v && busy === null) setRejectOpen(false);
+        }}
+        tone="destructive"
+        title="Отклонить акт?"
+        description={`${author} увидит акт отклонённым с вашей причиной`}
+        consequences={
+          card.qrNumbers.length > 0 ? [{ text: "Черновик акта удалится из Quick Resto", kind: "remove" }] : undefined
+        }
+        confirmLabel="Отклонить акт"
+        pendingLabel="Отклоняем…"
+        busy={busy === "reject"}
+        confirmDisabled={!rejectReason.trim()}
+        error={rejectError}
+        onConfirm={() => void reject()}
+      >
+        <Field id="stock-act-reject-reason" label="Причина" required>
+          {(control) => (
+            <Textarea
+              {...control}
+              rows={3}
+              maxLength={MAX_REJECT_REASON}
+              value={rejectReason}
+              disabled={busy !== null}
+              placeholder="Например: не та позиция, оформите заново"
+              onChange={(e) => setRejectReason(e.target.value)}
+            />
+          )}
+        </Field>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={unpostOpen}
+        onOpenChange={(v) => {
+          if (!v && busy === null) setUnpostOpen(false);
+        }}
+        tone="warning"
+        title="Отменить проведение?"
+        description="Акт снова будет ждать проведения: его можно будет изменить, отклонить или провести заново"
+        consequences={[{ text: "Остатки в Quick Resto вернутся к значениям до проведения", kind: "info" }]}
+        confirmLabel="Отменить проведение"
+        pendingLabel="Отменяем…"
+        cancelLabel="Не отменять"
+        busy={busy === "unpost"}
+        error={unpostError}
+        onConfirm={() => void unpost()}
+      />
+
+      <Dialog open={!!viewer} onOpenChange={(v) => !v && setViewer(null)}>
+        <DialogContent className="max-w-[min(92vw,720px)] p-3">
+          <DialogTitle className="sr-only">{viewer?.name ?? "Фото"}</DialogTitle>
+          {viewer && (
+            // eslint-disable-next-line @next/next/no-img-element -- постоянный адрес /api/media
+            <img src={viewer.url} alt={viewer.name} className="max-h-[80vh] w-full rounded-lg object-contain" />
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function PhotoButton({
+  url,
+  fullUrl,
+  name,
+  label,
+  small,
+  onOpen,
+}: {
+  url: string | null;
+  /** Крупный адрес для просмотра; без него — тот же `url`. */
+  fullUrl?: string | null;
+  name: string;
+  label: string;
+  small?: boolean;
+  onOpen: (photo: { url: string; name: string }) => void;
+}) {
+  const size = small ? "size-9 rounded-md" : "size-12 rounded-lg";
+  if (!url) return <ProductPhoto url={null} name={name} className={size} />;
+  return (
+    <button
+      type="button"
+      className="shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      aria-label={label}
+      data-tip={label}
+      onClick={() => onOpen({ url: fullUrl ?? url, name })}
+    >
+      <ProductPhoto url={url} name={name} className={size} />
+    </button>
+  );
+}

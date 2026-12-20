@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatTimer, seatedTimer, tableCard, walkInMinutes } from "./card.ts";
+import type { HallOpenOrder } from "./open-orders.ts";
 import type { HallReservation, HallTable } from "./types.ts";
 
 const table = (id = "t1", extra: Partial<HallTable> = {}): HallTable => ({
@@ -146,12 +147,89 @@ test("today: a table still held by yesterday's open seating reads «Сидят �
   assert.equal(c.timer, null);
 });
 
+test("several parties: the table frees when the last of them leaves", async () => {
+  const { soonFree } = await import("./card.ts");
+  const seated = (id: string, startMin: number, durationMin: number) => res({ id, state: "seated", startMin, arrivedMin: startMin, durationMin });
+  const a = seated("a", 1080, 120); // до 20:00
+  const long = tableCard(table(), [a, seated("b", 1140, 180)], 1180, true); // до 22:00
+  assert.equal(long.timer?.until, "20:00");
+  assert.equal(long.freesAt?.until, "22:00");
+  assert.equal(soonFree(long), false);
+  const short = tableCard(table(), [a, seated("c", 1140, 75)], 1180, true); // до 20:15
+  assert.equal(short.freesAt?.until, "20:15");
+  // Кто-то уже сидит сверх резерва — когда освободится, неизвестно.
+  const over = tableCard(table(), [seated("o", 960, 120), seated("c", 1140, 75)], 1180, true);
+  assert.equal(over.freesAt, null);
+  assert.equal(soonFree(over), false);
+});
+
 test("soon free: seated with 30 minutes or less left, not over", async () => {
   const { soonFree } = await import("./card.ts");
   const timer = (remainingMin: number) => ({ elapsed: "", rest: "", until: "", overBy: null, over: remainingMin <= 0, ending: false, progress: 0, remainingMin });
-  assert.equal(soonFree({ kind: "seated", timer: timer(20) }), true);
-  assert.equal(soonFree({ kind: "seated", timer: timer(30) }), true);
-  assert.equal(soonFree({ kind: "seated", timer: timer(31) }), false);
-  assert.equal(soonFree({ kind: "seated", timer: timer(-5) }), false);
-  assert.equal(soonFree({ kind: "free", timer: null }), false);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(20) }), true);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(30) }), true);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(31) }), false);
+  assert.equal(soonFree({ kind: "seated", freesAt: timer(-5) }), false);
+  assert.equal(soonFree({ kind: "free", freesAt: null }), false);
+});
+
+const order = (extra: Partial<HallOpenOrder> = {}): HallOpenOrder => ({
+  tableId: "t1", orderId: 7, openedAt: "2026-12-01T14:42:00Z", openedMin: 1062, total: 3690, guests: 1, waiter: "Лена", ...extra,
+});
+
+test("free table with an open cashier order — «Занят по кассе», still seatable", () => {
+  const c = tableCard(table(), [], 1215, true, false, order());
+  assert.equal(c.kind, "cashier");
+  assert.equal(c.label, "Занят по кассе");
+  assert.equal(c.tone, "neutral");
+  assert.equal(c.cashier?.orderId, 7);
+  assert.equal(c.gapMin, null);
+});
+
+test("free table with a booking in an hour and an open order — cashier, booking in the footer", () => {
+  const later = res({ id: "b", startMin: 1275 });
+  const c = tableCard(table(), [later], 1215, true, false, order());
+  assert.equal(c.kind, "cashier");
+  assert.equal(c.following?.id, "b");
+  assert.equal(c.gapMin, 60);
+});
+
+test("seated guests and an open order — seated, the order is only a caption", () => {
+  const seated = res({ id: "a", state: "seated", arrivedMin: 1200 });
+  const c = tableCard(table(), [seated], 1215, true, false, order());
+  assert.equal(c.kind, "seated");
+  assert.equal(c.cashier?.orderId, 7);
+});
+
+test("no order, or another day — no cashier", () => {
+  assert.equal(tableCard(table(), [], 1215, true).cashier, null);
+  assert.equal(tableCard(table(), [], 1215, true).kind, "free");
+  const c = tableCard(table(), [], 1215, false, false, order());
+  assert.equal(c.kind, "free");
+  assert.equal(c.cashier, null);
+});
+
+test("closed table ignores an order", () => {
+  const c = tableCard(table("t1", { closedToday: true }), [], 1215, true, false, order());
+  assert.equal(c.kind, "closed");
+});
+
+test("several parties at one table: the first in the body, the rest listed", () => {
+  const a = res({ id: "a", state: "seated", startMin: 1200, arrivedMin: 1200 });
+  const b = res({ id: "b", state: "seated", startMin: 1190, arrivedMin: 1215 });
+  const c = res({ id: "c", state: "seated", startMin: 1220, arrivedMin: 1220 });
+  const card = tableCard(table(), [c, b, a], 1230, true);
+  assert.equal(card.kind, "seated");
+  assert.equal(card.main?.id, "a");
+  assert.deepEqual(card.others.map((r) => r.id), ["b", "c"]);
+  assert.deepEqual(tableCard(table(), [a], 1230, true).others, []);
+  assert.deepEqual(tableCard(table(), [res({ startMin: 1240 })], 1230, true).others, []);
+});
+
+test("left open from yesterday plus today's party: both are on the card", () => {
+  const old = res({ id: "old", state: "seated", startMin: -200, arrivedMin: -200, carriedFrom: "2026-11-28" });
+  const today = res({ id: "new", state: "seated", startMin: 1200, arrivedMin: 1200 });
+  const card = tableCard(table(), [today, old], 1230, true);
+  assert.equal(card.main?.id, "old");
+  assert.deepEqual(card.others.map((r) => r.id), ["new"]);
 });

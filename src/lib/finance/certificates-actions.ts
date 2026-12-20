@@ -11,6 +11,7 @@ import {
   type CertificateKind,
 } from "@/lib/finance/certificates";
 import { asLooseDb } from "@/lib/supabase/loose";
+import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { createClient, getCachedActiveAccountId, getCachedUser } from "@/lib/supabase/server";
 import { todayIso } from "@/lib/finance/today";
 
@@ -23,7 +24,11 @@ export type CounterpartyCertificate = {
   validUntil: string | null;
   fileId: string | null;
   note: string | null;
+  /** Позиции номенклатуры, на которые выдан документ. */
+  items: CertificateItem[];
 };
+
+export type CertificateItem = { id: string; name: string; kind: string; archived: boolean };
 
 type CertificateRow = {
   id: string;
@@ -41,8 +46,9 @@ type CertificateRow = {
 const NO_ROW = "Не удалось сохранить: нет прав или запись уже удалена. Обновите страницу";
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-function fromRow(row: CertificateRow): CounterpartyCertificate {
+function fromRow(row: CertificateRow, items: CertificateItem[] = []): CounterpartyCertificate {
   return {
+    items,
     id: row.id,
     kind: row.kind,
     number: row.number,
@@ -70,7 +76,53 @@ export async function listCounterpartyCertificates(
     .eq("counterparty_id", counterpartyId)
     .order("valid_until", { ascending: true, nullsFirst: false });
   if (error) return null;
-  return (data ?? []).map(fromRow);
+  const rows = data ?? [];
+  const itemsByCertificate = new Map<string, CertificateItem[]>();
+  if (rows.length > 0) {
+    const { data: links } = await supabase
+      .from<
+        {
+          certificate_id: string;
+          ingredient: { id: string; name: string; kind: string; archived_at: string | null } | null;
+        }[]
+      >("counterparty_certificate_items")
+      .select("certificate_id, ingredient:ingredients!counterparty_certificate_items_ingredient_fkey(id, name, kind, archived_at)")
+      .in(
+        "certificate_id",
+        rows.map((row) => row.id),
+      );
+    for (const link of links ?? []) {
+      if (!link.ingredient) continue;
+      const list = itemsByCertificate.get(link.certificate_id) ?? [];
+      list.push({
+        id: link.ingredient.id,
+        name: link.ingredient.name,
+        kind: link.ingredient.kind,
+        archived: Boolean(link.ingredient.archived_at),
+      });
+      itemsByCertificate.set(link.certificate_id, list);
+    }
+  }
+  return rows.map((row) => fromRow(row, itemsByCertificate.get(row.id) ?? []));
+}
+
+export type CertificateProductOption = { id: string; name: string; kind: string; article: string | null };
+
+/** Позиции номенклатуры для выбора в форме сертификата (без архивных). */
+export async function listCertificateProductOptions(): Promise<CertificateProductOption[] | null> {
+  try {
+    const supabase = asLooseDb(await createClient());
+    const rows = await fetchAllRows(() =>
+      supabase
+        .from<{ id: string; name: string; kind: string; article: string | null }[]>("ingredients")
+        .select("id, name, kind, article")
+        .is("archived_at", null)
+        .order("name", { ascending: true }),
+    );
+    return rows;
+  } catch {
+    return null;
+  }
 }
 
 export type CertificateInput = {
@@ -84,6 +136,8 @@ export type CertificateInput = {
   validUntil?: string | null;
   fileId?: string | null;
   note?: string | null;
+  /** Позиции номенклатуры; не передано — привязки не меняются. */
+  ingredientIds?: string[];
 };
 
 const text = (value: unknown, max: number): string | null => {
@@ -129,7 +183,8 @@ export async function saveCertificate(input: CertificateInput): Promise<{ error:
     const values = {
       kind: input.kind,
       number: text(input.number, 100),
-      product: text(input.product, 500),
+      // Свободный текст из старых записей не трогаем, пока его не прислали.
+      ...(input.product !== undefined ? { product: text(input.product, 500) } : {}),
       valid_from: validFrom,
       valid_until: validUntil,
       file_id: fileId,
@@ -164,12 +219,51 @@ export async function saveCertificate(input: CertificateInput): Promise<{ error:
       id = created.id;
     }
 
+    let itemsChange: { old: string | null; new: string | null } | null = null;
+    if (input.ingredientIds && id) {
+      const wanted = [...new Set(input.ingredientIds.filter((v) => typeof v === "string" && v))].slice(0, 200);
+      const { data: existing, error: existingError } = await supabase
+        .from<{ ingredient_id: string }[]>("counterparty_certificate_items")
+        .select("ingredient_id")
+        .eq("certificate_id", id);
+      if (existingError) return { error: errorText(existingError, "Не удалось сохранить товары") };
+      const have = new Set((existing ?? []).map((r) => r.ingredient_id));
+      const toAdd = wanted.filter((v) => !have.has(v));
+      const toRemove = [...have].filter((v) => !wanted.includes(v));
+      if (toRemove.length) {
+        const { error: removeError } = await supabase
+          .from("counterparty_certificate_items")
+          .delete()
+          .eq("certificate_id", id)
+          .in("ingredient_id", toRemove);
+        if (removeError) return { error: errorText(removeError, "Не удалось сохранить товары") };
+      }
+      if (toAdd.length) {
+        const { error: addError } = await supabase
+          .from("counterparty_certificate_items")
+          .insert(toAdd.map((ingredient_id) => ({ account_id: accountId, certificate_id: id, ingredient_id })));
+        if (addError) return { error: errorText(addError, "Не удалось сохранить товары") };
+      }
+      if (toAdd.length || toRemove.length) {
+        const ids = [...toAdd, ...toRemove];
+        const { data: names } = await supabase
+          .from<{ id: string; name: string }[]>("ingredients")
+          .select("id, name")
+          .in("id", ids);
+        const nameOf = (v: string) => names?.find((n) => n.id === v)?.name ?? "позиция";
+        itemsChange = {
+          old: toRemove.length ? toRemove.map(nameOf).join(", ") : null,
+          new: toAdd.length ? toAdd.map(nameOf).join(", ") : null,
+        };
+      }
+    }
+
     const changes: { field: string; old: string | null; new: string | null }[] = previous
       ? (
           [
             ["kind", previous.kind, values.kind],
             ["number", previous.number, values.number],
-            ["product", previous.product, values.product],
+            ["product", previous.product, "product" in values ? values.product ?? null : previous.product],
             ["valid_from", previous.valid_from, values.valid_from],
             ["valid_until", previous.valid_until, values.valid_until],
             ["note", previous.note, values.note],
@@ -191,6 +285,7 @@ export async function saveCertificate(input: CertificateInput): Promise<{ error:
         fileId ? (files ?? []).find((f) => f.id === fileId)?.name ?? "файл" : null;
       changes.push({ field: "scan", old: fileName(previous.file_id), new: fileName(values.file_id) });
     }
+    if (previous && itemsChange) changes.push({ field: "items", ...itemsChange });
     if (!previous || changes.length > 0) {
       await writeAuditEvent({
         accountId,

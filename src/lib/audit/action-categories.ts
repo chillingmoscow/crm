@@ -36,7 +36,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
   // `_sent`: напоминание прочитать (`kb_page.reminder_sent`), оповещения
   // кассы и гостей (`cash.control.alert_sent`, `crm.guest.notification_sent`).
   // `.rows_added` — в план выплат дописаны сотрудники (`payroll.payout_plan.rows_added`).
-  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added", ".code_issued"],
+  // `.checked_in` — отметка прихода на рабочей станции (`payroll.attendance.checked_in`).
+  created: [".created", ".sent", "_sent", "_imported", "_requested", ".issued", ".rows_added", ".code_issued", ".checked_in"],
   // Приём в команду (сотрудник, кандидат) и увольнение с закрытием доступов.
   // `.ended` — официальное увольнение (`payroll.official_employment.ended`),
   // `.converted_to_staff` — перевод разового в штат.
@@ -54,6 +55,8 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".toggled",
     ".changed",
     ".saved",
+    // Настройки разделов: `crm.guest.rules_saved`, `crm.guest.taste_saved`, `cash.control.rules_saved`.
+    "_saved",
     ".alcohol_set",
     ".commented",
     ".photo_added",
@@ -80,6 +83,19 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     ".note_deleted",
     ".friend_added",
     ".friend_removed",
+    // Гости: слияние карточек и решение «разные гости» в разборе дублей
+    // (`crm.guest.merged`, `crm.guest.dup_kept`).
+    ".merged",
+    ".dup_kept",
+    // Гости: удалена отметка «Из Notion»; игры со страниц Notion перенесены в анкету
+    // (`crm.guest.notion_pref_removed`, `crm.guest.notion_games_moved`).
+    ".notion_pref_removed",
+    ".notion_games_moved",
+    // Гости: вкладки статусов — связались, «Не беспокоить» поставлено и снято
+    // (`crm.guest.contacted`, `crm.guest.dnd_set`, `crm.guest.dnd_cleared`).
+    ".contacted",
+    ".dnd_set",
+    ".dnd_cleared",
     // Расписание: публикация, решения по чек-листам, заменам и отчётам.
     ".published",
     ".applied",
@@ -111,6 +127,10 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Пропуск на парковку у резерва (`crm.reservation.pass_ordered` / `pass_cleared`).
     ".pass_ordered",
     ".pass_cleared",
+    // Забытый резерв по кассе и исправление (`crm.reservation.cash_*` / `corrected`).
+    ".cash_came",
+    ".cash_absent",
+    ".corrected",
     // Рабочая станция: блокировка, вход и выход, 5 неверных ПИНов (`org.workstation.*`).
     ".blocked",
     ".login",
@@ -119,6 +139,15 @@ const CATEGORY_SUFFIXES: Record<AuditActionCategory, string[]> = {
     // Подключение станции кодом и сброс кодов после перебора.
     ".activated",
     ".codes_reset",
+    // Отметка «Выдал(а)» на станции и её снятие — только отметка, деньги не
+    // двигает (`payroll.payout_plan.handed_out` / `hand_out_cancelled`).
+    ".handed_out",
+    ".hand_out_cancelled",
+    // Акты из Sheerly: «Кто платит», отмена проведения, сбой отправки (`stock.acts.*`).
+    // `.created` и `.updated`, `.posted`, `.rejected`, `.deleted`, `_saved` уже выше.
+    ".payer_set",
+    ".unposted",
+    ".send_failed",
   ],
   // `.revoked` — отзыв рабочей станции (`org.workstation.revoked`).
   deleted: [".deleted", ".archived", ".cancelled", ".revoked"],

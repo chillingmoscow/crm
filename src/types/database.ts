@@ -514,6 +514,7 @@ export type Database = {
           inn: string | null
           is_active: boolean
           is_supplier: boolean
+          status: string
           kpp: string | null
           legal_form: Database["public"]["Enums"]["legal_form_enum"]
           min_order_amount: number | null
@@ -543,6 +544,7 @@ export type Database = {
           inn?: string | null
           is_active?: boolean
           is_supplier?: boolean
+          status?: string
           kpp?: string | null
           legal_form?: Database["public"]["Enums"]["legal_form_enum"]
           min_order_amount?: number | null
@@ -572,6 +574,7 @@ export type Database = {
           inn?: string | null
           is_active?: boolean
           is_supplier?: boolean
+          status?: string
           kpp?: string | null
           legal_form?: Database["public"]["Enums"]["legal_form_enum"]
           min_order_amount?: number | null
@@ -3003,6 +3006,8 @@ export type Database = {
           amount: number
           breakdown: Json
           employee_id: string
+          handed_out_at: string | null
+          handed_out_by: string | null
           id: string
           issued: number
           pay_date: string | null
@@ -3017,6 +3022,8 @@ export type Database = {
           amount: number
           breakdown?: Json
           employee_id: string
+          handed_out_at?: string | null
+          handed_out_by?: string | null
           id?: string
           issued?: number
           pay_date?: string | null
@@ -3031,6 +3038,8 @@ export type Database = {
           amount?: number
           breakdown?: Json
           employee_id?: string
+          handed_out_at?: string | null
+          handed_out_by?: string | null
           id?: string
           issued?: number
           pay_date?: string | null
@@ -3071,6 +3080,45 @@ export type Database = {
           schedules?: Json
           updated_at?: string
           updated_by?: string | null
+          venue_id?: string
+        }
+        Relationships: []
+      }
+      payroll_station_marks: {
+        Row: {
+          account_id: string
+          business_date: string
+          created_by: string | null
+          employee_id: string
+          fact_id: number
+          id: string
+          marked_at: string
+          shift_id: string | null
+          station_id: string
+          venue_id: string
+        }
+        Insert: {
+          account_id: string
+          business_date: string
+          created_by?: string | null
+          employee_id: string
+          fact_id?: never
+          id?: string
+          marked_at?: string
+          shift_id?: string | null
+          station_id: string
+          venue_id: string
+        }
+        Update: {
+          account_id?: string
+          business_date?: string
+          created_by?: string | null
+          employee_id?: string
+          fact_id?: never
+          id?: string
+          marked_at?: string
+          shift_id?: string | null
+          station_id?: string
           venue_id?: string
         }
         Relationships: []
@@ -3192,6 +3240,7 @@ export type Database = {
         Row: {
           account_id: string
           active: boolean
+          holds: boolean
           id: string
           period: unknown
           released_at: string | null
@@ -3202,6 +3251,7 @@ export type Database = {
         Insert: {
           account_id: string
           active?: boolean
+          holds?: boolean
           id?: string
           period: unknown
           released_at?: string | null
@@ -3212,6 +3262,7 @@ export type Database = {
         Update: {
           account_id?: string
           active?: boolean
+          holds?: boolean
           id?: string
           period?: unknown
           released_at?: string | null
@@ -3452,6 +3503,7 @@ export type Database = {
           id: string
           name: string
           permission_template: string | null
+          requires_medical_book: boolean
           updated_at: string
           updated_by: string | null
           venue_id: string | null
@@ -3469,6 +3521,7 @@ export type Database = {
           id?: string
           name: string
           permission_template?: string | null
+          requires_medical_book?: boolean
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -3486,6 +3539,7 @@ export type Database = {
           id?: string
           name?: string
           permission_template?: string | null
+          requires_medical_book?: boolean
           updated_at?: string
           updated_by?: string | null
           venue_id?: string | null
@@ -4074,6 +4128,351 @@ export type Database = {
           },
         ]
       }
+      stock_act_lines: {
+        Row: {
+          account_id: string
+          act_id: string
+          id: string
+          measure_unit_id: number | null
+          my_fault: boolean
+          position: number
+          product_id: string
+          product_name: string
+          quantity: number
+          reason_external_id: number | null
+          role: string
+          store_external_id: number | null
+          unit_name: string | null
+        }
+        Insert: {
+          account_id: string
+          act_id: string
+          id?: string
+          measure_unit_id?: number | null
+          my_fault?: boolean
+          position: number
+          product_id: string
+          product_name: string
+          quantity: number
+          reason_external_id?: number | null
+          role?: string
+          store_external_id?: number | null
+          unit_name?: string | null
+        }
+        Update: {
+          account_id?: string
+          act_id?: string
+          id?: string
+          measure_unit_id?: number | null
+          my_fault?: boolean
+          position?: number
+          product_id?: string
+          product_name?: string
+          quantity?: number
+          reason_external_id?: number | null
+          role?: string
+          store_external_id?: number | null
+          unit_name?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_act_lines_account_id_act_id_fkey"
+            columns: ["account_id", "act_id"]
+            isOneToOne: false
+            referencedRelation: "stock_acts"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_act_lines_account_id_product_id_fkey"
+            columns: ["account_id", "product_id"]
+            isOneToOne: false
+            referencedRelation: "ingredients"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_act_photos: {
+        Row: {
+          account_id: string
+          act_id: string
+          file_id: string
+          id: string
+          line_id: string | null
+          position: number
+        }
+        Insert: {
+          account_id: string
+          act_id: string
+          file_id: string
+          id?: string
+          line_id?: string | null
+          position?: number
+        }
+        Update: {
+          account_id?: string
+          act_id?: string
+          file_id?: string
+          id?: string
+          line_id?: string | null
+          position?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_act_photos_account_id_act_id_fkey"
+            columns: ["account_id", "act_id"]
+            isOneToOne: false
+            referencedRelation: "stock_acts"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_act_photos_account_id_line_id_fkey"
+            columns: ["account_id", "line_id"]
+            isOneToOne: false
+            referencedRelation: "stock_act_lines"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_act_photos_file_id_fkey"
+            columns: ["file_id"]
+            isOneToOne: false
+            referencedRelation: "account_files"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_act_qr_docs: {
+        Row: {
+          account_id: string
+          act_id: string
+          deleted: boolean
+          id: string
+          payer_applied_at: string | null
+          processed: boolean
+          qr_external_id: number | null
+          qr_number: string | null
+          reason_external_id: number | null
+          store_external_id: number
+          synced_at: string | null
+        }
+        Insert: {
+          account_id: string
+          act_id: string
+          deleted?: boolean
+          id?: string
+          payer_applied_at?: string | null
+          processed?: boolean
+          qr_external_id?: number | null
+          qr_number?: string | null
+          reason_external_id?: number | null
+          store_external_id: number
+          synced_at?: string | null
+        }
+        Update: {
+          account_id?: string
+          act_id?: string
+          deleted?: boolean
+          id?: string
+          payer_applied_at?: string | null
+          processed?: boolean
+          qr_external_id?: number | null
+          qr_number?: string | null
+          reason_external_id?: number | null
+          store_external_id?: number
+          synced_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_act_qr_docs_account_id_act_id_fkey"
+            columns: ["account_id", "act_id"]
+            isOneToOne: false
+            referencedRelation: "stock_acts"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_acts: {
+        Row: {
+          account_id: string
+          business_date: string
+          comment: string | null
+          created_at: string
+          created_by: string | null
+          id: string
+          kind: string
+          last_error: string | null
+          occurred_at: string
+          payer_applied_at: string | null
+          payer_key: string | null
+          payer_pool: string | null
+          posted_at: string | null
+          posted_by: string | null
+          qr_synced_revision: number | null
+          reject_reason: string | null
+          rejected_at: string | null
+          rejected_by: string | null
+          request_key: string | null
+          revision: number
+          status: string
+          updated_at: string
+          venue_id: string
+        }
+        Insert: {
+          account_id: string
+          business_date: string
+          comment?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind: string
+          last_error?: string | null
+          occurred_at?: string
+          payer_applied_at?: string | null
+          payer_key?: string | null
+          payer_pool?: string | null
+          posted_at?: string | null
+          posted_by?: string | null
+          qr_synced_revision?: number | null
+          reject_reason?: string | null
+          rejected_at?: string | null
+          rejected_by?: string | null
+          request_key?: string | null
+          revision?: number
+          status?: string
+          updated_at?: string
+          venue_id: string
+        }
+        Update: {
+          account_id?: string
+          business_date?: string
+          comment?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          kind?: string
+          last_error?: string | null
+          occurred_at?: string
+          payer_applied_at?: string | null
+          payer_key?: string | null
+          payer_pool?: string | null
+          posted_at?: string | null
+          posted_by?: string | null
+          qr_synced_revision?: number | null
+          reject_reason?: string | null
+          rejected_at?: string | null
+          rejected_by?: string | null
+          request_key?: string | null
+          revision?: number
+          status?: string
+          updated_at?: string
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_acts_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "stock_acts_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_acts_posted_by_fkey"
+            columns: ["posted_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "stock_acts_rejected_by_fkey"
+            columns: ["rejected_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      stock_discard_reasons: {
+        Row: {
+          account_id: string
+          deleted: boolean
+          external_id: number
+          hidden: boolean
+          photo_required: boolean
+          raw: Json
+          synced_at: string
+          title: string
+          venue_id: string
+          withdraw: boolean
+        }
+        Insert: {
+          account_id: string
+          deleted?: boolean
+          external_id: number
+          hidden?: boolean
+          photo_required?: boolean
+          raw?: Json
+          synced_at?: string
+          title: string
+          venue_id: string
+          withdraw?: boolean
+        }
+        Update: {
+          account_id?: string
+          deleted?: boolean
+          external_id?: number
+          hidden?: boolean
+          photo_required?: boolean
+          raw?: Json
+          synced_at?: string
+          title?: string
+          venue_id?: string
+          withdraw?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_discard_reasons_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
+      stock_store_rules: {
+        Row: {
+          account_id: string
+          category_rules: Json
+          default_store_external_id: number | null
+          venue_id: string
+        }
+        Insert: {
+          account_id: string
+          category_rules?: Json
+          default_store_external_id?: number | null
+          venue_id: string
+        }
+        Update: {
+          account_id?: string
+          category_rules?: Json
+          default_store_external_id?: number | null
+          venue_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_store_rules_account_id_venue_id_fkey"
+            columns: ["account_id", "venue_id"]
+            isOneToOne: false
+            referencedRelation: "venues"
+            referencedColumns: ["account_id", "id"]
+          },
+        ]
+      }
       support_reports: {
         Row: {
           account_id: string | null
@@ -4480,6 +4879,14 @@ export type Database = {
         Args: { p_code_hash: string; p_ip: string | null; p_key_hash: string }
         Returns: Json
       }
+      workstation_check_in: {
+        Args: { p_ip: string | null; p_key_hash: string; p_pin: string; p_station: string }
+        Returns: Json
+      }
+      workstation_check_in_self: {
+        Args: { p_station: string; p_user: string }
+        Returns: Json
+      }
       workstation_context: { Args: never; Returns: Json }
       workstation_create: {
         Args: { p_name: string; p_venue: string }
@@ -4509,6 +4916,19 @@ export type Database = {
           p_session: string | null
           p_station: string
         }
+        Returns: Json
+      }
+      station_news_state: { Args: never; Returns: Json }
+      station_news_mark: { Args: { p_ids: string[]; p_event: string }; Returns: undefined }
+      station_home_blocks: { Args: { p_venue?: string | null }; Returns: Json }
+      station_home_set: { Args: { p_blocks: Json; p_venue: string }; Returns: Json }
+      station_check_in_sound: { Args: { p_venue?: string | null }; Returns: boolean }
+      station_check_in_sound_set: { Args: { p_on: boolean; p_venue: string }; Returns: boolean }
+      station_home_metrics: { Args: never; Returns: Json }
+      station_home_shift: { Args: never; Returns: Json }
+      station_home_payouts: { Args: never; Returns: Json }
+      station_payout_hand_out: {
+        Args: { p_done: boolean; p_row: string }
         Returns: Json
       }
       has_venue_permission: {
@@ -5036,6 +5456,51 @@ export type Database = {
       }
       stock_count_retry: {
         Args: { p_commit: string }
+        Returns: undefined
+      }
+      stock_act_save: {
+        Args: {
+          p_act: string | null
+          p_comment: string | null
+          p_kind: string
+          p_lines: Json
+          p_request_key: string
+          p_revision: number | null
+          p_venue: string
+        }
+        Returns: Json
+      }
+      stock_acts_settings_save: {
+        Args: { p_category_rules: Json; p_default_store: number | null; p_reasons: Json; p_venue: string }
+        Returns: undefined
+      }
+      stock_act_delete: {
+        Args: { p_act: string; p_revision: number }
+        Returns: number[]
+      }
+      stock_act_reject: {
+        Args: { p_act: string; p_reason: string; p_revision: number }
+        Returns: undefined
+      }
+      stock_act_set_payer: {
+        Args: { p_act: string; p_key: string | null; p_pool: string | null }
+        Returns: undefined
+      }
+      stock_act_mark_posting: {
+        Args: { p_act: string; p_key?: string | null; p_pool?: string | null; p_revision: number }
+        Returns: Json
+      }
+      stock_act_mark_posted: { Args: { p_act: string }; Returns: undefined }
+      stock_act_mark_unposted: { Args: { p_act: string }; Returns: undefined }
+      stock_acts_pending: { Args: { p_venue: string }; Returns: Json }
+      stock_act_record_send: {
+        Args: {
+          p_act: string
+          p_docs: Json
+          p_error: string | null
+          p_revision: number
+          p_status: string
+        }
         Returns: undefined
       }
     }

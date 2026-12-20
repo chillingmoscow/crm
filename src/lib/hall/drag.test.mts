@@ -49,8 +49,11 @@ test("drop targets: free tables open, own table neutral, busy / small / closed r
   const v = dropTargets(tables, [r, other], r, NOW);
   assert.deepEqual(v.get("t1"), { ok: false, reason: "same" });
   assert.deepEqual(v.get("t2"), { ok: true });
-  assert.deepEqual(v.get("t3"), { ok: false, reason: "busy", busy: { from: 21 * 60, to: 23 * 60, overstay: false } });
-  assert.equal(refusalText(v.get("t3")!), "Занят 21:00–23:00");
+  // Стол с резервом сидящим не отказывает (499): бросить можно после вопроса.
+  assert.deepEqual(v.get("t3"), { ok: true, soon: other, shared: true });
+  // Резерв на занятое время по-прежнему не переносят.
+  const wait = res("w", { startMin: 21 * 60, partySize: 3 });
+  assert.deepEqual(dropTargets(tables, [wait, other], wait, NOW).get("t3"), { ok: false, reason: "busy", busy: { from: 21 * 60, to: 23 * 60, overstay: false } });
   assert.equal(v.get("t4")?.ok, false);
   assert.equal(refusalText(v.get("t4")!), "Гости не поместятся");
   assert.equal(refusalText(v.get("t5")!), "Стол закрыт");
@@ -58,14 +61,16 @@ test("drop targets: free tables open, own table neutral, busy / small / closed r
   assert.equal(refusalText(v.get("t1")!), null);
 });
 
-test("drop targets: seated guests move now, so a table with overstaying guests is busy", () => {
+test("drop targets: a table with overstaying guests takes seated ones as a shared seat, refuses a booking", () => {
   const tables = [table("1"), table("2")];
   const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
   // На столе 2 засиделись: резерв кончился в 20:00, а гости ещё сидят.
   const over = res("o", { tableIds: ["t2"], state: "seated", startMin: 18 * 60, arrivedMin: 18 * 60, durationMin: 120 });
-  const v = dropTargets(tables, [r, over], r, NOW);
-  assert.equal(v.get("t2")?.ok, false);
-  assert.match(refusalText(v.get("t2")!) ?? "", /время вышло/);
+  assert.deepEqual(dropTargets(tables, [r, over], r, NOW).get("t2"), { ok: true, shared: true });
+  const wait = res("w", { startMin: 20 * 60 });
+  const v = dropTargets(tables, [wait, over], wait, NOW).get("t2")!;
+  assert.equal(v.ok, false);
+  assert.match(refusalText(v) ?? "", /время вышло/);
 });
 
 test("drop targets: a booking needs the new table for its own time, not from now", () => {
@@ -97,13 +102,12 @@ test("drop targets: a table where guests are coming soon is allowed but flagged"
   assert.equal(soonOnTable(tables[2], [later], NOW), null);
 });
 
-test("drop targets: a soon booking that overlaps the moved one stays a refusal", () => {
+test("drop targets: a soon booking that overlaps seated guests is allowed, flagged twice", () => {
   const tables = [table("1"), table("2")];
   const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 180 });
   const soon = res("s", { tableIds: ["t2"], startMin: 20 * 60 + 50, durationMin: 120 });
   const v = dropTargets(tables, [r, soon], r, NOW);
-  assert.equal(v.get("t2")?.ok, false);
-  assert.equal(refusalText(v.get("t2")!), "Занят 20:50–22:50");
+  assert.deepEqual(v.get("t2"), { ok: true, soon, shared: true });
 });
 
 test("drag source: a late booking is dragged; past and future days are view-only", () => {
@@ -123,7 +127,7 @@ test("drag source: a late booking is dragged; past and future days are view-only
 
 test("drop targets: a table held by a multi-table booking is busy", () => {
   const tables = [table("1"), table("2"), table("3"), table("4")];
-  const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60, durationMin: 180 });
+  const r = res("r", { startMin: 20 * 60, durationMin: 120 });
   const pair = res("p", { tableIds: ["t2", "t3"], startMin: 21 * 60, durationMin: 120 });
   const v = dropTargets(tables, [r, pair], r, NOW);
   assert.equal(refusalText(v.get("t2")!), "Занят 21:00–23:00");
@@ -202,4 +206,20 @@ test("pending moves: a confirmed move keeps the server revision while the day is
   assert.equal(pendingMoves(other, { type: "sync", rs: [a] }).size, 0);
   assert.equal(pendingMoves(synced, { type: "sync", rs: fresh }), synced);
   assert.equal(pendingMoves(synced, { type: "confirm", id: "a", revision: 9 }), synced);
+});
+
+test("seated guests may be dropped on an occupied table — as a shared seat; bookings may not", () => {
+  const tables = [table("1"), table("2")];
+  const r = res("r", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  const there = res("o", { tableIds: ["t2"], state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  assert.deepEqual(dropTargets(tables, [r, there], r, NOW).get("t2"), { ok: true, shared: true });
+  const booked = res("b", { startMin: 20 * 60 + 45 });
+  const v = dropTargets(tables, [booked, there], booked, NOW).get("t2");
+  assert.equal(v?.ok, false);
+});
+
+test("a card with two parties is not dragged: it is not clear whom to move", () => {
+  const a = res("a", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  const b = res("b", { state: "seated", startMin: 20 * 60, arrivedMin: 20 * 60 });
+  assert.equal(dragSource(tableCard(table("1"), [a, b], NOW, true, false)), null);
 });

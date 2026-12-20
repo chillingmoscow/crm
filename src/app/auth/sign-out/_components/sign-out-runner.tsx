@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
 import { unsubscribePushForSignOut } from "@/lib/push/client";
+import { clearDeployDrafts } from "@/lib/deploy/client";
 
 /**
  * Клиентская часть /auth/sign-out. Про режим просмотра за другого
@@ -43,6 +44,8 @@ function SignOutInner() {
     // scope: 'local' — без round-trip'а на GoTrue, просто чистим
     // sb-cookies локально. Этого достаточно для нашего case'а
     // (юзер сменил email и хочет залогиниться заново).
+    // Черновики форм (безопасная выкатка) — только того, кто вошёл.
+    clearDeployDrafts();
     unsubscribePushForSignOut()
       .then(() => supabase.auth.signOut({ scope: "local" }))
       .finally(() => router.replace(next));

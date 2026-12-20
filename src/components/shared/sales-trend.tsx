@@ -10,6 +10,8 @@ import {
 import { Money } from "@/components/shared/money";
 import { cn } from "@/lib/utils";
 import { formatQuantity, formatShare, monthLabel } from "@/lib/sales/format";
+import { formatChange, relativeChange } from "@/lib/finance/dashboard-compare";
+import { signedAmountClass } from "@/lib/format/amount";
 
 const shortMonths = [
   "янв.",
@@ -42,13 +44,57 @@ export type TrendSeries = {
   /** «₽», «%» или единица количества («шт. / день», «б.»). */
   unit: string;
   title?: string;
+  /** Рост — плохо (себестоимость): цвет сравнения наоборот. */
+  inverse?: boolean;
   points: {
     month: string;
     value: number | null;
     /** Вторая строка подсказки: «по 26 ноября», «12 из 14 смен». */
     note?: string | null;
+    /** Тот же месяц год назад (сравнимая база считает страница). `undefined` —
+     *  сравнения у ряда нет, `null` — год назад данных не было. */
+    yearAgo?: number | null;
+    /** Пояснение к сравнению: «по 29-е». */
+    yearAgoNote?: string | null;
   }[];
 };
+
+/** «ноябрю 2025» — для строки «+12% к ноябрю 2025». */
+const monthsDative = [
+  "январю", "февралю", "марту", "апрелю", "маю", "июню",
+  "июлю", "августу", "сентябрю", "октябрю", "ноябрю", "декабрю",
+];
+const yearAgoLabel = (month: string) =>
+  `${monthsDative[Number(month.slice(5, 7)) - 1]} ${Number(month.slice(0, 4)) - 1}`;
+
+/** «+12% к ноябрю 2025» — одна строка сравнения под числом; цвет по смыслу. */
+function YearChange({
+  point,
+  unit,
+  inverse,
+}: {
+  point: TrendSeries["points"][number];
+  unit: string;
+  inverse?: boolean;
+}) {
+  if (point.yearAgo === undefined || point.value === null) return null;
+  const label = yearAgoLabel(point.month);
+  if (point.yearAgo === null || !(point.yearAgo > 0))
+    return <>Год назад данных не было</>;
+  const change = relativeChange(point.value, point.yearAgo)!;
+  return (
+    <span
+      data-tip={`${label.replace(/^./, (c) => c.toUpperCase())}: ${valueText(point.yearAgo, unit)}`}
+      data-tip-sub={point.yearAgoNote ?? undefined}
+    >
+      <span className={cn("tabular-nums", signedAmountClass(inverse ? -change : change))}>
+        {formatChange(change)}
+      </span>{" "}
+      к {label}
+      {point.yearAgoNote ? ` · ${point.yearAgoNote}` : ""}
+    </span>
+  );
+}
 
 /** Значение в единицах ряда: деньги — `Money`, доля — «12,5 %», прочее — число с единицей. */
 function TrendValue({ value, unit }: { value: number | null; unit: string }) {
@@ -101,6 +147,11 @@ export function SalesTrend({
   const [selected, setSelected] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  // Подсказка держится в видимой части ряда: ширину берём у неё самой, сдвиг
+  // ряда — из прокрутки (иначе у крайнего столбца её обрезал край карточки).
+  const tipBox = useRef<HTMLDivElement>(null);
+  const [tipWidth, setTipWidth] = useState(0);
+  const [scrollLeft, setScrollLeft] = useState(0);
   const points = currentSeries.points;
   const values = points.flatMap((p) => (p.value === null ? [] : [p.value]));
   const hasValues = values.length > 0;
@@ -149,6 +200,17 @@ export function SalesTrend({
   };
   // Подсказка — только у месяца, который выбирают сейчас (наведение, палец, стрелки).
   const tip = selected ? current : undefined;
+  useLayoutEffect(() => {
+    if (tipBox.current) setTipWidth(tipBox.current.offsetWidth);
+  }, [tip?.month, metric]);
+  const tipHalf = (tipWidth || 160) / 2 + 4;
+  const tipLeft =
+    currentIndex < 0
+      ? 0
+      : Math.min(
+          Math.max(currentIndex * slot + slot / 2, scrollLeft + tipHalf),
+          scrollLeft + (width || points.length * slot) - tipHalf,
+        );
   const step = Math.min(70, Math.round(900 / Math.max(1, points.length)));
   return (
     <section
@@ -171,6 +233,11 @@ export function SalesTrend({
               </span>
             )}
           </p>
+          {current && current.yearAgo !== undefined && current.value !== null && (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              <YearChange point={current} unit={currentSeries.unit} inverse={currentSeries.inverse} />
+            </p>
+          )}
         </div>
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger asChild>
@@ -245,7 +312,11 @@ export function SalesTrend({
             setSelected(points[next].month);
           }}
         >
-          <div ref={scroller} className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]">
+          <div
+            ref={scroller}
+            className="overflow-x-auto overscroll-x-contain [scrollbar-width:thin]"
+            onScroll={(e) => setScrollLeft(e.currentTarget.scrollLeft)}
+          >
             <div
               aria-hidden
               className="relative select-none"
@@ -326,10 +397,7 @@ export function SalesTrend({
                 <div
                   className="pointer-events-none absolute z-10 -translate-x-1/2"
                   style={{
-                    left: Math.min(
-                      Math.max(currentIndex * slot + slot / 2, 70),
-                      points.length * slot - 70,
-                    ),
+                    left: tipLeft,
                     // Над столбцом, если помещается; у высокого — поверх его верха.
                     top: Math.max(
                       0,
@@ -341,12 +409,17 @@ export function SalesTrend({
                     ),
                   }}
                 >
-                  <div className="motion-popper-in w-max max-w-[220px] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
+                  <div ref={tipBox} className="motion-popper-in w-max max-w-[220px] rounded-md border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-md">
                     <p className="font-medium first-letter:uppercase">{monthLabel(tip.month)}</p>
                     <p className="tabular-nums">
                       <TrendValue value={tip.value} unit={currentSeries.unit} />
                     </p>
                     {tip.note && <p className="text-muted-foreground">{tip.note}</p>}
+                    {tip.yearAgo !== undefined && tip.value !== null && (
+                      <p className="text-muted-foreground tabular-nums">
+                        Год назад: {tip.yearAgo === null ? "нет данных" : valueText(tip.yearAgo, currentSeries.unit)}
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

@@ -1,8 +1,9 @@
-import { ArrowRightLeft, Banknote, CalendarCheck, CheckCheck, CircleSlash, ClipboardList, Pencil, ScanSearch, Settings2, Target, Wine } from "lucide-react";
+import { ArrowRightLeft, Banknote, CalendarCheck, CheckCheck, CircleSlash, ClipboardList, HandCoins, Pencil, ScanSearch, Settings2, Target, Undo2, Wine } from "lucide-react";
 
 import type { AuditEvent } from "@/lib/audit/list";
 import type { AuditEventSpec } from "./format";
 import { formatAuditDate as formatDate } from "./labels";
+import { auditMoney, handOutPhrase } from "./payroll-payout-text";
 
 // План выплат зарплаты (миграция 391): формирование и пересчёт черновика,
 // правка строки, утверждение и отмена, выдача дня и «Выплачено» переводом,
@@ -14,16 +15,15 @@ import { formatAuditDate as formatDate } from "./labels";
 // KPI старших (миграция 415): условия KPI должности, итоги месяца, план
 // продаж алкоголя — пишет база в payroll_kpi_terms_save, payroll_kpi_save и
 // sales_alcohol_plan_save.
+// Рабочая станция (миграция 463): отметка «Выдал(а)» — только «отдал(а) на
+// руки», деньги и строку плана не меняет; фразы — payroll-payout-text.ts.
 
 const INFO = "text-brand bg-brand/10";
 const CREATED = "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400";
 const NEUTRAL = "text-muted-foreground bg-muted";
 
-function money(value: unknown): string {
-  const n = Number(value);
-  if (value == null || !Number.isFinite(n)) return "—";
-  return `${n.toLocaleString("ru-RU", { maximumFractionDigits: 2 })} ₽`;
-}
+/** В деталях неизвестная сумма — «—». */
+const money = (value: unknown): string => auditMoney(value) ?? "—";
 
 const MONTHS = [
   "январь", "февраль", "март", "апрель", "май", "июнь",
@@ -206,6 +206,18 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
       );
     },
   },
+  "payroll.payout_plan.handed_out": {
+    icon: HandCoins,
+    iconClass: CREATED,
+    buildHeadline: (e) => <>{handOutPhrase("payroll.payout_plan.handed_out", e.details)}</>,
+    buildDetails: () => <p className="text-xs text-muted-foreground">На рабочей станции · отметка о выдаче на руки</p>,
+  },
+  "payroll.payout_plan.hand_out_cancelled": {
+    icon: Undo2,
+    iconClass: NEUTRAL,
+    buildHeadline: (e) => <>{handOutPhrase("payroll.payout_plan.hand_out_cancelled", e.details)}</>,
+    buildDetails: () => <p className="text-xs text-muted-foreground">На рабочей станции</p>,
+  },
   "payroll.payout_alert.resolved": {
     icon: CheckCheck,
     iconClass: NEUTRAL,
@@ -249,6 +261,10 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
       <p className="text-xs text-muted-foreground">
         За {monthName(e.details.month)} · {money(e.details.total)}
         {e.details.before_total != null && <> · было {money(e.details.before_total)}</>}
+        {manualChanges(e.details).map((c) => <span key={c}> · {c}</span>)}
+        {Object.values((e.details.positions ?? {}) as Record<string, string[]>).flat().length > 0 && (
+          <> · позиции: {Object.values(e.details.positions as Record<string, string[]>).flat().join(", ")}</>
+        )}
       </p>
     ),
   },
@@ -266,3 +282,21 @@ export const payrollPayoutAuditSpecs: Record<string, AuditEventSpec> = {
     ),
   },
 };
+
+type KpiOverrideDetail = { amount?: number; counted?: boolean };
+/** Ручные значения KPI, изменённые этим сохранением: «Инвентаризация: 7 000 → 10 000 ₽», «План: засчитан вручную». */
+function manualChanges(details: Record<string, unknown>): string[] {
+  const after = (details.overrides ?? {}) as Record<string, KpiOverrideDetail>;
+  const before = (details.before_overrides ?? {}) as Record<string, KpiOverrideDetail>;
+  const lines = Array.isArray(details.lines) ? (details.lines as { id?: string; label?: string; type?: string }[]) : [];
+  const out: string[] = [];
+  for (const id of new Set([...Object.keys(after), ...Object.keys(before)])) {
+    const a = after[id];
+    const b = before[id];
+    const label = lines.find((l) => l.id === id)?.label ?? id;
+    if (a?.amount !== b?.amount) out.push(a?.amount !== undefined ? `${label}: ${b?.amount !== undefined ? `${money(b.amount)} → ` : "сумма вручную "}${money(a.amount)}` : `${label}: сумма по условиям`);
+    if (a?.counted !== b?.counted)
+      out.push(a?.counted === undefined ? `${label}: расчёт автоматический` : `${label}: ${a.counted ? "засчитан" : "не засчитан"} вручную`);
+  }
+  return out;
+}

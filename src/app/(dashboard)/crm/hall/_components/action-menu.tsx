@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, UserX } from "lucide-react";
+import { ArrowLeftRight, Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, Merge, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
 import type { TableRowMenuAction } from "@/components/shared/table";
 import {
   DropdownMenu,
@@ -10,6 +10,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { shiftDayMinutes } from "@/lib/hall/booking";
+import { otherGuestsChoices } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import type { HallTable } from "@/lib/hall/types";
 import { useHall, type ReservationIntent } from "./hall-context";
@@ -21,32 +23,75 @@ import { useHall, type ReservationIntent } from "./hall-context";
  * (`selectReservation(id, intent)`): правка, пересадка, продление, подтверждение
  * неявки или отмены — там же, где эти действия с кнопок.
  */
-export function useReservationMenu({ arrive, finish }: {
+export function useReservationMenu({ arrive, finish, otherGuests, mergeActions }: {
   arrive: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
   finish: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
+  otherGuests: (r: HallDayReservation, tables: HallTable[]) => Promise<boolean>;
+  mergeActions: (r: HallDayReservation) => { label: string; run: () => Promise<boolean> }[];
 }) {
-  const { day, isToday, isPast, nowMin, selectReservation } = useHall();
-  return useCallback((r: HallDayReservation, tables: HallTable[]): TableRowMenuAction[] => {
-    const open = (intent?: ReservationIntent) => () => selectReservation(r.id, intent);
+  const { day, today, nowMin, openSplit, selectReservation, runOnDay, canDelete, removeReservation } = useHall();
+  /**
+   * `rowDate` — рабочая дата резерва, если он не в дне на экране (строка «Списка» за период):
+   * правила действий — по его дате, а «Пришли», «Закрыть стол» и «Удалить резерв» сначала
+   * переводят экран в этот день (`runOnDay`); шаги мини-карточки открываются там же.
+   */
+  return useCallback((r: HallDayReservation, tables: HallTable[], rowDate?: string): TableRowMenuAction[] => {
+    const date = rowDate ?? day.businessDate;
+    const foreign = date !== day.businessDate;
+    const isToday = date === today;
+    const isPast = date < today;
+    // «Сейчас» — минуты рабочего дня резерва: часы экрана считаются от дня на экране.
+    const now = shiftDayMinutes(nowMin, day.businessDate, date);
+    const open = (intent?: ReservationIntent) => () => selectReservation(r.id, intent, date);
+    const act = (fn: (r: HallDayReservation, tables: HallTable[]) => void) =>
+      foreign ? () => runOnDay(date, r.id, fn) : () => fn(r, tables);
     const items: TableRowMenuAction[] = [{ label: "Открыть", icon: <Eye />, onSelect: open() }];
     const canManage = day.canManage && !isPast;
+    // Гости прошлого дня, стол которых не закрыли: закрыть его можно только в том дне («Открыть»).
+    if (r.carriedFrom) {
+      if (canDelete) items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
+      return items;
+    }
     if (r.state === "booked") {
-      if (canManage && isToday) items.push({ label: "Пришли", icon: <Check />, onSelect: () => void arrive(r, tables) });
+      if (canManage && isToday) items.push({ label: "Пришли", icon: <Check />, onSelect: act((rr, tt) => void arrive(rr, tt)) });
       if (canManage) items.push({ label: "Изменить", icon: <Pencil />, onSelect: open("edit") });
-      const canNoShow = isPast ? day.canCancel : canManage && isToday && nowMin >= r.startMin;
+      if (canManage) items.push({ label: "Поменять столами", icon: <ArrowLeftRight />, onSelect: open("swap") });
+      const canNoShow = isPast ? day.canCancel : canManage && isToday && now >= r.startMin;
       if (canNoShow) items.push({ label: "Не пришли", icon: <UserX />, onSelect: open("no_show"), separatorBefore: true });
       if (isPast ? day.canCancel : canManage) {
         items.push({ label: "Отменить резерв", icon: <Ban />, destructive: true, onSelect: open("cancel"), separatorBefore: !canNoShow });
       }
     } else if (r.state === "seated" && canManage) {
       items.push(
+        { label: "Изменить", icon: <Pencil />, onSelect: open("edit") },
         { label: "Пересадить", icon: <MoveRight />, onSelect: open("move") },
+        { label: "Поменять столами", icon: <ArrowLeftRight />, onSelect: open("swap") },
         { label: "Продлить", icon: <Clock />, onSelect: open("extend") },
-        { label: "Закрыть стол", icon: <DoorOpen />, onSelect: () => void finish(r, tables), separatorBefore: true },
+        { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },
       );
     }
+    // «Это другие гости» (только сегодня): приход, отмеченный кассой, — резерв назад в «Ждём»;
+    // у компании с несколькими чеками (или рядом с ничьим) — отделить часть чеков.
+    if (day.canManage && isToday) {
+      for (const choice of otherGuestsChoices(r, tables, day.openOrders, day.dayStartHour * 60)) {
+        const tableId = choice.tableId;
+        if (tableId !== null && foreign) continue;
+        items.push({
+          label: choice.label, icon: <ReceiptText />,
+          onSelect: tableId === null ? act((rr, tt) => void otherGuests(rr, tt)) : () => openSplit(r.id, tableId),
+        });
+      }
+    }
+    // Задвоенные записи одного стола — в одну (только сегодня: чужой день ещё не на экране).
+    if (day.canManage && isToday && !foreign) {
+      for (const x of mergeActions(r)) items.push({ label: x.label, icon: <Merge />, onSelect: () => void x.run() });
+    }
+    // Удалить совсем (право удалять резервы, по умолчанию — владелец): в любом состоянии.
+    if (canDelete) {
+      items.push({ label: "Удалить резерв", icon: <Trash2 />, destructive: true, separatorBefore: true, onSelect: act(removeReservation) });
+    }
     return items;
-  }, [day.canManage, day.canCancel, isToday, isPast, nowMin, selectReservation, arrive, finish]);
+  }, [day.businessDate, day.canManage, day.canCancel, today, nowMin, selectReservation, runOnDay, arrive, finish, otherGuests, mergeActions, canDelete, removeReservation, openSplit, day.openOrders, day.dayStartHour]);
 }
 
 /** Действия свободного стола: «Разместить» (сегодня) и «Резерв». */

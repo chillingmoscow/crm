@@ -108,12 +108,13 @@ export function KbSidebarShell({
 
   // Peek-overlay: fixed, поверх main-content'а. left отступаем на
   // ширину main-сайдбара (collapsed = icon-width, expanded = full-width).
-  // На мобильных main-сайдбар скрыт — left=0.
+  // На мобильных main-сайдбар скрыт — left=0. Сайдбар сдвинут на отступ под
+  // вырез (ui/sidebar.tsx) — дерево встаёт сразу за ним, на тот же отступ.
   const leftOffset = isMobile
     ? "0"
     : mainSidebarState === "collapsed"
-      ? "var(--sidebar-width-icon)"
-      : "var(--sidebar-width)";
+      ? "calc(env(safe-area-inset-left) + var(--sidebar-width-icon))"
+      : "calc(env(safe-area-inset-left) + var(--sidebar-width))";
 
   return (
     <aside
@@ -123,6 +124,8 @@ export function KbSidebarShell({
       className={cn(
         "fixed bottom-0 top-[var(--impersonation-offset,0px)] z-40 shrink-0 flex flex-col",
         "border-r bg-sidebar shadow-lg",
+        // Низ дерева — не под полосой «домой» на iPad (globals.css).
+        "safe-edge-b",
         // Выезжает от основного меню вправо (docs/motion.md).
         "motion-slide-in-left",
       )}

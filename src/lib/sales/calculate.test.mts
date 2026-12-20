@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculateOrdersDetailed, normalizeDetail, type Order, type OrderDetail } from "./calculate.ts";
+import { calculateOrdersDetailed, normalizeDetail, qrTime, type Order, type OrderDetail } from "./calculate.ts";
 import type { SalesSettings } from "./types.ts";
 
 const settings = {
@@ -73,4 +73,49 @@ test("normalizeDetail: без класса поля kind нет", () => {
 test("normalizeDetail: пустой класс не даёт вида", () => {
   const d = normalizeDetail(rawDetail({ id: 5, className: "" }), 9);
   assert.equal("kind" in d.lines[0], false);
+});
+
+test("normalizeDetail: стол и время чека", () => {
+  const d = normalizeDetail(
+    {
+      id: 9,
+      orderItemList: [],
+      table: { id: 7, title: "5" },
+      tableOrderCreateTime: 1764612000000,
+      createDate: "2025-12-01T21:10:00.000Z",
+    },
+    9,
+  );
+  assert.equal(d.table_id, 7);
+  assert.equal(d.table_title, "5");
+  assert.equal(d.opened_at, "2025-12-01T18:00:00.000Z");
+  assert.equal(d.closed_at, "2025-12-01T21:10:00.000Z");
+});
+
+test("normalizeDetail: без стола и времени поля null", () => {
+  const d = normalizeDetail({ id: 9, orderItemList: [] }, 9);
+  assert.equal(d.table_id, null);
+  assert.equal(d.table_title, null);
+  assert.equal(d.opened_at, null);
+  assert.equal(d.closed_at, null);
+  assert.equal(d.service, 0);
+});
+
+test("qrTime: мусор и строка без зоны — null", () => {
+  assert.equal(qrTime("abc"), null);
+  assert.equal(qrTime(true), null);
+  assert.equal(qrTime("2025-12-01T21:10:00"), null);
+  assert.equal(qrTime(null), null);
+});
+
+test("qrTime: дата без времени и секунды — null", () => {
+  assert.equal(qrTime("2025-12-01"), null);
+  assert.equal(qrTime(1764612000), null);
+  assert.equal(qrTime("2025-12-01T21:10:00+03:00"), "2025-12-01T18:10:00.000Z");
+  // Пределы — как в private.crm_guest_check_ts: с 2010-01-01 UTC до «сейчас + 2 суток».
+  const now = Date.parse("2026-12-01T00:00:00Z");
+  assert.equal(qrTime("2009-12-31T23:59:59Z", now), null);
+  assert.equal(qrTime("2010-01-01T00:00:00Z", now), "2010-01-01T00:00:00.000Z");
+  assert.equal(qrTime("2026-12-02T23:59:00Z", now), "2026-12-02T23:59:00.000Z");
+  assert.equal(qrTime("2026-12-03T00:00:01Z", now), null);
 });

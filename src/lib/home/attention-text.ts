@@ -12,9 +12,13 @@ export const ATTENTION_KINDS = [
   "finance_inbox",
   "unassigned_shifts",
   "attendance",
+  "shiftless_marks",
   "candidates",
   "inventory_acts",
+  "stock_acts",
   "payout_plan",
+  "medical_books",
+  "station_pins",
 ] as const;
 export type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
@@ -67,6 +71,37 @@ export function inventoryActsTitle(count: number): string {
   return `${countRu(count, "акт", "акта", "актов")} инвентаризации ${pluralRu(count, "не проведён", "не проведены", "не проведены")}`;
 }
 
+/** «Не проведено актов: 5» — акты списания и приготовления из Sheerly, ждущие проведения. */
+export function stockActsTitle(count: number): string {
+  return `Не проведено актов: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** Календарная дата `YYYY-MM-DD` момента в поясе. */
+function zonedDay(date: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+/**
+ * «Самый старый — вчера, 23:10»: когда оформлен самый старый непроведённый акт, по поясу
+ * заведения. Сегодня и вчера — словом, раньше — датой («17 декабря, 00:30»).
+ */
+export function stockActsOldestDetail(oldestAt: string | null, now: Date, timeZone: string): string | null {
+  if (!oldestAt) return null;
+  const at = new Date(oldestAt);
+  if (Number.isNaN(at.getTime())) return null;
+  const day = zonedDay(at, timeZone);
+  const today = zonedDay(now, timeZone);
+  const yesterday = zonedDay(new Date(Date.parse(`${today}T12:00:00Z`) - 24 * 60 * 60 * 1000), "UTC");
+  const label =
+    day === today
+      ? "сегодня"
+      : day === yesterday
+        ? "вчера"
+        : new Intl.DateTimeFormat("ru-RU", { timeZone, day: "numeric", month: "long" }).format(at);
+  const time = new Intl.DateTimeFormat("ru-RU", { timeZone, hour: "2-digit", minute: "2-digit" }).format(at);
+  return `Самый старый — ${label}, ${time}`;
+}
+
 /** «Из них 1 ждёт проверки» / `null`, если проверки никто не ждёт. */
 export function inventoryReviewDetail(ready: number, total: number): string | null {
   if (ready <= 0) return null;
@@ -80,6 +115,35 @@ export function payoutName(month: string, payoutNo: number): string {
   return `${payoutNo === 2 ? "вторая" : "первая"} выплата за ${name}`;
 }
 
+/** Медкнижки сотрудников, которым она нужна по должности. */
+export type MedicalBooksSummary = {
+  /** «Нет». */
+  missing: string[];
+  /** Срок «Действует до» прошёл. */
+  expired: string[];
+  /** Истекает в ближайшие 30 дней. */
+  soon: string[];
+};
+
+/** «3 сотрудника без медкнижки · 1 просроченная медкнижка». */
+export function medicalBooksTitle(s: MedicalBooksSummary): string {
+  const parts = [
+    s.missing.length ? `${countRu(s.missing.length, "сотрудник", "сотрудника", "сотрудников")} без медкнижки` : "",
+    s.expired.length ? countRu(s.expired.length, "просроченная медкнижка", "просроченные медкнижки", "просроченных медкнижек") : "",
+  ].filter(Boolean);
+  if (parts.length) return parts.join(" · ");
+  return `${countRu(s.soon.length, "медкнижка истекает", "медкнижки истекают", "медкнижек истекают")} в ближайшие 30 дней`;
+}
+
+/** Кто именно (первые три) и что ещё в очереди: «Гамлет, Дмитрий и ещё 4 · у 1 истекает в ближайшие 30 дней». */
+export function medicalBooksDetail(s: MedicalBooksSummary): string | null {
+  const urgent = [...s.missing, ...s.expired];
+  const named = urgent.length ? urgent : s.soon;
+  const names = named.length > 3 ? `${named.slice(0, 3).join(", ")} и ещё ${named.length - 3}` : named.join(", ");
+  const extra = urgent.length && s.soon.length ? `у ${s.soon.length} истекает в ближайшие 30 дней` : "";
+  return [names, extra].filter(Boolean).join(" · ") || null;
+}
+
 /** «8 сотрудникам». */
 export function peopleDative(count: number): string {
   return `${count.toLocaleString("ru-RU")} ${count % 10 === 1 && count % 100 !== 11 ? "сотруднику" : "сотрудникам"}`;
@@ -88,4 +152,15 @@ export function peopleDative(count: number): string {
 /** Первая буква заглавная: «вторая выплата» → «Вторая выплата». */
 export function capitalize(text: string): string {
   return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/** «Нет ПИНа для рабочей станции: 3». */
+export function stationPinsTitle(count: number): string {
+  return `Нет ПИНа для рабочей станции: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** Первые три имени и сколько ещё: «Анна, Борис, Вера и ещё 2». */
+export function namesPreview(names: readonly string[]): string | null {
+  if (!names.length) return null;
+  return names.length > 3 ? `${names.slice(0, 3).join(", ")} и ещё ${names.length - 3}` : names.join(", ");
 }

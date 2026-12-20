@@ -1,17 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
+import { Fragment, createElement, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
+import { useSameParty } from "./use-same-party";
 import { errorText } from "@/lib/actions/error-text";
 import type { TableCardModel } from "@/lib/hall/card";
 import { dragSource, dropTargets, pendingMoves, refusalText, withPending, type PendingMoves } from "@/lib/hall/drag";
 import type { HallDayReservation } from "@/lib/hall/map";
+import { cashierSeatQuestion } from "@/lib/hall/open-orders";
+import { seatWarning, sharedAt } from "@/lib/hall/shared-seat";
 import { formatClock } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { reservationCommand } from "./hall-actions";
 import { useHall } from "./hall-context";
-import { firstName, guestCount, type CardDrag } from "./table-card";
+import { firstName, guestCount, type CardDrag, partyName } from "./table-card";
 import { UNDO_TOAST_MS, useRequestKeys } from "./use-reservation-actions";
 
 /** Тип данных переноса: чужое (файл, текст) карточка не принимает. */
@@ -63,6 +66,7 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
   const enabled = allowed && capable;
   const { requestFor, forget } = useRequestKeys();
   const { confirm, dialog } = useConfirm();
+  const { ask: askSameParty, merge: mergeCash, dialog: sameDialog } = useSameParty();
   const [dragging, setDragging] = useState<Dragging | null>(null);
   const [pending, dispatch] = useReducer(pendingMoves, new Map() as PendingMoves);
   const [moving, setMoving] = useState<ReadonlySet<string>>(() => new Set());
@@ -158,7 +162,7 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
     toast.success(seated ? `${who(r)} снова за столом ${from.map((t) => t.code).join(", ")}` : "Резерв вернули на прежний стол");
   }, [send, onDone]);
 
-  const move = useCallback(async (r: HallDayReservation, to: HallTable) => {
+  const move = useCallback(async (r: HallDayReservation, to: HallTable, join: readonly HallDayReservation[] = []) => {
     const from = day.tables.filter((t) => r.tableIds.includes(t.id));
     const key = `move:${r.id}:${r.revision}:${to.id}`;
     const seated = r.state === "seated";
@@ -169,15 +173,18 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
         seated ? "Нет связи с сервером. Проверьте, за каким столом гости" : "Нет связи с сервером. Проверьте, на каком столе резерв",
       ));
       if (!result) return;
+      // «Это они»: забрать посадку кассы на новом столе. После объединения «Отменить» нет:
+      // обратная пересадка увезла бы и чеки нового стола.
+      const merged = join.length ? await mergeCash(r.id, join) : null;
       onDone(to.id);
       toast.success(seated ? `${who(r)} теперь за столом ${to.code}` : `Резерв перенесён на стол ${to.code}`, {
         duration: UNDO_TOAST_MS,
-        action: { label: "Отменить", onClick: () => void undo(r, result, from) },
+        action: merged === null ? { label: "Отменить", onClick: () => void undo(r, result, from) } : undefined,
       });
     } finally {
       track(r.id, false);
     }
-  }, [day.tables, send, onDone, undo, fail, track]);
+  }, [day.tables, send, onDone, undo, fail, track, mergeCash]);
 
   /** Пропсы перетаскивания для карточки стола `t` с моделью `model`. */
   const cardDrag = (t: HallTable, model: TableCardModel<HallDayReservation>): CardDrag | undefined => {
@@ -186,7 +193,9 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
     const draggable = source !== null && !moving.has(source.id);
     const verdict = verdicts?.get(t.id);
     const isSource = dragging !== null && dragging.fromIds.includes(t.id);
-    const target = !dragging || !verdict || isSource ? null : verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused";
+    // Предупреждение: скоро чужой резерв или гостей подсадят к другой компании.
+    const warn = verdict?.ok === true && (verdict.soon !== undefined || verdict.shared === true);
+    const target = !dragging || !verdict || isSource ? null : verdict.ok ? (warn ? "soon" : "ok") : "refused";
     const seatedDrag = dragging?.r.state === "seated";
     let hover: CardDrag["hover"] = null;
     if (dragging && verdict && !isSource) {
@@ -195,9 +204,9 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
         ? seatedDrag ? `Пересадить за стол ${t.code}` : `Перенести резерв на стол ${t.code}`
         : refusalText(verdict);
       const notes = verdict.ok
-        ? [verdict.soon ? `в ${formatClock(verdict.soon.startMin)} резерв` : null, verdict.deposit ? "депозит пересчитается" : null].filter(Boolean)
+        ? [verdict.soon ? `в ${formatClock(verdict.soon.startMin)} резерв` : verdict.shared ? "стол занят" : null, verdict.deposit ? "депозит пересчитается" : null].filter(Boolean)
         : [];
-      if (text) hover = { tone: verdict.ok ? (verdict.soon ? "soon" : "ok") : "refused", text: [text, ...notes].join(" · ") };
+      if (text) hover = { tone: verdict.ok ? (warn ? "soon" : "ok") : "refused", text: [text, ...notes].join(", ") };
     }
     const overlay: CardDrag["overlay"] = !dragging && failed?.tableId === t.id ? { tone: "error", text: failed.text } : null;
     return {
@@ -241,10 +250,26 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
           // На столе скоро чужой резерв или меняется депозит (VIP) — сначала спросить. Пока окно
           // открыто, стол могли занять: тогда откажет база, и отказ появится на карточке.
           const { soon, deposit } = verdict;
-          if (soon || deposit) {
-            const seated = r.state === "seated";
+          const seated = r.state === "seated";
+          // За новым столом посадка, записанная кассой, — «Это они же?»; о ней дальше не спрашиваем.
+          const party = seated ? await askSameParty([t], "Пересадить", r.id) : { cash: [], same: false };
+          if (!party) return;
+          const asked = new Set(party.cash.map((x) => x.id));
+          // Пересадка сидящих — это посадка сейчас: на столе открыт заказ на кассе — спросить.
+          // Ждущих и перенос на другое время это не касается.
+          // За столом уже сидят или он держит резерв — тоже (499).
+          const there = seated
+            ? seatWarning(
+              [sharedAt(t, occupancy.filter((x) => !asked.has(x.id)), hall.nowMin, partyName, { excludeId: r.id, untilMin: r.startMin + r.durationMin })],
+              asked.size ? null : cashierSeatQuestion([{ code: t.code, order: hall.cashier.get(t.id) }], hall.day.timezone, "пересадить"),
+              "пересадить",
+            )
+            : null;
+          if (soon || deposit || there) {
             const lines = [
-              soon ? `За столом ${t.code} в ${formatClock(soon.startMin)} резерв: ${soon.guest ? `${firstName(soon.guest)}, ${guestCount(soon.partySize)}` : guestCount(soon.partySize)}.` : null,
+              there?.description.replace(" Всё равно пересадить?", ""),
+              // Про резерв стола уже сказано в `there`.
+              soon && !there ? `За столом ${t.code} в ${formatClock(soon.startMin)} резерв: ${soon.guest ? `${firstName(soon.guest)}, ${guestCount(soon.partySize)}` : guestCount(soon.partySize)}.` : null,
               deposit ? (t.isVip ? "Стол VIP: депозит пересчитается." : "Стол не VIP: депозит пересчитается.") : null,
             ].filter(Boolean);
             const ok = await confirm({
@@ -255,11 +280,11 @@ export function useTableDrag({ enabled: allowed, onDone }: { enabled: boolean; o
             });
             if (!ok) return;
           }
-          await move(r, t);
+          await move(r, t, party.same ? party.cash : []);
         })();
       },
     };
   };
 
-  return { cardDrag, dragging: dragging !== null, dialog, occupancy };
+  return { cardDrag, dragging: dragging !== null, dialog: createElement(Fragment, null, dialog, sameDialog), occupancy };
 }

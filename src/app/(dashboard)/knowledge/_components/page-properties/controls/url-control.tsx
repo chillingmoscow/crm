@@ -153,7 +153,7 @@ export function UrlValueControl({
         }}
         placeholder={collapsed ? "example.com" : "https://…"}
         className={cn(
-          "w-full bg-transparent text-[13px] outline-none truncate",
+          "w-full bg-transparent text-base sm:text-[13px] outline-none truncate",
           "border-0 p-0",
           !looksValid && "text-amber-700 dark:text-amber-400",
         )}

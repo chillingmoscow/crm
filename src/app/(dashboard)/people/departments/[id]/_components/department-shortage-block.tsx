@@ -104,6 +104,15 @@ function ShortageForm({
   const own = rows[departmentId];
 
   const totalIsFull = Math.abs(total - 100) <= 0.000001;
+  // «Участвует» с долей 0 ничего не даёт: такое подразделение не входит ни в
+  // одну группу, и удержание по недостаче останавливается на его сотрудниках.
+  const zeroShare = visible.filter(
+    (d) =>
+      rows[d.id].participates &&
+      !(Number(rows[d.id].share.replace(",", ".")) > 0),
+  );
+  const ownUnset =
+    own.participates && !(Number(own.share.replace(",", ".")) > 0);
 
   async function save(): Promise<boolean> {
     setBusy(true);
@@ -158,7 +167,9 @@ function ShortageForm({
       setFrom(initialFrom);
       setReason("");
     },
-    blocked: !totalIsFull
+    blocked: zeroShare.length
+      ? `${zeroShare.map((d) => `«${d.name}»`).join(", ")}: участие включено, а доля 0%. Укажите долю или выключите участие`
+      : !totalIsFull
       ? "Сумма долей должна быть 100%"
       : !reason.trim()
         ? "Укажите основание изменения долей"
@@ -209,6 +220,13 @@ function ShortageForm({
             </div>
           )}
         </div>
+        {ownUnset && !readOnly && (
+          <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
+            Доля не задана. Если подразделение не отвечает за недостачу,
+            выключите «Участвует в общей недостаче»: иначе удержание
+            остановится, как только у его сотрудников будут смены.
+          </p>
+        )}
         <ExpandPanel open={dirty && !readOnly}>
           <div className="space-y-4 pt-4">
             <div className="divide-y rounded-lg border">

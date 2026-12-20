@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KPI_WAITING_MONTH, kpiNeedsRecount, kpiReviewOutdated, kpiPeople, kpiReason, kpiResult, kpiSummary, parseKpiItems, SENIOR_BAR, type KpiPlanFact } from "./kpi.ts";
+import { KPI_WAITING_MONTH, kpiNeedsRecount, kpiReviewOutdated, kpiPeople, kpiReason, kpiResult, kpiSummary, parseKpiItems, parseKpiOverrides, parseKpiPositions, stampKpiOverrides, kpiOverridesFor, SENIOR_BAR, type KpiPlanFact } from "./kpi.ts";
 import type { PayAssignment, PayEmployee, PayModel } from "./types.ts";
 
 const all = { inventory: true, purchasing: true, team_event: true, seasonal: 2 };
@@ -127,4 +127,83 @@ test("kpiReviewOutdated: итог по старым условиям — уст�
   assert.equal(kpiReviewOutdated({ termsId: "t1", items: SENIOR_BAR }, { id: "t1", items: SENIOR_BAR }), false);
   assert.equal(kpiReviewOutdated({ termsId: "t0", items: SENIOR_BAR }, { id: "t1", items: SENIOR_BAR }), true);
   assert.equal(kpiReviewOutdated({ termsId: "t1", items: SENIOR_BAR }, { id: "t1", items: SENIOR_BAR.slice(1) }), true);
+});
+
+test("KPI: вручную засчитанный план при факте 9,99% и плане 10%", () => {
+  const plan = { target: 10, actual: 9.99 };
+  const r = kpiResult(SENIOR_BAR, all, plan, { alcohol_plan: { counted: true } });
+  assert.equal(r.total, 37000);
+  const line = r.lines.find((l) => l.id === "alcohol_plan")!;
+  assert.equal(line.counted, true);
+  assert.equal(line.note, "Засчитан вручную · 9,99% при плане 10%");
+});
+
+test("KPI: ручное «засчитать» работает и пока месяц идёт, и без отчёта; без него — как раньше", () => {
+  const waiting = kpiResult(SENIOR_BAR, {}, { target: 10, actual: null, pending: "month" }, { alcohol_plan: { counted: true } });
+  assert.equal(waiting.total, 10000);
+  assert.equal(kpiNeedsRecount(waiting.lines), false);
+  assert.equal(kpiNeedsRecount(kpiResult(SENIOR_BAR, {}, { target: 10, actual: null, pending: "month" }).lines), true);
+});
+
+test("KPI: ручное «не засчитывать» отменяет выполненный план", () => {
+  const r = kpiResult(SENIOR_BAR, {}, { target: 10, actual: 12 }, { alcohol_plan: { counted: false } });
+  assert.equal(r.total, 0);
+  assert.equal(r.lines.find((l) => l.id === "alcohol_plan")!.note, "Не засчитан вручную · 12% при плане 10%");
+});
+
+test("KPI: ручные суммы пунктов, цены за каждую и бонуса за все", () => {
+  const r = kpiResult(SENIOR_BAR, all, { target: 10, actual: 10 }, {
+    inventory: { amount: 8000 },
+    seasonal: { amount: 1500 },
+    all_three: { amount: 6000 },
+    alcohol_plan: { amount: 12000 },
+  });
+  // 8000 + 10000 + 3000 + 6000 + 12000 + 2 × 1500
+  assert.equal(r.total, 42000);
+  // Сумма невыполненного пункта не начисляется.
+  assert.equal(kpiResult(SENIOR_BAR, { ...all, inventory: false }, { target: null, actual: null }, { inventory: { amount: 8000 } }).total, 10000 + 3000 + 2000);
+});
+
+test("KPI: проверка ручных значений", () => {
+  assert.deepEqual(parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 7000 } }), {});
+  assert.deepEqual(parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 0 }, alcohol_plan: { counted: true } }), { inventory: { amount: 0 }, alcohol_plan: { counted: true } });
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { nope: { amount: 1 } }), /Обновите страницу/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: -1 } }), /не меньше нуля/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 1.005 } }), /двух знаков/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 2_000_000 } }), /слишком большая/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { counted: true } }), /только план/);
+});
+
+test("KPI: кто и когда задал ручное значение — прежний автор остаётся у неизменённого", () => {
+  const first = stampKpiOverrides({ inventory: { amount: 8000 }, alcohol_plan: { counted: true } }, {}, "u1", "2026-12-02T10:00:00Z");
+  assert.deepEqual(first.inventory, { amount: 8000, by: "u1", at: "2026-12-02T10:00:00Z" });
+  const second = stampKpiOverrides({ inventory: { amount: 8000 }, alcohol_plan: { counted: false } }, first, "u2", "2026-12-03T10:00:00Z");
+  assert.equal(second.inventory.by, "u1");
+  assert.equal(second.alcohol_plan.by, "u2");
+  // После смены условий остаются только значения для пунктов, которые есть.
+  assert.deepEqual(Object.keys(kpiOverridesFor(SENIOR_BAR.slice(0, 1), second)), ["inventory"]);
+});
+
+test("KPI: названия сезонных позиций", () => {
+  assert.deepEqual(parseKpiPositions(SENIOR_BAR, { seasonal: ["  Глинтвейн ", "глинтвейн", "Грог"] }), { seasonal: ["Глинтвейн", "Грог"] });
+  assert.deepEqual(parseKpiPositions(SENIOR_BAR, { seasonal: [] }), {});
+  assert.throws(() => parseKpiPositions(SENIOR_BAR, { inventory: ["x"] }), /Обновите страницу/);
+  assert.throws(() => parseKpiPositions(SENIOR_BAR, { seasonal: [""] }), /от 1 до 80/);
+});
+
+test("KPI: пояснение к пункту «Сделано» не влияет на сумму", () => {
+  const items = parseKpiItems(SENIOR_BAR);
+  assert.match(items[0].type === "done" ? items[0].note ?? "" : "", /посуды раз в два месяца/);
+  assert.equal(kpiResult(items, { inventory: true }, { target: null, actual: null }).total, 7000);
+  assert.throws(() => parseKpiItems([{ id: "a", type: "done", label: "A", amount: 1, note: "x".repeat(201) }]), /до 200/);
+});
+
+test("KPI: суммы с копейками не отклоняются из-за плавающей точки, потолок — три суммы условий", () => {
+  for (const n of [19.99, 1.1, 0.07, 1500.1]) {
+    assert.deepEqual(parseKpiOverrides(SENIOR_BAR, { seasonal: { amount: n } }).seasonal?.amount ?? n, n === 1500.1 ? 1500.1 : n);
+  }
+  assert.equal(parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 21000 } }).inventory?.amount, 21000);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 21000.01 } }), /не больше 3 сумм/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { seasonal: { amount: 3001 } }), /не больше 3 сумм/);
+  assert.throws(() => parseKpiOverrides(SENIOR_BAR, { inventory: { amount: 7000.001 } }), /двух знаков/);
 });

@@ -1,30 +1,53 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, Minus, Plus, Search, Users, X } from "lucide-react";
+import { AlertTriangle, ChevronRight, Clock, Crown, Gamepad2, ReceiptText, Search, Users, X } from "lucide-react";
+import { PartySizeInput } from "@/components/crm/party-size-input";
+import { MAX_PARTY_SINGLE } from "@/lib/hall/event";
+import { cashWalkInsAt, checksText } from "@/lib/hall/cash-seating";
+import { checksCount } from "@/lib/hall/open-orders";
+import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { ExpandPanel } from "@/components/shared/overview-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { tableFit } from "@/lib/hall/capacity";
 import { friendChipText, friendLine, friendsInHall, seatsText, type FriendInHall } from "@/lib/hall/friends";
-import { WALK_IN_MIN_GAP, walkInMinutes } from "@/lib/hall/card";
+import { walkInMinutes } from "@/lib/hall/card";
 import { randomUuid } from "@/lib/hall/uuid";
-import type { GuestHit } from "@/lib/hall/map";
+import { guestVisitsText, type GuestHit } from "@/lib/hall/map";
+import { sharedAt, sharedSeatText } from "@/lib/hall/shared-seat";
 import { tableState } from "@/lib/hall/status";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
 import { formatPhoneDisplay } from "@/lib/format/phone";
-import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
-import { reservationCommand, searchGuests } from "./hall-actions";
+import { CashTableInfo } from "./cash-table-info";
+import { reservationCommand, searchGuests, reservationCompanions } from "./hall-actions";
+import { useSameParty } from "./use-same-party";
+import { useRequestKeys } from "./use-reservation-actions";
+import { repeatedSeat } from "@/lib/hall/repeated-seat";
+import { joinTarget } from "@/lib/hall/live-reservation";
+import { peekRestoredDraft, takeRestoredDraft, useDeployDraft } from "@/lib/deploy/client";
+import { RESTORED_TEXT } from "@/lib/deploy/failure";
+
+/** Имя черновика окна посадки (безопасная выкатка, src/lib/deploy/client.ts). */
+export const SEAT_DRAFT_FORM = "hall.seat";
+/** Черновик окна «Разместить»: стол, гости, причина «Не используется сегодня» и ключ запроса. */
+export type SeatDraft = {
+  tableId: string;
+  party: number;
+  guest: GuestHit | null;
+  closeOpen: boolean;
+  reason: string;
+  request: string;
+};
 import { useHall } from "./hall-context";
-import { firstName, GuestMarks, guestCount } from "./table-card";
+import { firstName, GuestBriefLine, GuestHitBadges, GuestHitStatus, GuestMarks, guestCount, partyName } from "./table-card";
 
 /** Короче этого «у гостей» — предупреждаем: посадка короче обычных 3 часов. */
 const SHORT_VISIT_MIN = 180;
@@ -32,12 +55,15 @@ const SHORT_VISIT_MIN = 180;
 /** Ответ команды брони: ревизия для «Отменить»; у посадки — опоздание, записанное базой. */
 export type SeatedResult = { id: string; revision: number; lateMin?: number };
 
+
 /**
  * «Разместить за столом N» — окно у карточки свободного стола (спека, «Экран
  * „Зал“»): сколько гостей, необязательный гость из базы, предупреждение о
- * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Описания
- * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы
- * («Стол ещё занят…») — здесь же, над кнопками.
+ * следующего резерва, «Резерв» / «Разместить» (посадка без резерва). Стол, где уже
+ * сидят или ждут по резерву, тоже можно занять (499) — окно спрашивает. У стола «Занят
+ * по кассе» сверху — заказ и те, кого оттуда закрыли (`CashTableInfo`). Описания
+ * стола здесь нет: гости уже пришли, продавать им зону незачем. Ошибка базы —
+ * здесь же, над кнопками.
  */
 export function SeatPopover({
   table,
@@ -56,28 +82,48 @@ export function SeatPopover({
   onCloseToday: (reason: string) => Promise<void>;
 }) {
   const hall = useHall();
+  // Окно открылось после обновления приложения — с введённым до него.
+  const [restored] = useState(() => {
+    const d = peekRestoredDraft<SeatDraft>(SEAT_DRAFT_FORM);
+    return d && d.tableId === table.id ? d : null;
+  });
+  useEffect(() => {
+    if (restored) takeRestoredDraft(SEAT_DRAFT_FORM);
+  }, [restored]);
   // «Не используется сегодня»: переключатель раскрывает причину — без неё стол не закрыть.
-  const [closeOpen, setCloseOpen] = useState(false);
-  const [reason, setReason] = useState("");
+  const [closeOpen, setCloseOpen] = useState(restored?.closeOpen ?? false);
+  const [reason, setReason] = useState(restored?.reason ?? "");
   const [closing, setClosing] = useState(false);
-  const [party, setParty] = useState(defaultParty);
-  const [guest, setGuest] = useState<GuestHit | null>(null);
+  const [party, setParty] = useState(restored?.party ?? defaultParty);
+  const [guest, setGuest] = useState<GuestHit | null>(restored?.guest ?? null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   // «Подсадить к знакомому» — своя команда; блокировка с «Разместить» общая.
   const [joining, setJoining] = useState<string | null>(null);
-  // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды.
-  const [request] = useState(() => randomUuid());
+  // «Вернуть за стол» — тоже своя команда.
+  const [returning, setReturning] = useState<string | null>(null);
+  // Один ключ запроса на окно: повтор того же действия не посадит гостей дважды
+  // (и после перезагрузки на новую версию — ключ в черновике).
+  const [request] = useState(() => restored?.request ?? randomUuid());
+  useDeployDraft(SEAT_DRAFT_FORM, true, { tableId: table.id, party, guest, closeOpen, reason, request } satisfies SeatDraft);
 
   // Следующая бронь стола — от «сейчас», а не от момента открытия окна.
   const state = tableState(table, hall.occupancy, hall.nowMin);
   const next = state.next;
   const gap = next ? next.startMin - hall.nowMin : null;
-  // Пока окно открыто, стол могли занять с другого устройства — база всё равно откажет.
   const occupied = state.current !== null;
   const closed = state.status === "closed";
-  const blocked = occupied || closed || (gap !== null && gap < WALK_IN_MIN_GAP);
+  // Касса уже записала здесь гостей — «Это они же?»; о них дальше не говорим.
+  const cashHere = closed ? [] : cashWalkInsAt(hall.occupancy, [table.id]);
+  const cashChecks = hall.day.openOrders.filter((o) => cashHere.some((r) => r.id === o.reservationId));
+  const [same, setSame] = useState<"same" | "other" | "">("");
+  const { merge: mergeCash } = useSameParty();
+  // За столом уже сидят или он держит резерв (499): посадить можно — окно спрашивает.
+  const shared = closed ? null : sharedSeatText([sharedAt(table, hall.occupancy.filter((x) => !cashHere.includes(x)), hall.nowMin, partyName)]);
   const nextGuest = hall.occupancy.find((r) => r.id === next?.id)?.guest ?? null;
+  // Открыт заказ на кассе, а за столом никто не сидит. Сидят — заказ их, о нём не говорим.
+  const order = occupied || closed ? null : hall.cashier.get(table.id) ?? null;
+  const title = order ? `Стол ${table.code} занят по кассе` : `Разместить за столом ${table.code}`;
 
   // Свойства стола — чипами со значками, а не строкой через точки.
   const facts: { key: string; icon: ReactNode; text: string; tip?: string }[] = [
@@ -116,7 +162,12 @@ export function SeatPopover({
   };
 
   const submit = async () => {
-    if (pending || joining || blocked) return;
+    if (pending || joining || returning || closed) return;
+    if (cashHere.length > 0 && !same) {
+      setError("Ответьте, это те же гости или другая компания");
+      return;
+    }
+    const join = same === "same" ? cashHere : [];
     setPending(true);
     setError(null);
     try {
@@ -124,7 +175,19 @@ export function SeatPopover({
         request,
         input: { partySize: party, tableIds: [table.id], guest: guest ? { id: guest.id } : null },
       }));
-      onSeated(result, party, guest);
+      // «Это они»: забрать посадку кассы; «Отменить» — по ревизии после этого.
+      let done: SeatedResult = result;
+      if (join.length) {
+        const revision = await mergeCash(result.id, join);
+        if (revision !== null) done = { ...result, revision };
+      }
+      // Гостей уже посадили этим окном (ответ потерялся), а потом поправили окно — второй
+      // посадки нет. Подсветка и «Отменить» — по записанному в базе, не по окну.
+      if (result.repeated) {
+        toast.info("Гости уже были размещены до обновления приложения — проверьте число гостей");
+        const stored = repeatedSeat(result, party, guest);
+        onSeated(done, stored.party, stored.guest);
+      } else onSeated(done, party, guest);
     } catch (e) {
       setError(errorText(e, "Не удалось разместить гостей. Проверьте соединение и повторите"));
       setPending(false);
@@ -132,10 +195,10 @@ export function SeatPopover({
   };
 
   return (
-    <div className="flex flex-col" aria-label={`Разместить за столом ${table.code}`} role="group">
+    <div className="flex flex-col" aria-label={title} role="group">
       <div className="flex items-start gap-3 px-4 pb-3 pt-4">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold tracking-tight">Разместить за столом {table.code}</h3>
+          <h3 className="text-base font-semibold tracking-tight">{title}</h3>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span className="mr-0.5 truncate text-[13px] text-muted-foreground">{table.name}</span>
             {facts.map((f) => (
@@ -156,28 +219,20 @@ export function SeatPopover({
       </div>
 
       <div className="flex flex-col gap-4 px-4 pb-4">
+        {order && (
+          <CashTableInfo
+            table={table}
+            order={order}
+            disabled={pending || closing || joining !== null}
+            returning={returning}
+            onReturning={setReturning}
+            onReturned={onClose}
+          />
+        )}
         <div>
           <div className="mb-2 text-[13px] font-medium">Сколько гостей</div>
           <div className="flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Меньше гостей"
-              disabled={party <= 1}
-              onClick={() => setParty((p) => Math.max(1, p - 1))}
-            >
-              <Minus />
-            </Button>
-            <span className="w-14 text-center text-xl font-semibold tabular-nums" aria-live="polite">{party}</span>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="Больше гостей"
-              disabled={party >= 60}
-              onClick={() => setParty((p) => Math.min(60, p + 1))}
-            >
-              <Plus />
-            </Button>
+            <PartySizeInput value={party} max={MAX_PARTY_SINGLE} onChange={setParty} />
             {hint && (
               <span className={cn("ml-auto text-right text-xs text-muted-foreground", hint.warn && "text-amber-700 dark:text-amber-400")}>
                 {hint.text}
@@ -195,34 +250,40 @@ export function SeatPopover({
           </div>
           {guest ? <PickedGuest guest={guest} onClear={() => setGuest(null)} /> : <GuestSearch onPick={setGuest} />}
           {/* Без key: один экземпляр на окно — место под чипами раскрывается и сворачивается плавно. */}
-          <FriendsToJoin guest={guest} party={party} onJoined={onClose} busy={pending || closing} joining={joining} setJoining={setJoining} />
+          <FriendsToJoin guest={guest} party={party} onJoined={onClose} busy={pending || closing || returning !== null} joining={joining} setJoining={setJoining} />
         </div>
 
-        {occupied || closed ? (
+        {closed ? (
           <Note warn icon={<AlertTriangle />}>
-            {closed
-              ? "Стол закрыт на сегодня — разместить здесь нельзя."
-              : "За столом уже сидят гости — сначала закройте стол или выберите другой."}
+            Стол закрыт на сегодня — разместить здесь нельзя.
+          </Note>
+        ) : shared ? (
+          <Note warn icon={<AlertTriangle />}>
+            {shared} Всё равно посадить?
           </Note>
         ) : next ? (
-          gap !== null && gap <= 0 ? (
-            // Время брони уже наступило (гости опаздывают): стол ждёт их.
-            <Note warn icon={<AlertTriangle />}>
-              Здесь ждут гостей к {formatClock(next.startMin)}: {firstName(nextGuest)}, {guestCount(next.partySize)} — сначала
-              отметьте приход или неявку.
-            </Note>
-          ) : gap !== null && gap < WALK_IN_MIN_GAP ? (
-            <Note warn icon={<AlertTriangle />}>
-              В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. До него меньше{" "}
-              {WALK_IN_MIN_GAP} минут — без брони здесь не разместить.
-            </Note>
-          ) : (
-            <Note warn={gap !== null && gap < SHORT_VISIT_MIN} icon={<Clock />}>
-              В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. У гостей{" "}
-              {formatDuration(walkInMinutes(gap))}.
-            </Note>
-          )
+          <Note warn={gap !== null && gap < SHORT_VISIT_MIN} icon={<Clock />}>
+            В {formatClock(next.startMin)} здесь резерв: {firstName(nextGuest)}, {guestCount(next.partySize)}. У гостей{" "}
+            {formatDuration(walkInMinutes(gap))}.
+          </Note>
         ) : null /* Резервов дальше нет — подсказка не нужна, разместим на 3 часа. */}
+        {cashHere.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <Note warn icon={<ReceiptText />}>
+              Касса уже записала здесь гостей с {formatClock(Math.min(...cashHere.map((r) => r.arrivedMin ?? r.startMin)))}
+              {cashChecks.length ? `, ${checksText(checksCount(cashChecks), cashChecks.reduce((sum, o) => sum + o.total, 0))}` : ""}. Это они же?
+            </Note>
+            <SegmentSwitch
+              ariaLabel="Это они же?"
+              className="flex w-full"
+              buttonClassName="flex-1 text-sm"
+              disabled={pending}
+              value={same}
+              onChange={setSame}
+              options={[{ value: "same", label: "Это они" }, { value: "other", label: "Другая компания" }]}
+            />
+          </div>
+        )}
 
         {!closed && (
           <div className="flex flex-col gap-2">
@@ -263,6 +324,11 @@ export function SeatPopover({
           </div>
         )}
 
+        {restored && !error && (
+          <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-[13px]">
+            {RESTORED_TEXT}
+          </p>
+        )}
         {error && (
           <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-[13px] text-destructive">
             {error}
@@ -270,12 +336,13 @@ export function SeatPopover({
         )}
       </div>
 
-      <div className="flex gap-2 border-t px-4 py-3">
+      {/* Прилипает к низу: окно с предупреждениями на невысоком экране прокручивается. */}
+      <div className="sticky bottom-0 flex gap-2 border-t bg-popover px-4 py-3">
         <Button variant="outline" size="sm" className="flex-1" onClick={onBook}>
           Резерв
         </Button>
-        <Button size="sm" className="flex-1" disabled={blocked || joining !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
-          Разместить
+        <Button size="sm" className="flex-1" disabled={closed || joining !== null || returning !== null} status={pending ? "pending" : undefined} onClick={() => void submit()}>
+          {shared ? "Всё равно разместить" : "Разместить"}
         </Button>
       </div>
     </div>
@@ -288,7 +355,7 @@ const FRIEND_CHIPS = 2;
 /**
  * «Знакомые в зале» выбранного гостя — компактными чипами под гостем: аватар, «Анна ·
  * VIP-1 · 2 места», стрелка. Нажатие на чип подсаживает: добавляет гостей к резерву
- * знакомого (число гостей + N) — стол знакомого занят, отдельной посадки за ним быть не
+ * знакомого (число гостей + N) и записывает выбранного гостя по имени — стол знакомого занят, отдельной посадки за ним быть не
  * может. Мест не хватает — чип серый, без стрелки, с подсказкой. Больше двух — «+N»
  * раскрывает остальные. Место под чипами появляется плавно (ExpandPanel): окно не
  * прыгает. Только с правом на подробности (сервер иначе знакомых не отдаёт).
@@ -303,6 +370,10 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
   setJoining: (id: string | null) => void;
 }) {
   const hall = useHall();
+  const { requestFor } = useRequestKeys();
+  // Ответ на «Подсадить» потерялся — повторное нажатие доводит до прежней цели (`joinTarget`),
+  // а не прибавляет гостей ещё раз к уже обновившемуся резерву.
+  const targets = useRef(new Map<string, { from: number; to: number }>());
   const [error, setError] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // Другой гость — свёрнутый список и без прежней ошибки.
@@ -319,11 +390,28 @@ function FriendsToJoin({ guest, party, onJoined, busy, joining: pending, setJoin
     if (!r || pending || busy || f.free < party) return;
     setPending(f.reservationId);
     setError(null);
+    const attempt = `${r.id}:${guest!.id}:${party}`;
+    const target = joinTarget(targets.current.get(attempt), r.partySize, party);
+    if (!target) {
+      targets.current.delete(attempt);
+      setError(`Состав за столом изменился: сейчас ${guestCount(r.partySize)}. Проверьте и подсадите ещё раз, если нужно`);
+      setPending(null);
+      return;
+    }
+    targets.current.set(attempt, target);
     try {
-      await hall.apply(
-        await reservationCommand("update", { id: r.id, revision: r.revision, request: randomUuid(), input: { partySize: r.partySize + party } }),
-      );
-      toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
+      const result = await reservationCommand("update", { id: r.id, revision: r.revision, request: requestFor(`join:${r.id}:${r.revision}:${party}`), input: { partySize: target.to } });
+      // Ответ пришёл — исход известен; помнить число нужно, только пока он неизвестен.
+      targets.current.delete(attempt);
+      const saved = await hall.apply(result);
+      // Выбранный гость записывается в эту посадку по имени — визит попадёт в его историю.
+      try {
+        const names = [...r.companions, { id: guest!.id }].map((c) => ({ id: c.id }));
+        await hall.apply(await reservationCompanions(r.id, saved.revision, requestFor(`join-names:${r.id}:${saved.revision}:${guest!.id}`), names));
+        toast.success(`Подсадили ${guestCount(party)} к ${f.name} · ${f.tables.length > 1 ? "столы" : "стол"} ${f.tables.join(", ")}`);
+      } catch (e) {
+        toast.error(`Гостей подсадили, а имя не записалось. ${errorText(e, "Добавьте гостя через «Изменить»")}`);
+      }
       onJoined();
     } catch (e) {
       setError(errorText(e, "Не удалось подсадить гостей"));
@@ -395,8 +483,6 @@ function Note({ warn = false, icon, children }: { warn?: boolean; icon: ReactNod
     </div>
   );
 }
-
-const visitsText = (g: GuestHit) => (g.stats.visits ? countRu(g.stats.visits, "визит", "визита", "визитов") : "новый гость");
 
 /**
  * Поиск гостя по телефону или имени (`searchGuests`, от 2 символов). Enter —
@@ -473,18 +559,15 @@ export function GuestSearch({ onPick, placeholder = "Телефон или им�
                 <PersonAvatar name={g.name} size="md" interactive={false} />
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-1">
-                    <span className="truncate text-sm font-medium">{g.name}</span>
+                    <span className="line-clamp-2 break-words text-sm font-medium">{g.name}</span>
                     <GuestMarks guest={g} />
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {[g.phone && formatPhoneDisplay(g.phone), visitsText(g)].filter(Boolean).join(" · ")}
+                    {[g.phone && formatPhoneDisplay(g.phone), g.group, guestVisitsText(g.stats)].filter(Boolean).join(" · ")}
                   </span>
+                  <GuestBriefLine guest={g} />
                 </span>
-                {g.flags.oftenLate && (
-                  <StatusBadge tone="warning" icon={<Clock />} tip="Часто опаздывает" className="shrink-0">
-                    Опаздывает
-                  </StatusBadge>
-                )}
+                <GuestHitBadges guest={g} lateTip="Часто опаздывает" />
               </button>
             ))
           )}
@@ -501,14 +584,16 @@ function PickedGuest({ guest, onClear }: { guest: GuestHit; onClear: () => void 
       <PersonAvatar name={guest.name} interactive={false} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="truncate text-sm font-semibold">{guest.name}</span>
+          <span className="line-clamp-2 break-words text-sm font-semibold">{guest.name}</span>
           <GuestMarks guest={guest} />
+          <GuestHitStatus guest={guest} />
         </div>
         <div className="truncate text-xs text-muted-foreground">
-          {[guest.phone && formatPhoneDisplay(guest.phone), visitsText(guest), guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group]
+          {[guest.phone && formatPhoneDisplay(guest.phone), guestVisitsText(guest.stats), guest.group && guest.discount != null ? `${guest.group}, ${guest.discount} %` : guest.group]
             .filter(Boolean)
             .join(" · ")}
         </div>
+        <GuestBriefLine guest={guest} />
         {guest.flags.oftenLate && visits > 0 && (
           <div className="text-xs text-amber-700 dark:text-amber-400">
             Опаздывает в {Math.round((late / visits) * 100)} % визитов

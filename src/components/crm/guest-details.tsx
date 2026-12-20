@@ -49,7 +49,7 @@ const chips = (values: string[] | undefined) =>
 
 export function GuestDetails({ detail, onAddNote, onDeleteNote, onAddFriend, onRemoveFriend, findGuests }: {
   detail: GuestDetail;
-  onAddNote: (body: string) => Promise<boolean>;
+  onAddNote: (body: string, id: string) => Promise<boolean>;
   onDeleteNote: (note: GuestNote) => Promise<void>;
   onAddFriend: (friend: GuestFriend) => Promise<void>;
   onRemoveFriend: (friend: GuestFriend) => Promise<void>;

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { StaffDoorCode } from "@/components/people/staff-door-code";
-import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
+import type { StaffChatInvitesState } from "@/components/people/staff-chat-invites";
 import { StaffTerminationStatus } from "../_components/staff-termination-status";
 import { StaffRestoreStatus } from "../_components/staff-restore-status";
 import { asLooseDb } from "@/lib/supabase/loose";
@@ -44,6 +44,7 @@ type TargetVenueRole = {
   roles: {
     name: string;
     code: string;
+    requires_medical_book: boolean;
     department_id: string | null;
     departments: { id: string; name: string } | null;
   } | null;
@@ -126,7 +127,7 @@ export default async function StaffMemberPage({
       // departments embed disambiguated по FK roles_department_id_fkey
       // — без явного указателя PostgREST видит две связи (есть ещё
       // departments.head_role_id → roles) и возвращает ошибку.
-      "id, role_id, terminal_pin, status, fired_at, fired_reason, created_at, roles(name, code, department_id, departments!roles_department_id_fkey(id, name))",
+      "id, role_id, terminal_pin, status, fired_at, fired_reason, created_at, roles(name, code, requires_medical_book, department_id, departments!roles_department_id_fkey(id, name))",
     )
     .eq("user_id", userId)
     .eq("venue_id", venueId)
@@ -187,6 +188,7 @@ export default async function StaffMemberPage({
     onShift,
     monthStats,
     chatInvites,
+    extraPhonesRes,
   ] = await Promise.all([
     admin
       .from("profiles")
@@ -325,6 +327,7 @@ export default async function StaffMemberPage({
       return loadStaffMonthStats({
         venueId,
         userId,
+        roleId: uvr.role_id ?? null,
         today: businessDate(new Date(), clock.timezone, clock.dayStartHour),
         clock,
         canViewSchedule,
@@ -338,6 +341,12 @@ export default async function StaffMemberPage({
     uvrPromise.then((uvr) =>
       canEdit && uvr && uvr.status !== "fired" ? loadChatInvites(accountId, userId) : null,
     ),
+    db
+      .from<{ phone: string; label: string }[]>("staff_extra_phones")
+      .select("phone,label")
+      .eq("account_id", accountId)
+      .eq("user_id", userId)
+      .order("position"),
   ]);
 
   if (!profileRow) redirect("/people/staff");
@@ -379,15 +388,15 @@ export default async function StaffMemberPage({
       <StaffDetailPage
         candidateId={candidateLink.data?.id ?? null}
         doorCode={door ? <StaffDoorCode userId={userId} /> : null}
+        extraPhones={extraPhonesRes.data ?? []}
         chatInvites={
-          chatInvites ? (
-            <StaffChatInvites
-              userId={userId}
-              name={[profileRow.first_name, profileRow.last_name].filter(Boolean).join(" ")}
-              state={chatInvites}
-              timezone={salesSettings?.timezone ?? "Europe/Moscow"}
-            />
-          ) : null
+          chatInvites
+            ? {
+                name: [profileRow.first_name, profileRow.last_name].filter(Boolean).join(" "),
+                state: chatInvites,
+                timezone: salesSettings?.timezone ?? "Europe/Moscow",
+              }
+            : null
         }
         terminationStatus={
           isFired && restoration ? (
@@ -415,6 +424,8 @@ export default async function StaffMemberPage({
         roleId={targetUvr.role_id}
         roleName={targetUvr.roles?.name ?? ""}
         roleCode={targetUvr.roles?.code ?? ""}
+        // Медкнижка — требование должности; у владельца её нет.
+        roleRequiresMedicalBook={targetUvr.roles?.requires_medical_book ?? false}
         departmentId={targetUvr.roles?.departments?.id ?? null}
         departmentName={targetUvr.roles?.departments?.name ?? null}
         // PIN кассы — только с правом редактировать сотрудников.

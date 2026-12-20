@@ -15,6 +15,7 @@ import { splitCasualName } from "@/lib/payroll/casual-name";
 import { convertCasualToStaff } from "../casual-actions";
 import { ChatInvitesSwitch } from "./chat-invites-switch";
 import { telegramIdError } from "@/lib/people/telegram-id";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
 
 /**
  * «Перевести в штат» у разового в списке сотрудников (меню строки). Поля — как
@@ -49,9 +50,13 @@ export function CasualToStaffDrawer({
 
   const submit = () => {
     if (!ready || pending) return;
-    const tgError = telegramIdError(telegramId, chatInvites);
+    const tgError = telegramIdError(telegramId, true);
     setTelegramError(tgError);
     if (tgError) return;
+    if (!isPhoneComplete(phone)) {
+      setError(PHONE_INCOMPLETE);
+      return;
+    }
     setError(null);
     startTransition(async () => {
       const result = await convertCasualToStaff({
@@ -139,7 +144,7 @@ export function CasualToStaffDrawer({
             )}
           </Field>
           <Field id="convert-phone" label="Телефон">
-            {(control) => <PhoneInput id={control.id} value={phone} onChange={setPhone} />}
+            {(control) => <PhoneInput id={control.id} international keepIncomplete value={phone} onChange={setPhone} />}
           </Field>
         </div>
         <Field
@@ -169,6 +174,7 @@ export function CasualToStaffDrawer({
             setTelegramError(null);
           }}
           telegramIdError={telegramError}
+          telegramAlways
         />
         </fieldset>
         {pending && (

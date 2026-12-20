@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 
 import { Providers } from "@/components/shared/providers";
@@ -25,6 +25,20 @@ export const metadata: Metadata = {
     title: "Sheerly",
     statusBarStyle: "default",
   },
+};
+
+// Цвет строки состояния и панели браузера на телефоне — фон приложения
+// (`--background`) в теме системы; выбранную в приложении тему досинхронизирует
+// ThemeColorMeta (providers.tsx).
+// `viewportFit: "cover"` — страница до краёв экрана (под вырезом и полосой
+// «домой»), отступы от них — env(safe-area-inset-*): body и safe-edge-* в
+// globals.css, плавающие полосы, боковое меню. docs/mobile-web.md §18.
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fafafa" },
+    { media: "(prefers-color-scheme: dark)", color: "#09090b" },
+  ],
 };
 
 export default function RootLayout({

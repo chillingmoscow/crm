@@ -91,7 +91,7 @@ export function IngredientHistoryHoverCard({
   return (
     <HoverCard openDelay={350} closeDelay={120} onOpenChange={(open) => open && load()}>
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent className="w-96">
+      <HoverCardContent className="w-[min(24rem,calc(100vw-2rem))]">
         <HistoryBody
           entries={entries}
           error={error}

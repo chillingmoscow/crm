@@ -75,7 +75,7 @@ def prepare(source, server, medical_only=False):
         exam = day(r.get('examinedOn'))
         expiry = (dt.date.fromisoformat(exam) + dt.timedelta(days=365)).isoformat() if exam else None
         has_document = bool(r['hasMedical'])
-        state = 'present' if has_document and exam else 'unknown' if has_document else 'missing'
+        state = 'present' if has_document else 'missing'
         fees = [f for f in source['medicalFees'] if f['name'] == r['name']
                 and f.get('venue') == source['legacyVenueId'] and f.get('month')]
         linked = [(f, native_fee(f, e, server)) for f in fees]
@@ -140,7 +140,7 @@ def render_sql(plan, server, account, venue, owner, marker):
         e = original[p['employee_id']]
         parts.append('if not exists(select 1 from public.payroll_employees where id='+ident+' and account_id='+sql(account)+' and venue_id='+sql(venue)+' and active='+str(bool(e['active'])).lower()+' and quickresto_id is not distinct from '+(sql(e['quickresto_id'])+'::bigint' if e.get('quickresto_id') is not None else 'null')+' and role_id is not distinct from '+sql(e.get('role_id'))+'::uuid and local_user_id is not distinct from '+sql(e.get('local_user_id'))+'::uuid and hired_on is not distinct from '+sql(e.get('hired_on'))+'::date) then raise exception \'Employee source changed\';end if;')
         parts += ['select * into current_person from public.payroll_automation_people where employee_id='+ident+' for update;',
-                  "if current_person.employee_id is not null and (current_person.medical_state<>'unknown' or current_person.legacy_reconciled or current_person.hired_on is not null or current_person.birthday is not null) then raise exception 'Existing reviewed source requires reconciliation';end if;",
+                  "if current_person.employee_id is not null and (current_person.legacy_reconciled or current_person.hired_on is not null or current_person.birthday is not null) then raise exception 'Existing reviewed source requires reconciliation';end if;",
                   'perform public.payroll_save_automation_person('+ident+',coalesce(current_person.version,0),'+sql_json(p['input'])+');']
         for effect in p['effects']:
             a = effect['entry']

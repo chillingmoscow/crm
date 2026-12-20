@@ -551,6 +551,113 @@ touch-нативный.
 «+» на телефоне виден всегда — наведения нет. Таблица осталась с `md`
 ([`template-week.tsx`](../src/app/(dashboard)/schedule/_components/template-week.tsx)).
 
+## 17. Аудит 20.12.2026: что исправлено и правила
+
+Пройден обход на 375px и статическая проверка кода. Исправлено (PR «Мобильная
+версия: исправления P1»):
+
+- **Невидимые кнопки ловят нажатие.** `opacity-0` не отключает элемент:
+  в строке уведомления прозрачные «Прочитано» и «В архив» лежали поверх даты,
+  и тап по времени молча отправлял уведомление в архив. Правило: кнопки,
+  проявляющиеся по `group-hover`, на сенсорном экране либо видны
+  (`[@media(pointer:coarse)]:opacity-100`), либо стоят в другом месте, либо
+  убраны из раскладки (`hidden`), — но не лежат прозрачными поверх другого.
+  В уведомлениях: с мышью — поверх даты по наведению, на тач — под датой
+  всегда ([`notification-row.tsx`](../src/components/shared/notification-row.tsx)).
+  В комментариях базы знаний действия видны на тач всегда.
+- **16px — у всех полей, включая свои.** Помимо `Input`/`Textarea`, это
+  поле поиска `CommandInput` ([`command.tsx`](../src/components/ui/command.tsx),
+  все выпадающие списки с поиском), онбординг, принятие приглашения, свойства
+  страниц базы. Класс `text-sm` у `Input` в `className` перебивает базовый
+  `text-base` (tailwind-merge) — писать `text-base md:text-sm`. Найти
+  нарушителей: поиск `<Input`/`<input`/`<textarea` с `text-sm`/`text-xs`/`text-[13px]`
+  в `className` без `text-base`.
+- **Окно не выше экрана.** `DialogContent` — `max-h-[calc(100dvh-2rem)]
+  overflow-y-auto`: высокое окно или окно с полем при открытой клавиатуре
+  прокручивается, до кнопок можно добраться.
+- **Мелкое разрушительное действие — с подтверждением.** «Удалить фото» в
+  профиле — текст 12px вплотную к «Изменить фото»; теперь через `useConfirm`.
+
+Второй заход (P2/P3 того же аудита):
+
+- **Путь в шапке.** На телефоне в путь из трёх звеньев раздел без ссылки не
+  пишется — промежуточная ссылка сжималась до нуля, и оставалось «Люди / / Иван…»
+  ([`breadcrumbs.tsx`](../src/components/shared/breadcrumbs.tsx)).
+- **Ряд вкладок** затухает у края, за которым есть вкладки, и сам прокручивает
+  выбранную в видимую часть ([`tabs.tsx`](../src/components/ui/tabs.tsx),
+  CSS — globals.css «Ряд вкладок»). Своих `scrollIntoView` на экранах не нужно.
+  Ширина ряда меняется и без смены его размера — подписи с числами приходят
+  позже, догружается шрифт, — поэтому `TabsList` следит за размером каждой
+  вкладки и за текстом в ряду; выбранная прокручивается при смене выбора и
+  в момент, когда ряд перестал помещаться, а не на любую смену `data-state`
+  (её меняют и подсказки на тех же кнопках).
+- **Заголовок страницы** переносится, а не режется многоточием
+  (`TablePageHeader`).
+- **Строка периода.** «Сегодня» уезжало одно на следующую строку: на телефоне
+  у недели графика нет года, у дня «Резервов» — короткий день недели («Сб, 19 декабря»).
+- **Карточки списка.** Прочерк с `data-empty` (`EMPTY` гостей) в карточке на
+  телефоне скрывается вместе со строкой, как пустая ячейка. Новый «прочерк» в
+  ячейке списка — с `data-empty`, тогда правило работает само.
+- **«Резервы» на телефоне — только просмотр** (действия с `md`), поэтому нижняя
+  строка карточки без сведений там скрыта: была пустой полосой с чертой.
+- **Подсказка «i»** («Обзор команды») открывается и нажатием. Общие подсказки
+  `data-tip` на касание — см. §18.
+- **`theme-color`** по теме (viewport в `app/layout.tsx` + `ThemeColorMeta` в
+  `providers.tsx` для темы, выбранной вручную). Вырез и полоса «домой» — §18.
+- **Онбординг и приглашение** — на токенах темы вместо `bg-white`/`text-gray-*`,
+  высота `min-h-dvh`.
+- `touch-target` добавлен: сброс фильтров и дат, «Снять выбор», флажок карточки
+  списка, кружки цвета смены, «Закрыть подсказку» станции, «Отправить» в
+  комментариях базы, стрелка «Назад» в пути.
+- Меню сайдбара переключается в выезжающую панель с 768px, вёрстка страниц — с
+  640px. На 640–767px это планшетная раскладка с меню-панелью; ошибки нет.
+
+## 18. Подсказки на касание и вырез экрана
+
+### Подсказки `data-tip` на касание
+`GlobalTooltip` ([`global-tooltip.tsx`](../src/components/ui/global-tooltip.tsx))
+раньше гасил подсказку самим касанием (`pointerdown`), и на телефоне и планшете
+станции её не было видно. Теперь по `pointerType` касания:
+- **текст или значок** (не кнопка и не ссылка) — подсказка по короткому
+  касанию, повторное касание того же места прячет;
+- **кнопка, ссылка, вкладка, поле или место с `cursor: pointer`** (нажимаемая
+  карточка списка — курсор наследуется) — касание остаётся действием, подсказка по
+  долгому нажатию (500 мс); `click` после него гасится, действие не срабатывает;
+- подсказка встаёт **над** элементом (под ним палец), прячется через 4 с, по
+  касанию в другом месте или прокрутке; сдвиг пальца больше 10 px — прокрутка,
+  а не долгое нажатие;
+- тап ловится по `pointerup`, а не по `click`: iOS не шлёт `click` по тапу на
+  обычный текст без `cursor: pointer` (§13);
+- фокус сразу после касания (Android фокусирует кнопку) подсказку не открывает.
+Мышь и клавиатура — как раньше. Важное для телефона по-прежнему лучше не
+прятать только в подсказку: у кнопки до неё надо догадаться долго нажать.
+
+### Вырез и полоса «домой» (`viewport-fit=cover`)
+`viewport.viewportFit = "cover"` в [`app/layout.tsx`](../src/app/layout.tsx):
+страница рисуется до краёв экрана, отступы от выреза и полосы «домой» — через
+`env(safe-area-inset-*)` (без выреза и на компьютере они 0):
+- **страница** — `padding` у `body` слева, справа и снизу (globals.css);
+- **панели у края** (`Sheet`, `EditDrawer`, полноэкранные уведомления на
+  телефоне, дерево базы знаний) — классы `safe-edge-t/b/l/r`: прозрачная рамка
+  шириной `env()`, а не `padding`, потому что экраны задают панелям свой
+  padding (`p-0`), и tailwind-merge выбросил бы отступ. Цвет рамки —
+  `transparent !important`; свою рамку с той же стороны на такой панели не
+  ставить;
+- **боковое меню на компьютере** сдвинуто на `env(safe-area-inset-left)` (как
+  и страница) и отступает снизу (`safe-edge-b`) — подвал «Завершить работу»
+  станции на iPad не под полосой «домой»;
+- **плавающие полосы** (`SaveBar`, панель выделения, уведомления станции) —
+  `bottom: calc(1rem + env(safe-area-inset-bottom))`;
+- **окно** (`Dialog`) — высота за вычетом верхнего и нижнего отступа.
+Строка состояния iOS в установленном приложении — `statusBarStyle: "default"`:
+содержимое под неё не заходит, верхний отступ у шапки не нужен. При переходе на
+`black-translucent` шапке понадобится `padding-top: env(safe-area-inset-top)`,
+и белый текст строки состояния будет нечитаем в светлой теме.
+Полноэкранные листы базы знаний (`.kb-mobile-fullsheet`) свои отступы задают
+сами. Новая панель, прижатая к краю экрана, — с `safe-edge-*`; новая плавающая
+полоса у низа — с `env(safe-area-inset-bottom)` в `bottom`. На устройстве с
+вырезом не проверялось: в браузере `env()` не эмулируется.
+
 ## Карта файлов
 
 | Область | Файл |
@@ -560,6 +667,12 @@ touch-нативный.
 | Сайдбар (Sheet, collapsed, авто-закрытие) | [`src/components/shared/sidebar.tsx`](../src/components/shared/sidebar.tsx) |
 | Тулбар таблиц | [`src/components/shared/table/table-controls.tsx`](../src/components/shared/table/table-controls.tsx) |
 | Зона нажатия `touch-target` | [`src/app/globals.css`](../src/app/globals.css) |
+| Ряд вкладок (затухание, прокрутка к выбранной) | [`src/components/ui/tabs.tsx`](../src/components/ui/tabs.tsx) |
+| Путь в шапке на телефоне | [`src/components/shared/breadcrumbs.tsx`](../src/components/shared/breadcrumbs.tsx) |
+| Карточки списка, скрытие прочерков `data-empty` | [`src/components/shared/table/data-table.module.css`](../src/components/shared/table/data-table.module.css) |
+| Подсказки `data-tip` (касание) | [`src/components/ui/global-tooltip.tsx`](../src/components/ui/global-tooltip.tsx) |
+| Вырез и полоса «домой» (`safe-edge-*`, body) | [`src/app/globals.css`](../src/app/globals.css) |
+| Цвет строки состояния (`theme-color`) | [`src/app/layout.tsx`](../src/app/layout.tsx), [`src/components/shared/providers.tsx`](../src/components/shared/providers.tsx) |
 | Расписание «По шаблонам» (список на телефоне) | [`src/app/(dashboard)/schedule/_components/template-week.tsx`](../src/app/(dashboard)/schedule/_components/template-week.tsx) |
 | Менеджер столбцов | [`src/components/shared/table/table-column-manager.tsx`](../src/components/shared/table/table-column-manager.tsx) |
 | Bulk-бар | [`src/components/shared/table/table-bulk-bar.tsx`](../src/components/shared/table/table-bulk-bar.tsx) |
@@ -567,3 +680,9 @@ touch-нативный.
 | Таблица итогов | [`src/app/(dashboard)/documents/inventory/[id]/results/_components/results-table.tsx`](../src/app/(dashboard)/documents/inventory/%5Bid%5D/results/_components/results-table.tsx) |
 | Форма заполнения | [`src/app/(dashboard)/documents/inventory/[id]/_components/document-editor.tsx`](../src/app/(dashboard)/documents/inventory/%5Bid%5D/_components/document-editor.tsx) |
 | Формат количества | [`src/lib/format/amount.ts`](../src/lib/format/amount.ts) |
+
+---
+
+## Полоса вкладок: вертикальная прокрутка из ничего
+
+Общая полоса вкладок раздела ([`workspace-tabs.module.css`](../src/components/shared/workspace-tabs.module.css)) — `overflow-x: auto`. Если у `overflow-x` значение не `visible`, ось Y тоже перестаёт быть `visible` (становится `auto`), и любое выпирание на 1px даёт вертикальную полосу. Здесь его давала рамка `border-b` у списка плюс `-mb-px` у вкладки. Правило: нижняя линия ряда — внутренняя тень (`box-shadow: inset`), вкладки с `margin-bottom: 0`, у контейнера явно `overflow-y: hidden`, полосы прокрутки скрыты. То же сделано в `ProfileTabsList`. Новый ряд вкладок с `overflow-x-auto` собирать так же.

@@ -17,10 +17,12 @@ import { useTheme } from "next-themes";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Banknote,
   Bell,
   BookOpen,
   CalendarPlus,
   ClipboardList,
+  CirclePlus,
   CornerDownLeft,
   FileBadge2,
   House,
@@ -60,6 +62,7 @@ import { applyTheme } from "@/lib/theme";
 import { personInitials } from "@/lib/format/initials";
 import { avatarThumbUrl } from "@/lib/people/avatar-thumb";
 import { isStationPath } from "@/lib/workstation/station-paths";
+import { STATION_NAV } from "@/lib/workstation/station-nav";
 
 /** Событие окна: открыть палитру (кнопка поиска в верхней панели). */
 export const COMMAND_PALETTE_OPEN_EVENT = "command-palette:open";
@@ -195,8 +198,8 @@ export function CommandPaletteProvider({
 }
 
 /**
- * На рабочей станции в палитре только переходы в её разделы (дизайн §2):
- * без Главной, профиля, уведомлений, темы и справки.
+ * На рабочей станции в палитре из действий — только переходы в её разделы
+ * (дизайн §2): без профиля, уведомлений, темы и справки.
  */
 function stationOnly(list: Entry[], workstation: boolean): Entry[] {
   return workstation ? list.filter((e) => e.href !== undefined && isStationPath(e.href)) : list;
@@ -231,6 +234,20 @@ function Palette({
   );
 
   const pages = useMemo<Entry[]>(() => {
+    // На станции разделы — ровно пункты её меню (`STATION_NAV`), по тем же правам.
+    if (workstation)
+      return STATION_NAV.flatMap((group) =>
+        group.items
+          .filter((item) => !item.permission || perms.has(item.permission))
+          .map((item) => ({
+            id: `page:${item.href}`,
+            title: item.title,
+            hint: group.title,
+            icon: item.icon,
+            href: item.href,
+            run: () => go(item.href),
+          })),
+      );
     const list: Entry[] = [
       { id: "page:/dashboard", title: "Главная", icon: House, keywords: "сегодня дашборд", href: "/dashboard", run: () => go("/dashboard") },
     ];
@@ -254,7 +271,7 @@ function Palette({
     }
     list.push({ id: "page:/notifications", title: "Уведомления", icon: Bell, href: "/notifications", run: () => go("/notifications") });
     list.push({ id: "page:/profile", title: "Мой профиль", icon: UserRound, keywords: "настройки профиля", href: "/profile", run: () => go("/profile") });
-    return stationOnly(list, workstation);
+    return list;
   }, [perms, activeRoleCode, workstation, go]);
 
   const actions = useMemo<Entry[]>(() => {
@@ -272,6 +289,10 @@ function Palette({
       list.push({ id: "act:guest", title: "Добавить гостя", hint: "Гости", icon: UserPlus, keywords: "гость карточка", href: "/crm/guests?create=1", run: () => go("/crm/guests?create=1") });
     if (can("casual"))
       list.push({ id: "act:casual", title: "Добавить подменного сотрудника", hint: "Сотрудники", icon: UserPlus, keywords: "сотрудник подменный разовый подработка", href: "/people/staff?add=casual", run: () => go("/people/staff?add=casual") });
+    if (can("payrollPayment"))
+      list.push({ id: "act:payroll-payment", title: "Выплата сотруднику", hint: "Зарплата", icon: Banknote, keywords: "зарплата выплата выдать аванс деньги", href: "/people/payroll?create=payment", run: () => go("/people/payroll?create=payment") });
+    if (can("payrollEntry"))
+      list.push({ id: "act:payroll-entry", title: "Премия или штраф", hint: "Зарплата", icon: CirclePlus, keywords: "зарплата премия штраф удержание бонус", href: "/people/payroll?create=entry", run: () => go("/people/payroll?create=entry") });
     if (can("counterparty"))
       list.push({ id: "act:counterparty", title: "Новый контрагент", hint: "Контрагенты", icon: Users, keywords: "поставщик", href: "/finance/counterparties?create=1", run: () => go("/finance/counterparties?create=1") });
     if (can("account"))

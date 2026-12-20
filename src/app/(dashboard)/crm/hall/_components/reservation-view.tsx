@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { GuestNoteComposer, GuestNotesFeed } from "@/components/crm/guest-notes";
 import {
-  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, MessageSquare, Pencil, Quote, ArrowLeftRight,
+  Ban, Cake, Car, CalendarPlus, CircleCheck, Clock, Crown, Flame, Gem, HandCoins, MessageSquare, Pencil, ArrowLeftRight,
   ScanFace, SquareParking, Undo2, UserCheck, UserX, Armchair, type LucideIcon,
+  Receipt, ReceiptText,
 } from "lucide-react";
+import { PersonAvatar } from "@/components/people/person-avatar";
 import { formatRub } from "@/components/shared/money";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,27 +17,33 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { errorText } from "@/lib/actions/error-text";
 import { unwrapAction } from "@/lib/actions/result";
 import { formatPhoneDisplay } from "@/lib/format/phone";
-import { pluralRu } from "@/lib/format/plural";
-import { lastVisitText } from "@/lib/guests/last-visit";
 import { dayLabel, type BookingGuest } from "@/lib/hall/booking";
-import type { ReservationHistoryItem } from "@/lib/hall/history";
+import { isEvent, type EventTerms } from "@/lib/hall/event";
+import type { ReservationHistoryCursor, ReservationHistoryItem } from "@/lib/hall/history";
 import type { GuestNote } from "@/lib/guests/types";
-import { friendLine, friendsInHall } from "@/lib/hall/friends";
-import type { HallDayReservation, HallGuest } from "@/lib/hall/map";
-import { PREF_LABEL, seatedSummary } from "@/lib/hall/mini-card";
+import { checksText, partyText } from "@/lib/hall/cash-seating";
+import { cashierText } from "@/lib/hall/open-orders";
+import { hallGuestStatus, type HallDayReservation, type HallGuest } from "@/lib/hall/map";
+import { GuestStatusBadge } from "@/components/crm/guest-status-badge";
+import { seatedSummary } from "@/lib/hall/mini-card";
+import { hookahMixText } from "@/lib/hall/hookah";
 import { passStamp, showPassReminder } from "@/lib/hall/pass";
 import { formatClock, formatDuration } from "@/lib/hall/time";
 import type { HallTable } from "@/lib/hall/types";
-import { randomUuid } from "@/lib/hall/uuid";
 import { cn } from "@/lib/utils";
 import { BookingStepGuest } from "./booking-step-guest";
+import { GuestFacts } from "./guest-facts";
 import { guestCardActions, loadGuestNotes, loadReservationHistory } from "./hall-actions";
+import { CashFilled } from "./cash-filled";
+import { CashGuests } from "./cash-guests";
 import { useHall } from "./hall-context";
 import { CHANNEL } from "./reservations-view";
-import { GuestAvatar, guestCount, PassBox } from "./table-card";
+import { GuestAvatar, GuestBriefLine, PassBox } from "./table-card";
 import { useGuestPrefetch } from "./use-guest-prefetch";
+import { useHookahMark } from "./use-hookah-mark";
 import { usePassMark } from "./use-pass-mark";
 import { useWideScreen } from "./use-reservation-actions";
 
@@ -84,8 +92,11 @@ type ViewProps = {
   /** Посадка без гостя, можно записать визит гостю: найденный (или новый) гость. */
   attach: { value: BookingGuest | null; onChange: (g: BookingGuest | null) => void } | null;
   /** Открыть полную карточку гостя в этой же панели. */
-  onOpenGuest: (g: HallGuest) => void;
+  onOpenGuest: (g: GuestRef) => void;
 };
+
+/** Чего хватает, чтобы открыть карточку гостя: у сидящих вместе известны только имя и id. */
+export type GuestRef = Pick<HallGuest, "id" | "name"> & Partial<Pick<HallGuest, "photoUrl" | "group" | "discount">>;
 
 export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps) {
   const { day } = useHall();
@@ -104,13 +115,15 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
           </p>
         )}
         <ReservationSummary r={r} />
+        {r.cashResolved && <CashFilled r={r} />}
+        <CashGuests r={r} />
         {guest ? (
           <>
             <DrawerSection title="Гость">
               <GuestBlock guest={guest} r={r} onOpenGuest={onOpenGuest} />
+              {r.companions.length > 0 && <Companions people={r.companions} onOpenGuest={onOpenGuest} />}
             </DrawerSection>
-            <WhatToKnow guest={guest} r={r} />
-            {(hasHistory(guest) || guest.lastVisit) && <HistoryStrip guest={guest} />}
+            <GuestFacts guest={guest} reservationId={r.id} />
             {day.canSeeDetails && <ReservationNotes r={r} guestId={guest.id} />}
           </>
         ) : attach ? (
@@ -122,7 +135,6 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
             value={attach.value}
             onChange={attach.onChange}
             onContinue={() => {}}
-            tables={day.tables}
           />
         ) : (
           <DrawerSection title="Гость">
@@ -141,7 +153,36 @@ export function ReservationViewBody({ r, error, attach, onOpenGuest }: ViewProps
 }
 
 /** Гость резерва: аватар (фото по наведению), имя — в полную карточку гостя, телефон и группа, метки. */
-function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDayReservation; onOpenGuest: (g: HallGuest) => void }) {
+/** Остальные за этим столом — по именам под главным гостем; нажатие открывает карточку. */
+function Companions({ people, onOpenGuest }: { people: HallDayReservation["companions"]; onOpenGuest: (g: GuestRef) => void }) {
+  const { canViewGuests } = useHall();
+  return (
+    <div className="rounded-lg border p-3">
+      <p className="mb-2 text-xs text-muted-foreground">Вместе с гостем</p>
+      <ul className="flex flex-col gap-2">
+        {people.map((p) => (
+          <li key={p.id} className="flex items-center gap-3">
+            <PersonAvatar name={p.name} size="sm" interactive={false} />
+            {canViewGuests ? (
+              <button
+                type="button"
+                data-tip="Открыть карточку гостя"
+                className="min-w-0 break-words rounded-sm text-left text-sm outline-none transition-colors duration-200 hover:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => onOpenGuest(p)}
+              >
+                {p.name}
+              </button>
+            ) : (
+              <span className="min-w-0 break-words text-sm">{p.name}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDayReservation; onOpenGuest: (g: GuestRef) => void }) {
   const { day, canViewGuests } = useHall();
   const prefetch = useGuestPrefetch(g.id);
   const line = headerLine(r, day.canSeeDetails);
@@ -154,21 +195,35 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
             <button
               type="button"
               data-tip="Открыть карточку гостя"
-              className="max-w-full truncate rounded-sm text-left text-base font-semibold outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
+              className="max-w-full break-words rounded-sm text-left text-base font-semibold outline-none transition-colors duration-200 hover:text-brand focus-visible:text-brand focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => onOpenGuest(g)}
               {...prefetch}
             >
               {g.name}
             </button>
           ) : (
-            <p className="truncate text-base font-semibold">{g.name}</p>
+            <p className="break-words text-base font-semibold">{g.name}</p>
           )}
           {line && <p className="truncate text-[13px] text-muted-foreground">{line}</p>}
+          {/* Любимые столы — ниже, в «Что важно знать». */}
+          <GuestBriefLine guest={g} favourites={false} className="text-[13px]" />
         </div>
       </div>
       <GuestChips guest={g} />
     </div>
   );
+}
+
+/** «Депозит 30 000 ₽ · предоплата 10 000 ₽ · Банкет» («Без депозита» при 0); пустые «Условия» — null. */
+function termsText(t: EventTerms | null): string | null {
+  if (!t) return null;
+  const parts = [
+    // 0 — без депозита (как у депозита VIP), а не «депозит 0 ₽».
+    t.deposit === null ? null : t.deposit === 0 ? "без депозита" : `депозит ${formatRub(t.deposit)}`,
+    t.prepayment !== null ? `предоплата ${formatRub(t.prepayment)}` : null,
+    t.note,
+  ].filter(Boolean).join(" · ");
+  return parts ? parts.charAt(0).toUpperCase() + parts.slice(1) : null;
 }
 
 /**
@@ -177,18 +232,36 @@ function GuestBlock({ guest: g, r, onOpenGuest }: { guest: HallGuest; r: HallDay
  * пожелания, кальян к приходу.
  */
 function ReservationSummary({ r }: { r: HallDayReservation }) {
-  const { day, isToday, today } = useHall();
+  const { day, isToday, today, cashier } = useHall();
   const guest = r.guest;
   const tables = r.tableIds.map((id) => day.tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
   const cars = day.canSeeDetails ? (r.cars.length ? r.cars : guest?.cars ?? []) : [];
-  const channel = CHANNEL[r.channel];
+  // Посадку без резерва записала касса — «Откуда: Касса».
+  const channel = r.cash?.kind === "walk_in" ? { label: "Касса", icon: <ReceiptText /> } : CHANNEL[r.channel];
+  // Открытые чеки столов — только пока резерв ждут или гости сидят сегодня.
+  const checks = isToday && (r.state === "booked" || r.state === "seated")
+    ? tables.flatMap((t) => {
+      const o = cashier.get(t.id);
+      if (!o) return [];
+      const text = r.state === "seated" ? checksText(o.count, o.total) : cashierText(o, day.timezone);
+      return [tables.length > 1 ? `Стол ${t.code}: ${text}` : text];
+    })
+    : [];
   const wants = [r.wants.console ? "PlayStation" : null, r.wants.vip ? "VIP" : null].filter(Boolean).join(" · ");
   const dayText = isToday ? "" : `${dayLabel(day.businessDate, today)}, `;
   // Время — всегда время резерва; когда пришли и ушли — своей строкой.
   const arrived = r.arrivedMin !== null && (r.state === "seated" || r.state === "finished")
-    ? [`пришли в ${formatClock(r.arrivedMin)}`, r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null]
-      .filter(Boolean).join(" · ")
+    ? [
+      `пришли в ${formatClock(r.arrivedMin)}`,
+      r.cash?.kind === "arrival" ? "отмечено по кассе" : null,
+      r.state === "finished" && r.finishedMin !== null ? `ушли в ${formatClock(r.finishedMin)}` : null,
+      // Стол закрыл не человек, а конец рабочего дня: время ухода — оценка.
+      r.state === "finished" && r.autoFinished ? "закрыт автоматически по закрытию заведения" : null,
+    ].filter(Boolean).join(" · ")
     : null;
+  // Мероприятие — резерв на 2+ стола; у одного стола записанные «Условия» не показываются.
+  const event = isEvent(r);
+  const termsLine = termsText(r.eventTerms);
   return (
     <DrawerSummary label="Резерв">
       <DrawerSummaryItem icon={<Clock />} label="Время резерва">
@@ -202,10 +275,19 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
         </DrawerSummaryItem>
       )}
       <DrawerSummaryItem icon={<Armchair />} label={tables.length > 1 ? "Столы" : "Стол"}>
-        {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${guestCount(r.partySize)}` : guestCount(r.partySize)}
+        {tables.length ? `${tables.map((t) => `${t.code} · ${t.name}`).join(", ")} · ${partyText(r)}` : partyText(r)}
         {wants && <span className="block text-[13px] text-muted-foreground">Пожелания к столу: {wants}</span>}
       </DrawerSummaryItem>
-      {r.deposit && (
+      {checks.length > 0 && (
+        <DrawerSummaryItem icon={<ReceiptText />} label="На кассе">
+          {checks.map((line) => <span key={line} className="block tabular-nums">{line}</span>)}
+        </DrawerSummaryItem>
+      )}
+      {event && termsLine && (
+        <DrawerSummaryItem icon={<HandCoins />} label="Условия">{termsLine}</DrawerSummaryItem>
+      )}
+      {/* У мероприятия автодепозита VIP нет: депозит — в «Условиях». */}
+      {!event && r.deposit && (
         <DrawerSummaryItem icon={<Crown />} label="Депозит">
           {r.deposit.final === r.deposit.calculated ? (
             <span className="tabular-nums">{formatRub(r.deposit.final)}</span>
@@ -232,9 +314,7 @@ function ReservationSummary({ r }: { r: HallDayReservation }) {
       )}
       <PassItem r={r} />
       {r.wishes && <DrawerSummaryItem icon={<MessageSquare />} label="Пожелания">{r.wishes}</DrawerSummaryItem>}
-      {r.hookah?.prepare && (
-        <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">{r.hookah.mix ?? "На выбор мастера"}</DrawerSummaryItem>
-      )}
+      <HookahItem r={r} />
     </DrawerSummary>
   );
 }
@@ -262,13 +342,13 @@ function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: stri
       {day.canManage && (
         <GuestNoteComposer
           placeholder="Заметка о визите: как вели себя гости, что важно знать в следующий раз"
-          onSubmit={async (body) => {
+          onSubmit={async (body, id) => {
             try {
-              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id: randomUuid(), guest: guestId, reservation: r.id, body }));
+              unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "add", id, guest: guestId, reservation: r.id, body }));
               await reload();
               return true;
             } catch (e) {
-              toast.error(e instanceof Error ? e.message : "Не удалось сохранить заметку");
+              toast.error(errorText(e, "Не удалось сохранить заметку"));
               return false;
             }
           }}
@@ -285,7 +365,7 @@ function ReservationNotes({ r, guestId }: { r: HallDayReservation; guestId: stri
               unwrapAction(await guestCardActions.guestNoteCommand({ venue: venueId, action: "delete", id: n.id, guest: guestId }));
               await reload();
             } catch (e) {
-              toast.error(e instanceof Error ? e.message : "Не удалось удалить заметку");
+              toast.error(errorText(e, "Не удалось удалить заметку"));
             }
           }}
         />
@@ -303,6 +383,9 @@ const HISTORY_ICON: Record<string, LucideIcon> = {
   finished: CircleCheck,
   cancelled: Ban,
   no_show: UserX,
+  cash_came: Receipt,
+  cash_absent: Receipt,
+  corrected: Pencil,
   reverted: Undo2,
 };
 
@@ -369,25 +452,106 @@ function PassItem({ r }: { r: HallDayReservation }) {
   );
 }
 
+/**
+ * «Кальян к приходу» в сводке: что приготовить (старые резервы без него — «На выбор мастера»)
+ * и, пока кальян не передан, галочка «Передан мастеру» — та же отметка, что на карточке стола
+ * и «Передал(а)» на станции (`useHookahMark`); снимается, как пропуск. Галочка — сегодня, пока
+ * резерв ждёт гостей или они сидят, с правом менять резервы и на широком экране.
+ */
+function HookahItem({ r }: { r: HallDayReservation }) {
+  const { day, isToday, isPast } = useHall();
+  const wide = useWideScreen();
+  const hookahMark = useHookahMark();
+  if (!r.hookah?.prepare) return null;
+  const on = hookahMark.handed(r);
+  // Отметку ставят и снимают сегодня, пока резерв ждёт гостей или они сидят.
+  const active = isToday && (r.state === "booked" || r.state === "seated");
+  const canToggle = active && day.canManage && !isPast && wide;
+  const look = cn(
+    "mt-1 inline-flex items-center gap-2 text-[13px] font-medium transition-colors",
+    on ? "duration-500 ease-[var(--ease-soft)] text-emerald-700 dark:text-emerald-400" : "duration-200 ease-in text-amber-700 dark:text-amber-400",
+  );
+  const body = (
+    <>
+      <PassBox on={on} size="md" />
+      {on ? "Передан мастеру" : "Передать мастеру"}
+    </>
+  );
+  return (
+    <DrawerSummaryItem icon={<Flame />} label="Кальян к приходу">
+      <span className="break-words">{hookahMixText(r.hookah.mix)}</span>
+      {(active || on) && (
+        <span className="block">
+          {canToggle ? (
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              aria-label={on ? "Кальян передан мастеру — снять отметку" : "Отметить: кальян передан мастеру"}
+              disabled={hookahMark.busy(r)}
+              onClick={() => void hookahMark.toggle(r, !on)}
+              className={cn(look, "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-brand/30 disabled:cursor-default")}
+            >
+              {body}
+            </button>
+          ) : (
+            <span className={look}>{body}</span>
+          )}
+        </span>
+      )}
+    </DrawerSummaryItem>
+  );
+}
+
 function ReservationHistory({ r }: { r: HallDayReservation }) {
   const { day } = useHall();
   const [items, setItems] = useState<ReservationHistoryItem[] | null>(null);
+  const [more, setMore] = useState<ReservationHistoryCursor | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Новая ревизия резерва — история заново с первой порции; ответ старой порции не применяется.
+  const generation = useRef(0);
   useEffect(() => {
     let live = true;
+    generation.current += 1;
     setError(null);
+    setMoreError(null);
     loadReservationHistory(r.id)
       .then((res) => {
-        if (live) setItems(unwrapAction(res));
+        if (!live) return;
+        const page = unwrapAction(res);
+        setItems(page.items);
+        setMore(page.more);
       })
       .catch((e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : "Не удалось загрузить историю резерва");
+        if (live) setError(errorText(e, "Не удалось загрузить историю резерва"));
       });
     return () => {
       live = false;
     };
   }, [r.id, r.revision, attempt]);
+
+  const showMore = async () => {
+    if (!more || loadingMore) return;
+    const gen = generation.current;
+    setLoadingMore(true);
+    setMoreError(null);
+    try {
+      const page = unwrapAction(await loadReservationHistory(r.id, more));
+      if (gen !== generation.current) return;
+      setItems((old) => {
+        const seen = new Set((old ?? []).map((i) => i.id));
+        return [...(old ?? []), ...page.items.filter((i) => !seen.has(i.id))];
+      });
+      setMore(page.more);
+    } catch (e) {
+      if (gen === generation.current) setMoreError(errorText(e, "Не удалось загрузить историю резерва"));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   if (error && !items) {
     return (
@@ -416,30 +580,47 @@ function ReservationHistory({ r }: { r: HallDayReservation }) {
   const at = (iso: string) =>
     new Date(iso).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: day.timezone });
   return (
-    <DrawerTimeline>
-      {items.map((item, i) => {
-        const Icon = HISTORY_ICON[item.verb] ?? Pencil;
-        return (
-          <DrawerTimelineItem
-            key={item.id}
-            last={i === items.length - 1}
-            avatar={
-              <span className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
-                <Icon className="size-4" />
-              </span>
-            }
-            title={item.text}
-            meta={`${item.actor ?? "Автоматически"} · ${at(item.at)}`}
+    <>
+      <DrawerTimeline>
+        {items.map((item, i) => {
+          const Icon = HISTORY_ICON[item.verb] ?? Pencil;
+          return (
+            <DrawerTimelineItem
+              key={item.id}
+              last={i === items.length - 1}
+              avatar={
+                <span className="flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground" aria-hidden>
+                  <Icon className="size-4" />
+                </span>
+              }
+              title={item.text}
+              meta={`${item.actor ?? "Автоматически"} · ${at(item.at)}`}
+            >
+              {item.lines.length > 0 && (
+                <div className="space-y-0.5 text-xs text-muted-foreground">
+                  {item.lines.map((line, k) => <p key={k}>{line}</p>)}
+                </div>
+              )}
+            </DrawerTimelineItem>
+          );
+        })}
+      </DrawerTimeline>
+      {more && (
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="-ml-2 text-muted-foreground"
+            disabled={loadingMore}
+            onClick={() => void showMore()}
           >
-            {item.lines.length > 0 && (
-              <div className="space-y-0.5 text-xs text-muted-foreground">
-                {item.lines.map((line, k) => <p key={k}>{line}</p>)}
-              </div>
-            )}
-          </DrawerTimelineItem>
-        );
-      })}
-    </DrawerTimeline>
+            {loadingMore ? "Загрузка…" : "Показать ещё"}
+          </Button>
+          {moreError && <span role="alert" className="text-[13px] text-destructive">{moreError}</span>}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -453,108 +634,15 @@ function headerLine(r: HallDayReservation, canSeeDetails: boolean): string {
   return parts.join(" · ");
 }
 
-
-
-const hasHistory = (g: HallGuest) => g.stats.visits + g.stats.noshow + g.stats.cancel > 0;
-
-/** Метки гостя: постоянный, Face ID, часто опаздывает, день рождения. */
+/** Метки гостя: статус (кроме «Активного» и «Разового»), постоянный, Face ID, часто опаздывает, день рождения. */
 function GuestChips({ guest }: { guest: HallGuest }) {
   const chips: ReactNode[] = [];
+  const status = hallGuestStatus(guest.stats);
+  if (status) chips.push(<GuestStatusBadge key="status" status={status} />);
   if (guest.flags.regular) chips.push(<StatusBadge key="regular" tone="accent" icon={<Gem />}>Постоянный</StatusBadge>);
   if (guest.flags.faceId) chips.push(<StatusBadge key="face" tone="success" icon={<ScanFace />}>Face ID</StatusBadge>);
   if (guest.flags.oftenLate) chips.push(<StatusBadge key="late" tone="warning" icon={<Clock />}>Часто опаздывает</StatusBadge>);
   if (guest.flags.birthdayToday) chips.push(<StatusBadge key="bday" tone="info" icon={<Cake />}>День рождения сегодня</StatusBadge>);
   if (!chips.length) return null;
   return <div className="-mt-1 flex flex-wrap gap-2">{chips}</div>;
-}
-
-function TagChip({ children }: { children: ReactNode }) {
-  return <span className="inline-flex h-6 items-center rounded-md bg-muted px-2 text-[13px]">{children}</span>;
-}
-
-/** «Что важно знать»: заметка команды и анкета метками, любимые столы. */
-function WhatToKnow({ guest, r }: { guest: HallGuest; r: HallDayReservation }) {
-  const { day, occupancy, isToday } = useHall();
-  const tables = day.tables;
-  const fav = guest.favTableIds.map((id) => tables.find((t) => t.id === id)).filter((t): t is HallTable => !!t);
-  // Знакомые, которые сейчас за столами: к кому подсадить при полной посадке (только сегодня).
-  // Привычки и знакомые — подробности гостя: без права на них сервер их и не отдаёт.
-  const details = day.canSeeDetails;
-  const friends = isToday && details ? friendsInHall(guest.friendIds, r.id, occupancy, tables) : [];
-  const rows = [
-    ...guest.prefs.map((p) => ({ key: p.kind, label: PREF_LABEL[p.kind], values: p.values })),
-    ...(fav.length ? [{ key: "fav", label: "Любит сидеть", values: fav.map((t) => `${t.code} · ${t.name}`) }] : []),
-    ...(details && guest.usualTime ? [{ key: "usual", label: "Обычно бывает", values: [guest.usualTime.replace(/^обычно /, "")] }] : []),
-    ...(friends.length
-      ? [{
-          key: "friends",
-          label: "Знакомые в зале",
-          values: friends.map(friendLine),
-        }]
-      : []),
-  ];
-  if (!guest.note && rows.length === 0) return null;
-  return (
-    <DrawerSection title="Что важно знать">
-      {guest.note && (
-        <blockquote className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm">
-          <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 whitespace-pre-wrap break-words">{guest.note}</span>
-        </blockquote>
-      )}
-      {rows.length > 0 && (
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-2.5">
-          {rows.map((row) => (
-            <div key={row.key} className="contents">
-              <dt className="pt-0.5 text-[13px] text-muted-foreground">{row.label}</dt>
-              <dd className="flex min-w-0 flex-wrap gap-1.5">
-                {row.values.map((v) => <TagChip key={v}>{v}</TagChip>)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </DrawerSection>
-  );
-}
-
-/** «Визиты» гостя — одна полоса: визиты, опоздания (~ среднее), неявки, отмены; ниже — последний визит. */
-function HistoryStrip({ guest }: { guest: HallGuest }) {
-  const { today } = useHall();
-  const { visits, late, avgLate, noshow, cancel } = guest.stats;
-  // Повод для разговора у стола: «О, давно не были». Визит раньше дня на экране.
-  const last = guest.lastVisit ? lastVisitText(guest.lastVisit, today) : null;
-  const cells = [
-    { key: "visits", value: visits, label: pluralRu(visits, "визит", "визита", "визитов"), warn: false },
-    {
-      key: "late", value: late,
-      label: pluralRu(late, "опоздание", "опоздания", "опозданий"),
-      // Среднее — своей строкой: в четверти панели «опоздания, ~14 мин» не помещается.
-      sub: avgLate ? `~${Math.round(avgLate)} мин` : undefined,
-      warn: guest.flags.oftenLate,
-    },
-    { key: "noshow", value: noshow, label: pluralRu(noshow, "неявка", "неявки", "неявок"), warn: noshow > 0 },
-    { key: "cancel", value: cancel, label: pluralRu(cancel, "отмена", "отмены", "отмен"), warn: false },
-  ];
-  return (
-    <DrawerSection title="Визиты">
-      <dl className="grid grid-cols-4 divide-x rounded-lg border">
-        {cells.map((c) => (
-          <div key={c.key} className="flex min-w-0 flex-col gap-0.5 px-3 py-2.5">
-            <dt className="sr-only">{c.label}</dt>
-            <dd className={cn("text-xl font-semibold leading-tight tracking-tight tabular-nums", c.warn && "text-amber-700 dark:text-amber-400")}>
-              {c.value}
-            </dd>
-            <dd aria-hidden className="text-xs leading-snug text-muted-foreground">{c.label}</dd>
-            {"sub" in c && c.sub && <dd className="text-xs leading-snug tabular-nums text-muted-foreground">{c.sub}</dd>}
-          </div>
-        ))}
-      </dl>
-      {last && (
-        <p className="text-[13px] text-muted-foreground">
-          Последний визит: <span className="text-foreground">{last}</span>
-        </p>
-      )}
-    </DrawerSection>
-  );
 }

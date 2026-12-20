@@ -5,6 +5,7 @@ import type { statementRows } from "./calculate.ts";
 import { accrualRole, isShiftAccrual } from "./accrual-view.ts";
 import type { PaymentJournalRow } from "./payment-journal.ts";
 import type { Accrual, Attendance, PayModel } from "./types.ts";
+import { withoutDuplicateStationFacts } from "./attendance.ts";
 import {
   cellRef,
   columnName,
@@ -82,7 +83,8 @@ const WORKED: Attendance["status"][] = ["confirmed", "deviation", "unplanned"];
 export function workedHours(attendance: Attendance[], employeeId: string, month: string): number {
   const prefix = month.slice(0, 7);
   let ms = 0;
-  for (const a of attendance) {
+  // Переходная неделя: отметка станции рядом с отметкой Quick Resto той же смены — часы по одной.
+  for (const a of withoutDuplicateStationFacts(attendance.filter((row) => row.employee_id === employeeId))) {
     if (a.employee_id !== employeeId || !a.ends_at || !WORKED.includes(a.status)) continue;
     if (!a.business_date.startsWith(prefix)) continue;
     const span = Date.parse(a.ends_at) - Date.parse(a.starts_at);

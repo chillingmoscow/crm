@@ -21,6 +21,8 @@ export type GuestVisit = {
   state: GuestVisitState;
   confirmed: boolean;
   lateMin: number | null;
+  /** Исход заполнен по чекам кассы: такая неявка гостю не считается. */
+  cashResolved?: boolean;
   channel: string;
   wishes: string | null;
   wants: { console?: "ps4" | "ps5"; vip?: boolean };
@@ -70,6 +72,7 @@ export function parseGuestVisits(raw: unknown): GuestVisits {
         state,
         confirmed: v.confirmed !== false,
         lateMin: v.lateMin == null ? null : num(v.lateMin),
+        ...(v.cashResolved === true ? { cashResolved: true } : {}),
         channel: str(v.channel),
         wishes: typeof v.wishes === "string" && v.wishes.trim() ? v.wishes.trim() : null,
         wants: {
@@ -90,6 +93,9 @@ export function parseGuestVisits(raw: unknown): GuestVisits {
   };
 }
 
+/** Неявка, которая идёт гостю: заполненная кассой — не в счёт. */
+const countedNoShow = (v: GuestVisit) => v.state === "no_show" && !v.cashResolved;
+
 /** Гость пришёл: сидит сейчас или уже ушёл. */
 export const visitHappened = (v: GuestVisit) => v.state === "seated" || v.state === "finished";
 
@@ -106,7 +112,7 @@ export function filterVisits(visits: GuestVisit[], filter: VisitFilter, today: s
     case "upcoming":
       return visits.filter((v) => visitUpcoming(v, today));
     case "no_show":
-      return visits.filter((v) => v.state === "no_show");
+      return visits.filter(countedNoShow);
     case "cancelled":
       return visits.filter((v) => v.state === "cancelled");
     default:
@@ -171,7 +177,7 @@ export function summarizeVisits(visits: GuestVisit[], today: string | null): Gue
   return {
     came: came.length,
     upcoming: upcoming.length,
-    noShows: visits.filter((v) => v.state === "no_show").length,
+    noShows: visits.filter(countedNoShow).length,
     cancelled: visits.filter((v) => v.state === "cancelled").length,
     late: came.filter((v) => (v.lateMin ?? 0) >= LATE_VISIT_MIN).length,
     avgParty: came.length ? Math.round((partyTotal / came.length) * 10) / 10 : null,

@@ -108,13 +108,39 @@ export function tableBars<R extends HallReservation>(
   // чтобы та плашка читалась и нажималась (сама бронь в хвост не входит).
   for (const bar of bars) {
     if (bar.overFrom === null) continue;
-    const next = bars.find((o) => o.r.id !== bar.r.id && o.from > bar.overFrom! && o.from < bar.to);
+    // Соседей по столу (499) хвост не режет: они сидят вместе, у каждого своя дорожка.
+    const next = bars.find((o) => o.r.id !== bar.r.id && (o.kind === "booked" || o.kind === "late") && o.from > bar.overFrom! && o.from < bar.to);
     if (next) {
       bar.to = next.from;
       bar.cut = true;
     }
   }
   return bars;
+}
+
+/**
+ * Дорожки внутри строки стола: пересекающиеся плашки (несколько компаний, 499)
+ * делят её высоту. `bars` — по началу, как отдаёт `tableBars`.
+ */
+export function barLanes(bars: readonly Pick<TimelineBar, "from" | "to">[]): { lane: number; lanes: number }[] {
+  const out: { lane: number; lanes: number }[] = bars.map(() => ({ lane: 0, lanes: 1 }));
+  let cluster: number[] = [];
+  let ends: number[] = [];
+  const close = () => {
+    for (const i of cluster) out[i].lanes = ends.length;
+    cluster = [];
+    ends = [];
+  };
+  bars.forEach((bar, i) => {
+    if (cluster.length && bar.from >= Math.max(...ends)) close();
+    const free = ends.findIndex((end) => end <= bar.from);
+    const lane = free < 0 ? ends.length : free;
+    ends[lane] = bar.to;
+    out[i].lane = lane;
+    cluster.push(i);
+  });
+  close();
+  return out;
 }
 
 /** Положение плашки в % дорожки и доля штриховки (% ширины плашки). */

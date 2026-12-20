@@ -60,9 +60,10 @@ interface EntityInfoPopoverProps {
   showTime?: boolean;
   /**
    * Свои строки сразу после ID — например, код позиции во внешней системе.
-   * Строка без значения, как и остальные, не выводится.
+   * Строка без значения, как и остальные, не выводится. `href` — значение ссылкой во
+   * внешнюю систему (открывается в новой вкладке).
    */
-  extraRows?: { label: string; value: string | null }[];
+  extraRows?: { label: string; value: string | null; href?: string | null }[];
   /** Когда true — «Изменена» отображается относительно («5 мин назад»). */
   relativeUpdatedAt?: boolean;
   /** Под таблицей, через линию: ссылка на связанный экран
@@ -117,6 +118,7 @@ function MiniAvatar({
 type Row = {
   label: string;
   value: string;
+  href?: string | null;
   isUser?: boolean;
   avatarUrl?: string | null;
 };
@@ -213,9 +215,9 @@ export function EntityInfoList({
 
   return (
         <dl className="flex flex-col gap-2">
-          {rows.map((r) => (
+          {rows.map((r, i) => (
             <div
-              key={r.label}
+              key={`${r.label}-${i}`}
               className="flex items-center justify-between gap-3 text-[13px]"
             >
               <dt className="text-muted-foreground">{r.label}</dt>
@@ -229,7 +231,13 @@ export function EntityInfoList({
                 {r.isUser && (
                   <MiniAvatar name={r.value} avatarUrl={r.avatarUrl ?? null} />
                 )}
-                {r.value}
+                {r.href ? (
+                  <a href={r.href} target="_blank" rel="noopener noreferrer" className="text-brand hover:underline">
+                    {r.value}
+                  </a>
+                ) : (
+                  r.value
+                )}
               </dd>
             </div>
           ))}

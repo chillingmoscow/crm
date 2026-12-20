@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { readStation, touchStation, type WorkstationTouch } from "@/lib/workstation/session";
 import { WS_KEY_COOKIE } from "@/lib/workstation/cookie-names";
+import { STATION_HOME } from "@/lib/workstation/station-paths";
 import { ActivationScreen } from "./_components/activation-screen";
 import { PinScreen } from "./_components/pin-screen";
 import { StationScreen, StationSubtitle, StationTitle } from "./_components/station-top";
@@ -59,7 +60,7 @@ export default async function WorkstationPage() {
     return <ActivationScreen disabled={hasKey} dropKey={hasKey || brokenKey} />;
   }
 
-  // Ключ верный. Вход станции уже открыт — сразу в «Резервы»; иной вход в
+  // Ключ верный. Вход станции уже открыт — сразу на «Главную»; иной вход в
   // браузере станции — остаток прошлого дня, его закроет клиент.
   let stale = false;
   let signedIn = false;
@@ -72,14 +73,14 @@ export default async function WorkstationPage() {
     if (context && contextStation === station?.stationId) {
       // Вход по ПИНу — server action, он меняет cookie, и Next перерисовывает
       // страницу в том же ответе. Редирект здесь оборвал бы приветствие: в этом
-      // случае отдаём тот же экран, «Резервы» откроет клиент после приветствия.
-      // Обычный заход на страницу — сразу в «Резервы».
+      // случае отдаём тот же экран, «Главную» откроет клиент после приветствия.
+      // Обычный заход на страницу — сразу на «Главную».
       // Держится на том, что Next 15 при такой перерисовке отдаёт `headers()`
       // запроса действия с заголовком `next-action`. Если это поведение изменится
       // (приветствие снова будет обрываться редиректом), запасной путь — вход по
       // ПИНу через route handler (`/api/workstation/pin`): fetch не перерисовывает
       // страницу, и эта развилка станет не нужна.
-      if (!(await headers()).has("next-action")) redirect("/crm/hall");
+      if (!(await headers()).has("next-action")) redirect(STATION_HOME);
       signedIn = true;
     } else {
       stale = true;

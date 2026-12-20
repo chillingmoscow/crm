@@ -696,8 +696,10 @@ export function NotificationBell({
             // Появление — как у всплывающих окон: из угла кнопки
             // (docs/motion.md, `.motion-popper-in`).
             "motion-popper-in origin-top-right",
-            // Mobile: оверлей на весь экран поверх контента.
+            // Mobile: оверлей на весь экран поверх контента; содержимое — не под
+            // вырезом и полосой «домой» (safe-edge-*, globals.css).
             "fixed inset-0 z-50 flex flex-col bg-popover",
+            "max-sm:safe-edge-t max-sm:safe-edge-b max-sm:safe-edge-l max-sm:safe-edge-r",
             // Desktop (sm+): привязанный к колокольчику dropdown.
             "sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:h-auto sm:w-[400px] sm:overflow-hidden sm:rounded-[10px] sm:border sm:shadow-md",
             modern && appearance.notificationsPopover,

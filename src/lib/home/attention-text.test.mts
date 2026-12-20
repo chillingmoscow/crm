@@ -7,9 +7,13 @@ import {
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
+  namesPreview,
   nextDaysText,
   payoutName,
   peopleDative,
+  stationPinsTitle,
+  stockActsOldestDetail,
+  stockActsTitle,
   unassignedShiftsTitle,
 } from "./attention-text.ts";
 
@@ -42,4 +46,55 @@ test("выплата и получатели", () => {
   assert.equal(peopleDative(1), "1 сотруднику");
   assert.equal(peopleDative(11), "11 сотрудникам");
   assert.equal(peopleDative(21), "21 сотруднику");
+});
+
+test("медкнижки: без медкнижки и просроченные — в заголовке, имена — в подробностях", async () => {
+  const m = await import("./attention-text.ts");
+  // Между числом и словом — неразрывный пробел.
+  const sp = (t: string | null) => t?.replace(/\u00a0/g, " ") ?? null;
+  const medicalBooksTitle = (x: Parameters<typeof m.medicalBooksTitle>[0]) => sp(m.medicalBooksTitle(x));
+  const medicalBooksDetail = (x: Parameters<typeof m.medicalBooksDetail>[0]) => sp(m.medicalBooksDetail(x));
+  const s = {
+    missing: ["Гамлет", "Дмитрий", "Кристина", "Никита"],
+    expired: ["Сергей"],
+    soon: ["Эрик"],
+  };
+  assert.equal(medicalBooksTitle(s), "4 сотрудника без медкнижки · 1 просроченная медкнижка");
+  assert.equal(
+    medicalBooksDetail(s),
+    "Гамлет, Дмитрий, Кристина и ещё 2 · у 1 истекает в ближайшие 30 дней",
+  );
+});
+
+test("медкнижки: только истекающие", async () => {
+  const m = await import("./attention-text.ts");
+  // Между числом и словом — неразрывный пробел.
+  const sp = (t: string | null) => t?.replace(/\u00a0/g, " ") ?? null;
+  const medicalBooksTitle = (x: Parameters<typeof m.medicalBooksTitle>[0]) => sp(m.medicalBooksTitle(x));
+  const medicalBooksDetail = (x: Parameters<typeof m.medicalBooksDetail>[0]) => sp(m.medicalBooksDetail(x));
+  const soonOnly = { missing: [], expired: [], soon: ["Эрик", "Наталия"] };
+  assert.equal(medicalBooksTitle(soonOnly), "2 медкнижки истекают в ближайшие 30 дней");
+  assert.equal(medicalBooksDetail(soonOnly), "Эрик, Наталия");
+});
+
+test("ПИН для рабочей станции: число и имена", () => {
+  assert.equal(stationPinsTitle(1), "Нет ПИНа для рабочей станции: 1");
+  assert.equal(stationPinsTitle(7), "Нет ПИНа для рабочей станции: 7");
+  assert.equal(namesPreview([]), null);
+  assert.equal(namesPreview(["Анна", "Борис"]), "Анна, Борис");
+  assert.equal(namesPreview(["Анна", "Борис", "Вера", "Глеб", "Дина"]), "Анна, Борис, Вера и ещё 2");
+});
+
+test("акты Sheerly: сколько не проведено и самый старый", () => {
+  assert.equal(stockActsTitle(1), "Не проведено актов: 1");
+  assert.equal(stockActsTitle(5), "Не проведено актов: 5");
+  assert.equal(nb(stockActsTitle(1200)), "Не проведено актов: 1 200");
+  const now = new Date("2026-12-20T09:00:00Z"); // 12:00 по Москве
+  // Вчера 23:10 по Москве = 20:10 UTC.
+  assert.equal(stockActsOldestDetail("2026-12-19T20:10:00Z", now, "Europe/Moscow"), "Самый старый — вчера, 23:10");
+  assert.equal(stockActsOldestDetail("2026-12-20T06:05:00Z", now, "Europe/Moscow"), "Самый старый — сегодня, 09:05");
+  // Дальше вчера — дата: день по поясу заведения (21:30 UTC 16-го — уже 17-е в Москве).
+  assert.equal(stockActsOldestDetail("2026-12-16T21:30:00Z", now, "Europe/Moscow"), "Самый старый — 17 декабря, 00:30");
+  assert.equal(stockActsOldestDetail(null, now, "Europe/Moscow"), null);
+  assert.equal(stockActsOldestDetail("не дата", now, "Europe/Moscow"), null);
 });

@@ -31,9 +31,11 @@ import { updateIngredientDescription } from "@/app/(dashboard)/inventory/_action
 import { catalogPath, type CatalogKindConfig } from "../_lib/kinds";
 import { NomenclatureHistory } from "./nomenclature-history";
 import { NomenclaturePhotoDialog } from "./nomenclature-photo-dialog";
+import { NomenclatureCertificates } from "./nomenclature-certificates";
+import type { IngredientCertificate } from "@/lib/inventory/ingredient-certificates";
 import { NomenclatureSuppliers } from "./nomenclature-suppliers";
 
-type TabKey = "overview" | "suppliers" | "history" | "journal";
+type TabKey = "overview" | "suppliers" | "certificates" | "history" | "journal";
 
 const READ_ONLY_MESSAGE = "Описание меняют те, кто управляет номенклатурой";
 
@@ -98,6 +100,9 @@ export function NomenclatureCard({
   history,
   journal,
   counterparties,
+  certificates,
+  today,
+  canOpenCounterparty,
   canManage,
   canViewResults,
 }: {
@@ -107,6 +112,9 @@ export function NomenclatureCard({
   history: IngredientHistoryEntry[];
   journal: IngredientJournalEntry[];
   counterparties: CounterpartyOption[];
+  certificates: IngredientCertificate[];
+  today: string;
+  canOpenCounterparty: boolean;
   canManage: boolean;
   canViewResults: boolean;
 }) {
@@ -246,6 +254,9 @@ export function NomenclatureCard({
           <ProfileTabsList>
             <TabsTrigger value="overview">Обзор</TabsTrigger>
             <TabsTrigger value="suppliers">Поставщики</TabsTrigger>
+            <TabsTrigger value="certificates">
+              Сертификаты{certificates.length > 0 ? ` · ${certificates.length}` : ""}
+            </TabsTrigger>
             <TabsTrigger value="history">История</TabsTrigger>
             <TabsTrigger value="journal">Журнал</TabsTrigger>
           </ProfileTabsList>
@@ -289,6 +300,14 @@ export function NomenclatureCard({
               suppliers={suppliers}
               counterparties={counterparties}
               canManage={canManage}
+            />
+          </TabsContent>
+
+          <TabsContent value="certificates">
+            <NomenclatureCertificates
+              certificates={certificates}
+              today={today}
+              canOpenCounterparty={canOpenCounterparty}
             />
           </TabsContent>
 

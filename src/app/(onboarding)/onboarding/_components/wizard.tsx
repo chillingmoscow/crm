@@ -1,7 +1,7 @@
 "use client";
 
+import { SheerlyLogo } from "@/app/(auth)/_components/sheerly-logo";
 import { useState, useEffect, useCallback } from "react";
-import Image from "next/image";
 import { toast } from "sonner";
 import { StepProfile, type ProfileInitialData } from "./step-profile";
 import { StepImportMode } from "./step-import-mode";
@@ -210,25 +210,25 @@ export function OnboardingWizard({
 
   if (!hydrated) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-dvh bg-muted/50 flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-brand border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      <header className="bg-white border-b border-gray-100 shrink-0">
+    <div className="min-h-dvh bg-muted/50 flex flex-col">
+      <header className="bg-card border-b border-border shrink-0">
         <div className="max-w-[560px] mx-auto px-6 h-16 flex items-center justify-between">
-          <Image src="/logo-full.svg" alt="Sheerly" width={100} height={24} priority />
-          <span className="text-sm text-gray-400 tabular-nums">
+          <SheerlyLogo className="h-6 w-auto" />
+          <span className="text-sm text-muted-foreground tabular-nums">
             {step}&thinsp;/&thinsp;{totalSteps}
           </span>
         </div>
       </header>
 
-      <div className="h-0.5 bg-gray-100 shrink-0">
-        <div className="h-0.5 bg-blue-600 transition-all duration-500 ease-out" style={{ width: `${progressPct}%` }} />
+      <div className="h-0.5 bg-muted shrink-0">
+        <div className="h-0.5 bg-brand transition-all duration-500 ease-out" style={{ width: `${progressPct}%` }} />
       </div>
 
       <main className="flex-1 flex items-start justify-center p-4 pt-10 pb-16">

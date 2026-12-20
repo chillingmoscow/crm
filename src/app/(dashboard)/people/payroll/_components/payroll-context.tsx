@@ -24,6 +24,7 @@ import { businessDate } from "@/lib/sales/time";
 import { countRu } from "@/lib/format/plural";
 import { tipMatch } from "@/lib/payroll/calculate";
 import type { Adjustment, Attendance, Cashbox } from "@/lib/payroll/types";
+import { withoutDuplicateStationFacts } from "@/lib/payroll/attendance";
 import type { Shift } from "@/lib/schedule/types";
 import {
   CardSection,
@@ -212,9 +213,11 @@ export function PayrollDayPanel({
     (a) => a.business_date === date && a.calculation_snapshot.kind !== "monthly",
   );
   const members = nativeDayMembers(accruals, data.employees);
-  const attendance = data.attendance.filter(
+  // В переходную неделю у смены бывают и отметка Quick Resto, и отметка станции —
+  // часы и «на смене» считаем по одной.
+  const attendance = withoutDuplicateStationFacts(data.attendance.filter(
     (a) => a.business_date === date && a.status !== "ignored",
-  );
+  ));
   const shifts = data.plannedShifts.filter(
     (s) =>
       s.published &&

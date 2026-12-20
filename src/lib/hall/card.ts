@@ -1,3 +1,4 @@
+import type { TableOrders } from "./open-orders.ts";
 import { UNCLOSED_LABEL } from "./reservations.ts";
 import { statusLabel, statusTone, tableState } from "./status.ts";
 import { formatClock, formatDuration } from "./time.ts";
@@ -10,8 +11,13 @@ import type { DisplayStatus, HallReservation, HallTable, StatusTone } from "./ty
  * Нижняя строка — следующая бронь («Дальше 22:00 · Марина, 2 гостя»).
  */
 
-/** `unclosed` — прошедший день: за столом осталась бронь «сидят» или «ждём». */
-export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free" | "unclosed";
+/**
+ * `unclosed` — прошедший день: за столом осталась бронь «сидят» или «ждём».
+ * `cashier` — по резервам стол свободен, а на кассе Quick Resto открыт заказ («Занят по
+ * кассе», миграция 486): сейчас не свободен, но резерв на другое время ставится, посадка —
+ * с предупреждением.
+ */
+export type CardKind = "closed" | "seated" | "waiting" | "soon" | "free" | "unclosed" | "cashier";
 
 /** Ждём гостей: время брони наступило (и опаздывают). */
 const WAITING: ReadonlySet<DisplayStatus> = new Set(["due", "late", "late_red", "noshow_prompt"]);
@@ -45,9 +51,16 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
   alert: "warning" | "danger" | null;
   /** Бронь в теле: сидят — текущая, ждём / скоро — ближайшая. */
   main: R | null;
+  /** Остальные компании за этим столом (499): сидят вместе с `main`. */
+  others: R[];
   /** Бронь нижней строки «Дальше …». */
   following: R | null;
   timer: SeatedTimer | null;
+  /**
+   * Когда стол освободится: по той из сидящих компаний, чей резерв кончается позже всех
+   * (499). null — не сидят или кто-то уже сидит сверх резерва.
+   */
+  freesAt: SeatedTimer | null;
   /** Ждём — «резерв на 20:05», скоро — «через 12 мин», не закрыт — «с 21:05, резерв до 23:00». */
   waitText: string | null;
   /** Свободен: крупная строка и подпись (у другого дня подписи нет — `dayCount`). */
@@ -57,14 +70,19 @@ export type TableCardModel<R extends HallReservation = HallReservation> = {
    * null — броней дальше нет (или на экране не сегодня).
    */
   gapMin: number | null;
+  /** Открытый заказ Quick Resto на столе (сегодня); у сидящих и ждущих — только подпись. */
+  cashier: TableOrders | null;
 };
+
+/** Статус стола с открытым заказом на кассе и без гостей резерва. */
+export const CASHIER_LABEL = "Занят по кассе";
 
 /** «Скоро освободится»: до конца резерва сидящих гостей столько минут или меньше. */
 export const SOON_FREE_MIN = 30;
 
 /** Стол освободится в ближайшие `SOON_FREE_MIN` минут (сидят, время ещё не вышло). */
-export function soonFree(model: Pick<TableCardModel, "kind" | "timer">): boolean {
-  return model.kind === "seated" && model.timer !== null && model.timer.remainingMin > 0 && model.timer.remainingMin <= SOON_FREE_MIN;
+export function soonFree(model: Pick<TableCardModel, "kind" | "freesAt">): boolean {
+  return model.kind === "seated" && model.freesAt !== null && model.freesAt.remainingMin > 0 && model.freesAt.remainingMin <= SOON_FREE_MIN;
 }
 
 /** Длительность таймером: 105 → «1:45». */
@@ -103,9 +121,11 @@ export function seatedTimer(r: HallReservation, nowMin: number): SeatedTimer {
  * (`unclosed`): гость брони и её статус, без таймера. Так же и сегодня стол, за
  * которым по базе ещё сидят гости прошлого дня (`carriedFrom`, `carryOver`):
  * «Сидят — стол не закрыт · с 28.11, 22:05»; закрывают его в том дне.
+ * `cashier` — открытый заказ Quick Resto на столе (`tableOrders`): только у сегодняшнего
+ * дня; свободный по резервам стол с заказом — «Занят по кассе» (`kind: "cashier"`).
  */
 export function tableCard<R extends HallReservation>(
-  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false,
+  t: HallTable, rs: R[], nowMin: number, isToday: boolean, isPast = false, cashier: TableOrders | null = null,
 ): TableCardModel<R> {
   const state = tableState(t, rs, nowMin);
   const mine = rs
@@ -121,17 +141,21 @@ export function tableCard<R extends HallReservation>(
     tone: statusTone(state.status),
     alert: null,
     main: null,
+    others: [],
     following: null,
     timer: null,
+    freesAt: null,
     waitText: null,
     free: null,
     gapMin: null,
+    cashier: isToday && !isPast ? cashier : null,
   } satisfies Omit<TableCardModel<R>, "kind">;
 
   if (state.status === "closed") {
-    return { ...base, kind: "closed", label: statusLabel("closed", 0) };
+    return { ...base, kind: "closed", label: statusLabel("closed", 0), cashier: null };
   }
 
+  const others = (main: R) => (state.seated as R[]).filter((r) => r.id !== main.id);
   const alertOf = (tone: StatusTone) => (tone === "warning" || tone === "danger" ? tone : null);
 
   if (current?.carriedFrom) {
@@ -143,6 +167,7 @@ export function tableCard<R extends HallReservation>(
       tone: "warning",
       alert: "warning",
       main: current,
+      others: others(current),
       following: next,
       waitText: `с ${d}.${m}, ${formatClock(current.arrivedMin ?? current.startMin)}`,
     };
@@ -158,6 +183,7 @@ export function tableCard<R extends HallReservation>(
       tone: "warning",
       alert: "warning",
       main,
+      others: main.state === "seated" ? others(main) : [],
       following: booked.find((r) => r !== main) ?? null,
       waitText: main.state === "seated"
         ? `с ${formatClock(main.arrivedMin ?? main.startMin)}, резерв до ${end}`
@@ -168,9 +194,11 @@ export function tableCard<R extends HallReservation>(
   if (current) {
     const minutes = current.startMin + current.durationMin - nowMin;
     const label = statusLabel(state.status, Math.abs(minutes));
+    const timers = (state.seated as R[]).map((r) => seatedTimer(r, nowMin));
+    const freesAt = timers.some((t) => t.over) ? null : timers.reduce((a, b) => (b.remainingMin > a.remainingMin ? b : a));
     return {
       ...base, kind: "seated", label, alert: alertOf(base.tone),
-      main: current, following: next, timer: seatedTimer(current, nowMin),
+      main: current, others: others(current), following: next, timer: seatedTimer(current, nowMin), freesAt,
     };
   }
 
@@ -195,10 +223,11 @@ export function tableCard<R extends HallReservation>(
   ).length;
   return {
     ...base,
-    kind: "free",
+    // Занят по кассе: по резервам свободен (посадка и резерв возможны), но сейчас не свободен.
+    kind: base.cashier ? "cashier" : "free",
     status: "free",
-    tone: statusTone("free"),
-    label: statusLabel("free", 0),
+    tone: base.cashier ? "neutral" : statusTone("free"),
+    label: base.cashier ? CASHIER_LABEL : statusLabel("free", 0),
     following: first,
     free: {
       title: first ? `До ${formatClock(first.startMin)}` : "Весь вечер",
@@ -213,6 +242,3 @@ export function tableCard<R extends HallReservation>(
 export function walkInMinutes(gapMin: number | null): number {
   return Math.max(30, Math.min(180, gapMin ?? 180));
 }
-
-/** Разместить без брони нельзя: до следующей брони меньше 30 минут (база откажет). */
-export const WALK_IN_MIN_GAP = 30;

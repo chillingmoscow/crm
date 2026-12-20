@@ -38,6 +38,29 @@ export function listGroup(r: HallReservation): ListGroup {
   return "closed";
 }
 
+/**
+ * Резерв «закончился»: завершён, отменён или гости не пришли (в том числе посадка без
+ * резерва, гости которой ушли). «Список» по умолчанию их скрывает (`showDone`).
+ */
+export function isDoneReservation(r: Pick<HallReservation, "state">): boolean {
+  return r.state === "finished" || r.state === "cancelled" || r.state === "no_show";
+}
+
+/** Что показать в «Списке»: с `showDone` — всё, без него — только ждущие и сидящие. */
+export function listVisible<R extends Pick<HallReservation, "state">>(rs: R[], showDone: boolean): R[] {
+  return showDone ? rs : rs.filter((r) => !isDoneReservation(r));
+}
+
+/** Сколько резервов прячет «Список», пока завершённые и отмены выключены. */
+export function doneCount(rs: Pick<HallReservation, "state">[]): number {
+  return rs.filter(isDoneReservation).length;
+}
+
+/** Подпись переключателя в строке вкладок; при нуле — без скобок. */
+export function doneToggleLabel(n: number): string {
+  return n > 0 ? `Завершены и отмены (${n})` : "Завершены и отмены";
+}
+
 /** Строки таблицы по порядку групп и времени: подряд идущие строки одной группы — одна группа. */
 export function reservationRows<R extends HallReservation>(rs: R[]): R[] {
   const order = (r: R) => LIST_GROUPS.indexOf(listGroup(r));
@@ -59,7 +82,7 @@ export function reservationBadge(
   switch (r.state) {
     case "finished": return { label: "Завершена", tone: "neutral" };
     case "cancelled": return { label: "Отменена", tone: "neutral" };
-    case "no_show": return { label: "Не пришли", tone: "neutral" };
+    case "no_show": return { label: r.cashResolved ? "Не пришли (автоматически)" : "Не пришли", tone: "neutral" };
     case "seated": {
       if (!isToday) return { label: statusLabel("seated", 0), tone: statusTone("seated") };
       // «Заканчивают» — только если за этими столами дальше есть бронь (как на карточке).

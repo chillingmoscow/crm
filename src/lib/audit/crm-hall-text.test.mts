@@ -70,6 +70,10 @@ test("посадка: стол и опоздание; без резерва — 
 
 test("пересадка сидящих и перенос брони", () => {
   assert.equal(
+    reservationPhrase("crm.reservation.moved", { state: "seated", fromCash: true, tables: ["7"], tablesBefore: ["6"] }).text,
+    "гости пересажены по кассе со стола 6 за стол 7",
+  );
+  assert.equal(
     reservationPhrase("crm.reservation.moved", { state: "seated", tables: ["5"], tablesBefore: ["2"] }).text,
     "пересадил(а) гостей со стола 2 за стол 5",
   );
@@ -124,6 +128,14 @@ test("создание, закрытие, отмена, неявка, возвр
   assert.deepEqual(
     reservationPhrase("crm.reservation.finished", { tables: ["4"], backdated: true, left: "01:30", date: "2026-11-28" }),
     { text: "закрыл(а) стол 4 задним числом: ушли в 01:30", lines: ["Рабочий день 28.11"] },
+  );
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.finished", { tables: ["4"], backdated: true, auto: true, left: "02:00", date: "2026-11-28" }),
+    { text: "стол 4 закрыт автоматически в конце дня: ушли в 02:00 (закрытие заведения)", lines: ["Рабочий день 28.11"] },
+  );
+  assert.equal(
+    reservationPhrase("crm.reservation.finished", { tables: ["4", "5"], backdated: true, auto: true, left: "08:00" }).text,
+    "столы 4 и 5 закрыты автоматически в конце дня: ушли в 08:00 (закрытие заведения)",
   );
   assert.deepEqual(reservationPhrase("crm.reservation.cancelled", { reason: "Передумали" }).lines, ["Причина: Передумали"]);
   assert.equal(reservationPhrase("crm.reservation.no_show", {}).text, "отметил(а) неявку по резерву");
@@ -205,4 +217,120 @@ test("залы: заведение и аккаунт известны до за�
     assert.ok(/if \(!scope\) return/.test(fn), `${name}: отказ без scope`);
     assert.ok(fn.indexOf("writeAuditEvent") > writeAt, `${name}: журнал после записи`);
   }
+});
+
+test("условия мероприятия: предоплата было → стало, депозит мероприятия", () => {
+  const p = reservationPhrase("crm.reservation.updated", {
+    action: "terms", fields: ["event_terms"],
+    before: { event_terms: { prepayment: 0 } },
+    after: { event_terms: { prepayment: 10000, deposit: 30000 } },
+  });
+  assert.ok(p.lines.includes("Предоплата: 0 ₽ → 10 000 ₽"), p.lines.join(" | "));
+  assert.ok(p.lines.includes("Депозит мероприятия: 30 000 ₽"), p.lines.join(" | "));
+  assert.equal(p.text, "изменил(а) условия мероприятия");
+  const note = reservationPhrase("crm.reservation.updated", {
+    action: "terms", fields: ["event_terms"],
+    before: { event_terms: { note: "Банкет", deposit: 30000 } },
+    after: { event_terms: { note: null, deposit: 30000 } },
+  });
+  assert.deepEqual(note.lines, ["Комментарий к условиям: Банкет → —"]);
+  // Предоплату очистили; поле, которого раньше не было, — без стрелки.
+  const cleared = reservationPhrase("crm.reservation.updated", {
+    action: "terms", fields: ["event_terms"],
+    before: { event_terms: { prepayment: 5000 } },
+    after: { event_terms: { prepayment: null, note: "Свой торт" } },
+  });
+  assert.deepEqual(cleared.lines, ["Предоплата: 5 000 ₽ → —", "Комментарий к условиям: Свой торт"]);
+});
+
+test("удаление резерва: гость, день, часы и столы — строкой под фразой", () => {
+  const p = reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8"] });
+  assert.equal(p.text, "удалил(а) резерв");
+  assert.deepEqual(p.lines, ["Анастасия · 1 декабря, 19:30–22:30 · стол 8"]);
+  assert.ok(CRM_HALL_AUDIT_CODES.includes("crm.reservation.deleted"));
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8", "9"], notes: 2, guestDeleted: true }).lines,
+    ["Анастасия · 1 декабря, 19:30–22:30 · столы 8 и 9", "Удалены заметки к резерву: 2", "Удалён и гость — его создал этот резерв"],
+  );
+  // Причина (497) — отдельной строкой; у записей до 497 её нет.
+  assert.deepEqual(
+    reservationPhrase("crm.reservation.deleted", { guest: "Анастасия", date: "2026-12-01", start: "19:30", end: "22:30", tables: ["8"], reason: "Записали дважды" }).lines,
+    ["Анастасия · 1 декабря, 19:30–22:30 · стол 8", "Причина: Записали дважды"],
+  );
+  for (const file of ["484_reservation_delete.sql", "497_reservation_delete_reason.sql"]) {
+    assert.ok(read(`supabase/migrations/${file}`).includes("'crm.reservation.deleted'"), `${file} не пишет crm.reservation.deleted`);
+  }
+});
+
+test("разбор забытого резерва по кассе и исправление", () => {
+  const d = { guest: "Анастасия", date: "2026-12-01", start: "19:00", tables: ["8"], arrived: "19:10", left: "21:00" };
+  assert.deepEqual(reservationPhrase("crm.reservation.cash_came", d), {
+    text: "резерв закрыт по кассе: гости пришли",
+    lines: ["Рабочий день 01.12", "Стол 8, с 19:10 до 21:00"],
+  });
+  assert.deepEqual(reservationPhrase("crm.reservation.cash_absent", d), {
+    text: "резерв закрыт по кассе: гости не пришли (в неявки гостя не идёт)",
+    lines: ["Рабочий день 01.12"],
+  });
+  assert.equal(reservationPhrase("crm.reservation.corrected", { ...d, came: false }).text, "исправил(а): гости не приходили");
+  assert.deepEqual(reservationPhrase("crm.reservation.corrected", { ...d, came: true }), {
+    text: "исправил(а): гости приходили",
+    lines: ["Рабочий день 01.12", "Стол 8, с 19:10 до 21:00"],
+  });
+  for (const code of ["cash_came", "cash_absent", "corrected"]) {
+    assert.ok(CRM_HALL_AUDIT_CODES.includes(`crm.reservation.${code}`));
+    assert.ok(read("supabase/migrations/504_hall_forgotten_by_cash.sql").includes(`'crm.reservation.${code}'`));
+  }
+});
+
+test("касса ведёт столы сама (512) — фразы без «посадил(а)»: пользователя у записи нет", () => {
+  const text = (code: string, d: Record<string, unknown>) =>
+    reservationPhrase(`crm.reservation.${code}`, { fromCash: true, tables: ["2"], ...d }).text;
+  assert.equal(text("seated", { walkIn: true }), "гости посажены по кассе за стол 2");
+  assert.equal(text("seated", {}), "гости по резерву пришли по кассе за стол 2");
+  assert.equal(text("finished", {}), "стол 2 закрыт по кассе: гости рассчитались");
+  assert.equal(text("reverted", { reverted: "seat" }), "приход по кассе отменён: заказ удалён сразу после открытия");
+  assert.equal(text("reverted", { reverted: "finish" }), "гости снова за столом 2: чек на кассе не закрыт");
+  const deleted = reservationPhrase("crm.reservation.deleted", { fromCash: true, tables: ["2"], reason: "Заказ на кассе удалён сразу после открытия" });
+  assert.equal(deleted.text, "посадка удалена по кассе");
+  assert.ok(deleted.lines.includes("Причина: Заказ на кассе удалён сразу после открытия"));
+});
+
+test("откаты автоматики человеком: «Это другие гости» и «Это они»", () => {
+  assert.equal(
+    reservationPhrase("crm.reservation.reverted", { fromCash: true, reverted: "seat", otherGuests: true, tables: ["2"] }).text,
+    "отметил(а), что за столом 2 другие гости: резерв снова ждёт",
+  );
+  assert.equal(
+    reservationPhrase("crm.reservation.updated", { fromCash: true, action: "merge", tables: ["2"] }).text,
+    "объединил(а) две записи гостей за столом 2",
+  );
+});
+
+test("список гостей за столом: кого добавили и убрали", () => {
+  const added = reservationPhrase("crm.reservation.updated", { action: "companions", added: ["Борис"], removed: [], tables: ["2"] });
+  assert.equal(added.text, "записал(а), кто ещё за столом 2");
+  assert.deepEqual(added.lines, ["Добавили: Борис"]);
+  const both = reservationPhrase("crm.reservation.updated", { action: "companions", added: ["Борис", "Вера"], removed: ["Глеб"], tables: [] });
+  assert.equal(both.text, "изменил(а) список гостей резерва");
+  assert.deepEqual(both.lines, ["Добавили: Борис, Вера", "Убрали: Глеб"]);
+});
+
+test("гостей записала касса — без «записал(а)»", () => {
+  const p = reservationPhrase("crm.reservation.updated", { action: "companions", fromCash: true, added: ["Борис"], removed: [], tables: ["2"] });
+  assert.equal(p.text, "гости записаны по кассе за столом 2");
+  assert.deepEqual(p.lines, ["Добавили: Борис"]);
+});
+
+test("«Поменять столами» и «Ещё не пришли» (524)", () => {
+  const swap = reservationPhrase("crm.reservation.moved", { swap: true, swapGuest: "Анна", tables: ["5"], tablesBefore: ["3"], state: "booked" });
+  assert.equal(swap.text, "поменял(а) столами резерв с резервом «Анна»");
+  assert.deepEqual(swap.lines, ["Стол: 3 → 5"]);
+  assert.equal(
+    reservationPhrase("crm.reservation.moved", { swap: true, swapGuest: "Борис", tables: ["3"], tablesBefore: ["5"], state: "seated" }).text,
+    "поменял(а) столами гостей с резервом «Борис»",
+  );
+  const back = reservationPhrase("crm.reservation.reverted", { reverted: "seat", notArrived: true, arrived: "20:15", tables: ["4"] });
+  assert.equal(back.text, "отметил(а), что гости ещё не пришли: резерв снова ждёт");
+  assert.deepEqual(back.lines, ["Отметка прихода в 20:15 стёрта"]);
 });

@@ -1,6 +1,7 @@
 import { businessDate, localTimestamp, validDate } from "./time";
 import { aggregateSalesMonths, type SalesMonth } from "./monthly";
 import { metricKeys, type SalesDay } from "./types";
+import { MISSING_AVERAGE_MESSAGE } from "./statistics-empty-month";
 
 export const statisticsReportKinds = [
   "alcohol",
@@ -134,7 +135,7 @@ export function parseStatisticsReport(
   const rows = Array.isArray(report.ds) ? report.ds : [];
   const root = record(record(rows[0]).object);
   if (rows.length !== 1 || root.grouped !== true || root._Level !== 0)
-    throw new Error("Quick Resto не вернул единый показатель среднего чека");
+    throw new Error(MISSING_AVERAGE_MESSAGE);
   return {
     average: numeric(root.salesSum, "Средний чек"),
   };

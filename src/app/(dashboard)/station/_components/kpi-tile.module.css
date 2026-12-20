@@ -1,0 +1,21 @@
+/* Плитка-цифра главной станции (вариант А макета
+   docs/superpowers/specs/assets/2026-12-01-station-polish.html): подпись, число,
+   строка под ним. Число — до 28px («число показателя», не крупнее 28px по
+   дизайн-системе), на узкой плитке до 20px; между ними кегль следует за шириной
+   плитки (11cqi), чтобы длинный оборот с копейками не обрезался. */
+.tile {
+  container-type: inline-size;
+}
+.value {
+  display: block;
+  margin-top: 8px;
+  font-size: clamp(20px, 11cqi, 28px);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.6px;
+  white-space: nowrap;
+  /* Крайний случай (8+ цифр с копейками на самой узкой плитке): обрезать, но не вылезать. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}

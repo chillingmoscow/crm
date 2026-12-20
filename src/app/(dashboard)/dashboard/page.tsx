@@ -19,6 +19,7 @@ import { AttentionBlock } from "./_components/attention-block";
 import { CelebrationsBlock } from "./_components/celebrations-block";
 import { HomeHeader } from "./_components/home-header";
 import { MyAccruedBlock, MyReadingBlock, MyShiftsBlock, MyTasksBlock } from "./_components/my-blocks";
+import { MyTodoBlock } from "./_components/my-todo-block";
 import { HomeSectionSkeleton, MetricStripSkeleton } from "./_components/section";
 import { ShiftNowBlock } from "./_components/shift-now-block";
 import { WeekBlock, weekColumns } from "./_components/week-block";
@@ -103,7 +104,16 @@ export default async function DashboardPage({
 
   return (
     <PageFrame className="flex flex-col gap-6">
-      <HomeHeader greeting={greeting} date={date} compare={showWeek ? mode : null} />
+      <HomeHeader
+        greeting={greeting}
+        date={date}
+        compare={showWeek ? mode : null}
+        canWriteOff={perms.has("stock.create_acts")}
+      />
+
+      <Suspense fallback={null}>
+        <MyTodoBlock />
+      </Suspense>
 
       {manager ? (
         <>

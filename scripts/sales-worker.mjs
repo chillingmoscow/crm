@@ -37,10 +37,13 @@ while (!stopping) {
         (stats.cashMovementSlices && !stats.cashMovementErrors) ||
         (stats.nativeFinanceSlices && !stats.nativeFinanceErrors) ||
         (stats.guestSlices && !stats.guestErrors) ||
+        // Ручное «Обновить базу» гостей вне очереди — следующая часть сразу.
+        (stats.guestManualSlices && !stats.guestManualErrors) ||
         ((stats.supplySlices || stats.supplyPending) && !stats.supplyErrors) ||
         // Тик сверки номенклатуры пропускает очереди — следующий сразу.
         stats.nomenclatureRuns ||
-        (stats.dishPhotoRuns && !stats.dishPhotoErrors)
+        (stats.dishPhotoRuns && !stats.dishPhotoErrors) ||
+        (stats.guestQrRuns && !stats.guestQrErrors)
       )
         delay = 500;
       if (stats.slices || stats.queued)
@@ -75,6 +78,10 @@ while (!stopping) {
         console.log(
           `Поставки: частей ${stats.supplySlices}, ошибок ${stats.supplyErrors}`,
         );
+      if (stats.guestMetricsVenues || stats.guestMetricsErrors)
+        console.log(
+          `Статусы гостей: заведений ${stats.guestMetricsVenues}, гостей ${stats.guestMetricsGuests ?? 0}, ошибок ${stats.guestMetricsErrors}`,
+        );
       if (stats.nomenclatureRuns || stats.nomenclatureErrors)
         console.log(
           `Номенклатура: сверок ${stats.nomenclatureRuns}, ошибок ${stats.nomenclatureErrors}`,
@@ -83,9 +90,17 @@ while (!stopping) {
         console.log(
           `Фото блюд: ходов ${stats.dishPhotoRuns}, скачано ${stats.dishPhotosDownloaded ?? 0}, ошибок ${stats.dishPhotoErrors}`,
         );
+      if (stats.guestQrRuns || stats.guestQrErrors)
+        console.log(
+          `Статистика клиентов Quick Resto: ходов ${stats.guestQrRuns}, страниц накоплений ${stats.guestQrPages ?? 0}, дат регистрации ${stats.guestQrCards ?? 0}, без даты ${stats.guestQrUnknown ?? 0}, чеков со столом и временем ${stats.guestQrCheckTimes ?? 0}, чеков без данных ${stats.guestQrCheckTimesEmpty ?? 0}, привязок к резервам ${stats.guestQrCheckLinks ?? 0}, ошибок ${stats.guestQrErrors}`,
+        );
       if (stats.guestSlices || stats.guestErrors)
         console.log(
           `Гости: частей ${stats.guestSlices}, ошибок ${stats.guestErrors}`,
+        );
+      if (stats.guestManualSlices || stats.guestManualErrors)
+        console.log(
+          `Гости (вне очереди): частей ${stats.guestManualSlices}, ошибок ${stats.guestManualErrors}`,
         );
       if (stats.nativeFinanceSlices || stats.nativeFinanceErrors)
         console.log(

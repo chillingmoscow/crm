@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { listGroup, reservationBadge, reservationRows } from "./reservations.ts";
+import { doneCount, doneToggleLabel, listGroup, reservationBadge, reservationRows } from "./reservations.ts";
 import type { HallReservation } from "./types.ts";
 
 const res = (extra: Partial<HallReservation> = {}): HallReservation => ({
@@ -60,4 +60,29 @@ test("badge: past day shows waiting and seated as left unclosed", () => {
 test("badge: today, a seating carried over from a past day is unclosed", () => {
   const carried = res({ state: "seated", startMin: -120, arrivedMin: -115, carriedFrom: "2026-11-28" });
   assert.deepEqual(reservationBadge(carried, [carried], 1215, true), { label: "Сидят — стол не закрыт", tone: "warning" });
+});
+
+test("list filter: done reservations are hidden unless asked", async () => {
+  const { listVisible, isDoneReservation } = await import("./reservations.ts");
+  const rs = ["booked", "seated", "finished", "cancelled", "no_show"].map((state) => ({ state })) as { state: never }[];
+  assert.deepEqual(listVisible(rs, false).map((r) => r.state), ["booked", "seated"]);
+  assert.equal(listVisible(rs, true).length, 5);
+  assert.equal(isDoneReservation({ state: "no_show" } as never), true);
+});
+
+test("done count: finished, cancelled and no-show; not booked or seated", () => {
+  const states = ["booked", "seated", "finished", "cancelled", "no_show"] as const;
+  assert.equal(doneCount(states.map((state) => res({ id: state, state }))), 3);
+  assert.equal(doneCount([res(), res({ state: "seated" })]), 0);
+});
+
+test("done toggle: count in brackets", () => {
+  assert.equal(doneToggleLabel(3), "Завершены и отмены (3)");
+  // Включён, а показывать нечего — без «(0)».
+  assert.equal(doneToggleLabel(0), "Завершены и отмены");
+});
+
+test("badge: no-show filled in by the cash register is marked", () => {
+  const r = res({ state: "no_show", cashResolved: true });
+  assert.equal(reservationBadge(r, [r], 0, false, true).label, "Не пришли (автоматически)");
 });

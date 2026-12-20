@@ -2,10 +2,13 @@
 
 import { createContext, useContext } from "react";
 import type { GuestHit, HallDay, HallDayReservation } from "@/lib/hall/map";
+import type { TableOrders } from "@/lib/hall/open-orders";
 import type { fitsTable } from "@/lib/hall/status";
 import type { HallTable } from "@/lib/hall/types";
 import type { HallDayState } from "@/lib/hall/use-hall-day";
+import type { HallPeriod } from "@/lib/hall/period";
 import type { HallCardVariant, HallColumns } from "@/lib/hall/view-prefs";
+import type { PeriodState } from "./use-hall-period";
 
 /** Вид экрана «Зал» — `?view=` в адресе; без параметра — «Столы». */
 export type HallView = "cards" | "list" | "timeline";
@@ -35,11 +38,13 @@ export type BookingPrefill = {
   guest?: GuestHit;
   /** По ссылке `?create=reservation&guest=<id>` гостя не нашли — сказать об этом на шаге «Гость». */
   guestNotFound?: boolean;
+  /** Черновик формы, сохранённый перед обновлением приложения (`BookingDraft`): открыть с ним и плашкой. */
+  draft?: unknown;
 };
 
 /** С каким шагом открыть мини-карточку резерва (меню действий): правка, пересадка, продление, подтверждение. */
 /** `guest` — сразу полная карточка гостя (клик по имени гостя на карточке стола и в «Списке»). */
-export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show" | "guest";
+export type ReservationIntent = "edit" | "move" | "swap" | "extend" | "cancel" | "no_show" | "guest";
 
 /** Подходит ли стол под условия подбора (`fitsTable`). */
 export type TableFit = ReturnType<typeof fitsTable>;
@@ -50,6 +55,12 @@ export type HallContextValue = HallDayState & {
   canEditTables: boolean;
   /** Право открыть базу гостей: кнопка «Карточка гостя» в мини-карточке резерва. */
   canViewGuests: boolean;
+  /** Право удалять резервы совсем (по умолчанию — только владелец): пункт «Удалить резерв» в «⋯». */
+  canDelete: boolean;
+  /** «Удалить резерв» (с `canDelete`): подтверждение, удаление и уведомление. */
+  removeReservation: (r: HallDayReservation, tables: HallTable[]) => void;
+  /** Станция без связи, а резервы этому человеку менять можно: кнопки видны неактивными с подсказкой. */
+  manageBlockedOffline: boolean;
   /** Дата из адреса; null — «сегодня». */
   date: string | null;
   /** Выбрать день; `null` или сегодняшняя дата — вернуться к «сегодня». */
@@ -73,6 +84,24 @@ export type HallContextValue = HallDayState & {
   /** Вид карточки стола: «Классика» или «Акцент», выбор в этом браузере (`HALL_CARD_VARIANTS`). */
   cardVariant: HallCardVariant;
   setCardVariant: (variant: HallCardVariant) => void;
+  /** «Список» показывает завершённые и отменённые резервы (выбор в этом браузере); по умолчанию — нет. */
+  showDone: boolean;
+  setShowDone: (show: boolean) => void;
+  /**
+   * Период «Списка» (`?from=&to=`): неделя, месяц или свой диапазон; null — один день
+   * (`date`). Только в «Списке»: в «Столах» и «Таймлайне» всегда один день.
+   */
+  period: HallPeriod | null;
+  /** Выбрать период; `null` — вернуться к одному дню; период из одного дня — это день. */
+  setPeriod: (period: HallPeriod | null) => void;
+  /** Резервы периода (пока `period` не null). */
+  periodState: PeriodState;
+  /**
+   * Выполнить действие над резервом другой даты периода: экран переходит на эту дату, и когда
+   * она загрузится, зовёт `run` со свежим резервом и столами; период в «Списке» остаётся.
+   * Резерв уже в дне на экране — `run` сразу.
+   */
+  runOnDay: (date: string, id: string, run: (r: HallDayReservation, tables: HallTable[]) => void) => void;
   /**
    * Столы и брони выбранного зала (многостольная бронь — если хоть один стол в нём);
    * `carryOver` — гости прошлых дней этого зала, чей стол не закрыли (только сегодня).
@@ -84,6 +113,14 @@ export type HallContextValue = HallDayState & {
    * «Разместить», таймлайн, пересадка), берёт брони отсюда, а не из `day.reservations`.
    */
   occupancy: HallDayReservation[];
+  /**
+   * Открытые заказы Quick Resto по столам (`tableOrders`, только сегодня): «Занят по кассе».
+   * Только сведения: стол не свободен сейчас, резерв на другое время ставится, посадка —
+   * с предупреждением.
+   */
+  cashier: ReadonlyMap<string, TableOrders>;
+  /** «Это другие гости»: отделить чеки стола от этой компании (`SplitChecksPanel`). */
+  openSplit: (reservationId: string, tableId: string) => void;
   finderOpen: boolean;
   setFinderOpen: (open: boolean) => void;
   finder: FinderQuery;
@@ -104,8 +141,12 @@ export type HallContextValue = HallDayState & {
    * своём дне: экран переходит туда и открывает бронь, когда день загрузится.
    */
   selectedReservationId: string | null;
-  /** `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки). */
-  selectReservation: (id: string | null, intent?: ReservationIntent) => void;
+  /**
+   * `intent` — сразу открыть шаг мини-карточки (меню действий «⋯» и правой кнопки).
+   * `date` — рабочая дата резерва, если он не в дне на экране (список за период): экран
+   * переходит на эту дату и открывает резерв, когда день загрузится.
+   */
+  selectReservation: (id: string | null, intent?: ReservationIntent, date?: string) => void;
   /**
    * Стол, подсвеченный после действия (на ~1,4 с): синим — посадка и возврат,
    * зелёным — «Закрыть стол» (стол освободился). Ставят действия откуда угодно:

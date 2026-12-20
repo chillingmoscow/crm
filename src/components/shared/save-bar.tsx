@@ -77,7 +77,7 @@ export function SaveBar({
           data-state={open ? "open" : "closed"}
           inert={!open}
           className={cn(
-            "motion-float-up sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-3 shadow-md backdrop-blur",
+            "motion-float-up sticky bottom-[calc(1rem+env(safe-area-inset-bottom))] z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-3 shadow-md backdrop-blur",
             className,
           )}
         >

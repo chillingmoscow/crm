@@ -48,6 +48,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
+import {
+  ExtraPhoneRows,
+  PHONE_ROW,
+  useExtraPhones,
+  type ExtraPhone,
+} from "@/components/people/staff-extra-phones";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
+import { telegramIdError } from "@/lib/people/telegram-id";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Field } from "@/components/ui/field";
@@ -83,6 +91,7 @@ import { translateError } from "@/lib/i18n/translate-error";
 import { listAuditEvents, type AuditEvent } from "@/lib/audit/list";
 import { EmployeeDocuments, BasicMedicalCard } from "./employee-documents";
 import { OfficialEmploymentSection } from "./official-employment-section";
+import { StaffChatInvites, type StaffChatInvitesState } from "@/components/people/staff-chat-invites";
 import { EntityAuditTab } from "@/components/audit/entity-audit-tab";
 import {
   fireStaff,
@@ -90,7 +99,10 @@ import {
   setImportedStaffEmailAndInvite,
   updateStaffProfile,
   changeStaffDocument,
+  generateStaffPin,
 } from "../../actions";
+import { unwrapAction } from "@/lib/actions/result";
+import { cn } from "@/lib/utils";
 import { saveStaffCard, type StaffCardChanges } from "../save-actions";
 import type { StaffProfile, StaffAccountDetails } from "../../actions";
 import type { OfficialEmploymentData } from "../../official-actions";
@@ -154,7 +166,9 @@ interface Props {
   candidateId?: string | null;
   doorCode?: ReactNode;
   /** Приглашения в Telegram-чаты должности: статус и «Отправить новые». */
-  chatInvites?: ReactNode;
+  chatInvites?: { name: string; state: StaffChatInvitesState; timezone: string } | null;
+  /** Дополнительные номера с комментарием: блок «Контакты» (сервер знает права и список). */
+  extraPhones?: ExtraPhone[];
   terminationStatus?: ReactNode;
   profile: StaffProfile;
   accountDetails: StaffAccountDetails;
@@ -168,6 +182,8 @@ interface Props {
   /** code текущей роли. owner (системная) через staff-UI не меняется —
    *  при roleCode==='owner' селектор должности read-only. */
   roleCode: string;
+  /** Нужна ли медкнижка по должности: без неё раздела «Медкнижка» нет. */
+  roleRequiresMedicalBook?: boolean;
   departmentId: string | null;
   departmentName: string | null;
   /** null и без права people.edit_staff: PIN виден только с этим правом. */
@@ -319,6 +335,7 @@ export function StaffDetailPage({
   candidateId,
   doorCode,
   chatInvites = null,
+  extraPhones = [],
   terminationStatus,
   profile,
   accountDetails,
@@ -326,6 +343,7 @@ export function StaffDetailPage({
   email,
   uvrId,
   roleId,
+  roleRequiresMedicalBook = true,
   venueToday,
   roleName,
   roleCode,
@@ -544,6 +562,10 @@ export function StaffDetailPage({
   // и вошёл в систему — он сам управляет профилем.
   const canEditPersonal = canEdit && !isRegisteredUser;
 
+  // Telegram ID правит тот, кто редактирует сотрудников, и после регистрации:
+  // по нему бот убирает человека из чатов.
+  const canEditTelegram = canEdit;
+
   // «Опасная зона» показывается, только когда увольнение доступно: уволенного
   // уволить нельзя, себя тоже, владельца аккаунта — тоже (база откажет).
   const canFire = canEdit && !isMe && !isAccountOwner;
@@ -559,6 +581,7 @@ export function StaffDetailPage({
     control,
     reset,
     watch,
+    setValue,
     formState: { errors, isDirty, dirtyFields },
   } = useForm<FormValues>({
     resolver: zodResolver(canEditPersonal ? personalSchema : schema),
@@ -670,6 +693,21 @@ export function StaffDetailPage({
     toast.error(message);
   };
 
+  // «Сгенерировать»: сервер подбирает ПИН, свободный в заведении и в кассе Quick Resto (чужие
+  // ПИНы в браузер не приходят). Сохраняется он с карточкой, через полосу «Сохранить».
+  const [generatingPin, setGeneratingPin] = useState(false);
+  const generatePin = async () => {
+    setGeneratingPin(true);
+    try {
+      const pin = unwrapAction(await generateStaffPin(venueId));
+      setValue("terminal_pin", pin, { shouldDirty: true });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось подобрать ПИН. Попробуйте ещё раз");
+    } finally {
+      setGeneratingPin(false);
+    }
+  };
+
   const watchedRoleId = watch("role_id");
   const watchedPin = (watch("terminal_pin") ?? "").trim();
 
@@ -692,11 +730,24 @@ export function StaffDetailPage({
       if (changed("first_name")) personal.first_name = values.first_name;
       if (changed("last_name")) personal.last_name = values.last_name;
       if (changed("phone")) personal.phone = values.phone || null;
-      if (changed("telegram_id")) personal.telegram_id = values.telegram_id || null;
       if (changed("gender")) personal.gender = values.gender as Gender;
       if (changed("birth_date")) personal.birth_date = values.birth_date || null;
       if (changed("address")) personal.address = values.address || null;
       if (Object.keys(personal).length > 0) changes.profile = personal;
+    }
+    const previousTelegram = profile.telegram_id ?? "";
+    if (canEditPersonal && changed("phone") && !isPhoneComplete(values.phone)) {
+      toast.error(PHONE_INCOMPLETE);
+      return false;
+    }
+    if (canEditTelegram && changed("telegram_id")) {
+      // Указанный ID заменить можно, стереть — нет.
+      const error = telegramIdError(values.telegram_id, previousTelegram !== "");
+      if (error) {
+        toast.error(error);
+        return false;
+      }
+      changes.profile = { ...changes.profile, telegram_id: values.telegram_id || null };
     }
     const details: NonNullable<StaffCardChanges["accountDetails"]> = {};
     if (changed("employment_date")) details.employment_date = values.employment_date;
@@ -732,6 +783,11 @@ export function StaffDetailPage({
       }
       saved();
       toast.success("Данные сохранены");
+      if (changes.profile?.telegram_id !== undefined && previousTelegram) {
+        toast.warning(`Прежний аккаунт остаётся в чатах. Уберите его: «Убрать из чатов», ID ${previousTelegram}`, {
+          duration: 30000,
+        });
+      }
       for (const notice of result.notices ?? []) toast.warning(notice);
       // Журнал карточки уже открывали — обновим его тихо.
       refreshDocumentHistory();
@@ -755,7 +811,29 @@ export function StaffDetailPage({
       )();
     });
 
+  // Дополнительные номера сохраняет и отменяет та же полоса, что и поля формы.
+  const extras = useExtraPhones(profile.id, extraPhones);
+  const cardDirty = canEdit && (isDirty || extras.dirty);
+  const saveCard = async (): Promise<boolean> => {
+    if (extras.dirty && extras.problem) {
+      toast.error(extras.problem);
+      return false;
+    }
+    // Форму проверяем и пишем, только если в ней есть изменения.
+    if (isDirty && !(await saveMain())) return false;
+    if (!extras.dirty) return true;
+    setSavingMain(true);
+    try {
+      const ok = await extras.save();
+      if (ok && !isDirty) toast.success("Данные сохранены");
+      return ok;
+    } finally {
+      setSavingMain(false);
+    }
+  };
+
   const resetMain = () => {
+    extras.reset();
     reset();
     setRoleValidFrom(venueToday);
   };
@@ -930,7 +1008,8 @@ export function StaffDetailPage({
         router.refresh();
         return;
       }
-      toast.success("Сотрудник восстановлен");
+      if (result.warning) toast.warning(result.warning);
+      else toast.success("Сотрудник восстановлен");
       router.refresh();
     });
   };
@@ -1159,9 +1238,9 @@ export function StaffDetailPage({
       <CardLayoutFrame>
         <SaveBarScope>
         <SaveBarSection
-          dirty={canEdit && isDirty}
+          dirty={cardDirty}
           saving={savingMain}
-          save={saveMain}
+          save={saveCard}
           reset={resetMain}
         />
         <CardBody aside={staffAside}>
@@ -1264,7 +1343,7 @@ export function StaffDetailPage({
             <form
               onSubmit={(event) => {
                 event.preventDefault();
-                if (canEdit && isDirty) void saveMain();
+                if (cardDirty) void saveCard();
               }}
               className="flex flex-col gap-5"
             >
@@ -1420,26 +1499,43 @@ export function StaffDetailPage({
               <FormSection
                 title="Контакты"
                 locked={{ tone: canEditPersonal ? "info" : "locked" }}
+                actions={
+                  canEdit && extras.canAdd ? (
+                    <ProfileSectionAddButton onClick={extras.add}>Добавить номер</ProfileSectionAddButton>
+                  ) : undefined
+                }
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
+                  <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="phone" className="text-[13px] font-medium">
                       Телефон
                     </Label>
-                    <Controller
-                      control={control}
-                      name="phone"
-                      render={({ field }) => (
-                        <PhoneInput
-                          id="phone"
-                          value={field.value ?? ""}
-                          onChange={field.onChange}
-                          onBlur={field.onBlur}
-                          readOnly={!canEditPersonal}
-                          className={!canEditPersonal ? "bg-muted/50" : ""}
-                        />
-                      )}
-                    />
+                    <div className={PHONE_ROW}>
+                      <Controller
+                        control={control}
+                        name="phone"
+                        render={({ field }) => (
+                          <PhoneInput
+                            id="phone"
+                            international
+                            keepIncomplete
+                            value={field.value ?? ""}
+                            onChange={field.onChange}
+                            onBlur={field.onBlur}
+                            readOnly={!canEditPersonal}
+                            className={!canEditPersonal ? "bg-muted/50" : ""}
+                          />
+                        )}
+                      />
+                      <Input
+                        aria-label="Пометка основного номера"
+                        value="Основной"
+                        readOnly
+                        tabIndex={-1}
+                        className="bg-muted/50 text-muted-foreground"
+                      />
+                    </div>
+                    <ExtraPhoneRows phones={extras} canEdit={canEdit} />
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label
@@ -1501,34 +1597,50 @@ export function StaffDetailPage({
                       </p>
                     )}
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="telegram_id"
                       className="text-[13px] font-medium"
                     >
                       Telegram ID
                     </Label>
-                    <Controller
-                      control={control}
-                      name="telegram_id"
-                      render={({ field }) => (
-                        <Input
-                          id="telegram_id"
-                          inputMode="numeric"
-                          pattern="[0-9]*"
-                          placeholder="123456789"
-                          value={field.value ?? ""}
-                          onChange={(e) =>
-                            field.onChange(e.target.value.replace(/\D+/g, ""))
-                          }
-                          onBlur={field.onBlur}
-                          readOnly={!canEditPersonal}
-                          className={!canEditPersonal ? "bg-muted/50" : ""}
-                        />
-                      )}
-                    />
+                    {(() => {
+                      const field = (
+                          <Controller
+                            control={control}
+                            name="telegram_id"
+                            render={({ field }) => (
+                              <Input
+                                id="telegram_id"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                placeholder="123456789"
+                                value={field.value ?? ""}
+                                onChange={(e) =>
+                                  field.onChange(e.target.value.replace(/\D+/g, ""))
+                                }
+                                onBlur={field.onBlur}
+                                readOnly={!canEditTelegram}
+                                className={!canEditTelegram ? "bg-muted/50" : ""}
+                              />
+                            )}
+                          />
+                      );
+                      return chatInvites ? (
+                        <StaffChatInvites userId={profile.id} telegramId={profile.telegram_id} {...chatInvites}>
+                          {field}
+                        </StaffChatInvites>
+                      ) : (
+                        field
+                      );
+                    })()}
+                    {dirtyFields.telegram_id && profile.telegram_id ? (
+                      <p className="text-xs text-muted-foreground">
+                        После сохранения уберите прежний аккаунт из чатов, ID {profile.telegram_id}
+                      </p>
+                    ) : null}
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1.5 sm:col-span-2">
                     <Label
                       htmlFor="address"
                       className="text-[13px] font-medium"
@@ -1549,6 +1661,7 @@ export function StaffDetailPage({
               {/* Трудоустройство + PIN — тир 3 (account) + UVR (venue) */}
               <FormSection
                 title="Трудоустройство"
+                actions={doorCode}
               >
                 <div className="space-y-1.5">
                   <Label className="text-[13px] font-medium">Должность</Label>
@@ -1642,45 +1755,60 @@ export function StaffDetailPage({
                         htmlFor="terminal_pin"
                         className="text-[13px] font-medium"
                       >
-                        PIN кассы
+                        ПИН
                       </Label>
-                      <Input
-                        id="terminal_pin"
-                        placeholder="Не задан"
-                        {...register("terminal_pin")}
-                        readOnly={!canEdit}
-                        className={!canEdit ? "bg-muted/50" : ""}
-                      />
-                      {watchedPin !== "" && !/^\d{4}$/.test(watchedPin) && (
+                      <div className="flex gap-2">
+                        <Input
+                          id="terminal_pin"
+                          placeholder="Не задан"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          {...register("terminal_pin")}
+                          readOnly={!canEdit}
+                          aria-describedby="terminal_pin_hint"
+                          className={cn("min-w-0 flex-1", watchedPin && "font-mono tabular-nums", !canEdit && "bg-muted/50")}
+                        />
+                        {canEdit && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={generatingPin}
+                            onClick={generatePin}
+                          >
+                            {generatingPin ? "Подбираем…" : "Сгенерировать"}
+                          </Button>
+                        )}
+                      </div>
+                      {dirtyFields.terminal_pin && watchedPin !== "" && !/^\d{4}$/.test(watchedPin) ? (
+                        <p className="text-xs text-destructive">ПИН — 4 цифры</p>
+                      ) : !dirtyFields.terminal_pin && watchedPin !== "" && !/^\d{4}$/.test(watchedPin) ? (
                         <p className="text-xs text-amber-700 dark:text-amber-400">
-                          На рабочей станции работает только ПИН из 4 цифр
+                          На рабочей станции работает только ПИН из 4 цифр — задайте новый
                         </p>
-                      )}
+                      ) : null}
+                      <p id="terminal_pin_hint" className="text-xs text-muted-foreground">
+                        ПИН кассы и рабочей станции — меняйте в обоих
+                      </p>
                     </div>
                   )}
                 </div>
-                {doorCode && <div className="border-t pt-4">{doorCode}</div>}
+                {officialEmployment && (
+                  <OfficialEmploymentSection
+                    data={officialEmployment}
+                    employeeName={displayName}
+                    today={venueToday}
+                    canAttachFiles={canManageStaff}
+                    documents={{
+                      venueId,
+                      userId: profile.id,
+                      accountId,
+                      documentPaths: passportPhotos,
+                      onDocumentsChange: setPassportPhotos,
+                    }}
+                  />
+                )}
               </FormSection>
             </form>
-
-              {/* Вне формы: у блока свои панели и команды, Enter в них не
-                  сохраняет карточку. */}
-              {chatInvites}
-              {officialEmployment && (
-                <OfficialEmploymentSection
-                  data={officialEmployment}
-                  employeeName={displayName}
-                  today={venueToday}
-                  canAttachFiles={canManageStaff}
-                  documents={{
-                    venueId,
-                    userId: profile.id,
-                    accountId,
-                    documentPaths: passportPhotos,
-                    onDocumentsChange: setPassportPhotos,
-                  }}
-                />
-              )}
 
               {/* Заметка — тир 3, видна только админам. Поле многострочное,
                   Enter его не отправляет — форма ему не нужна. */}
@@ -1744,16 +1872,18 @@ export function StaffDetailPage({
                   target={{ userId: profile.id }}
                   // Покупки формы — во вкладке «Оплата», если она есть.
                   sections={canViewPay ? ["medical"] : ["medical", "uniform"]}
-                  basic={{
+                  // Без зарплатной карточки — простой блок, если медкнижка
+                  // нужна должности.
+                  basic={roleRequiresMedicalBook ? {
                     userId: profile.id,
                     accountId,
                     number: accountDetails.medical_book_number,
                     until: accountDetails.medical_book_date,
                     canEdit,
-                  }}
+                  } : undefined}
                   onChanged={refreshDocumentHistory}
                 />
-              ) : (
+              ) : roleRequiresMedicalBook && (
                 <BasicMedicalCard
                   basic={{
                     userId: profile.id,

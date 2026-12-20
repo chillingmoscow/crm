@@ -49,8 +49,8 @@ export async function loadPlanSources(s: PlanVenue) {
       .select("month,metrics").eq("account_id", accountId).eq("venue_id", venueId),
     admin.from<{ month: string; turnover: number | null; alcohol_share: number | null }[]>("sales_month_plans")
       .select("month,turnover,alcohol_share").eq("account_id", accountId).eq("venue_id", venueId),
-    admin.from<{ id: string; effective_on: string; percent: number; note: string }[]>("sales_price_changes")
-      .select("id,effective_on,percent,note").eq("account_id", accountId).eq("venue_id", venueId).order("effective_on"),
+    admin.from<{ id: string; effective_on: string; percent: number; alcohol_percent: number | null; note: string }[]>("sales_price_changes")
+      .select("id,effective_on,percent,alcohol_percent,note").eq("account_id", accountId).eq("venue_id", venueId).order("effective_on"),
     admin.from<{ index: unknown }>("sales_seasonality").select("index").eq("account_id", accountId).eq("venue_id", venueId).maybeSingle(),
     admin.from<{ timezone: string }>("venues").select("timezone").eq("id", venueId).single(),
     admin.from<{ day_start_hour: number }>("sales_settings").select("day_start_hour").eq("account_id", accountId).eq("venue_id", venueId).maybeSingle(),
@@ -69,7 +69,13 @@ export async function loadPlanSources(s: PlanVenue) {
     reports: check(reports) ?? [],
     archive: check(archive) ?? [],
     plans: new Map((check(plans) ?? []).map((p) => [p.month.slice(0, 10), p])),
-    prices: (check(prices) ?? []).map((p) => ({ id: p.id, date: p.effective_on, percent: Number(p.percent), note: p.note })),
+    prices: (check(prices) ?? []).map((p) => ({
+      id: p.id,
+      date: p.effective_on,
+      percent: Number(p.percent),
+      alcoholPercent: p.alcohol_percent != null ? Number(p.alcohol_percent) : null,
+      note: p.note,
+    })),
     custom,
     timezone,
     hour,
@@ -176,7 +182,7 @@ export async function loadMonthPlanView(s: PlanVenue, month: MonthKey): Promise<
       // В идущем месяце показываем долю на сейчас; для KPI засчитывается только итоговая.
       fact: status.actual ?? shareNow,
       pending: status.pending,
-      forecast: forecastShare({ target: month, share: series.share, complete: series.shareComplete }),
+      forecast: forecastShare({ target: month, share: series.share, complete: series.shareComplete, prices: src.prices }),
       frozen: (reviews ?? []).length > 0,
     },
     prices: src.prices,

@@ -6,6 +6,8 @@ import { buildPaySheet } from "@/lib/payroll/pay-sheet";
 import type { Accrual } from "@/lib/payroll/types";
 import { chunk, fetchAllRows } from "@/lib/supabase/fetch-all";
 import { OPEN_CLOCK_MAX_HOURS, heatmapStart, hoursByDay } from "./staff-activity";
+import { attendanceSourceAtDate, withoutDuplicateStationFacts } from "@/lib/payroll/attendance";
+import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
 
 /** Часовой пояс и начало рабочего дня заведения. */
 export type VenueClock = { timezone: string; dayStartHour: number };
@@ -22,6 +24,18 @@ async function employeeIds(venueId: string, userId: string): Promise<string[]> {
     .eq("local_user_id", userId);
   if (error) throw new Error("Не удалось загрузить данные сотрудника");
   return (data ?? []).map((e) => e.id);
+}
+
+/** Должность скрыта из графика заведения (настройка должности). */
+async function roleHiddenFromSchedule(venueId: string, roleId: string): Promise<boolean> {
+  const { data, error } = await asLooseDb(createAdminClient())
+    .from<{ role_id: string }[]>("schedule_hidden_roles")
+    .select("role_id")
+    .eq("venue_id", venueId)
+    .eq("role_id", roleId)
+    .limit(1);
+  if (error) return false;
+  return (data ?? []).length > 0;
 }
 
 /**
@@ -82,7 +96,8 @@ async function excludedShiftIds(venueId: string, shiftIds: string[]): Promise<Se
 export type StaffMonthStats = {
   /** Первое число месяца, `YYYY-MM-DD`. */
   month: string;
-  /** Нет права на график — null. */
+  /** Нет права на график или должность не стоит в графике (скрыта из него
+   *  и смен в месяце нет) — null. */
   shifts: { done: number; upcoming: number; hours: number } | null;
   /** Нет права на зарплату или зарплатной карточки — undefined; не загрузилось — null.
    *  Пока часть статей считается, это сумма посчитанного (см. `pending`). */
@@ -99,19 +114,21 @@ export type StaffMonthStats = {
 export async function loadStaffMonthStats(input: {
   venueId: string;
   userId: string;
+  /** Должность сотрудника в заведении. */
+  roleId: string | null;
   today: string;
   clock: VenueClock;
   canViewSchedule: boolean;
   canViewPayroll: boolean;
 }): Promise<StaffMonthStats | null> {
-  const { venueId, userId, today, clock, canViewSchedule, canViewPayroll } = input;
+  const { venueId, userId, roleId, today, clock, canViewSchedule, canViewPayroll } = input;
   if (!canViewSchedule && !canViewPayroll) return null;
   const month = `${today.slice(0, 7)}-01`;
   const lastDay = addDays(`${addDays(month, 32).slice(0, 7)}-01`, -1);
   const now = Date.now();
   // Записи зарплаты нужны и сменам (история разового), и начислениям — один запрос.
   const ids = employeeIds(venueId, userId);
-  const [shifts, earned] = await Promise.all([
+  const [shifts, earned, offSchedule] = await Promise.all([
     canViewSchedule
       ? ids.then((employees) => publishedShifts(
           venueId,
@@ -157,8 +174,12 @@ export async function loadStaffMonthStats(input: {
           }
         })
       : Promise.resolve(undefined),
+    canViewSchedule && roleId ? roleHiddenFromSchedule(venueId, roleId) : Promise.resolve(false),
   ]);
-  return { month, shifts, ...(earned ?? {}) };
+  // Должность, которой нет в графике (директор, бухгалтер), — «0 смен» ни о чём
+  // не говорит. Если смены всё же стоят, показываем их.
+  const noShifts = shifts && shifts.done === 0 && shifts.upcoming === 0;
+  return { month, shifts: offSchedule && noShifts ? null : shifts, ...(earned ?? {}) };
 }
 
 export type ShiftHeatmapData = {
@@ -211,13 +232,16 @@ export async function loadShiftHeatmap(input: {
     canViewPayroll
       ? employees.then(async (ids) => {
           if (!ids.length) return { marked: [], verified: new Set<string>() };
-          const [marks, days, rules] = await Promise.all([
+          const [marks, days, rules, settings, roleMarks] = await Promise.all([
             fetchAllRows(() =>
               db
-                .from<{ business_date: string; starts_at: string; ends_at: string | null }[]>(
+                .from<{
+                  business_date: string; starts_at: string; ends_at: string | null;
+                  external_id: number; employee_id: string | null; shift_id: string | null; status: string;
+                }[]>(
                   "payroll_attendance",
                 )
-                .select("business_date, starts_at, ends_at")
+                .select("business_date, starts_at, ends_at, external_id, employee_id, shift_id, status")
                 .eq("venue_id", venueId)
                 .in("employee_id", ids)
                 .gte("business_date", from)
@@ -235,22 +259,31 @@ export async function loadShiftHeatmap(input: {
               .lte("business_date", today),
             fetchAllRows(() =>
               db
-                .from<{ employee_id: string; valid_from: string; source: string }[]>(
-                  "payroll_attendance_rules",
-                )
-                .select("employee_id, valid_from, source")
+                .from<AttendanceRule[]>("payroll_attendance_rules")
+                .select("id, employee_id, source, valid_from, reason, created_by, created_at")
                 .in("employee_id", ids)
                 .order("valid_from")
                 .order("created_at"),
             ),
+            db
+              .from<{ station_marks_from: string | null; role_marks_from: string | null }>("payroll_settings")
+              .select("station_marks_from, role_marks_from")
+              .eq("venue_id", venueId)
+              .maybeSingle(),
+            db.rpc("payroll_role_mark_rules", { p_venue: venueId }) as unknown as Promise<{
+              data: RoleMarkRule[] | null;
+              error: { message: string } | null;
+            }>,
           ]);
+          if (settings.error || roleMarks.error) throw new Error("Не удалось загрузить источник отметок сотрудника");
           if (days.error) throw new Error("Не удалось загрузить отметки сотрудника");
           // Сверка касается сотрудника, только если его выходы учитываются
           // (источник не «excluded» на этот день, по умолчанию — касса).
           const sourceOn = (employeeId: string, date: string) =>
-            rules
-              .filter((r) => r.employee_id === employeeId && r.valid_from <= date)
-              .at(-1)?.source ?? "quickresto";
+            attendanceSourceAtDate(rules, employeeId, date, settings.data?.station_marks_from, {
+              rules: roleMarks.data ?? [],
+              from: settings.data?.role_marks_from,
+            });
           const verified = new Set(
             (days.data ?? [])
               .map((d) => d.business_date)
@@ -258,7 +291,9 @@ export async function loadShiftHeatmap(input: {
           );
           return {
             verified,
-            marked: marks.map((m) => ({
+            // В переходную неделю у смены бывают и отметка Quick Resto, и отметка
+            // станции — часы по одной.
+            marked: withoutDuplicateStationFacts(marks).map((m) => ({
               date: m.business_date,
               // Незакрытая отметка — до «сейчас», но не дольше 16 ч.
               hours:

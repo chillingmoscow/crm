@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  departureWindow, editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
+  departureWindow, editOccupancy, editPeriodFor, extendBase, extendOptions, moveRanking, nextOnTables, rebaseEdit, seatedSummary, updateInput, type EditValue,
 } from "./mini-card.ts";
 import { rankTables, shiftDayMinutes } from "./booking.ts";
 import type { HallReservation, HallTable } from "./types.ts";
@@ -70,15 +70,17 @@ test("move seated guests: new tables are checked from now, so a table freed duri
     res("n", { tableIds: ["t3"], startMin: 21 * 60 }),
   ];
   const out = moveRanking(tables, rs, r, 20 * 60 + 30);
-  assert.deepEqual(out.fit.map((f) => f.table.code), ["2"]);
-  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.reason]), [["3", "busy"], ["4", "small"]]);
-  // Засиделись до 22:40: стол нужен с «сейчас»; бронь стола 3 в 21:00 уже идёт — занят.
+  assert.deepEqual(out.fit.map((f) => [f.table.code, !!f.shared]), [["2", false], ["3", true]]);
+  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.reason]), [["4", "small"]]);
+  // Засиделись до 22:40: стол нужен с «сейчас»; бронь стола 3 в 21:00 уже идёт — только вместе.
   const late = moveRanking(tables, rs, r, 22 * 60 + 40);
-  assert.deepEqual(late.fit.map((f) => f.table.code), ["2"]);
+  assert.deepEqual(late.fit.map((f) => [f.table.code, !!f.shared]), [["2", false], ["3", true]]);
   // Стол, за которым засиделись другие гости, занят и сейчас.
   const over = res("o", { tableIds: ["t2"], state: "seated", startMin: 17 * 60, arrivedMin: 17 * 60, durationMin: 120 });
   const busy = moveRanking(tables, [r, over, rs[2]], r, 20 * 60 + 30);
-  assert.deepEqual(busy.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"], ["3", "busy"], ["4", "small"]]);
+  // 499: сидящих можно подсадить и туда — занятые столы в конце списка с пометкой `shared`.
+  assert.deepEqual(busy.fit.map((f) => [f.table.code, !!f.shared]), [["2", true], ["3", true]]);
+  assert.deepEqual(busy.unfit.map((u) => [u.table.code, u.reason]), [["4", "small"]]);
   // Бронь (ещё не пришли) — на всё её время.
   const booked = res("b", { startMin: 21 * 60 + 30, durationMin: 120, partySize: 2 });
   assert.deepEqual(moveRanking(tables, [booked, ...rs.slice(1)], booked, 17 * 60).unfit.map((u) => [u.table.code, u.reason]), [["3", "busy"]]);
@@ -107,8 +109,12 @@ test("move picker counts other tables the way the database does (stints)", () =>
   const early = res("e", { tableIds: ["t2"], state: "seated", startMin: 21 * 60, arrivedMin: 20 * 60 + 15, durationMin: 120,
     stints: [{ tableId: "t2", fromMin: 20 * 60 + 15, toMin: 23 * 60, current: true }] });
   const seatedMove = moveRanking(tables, [r, early], r, 20 * 60 + 30);
-  assert.deepEqual(seatedMove.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"]]);
-  assert.deepEqual(seatedMove.unfit[0].busy, { reservationId: "e", from: 20 * 60 + 15, to: 23 * 60, overstay: false });
+  const shared = seatedMove.fit.find((f) => f.shared)!;
+  assert.equal(shared.table.code, "2");
+  assert.deepEqual(shared.shared, { reservationId: "e", from: 20 * 60 + 15, to: 23 * 60, overstay: false });
+  // У занятого стола видно, когда на нём следующий резерв.
+  const next = res("n2", { tableIds: ["t2"], startMin: 23 * 60 });
+  assert.equal(moveRanking(tables, [r, early, next], r, 20 * 60 + 30).fit.find((f) => f.shared)!.nextStartMin, 23 * 60);
 
   // Бронь на 20:00, гости опаздывают, сейчас 20:30. Стол 3: гости ушли в 20:15 — свободен.
   const late = res("b", { startMin: 20 * 60, durationMin: 120, tableIds: ["t1"],
@@ -117,7 +123,7 @@ test("move picker counts other tables the way the database does (stints)", () =>
     stints: [{ tableId: "t3", fromMin: 18 * 60, toMin: 20 * 60 + 15, current: true }] });
   const bookedMove = moveRanking(tables, [late, left, early], late, 20 * 60 + 30);
   assert.deepEqual(bookedMove.fit.map((f) => f.table.code), ["3"]);
-  // …а стол 2, где гости уже сидят раньше своей брони, — занят.
+  // …а стол 2, где гости уже сидят раньше своей брони, — занят (резерв туда не переносят).
   assert.deepEqual(bookedMove.unfit.map((u) => [u.table.code, u.reason]), [["2", "busy"]]);
 });
 
@@ -127,7 +133,7 @@ test("overstaying guests: the table is busy now, shown without a made-up end", (
   const over = res("o", { tableIds: ["t9"], state: "seated", startMin: 14 * 60 + 36, arrivedMin: 14 * 60 + 36, durationMin: 120,
     stints: [{ tableId: "t9", fromMin: 14 * 60 + 36, toMin: 16 * 60 + 36, current: true }] });
   const out = moveRanking(tables, [r, over], r, 17 * 60 + 58);
-  assert.deepEqual(out.unfit.map((u) => u.busy), [{ reservationId: "o", from: 14 * 60 + 36, to: 17 * 60 + 58, overstay: true }]);
+  assert.deepEqual(out.fit.map((f) => f.shared), [{ reservationId: "o", from: 14 * 60 + 36, to: 17 * 60 + 58, overstay: true }]);
 });
 
 test("moved overstaying guests still hold their new table (stint reported up to now)", () => {
@@ -137,7 +143,7 @@ test("moved overstaying guests still hold their new table (stint reported up to 
   const moved = res("o", { tableIds: ["t2"], state: "seated", startMin: 15 * 60, arrivedMin: 15 * 60, durationMin: 120,
     stints: [{ tableId: "t2", fromMin: 18 * 60, toMin: 18 * 60, current: true, overstay: true }], tableSinceMin: { t2: 18 * 60 } });
   const out = moveRanking(tables, [r, moved], r, 18 * 60);
-  assert.deepEqual(out.unfit.map((u) => [u.table.code, u.busy?.overstay]), [["2", true]]);
+  assert.deepEqual(out.fit.map((f) => [f.table.code, f.shared?.overstay]), [["2", true]]);
 });
 
 test("edit: kept tables keep their period, new tables are taken from now", () => {
@@ -168,7 +174,7 @@ test("overstay comes from the server: a lagging device clock does not invent an 
   const over = res("o", { tableIds: ["t9"], state: "seated", startMin: 14 * 60, arrivedMin: 14 * 60, durationMin: 120,
     stints: [{ tableId: "t9", fromMin: 14 * 60, toMin: 18 * 60, current: true, overstay: true }] });
   const out = moveRanking(tables, [r, over], r, 17 * 60 + 58);
-  assert.deepEqual(out.unfit.map((u) => u.busy), [{ reservationId: "o", from: 14 * 60, to: 18 * 60, overstay: true }]);
+  assert.deepEqual(out.fit.map((f) => f.shared), [{ reservationId: "o", from: 14 * 60, to: 18 * 60, overstay: true }]);
 });
 
 test("edit to another day: kept tables keep their since as the same moment", () => {
@@ -252,4 +258,24 @@ test("departure window: from arrival (or the move to this table) to now or the e
   assert.equal(departureWindow(r, 1300, 9)!.initial, 1300);
   // Закрыть можно только сидящих.
   assert.equal(departureWindow(res("b"), 2100, 9), null);
+});
+
+test("edit: guests sharing the table do not block saving what does not take new time or table", () => {
+  const r = res("r", { startMin: 20 * 60, durationMin: 120 });
+  const walk = res("w", { state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  const other = res("o", { tableIds: ["t2"], state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60 });
+  const booked = res("b", { startMin: 23 * 60 });
+  const rs = [r, walk, other, booked];
+  const same = { startMin: 20 * 60, durationMin: 120 };
+  assert.deepEqual(editOccupancy(r, rs, same).map((x) => x.id), ["o", "b"]);
+  // Новое время — поверх сидящих нельзя, как новый резерв.
+  assert.deepEqual(editOccupancy(r, rs, { startMin: 21 * 60, durationMin: 120 }).map((x) => x.id), ["w", "o", "b"]);
+  // Компания на двух столах, один из них — наш: за вторым она по-прежнему мешает.
+  const wide = res("two", { tableIds: ["t1", "t2"], state: "seated", startMin: 19 * 60, arrivedMin: 19 * 60,
+    stints: [{ tableId: "t1", fromMin: 19 * 60, toMin: 21 * 60, current: true }, { tableId: "t2", fromMin: 19 * 60, toMin: 21 * 60, current: true }] });
+  const kept = editOccupancy(r, [r, wide], same);
+  assert.deepEqual(kept.map((x) => [x.id, x.tableIds, x.stints?.map((s) => s.tableId)]), [["two", ["t2"], ["t2"]]]);
+  // Сидящим продлевают и меняют сведения — соседи не мешают.
+  const mine = res("m", { state: "seated", startMin: 20 * 60, arrivedMin: 20 * 60 });
+  assert.deepEqual(editOccupancy(mine, [mine, walk, booked], same), []);
 });

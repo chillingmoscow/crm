@@ -87,11 +87,23 @@ export function loadAt(tables: HallTable[], rs: HallReservation[], atMin: number
   return busy / live.length;
 }
 
-/** Сколько столов зала занято сейчас (сидят) из столов в работе — для меню «Залы». */
-export function hallOccupancy(tables: HallTable[], rs: HallReservation[]): { busy: number; total: number } {
+/**
+ * Столы с открытым заказом Quick Resto (id стола → гостей на кассе; `tableOrders`): стол
+ * не считается свободным сейчас, даже если по резервам свободен.
+ */
+export type CashierTables = ReadonlyMap<string, { guests: number }>;
+const NO_CASHIER: CashierTables = new Map();
+
+/**
+ * Сколько столов зала занято сейчас (сидят или «Занят по кассе») из столов в работе — для
+ * меню «Залы» и «Зал сейчас».
+ */
+export function hallOccupancy(
+  tables: HallTable[], rs: HallReservation[], cashier: CashierTables = NO_CASHIER,
+): { busy: number; total: number } {
   const live = tables.filter(isLiveTable);
   const seated = rs.filter((r) => r.state === "seated");
-  const busy = live.filter((t) => seated.some((r) => r.tableIds.includes(t.id))).length;
+  const busy = live.filter((t) => cashier.has(t.id) || seated.some((r) => r.tableIds.includes(t.id))).length;
   return { busy, total: live.length };
 }
 
@@ -124,17 +136,23 @@ export function chartHours(rs: HallReservation[], nowMin: number, dayStartHour: 
  * `occupancy` — брони, чья занятость идёт в загрузку по часам (по умолчанию `rs`):
  * экран передаёт все брони дня, чтобы прежний стол брони, пересаженной в другой
  * зал, остался в загрузке этого зала до пересадки. `carryOver` — гости прошлых
- * дней, которые ещё сидят (сегодняшний экран).
+ * дней, которые ещё сидят (сегодняшний экран). `cashier` — столы с открытым заказом
+ * Quick Resto (сегодня): заняты сейчас; гости заказа на столе без сидящих по резерву — в
+ * «В зале сейчас».
  */
 export function hallOverview(
   tables: HallTable[], rs: HallReservation[], nowMin: number, dayStartHour: number,
-  occupancy: HallReservation[] = rs, carryOver: HallReservation[] = [],
+  occupancy: HallReservation[] = rs, carryOver: HallReservation[] = [], cashier: CashierTables = NO_CASHIER,
 ): HallOverview {
   const live = tables.filter(isLiveTable);
   // «В зале сейчас» — и гости прошлого дня, чей стол не закрыли (`carryOver`): по базе
   // они за столом. Ожидание, оборачиваемость и время за столом — только брони дня.
   const seated = [...rs, ...carryOver].filter((r) => r.state === "seated");
-  const { busy } = hallOccupancy(tables, [...rs, ...carryOver]);
+  const { busy } = hallOccupancy(tables, [...rs, ...carryOver], cashier);
+  // Гости по кассе — только там, где по резерву никто не сидит (иначе посчитали бы дважды).
+  const cashierGuests = live
+    .filter((t) => cashier.has(t.id) && !seated.some((r) => r.tableIds.includes(t.id)))
+    .reduce((sum, t) => sum + (cashier.get(t.id)?.guests ?? 0), 0);
   const booked = rs.filter((r) => r.state === "booked");
   const counted = rs.filter((r) => r.state === "booked" || r.state === "seated" || r.state === "finished");
 
@@ -165,7 +183,7 @@ export function hallOverview(
   );
 
   return {
-    guestsNow: seated.reduce((sum, r) => sum + r.partySize, 0),
+    guestsNow: seated.reduce((sum, r) => sum + r.partySize, 0) + cashierGuests,
     busyTables: busy,
     liveTables: live.length,
     loadNow: live.length ? busy / live.length : null,

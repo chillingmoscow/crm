@@ -10,6 +10,8 @@ import {
   listIngredientJournal,
   listIngredientSuppliers,
 } from "@/lib/inventory/ingredients";
+import { listIngredientCertificates } from "@/lib/inventory/ingredient-certificates";
+import { todayIso } from "@/lib/finance/today";
 import { NomenclatureCard } from "./nomenclature-card";
 
 /**
@@ -38,11 +40,13 @@ export async function NomenclatureDetail({
   const ingredient = await getIngredientDetail(accountId as string, id, config.kind);
   if (!ingredient) redirect(catalogPath(config));
 
-  const [suppliers, history, journal, counterparties] = await Promise.all([
+  const [suppliers, history, journal, counterparties, certificates, today] = await Promise.all([
     listIngredientSuppliers(accountId as string, id),
     listIngredientHistory(accountId as string, id, canViewResults),
     listIngredientJournal(accountId as string, id),
     canManage ? listAccountCounterparties(accountId as string) : Promise.resolve([]),
+    listIngredientCertificates(accountId as string, id),
+    todayIso(),
   ]);
 
   return (
@@ -53,6 +57,9 @@ export async function NomenclatureDetail({
       history={history}
       journal={journal}
       counterparties={counterparties}
+      certificates={certificates}
+      today={today}
+      canOpenCounterparty={can("finance.view_counterparties")}
       canManage={canManage}
       canViewResults={canViewResults}
     />

@@ -7,7 +7,7 @@ import { flyToStaffCard, isPlainClick } from "@/lib/people/avatar-flight";
 import { isStaffPlaceholderEmail } from "@/lib/people/staff-identity";
 import { isGender } from "@/lib/people/gender";
 import { toast } from "sonner";
-import { UserPlus, Calendar, Clock, Archive, HeartPulse, Cake, CalendarClock, UserRound, UserCheck, UserMinus, RotateCcw, AlertTriangle, ArchiveRestore, MailX } from "lucide-react";
+import { UserPlus, Calendar, FileCheck2, Clock, Archive, HeartPulse, Cake, CalendarClock, UserRound, UserCheck, UserMinus, RotateCcw, AlertTriangle, ArchiveRestore, MailX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { formatPhoneDisplay } from "@/lib/format/phone";
@@ -33,6 +33,9 @@ import { useExitValue } from "@/hooks/use-exit-value";
 import { CasualDismissDialog } from "./casual-dismiss-dialog";
 import { TableRowMenu } from "@/components/shared/table";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
+import type { StaffMedicalStatus } from "@/lib/people/medical-status-server";
+import { medbookStatus } from "@/lib/people/medbook-status";
+import { useMedbookReminder } from "./medbook-reminder-dialog";
 
 // ── Helpers ──────────────────────────────────────────────────
 
@@ -104,6 +107,10 @@ type Props = {
   initialOverviewData?: PeopleOverviewData;
   /** Сегодня в поясе заведения, «2026-11-27»: отметки медкнижки и дня рождения. */
   today: string;
+  /** Медкнижка по зарплатной карточке, по user_id; пусто без права на детали. */
+  medicalStatuses?: Record<string, StaffMedicalStatus>;
+  /** Должности заведения (и архивные), которым нужна медкнижка. */
+  medicalRoleIds?: string[];
   /** Сейчас на смене (график и отметки): сотрудники Sheerly. */
   onShiftUserIds?: string[];
   /** Сейчас на смене: зарплатные карточки (разовые). */
@@ -134,52 +141,10 @@ function genderShort(g: string | null) {
   return "Не указан";
 }
 
-/**
- * Возвращает статус медкнижки для бейджа в списке. null — поле пустое
- * или срок > 30 дней (никакой бейдж не нужен).
- *
- * Дата сравнивается по локальному календарному дню (без UTC-сдвига),
- * чтобы «истекает сегодня» считалось одинаково в Москве и Калининграде.
- */
 /** «2026-11-27» — календарный день устройства. */
 function localIsoDate(date: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-function medbookStatus(
-  medicalBookDate: string | null,
-  /** Сегодня в поясе заведения, «2026-11-27» — с сервера, одинаково в разметке и в браузере. */
-  todayIso: string,
-): { kind: "expired" | "soon"; label: string; title: string } | null {
-  if (!medicalBookDate) return null;
-  const today = new Date(todayIso + "T00:00:00");
-  const expiry = new Date(medicalBookDate + "T00:00:00");
-  if (Number.isNaN(expiry.getTime())) return null;
-  const diffDays = Math.round(
-    (expiry.getTime() - today.getTime()) / (1000 * 60 * 60 * 24),
-  );
-  const dateStr = expiry.toLocaleDateString("ru-RU", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-  if (diffDays < 0) {
-    return {
-      kind: "expired",
-      label: "Медкнижка просрочена",
-      title: `Срок действия медкнижки истёк ${dateStr}.`,
-    };
-  }
-  if (diffDays <= 30) {
-    return {
-      kind: "soon",
-      label:
-        diffDays === 0 ? "Истекает сегодня" : `Истекает через ${diffDays} дн.`,
-      title: `Срок действия медкнижки заканчивается ${dateStr}.`,
-    };
-  }
-  return null;
 }
 
 /**
@@ -323,6 +288,8 @@ export function StaffClient({
   initialOverviewOpen,
   initialOverviewData,
   today: serverToday,
+  medicalStatuses = {},
+  medicalRoleIds: medicalRoleIdList = [],
   onShiftUserIds = [],
   onShiftEmployeeIds = [],
 }: Props) {
@@ -437,7 +404,8 @@ export function StaffClient({
         ]);
       }
       setFired((prev) => prev.filter((m) => m.uvr_id !== uvrId));
-      toast.success("Сотрудник восстановлен");
+      if (result.warning) toast.warning(result.warning);
+      else toast.success("Сотрудник восстановлен");
     });
   };
 
@@ -454,8 +422,11 @@ export function StaffClient({
     });
   };
 
+  const medbookReminder = useMedbookReminder();
+
   // ── Cell renderers ─────────────────────────────────────────
   const officialSet = new Set(officialUserIds);
+  const medicalRoleIds = new Set(medicalRoleIdList);
   const renderCell = (key: ColKey, member: StaffMember) => {
     const isMe = member.user_id === currentUserId;
 
@@ -484,7 +455,15 @@ export function StaffClient({
           (Boolean(member.has_pending_invite) ||
             Boolean(member.needs_password_setup) ||
             !member.email_confirmed);
-        const medbook = medbookStatus(member.medical_book_date, today);
+        // Медкнижка — требование должности: у должности без неё (и у
+        // владельца, его должность не в списке) отметки нет.
+        const medbook = medicalRoleIds.has(member.role_id)
+          ? medbookStatus(
+              member.medical_book_date,
+              today,
+              medicalStatuses[member.user_id],
+            )
+          : null;
         const bday = birthdayStatus(member.birth_date, today);
         const nameLabel = (
           <>
@@ -518,14 +497,6 @@ export function StaffClient({
             >
               {nameLabel}
             </StaffCardLink>
-            {officialSet.has(member.user_id) && (
-              <span
-                className="inline-flex shrink-0"
-                data-tip="Оформлен официально: период трудоустройства открыт."
-              >
-                <StatusBadge tone="info">Офиц.</StatusBadge>
-              </span>
-            )}
             {isPendingInvite && (
               <span
                 className="inline-flex shrink-0"
@@ -536,22 +507,43 @@ export function StaffClient({
                 </StatusBadge>
               </span>
             )}
-            {medbook && (
-              <span className="inline-flex shrink-0" data-tip={medbook.title}>
-                <StatusBadge
-                  tone={medbook.kind === "expired" ? "danger" : "warning"}
-                  icon={<HeartPulse />}
+            {medbook &&
+              (canEdit ? (
+                // Нажатие не должно открывать строку.
+                <button
+                  type="button"
+                  className="inline-flex shrink-0 cursor-pointer rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
+                  data-tip={medbook.title}
+                  data-tip-sub="Нажмите, чтобы напомнить в рабочий чат"
+                  aria-label={`${medbook.label}. Напомнить в рабочий чат`}
+                  disabled={medbookReminder.loadingId === member.user_id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void medbookReminder.open(member.user_id);
+                  }}
                 >
-                  {medbook.label}
-                </StatusBadge>
-              </span>
-            )}
+                  <StatusBadge
+                    tone={medbook.kind === "expired" ? "danger" : "warning"}
+                    icon={<HeartPulse />}
+                  >
+                    {medbook.label}
+                  </StatusBadge>
+                </button>
+              ) : (
+                <span className="inline-flex shrink-0" data-tip={medbook.title}>
+                  <StatusBadge
+                    tone={medbook.kind === "expired" ? "danger" : "warning"}
+                    icon={<HeartPulse />}
+                  >
+                    {medbook.label}
+                  </StatusBadge>
+                </span>
+              ))}
             {bday && (
               <span className="inline-flex shrink-0" data-tip={bday.title}>
-                <StatusBadge
-                  tone={bday.kind === "today" ? "accent" : "info"}
-                  icon={<Cake />}
-                >
+                {/* Свой цвет: синий занят ссылками и бренд-кнопками, в строке
+                    с ними бейдж терялся. */}
+                <StatusBadge tone="accent" icon={<Cake />}>
                   {bday.label}
                 </StatusBadge>
               </span>
@@ -648,6 +640,18 @@ export function StaffClient({
           >
             <Calendar className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
             {formatDate(member.employment_date ?? member.joined_at)}
+            {/* Официальное оформление — значком у даты, а не бейджем у имени:
+                у имени и так теснятся статусы. */}
+            {officialSet.has(member.user_id) && (
+              <span
+                className="inline-flex shrink-0"
+                data-tip="Оформлен официально"
+                data-tip-sub="Период трудоустройства открыт"
+                aria-label="Оформлен официально"
+              >
+                <FileCheck2 className="size-3.5 text-brand" />
+              </span>
+            )}
           </div>
         );
     }
@@ -1050,6 +1054,7 @@ export function StaffClient({
           else if (confirmAction) onCancelInvitation(confirmAction.id);
         }}
       />
+      {medbookReminder.dialog}
     </PageFrame>
   );
 }

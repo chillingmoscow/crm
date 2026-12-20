@@ -17,6 +17,12 @@ export const CRM_RESERVATION_VERBS = [
   // Пропуск на парковку (`crm_reservation_pass`, миграция 445).
   "pass_ordered",
   "pass_cleared",
+  // Удаление резерва (`crm_reservation_delete`, миграции 484 и 497).
+  "deleted",
+  // Забытый резерв по кассе и исправление человеком (миграция 504).
+  "cash_came",
+  "cash_absent",
+  "corrected",
 ] as const;
 export const CRM_VENUE_TABLE_VERBS = [
   "created",
@@ -42,6 +48,7 @@ const RESERVATION_FIELDS: Record<string, string> = {
   cars: "машины",
   hookah: "кальян к приходу",
   rules_ack: "правила заведения",
+  event_terms: "условия мероприятия",
 };
 /** Поля стола в справочнике. */
 const TABLE_FIELDS: Record<string, string> = {
@@ -91,10 +98,24 @@ function from(list: string[]): string {
   return `со столов ${list.slice(0, -1).join(", ")} и ${list.at(-1)}`;
 }
 
+/** Творительный после «за»: «за столом 4», «за столами 4 и 5». */
+function zaSat(list: string[]): string {
+  if (list.length === 0) return "";
+  if (list.length === 1) return `за столом ${list[0]}`;
+  return `за столами ${list.slice(0, -1).join(", ")} и ${list.at(-1)}`;
+}
+
 /** «29.11» из `2026-11-29`. */
 export function dayMonth(value: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return m ? `${m[3]}.${m[2]}` : value;
+}
+
+const MONTHS_GEN = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+/** «1 декабря» из `2026-12-01`. */
+export function dayMonthLong(value: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  return m ? `${Number(m[3])} ${MONTHS_GEN[Number(m[2]) - 1]}` : value;
 }
 
 export function rub(value: unknown): string {
@@ -121,6 +142,25 @@ function deposit(d: Details): Deposit | null {
     calculated: rub(dep.calculated),
     reason: typeof dep.reason === "string" ? dep.reason : "",
   };
+}
+
+/** «Условия» мероприятия (миграция 482): что поменялось — строками «было → стало».
+ *  Стрелка — только когда поле было записано раньше. */
+function termsLines(d: Details): string[] {
+  const after = obj(d.after);
+  if (!("event_terms" in after)) return [];
+  const b = obj(obj(d.before).event_terms), a = obj(after.event_terms);
+  const money = (v: unknown) => (v == null ? "—" : rub(v) || "—");
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v : "—");
+  const rows: [string, string, (v: unknown) => string][] = [
+    ["deposit", "Депозит мероприятия", money],
+    ["prepayment", "Предоплата", money],
+    ["note", "Комментарий к условиям", text],
+  ];
+  return rows.flatMap(([key, label, fmt]) => {
+    if (!(key in a) || (key in b && b[key] === a[key])) return [];
+    return [`${label}: ${key in b ? `${fmt(b[key])} → ` : ""}${fmt(a[key])}`];
+  });
 }
 
 function guestsWord(n: number): string {
@@ -170,6 +210,11 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: "создал(а) резерв", lines };
     }
     case "seated": {
+      // 512: касса сажает и отмечает приход сама, пользователя у записи нет — без «посадил(а)».
+      if (d.fromCash === true) {
+        const who = d.walkIn === true ? "гости посажены" : "гости по резерву пришли";
+        return { text: `${who} по кассе ${za(tables)}`.trim(), lines };
+      }
       if (d.walkIn === true) {
         return { text: `посадил(а) гостей без резерва ${za(tables)}`.trim(), lines };
       }
@@ -180,6 +225,17 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: `посадил(а) гостей ${za(tables)}`.trim() + tail, lines };
     }
     case "moved": {
+      // 509: перенесли заказ на кассе — гости переехали за ним, пользователя нет.
+      if (d.fromCash === true) {
+        return { text: `гости пересажены по кассе ${[from(before), za(tables)].filter(Boolean).join(" ")}`.trim(), lines };
+      }
+      // 524: «Поменять столами» — у каждого из двух резервов своя запись, с соседом по обмену.
+      if (d.swap === true) {
+        const other = str(d, "swapGuest");
+        if (tables.length) lines.push(`Стол: ${before.join(", ") || "—"} → ${tables.join(", ")}`);
+        depLine();
+        return { text: `поменял(а) столами ${seated ? "гостей" : "резерв"}${other ? ` с резервом «${other}»` : ""}`, lines };
+      }
       const target = seated ? za(tables) : tables.length ? `на ${tablesText(tables)}` : "";
       const text = seated
         ? `пересадил(а) гостей ${[from(before), target].filter(Boolean).join(" ")}`
@@ -195,6 +251,17 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
     }
     case "finished": {
       const what = tablesText(tables) || "стол";
+      if (d.fromCash === true) {
+        return { text: `${what} ${tables.length <= 1 ? "закрыт" : "закрыты"} по кассе: гости рассчитались`, lines };
+      }
+      // Конец рабочего дня: стол закрыла фоновая задача (миграция 453), время ухода — оценка.
+      if (d.auto === true) {
+        const left = str(d, "left");
+        const date = str(d, "date");
+        if (date) lines.push(`Рабочий день ${dayMonth(date)}`);
+        const one = tables.length <= 1;
+        return { text: `${what} ${one ? "закрыт" : "закрыты"} автоматически в конце дня${left ? `: ушли в ${left} (закрытие заведения)` : ""}`, lines };
+      }
       // Стол прошлого рабочего дня закрыли задним числом — со временем ухода гостей.
       if (d.backdated === true) {
         const left = str(d, "left");
@@ -211,6 +278,34 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (line) lines.push(line);
       return { text: verb === "pass_ordered" ? "заказал(а) пропуск на парковку" : "снял(а) отметку о пропуске на парковку", lines };
     }
+    case "deleted": {
+      // Резерва больше нет — что именно удалили, только из журнала: гость, день, часы, столы.
+      const date = str(d, "date"), start = str(d, "start"), end = str(d, "end");
+      const day = [date && dayMonthLong(date), start && end ? `${start}–${end}` : start].filter(Boolean).join(", ");
+      const line = [str(d, "guest"), day, tablesText(tables)].filter(Boolean).join(" · ");
+      if (line) lines.push(line);
+      if (reason) lines.push(`Причина: ${reason}`);
+      const notes = typeof d.notes === "number" ? d.notes : 0;
+      if (notes > 0) lines.push(`Удалены заметки к резерву: ${notes}`);
+      if (d.guestDeleted === true) lines.push("Удалён и гость — его создал этот резерв");
+      return { text: d.fromCash === true ? "посадка удалена по кассе" : "удалил(а) резерв", lines };
+    }
+    case "cash_came":
+    case "cash_absent":
+    case "corrected": {
+      const date = str(d, "date");
+      if (date) lines.push(`Рабочий день ${dayMonth(date)}`);
+      const came = verb === "cash_came" || d.came === true;
+      const arrived = str(d, "arrived"), left = str(d, "left");
+      if (came) {
+        const t = tablesText(tables);
+        const visit = [t && t.charAt(0).toUpperCase() + t.slice(1), arrived && left ? `с ${arrived} до ${left}` : ""].filter(Boolean).join(", ");
+        if (visit) lines.push(visit);
+      }
+      if (verb === "cash_came") return { text: "резерв закрыт по кассе: гости пришли", lines };
+      if (verb === "cash_absent") return { text: "резерв закрыт по кассе: гости не пришли (в неявки гостя не идёт)", lines };
+      return { text: came ? "исправил(а): гости приходили" : "исправил(а): гости не приходили", lines };
+    }
     case "cancelled":
       if (reason) lines.push(`Причина: ${reason}`);
       return { text: "отменил(а) резерв", lines };
@@ -219,6 +314,20 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: "отметил(а) неявку по резерву", lines };
     case "reverted": {
       const what = str(d, "reverted");
+      // 524: «Ещё не пришли» — «Пришли» нажали по ошибке, резерв снова ждёт.
+      if (d.notArrived === true) {
+        const arrived = str(d, "arrived");
+        if (arrived) lines.push(`Отметка прихода в ${arrived} стёрта`);
+        return { text: "отметил(а), что гости ещё не пришли: резерв снова ждёт", lines };
+      }
+      if (d.otherGuests === true) {
+        return { text: `отметил(а), что ${zaSat(tables) || "за столом"} другие гости: резерв снова ждёт`, lines };
+      }
+      if (d.fromCash === true) {
+        // Касса закрыла стол, а чек вернулся — гости всё ещё за столом.
+        if (what === "finish") return { text: `гости снова ${zaSat(tables) || "за столом"}: чек на кассе не закрыт`, lines };
+        return { text: "приход по кассе отменён: заказ удалён сразу после открытия", lines };
+      }
       const text =
         what === "seat"
           ? "отменил(а) посадку по резерву"
@@ -243,6 +352,24 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
         if (!dep || "removed" in dep) return { text: "изменил(а) депозит резерва", lines };
         lines.push(`Расчёт ${dep.calculated}${dep.reason ? ` · ${dep.reason}` : ""}`);
         return { text: `изменил(а) депозит резерва: ${dep.amount}`, lines };
+      }
+      if (action === "merge") {
+        const from = str(d, "mergedStart");
+        if (from) lines.push(`Вошла посадка с ${from}`);
+        return { text: `объединил(а) две записи гостей ${zaSat(tables)}`.trim(), lines };
+      }
+      if (action === "companions") {
+        const added = codes(d.added), removed = codes(d.removed);
+        if (added.length) lines.push(`Добавили: ${added.join(", ")}`);
+        if (removed.length) lines.push(`Убрали: ${removed.join(", ")}`);
+        const where = zaSat(tables);
+        // 515: гостей записала касса — пользователя у записи нет.
+        if (d.fromCash === true) return { text: `гости записаны по кассе ${where}`.trim(), lines };
+        return { text: where ? `записал(а), кто ещё ${where}` : "изменил(а) список гостей резерва", lines };
+      }
+      if (action === "terms") {
+        lines.push(...termsLines(d));
+        return { text: "изменил(а) условия мероприятия", lines };
       }
       if (action === "details") {
         const parts = [

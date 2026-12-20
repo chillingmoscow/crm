@@ -66,13 +66,11 @@ export function PermissionRow({
   onOpenDetails: () => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const Icon = def.icon;
 
   if (def.levels.length === 0) {
     return (
-      <div className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-        <RowIcon icon={Icon} active={false} />
-        <div className="min-w-0 flex-1">
+      <div className="py-3 first:pt-0 last:pb-0">
+        <div className="min-w-0">
           <p className="text-sm text-muted-foreground">{def.label}</p>
           {def.note ? <p className="mt-0.5 text-[13px] leading-snug text-muted-foreground">{def.note}</p> : null}
         </div>
@@ -87,9 +85,8 @@ export function PermissionRow({
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
-      <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
-        <RowIcon icon={Icon} active={hasAccess} />
-        <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-56">
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <h3 className={cn("text-sm leading-tight", hasAccess ? "font-medium" : "text-muted-foreground")}>
               {def.label}
@@ -109,14 +106,17 @@ export function PermissionRow({
         </div>
       </div>
 
-      <div className="ml-auto flex shrink-0 items-center gap-1 pl-10 sm:pl-0">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         {def.toggle ? (
+          // Переключатель — в той же колонке шириной с кнопку уровня, по её правому краю.
+          <span className="flex w-40 justify-end">
           <Switch
             checked={granted.size > 0}
             disabled={readOnly || busy}
             aria-label={def.label}
             onCheckedChange={(on) => onApplyCodes(new Set(on ? options[options.length - 1].codes : []))}
           />
+          </span>
         ) : (
           <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
             <PopoverTrigger asChild>
@@ -125,7 +125,8 @@ export function PermissionRow({
                 size="sm"
                 disabled={readOnly || busy}
                 aria-label={`${def.label}: ${LEVEL_LABELS[current]}. Изменить уровень доступа`}
-                className={cn("font-normal", !hasAccess && "text-muted-foreground")}
+                // Одна ширина у всех кнопок уровня: столбец ровный, не прыгает от длины подписи.
+                className={cn("w-40 justify-between font-normal", !hasAccess && "text-muted-foreground")}
               >
                 {LEVEL_LABELS[current]}
                 <ChevronDown className="opacity-70" />
@@ -179,16 +180,3 @@ export function PermissionRow({
   );
 }
 
-function RowIcon({ icon: Icon, active }: { icon: PermissionSubsectionDef["icon"]; active: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "flex size-7 shrink-0 items-center justify-center rounded-lg",
-        active ? "bg-brand/10 text-brand" : "bg-muted text-muted-foreground",
-      )}
-    >
-      <Icon className="size-4" />
-    </span>
-  );
-}

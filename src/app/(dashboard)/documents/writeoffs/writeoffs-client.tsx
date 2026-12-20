@@ -1,6 +1,6 @@
 "use client";
 import { useExitValue } from "@/hooks/use-exit-value";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   getCoreRowModel,
@@ -14,6 +14,7 @@ import { arrayMove } from "@dnd-kit/sortable";
 import {
   ClipboardList,
   Loader2,
+  PackageMinus,
   RefreshCw,
   SearchX,
   Settings,
@@ -44,6 +45,13 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsRow } from "@/components/shared/overview-toggle";
+import tabStyle from "@/components/shared/workspace-tabs.module.css";
+import { MyActs } from "@/components/shared/stock-acts/my-acts";
+import { useStockActSheet } from "@/components/shared/stock-acts/act-sheet";
+import { actStatusView } from "@/lib/stock/acts/form";
+import type { StockActCard } from "@/lib/stock/acts/card";
 import { csvCell } from "@/lib/sales/csv";
 import { formatDateCell } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
@@ -88,8 +96,20 @@ import {
   assignWriteoffPoolBulk,
   type WriteoffData,
 } from "./actions";
+import { loadMyStockActs, loadPostedStockActs, loadStockActsQueue } from "./acts-actions";
+import { ActsQueue, type QueueState } from "./_components/acts-queue";
+import { ActCard } from "./_components/act-card";
+import { stockActsOldestDetail, stockActsTitle } from "@/lib/home/attention-text";
 import { unwrapAction } from "@/lib/actions/result";
 
+type WriteoffsTab = "journal" | "pending" | "mine";
+type PendingActs = { count: number; oldestAt: string | null };
+/**
+ * Статусы, которые считает плашка (как `stock_acts_pending`): и «Проводится» — проведение,
+ * прерванное сбоем Quick Resto, не закончено, пока его не повторят или не доведёт сверка.
+ */
+const PENDING_STATUSES = new Set(["saved", "send_failed", "send_unknown", "pending", "posting"]);
+type MyActsState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
 
 const definitions = [
   { id: "date", label: "Дата", size: 120, min: 100, visible: true },
@@ -204,8 +224,11 @@ const humanJobError = (text: string | null) =>
 export function WriteoffsClient({
   initial,
   initialDeduction,
+  initialPending = null,
 }: {
   initial: WriteoffData;
+  /** Сколько актов из Sheerly ждут проведения (у того, кто проводит); null — дочитает сам. */
+  initialPending?: PendingActs | null;
   /**
    * Удержание за текущий месяц, загруженное сервером: строка удержания над
    * таблицей приходит в первой разметке и не сдвигает таблицу вниз.
@@ -267,6 +290,100 @@ export function WriteoffsClient({
   const canSync =
     data.connected && data.permissions.includes("inventory.sync_quickresto");
   const canSettings = data.permissions.includes("org.manage_venues");
+  // Акты, оформленные в Sheerly: кнопка «Оформить списание» и вкладка «Мои акты».
+  const canCreateActs = data.permissions.includes("stock.create_acts");
+  // Очередь «Ждут проведения» и плашка «Не проведено актов» — у того, кто проводит.
+  const canPostActs = data.permissions.includes("stock.post_acts");
+  const [tab, setTab] = useState<WriteoffsTab>(() => {
+    const wanted = params.get("tab");
+    if (wanted === "mine" && canCreateActs) return "mine";
+    if (wanted === "pending" && canPostActs) return "pending";
+    return "journal";
+  });
+  const [myActs, setMyActs] = useState<StockActCard[] | null>(null);
+  const [myActsState, setMyActsState] = useState<MyActsState>({ kind: "loading" });
+  // После действия «Мои акты» перечитываются серверным действием (CLAUDE.md, «Запись адреса…»).
+  const reloadMyActs = useCallback(async () => {
+    setMyActsState((s) => (s.kind === "error" ? { kind: "loading" } : s));
+    try {
+      setMyActs(unwrapAction(await loadMyStockActs(initial.venueId)));
+      setMyActsState({ kind: "ready" });
+    } catch (e) {
+      setMyActsState({
+        kind: "error",
+        message: e instanceof Error ? e.message : "Не удалось загрузить акты",
+      });
+    }
+  }, [initial.venueId]);
+  useEffect(() => {
+    if (tab === "mine" && myActs === null) void reloadMyActs();
+  }, [tab, myActs, reloadMyActs]);
+  const [queue, setQueue] = useState<StockActCard[] | null>(null);
+  const [postedActs, setPostedActs] = useState<StockActCard[]>([]);
+  const [queueState, setQueueState] = useState<QueueState>({ kind: "loading" });
+  const [pendingActs, setPendingActs] = useState<PendingActs | null>(initialPending);
+  const [openActId, setOpenActId] = useState<string | null>(null);
+  // После действия очередь перечитывается серверным действием (CLAUDE.md, «Запись адреса…»).
+  const reloadQueue = useCallback(async () => {
+    setQueueState((s) => (s.kind === "error" ? { kind: "loading" } : s));
+    try {
+      const [waiting, posted] = await Promise.all([
+        loadStockActsQueue(initial.venueId).then(unwrapAction),
+        loadPostedStockActs(initial.venueId).then(unwrapAction),
+      ]);
+      setQueue(waiting);
+      setPostedActs(posted);
+      const counted = waiting.filter((a) => PENDING_STATUSES.has(a.status));
+      setPendingActs({
+        count: counted.length,
+        oldestAt: counted.map((a) => a.occurredAt).sort()[0] ?? null,
+      });
+      setQueueState({ kind: "ready" });
+    } catch (e) {
+      setQueueState({
+        kind: "error",
+        message: e instanceof Error ? e.message : "Не удалось загрузить акты",
+      });
+    }
+  }, [initial.venueId]);
+  useEffect(() => {
+    // Число для плашки и вкладки дочитываем, если сервер его не отдал.
+    if (canPostActs && (tab === "pending" || pendingActs === null) && queue === null) void reloadQueue();
+  }, [tab, queue, canPostActs, pendingActs, reloadQueue]);
+  const actList = useMemo(() => [...(queue ?? []), ...postedActs], [queue, postedActs]);
+  const openAct = actList.find((a) => a.id === openActId) ?? null;
+  const shownAct = useExitValue(openAct);
+  // «Изменить» из очереди открывает ту же форму, что «Мои акты»; после сохранения — в очередь.
+  const editFromQueue = useRef(false);
+  const actSheet = useStockActSheet({
+    venueId: initial.venueId,
+    onSaved: async () => {
+      if (editFromQueue.current) {
+        editFromQueue.current = false;
+        await reloadQueue();
+        return;
+      }
+      setTab("mine");
+      await reloadMyActs();
+      if (canPostActs) await reloadQueue();
+    },
+  });
+  const openNewAct = () => {
+    editFromQueue.current = false;
+    actSheet.openNew();
+  };
+  /** После действия в карточке: очередь, «Мои акты» (если открывались) и журнал месяца. */
+  const afterActChange = async () => {
+    await Promise.all([
+      reloadQueue(),
+      myActs !== null ? reloadMyActs() : null,
+      loadWriteoffs(initial.venueId)
+        .then(unwrapAction)
+        .then(setData)
+        .catch(() => {}),
+    ]);
+  };
+  const myActsCount = myActs?.filter((a) => actStatusView(a.status) !== null).length;
   const poolOf = useMemo(() => poolView(data), [data]);
   const allRows = useMemo(
     () => writeoffRows(data.documents, poolOf),
@@ -685,119 +802,135 @@ export function WriteoffsClient({
   const sum = writeoffTotal(rows),
     types = [...new Set(allRows.map((r) => r.kind))].sort();
 
+  const createActButton = canCreateActs ? (
+    <Button size="sm" onClick={openNewAct}>
+      <PackageMinus />
+      Оформить списание
+    </Button>
+  ) : null;
+  const journal = tab === "journal";
   const header = (
     <TablePageHeader
       title="Списания"
       count={
-        hasFilters || searching
-          ? `${rows.length} из ${monthRows.length}`
-          : monthRows.length
+        !journal
+          ? undefined
+          : hasFilters || searching
+            ? `${rows.length} из ${monthRows.length}`
+            : monthRows.length
       }
       period={
-        <PeriodStepper
-          previous="Предыдущий месяц"
-          next="Следующий месяц"
-          previousDisabled={month <= MIN_MONTH}
-          nextDisabled={month >= maxMonth}
-          onPrevious={() => changeMonth(shiftMonth(month, -1))}
-          onNext={() => changeMonth(shiftMonth(month, 1))}
-        >
-          <MonthPicker
-            variant="period"
-            prefix=""
-            ariaLabel="Месяц списаний"
-            value={month}
-            min={MIN_MONTH}
-            max={maxMonth}
-            onChange={changeMonth}
-          />
-        </PeriodStepper>
+        journal ? (
+          <PeriodStepper
+            previous="Предыдущий месяц"
+            next="Следующий месяц"
+            previousDisabled={month <= MIN_MONTH}
+            nextDisabled={month >= maxMonth}
+            onPrevious={() => changeMonth(shiftMonth(month, -1))}
+            onNext={() => changeMonth(shiftMonth(month, 1))}
+          >
+            <MonthPicker
+              variant="period"
+              prefix=""
+              ariaLabel="Месяц списаний"
+              value={month}
+              min={MIN_MONTH}
+              max={maxMonth}
+              onChange={changeMonth}
+            />
+          </PeriodStepper>
+        ) : undefined
       }
       actions={
-        <TableControls
-          search={{
-            value: st.search,
-            onChange: (v) => {
-              st.setSearch(v);
-              firstPage();
-            },
-            open: st.searchOpen,
-            onOpenChange: st.setSearchOpen,
-            placeholder: "Акт, товар или сотрудник",
-          }}
-          filters={{
-            active: hasFilters,
-            onClick: () => setFiltersOpen((v) => !v),
-          }}
-          sort={{
-            active: st.sorting.length > 0,
-            content: (
-              <TableSortPicker
-                sorting={st.sorting}
-                onChange={changeSorting}
-                fields={[...sortable]}
-                labels={labels}
-              />
-            ),
-          }}
-          columns={{
-            content: (
-              <TableColumnManager
-                columns={st.columnOrder.flatMap((id) => {
-                  const c = table.getColumn(id);
-                  return c
-                    ? [
-                        {
-                          id,
-                          label: labels[id],
-                          visible: c.getIsVisible(),
-                          canHide: c.getCanHide(),
-                        },
-                      ]
-                    : [];
-                })}
-                onVisibilityChange={(id, v) =>
-                  table.getColumn(id)?.toggleVisibility(v)
-                }
-                onMoveColumn={(a, b) =>
-                  st.setColumnOrder((o) =>
-                    arrayMove(o, o.indexOf(a), o.indexOf(b)),
-                  )
-                }
-                onReset={st.resetColumns}
-              />
-            ),
-          }}
-          exportAction={{
-            label: "Экспорт CSV",
-            onClick: () => void download(),
-            disabled: !rows.length,
-            loading: exporting,
-          }}
-          secondaryActions={
-            <>
-              {canSync && (
-                <TableIconButton
-                  label="Обновить из Quick Resto"
-                  disabled={busy || pending}
-                  onClick={() => void refresh()}
-                >
-                  <RefreshCw className={cn(busy && "animate-spin")} />
-                </TableIconButton>
-              )}
-              {canSettings && (
-                <TableIconButton
-                  label="Настройки списаний"
-                  onClick={() =>
-                    router.push(`/org/venues/${data.venueId}?tab=inventory`)
+        journal ? (
+          <TableControls
+            primaryActions={createActButton}
+            search={{
+              value: st.search,
+              onChange: (v) => {
+                st.setSearch(v);
+                firstPage();
+              },
+              open: st.searchOpen,
+              onOpenChange: st.setSearchOpen,
+              placeholder: "Акт, товар или сотрудник",
+            }}
+            filters={{
+              active: hasFilters,
+              onClick: () => setFiltersOpen((v) => !v),
+            }}
+            sort={{
+              active: st.sorting.length > 0,
+              content: (
+                <TableSortPicker
+                  sorting={st.sorting}
+                  onChange={changeSorting}
+                  fields={[...sortable]}
+                  labels={labels}
+                />
+              ),
+            }}
+            columns={{
+              content: (
+                <TableColumnManager
+                  columns={st.columnOrder.flatMap((id) => {
+                    const c = table.getColumn(id);
+                    return c
+                      ? [
+                          {
+                            id,
+                            label: labels[id],
+                            visible: c.getIsVisible(),
+                            canHide: c.getCanHide(),
+                          },
+                        ]
+                      : [];
+                  })}
+                  onVisibilityChange={(id, v) =>
+                    table.getColumn(id)?.toggleVisibility(v)
                   }
-                >
-                  <Settings />
-                </TableIconButton>
-              )}
-            </>
-          }
-        />
+                  onMoveColumn={(a, b) =>
+                    st.setColumnOrder((o) =>
+                      arrayMove(o, o.indexOf(a), o.indexOf(b)),
+                    )
+                  }
+                  onReset={st.resetColumns}
+                />
+              ),
+            }}
+            exportAction={{
+              label: "Экспорт CSV",
+              onClick: () => void download(),
+              disabled: !rows.length,
+              loading: exporting,
+            }}
+            secondaryActions={
+              <>
+                {canSync && (
+                  <TableIconButton
+                    label="Обновить из Quick Resto"
+                    disabled={busy || pending}
+                    onClick={() => void refresh()}
+                  >
+                    <RefreshCw className={cn(busy && "animate-spin")} />
+                  </TableIconButton>
+                )}
+                {canSettings && (
+                  <TableIconButton
+                    label="Настройки списаний"
+                    onClick={() =>
+                      router.push(`/org/venues/${data.venueId}?tab=inventory`)
+                    }
+                  >
+                    <Settings />
+                  </TableIconButton>
+                )}
+              </>
+            }
+          />
+        ) : (
+          createActButton
+        )
       }
     />
   );
@@ -872,8 +1005,32 @@ export function WriteoffsClient({
       onRetry={reloadDeduction}
     />
   );
+  const pendingDetail = pendingActs
+    ? stockActsOldestDetail(pendingActs.oldestAt, new Date(), data.timezone)
+    : null;
   const notices = (
     <>
+      {canPostActs && pendingActs && pendingActs.count > 0 && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+        >
+          <p>
+            {stockActsTitle(pendingActs.count)}.{pendingDetail ? ` ${pendingDetail}.` : ""}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              setTab("pending");
+              setRowSelection({});
+            }}
+          >
+            Показать
+          </Button>
+        </div>
+      )}
       {deductionStatus?.state === "stale" && deductionLine}
       {unassigned > 0 && (
         <div
@@ -1092,8 +1249,89 @@ export function WriteoffsClient({
     >
       <Breadcrumbs items={[{ label: "Документы" }, { label: "Списания" }]} />
       {header}
-      {conditions}
-      {body}
+      {canCreateActs || canPostActs ? (
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v as WriteoffsTab);
+            setRowSelection({});
+          }}
+          className={tabStyle.tabs}
+        >
+          <TabsRow
+            tabs={
+              <TabsList aria-label="Списания">
+                <TabsTrigger value="journal">Журнал</TabsTrigger>
+                {canPostActs && (
+                  <TabsTrigger value="pending">
+                    Ждут проведения{pendingActs?.count ? ` (${pendingActs.count})` : ""}
+                  </TabsTrigger>
+                )}
+                {canCreateActs && (
+                  <TabsTrigger value="mine">
+                    Мои акты{myActsCount ? ` (${myActsCount})` : ""}
+                  </TabsTrigger>
+                )}
+              </TabsList>
+            }
+          />
+          <TabsContent value="journal" className="!mt-0 space-y-4">
+            {conditions}
+            {body}
+          </TabsContent>
+          {canPostActs && (
+            <TabsContent value="pending" className="!mt-0">
+              <ActsQueue
+                acts={queue ?? []}
+                posted={postedActs}
+                state={queue === null && queueState.kind === "ready" ? { kind: "loading" } : queueState}
+                timezone={data.timezone}
+                onRetryLoad={() => void reloadQueue()}
+                onOpen={(card) => setOpenActId(card.id)}
+              />
+            </TabsContent>
+          )}
+          {canCreateActs && (
+            <TabsContent value="mine" className="!mt-0">
+              <MyActs
+                acts={myActs ?? []}
+                state={myActs === null && myActsState.kind === "ready" ? { kind: "loading" } : myActsState}
+                onRetryLoad={() => void reloadMyActs()}
+                onEdit={(card) => {
+                  editFromQueue.current = false;
+                  actSheet.openEdit(card);
+                }}
+                onChanged={async () => {
+                  // Свой акт ответственного стоит и в очереди: её число тоже меняется.
+                  await Promise.all([reloadMyActs(), canPostActs ? reloadQueue() : null]);
+                }}
+              />
+            </TabsContent>
+          )}
+        </Tabs>
+      ) : (
+        <>
+          {conditions}
+          {body}
+        </>
+      )}
+      {actSheet.sheet}
+      {shownAct && (
+        <ActCard
+          key={shownAct.id}
+          open={!!openAct}
+          card={openAct ?? shownAct}
+          targets={data.targets}
+          canAssign={canAssign}
+          timezone={data.timezone}
+          onClose={() => setOpenActId(null)}
+          onEdit={(card) => {
+            editFromQueue.current = true;
+            actSheet.openEdit(card);
+          }}
+          onChanged={afterActChange}
+        />
+      )}
       {shownDetail && (
         <WriteoffDrawer
           key={shownDetail.id}

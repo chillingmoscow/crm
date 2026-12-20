@@ -6,8 +6,14 @@ import { countInbox } from "@/lib/finance/recurring";
 import { formatDayMonth, formatDayMonthTime } from "@/lib/format/date";
 import { getNomenclatureSyncState } from "@/lib/inventory/nomenclature-sync";
 import { dayWindow } from "@/lib/sales/time";
+import { fetchAllRows } from "@/lib/supabase/fetch-all";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { attendanceSourceAtDate } from "@/lib/payroll/attendance";
+import type { AttendanceRule, RoleMarkRule } from "@/lib/payroll/types";
+import { checkInStaffPins, PIN_SHIFT_WINDOW_DAYS, peopleWithoutPin, type PinEmployee, type PinStaffRow } from "@/lib/people/pin";
+import { pickShiftlessMarks, shiftlessMarksText, type ShiftlessMarkRow } from "./shiftless-marks";
 
 import {
   ATTENTION_KINDS,
@@ -17,9 +23,16 @@ import {
   financeInboxTitle,
   inventoryActsTitle,
   inventoryReviewDetail,
+  medicalBooksDetail,
+  medicalBooksTitle,
+  type MedicalBooksSummary,
+  namesPreview,
   nextDaysText,
   payoutName,
   peopleDative,
+  stationPinsTitle,
+  stockActsOldestDetail,
+  stockActsTitle,
   unassignedShiftsTitle,
   type AttentionItem,
   type AttentionKind,
@@ -45,10 +58,27 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   finance_inbox: (can) => can("finance.view_transactions") && can("finance.create_transaction"),
   unassigned_shifts: (can) => can("schedule.view_all"),
   attendance: (can) => can("payroll.view"),
+  // Те же, кто открывает «Сверку отметок»; решать там — с правом проверки выходов.
+  shiftless_marks: (can) => can("payroll.view"),
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
+  // Акты из Sheerly ждут того, кто их проводит; очередь — на «Списаниях» (они за `inventory.view_results`).
+  stock_acts: (can) => can("stock.post_acts") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),
+  // Состояние медкнижки база отдаёт с правом настройки зарплаты; кнопка — в список сотрудников.
+  medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
+  // ПИН выдают в карточке сотрудника — с тем же правом, с каким его там видно.
+  station_pins: (can) => can("people.edit_staff"),
+};
+
+type MedicalRow = {
+  name: string;
+  roles: { requires_medical_book: boolean } | null;
+  payroll_automation_people:
+    | { medical_state: "missing" | "present"; valid_until: string | null }
+    | { medical_state: "missing" | "present"; valid_until: string | null }[]
+    | null;
 };
 
 const SOURCES: Record<AttentionKind, Source> = {
@@ -120,7 +150,8 @@ const SOURCES: Record<AttentionKind, Source> = {
     const month = ctx.businessDay.slice(0, 7);
     // В начале месяца прошлый ещё может быть не закрыт — смотрим и его.
     const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
-    const result = await loadAttendanceAttention([previous, month]);
+    // Отметки станции без смены — отдельный пункт «Отметка без смены», здесь их не считаем.
+    const result = await loadAttendanceAttention([previous, month], { home: true });
     if (!result.ok) throw new Error(result.error);
     const due = result.data.filter((m) => m.count > 0);
     const count = due.reduce((sum, m) => sum + m.count, 0);
@@ -130,8 +161,60 @@ const SOURCES: Record<AttentionKind, Source> = {
       count,
       tone: "warning",
       title: attendanceTitle(count),
-      detail: "Нет отметки Quick Resto или она расходится с графиком",
+      detail: "Нет отметки прихода или она расходится с графиком",
       href: `/schedule/attendance?month=${due[0].month}`,
+      action: "Проверить",
+    };
+  },
+
+  // Отметка прихода на рабочей станции без смены в графике: день не оплачивается, пока
+  // управляющий не поставит смену или не исключит отметку. Строки табеля, а не сами отметки:
+  // смену, поставленную позже, привязывает к отметке только пересчёт дня (shiftless-marks.ts).
+  shiftless_marks: async (ctx) => {
+    const db = asLooseDb(await createClient());
+    const month = ctx.businessDay.slice(0, 7);
+    // В начале месяца прошлый ещё может быть не закрыт — смотрим и его (как «Сверка отметок»).
+    const previous = addDaysIso(`${month}-01`, -1).slice(0, 7);
+    const [rows, periods] = await Promise.all([
+      fetchAllRows<ShiftlessMarkRow>(() =>
+        db
+          .from<ShiftlessMarkRow[]>("payroll_attendance")
+          .select("business_date,starts_at,employee_id,shift_id,status,source,reviewed_by")
+          .eq("venue_id", ctx.venueId)
+          .eq("source", "workstation")
+          .eq("status", "unplanned")
+          .is("shift_id", null)
+          .is("reviewed_by", null)
+          .gte("business_date", `${previous}-01`)
+          .lte("business_date", ctx.businessDay),
+      ),
+      db
+        .from<{ month: string; status: string }[]>("payroll_periods")
+        .select("month,status")
+        .eq("venue_id", ctx.venueId)
+        .in("month", [`${previous}-01`, `${month}-01`]),
+    ]);
+    if (periods.error) throw new Error(periods.error.message);
+    if (!rows.length) return null;
+    const ids = [...new Set(rows.flatMap((r) => (r.employee_id ? [r.employee_id] : [])))];
+    const people = ids.length
+      ? await db.from<{ id: string; name: string }[]>("payroll_employees").select("id,name").in("id", ids)
+      : { data: [], error: null };
+    if (people.error) throw new Error(people.error.message);
+    const marks = pickShiftlessMarks(rows, new Map((people.data ?? []).map((p) => [p.id, p.name])), {
+      closedMonths: new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7))),
+      businessDay: ctx.businessDay,
+    });
+    const text = shiftlessMarksText(marks, ctx.businessDay, ctx.timezone);
+    if (!text) return null;
+    const days = [...new Set(marks.map((m) => m.date))];
+    return {
+      kind: "shiftless_marks",
+      count: marks.length,
+      tone: "warning",
+      title: text.title,
+      detail: text.detail,
+      href: days.length === 1 ? `/schedule/attendance?date=${days[0]}` : `/schedule/attendance?month=${marks[0].date.slice(0, 7)}`,
       action: "Проверить",
     };
   },
@@ -180,6 +263,152 @@ const SOURCES: Record<AttentionKind, Source> = {
       detail: inventoryReviewDetail(ready, count),
       href: "/documents/inventory",
       action: "Открыть",
+    };
+  },
+
+  // Списания и приготовления, оформленные сотрудниками в Sheerly и ждущие проведения
+  // (и застрявшие в отправке в Quick Resto). Число и самый старый считает база.
+  stock_acts: async (ctx) => {
+    const db = asLooseDb(await createClient());
+    const { data, error } = await db.rpc("stock_acts_pending", { p_venue: ctx.venueId });
+    if (error) throw new Error(error.message);
+    const r = (data ?? {}) as { count?: number; oldestAt?: string | null };
+    const count = Number(r.count ?? 0);
+    if (!count) return null;
+    return {
+      kind: "stock_acts",
+      count,
+      tone: "warning",
+      title: stockActsTitle(count),
+      detail: stockActsOldestDetail(r.oldestAt ?? null, new Date(), ctx.timezone),
+      href: "/documents/writeoffs?tab=pending",
+      action: "Провести",
+    };
+  },
+
+  // Медкнижка нужна по должности; штраф за непредоставленную и просроченную
+  // большой, поэтому они в очереди, пока их не исправят в карточке.
+  medical_books: async (ctx) => {
+    const db = asLooseDb(await createClient());
+    const rows = await fetchAllRows<MedicalRow>(() =>
+      db
+        .from<MedicalRow[]>("payroll_employees")
+        .select("name, roles(requires_medical_book), payroll_automation_people(medical_state, valid_until)")
+        .eq("account_id", ctx.accountId)
+        .eq("venue_id", ctx.venueId)
+        .eq("active", true),
+    );
+    const soonUntil = addDaysIso(ctx.calendarDay, 30);
+    const summary: MedicalBooksSummary = { missing: [], expired: [], soon: [] };
+    for (const row of rows) {
+      if (!row.roles?.requires_medical_book) continue;
+      const person = Array.isArray(row.payroll_automation_people)
+        ? row.payroll_automation_people[0]
+        : row.payroll_automation_people;
+      if ((person?.medical_state ?? "missing") === "missing") summary.missing.push(row.name);
+      else if (person?.valid_until && person.valid_until < ctx.calendarDay) summary.expired.push(row.name);
+      else if (person?.valid_until && person.valid_until <= soonUntil) summary.soon.push(row.name);
+    }
+    for (const list of Object.values(summary)) list.sort((a, b) => a.localeCompare(b, "ru"));
+    const count = summary.missing.length + summary.expired.length + summary.soon.length;
+    if (!count) return null;
+    return {
+      kind: "medical_books",
+      count,
+      tone: summary.missing.length || summary.expired.length ? "danger" : "warning",
+      title: medicalBooksTitle(summary),
+      detail: medicalBooksDetail(summary),
+      href: "/people/staff",
+      action: "Открыть",
+    };
+  },
+
+  // ПИН нужен каждому, кто отмечает приход (на станции или в кассе): действующие сотрудники
+  // зарплаты, кроме тех, кто «не участвует» в учёте, считается по графику или в должности,
+  // которая не выходит на смены (`schedule_hidden_roles`) и смен ±14 дней не имеет. ПИН не из 4
+  // цифр — то же, что нет ПИНа. Читает сервер: в пункт попадают только имена, без ПИНов.
+  station_pins: async (ctx) => {
+    const db = asLooseDb(createAdminClient());
+    const shiftsFrom = new Date(dayWindow(addDaysIso(ctx.businessDay, -PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).start).toISOString();
+    const shiftsTo = new Date(dayWindow(addDaysIso(ctx.businessDay, PIN_SHIFT_WINDOW_DAYS), ctx.timezone, ctx.dayStartHour).end).toISOString();
+    const [employees, staff, rules, settings, hidden, shifts, roleMarks] = await Promise.all([
+      fetchAllRows<PinEmployee>(() =>
+        db
+          .from<PinEmployee[]>("payroll_employees")
+          .select("id,name,casual,local_user_id,quickresto_pin")
+          .eq("account_id", ctx.accountId)
+          .eq("venue_id", ctx.venueId)
+          .eq("active", true),
+      ),
+      fetchAllRows<PinStaffRow>(() =>
+        db
+          .from<PinStaffRow[]>("user_venue_roles")
+          .select("user_id,terminal_pin,role_id")
+          .eq("venue_id", ctx.venueId)
+          .eq("status", "active")
+          .is("fired_at", null),
+      ),
+      fetchAllRows<AttendanceRule>(() =>
+        db
+          .from<AttendanceRule[]>("payroll_attendance_rules")
+          .select("id,employee_id,source,valid_from,reason,created_by,created_at")
+          .eq("venue_id", ctx.venueId),
+      ),
+      db
+        .from<{ station_marks_from: string | null; role_marks_from: string | null }>("payroll_settings")
+        .select("station_marks_from,role_marks_from")
+        .eq("venue_id", ctx.venueId)
+        .maybeSingle(),
+      // Должности, которые не выходят на смены («Выходит на смены» выключен в карточке должности).
+      db.from<{ role_id: string }[]>("schedule_hidden_roles").select("role_id").eq("venue_id", ctx.venueId),
+      // Кому всё же ставят смены (±14 дней) — ПИН нужен и в такой должности.
+      fetchAllRows<{ user_id: string }>(() =>
+        db
+          .from<{ user_id: string }[]>("schedule_shifts")
+          .select("user_id")
+          .eq("venue_id", ctx.venueId)
+          .eq("published", true)
+          .not("user_id", "is", null)
+          .gte("starts_at", shiftsFrom)
+          .lt("starts_at", shiftsTo),
+      ),
+      // Должности, которые не отмечают приход: их сотрудники по умолчанию «по графику», ПИН не нужен.
+      db.rpc("payroll_role_mark_rules", { p_venue: ctx.venueId }) as unknown as Promise<{
+        data: RoleMarkRule[] | null;
+        error: { message: string } | null;
+      }>,
+    ]);
+    if (roleMarks.error) throw new Error(roleMarks.error.message);
+    if (settings.error) throw new Error(settings.error.message);
+    if (hidden.error) throw new Error(hidden.error.message);
+    const staffPins = checkInStaffPins(
+      staff,
+      new Set((hidden.data ?? []).map((r) => r.role_id)),
+      new Set(shifts.map((r) => r.user_id)),
+    );
+    // ПИН подменного меняют на его странице в «Зарплате» — без доступа к ней подменных не
+    // показываем: пункт звал бы туда, где их не исправить.
+    const canEditCasualPins = ctx.permissions.has("payroll.view");
+    const names = peopleWithoutPin({
+      employees: canEditCasualPins ? employees : employees.filter((e) => !e.casual),
+      staffPins,
+      marks: (id) => {
+        const source = attendanceSourceAtDate(rules, id, ctx.businessDay, settings.data?.station_marks_from, {
+          rules: roleMarks.data ?? [],
+          from: settings.data?.role_marks_from,
+        });
+        return source !== "excluded" && source !== "schedule";
+      },
+    });
+    if (!names.length) return null;
+    return {
+      kind: "station_pins",
+      count: names.length,
+      tone: "warning",
+      title: stationPinsTitle(names.length),
+      detail: namesPreview(names),
+      href: "/people/staff",
+      action: "Выдать",
     };
   },
 

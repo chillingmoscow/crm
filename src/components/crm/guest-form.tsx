@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { AtSign, Car, Heart, Mail, MessageCircle, Phone, Plus, Send, X } from "lucide-react";
 import { MultiOptionPicker } from "@/components/shared/multi-option-picker";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import {
   type ContactKind,
 } from "@/lib/guests/options";
 import { cn } from "@/lib/utils";
-import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
+import { GAMES_MAX, GAME_MAX_LENGTH, type GuestEditable, type GuestLogin } from "@/lib/guests/types";
 
 /**
  * Форма карточки гостя по разделам: «Основное» (фото, имя, фамилия, пол, день
@@ -28,7 +28,8 @@ import type { GuestEditable, GuestLogin } from "@/lib/guests/types";
  * «Добавить» со списком видов: телефон с маской, Telegram, WhatsApp, Instagram, почта;
  * сердечко — предпочтительный способ связи), «Автомобили» (номера для пропуска), «О госте» (варианты из базы гостей в
  * Notion; свободных заметок в форме нет — их ведут «Заметки сотрудников»), «Отметки» (постоянный, Face ID), «Исключения из правил» (только
- * владелец). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
+ * владелец), «Игры» (настольные и PlayStation; на странице гостя — во вкладке
+ * «Предпочтения»). Отношение к алкоголю, привычки по чекам и кальянные предпочтения сюда не
  * входят: их дадут анализ чеков Quick Resto и Telegram-бот.
  */
 
@@ -65,17 +66,19 @@ function birthdayIso(d: Draft): string {
 type SetDraft = (fn: (d: Draft) => Draft) => void;
 const NONE = "__none";
 
-function Field({ label, hint, error, id, children }: {
+function Field({ label, hint, error, id, className, children }: {
   label: string;
   hint?: string;
   /** Ошибка у поля — красной строкой вместо подсказки. */
   error?: string | null;
   /** id поля ввода: подпись становится `<label htmlFor>`. */
   id?: string;
+  /** Место в сетке раздела (например, на две строки). */
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2 text-sm">
+    <div className={cn("flex min-w-0 flex-col gap-2 text-sm", className)}>
       {id ? <label htmlFor={id} className="font-medium">{label}</label> : <span className="font-medium">{label}</span>}
       {children}
       {error ? (
@@ -85,6 +88,42 @@ function Field({ label, hint, error, id, children }: {
       )}
     </div>
   );
+}
+
+/**
+ * Многострочное поле, которое растёт по тексту (без прокрутки внутри) и занимает свободную
+ * высоту своей ячейки: в анкете на странице «Место работы» стоит рядом с «Типом личности» и
+ * «Хобби» на две строки сетки. Высота по тексту — `min-height`, остальное добирает `flex-1`.
+ */
+function fitTextarea(el: HTMLTextAreaElement | null) {
+  // Скрытая вкладка: мерить нечего — посчитаем, когда поле покажется (ResizeObserver ниже).
+  if (!el || el.offsetWidth === 0) return;
+  // Мерим высоту текста без растяжения ячейкой: на миг — нулевая высота без flex-grow.
+  el.style.minHeight = "";
+  el.style.flexGrow = "0";
+  el.style.height = "0px";
+  const height = el.scrollHeight + el.offsetHeight - el.clientHeight;
+  el.style.height = "";
+  el.style.flexGrow = "";
+  el.style.minHeight = `${height}px`;
+}
+function GrowingTextarea({ className, value, ...props }: ComponentPropsWithoutRef<typeof Textarea>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => fitTextarea(ref.current), [value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // Ширина меняет перенос строк — высоту по тексту считаем заново (только при смене ширины).
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitTextarea(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return <Textarea {...props} ref={ref} value={value} rows={2} className={cn("min-h-[80px] flex-1", className)} />;
 }
 
 /** Один вариант из списка; «—» — не указано. Старое значение не из списка остаётся в списке. */
@@ -128,6 +167,42 @@ function ManyOf({ label, value, options, onChange, disabled, hint }: {
         onChange={(ids) => onChange(all.filter((o) => ids.includes(o)))}
         disabled={disabled}
         placeholder="Не указано"
+        display="chips"
+      />
+    </Field>
+  );
+}
+
+/** Подсказки для игр — значения, которые уже записаны у гостей аккаунта. */
+export type GuestGameSuggestions = { boardGames: string[]; consoleGames: string[] };
+
+/**
+ * Список игр: варианты из базы гостей и свои — набранный текст, которого нет в
+ * списке, добавляется строкой «Добавить «…»». Не больше 50 игр по 100 знаков (как
+ * проверяет база); если записано больше, лишние можно только снять. Выбранное — в
+ * порядке записи (как при чтении), варианты в списке — по алфавиту.
+ */
+function Games({ label, value, suggestions, onChange }: {
+  label: string;
+  value: string[] | undefined;
+  suggestions: string[];
+  onChange: (v: string[]) => void;
+}) {
+  const selected = value ?? [];
+  const all = [...new Set([...suggestions, ...selected])].sort((a, b) => a.localeCompare(b, "ru"));
+  return (
+    <Field label={label} hint={selected.length >= GAMES_MAX ? `Не больше ${GAMES_MAX} игр` : undefined}>
+      <MultiOptionPicker
+        label={label}
+        options={all.map((o) => ({ id: o, label: o }))}
+        selectedIds={selected}
+        onChange={onChange}
+        onCreate={(v) => onChange([...selected, v])}
+        createMaxLength={GAME_MAX_LENGTH}
+        max={GAMES_MAX}
+        keepOrder
+        placeholder="Не указано"
+        searchPlaceholder="Найти или добавить"
         display="chips"
       />
     </Field>
@@ -429,11 +504,11 @@ function Cars({ draft, setDraft }: { draft: Draft; setDraft: SetDraft }) {
   );
 }
 
-/** Разделы формы. Страница гостя раскладывает их по вкладкам: «Основное» и «Предпочтения». */
-export type GuestFormSection = "main" | "contacts" | "cars" | "about" | "marks" | "benefits";
+/** Разделы формы. Страница гостя раскладывает их по вкладкам: «Основное», «О госте», «Предпочтения» (игры). */
+export type GuestFormSection = "main" | "contacts" | "cars" | "about" | "marks" | "benefits" | "games";
 const ALL_SECTIONS: GuestFormSection[] = ["main", "contacts", "cars", "about", "marks", "benefits"];
 
-export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer", sections = ALL_SECTIONS }: {
+export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvalidChange, layout = "drawer", sections = ALL_SECTIONS, gameSuggestions }: {
   draft: Draft;
   setDraft: SetDraft;
   isNew: boolean;
@@ -445,8 +520,10 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
   onInvalidChange: (invalid: boolean) => void;
   /** `page` — разделы карточками на странице гостя; `drawer` — в боковой панели. */
   layout?: "drawer" | "page";
-  /** Какие разделы показать (по умолчанию все, по порядку). */
+  /** Какие разделы показать (по умолчанию все, кроме «Игр»: они только на странице гостя). */
   sections?: GuestFormSection[];
+  /** Подсказки для раздела «Игры»; пока не загрузились — только уже выбранные. */
+  gameSuggestions?: GuestGameSuggestions;
 }) {
   const show = (x: GuestFormSection) => sections.includes(x);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
@@ -504,13 +581,15 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
       {show("about") && (
       <Section title={layout === "page" ? "Анкета" : "О госте"}>
         <Cols>
+          {/* Сначала поля-списки, затем «Тип личности» и «Хобби» (растут чипами), а справа от
+              них — «Место работы» на две строки сетки: длинный текст виден целиком. */}
           <OneOf label="Общительность" value={draft.sociability} options={GUEST_SOCIABILITY} onChange={(v) => set("sociability", v)} />
-          <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
-          <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
-          <Field label="Место работы" id="guest-work">
-            <Input id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
-          </Field>
           <OneOf label="Перемещения" value={draft.mobility} options={GUEST_MOBILITY} onChange={(v) => set("mobility", v)} />
+          <ManyOf label="Тип личности" value={draft.personality} options={GUEST_PERSONALITY} onChange={(v) => set("personality", v)} />
+          <Field label="Место работы" id="guest-work" className="sm:row-span-2">
+            <GrowingTextarea id="guest-work" value={draft.work ?? ""} maxLength={4000} onChange={(e) => set("work", e.target.value || null)} />
+          </Field>
+          <ManyOf label="Хобби" value={draft.hobbies} options={GUEST_HOBBIES} onChange={(v) => set("hobbies", v)} />
         </Cols>
       </Section>
       )}
@@ -539,6 +618,14 @@ export function GuestForm({ draft, setDraft, isNew, canBenefits, photo, onInvali
             disabled={!canBenefits}
             hint={canBenefits ? undefined : "Меняет только владелец"}
           />
+        </Section>
+      )}
+      {show("games") && (
+        <Section title="Игры" description="Во что гость играет: выберите из списка или добавьте свой вариант">
+          <Cols>
+            <Games label="Настольные игры" value={draft.boardGames} suggestions={gameSuggestions?.boardGames ?? []} onChange={(v) => set("boardGames", v)} />
+            <Games label="Игры PlayStation" value={draft.consoleGames} suggestions={gameSuggestions?.consoleGames ?? []} onChange={(v) => set("consoleGames", v)} />
+          </Cols>
         </Section>
       )}
     </SectionLayout.Provider>

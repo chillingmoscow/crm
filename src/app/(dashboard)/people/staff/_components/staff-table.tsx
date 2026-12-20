@@ -84,7 +84,7 @@ const activeDefinitions: StaffColumn[] = [
     min: 156,
     visible: true,
   },
-  { id: "pin", label: "PIN кассы", size: 132, min: 112, visible: true },
+  { id: "pin", label: "ПИН", size: 132, min: 112, visible: true },
   {
     id: "employment_date",
     label: "Трудоустройство",

@@ -23,11 +23,18 @@ export type ReservationHistoryItem = {
   at: string;
 };
 
+/** Курсор порции истории: время и id последнего (самого старого) события порции. */
+export type ReservationHistoryCursor = { at: string; id: string };
+
+/** Порция истории резерва: события от новых к старым и курсор следующей (null — больше нет). */
+export type ReservationHistoryPage = { items: ReservationHistoryItem[]; more: ReservationHistoryCursor | null };
+
 const gender = (g: string | null | undefined): ActorGender => (g === "male" || g === "female" ? g : null);
 
 /**
- * История резерва по порядку — от создания к последнему изменению: так её читают как
- * рассказ («кто принял резерв, кто пересадил»). Фразы — те же, что в общем журнале.
+ * История резерва от новых событий к старым: последнее изменение сверху, ранние
+ * подгружаются «Показать ещё» (у долгого резерва журнал длинный). Фразы — те же, что
+ * в общем журнале.
  */
 export function reservationHistory(rows: ReservationLogRow[]): ReservationHistoryItem[] {
   return rows
@@ -44,5 +51,5 @@ export function reservationHistory(rows: ReservationLogRow[]): ReservationHistor
         at: r.created_at,
       };
     })
-    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
+    .sort((a, b) => (a.at > b.at ? -1 : a.at < b.at ? 1 : a.id > b.id ? -1 : 1));
 }

@@ -84,7 +84,7 @@ const name = (v: unknown, max = 300) =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
 const id = (v: unknown) =>
   Number.isSafeInteger(v) && Number(v) > 0 ? Number(v) : null;
-const same = (v: string) =>
+export const same = (v: string) =>
   v.normalize("NFKC").trim().toLocaleLowerCase("ru-RU");
 export function validateWriteoffRules(r: WriteoffRules) {
   if (

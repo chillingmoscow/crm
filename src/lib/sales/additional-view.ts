@@ -253,10 +253,27 @@ export function additionalValue(r: AdditionalRow, key: string): number | null {
     return r.metrics[key as Exclude<keyof AdditionalRowMetrics, "quantities">];
   return r.metrics.quantities[key] ?? null;
 }
-export function additionalTotal(rows: AdditionalRow[], key: string) {
-  const known = rows.flatMap((r) =>
-    additionalValue(r, key) === null ? [] : [additionalValue(r, key)!],
-  );
+/**
+ * Значение дня по одному показателю или сумма нескольких (ряд графика,
+ * собранный из нескольких строк правил); `null` — ни у одного нет данных.
+ */
+export function additionalValueOf(
+  r: AdditionalRow,
+  key: string | readonly string[],
+): number | null {
+  if (typeof key === "string") return additionalValue(r, key);
+  let sum: number | null = null;
+  for (const k of key) {
+    const v = additionalValue(r, k);
+    if (v !== null) sum = (sum ?? 0) + v;
+  }
+  return sum === null ? null : Math.round(sum * 1e8) / 1e8;
+}
+export function additionalTotal(rows: AdditionalRow[], key: string | readonly string[]) {
+  const known = rows.flatMap((r) => {
+    const v = additionalValueOf(r, key);
+    return v === null ? [] : [v];
+  });
   return {
     value: known.length
       ? Math.round(known.reduce((a, b) => a + b, 0) * 100) / 100
@@ -291,4 +308,104 @@ export function additionalNeedsRefresh(
   return reports.some(
     (r) => r.business_date.startsWith(month.slice(0, 7)) && r.state !== "ready",
   );
+}
+
+/** Месяц «YYYY-MM», сдвинутый на `n` месяцев. */
+function shiftMonth(month: string, n: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+export type MonthlyTrendPoint = {
+  month: string;
+  value: number | null;
+  /** Тот же месяц год назад, по тем же числам; null — данных год назад нет. */
+  yearAgo: number | null;
+  /** Пояснение к сравнению: «по 29-е», «год назад — 15 дн. с данными». */
+  yearAgoNote: string | null;
+};
+
+/**
+ * Показатель по месяцам со сравнением с тем же месяцем год назад.
+ * `sum` — сумма за месяц (прибавка, выручка), `avg` — среднее за день с
+ * данными (количества, баллы). Месяц, в котором данные кончаются раньше
+ * последнего числа (идущий), сравнивается с прошлым годом по то же число:
+ * иначе неполный ноябрь сравнивался бы с полным.
+ */
+export function monthlyTrend(
+  rows: AdditionalRow[],
+  /** Показатель или несколько, сложенных в один ряд (`trendGroups`). */
+  key: string | readonly string[],
+  mode: "sum" | "avg",
+): MonthlyTrendPoint[] {
+  const byMonth = new Map<string, AdditionalRow[]>();
+  for (const r of rows) {
+    const m = r.date.slice(0, 7);
+    const list = byMonth.get(m);
+    if (list) list.push(r);
+    else byMonth.set(m, [r]);
+  }
+  const measure = (list: AdditionalRow[]) => {
+    const sum = additionalTotal(list, key);
+    if (sum.value === null) return { value: null, known: 0 };
+    return {
+      value: mode === "sum" ? sum.value : Math.round((sum.value / sum.known) * 100) / 100,
+      known: sum.known,
+    };
+  };
+  return [...byMonth.keys()].sort().map((month) => {
+    const list = byMonth.get(month)!;
+    const current = measure(list);
+    const withData = list.filter((r) => additionalValueOf(r, key) !== null).map((r) => r.date).sort();
+    const lastDay = withData.at(-1)?.slice(8, 10) ?? null;
+    const prevMonth = shiftMonth(month, -12);
+    const [py, pm] = prevMonth.split("-").map(Number);
+    const prevLength = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+    const cutoff = lastDay === null ? null : Math.min(Number(lastDay), prevLength);
+    const prevList = (byMonth.get(prevMonth) ?? []).filter(
+      (r) => cutoff === null || Number(r.date.slice(8, 10)) <= cutoff,
+    );
+    const prev = current.value === null ? { value: null, known: 0 } : measure(prevList);
+    const notes: string[] = [];
+    if (prev.value !== null && cutoff !== null && cutoff < prevLength) notes.push(`по ${cutoff}-е`);
+    if (prev.value !== null && mode === "sum" && cutoff !== null && prev.known < Math.min(current.known, cutoff))
+      notes.push(`год назад — ${prev.known} дн. с данными`);
+    return {
+      month,
+      value: current.value,
+      yearAgo: prev.value,
+      yearAgoNote: notes.length ? notes.join(", ") : null,
+    };
+  });
+}
+
+export type TrendGroup = { id: string; label: string; keys: string[] };
+const branchName = (name: string) =>
+  name.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+
+/**
+ * Ряды количества для графика по месяцам — без дублей прежнего учёта и
+ * расчёта по чекам. Строка правил, чья ветка номенклатуры входит в
+ * категорию прежнего учёта («Лимонад (бокал)» → «Лимонады, бокалы»,
+ * «Виски» → «Крепкий алкоголь»), складывается в эту категорию: один ряд с
+ * историей до и после перехода. Название — категории: оно общее для обеих
+ * эпох. Строки без такой категории — отдельными рядами.
+ */
+export function trendGroups(
+  legacy: readonly { id: string; label: string; branches: readonly string[] }[],
+  upsell: readonly { id: string; names: readonly string[]; label: string }[],
+): TrendGroup[] {
+  const groups = legacy.map((g) => ({
+    group: { id: g.id, label: g.label, keys: [g.id] } as TrendGroup,
+    branches: new Set(g.branches.map(branchName)),
+  }));
+  const own: TrendGroup[] = [];
+  for (const u of upsell) {
+    const names = u.names.map(branchName);
+    const home = groups.find((g) => names.some((n) => g.branches.has(n)));
+    if (home) home.group.keys.push(u.id);
+    else own.push({ id: u.id, label: u.label, keys: [u.id] });
+  }
+  return [...groups.map((g) => g.group), ...own];
 }

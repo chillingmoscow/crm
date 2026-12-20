@@ -15,6 +15,6 @@ export const config = {
     // fetched WITHOUT auth cookies (the manifest <link> and iOS «Add to Home
     // Screen» fetch anonymously), so routing them through the session
     // middleware 307-redirects them to /login and breaks Web Push / PWA install.
-    "/((?!_next/static|_next/image|favicon.ico|api/|sw.js|manifest.webmanifest|apple-icon|.*\\.(?:svg|png|jpg|jpeg|gif|webp|html)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/|sw.js|manifest.webmanifest|apple-icon|.*\\.(?:svg|png|jpg|jpeg|gif|webp|mp4|html)$).*)",
   ],
 };

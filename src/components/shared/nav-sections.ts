@@ -419,3 +419,17 @@ export function navSectionVisible(
   }
   return false;
 }
+
+/**
+ * Активен ли пункт раздела на этой странице. Пункт, чей адрес вложен в адрес
+ * другого (вложенный раздел под общим), забирает подсветку себе: у «Гостей» она
+ * гаснет на его страницах.
+ */
+export function isNavItemActive(items: readonly NavItem[], item: NavItem, pathname: string): boolean {
+  if (item.exact) return pathname === item.href;
+  if (!pathname.startsWith(item.href)) return false;
+  return !items.some(
+    (other) =>
+      other !== item && !other.exact && other.href.startsWith(`${item.href}/`) && pathname.startsWith(other.href),
+  );
+}

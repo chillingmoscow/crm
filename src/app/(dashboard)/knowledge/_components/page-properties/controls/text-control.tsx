@@ -37,7 +37,7 @@ export function TextValueControl({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder="—"
-        className="w-full bg-transparent text-[13px] outline-none truncate
+        className="w-full bg-transparent text-base sm:text-[13px] outline-none truncate
                    leading-snug placeholder:text-muted-foreground/50
                    border-0 p-0"
       />
@@ -52,7 +52,7 @@ export function TextValueControl({
       onChange={(e) => onChange(e.target.value)}
       onInput={resize}
       placeholder="—"
-      className="w-full bg-transparent text-[13px] outline-none resize-none overflow-hidden
+      className="w-full bg-transparent text-base sm:text-[13px] outline-none resize-none overflow-hidden
                  leading-snug placeholder:text-muted-foreground/50
                  border-0 p-0"
     />

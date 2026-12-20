@@ -243,6 +243,35 @@ do $import$ declare p jsonb;r jsonb;old public.sales_additional_archive;n intege
  select ${fingerprint} into after_hash;if before_hash is distinct from after_hash then raise exception 'Financial/sales data changed';end if;
  raise notice 'Imported % snapshots; salary, transactions and balances unchanged',n;
 end $import$;
+-- Архив в интерфейсе не показывается (422): дни без отчёта с показателями
+-- переносятся в обычные отчёты допродаж с пометкой imported_from=glide.
+-- Дни, у которых отчёт с показателями уже есть, не трогаются.
+with latest as (
+ select distinct on (a.business_date, a.kind) a.* from public.sales_additional_archive a
+  where a.venue_id=${v} order by a.business_date, a.kind, a.captured_at desc, a.id desc
+)
+insert into public.sales_additional_reports(account_id,venue_id,business_date,kind,request,state,metrics,period_start,period_end,synced_at,attempts,next_retry_at)
+select a.account_id,a.venue_id,a.business_date,a.kind,
+ jsonb_build_object('imported_from','glide','archive_id',a.id,'captured_at',a.captured_at,'rule_id',r.id,'rules',r.config,'timezone',tz.timezone,'hour',tz.hour,
+  'start',(extract(epoch from ((a.business_date+make_time(tz.hour,0,0)) at time zone tz.timezone))*1000)::bigint,
+  'end',(extract(epoch from (((a.business_date+1)+make_time(tz.hour,0,0)) at time zone tz.timezone))*1000)::bigint-1),
+ 'ready',a.metrics,
+ (a.business_date+make_time(tz.hour,0,0)) at time zone tz.timezone,
+ ((a.business_date+1)+make_time(tz.hour,0,0)) at time zone tz.timezone - interval '1 millisecond',
+ a.captured_at,0,now()
+from latest a
+cross join lateral (select coalesce(s.timezone,'Europe/Moscow') as timezone, coalesce(s.day_start_hour,9) as hour from (select 1) one left join public.sales_settings s on s.venue_id=a.venue_id) tz
+cross join lateral (select x.id,x.config from public.sales_additional_rules x where x.venue_id=a.venue_id
+ order by (x.valid_from<=a.business_date) desc, case when x.valid_from<=a.business_date then x.valid_from end desc nulls last, x.valid_from, x.created_at desc, x.id desc limit 1) r
+on conflict (venue_id,business_date,kind) do update
+ set request=excluded.request,state='ready',metrics=excluded.metrics,period_start=excluded.period_start,period_end=excluded.period_end,synced_at=excluded.synced_at,
+     last_error=null,attempts=0,lease_token=null,claimed_at=null,next_retry_at=now()
+ where public.sales_additional_reports.metrics is null;
+do $check$ declare missing integer;begin
+ select count(*) into missing from public.sales_additional_archive a where a.venue_id=${v}
+  and not exists(select 1 from public.sales_additional_reports r where r.venue_id=a.venue_id and r.business_date=a.business_date and r.kind=a.kind and r.metrics is not null);
+ if missing>0 then raise exception 'Не перенесено в отчёты дней допродаж: %',missing;end if;
+end $check$;
 commit;
 `;
 }

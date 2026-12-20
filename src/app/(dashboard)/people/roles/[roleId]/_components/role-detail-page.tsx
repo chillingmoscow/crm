@@ -33,6 +33,7 @@ import {
   deleteRole,
   getRoleDeleteBlockers,
   setRoleScheduleVisibility,
+  setRoleMarksAttendance,
   updateRole,
 } from "../../actions";
 import type { DeleteBlockerSection } from "@/lib/org/delete-blockers";
@@ -57,7 +58,7 @@ type Role = {
   icon: string | null;
   icon_color: string | null;
   department_id: string | null;
-  permission_template: string | null;
+  requires_medical_book: boolean;
   created_at: string | null;
   updated_at: string | null;
   created_by: string | null;
@@ -85,6 +86,11 @@ type RolePermission = {
 type Props = {
   showInSchedule: boolean;
   canEditSchedule: boolean;
+  /** Должность отмечает приход (ПИН, «Не отметился»); выключено — по графику. */
+  marksAttendance: boolean;
+  canEditMarks: boolean;
+  /** Требование медкнижки меняет только тот, кто настраивает зарплату. */
+  canEditMedicalBook?: boolean;
   initialCompensation?: boolean;
   role: Role;
   permissions: Permission[];
@@ -111,6 +117,9 @@ export function RoleDetailPage({
   role,
   showInSchedule,
   canEditSchedule,
+  marksAttendance,
+  canEditMarks,
+  canEditMedicalBook = false,
   initialCompensation,
   permissions,
   rolePermissions: initialRolePerms,
@@ -125,7 +134,6 @@ export function RoleDetailPage({
 }: Props) {
   const router = useRouter();
   const [rolePermissions, setRolePerms] = useState(initialRolePerms);
-  const [permissionTemplate, setPermissionTemplate] = useState(role.permission_template);
   // «Основное» — first tab + default by design RbRH4.
   const [activeTab, setActiveTab] = useState<TabKey>(initialCompensation ? "compensation" : "main");
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
@@ -141,6 +149,7 @@ export function RoleDetailPage({
   const [nameValue, setNameValue] = useState(role.name);
   const [commentValue, setCommentValue] = useState(role.comment ?? "");
   const [scheduleVisible, setScheduleVisible] = useState(showInSchedule);
+  const [marksValue, setMarksValue] = useState(marksAttendance);
   const [iconValue, setIconValue] = useState<string | null>(role.icon);
   const [iconColorValue, setIconColorValue] = useState<string | null>(
     role.icon_color ?? null,
@@ -148,7 +157,9 @@ export function RoleDetailPage({
   const [departmentId, setDepartmentId] = useState<string | null>(
     role.department_id,
   );
+  const [medicalBook, setMedicalBook] = useState(role.requires_medical_book);
   const detailsDirty =
+    medicalBook !== role.requires_medical_book ||
     nameValue.trim() !== role.name ||
     (commentValue || null) !== role.comment ||
     iconValue !== role.icon ||
@@ -162,7 +173,9 @@ export function RoleDetailPage({
   const canEdit = !isOwner;
   const saveDetails = canEdit && detailsDirty;
   const saveVisibility = canEditSchedule && scheduleVisible !== showInSchedule;
-  const isDirty = saveDetails || saveVisibility;
+  // Без смен отмечаться не с чем: переключатель скрыт и его правка не уходит.
+  const saveMarks = scheduleVisible && canEditMarks && marksValue !== marksAttendance;
+  const isDirty = saveDetails || saveVisibility || saveMarks;
   const saveBlocked =
     saveDetails && nameValue.trim().length === 0
       ? "Укажите название должности"
@@ -173,9 +186,11 @@ export function RoleDetailPage({
     setNameValue(role.name);
     setCommentValue(role.comment ?? "");
     setScheduleVisible(showInSchedule);
+    setMarksValue(marksAttendance);
     setIconValue(role.icon);
     setIconColorValue(role.icon_color ?? null);
     setDepartmentId(role.department_id);
+    setMedicalBook(role.requires_medical_book);
   }
   // Owner и системные роли (после миграции — только owner) не удаляются.
   // Кастомка — физический DELETE.
@@ -198,6 +213,7 @@ export function RoleDetailPage({
           comment: commentValue || null,
           icon: iconValue,
           iconColor: iconColorValue,
+          requiresMedicalBook: medicalBook,
         });
         if (result.error) {
           toast.error(result.error);
@@ -207,6 +223,14 @@ export function RoleDetailPage({
       }
       if (saveVisibility) {
         const result = await setRoleScheduleVisibility(role.id, scheduleVisible);
+        if (result.error) {
+          toast.error(result.error);
+          router.refresh();
+          return;
+        }
+      }
+      if (saveMarks) {
+        const result = await setRoleMarksAttendance(role.id, marksValue);
         if (result.error) {
           toast.error(result.error);
           router.refresh();
@@ -372,8 +396,6 @@ export function RoleDetailPage({
               permissions={permissions}
               rolePermissions={rolePermissions}
               onRolePermissionsChange={setRolePerms}
-              permissionTemplate={permissionTemplate}
-              onPermissionTemplateChange={setPermissionTemplate}
               readOnly={!canEdit}
             />
           </TabsContent>
@@ -469,17 +491,44 @@ export function RoleDetailPage({
               </form>
             </ProfileSection>
 
-            <ProfileSection title="Расписание">
+            {!isSystem && (
+              <ProfileSection title="Медкнижка">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="role-medical-book"
+                      className="text-sm font-medium"
+                    >
+                      Нужна медкнижка
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      У сотрудников должности в «Документах» появляется блок
+                      медкнижки, и на них действуют напоминания, штрафы и
+                      компенсация из настроек оплаты труда.
+                      {!canEditMedicalBook && " Менять может тот, кто настраивает зарплату."}
+                    </p>
+                  </div>
+                  <Switch
+                    id="role-medical-book"
+                    checked={medicalBook}
+                    onCheckedChange={setMedicalBook}
+                    disabled={!canEdit || !canEditMedicalBook || saving}
+                  />
+                </div>
+              </ProfileSection>
+            )}
+
+            <ProfileSection title="Смены">
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1">
                   <Label
                     htmlFor="role-show-in-schedule"
                     className="text-sm font-medium"
                   >
-                    Показывать в расписании
+                    Выходит на смены
                   </Label>
                   <p className="text-xs text-muted-foreground">
-                    Сотрудники этой должности видны при планировании. Уже назначенные смены остаются в графике.
+                    Сотрудники этой должности видны при планировании и выходят на смены — им нужен ПИН для отметки прихода на рабочей станции. Уже назначенные смены остаются в графике.
                   </p>
                 </div>
                 <Switch
@@ -489,6 +538,27 @@ export function RoleDetailPage({
                   disabled={!canEditSchedule || saving}
                 />
               </div>
+              {scheduleVisible && (
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="role-marks-attendance"
+                      className="text-sm font-medium"
+                    >
+                      Отмечает приход
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      Выключите, если сотрудники этой должности приходят до открытия и отметиться им нечем (например, клинер). Их приход считается по графику: часы по опубликованной смене, без штрафов за опоздание и отсутствие отметки, ПИН не нужен, в «Не отметился» они не попадают. Действует с сегодняшнего дня, прошлые дни не пересчитываются.
+                    </p>
+                  </div>
+                  <Switch
+                    id="role-marks-attendance"
+                    checked={marksValue}
+                    onCheckedChange={setMarksValue}
+                    disabled={!canEditMarks || saving}
+                  />
+                </div>
+              )}
             </ProfileSection>
           </TabsContent>
 

@@ -13,8 +13,10 @@ import {
   quickRestoFetch,
 } from "@/lib/integrations/quickresto/client";
 import { enqueueChatInvites } from "./jobs";
+import { copyCandidatePhotoToProfile } from "./hire-photo";
 import { normalizePhone } from "./schema";
 import { runProvisionStep, type ProvisionStep } from "./provision-state";
+import { pickFreePinSecure, venueTakenPins } from "../people/pin-taken";
 type Obj = Record<string, unknown>;
 type Hire = {
   id: string;
@@ -31,6 +33,7 @@ type Hire = {
     last_name: string;
     employment_date: string;
     attendance_source: string;
+    telegram_id?: string;
   };
   provisioning: Record<string, ProvisionStep>;
 };
@@ -316,20 +319,33 @@ export async function provisionCandidateHire(hireId: string) {
       h.provisioning.employee = { state: "done", id: employeeId };
       await save();
     } else {
-      if (!h.provisioning.employee?.pin) {
+      // ПИН свободный и в кассе, и в заведении: приём кладёт его в ПИН сотрудника заведения,
+      // а занятый там ПИН база не примет (469) и откатит приём. Проверяем перед самым
+      // созданием в кассе: ПИН из журнала прошлой попытки мог за это время занять другой.
+      const venueTaken = await venueTakenPins(h.input.venue_id, db);
+      const prepared = h.provisioning.employee;
+      // Прежде чем заменить занятый ПИН из журнала — поискать в кассе сотрудника, которого
+      // прошлая попытка могла создать с ним (по ПИНу и имени): найден один — он и есть, второго
+      // не заводим. Его ПИН в заведении занят, поэтому приём пройдёт без ПИНа (469 его не
+      // примет) — ПИН выдадут в карточке («Требует внимания» покажет сотрудника без ПИНа).
+      if (prepared?.state === "prepared" && prepared.pin && venueTaken.has(prepared.pin)) {
+        const created = (
+          await rows("personnel.employee/select", { showDeleted: "true" })
+        ).filter(
+          (e) => e.deleted !== true && String(e.pin ?? "") === prepared.pin && name(e) === desiredName,
+        );
+        if (created.length === 1) {
+          h.provisioning.employee = { state: "done", id: Number(created[0].id) };
+          await save();
+        }
+      }
+      const current = h.provisioning.employee;
+      if (!current || (current.state === "prepared" && (!current.pin || venueTaken.has(current.pin)))) {
         const employees = await rows("personnel.employee/select", {
           showDeleted: "true",
         });
-        const used = new Set(employees.map((e) => String(e.pin ?? "")));
-        let pin = "";
-        for (let i = 0; i < 100; i++) {
-          const p = String(randomInt(1000, 10000));
-          if (!used.has(p)) {
-            pin = p;
-            break;
-          }
-        }
-        if (!pin) throw new Error("Не удалось подобрать свободный PIN");
+        const used = new Set([...employees.map((e) => String(e.pin ?? "")), ...venueTaken]);
+        const pin = pickFreePinSecure(used);
         h.provisioning.employee = { state: "prepared", pin };
         await save();
       }
@@ -577,7 +593,25 @@ export async function provisionCandidateHire(hireId: string) {
       if (created.data.user?.id !== h.target_user_id)
         throw new Error("Не удалось подтвердить идентификатор сотрудника");
     }
+    // До завершения найма: по этому ID бот потом уберёт человека из чатов.
+    // Сбой оставляет найм незавершённым, повтор запишет ID снова.
+    if (!h.existing_user && h.input.telegram_id) {
+      checked(
+        await db
+          .from("profiles")
+          .update({ telegram_id: h.input.telegram_id })
+          .eq("id", h.target_user_id),
+      );
+    }
     checked(await db.rpc("candidate_finish_hire", { p_hire: h.id }));
+    // Фото анкеты становится аватаром. Найм уже завершён: сбой здесь его не откатывает.
+    if (!h.existing_user) {
+      try {
+        await copyCandidatePhotoToProfile(db, h.account_id, h.candidate_id, h.target_user_id);
+      } catch (e) {
+        console.error("candidate photo copy failed:", e instanceof Error ? e.message : "unknown");
+      }
+    }
     // One-time Telegram invitations. The hire is already complete: a failure here must not
     // mark it as errored; the cron re-creates a missing job.
     try {

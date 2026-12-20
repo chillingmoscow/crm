@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -28,6 +29,8 @@ import { loadAssignmentEligibility } from "@/lib/inventory/assignment-eligibilit
 
 import { DocumentsTable, type StoreOption, type VenueOption } from "./_components/documents-table";
 import type { AssigneeOption } from "./_components/assignee-select";
+
+export const metadata: Metadata = { title: "Акты инвентаризации" };
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 

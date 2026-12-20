@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Plus } from "lucide-react";
+import { defaultFilter } from "cmdk";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,10 +16,18 @@ import {
   CommandItem,
   CommandEmpty,
 } from "@/components/ui/command";
+/** Значение строки «Добавить «…»»: фильтр ставит её последней, но не прячет. */
+const CREATE_VALUE = "__create__";
+const same = (a: string, b: string) => a.trim().toLocaleLowerCase("ru") === b.trim().toLocaleLowerCase("ru");
+
 /**
  * Выбор нескольких значений из списка с поиском. `display="chips"` — выбранное
  * видно целиком чипами с переносом, поле растёт в высоту (анкета гостя: тип
  * личности, хобби); по умолчанию — одной строкой через запятую с обрезкой.
+ * `onCreate` — можно добавить свой вариант: набранный текст, которого нет в
+ * списке, предлагается строкой «Добавить «…»» (игры гостя). `max` — сколько
+ * можно выбрать: дальше невыбранные варианты и добавление недоступны.
+ * `keepOrder` — выбранное показывается в порядке `selectedIds` (как записано), а не списка.
  */
 export function MultiOptionPicker({
   id,
@@ -30,6 +39,10 @@ export function MultiOptionPicker({
   placeholder = "Выберите значения",
   searchPlaceholder = "Найти",
   display = "text",
+  onCreate,
+  createMaxLength = 100,
+  max,
+  keepOrder = false,
 }: {
   id?: string;
   label: string;
@@ -40,14 +53,31 @@ export function MultiOptionPicker({
   placeholder?: string;
   searchPlaceholder?: string;
   display?: "text" | "chips";
+  onCreate?: (label: string) => void;
+  /** Длина нового варианта — не больше (поле поиска не даст набрать длиннее). */
+  createMaxLength?: number;
+  max?: number;
+  keepOrder?: boolean;
 }) {
   const trigger = useRef<HTMLButtonElement>(null),
-    [open, setOpen] = useState(false);
-  const picked = options.filter((o) => selectedIds.includes(o.id)).map((o) => o.label);
+    [open, setOpen] = useState(false),
+    [query, setQuery] = useState("");
+  const full = max !== undefined && selectedIds.length >= max;
+  const typed = query.trim();
+  const canCreate = !!onCreate && !!typed && !full && !options.some((o) => same(o.label, typed));
+  const picked = keepOrder
+    ? selectedIds.flatMap((id) => options.find((o) => o.id === id)?.label ?? [])
+    : options.filter((o) => selectedIds.includes(o.id)).map((o) => o.label);
   const selected = picked.join(", ");
   const chips = display === "chips";
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setQuery("");
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           id={id}
@@ -86,15 +116,22 @@ export function MultiOptionPicker({
         )}
         className="w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-32px)] p-0"
       >
-        <Command>
-          <CommandInput placeholder={searchPlaceholder} />
+        <Command
+          filter={onCreate ? (value, search, keywords) => (value === CREATE_VALUE ? 0.001 : defaultFilter(value, search, keywords)) : undefined}
+        >
+          <CommandInput
+            placeholder={searchPlaceholder}
+            value={query}
+            onValueChange={setQuery}
+            maxLength={onCreate ? createMaxLength : undefined}
+          />
           <CommandList className="max-h-[min(320px,50dvh)] overscroll-contain touch-pan-y">
             <CommandEmpty>Ничего не найдено</CommandEmpty>
             {options.map((o) => (
               <CommandItem
                 key={o.id}
                 value={`${o.label} ${o.id}`}
-                disabled={o.disabled}
+                disabled={o.disabled || (full && !selectedIds.includes(o.id))}
                 onSelect={() =>
                   onChange(
                     selectedIds.includes(o.id)
@@ -110,6 +147,19 @@ export function MultiOptionPicker({
                 )}
               </CommandItem>
             ))}
+            {canCreate && (
+              <CommandItem
+                value={CREATE_VALUE}
+                onSelect={() => {
+                  onCreate?.(typed);
+                  setQuery("");
+                }}
+                className="gap-2 px-3 py-2.5"
+              >
+                <Plus className="text-muted-foreground" />
+                <span className="min-w-0 break-words">Добавить «{typed}»</span>
+              </CommandItem>
+            )}
           </CommandList>
         </Command>
       </PopoverContent>

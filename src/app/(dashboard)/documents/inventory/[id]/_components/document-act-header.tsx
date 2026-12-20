@@ -9,6 +9,8 @@ import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfileHeader } from "@/components/shared/profile-header";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ProfileTabsList, Tabs, TabsTrigger } from "@/components/ui/tabs";
+import { OverviewToggle, TabsRow } from "@/components/shared/overview-toggle";
+import { useActOverview } from "./act-overview-context";
 
 type Tab = "overview" | "form" | "results" | "history" | "danger";
 
@@ -62,6 +64,7 @@ export function DocumentActHeader({
   recountParent: { id: string; documentNumber: string } | null;
 }) {
   const pathname = usePathname() ?? "";
+  const overview = useActOverview();
   const router = useRouter();
 
   const activeTab: Tab = pathname.endsWith("/overview")
@@ -134,6 +137,10 @@ export function DocumentActHeader({
       </ProfileHeader>
 
       <Tabs value={activeTab} onValueChange={(value) => router.push(tabHref[value as Tab])}>
+        <TabsRow
+          className="mb-0"
+          tabs={
+            <div className="min-w-0 flex-1">
         <ProfileTabsList aria-label="Разделы акта">
           <TabsTrigger value="overview">Основное</TabsTrigger>
           {canFill ? <TabsTrigger value="form">Форма</TabsTrigger> : null}
@@ -152,6 +159,20 @@ export function DocumentActHeader({
           {canViewJournal ? <TabsTrigger value="history">Журнал</TabsTrigger> : null}
           {canDelete ? <TabsTrigger value="danger">Опасная зона</TabsTrigger> : null}
         </ProfileTabsList>
+            </div>
+          }
+          aside={
+            activeTab === "results" && resultsAvailable ? (
+              <OverviewToggle
+                open={overview.open}
+                onOpenChange={overview.setOpen}
+                controls="act-results-overview"
+                ariaLabel="Обзор: недостача, излишек и позиции с наибольшим расхождением"
+                className="mb-0"
+              />
+            ) : null
+          }
+        />
       </Tabs>
     </div>
   );

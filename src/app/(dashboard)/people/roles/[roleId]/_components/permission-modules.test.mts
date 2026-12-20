@@ -22,7 +22,7 @@ import { NAV_SECTIONS } from "../../../../../../components/shared/nav-sections.t
  * набором», а выбор «Полного доступа» молча снимал бы новое право.
  */
 const DB_PERMISSIONS: Record<string, string[]> = {
-  "crm": ["crm.adjust_loyalty_balance", "crm.cancel_reservation", "crm.manage_guests", "crm.manage_loyalty", "crm.manage_reservations", "crm.view_guest_details", "crm.view_guests", "crm.view_loyalty", "crm.view_reservations"],
+  "crm": ["crm.adjust_loyalty_balance", "crm.cancel_reservation", "crm.delete_reservations", "crm.manage_guests", "crm.manage_loyalty", "crm.manage_reservations", "crm.view_guest_details", "crm.view_guests", "crm.view_loyalty", "crm.view_reservations"],
   "finance": ["finance.create_transaction", "finance.delete_attachments", "finance.delete_bank_account", "finance.delete_category", "finance.delete_counterparty", "finance.delete_transaction", "finance.export", "finance.manage_bank_accounts", "finance.manage_categories", "finance.manage_counterparties", "finance.manage_posting_rules", "finance.update_any_transaction", "finance.update_transaction", "finance.upload_attachments", "finance.view_all_legal_entities", "finance.view_all_venues", "finance.view_attachments", "finance.view_bank_accounts", "finance.view_categories", "finance.view_counterparties", "finance.view_dashboard", "finance.view_transactions"],
   "inventory_documents": ["inventory.adjust_results", "inventory.assign_writeoff_pool", "inventory.comment_results", "inventory.fill_assigned_documents", "inventory.finalize_results", "inventory.manage_documents", "inventory.post_deductions", "inventory.recount_documents", "inventory.use_ai_suggestions", "inventory.view_documents", "inventory.view_results"],
   "inventory_integration": ["inventory.sync_quickresto"],
@@ -38,7 +38,7 @@ const DB_PERMISSIONS: Record<string, string[]> = {
   "schedule_shifts": ["schedule.qualifications", "schedule.shift_assign", "schedule.shift_copy", "schedule.shift_create", "schedule.shift_delete", "schedule.shift_edit", "schedule.shift_publish", "schedule.view_all"],
   "schedule_templates": ["schedule.template_archive", "schedule.template_copy", "schedule.template_create", "schedule.template_edit"],
   "settings": ["settings.manage_billing", "settings.manage_integrations", "settings.manage_notifications", "settings.use_dadata"],
-  "workstation": ["workstation.access"],
+  "workstation": ["payroll.hand_out", "workstation.access"],
 };
 const ALL_CODES = Object.values(DB_PERMISSIONS).flat();
 
@@ -121,7 +121,7 @@ test("переключатель — ровно один уровень", () => 
   for (const s of PERMISSION_SUBSECTIONS.filter((x) => x.toggle)) assert.equal(s.levels.length, 1, s.label);
   const ws = sub("workstation_access");
   assert.ok(ws.toggle);
-  assert.deepEqual([...ws.levels[0].codes], ["workstation.access"]);
+  assert.deepEqual([...ws.levels[0].codes], ["workstation.access", "payroll.hand_out"]);
 });
 
 test("рабочая станция: один подраздел-переключатель «Доступ», выдаётся и снимается", () => {
@@ -129,11 +129,12 @@ test("рабочая станция: один подраздел-переклю�
   assert.ok(group);
   assert.deepEqual(group.subsections.map((s) => s.id), ["workstation_access"]);
   const ws = sub("workstation_access");
-  assert.equal(detectLevel(ws, new Set(["workstation.access"])), "full");
+  assert.equal(detectLevel(ws, new Set(["workstation.access", "payroll.hand_out"])), "full");
   assert.equal(detectLevel(ws, new Set()), "none");
   for (const s of PERMISSION_SUBSECTIONS) {
     if (s.id === "workstation_access") continue;
     assert.ok(!subsectionCodes(s).has("workstation.access"), s.label);
+    assert.ok(!subsectionCodes(s).has("payroll.hand_out"), s.label);
   }
 });
 
@@ -196,4 +197,11 @@ test("порядок прав в панели идёт от младшего у�
   const order = codeOrder(guests);
   assert.ok(order.get("crm.view_guests")! < order.get("crm.adjust_loyalty_balance")!);
   assert.equal(order.size, subsectionCodes(guests).size);
+});
+
+test("удаление резервов — верхний уровень подраздела «Резервы»", () => {
+  const r = sub("reservations");
+  assert.deepEqual(r.levels.map((l) => l.id), ["view", "work", "full"]);
+  assert.ok(r.levels[2].codes.includes("crm.delete_reservations"));
+  assert.ok(!r.levels[1].codes.includes("crm.delete_reservations"));
 });

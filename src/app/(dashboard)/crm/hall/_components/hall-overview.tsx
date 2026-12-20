@@ -26,10 +26,10 @@ function Unit({ children }: { children: ReactNode }) {
  * раскрытии; фоновое обновление их не перезапускает.
  */
 export function HallOverview() {
-  const { scope, nowMin, day, isToday } = useHall();
+  const { scope, nowMin, day, isToday, cashier } = useHall();
   const o = useMemo(
-    () => hallOverview(scope.tables, scope.reservations, nowMin, day.dayStartHour, day.reservations, scope.carryOver),
-    [scope, nowMin, day.dayStartHour, day.reservations],
+    () => hallOverview(scope.tables, scope.reservations, nowMin, day.dayStartHour, day.reservations, scope.carryOver, cashier),
+    [scope, nowMin, day.dayStartHour, day.reservations, cashier],
   );
 
   return (

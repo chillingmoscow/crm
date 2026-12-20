@@ -55,6 +55,15 @@ export type HallReservation = {
   confirmed: boolean;
   arrivedMin: number | null;
   finishedMin: number | null;
+  /** Стол закрыт автоматически в конце рабочего дня (миграция 453): время ухода — закрытие заведения. */
+  autoFinished?: boolean;
+  /** Исход забытого резерва заполнен по чекам кассы (миграция 504). */
+  cashResolved?: boolean;
+  /**
+   * Сделала касса (миграция 512): посадку без резерва или приход по резерву. `untouched` —
+   * человек не трогал; `guestsUnknown` — на кассе не указали число гостей.
+   */
+  cash?: { kind: "walk_in" | "arrival"; untouched: boolean; guestsUnknown: boolean };
   channel: Channel;
   /** Занятость столов из базы (`crm_hall_day`); нет — считается по времени брони (`busySpans`). */
   stints?: TableStint[];

@@ -1,3 +1,4 @@
+import { pluralRu } from "../format/plural.ts";
 import { normalizePhone } from "../format/phone.ts";
 import type { GuestHit } from "./map.ts";
 import { tableFit, type TableFit } from "./capacity.ts";
@@ -168,7 +169,7 @@ export function contactValid(kind: ContactKind, contact: string): boolean {
 }
 
 /** Гость для команды `create`: `{ id }` или минимальная карточка. */
-export function guestInput(g: BookingGuest): { id: string } | { name: string; contactKind: ContactKind | null; contact: string | null } {
+export function guestInput(g: { kind: "existing"; guest: { id: string } } | Extract<BookingGuest, { kind: "new" }>): { id: string } | { name: string; contactKind: ContactKind | null; contact: string | null } {
   if (g.kind === "existing") return { id: g.guest.id };
   const contact = g.contact.trim();
   return {
@@ -213,7 +214,10 @@ export type FitRow = {
   table: HallTable;
   /** Следующая бронь стола после ухода гостей; null — свободен до закрытия. */
   nextStartMin: number | null;
-  favourite: boolean;
+  /** Каким по счёту любимым столом гостя идёт этот (1–3); null — не любимый или гостям мал. */
+  favouriteRank: number | null;
+  /** «Пересадить» сидящих: стол занят, гостей подсадят рядом (499) — чем занят. */
+  shared?: UnfitRow["busy"];
   /** Как компания садится за стол: по размеру, большой стол, тесно (см. `tableFit`). */
   fit: TableFit;
   /** До следующей брони меньше часа. */
@@ -222,6 +226,8 @@ export type FitRow = {
 export type UnfitRow = {
   table: HallTable;
   reason: "small" | "busy" | "no_console" | "not_vip";
+  /** Как у свободных: занятый, но подходящий по размеру любимый стол метку сохраняет. */
+  favouriteRank: number | null;
   /**
    * Бронь, с которой пересекается время (для «занят 19:00–22:00 · Марина»);
    * `overstay` — засиделись после конца брони: «занят с 19:00 · время вышло».
@@ -236,8 +242,8 @@ export type TableRanking = { fit: FitRow[]; pairs: TablePair[]; unfit: UnfitRow[
 const FIT_ORDER: Record<TableFit, number> = { sized: 0, crowded: 1, roomy: 2, over: 3 };
 
 /**
- * Столы на шаге «Стол»: свободные на весь промежуток (`fitsTable`) — любимый
- * стол гостя, потом «по размеру», «тесно», «большой стол», внутри — меньшие; закрытые в этот день и
+ * Столы на шаге «Стол»: свободные на весь промежуток (`fitsTable`) — любимые
+ * столы гостя по порядку (только вмещающие гостей), потом «по размеру», «тесно», «большой стол», внутри — меньшие; закрытые в этот день и
  * архивные не предлагаются вовсе. Если ни один свободный стол не вмещает
  * гостей — пары соседних столов зала (`tablePairs`). Остальные — «Не
  * подходят» с причиной.
@@ -249,6 +255,10 @@ export function rankTables(
   const end = q.startMin + q.durationMin;
   const fit: FitRow[] = [];
   const unfit: UnfitRow[] = [];
+  const rankOf = (table: HallTable) => {
+    const i = favTableIds.indexOf(table.id);
+    return i < 0 || tableFit(table, q.partySize) === "over" ? null : i + 1;
+  };
   for (const table of usable) {
     const tq = queryFor(q, table.id);
     const f = fitsTable(table, rs, tq);
@@ -256,14 +266,14 @@ export function rankTables(
       fit.push({
         table,
         nextStartMin: f.nextStartMin,
-        favourite: favTableIds.includes(table.id),
+        favouriteRank: rankOf(table),
         fit: tableFit(table, q.partySize),
         tight: f.nextStartMin !== null && f.nextStartMin - end < TIGHT_GAP_MIN,
       });
       continue;
     }
     if (f.reason === "closed") continue;
-    const row: UnfitRow = { table, reason: f.reason };
+    const row: UnfitRow = { table, reason: f.reason, favouriteRank: rankOf(table) };
     if (f.reason === "busy") {
       const b = rs
         .flatMap((x) => busySpans(x, table.id, q.nowMin))
@@ -273,12 +283,9 @@ export function rankTables(
     }
     unfit.push(row);
   }
-  const favRank = (id: string) => {
-    const i = favTableIds.indexOf(id);
-    return i < 0 ? favTableIds.length : i;
-  };
+  const favOrder = (row: FitRow) => row.favouriteRank ?? favTableIds.length + 1;
   fit.sort((a, b) =>
-    favRank(a.table.id) - favRank(b.table.id)
+    favOrder(a) - favOrder(b)
     || FIT_ORDER[a.fit] - FIT_ORDER[b.fit]
     || a.table.comfortGuests - b.table.comfortGuests
     || a.table.maxGuests - b.table.maxGuests
@@ -319,15 +326,64 @@ export function tablePairs(tables: HallTable[], rs: HallReservation[], q: Bookin
     .map(({ tables: pair, capacity }) => ({ tables: pair, capacity }));
 }
 
-/** Столы, которые можно отметить: свободные подходящие и столы предложенных пар. */
+/**
+ * Столы, которые можно отметить: свободные подходящие, столы предложенных пар и
+ * «Не подходят» по размеру или пожеланиям — для мероприятия на несколько столов
+ * (вместимость тогда — по сумме, `selectionProblem`). Занятые не выбираются никогда.
+ */
 export function selectableIds(r: TableRanking): Set<string> {
-  return new Set([...r.fit.map((x) => x.table.id), ...r.pairs.flatMap((p) => p.tables.map((t) => t.id))]);
+  return new Set([
+    ...r.fit.map((x) => x.table.id),
+    ...r.pairs.flatMap((p) => p.tables.map((t) => t.id)),
+    ...r.unfit.filter((x) => x.reason !== "busy").map((x) => x.table.id),
+  ]);
 }
 
 /** Выбор после обновления списка: занятые с тех пор столы снимаются. */
 export function keepSelection(ids: readonly string[], r: TableRanking): string[] {
   const ok = selectableIds(r);
   return ids.filter((id) => ok.has(id));
+}
+
+/**
+ * Почему выбор столов нельзя зарезервировать; null — можно. Один стол — как
+ * раньше: только подходящий. Несколько (мероприятие) — любые свободные, если
+ * вместе по максимуму вмещают гостей.
+ */
+export function selectionProblem(selected: readonly HallTable[], r: TableRanking, partySize: number): string | null {
+  if (selected.length === 0) return "Выберите стол";
+  const busy = selected.find((t) => r.unfit.some((u) => u.table.id === t.id && u.reason === "busy"));
+  if (busy) return `Стол ${busy.code} занят — снимите его или выберите другой`;
+  if (selected.length === 1) {
+    const t = selected[0];
+    return r.fit.some((x) => x.table.id === t.id) ? null : `Стол ${t.code} не подходит — выберите другой или добавьте ещё столы`;
+  }
+  const seats = selected.reduce((sum, t) => sum + t.maxGuests, 0);
+  return seats < partySize ? `За выбранными столами ${seats} ${pluralRu(seats, "место", "места", "мест")} — гостей больше` : null;
+}
+
+/** Строки шага «Стол» по залам: залы по порядку, пустые не отдаются; стол без известного зала — в конце. */
+export function groupByHall<T extends { table: HallTable }>(
+  rows: readonly T[], halls: readonly { id: string; name: string; sortOrder: number }[],
+): { hall: { id: string; name: string }; rows: T[] }[] {
+  const ordered = [...halls].sort((a, b) => a.sortOrder - b.sortOrder);
+  const known = new Set(ordered.map((h) => h.id));
+  const groups = ordered.map((h) => ({ hall: { id: h.id, name: h.name }, rows: rows.filter((x) => x.table.hallId === h.id) }));
+  groups.push({ hall: { id: "other", name: "Другие столы" }, rows: rows.filter((x) => !known.has(x.table.hallId)) });
+  return groups.filter((g) => g.rows.length > 0);
+}
+
+/**
+ * Выбор при возврате на шаг «Стол» (сменили время или гостей): один стол, который
+ * больше не подходит, заменяется лучшим, как раньше; несколько столов (мероприятие)
+ * хостес выбрала сама — снимаются только занятые (оставшийся стол не подменяется);
+ * пусто — лучший стол.
+ */
+export function reentrySelection(ids: readonly string[], r: TableRanking): string[] {
+  const kept = keepSelection(ids, r);
+  if (kept.length === 0) return defaultSelection(r);
+  if (ids.length === 1 && !r.fit.some((x) => x.table.id === kept[0])) return defaultSelection(r);
+  return kept;
 }
 
 /** Выбор при первом показе шага: первый подходящий стол или первая пара. */

@@ -27,3 +27,4 @@ test("toggle hall: from all, off and on again, never leaves none", () => {
   assert.deepEqual(toggleHallId(a, "a", halls), ["a"]);
   assert.equal(toggleHallId(ab, "c", halls), null);
 });
+

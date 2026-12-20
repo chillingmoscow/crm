@@ -13,6 +13,7 @@ import {
   sessionIdFromAccessToken,
   stationCookieOptions,
 } from "./key";
+import { birthdayNow } from "./birthday";
 import { clientIp } from "./ip";
 
 export { clientIp };
@@ -115,7 +116,7 @@ function parseTouch(data: unknown): WorkstationTouch {
  */
 export async function openPinSession(
   pin: string,
-): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; userId: string } | { ok: false; error: string; noAccess?: boolean }> {
   const station = await readStation();
   if (!station) return { ok: false, error: "Станция не узнана" };
 
@@ -130,6 +131,8 @@ export async function openPinSession(
 
   const row = (login && typeof login === "object" ? login : {}) as Record<string, unknown>;
   if (typeof row.error === "string") return { ok: false, error: row.error };
+  // ПИН верный, но станция этому человеку не нужна для работы (494): входа нет, отметка прихода есть.
+  if (row.noAccess === true) return { ok: false, error: "Рабочая станция нужна только для работы в зале", noAccess: true };
   const userId = typeof row.userId === "string" ? row.userId : null;
   const email = typeof row.email === "string" ? row.email : null;
   if (!userId || !email) return { ok: false, error: "Не удалось войти по ПИНу" };
@@ -389,5 +392,100 @@ async function signOutHere(supabase: Awaited<ReturnType<typeof createClient>>): 
   } catch (error) {
     // Не из route handler / server action: cookie не записать. Не бросаем.
     console.error("signOutHere: не удалось снять sb-* cookie", error instanceof Error ? error.message : error);
+  }
+}
+
+export type StationCheckIn = {
+  status: "marked" | "already";
+  /** Время отметки (ISO). */
+  markedAt: string;
+  name: string;
+  gender: string | null;
+  /** Пояс заведения станции — время отметки показывается по нему. */
+  timezone: string | null;
+  /** Для приветствия (474): имя и фамилия, фото профиля, смена отметки и опоздание. */
+  fullName: string;
+  avatarUrl: string | null;
+  shiftStartsAt: string | null;
+  shiftEndsAt: string | null;
+  roleName: string | null;
+  /** Минуты опоздания по правилу зарплаты (0 — вовремя); `null` — отметка без смены. */
+  lateMinutes: number | null;
+  /**
+   * Праздник сейчас (488): сегодня (рабочая дата заведения) день рождения и это первое
+   * поздравление за день — база отмечает его сама, второй раз (здесь или при входе) — `false`.
+   * Только признак, без даты.
+   */
+  birthday: boolean;
+};
+
+/**
+ * «Отметить приход» по ПИНу на этой станции (ключ — из cookie). Вход того, кто
+ * работает за станцией, не трогает: ни сессии, ни cookie, ключ не меняется.
+ * Отказ (неверный ПИН, блокировка ввода) — `{ ok: false }` с текстом базы.
+ * ПИН никуда не пишется.
+ */
+export async function checkInByPin(
+  pin: string,
+): Promise<{ ok: true; mark: StationCheckIn } | { ok: false; error: string }> {
+  const station = await readStation();
+  if (!station) return { ok: false, error: "Станция не узнана" };
+  const { data, error } = await createAdminClient().rpc("workstation_check_in", {
+    p_station: station.stationId,
+    p_key_hash: hashSecret(station.secret),
+    p_pin: pin,
+    p_ip: clientIp(await headers()),
+  });
+  if (error) return { ok: false, error: errorText(error, "Не удалось отметить приход") };
+  const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+  if (typeof row.error === "string") return { ok: false, error: row.error };
+  const status = row.status === "marked" || row.status === "already" ? row.status : null;
+  const markedAt = typeof row.markedAt === "string" ? row.markedAt : null;
+  if (!status || !markedAt) return { ok: false, error: "Не удалось отметить приход" };
+  return {
+    ok: true,
+    mark: {
+      status,
+      markedAt,
+      name: typeof row.name === "string" ? row.name : "",
+      gender: typeof row.gender === "string" ? row.gender : null,
+      timezone: typeof row.timezone === "string" && row.timezone ? row.timezone : null,
+      fullName: typeof row.fullName === "string" ? row.fullName : "",
+      avatarUrl: typeof row.avatarUrl === "string" && row.avatarUrl ? row.avatarUrl : null,
+      shiftStartsAt: typeof row.shiftStartsAt === "string" ? row.shiftStartsAt : null,
+      shiftEndsAt: typeof row.shiftEndsAt === "string" ? row.shiftEndsAt : null,
+      roleName: typeof row.roleName === "string" && row.roleName.trim() ? row.roleName.trim() : null,
+      lateMinutes: typeof row.lateMinutes === "number" && Number.isFinite(row.lateMinutes) ? Math.max(0, row.lateMinutes) : null,
+      birthday: birthdayNow(row),
+    },
+  };
+}
+
+/**
+ * Отметка прихода того, кто только что вошёл на станцию своим ПИНом: база
+ * отмечает, только если у него сегодня есть неотмеченная смена и его приход
+ * считается по станции. Вход от этого не зависит: исключений не бросает,
+ * сбой только пишется в лог сервера.
+ * Заодно (488) — праздновать ли сейчас день рождения (сегодня день рождения и его ещё не
+ * поздравляли ни при входе, ни в «Отметить приход»; только признак) и включён ли в заведении
+ * звук при отметке: приветствие входа поздравляет и играет фанфары.
+ */
+export async function checkInSelf(userId: string): Promise<{ birthday: boolean; sound: boolean }> {
+  try {
+    const station = await readStation();
+    if (!station) return { birthday: false, sound: false };
+    const { data, error } = await createAdminClient().rpc("workstation_check_in_self", {
+      p_user: userId,
+      p_station: station.stationId,
+    });
+    if (error) {
+      console.error("workstation_check_in_self", error.code, error.message);
+      return { birthday: false, sound: false };
+    }
+    const row = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
+    return { birthday: birthdayNow(row), sound: row.sound !== false };
+  } catch (error) {
+    console.error("workstation_check_in_self", error instanceof Error ? error.message : error);
+    return { birthday: false, sound: false };
   }
 }

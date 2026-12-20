@@ -1,20 +1,23 @@
 "use client";
 
 import { memo, useCallback, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { partyText } from "@/lib/hall/cash-seating";
 import type { HallDayReservation } from "@/lib/hall/map";
 import { formatTimer } from "@/lib/hall/card";
+import { cashierText } from "@/lib/hall/open-orders";
 import { hallGroups } from "@/lib/hall/overview";
 import { reservationBadge } from "@/lib/hall/reservations";
 import { formatClock } from "@/lib/hall/time";
 import {
-  barBox, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange,
+  barBox, barLanes, minuteAtX, pct, rangeHours, slotAt, tableBars, timelineRange,
   type BarKind, type TimelineBar, type TimelineRange,
 } from "@/lib/hall/timeline";
 import type { HallTable } from "@/lib/hall/types";
 import { countRu } from "@/lib/format/plural";
 import { cn } from "@/lib/utils";
 import { useHall, type TableFit } from "./hall-context";
-import { NO_GUEST, firstName, guestCount } from "./table-card";
+import { EventMark, NO_GUEST, firstName } from "./table-card";
+import { isEvent } from "@/lib/hall/event";
 import { usePointerMenu, useReservationMenu } from "./action-menu";
 import { useReservationActions, useWideScreen } from "./use-reservation-actions";
 import { LateArrivalDialog } from "./late-arrival-dialog";
@@ -43,6 +46,11 @@ const CLOSED_STYLE: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, hsl(var(--muted) / 0.7) 0 6px, transparent 6px 12px)",
 };
 
+/** «Занят по кассе»: штриховка цветом текста — от открытия заказа до «сейчас», под плашками. */
+const CASHIER_STYLE: CSSProperties = {
+  backgroundImage: "repeating-linear-gradient(135deg, hsl(var(--foreground) / 0.12) 0 4px, transparent 4px 8px)",
+};
+
 const HALL_ROW_STYLE: CSSProperties = {
   background: "linear-gradient(hsl(var(--muted) / 0.4), hsl(var(--muted) / 0.4)), hsl(var(--card))",
 };
@@ -51,7 +59,7 @@ const HALL_ROW_STYLE: CSSProperties = {
 type Hover = { tableId: string; pointerMin: number; startMin: number; endMin: number };
 
 /** Плашка с подписью статуса (для подсказки) — считается один раз на минуту, а не в каждой строке. */
-type ViewBar = TimelineBar<HallDayReservation> & { status: string };
+type ViewBar = TimelineBar<HallDayReservation> & { status: string; lane: number; lanes: number };
 
 const NO_BARS: ViewBar[] = [];
 
@@ -78,28 +86,32 @@ export function TimelineView() {
   // В режиме подбора бронирует только подходящий отрезок подбора.
   const pointerBooking = canBook && fits === null;
   const [hover, setHover] = useState<Hover | null>(null);
-  const { arrive, finish, lateAsk } = useReservationActions();
-  const menuOf = useReservationMenu({ arrive, finish });
+  const { arrive, finish, otherGuests, mergeActions, lateAsk, cashierDialog } = useReservationActions();
+  const menuOf = useReservationMenu({ arrive, finish, otherGuests, mergeActions });
   const pointer = usePointerMenu();
   // Правая кнопка по плашке — те же действия, что в «Списке» и на карточке стола.
   const onBarMenu = (e: MouseEvent<HTMLDivElement>) => {
     if (!wide) return;
     const id = (e.target as Element).closest<HTMLElement>("[data-reservation-id]")?.dataset.reservationId;
-    const r = id ? hall.occupancy.find((x) => x.id === id) : undefined;
+    const r = id ? drawnRows.find((x) => x.id === id) : undefined;
     if (!r || r.carriedFrom) return;
     pointer.open(e, menuOf(r, day.tables.filter((t) => r.tableIds.includes(t.id))));
   };
 
   // Плашки по столам — на минуту «сейчас»; ось — по тем же броням, что нарисованы.
+  // Посадки по кассе рисуются как «Сидят», но «куда поставить резерв» их не учитывает.
+  const drawnRows = hall.occupancy;
   const barsByTable = useMemo(() => {
     const map = new Map<string, ViewBar[]>();
     for (const t of scope.tables) {
-      map.set(t.id, tableBars(t, hall.occupancy, nowMin, isToday).map((b) => ({
-        ...b, status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, hall.occupancy, nowMin, isToday, isPast).label,
+      const bars = tableBars(t, drawnRows, nowMin, isToday);
+      const lanes = barLanes(bars);
+      map.set(t.id, bars.map((b, i) => ({
+        ...b, ...lanes[i], status: b.moved ? "пересадили за другой стол" : reservationBadge(b.r, drawnRows, nowMin, isToday, isPast).label,
       })));
     }
     return map;
-  }, [scope.tables, hall.occupancy, nowMin, isToday, isPast]);
+  }, [scope.tables, drawnRows, nowMin, isToday, isPast]);
   const range = useMemo(() => {
     const drawn = new Map<string, HallDayReservation>();
     for (const bars of barsByTable.values()) for (const b of bars) drawn.set(b.r.id, b.r);
@@ -252,6 +264,9 @@ export function TimelineView() {
                   interactive={wide}
                   selectedId={selectedReservationId}
                   nowMin={nowMin}
+                  // Чеки сидящей компании — в её плашке; штриховка кассы — только когда за столом никто не записан.
+                  cashierFrom={isToday && !drawnRows.some((r) => r.state === "seated" && r.tableIds.includes(t.id)) ? hall.cashier.get(t.id)?.openedMin ?? null : null}
+                  cashierLabel={isToday && hall.cashier.has(t.id) ? cashierText(hall.cashier.get(t.id)!, day.timezone) : null}
                   onMove={track}
                   onLeave={leave}
                   onBook={book}
@@ -264,6 +279,7 @@ export function TimelineView() {
         </div>
       </div>
       <LateArrivalDialog ask={lateAsk} />
+      {cashierDialog}
       {pointer.element}
     </div>
   );
@@ -284,6 +300,8 @@ const TimelineRow = memo(function TimelineRow({
   interactive,
   selectedId,
   nowMin,
+  cashierFrom,
+  cashierLabel,
   onMove,
   onLeave,
   onBook,
@@ -308,6 +326,10 @@ const TimelineRow = memo(function TimelineRow({
   interactive: boolean;
   selectedId: string | null;
   nowMin: number;
+  /** Открыт заказ на кассе (сегодня): с какой минуты дня — штриховая полоса до «сейчас». */
+  cashierFrom: number | null;
+  /** «Занят по кассе · 3 690 ₽ · 1 гость · с 17:42» — подпись и подсказка полосы. */
+  cashierLabel: string | null;
   onMove: (t: HallTable, e: MouseEvent<HTMLDivElement>) => void;
   onLeave: (t: HallTable) => void;
   onBook: (t: HallTable, e: MouseEvent<HTMLDivElement>) => void;
@@ -355,6 +377,14 @@ const TimelineRow = memo(function TimelineRow({
         {closed && bars.length === 0 && (
           <span className="pointer-events-none absolute inset-y-0 left-3 right-3 flex items-center truncate text-[13px] text-muted-foreground">
             {table.closedReason ? `Не используется · ${table.closedReason}` : "Не используется"}
+          </span>
+        )}
+        {cashierFrom !== null && cashierLabel && nowMin > cashierFrom && (
+          <span
+            className="pointer-events-none absolute inset-y-2 z-0 flex items-center overflow-hidden whitespace-nowrap rounded-md border border-dashed border-foreground/25 px-2 text-xs text-muted-foreground"
+            style={{ ...CASHIER_STYLE, left: `${pct(cashierFrom, range)}%`, width: `${pct(nowMin, range) - pct(cashierFrom, range)}%` }}
+          >
+            <span className="truncate">{cashierLabel}</span>
           </span>
         )}
         {bars.map((bar, i) => (
@@ -430,11 +460,14 @@ function Bar({
 }) {
   const { r, kind, status } = bar;
   const box = barBox(bar, range);
-  const name = r.guest?.name ?? NO_GUEST;
+  const event = isEvent(r);
+  // Посадка по кассе без гостя.
+  const cash = r.cash?.kind === "walk_in" && !r.guest;
+  const name = r.guest?.name ?? (cash ? "Гость не указан" : NO_GUEST);
   const times = `${formatClock(r.startMin)}–${formatClock(r.startMin + r.durationMin)}`;
   const label = [
-    r.guest ? firstName(r.guest) : "Без резерва",
-    String(r.partySize),
+    r.guest ? firstName(r.guest) : cash ? "Касса" : "Без резерва",
+    r.cash?.guestsUnknown ? null : String(r.partySize),
     kind === "seated" ? formatTimer(nowMin - (r.arrivedMin ?? r.startMin)) : null,
     kind === "late" ? "опаздывают" : null,
   ].filter(Boolean).join(" · ");
@@ -444,21 +477,31 @@ function Bar({
     BAR_KIND[kind],
     interactive && "cursor-pointer outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring",
     selected && "ring-2 ring-brand ring-offset-1 ring-offset-card",
+    bar.lanes > 2 && "text-[11px] leading-none",
   );
+  // Несколько компаний за столом (499): пересекающиеся плашки делят высоту строки (44 из 52 px).
+  const split: CSSProperties | undefined = bar.lanes > 1
+    ? { top: 4 + bar.lane * (44 / bar.lanes), height: 44 / bar.lanes - 1, bottom: "auto" }
+    : undefined;
   const style: CSSProperties = {
+    ...split,
     left: `${box.left}%`,
     width: `${box.width}%`,
     animationDelay: `${Math.min(delay, 20) * 20}ms`,
   };
   const content = (
     <>
-      <span className="relative z-[1] truncate">{label}</span>
+      <span className="relative z-[1] min-w-0 truncate">{label}</span>
+      {/* Мероприятие — на каждом его столе. */}
+      {/* Без своей подсказки (у плашки — своя, там и «Мероприятие»); ужимается первой — имя гостя
+          остаётся читаемым, на короткой плашке от пометки остаётся значок. */}
+      {event && <EventMark tip={false} icon className="relative z-[1] ml-1.5 min-w-0 [flex-shrink:999]" />}
       {box.over > 0 && <span aria-hidden className="absolute inset-y-0 right-0" style={{ ...OVER_STYLE, width: `${box.over}%` }} />}
       {bar.cut && <span aria-hidden className="absolute inset-y-0 right-0 w-0.5 bg-foreground/50" />}
     </>
   );
   const tip = `${name}, ${times}`;
-  const sub = `${guestCount(r.partySize)} · ${status}`;
+  const sub = `${event ? "Мероприятие · " : ""}${partyText(r)} · ${status}`;
   if (!interactive) {
     return (
       <div data-bar data-reservation-id={r.id} className={className} style={style} data-tip={tip} data-tip-sub={sub} role="img" aria-label={`${tip}, ${sub}`}>

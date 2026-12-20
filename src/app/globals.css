@@ -204,6 +204,17 @@
   body {
     overflow-x: hidden;
   }
+  /* Вырез и полоса «домой» (viewport-fit=cover, app/layout.tsx): страница
+     рисуется до краёв экрана, а содержимое отступает от них. На телефоне в
+     альбомной ориентации это поля под вырезом слева и справа, снизу — полоса
+     «домой». Без выреза env() = 0, на компьютере ничего не меняется.
+     Прижатые к краю панели (окна, меню, плавающие полосы) берут отступ сами —
+     классы safe-edge-* ниже и bottom с env() у плавающих полос. */
+  body {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
   /* Но hidden на body ломает sticky-шапки: overflow html уходит вьюпорту, а
      hidden на body делает сам body scroll-контейнером (overflow-y становится
      auto). Он растянут по содержимому и никогда не скроллится, поэтому
@@ -859,7 +870,7 @@ input:-webkit-autofill {
    BN опускает его вниз без flip'а и список вылезает за viewport.
    Прижимаем по высоте viewport'а вручную. */
 .bn-suggestion-menu {
-  max-height: min(360px, calc(100vh - 24px)) !important;
+  max-height: min(360px, calc(100dvh - 24px)) !important;
   overflow-y: auto !important;
 }
 
@@ -1033,6 +1044,21 @@ input:-webkit-autofill {
  * Соседние цели не должны залезать на видимую часть друг друга: промежуток
  * между ними — не меньше (44 − размер) / 2 (у кнопки 32 px — gap 6 px). Предок
  * с overflow: hidden обрезает зону — у края такого контейнера оставляй место. */
+/* Ряд вкладок: пока за краем есть вкладки, край затухает — видно, что ряд
+ * листается (полосы прокрутки скрыты). Атрибуты ставит TabsList (ui/tabs.tsx). */
+[role="tablist"][data-scroll-end] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+[role="tablist"][data-scroll-start] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+[role="tablist"][data-scroll-start][data-scroll-end] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+
 :where(.touch-target) {
   position: relative;
 }
@@ -4535,6 +4561,22 @@ html.theme-transition *::after {
   animation: table-row-in 480ms var(--ease-soft) both;
 }
 
+/* Главная станции: строка, которая появилась или поменялась после обновления
+   (пришёл человек, новый резерв, принята задача), мягко подсвечивается brand
+   и гаснет (~1,5 с). Новая строка ещё и проявляется — обе анимации вместе; когда
+   подсветку снимают, table-row-in не перезапускается (то же имя в списке).
+   При «Уменьшить движение» глобальное правило сводит её к нулю — подсветки нет. */
+@keyframes row-flash {
+  0%, 20% { background-color: hsl(var(--brand) / 0.10); }
+  100%    { background-color: hsl(var(--brand) / 0); }
+}
+.row-flash {
+  animation: row-flash 1500ms var(--ease-soft) both;
+}
+.table-row-in.row-flash {
+  animation: table-row-in 480ms var(--ease-soft) both, row-flash 1500ms var(--ease-soft) both;
+}
+
 /* Строки больших таблиц: только проявление, без подъёма. Страница при
    переходе уже поднимается сама (PageTransition) — второй подъём у каждой
    строки выглядел как «вылет» таблицы снизу. */
@@ -4925,4 +4967,20 @@ html.theme-transition *::after {
 /* backwards, не both: после прорисовки кольцо снова двигается переходом раз в минуту. */
 .hall-ring-draw {
   animation: hall-ring-draw 900ms var(--ease-draw) backwards;
+}
+
+/* Отступ под вырез и полосу «домой» у панелей, прижатых к краю экрана
+ * (боковые панели, полноэкранные окна). Прозрачная рамка шириной env(), а не
+ * padding: панели получают свой padding из классов экранов (p-0, p-6…), и
+ * tailwind-merge выбросил бы отступ. Фон панели заходит под рамку
+ * (background-clip: border-box) и закрывает край экрана, содержимое — нет.
+ * Без выреза ширина рамки 0. Используется с вариантами: max-sm:safe-edge-b. */
+/* Цвет — !important: класс цвета рамки на панели (border-border и т. п.)
+ * перекрасил бы полосу в серую. Свою рамку с той же стороны у такой панели
+ * не ставить (border-b вместе с safe-edge-b). */
+@layer utilities {
+  .safe-edge-t { border-top-width: env(safe-area-inset-top); border-top-style: solid; border-top-color: transparent !important; }
+  .safe-edge-b { border-bottom-width: env(safe-area-inset-bottom); border-bottom-style: solid; border-bottom-color: transparent !important; }
+  .safe-edge-l { border-left-width: env(safe-area-inset-left); border-left-style: solid; border-left-color: transparent !important; }
+  .safe-edge-r { border-right-width: env(safe-area-inset-right); border-right-style: solid; border-right-color: transparent !important; }
 }

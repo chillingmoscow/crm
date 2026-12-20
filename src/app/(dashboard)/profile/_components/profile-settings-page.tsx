@@ -14,11 +14,13 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Breadcrumbs } from "@/components/shared/breadcrumbs";
 import { ProfilePageFrame } from "@/components/shared/page-frame";
 import { TablePageHeader } from "@/components/shared/table/table-page-header";
 import { Input } from "@/components/ui/input";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { isPhoneComplete, PHONE_INCOMPLETE } from "@/lib/format/phone";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Field } from "@/components/ui/field";
@@ -162,6 +164,7 @@ export function ProfileSettingsPage({
   const [photoFile, setPhotoFile]                = useState<File | null>(null);
   const [uploadingAvatar, setUploadingAvatar]    = useState(false);
   const [pendingEmailChange, setPendingEmailChange] = useState(false);
+  const { confirm, dialog: confirmDialog } = useConfirm();
   // После того как юзер сохранил 100% профиль — карточка-онбординг исчезает.
   // Если он вернётся и опустошит поле — карточка вернётся с этим пустым шагом.
   // null — ещё не решали: скрыта, если профиль уже заполнен. Решение — при
@@ -225,6 +228,11 @@ export function ProfileSettingsPage({
     [profile.first_name, profile.last_name].filter(Boolean).join(" ") || email;
 
   const onSave = (values: FormValues) => {
+    // Старое значение в другом формате не мешает сохранить остальное.
+    if ((values.phone ?? "") !== (profile.phone ?? "") && !isPhoneComplete(values.phone)) {
+      toast.error(PHONE_INCOMPLETE);
+      return;
+    }
     startTransition(async () => {
       const result = await updateOwnProfile({
         first_name:  values.first_name,
@@ -326,6 +334,7 @@ export function ProfileSettingsPage({
 
   return (
     <ProfilePageFrame>
+      {confirmDialog}
       {/* Welcome для новых юзеров — теперь живёт в колокольчике
           (notifications.staff.welcome, добавляется в acceptInvitation).
           Раньше был баннер на этой странице, но перегружал верх.
@@ -408,7 +417,7 @@ export function ProfileSettingsPage({
               <button
                 type="button"
                 onClick={() => setPhotoModalOpen(true)}
-                className="text-brand hover:underline"
+                className="touch-target text-brand hover:underline"
               >
                 {avatarUrl ? "Изменить фото" : "Загрузить фото"}
               </button>
@@ -418,12 +427,21 @@ export function ProfileSettingsPage({
                   <button
                     type="button"
                     onClick={async () => {
+                      // Ссылка мелкая и стоит вплотную к «Изменить фото»:
+                      // на телефоне легко промахнуться, поэтому спрашиваем.
+                      const ok = await confirm({
+                        title: "Удалить фото профиля?",
+                        description: "Коллеги снова будут видеть ваши инициалы. Новое фото можно загрузить в любой момент.",
+                        confirmLabel: "Удалить фото",
+                        tone: "destructive",
+                      });
+                      if (!ok) return;
                       const result = await updateOwnProfile({ avatar_url: null });
                       if (result.error) { toast.error(result.error); return; }
                       setAvatarUrl(null);
                       toast.success("Фото удалено");
                     }}
-                    className="text-muted-foreground hover:text-destructive"
+                    className="touch-target text-muted-foreground hover:text-destructive"
                   >
                     Удалить
                   </button>
@@ -513,6 +531,8 @@ export function ProfileSettingsPage({
                 name="phone"
                 render={({ field }) => (
                   <PhoneInput
+                    international
+                    keepIncomplete
                     id="phone"
                     value={field.value ?? ""}
                     onChange={field.onChange}
@@ -571,6 +591,17 @@ export function ProfileSettingsPage({
                   />
                 )}
               />
+              <p className="text-xs text-muted-foreground">
+                Это число, а не имя пользователя. Узнать его можно через бота{" "}
+                <a
+                  href="https://t.me/WhatChatIDBot"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-brand underline"
+                >
+                  @WhatChatIDBot
+                </a>
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="address" className="text-[13px] font-medium">Адрес проживания</Label>

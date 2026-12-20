@@ -35,3 +35,38 @@ test("зарплата: дата приёма из карточки — «Изм
   assert.ok(matches("created", "payroll.payout_plan.rows_added"));
   assert.ok(!matches("created", "payroll.adjustment.photo_added"));
 });
+
+test("гости: слияние карточек и «разные гости» — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.merged"));
+  assert.ok(matches("changed", "crm.guest.dup_kept"));
+});
+
+test("гости: удаление отметки Notion и перенос игр в анкету — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.notion_pref_removed"));
+  assert.ok(matches("changed", "crm.guest.notion_games_moved"));
+  assert.ok(!matches("deleted", "crm.guest.notion_pref_removed"));
+  assert.ok(!matches("moved", "crm.guest.notion_games_moved"));
+});
+
+test("гости: вкладки статусов — связались и «Не беспокоить» — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.contacted"));
+  assert.ok(matches("changed", "crm.guest.dnd_set"));
+  assert.ok(matches("changed", "crm.guest.dnd_cleared"));
+  assert.ok(!matches("deleted", "crm.guest.dnd_cleared"));
+});
+
+test("гости: перенос из Glide и Notion — «Создание»", () => {
+  assert.ok(matches("created", "crm.guest.legacy_imported"));
+  assert.ok(matches("created", "crm.guest.notion_imported"));
+});
+
+test("гости: удаление гостей без чеков Quick Resto — «Удаление»", () => {
+  assert.ok(matches("deleted", "crm.guest.deleted"));
+  assert.ok(!matches("deleted", "crm.guest.note_added"));
+});
+
+test("сохранённые настройки разделов — «Изменение»", () => {
+  assert.ok(matches("changed", "crm.guest.taste_saved"));
+  assert.ok(matches("changed", "crm.guest.rules_saved"));
+  assert.ok(matches("changed", "finance.settlement.settings_saved"));
+});

@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { formatRub } from "@/components/shared/money";
 import { countRu } from "@/lib/format/plural";
-import type { FitRow, TablePair, TableRanking, UnfitRow } from "@/lib/hall/booking";
+import { groupByHall, type FitRow, type TablePair, type TableRanking, type UnfitRow } from "@/lib/hall/booking";
 import { seatsText, type FriendInHall } from "@/lib/hall/friends";
 import { PersonAvatar } from "@/components/people/person-avatar";
 import { capacityText } from "@/lib/hall/capacity";
@@ -20,14 +20,17 @@ import { cn } from "@/lib/utils";
 import { firstName } from "./table-card";
 
 /**
- * Шаг «Стол»: свободные на весь промежуток столы (любимый и «по размеру» —
- * сверху), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
+ * Шаг «Стол»: свободные на весь промежуток столы (любимые гостя и «по размеру» —
+ * сверху внутри своего зала, порядок залов не меняется), у каждого — «дальше бронь в …» или «свободен до закрытия»; можно
  * отметить несколько. Если один стол гостей не вмещает — пары соседних.
- * Неподходящие — свёрнуты под «Не подходят · N» с причиной.
+ * Неподходящие — свёрнуты под «Не подходят · N» с причиной. Строки разложены
+ * по залам. Для мероприятия (несколько столов) можно отметить и «Не подходят»,
+ * кроме занятых: вместимость тогда — по сумме (`selectionProblem`).
  */
 export function BookingStepTables({
   ranking,
   reservations,
+  halls,
   selected,
   onToggle,
   onPickPair,
@@ -42,6 +45,8 @@ export function BookingStepTables({
   /** null — день ещё грузится. */
   ranking: TableRanking | null;
   reservations: HallDayReservation[];
+  /** Залы заведения по порядку: строки столов — подгруппами по залам. */
+  halls: readonly { id: string; name: string; sortOrder: number }[];
   selected: readonly string[];
   onToggle: (tableId: string) => void;
   onPickPair: (pair: TablePair) => void;
@@ -106,11 +111,11 @@ export function BookingStepTables({
             {[0, 1, 2].map((i) => <Skeleton key={i} className="h-[62px] w-full rounded-[10px]" />)}
           </div>
         ) : ranking.fit.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {fitRows.map((row) => (
-              <FitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
-            ))}
-          </div>
+          <ByHall rows={fitRows} halls={halls}>
+            {(row) => (
+              <FitTableRow key={row.table.id} row={row} reservations={reservations} friend={friendAt.get(row.table.id)} on={selected.includes(row.table.id)} onClick={() => onToggle(row.table.id)} />
+            )}
+          </ByHall>
         ) : ranking.pairs.length === 0 ? (
           <Warning>{emptyText}</Warning>
         ) : (
@@ -142,15 +147,99 @@ export function BookingStepTables({
             Не подходят · {ranking.unfit.length}
           </Button>
           <ExpandPanel open={showUnfit}>
-            <div className="flex flex-col gap-2 pt-1">
-              {unfitRows.map((row) => (
-                <UnfitTableRow key={row.table.id} row={row} friend={friendAt.get(row.table.id)} reservations={reservations} />
-              ))}
+            <div className="pt-1">
+              <ByHall rows={unfitRows} halls={halls}>
+                {(row) => (
+                  <UnfitTableRow
+                    key={row.table.id}
+                    row={row}
+                    friend={friendAt.get(row.table.id)}
+                    reservations={reservations}
+                    on={selected.includes(row.table.id)}
+                    onClick={() => onToggle(row.table.id)}
+                  />
+                )}
+              </ByHall>
             </div>
           </ExpandPanel>
         </section>
       )}
     </>
+  );
+}
+
+/** Строки столов подгруппами по залам; подпись зала — когда залов в заведении больше одного. */
+function ByHall<T extends { table: HallTable }>({
+  rows, halls, children,
+}: {
+  rows: readonly T[];
+  halls: readonly { id: string; name: string; sortOrder: number }[];
+  children: (row: T) => ReactNode;
+}) {
+  const groups = groupByHall(rows, halls);
+  const titled = halls.length > 1;
+  return (
+    <div className="flex flex-col gap-4">
+      {groups.map((g) => (
+        <div key={g.hall.id} role={titled ? "group" : undefined} aria-label={titled ? g.hall.name : undefined} className="flex flex-col gap-2">
+          {/* Подпись группы внутри раздела — как подпись поля (DS «Боковая панель»): мельче заголовка раздела. */}
+          {titled && <h4 className="text-sm font-medium">{g.hall.name}</h4>}
+          {g.rows.map(children)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Над кнопкой резерва: у нескольких столов — «Мероприятие» и «3 стола · 12 мест»,
+ * и почему выбор не годится (`selectionProblem`). Область всегда в разметке и
+ * объявляется скринридером (`aria-live`): текст появляется в уже существующей
+ * области. `id` — для `aria-describedby` недоступной кнопки.
+ */
+export function SelectionSummary({ id, tables, problem, event }: {
+  id: string;
+  tables: readonly HallTable[];
+  problem: string | null;
+  /** Резерв (не посадка без резерва): на нескольких столах это мероприятие. */
+  event: boolean;
+}) {
+  const many = tables.length > 1;
+  const seats = tables.reduce((sum, t) => sum + t.maxGuests, 0);
+  return (
+    <FooterNote id={id}>
+      {many && event && <StatusBadge tone="neutral">Мероприятие</StatusBadge>}
+      {many && (
+        <span className="tabular-nums text-muted-foreground">
+          {countRu(tables.length, "стол", "стола", "столов")} · {countRu(seats, "место", "места", "мест")}
+        </span>
+      )}
+      {problem && (
+        <span className={cn(tables.length ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>{problem}</span>
+      )}
+    </FooterNote>
+  );
+}
+
+/**
+ * Строка подвала над кнопками — почему кнопка недоступна и что выбрано. Пустая
+ * строка места не занимает, но остаётся в разметке живой областью.
+ */
+export function FooterNote({ id, children }: { id: string; children?: ReactNode }) {
+  return (
+    <div id={id} aria-live="polite" className="mb-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[13px] empty:mb-0">
+      {children}
+    </div>
+  );
+}
+
+/** Подвал шага: строка `FooterNote` над кнопками. */
+export function TablesFooter({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex w-full min-w-0 flex-col">
+      {summary}
+      <div className="flex items-center justify-end gap-2">{children}</div>
+    </div>
   );
 }
 
@@ -186,7 +275,7 @@ function TableFeatures({ table }: { table: HallTable }) {
 
 const vipPrice = (t: HallTable) => (t.isVip && t.vipHourPrice ? ` · ${formatRub(t.vipHourPrice)}/ч` : "");
 
-function RowShell({
+export function RowShell({
   on,
   disabled,
   onClick,
@@ -215,7 +304,7 @@ function RowShell({
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5 font-semibold">{title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{sub}</span>
+        <span className="block break-words text-xs text-muted-foreground">{sub}</span>
       </span>
       {aside}
       {!disabled && (
@@ -257,7 +346,25 @@ function FriendMark({ friend }: { friend: FriendInHall }) {
   );
 }
 
-function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; onClick: () => void; friend?: FriendInHall }) {
+/** Каким по счёту любимым столом гостя идёт этот. */
+function FavouriteMark({ rank }: { rank: number }) {
+  return <StatusBadge tone="info">любимый №{rank}</StatusBadge>;
+}
+
+/** Чем занят стол, за который всё равно можно подсадить. */
+function sharedRowText(busy: NonNullable<FitRow["shared"]>, reservations: HallDayReservation[]): string {
+  const r = reservations.find((x) => x.id === busy.reservationId);
+  if (r?.state === "booked") return `резерв в ${formatClock(r.startMin)}`;
+  return r?.guest ? `уже сидят: ${firstName(r.guest)}` : "уже сидят гости";
+}
+
+function FitTableRow({ row, reservations, on, onClick, friend }: {
+  row: FitRow;
+  reservations: HallDayReservation[];
+  on: boolean;
+  onClick: () => void;
+  friend?: FriendInHall;
+}) {
   const t = row.table;
   return (
     <RowShell
@@ -268,10 +375,18 @@ function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; o
       sub={
         <>
           {guestsOf(t)}
-          {vipPrice(t)} ·{" "}
-          <span className={cn(row.tight && "text-amber-700 dark:text-amber-400")}>
-            {row.nextStartMin !== null ? `дальше резерв в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
-          </span>
+          {vipPrice(t)}
+          {row.shared ? (
+            // Пересадка сидящих за занятый стол (499): гости сядут рядом отдельной компанией.
+            <span className="block text-amber-700 dark:text-amber-400">{sharedRowText(row.shared, reservations)}</span>
+          ) : (
+            <>
+              {" · "}
+              <span className={cn(row.tight && "text-amber-700 dark:text-amber-400")}>
+                {row.nextStartMin !== null ? `дальше резерв в ${formatClock(row.nextStartMin)}` : "свободен до закрытия"}
+              </span>
+            </>
+          )}
           {/* Тесно — подсказка стола: «подставить стул», «развернуть диван с Камина». */}
           {row.fit === "crowded" && t.seatingNote ? (
             <span className="block text-amber-700 dark:text-amber-400">{t.seatingNote}</span>
@@ -281,7 +396,7 @@ function FitTableRow({ row, on, onClick, friend }: { row: FitRow; on: boolean; o
       aside={
         <span className="flex shrink-0 flex-wrap justify-end gap-1">
           {friend && <FriendMark friend={friend} />}
-          {row.favourite && <StatusBadge tone="info">любимый стол</StatusBadge>}
+          {row.favouriteRank !== null && <FavouriteMark rank={row.favouriteRank} />}
           {row.fit === "sized" && <StatusBadge tone="success">по размеру</StatusBadge>}
           {row.fit === "crowded" && <StatusBadge tone="warning">тесно</StatusBadge>}
           {row.fit === "roomy" && <StatusBadge tone="neutral">большой стол</StatusBadge>}
@@ -323,16 +438,32 @@ export function unfitText(row: UnfitRow, reservations: HallDayReservation[]): st
   }
 }
 
-function UnfitTableRow({ row, reservations, friend }: { row: UnfitRow; reservations: HallDayReservation[]; friend?: FriendInHall }) {
+function UnfitTableRow({ row, reservations, friend, on, onClick }: {
+  row: UnfitRow;
+  reservations: HallDayReservation[];
+  friend?: FriendInHall;
+  on: boolean;
+  onClick: () => void;
+}) {
   const t = row.table;
+  // Занятый стол не выбирается никогда; остальные — для мероприятия на несколько столов.
+  const busy = row.reason === "busy";
   return (
     <RowShell
-      on={false}
-      disabled
+      on={!busy && on}
+      disabled={busy}
+      onClick={busy ? undefined : onClick}
       code={t.code}
       title={<><span className="truncate">{t.name}</span><TableFeatures table={t} /></>}
       sub={`${guestsOf(t)} · ${unfitText(row, reservations)}`}
-      aside={friend ? <FriendMark friend={friend} /> : undefined}
+      aside={
+        friend || row.favouriteRank !== null ? (
+          <span className="flex shrink-0 flex-wrap justify-end gap-1">
+            {friend && <FriendMark friend={friend} />}
+            {row.favouriteRank !== null && <FavouriteMark rank={row.favouriteRank} />}
+          </span>
+        ) : undefined
+      }
     />
   );
 }

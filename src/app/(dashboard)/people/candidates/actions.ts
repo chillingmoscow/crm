@@ -19,6 +19,7 @@ import type {
 } from "@/lib/candidates/types";
 import { CANDIDATE_SORT_FIELDS } from "@/lib/candidates/types";
 import { provisionCandidateHire } from "@/lib/candidates/provision";
+import { TELEGRAM_ID_REQUIRED } from "@/lib/people/telegram-id";
 import { transferCandidateFile } from "@/lib/candidates/jobs";
 import { actionResult } from "@/lib/actions/result";
 const result = <T>(r: {
@@ -334,9 +335,9 @@ async function hireCandidateImpl(id: string, input: unknown) {
     revalidatePath("/schedule");
     return { user_id: payload.existing_user_id };
   }
-  if (!payload.gender) {
-    // Без пола — только продолжение найма, начатого до того, как пол стал
-    // обязательным: его сохранённый вход нельзя менять.
+  if (!payload.gender || !payload.telegram_id) {
+    // Без пола или Telegram ID — только продолжение найма, начатого до того, как
+    // они стали обязательными: его сохранённый вход нельзя менять.
     const unfinished = result(
       await s.admin
         .from<{ state: string }>("candidate_hires")
@@ -346,7 +347,7 @@ async function hireCandidateImpl(id: string, input: unknown) {
         .neq("state", "complete")
         .maybeSingle(),
     );
-    if (!unfinished) throw new Error("Укажите пол");
+    if (!unfinished) throw new Error(payload.gender ? TELEGRAM_ID_REQUIRED : "Укажите пол");
   }
   const hire = result(
     await s.db.rpc("candidate_begin_hire", {

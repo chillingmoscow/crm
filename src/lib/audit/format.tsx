@@ -53,8 +53,10 @@ import { financeDirectoryAuditSpecs } from "./finance-directory";
 import { financeRecurringAuditSpecs } from "./finance-recurring";
 import { bankReconciliationAuditSpecs } from "./bank-reconciliation";
 import { writeoffAuditSpecs } from "./writeoffs";
+import { stockActAuditSpecs } from "./stock-acts";
 import { payrollOfficialAuditSpecs } from "./payroll-official";
 import { payrollPayoutAuditSpecs } from "./payroll-payout";
+import { checkInPhrase } from "./payroll-attendance-text";
 import { ChangeLines } from "./change-lines";
 import { countRu } from "@/lib/format/plural";
 import { monthLabel } from "@/lib/sales/format";
@@ -355,14 +357,16 @@ const SPECS: Record<string, AuditEventSpec> = {
   ...financeRecurringAuditSpecs,
   ...bankReconciliationAuditSpecs,
   ...writeoffAuditSpecs,
+  ...stockActAuditSpecs,
   ...payrollOfficialAuditSpecs,
   ...payrollPayoutAuditSpecs,
   "integration.updated": {
     icon: Settings2, iconClass: "text-brand bg-brand/10",
-    buildHeadline: (e) => <>изменил(а) настройки интеграции{e.details.provider === "quickresto" ? " Quick Resto" : e.details.provider === "adesk" ? " Adesk" : e.details.provider === "telegram" ? " Telegram" : e.details.provider === "office_codes" ? " «Коды замка»" : ""}</>,
+    buildHeadline: (e) => <>изменил(а) настройки интеграции{e.details.provider === "quickresto" ? " Quick Resto" : e.details.provider === "adesk" ? " Adesk" : e.details.provider === "telegram" ? " Telegram" : e.details.provider === "office_codes" ? " «Коды замка»" : e.details.provider === "bot" ? " «Telegram-бот гостей»" : ""}</>,
     buildDetails: (e) => <>
       {e.details.provider === "telegram" && <p className="text-xs text-muted-foreground">Бот: @{String(e.details.bot_username ?? "")} · Найм: {String(e.details.chat_id ?? "")} · Новые анкеты: {String(e.details.candidate_chat_id || e.details.chat_id || "")}</p>}
       {e.details.provider === "office_codes" && <p className="text-xs text-muted-foreground">{Number(e.details.imported_rows ?? 0) > 0 ? `Добавлено строк: ${Number(e.details.imported_rows)}` : "Учёт кодов включён для заведения"}</p>}
+      {e.details.provider === "bot" && <p className="text-xs text-muted-foreground">{e.details.action === "resync" ? "Гости бота загружаются заново" : <>Опрос бота {e.details.enabled ? "включён" : "выключен"}{e.details.key_changed ? ", ключ заменён" : ""}</>}</p>}
       {typeof e.details.backoffice_configured === "boolean" && <p className="text-xs text-muted-foreground">Доступ к бэк-офису: {e.details.backoffice_configured ? "настроен" : "не настроен"}</p>}
       {typeof e.details.bonus_writes === "boolean" && <p className="text-xs text-muted-foreground">Бонусные списания: {e.details.bonus_writes ? "включены" : "выключены"}</p>}
     </>,
@@ -415,6 +419,10 @@ const SPECS: Record<string, AuditEventSpec> = {
     icon: Settings2, iconClass: "text-brand bg-brand/10",
     buildHeadline: () => <>изменил(а) правила инвентаризации и удержаний</>,
     buildDetails: e => <div className="space-y-1 text-xs text-muted-foreground"><p>Версия {Number(e.details.version??0)} · действует с {formatDate(e.details.valid_from)}</p><p>{String(e.details.reason??'')}</p></div>,
+  },
+  "stock.acts.settings_saved": {
+    icon: Settings2, iconClass: "text-brand bg-brand/10",
+    buildHeadline: () => <>изменил(а) настройки актов списания: склады и причины</>,
   },
   "finance.supply.rules_saved": {
     icon: Settings2, iconClass: "text-brand bg-brand/10",
@@ -630,6 +638,7 @@ const SPECS: Record<string, AuditEventSpec> = {
     buildDetails: (e) => (
       <p className="text-xs text-muted-foreground">
         С {String(e.details.date ?? "").split("-").reverse().join(".")} · {Number(e.details.percent) > 0 ? "+" : ""}{Number(e.details.percent).toLocaleString("ru-RU")}%
+        {e.details.alcohol_percent != null ? <> · алкоголь {Number(e.details.alcohol_percent) > 0 ? "+" : ""}{Number(e.details.alcohol_percent).toLocaleString("ru-RU")}%</> : null}
         {e.details.note ? <> · {String(e.details.note)}</> : null}
       </p>
     ),
@@ -655,7 +664,7 @@ const SPECS: Record<string, AuditEventSpec> = {
   "sales.statistics.refresh_requested": {
     icon: RotateCcw, iconClass: "text-brand bg-brand/10",
     buildHeadline: () => <>запросил(а) обновление месячной статистики</>,
-    buildDetails:e=><p className="text-xs text-muted-foreground">{String(e.details.month).slice(0,7)} · отчётов: {Number(e.details.reports??0)}</p>,
+    buildDetails:e=><p className="text-xs text-muted-foreground">{e.details.to&&e.details.to!==e.details.from?`${String(e.details.from).slice(0,7)} – ${String(e.details.to).slice(0,7)} · месяцев: ${Number(e.details.months??0)}`:String(e.details.month).slice(0,7)} · отчётов: {Number(e.details.reports??0)}</p>,
   },
   "sales.statistics.archive_imported": {
     icon: FilePlus2, iconClass: "text-brand bg-brand/10",
@@ -735,12 +744,17 @@ const SPECS: Record<string, AuditEventSpec> = {
   "payroll.attendance_source.changed": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>изменил(а) источник факта работы · {String(e.details.employee_name)}</>,
-    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{e.details.source==="excluded"?"Не учитывать в зарплате":e.details.source==="schedule"?"Опубликованный график":"Quick Resto"} · с {String(e.details.valid_from)}</p><p>{String(e.details.reason??"")}</p></div>,
+    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{e.details.source==="excluded"?"Не учитывать в зарплате":e.details.source==="schedule"?"Опубликованный график":e.details.source==="workstation"?"Рабочая станция":"Quick Resto"} · с {String(e.details.valid_from)}</p><p>{String(e.details.reason??"")}</p></div>,
   },
   "payroll.attendance.reviewed": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
     buildHeadline:e=><>{e.details.status==="ignored"?"исключил(а) выход из расчёта":"подтвердил(а) выход"} · {String(e.details.employee_name??"Сотрудник")}</>,
-    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{formatDate(e.details.business_date)} · отметка Quick Resto</p><p>{String(e.details.reason??"")}</p></div>,
+    buildDetails:e=><div className="text-xs text-muted-foreground"><p>{formatDate(e.details.business_date)} · отметка прихода</p><p>{String(e.details.reason??"")}</p></div>,
+  },
+  "payroll.attendance.checked_in": {
+    icon:CheckCheck,iconClass:"bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
+    buildHeadline:e=><>{checkInPhrase(e.details,!!e.actor).text}</>,
+    buildDetails:e=>{const {lines}=checkInPhrase(e.details,!!e.actor);return lines.length?<p className="text-xs text-muted-foreground">{lines.join(" · ")}</p>:null;},
   },
   "payroll.missing_shift.reviewed": {
     icon:Pencil,iconClass:"text-brand bg-brand/10",
@@ -860,6 +874,24 @@ const SPECS: Record<string, AuditEventSpec> = {
       );
     },
   },
+  "staff.chats.removed": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        убрал(а) из чатов Telegram: <StaffName event={e} />
+      </>
+    ),
+  },
+  "staff.extra_phones.updated": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        изменил(а) дополнительные номера: <StaffName event={e} />
+      </>
+    ),
+  },
   "staff.chat_invites.sent": {
     icon: Send,
     iconClass: "text-brand bg-brand/10",
@@ -877,6 +909,15 @@ const SPECS: Record<string, AuditEventSpec> = {
         </>
       );
     },
+  },
+  "staff.medbook_reminder.sent": {
+    icon: Send,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        напомнил(а) в чате Telegram о медкнижке: <StaffName event={e} />
+      </>
+    ),
   },
   "staff.access_removed": {
     icon: UserMinus,
@@ -997,6 +1038,26 @@ const SPECS: Record<string, AuditEventSpec> = {
         {" → "}
         {String(e.details.new_department_name || "Без подразделения")}
       </p>
+    ),
+  },
+  "role.medical_book_changed": {
+    icon: FileEdit,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {e.details.required ? "включил(а)" : "выключил(а)"} требование
+        медкнижки у должности <RoleName event={e} />
+      </>
+    ),
+  },
+  "role.checkin_changed": {
+    icon: FileEdit,
+    iconClass: "text-brand bg-brand/10",
+    buildHeadline: (e) => (
+      <>
+        {e.details.marks ? "включил(а)" : "выключил(а)"} отметку прихода у должности{" "}
+        <RoleName event={e} />
+      </>
     ),
   },
   "role.renamed": {

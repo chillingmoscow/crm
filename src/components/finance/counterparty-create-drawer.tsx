@@ -18,6 +18,7 @@ import { createCounterparty } from "@/lib/finance/counterparties";
 import { LEGAL_FORM_OPTIONS } from "@/lib/org/legal-entity-labels";
 import type { CounterpartyFormInput } from "@/types/finance";
 import type { LegalForm } from "@/types/database";
+import { COUNTERPARTY_STATUSES } from "@/lib/finance/counterparty-status";
 
 type Form = {
   inn: string;
@@ -25,6 +26,7 @@ type Form = {
   legal_form: LegalForm;
   group_id: string;
   is_supplier: boolean;
+  status: string;
   contact_person: string;
   phone: string;
   email: string;
@@ -41,6 +43,7 @@ const EMPTY: Form = {
   legal_form: "OOO",
   group_id: "",
   is_supplier: false,
+  status: "working",
   contact_person: "",
   phone: "",
   email: "",
@@ -118,6 +121,7 @@ export function CounterpartyCreateDrawer({
       address: form.address,
       group_id: form.group_id || null,
       is_supplier: form.is_supplier,
+      status: form.status,
       // Один контакт из панели; остальные добавляют в карточке.
       contacts: [{ name: form.contact_person, phone: form.phone, email: form.email, telegram: form.telegram }],
     };
@@ -217,6 +221,16 @@ export function CounterpartyCreateDrawer({
               </Field>
             ) : null}
           </div>
+          <Field id="new-cp-status" label="Статус">
+            {(control) => (
+              <OptionSelect
+                {...control}
+                value={form.status}
+                onValueChange={(value) => set("status", value)}
+                options={COUNTERPARTY_STATUSES}
+              />
+            )}
+          </Field>
           <label htmlFor="new-cp-supplier" className="flex items-center justify-between gap-4">
             <span className="text-sm font-medium">Поставщик</span>
             <Switch

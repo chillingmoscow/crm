@@ -53,6 +53,7 @@ import { financeDirectoryAuditSpecs } from "./finance-directory";
 import { financeRecurringAuditSpecs } from "./finance-recurring";
 import { bankReconciliationAuditSpecs } from "./bank-reconciliation";
 import { writeoffAuditSpecs } from "./writeoffs";
+import { stockActAuditSpecs } from "./stock-acts";
 import { payrollOfficialAuditSpecs } from "./payroll-official";
 import { payrollPayoutAuditSpecs } from "./payroll-payout";
 import { checkInPhrase } from "./payroll-attendance-text";
@@ -356,6 +357,7 @@ const SPECS: Record<string, AuditEventSpec> = {
   ...financeRecurringAuditSpecs,
   ...bankReconciliationAuditSpecs,
   ...writeoffAuditSpecs,
+  ...stockActAuditSpecs,
   ...payrollOfficialAuditSpecs,
   ...payrollPayoutAuditSpecs,
   "integration.updated": {

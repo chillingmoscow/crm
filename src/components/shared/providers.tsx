@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { Toaster } from "sonner";
 import { useTheme } from "next-themes";
 
@@ -15,6 +16,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     >
       {children}
       <AppToaster />
+      <ThemeColorMeta />
     </ThemeProvider>
   );
 }
@@ -47,4 +49,25 @@ function AppToaster() {
       toastOptions={{ classNames: { actionButton: TOAST_ACTION_BUTTON } }}
     />
   );
+}
+
+/** Фон приложения в светлой и тёмной теме — `--background` в globals.css. */
+const THEME_BACKGROUND = { light: "#fafafa", dark: "#09090b" } as const;
+
+/**
+ * Цвет строки состояния и панели браузера на телефоне — по теме, выбранной в
+ * приложении. `viewport.themeColor` (app/layout.tsx) задаёт его по теме системы,
+ * а при выборе темы вручную системная тема с ней расходится: у тёмного
+ * приложения была белая полоса сверху.
+ */
+function ThemeColorMeta() {
+  const { resolvedTheme } = useTheme();
+  useEffect(() => {
+    if (resolvedTheme !== "dark" && resolvedTheme !== "light") return;
+    const color = THEME_BACKGROUND[resolvedTheme];
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((meta) => meta.setAttribute("content", color));
+  }, [resolvedTheme]);
+  return null;
 }

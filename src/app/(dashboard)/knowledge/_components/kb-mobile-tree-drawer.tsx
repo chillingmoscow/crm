@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { Menu } from "lucide-react";
+import { ListTree } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -68,7 +68,9 @@ export function KbMobileTreeDrawer({
           className="shrink-0 gap-1.5 max-sm:size-9 max-sm:px-0 md:hidden"
           aria-label="Открыть дерево страниц"
         >
-          <Menu className="size-4" />
+          {/* Значок дерева, а не «≡»: рядом уже стоит кнопка бокового меню, и два
+              одинаковых значка путали. */}
+          <ListTree className="size-4" />
           {/* На узком телефоне — только значок: подпись не оставляет места
               значкам справа. */}
           <span className="max-sm:hidden">Страницы</span>

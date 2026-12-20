@@ -41,11 +41,11 @@ interface Props {
 
 const inputCls = (hasError: boolean) =>
   [
-    "h-12 w-full rounded-xl border px-4 text-base sm:text-sm placeholder:text-gray-400",
+    "h-12 w-full rounded-xl border px-4 text-base sm:text-sm placeholder:text-muted-foreground",
     "outline-none transition-colors duration-150",
     hasError
-      ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
-      : "border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-100",
+      ? "border-destructive/50 focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+      : "border-border focus:border-brand focus:ring-2 focus:ring-brand/20",
   ].join(" ");
 
 export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 3 из 5" }: Props) {
@@ -133,20 +133,20 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
 
       {/* Header */}
-      <div className="px-8 pt-8 pb-6 border-b border-gray-50">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <MapPin className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <MapPin className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">
             {stepLabel}
           </span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">Первое заведение</h1>
-        <p className="text-sm text-gray-500">Расскажите о вашем заведении</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-1">Первое заведение</h1>
+        <p className="text-sm text-muted-foreground">Расскажите о вашем заведении</p>
       </div>
 
       {/* Body */}
@@ -155,8 +155,8 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
 
           {/* Name */}
           <div className="space-y-1.5">
-            <label htmlFor="venueName" className="text-sm font-medium text-gray-700">
-              Название <span className="text-gray-400 font-normal">*</span>
+            <label htmlFor="venueName" className="text-sm font-medium text-foreground">
+              Название <span className="text-muted-foreground font-normal">*</span>
             </label>
             <input
               id="venueName"
@@ -165,14 +165,14 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
               {...register("venueName")}
             />
             {errors.venueName && (
-              <p className="text-xs text-red-600">{errors.venueName.message}</p>
+              <p className="text-xs text-destructive">{errors.venueName.message}</p>
             )}
           </div>
 
           {/* Type */}
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-gray-700">
-              Тип заведения <span className="text-gray-400 font-normal">*</span>
+            <label className="text-sm font-medium text-foreground">
+              Тип заведения <span className="text-muted-foreground font-normal">*</span>
             </label>
             <Select
               defaultValue={
@@ -182,10 +182,10 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
               }
               onValueChange={(v) => setValue("venueType", v as Form["venueType"])}
             >
-              <SelectTrigger className="h-12 rounded-xl border-gray-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+              <SelectTrigger className="h-12 rounded-xl border-border text-sm focus:border-brand focus:ring-2 focus:ring-brand/20">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className="rounded-xl border-gray-100 shadow-lg">
+              <SelectContent className="rounded-xl border-border shadow-lg">
                 {VENUE_TYPES.map((t) => (
                   <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
                 ))}
@@ -196,8 +196,8 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
           {/* Address + Phone */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="venueAddress" className="text-sm font-medium text-gray-700">
-                Адрес <span className="text-gray-400 font-normal">*</span>
+              <label htmlFor="venueAddress" className="text-sm font-medium text-foreground">
+                Адрес <span className="text-muted-foreground font-normal">*</span>
               </label>
               <input
                 id="venueAddress"
@@ -206,12 +206,12 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
                 {...register("venueAddress")}
               />
               {errors.venueAddress && (
-                <p className="text-xs text-red-600">{errors.venueAddress.message}</p>
+                <p className="text-xs text-destructive">{errors.venueAddress.message}</p>
               )}
             </div>
             <div className="space-y-1.5">
-              <label htmlFor="venuePhone" className="text-sm font-medium text-gray-700">
-                Телефон <span className="text-gray-400 font-normal">*</span>
+              <label htmlFor="venuePhone" className="text-sm font-medium text-foreground">
+                Телефон <span className="text-muted-foreground font-normal">*</span>
               </label>
               <input
                 id="venuePhone"
@@ -221,16 +221,16 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
                 {...register("venuePhone")}
               />
               {errors.venuePhone && (
-                <p className="text-xs text-red-600">{errors.venuePhone.message}</p>
+                <p className="text-xs text-destructive">{errors.venuePhone.message}</p>
               )}
             </div>
           </div>
 
           {/* Website */}
           <div className="space-y-1.5">
-            <label htmlFor="venueWebsite" className="text-sm font-medium text-gray-700">
+            <label htmlFor="venueWebsite" className="text-sm font-medium text-foreground">
               Веб-сайт
-              <span className="ml-1.5 text-xs font-normal text-gray-400">(необязательно)</span>
+              <span className="ml-1.5 text-xs font-normal text-muted-foreground">(необязательно)</span>
             </label>
             <input
               id="venueWebsite"
@@ -244,17 +244,17 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
           {/* Currency + Timezone */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-gray-700">
-                Валюта <span className="text-gray-400 font-normal">*</span>
+              <label className="text-sm font-medium text-foreground">
+                Валюта <span className="text-muted-foreground font-normal">*</span>
               </label>
               <Select
                 defaultValue={data.currency}
                 onValueChange={(v) => setValue("currency", v)}
               >
-                <SelectTrigger className="h-12 rounded-xl border-gray-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+                <SelectTrigger className="h-12 rounded-xl border-border text-sm focus:border-brand focus:ring-2 focus:ring-brand/20">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="rounded-xl border-gray-100 shadow-lg">
+                <SelectContent className="rounded-xl border-border shadow-lg">
                   {CURRENCIES.map((c) => (
                     <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>
                   ))}
@@ -262,17 +262,17 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
               </Select>
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-gray-700">
-                Часовой пояс <span className="text-gray-400 font-normal">*</span>
+              <label className="text-sm font-medium text-foreground">
+                Часовой пояс <span className="text-muted-foreground font-normal">*</span>
               </label>
               <Select
                 defaultValue={data.timezone}
                 onValueChange={(v) => setValue("timezone", v)}
               >
-                <SelectTrigger className="h-12 rounded-xl border-gray-200 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-100">
+                <SelectTrigger className="h-12 rounded-xl border-border text-sm focus:border-brand focus:ring-2 focus:ring-brand/20">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="rounded-xl border-gray-100 shadow-lg">
+                <SelectContent className="rounded-xl border-border shadow-lg">
                   {TIMEZONES.map((tz) => (
                     <SelectItem key={tz.value} value={tz.value}>{tz.label}</SelectItem>
                   ))}
@@ -282,38 +282,38 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
           </div>
 
           {/* Divider */}
-          <div className="h-px bg-gray-100" />
+          <div className="h-px bg-muted" />
 
           {/* Working hours */}
           <div className="space-y-3">
-            <label className="text-sm font-medium text-gray-700">Часы работы</label>
-            <div className="rounded-xl bg-gray-50 px-4 py-3 space-y-3">
+            <label className="text-sm font-medium text-foreground">Часы работы</label>
+            <div className="rounded-xl bg-muted/50 px-4 py-3 space-y-3">
               {DAYS_OF_WEEK.map(({ key, label }) => {
                 const day = workingHours[key];
                 const isClosed = day?.closed ?? false;
                 return (
                   <div key={key} className="flex items-center gap-3">
-                    <span className="w-7 text-sm font-medium text-gray-500 shrink-0">{label}</span>
+                    <span className="w-7 text-sm font-medium text-muted-foreground shrink-0">{label}</span>
                     <Switch
                       checked={!isClosed}
                       onCheckedChange={() => toggleDay(key)}
                     />
                     {isClosed ? (
-                      <span className="text-sm text-gray-400">Выходной</span>
+                      <span className="text-sm text-muted-foreground">Выходной</span>
                     ) : (
                       <div className="flex items-center gap-2">
                         <TimePicker
                           value={day?.open ?? "10:00"}
                           onChange={(v) => setTime(key, "open", v)}
-                          className="h-9 w-[100px] rounded-lg border-gray-200 px-2 text-gray-700
-                                     focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-100"
+                          className="h-9 w-[100px] rounded-lg border-border px-2 text-foreground
+                                     focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/20"
                         />
-                        <span className="text-gray-400 text-sm">—</span>
+                        <span className="text-muted-foreground text-sm">—</span>
                         <TimePicker
                           value={day?.close ?? "22:00"}
                           onChange={(v) => setTime(key, "close", v)}
-                          className="h-9 w-[100px] rounded-lg border-gray-200 px-2 text-gray-700
-                                     focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-100"
+                          className="h-9 w-[100px] rounded-lg border-border px-2 text-foreground
+                                     focus-visible:border-brand focus-visible:ring-2 focus-visible:ring-brand/20"
                         />
                       </div>
                     )}
@@ -332,15 +332,15 @@ export function StepVenue({ data, onUpdate, onNext, onBack, stepLabel = "Шаг 
               onUpdate({ ...getValues(), workingHours });
               onBack();
             }}
-            className="h-12 flex-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50
-                       text-gray-700 text-sm font-medium transition-colors duration-150"
+            className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50
+                       text-foreground text-sm font-medium transition-colors duration-150"
           >
             Назад
           </button>
           <button
             type="submit"
             disabled={loading}
-            className="h-12 flex-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm
+            className="h-12 flex-1 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm
                        font-medium transition-colors duration-150 flex items-center justify-center
                        disabled:opacity-50 disabled:cursor-not-allowed"
           >

@@ -731,7 +731,7 @@ function ReplyInput({
           disabled={!canSubmit}
           onClick={() => void handleSubmit()}
           className={cn(
-            "inline-flex items-center justify-center size-7 rounded-md",
+            "touch-target inline-flex items-center justify-center size-7 rounded-md",
             "transition-colors shrink-0",
             canSubmit
               ? "bg-brand text-brand-foreground hover:bg-brand-hover"

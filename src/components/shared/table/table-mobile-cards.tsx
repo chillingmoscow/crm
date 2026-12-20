@@ -88,7 +88,7 @@ export function TableMobileCards<T>({
                     )}
                   </div>
                   {cells.some((cell) => cell.column.id === "select") ? (
-                    <label className="flex size-9 shrink-0 cursor-pointer items-center justify-center -mr-2">
+                    <label className="touch-target flex size-9 shrink-0 cursor-pointer items-center justify-center -mr-2">
                       {render("select")}
                     </label>
                   ) : actionsPlacement === "header" ? (
@@ -97,7 +97,7 @@ export function TableMobileCards<T>({
                     </div>
                   ) : null}
                 </div>
-                {hasStatus && <div className="mt-3">{render(statusColumn!)}</div>}
+                {hasStatus && <div className={cn("mt-3", styles.cardStatus)}>{render(statusColumn!)}</div>}
                 {details.length > 0 && (
                   <dl className={styles.cardFields}>
                     {details.map((cell) => (

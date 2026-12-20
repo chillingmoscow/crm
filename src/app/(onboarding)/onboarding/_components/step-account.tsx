@@ -92,20 +92,20 @@ export function StepAccount({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-gray-100 shadow-sm">
+    <div className="bg-card rounded-2xl border border-border shadow-sm">
 
       {/* Header */}
-      <div className="px-8 pt-8 pb-6 border-b border-gray-50">
+      <div className="px-8 pt-8 pb-6 border-b border-border">
         <div className="flex items-center justify-between mb-5">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 flex items-center justify-center">
-            <Building2 className="w-6 h-6 text-blue-600" />
+          <div className="w-12 h-12 rounded-2xl bg-brand/10 flex items-center justify-center">
+            <Building2 className="w-6 h-6 text-brand" />
           </div>
-          <span className="text-xs font-medium text-gray-400 bg-gray-50 px-3 py-1 rounded-full">
+          <span className="text-xs font-medium text-muted-foreground bg-muted/50 px-3 py-1 rounded-full">
             {stepLabel}
           </span>
         </div>
-        <h1 className="text-2xl font-semibold text-gray-900 mb-1">Профиль аккаунта</h1>
-        <p className="text-sm text-gray-500">Как называется ваш бренд или заведение?</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-1">Профиль аккаунта</h1>
+        <p className="text-sm text-muted-foreground">Как называется ваш бренд или заведение?</p>
       </div>
 
       {/* Body */}
@@ -114,24 +114,24 @@ export function StepAccount({
 
           {/* Logo */}
           <div className="space-y-1.5">
-            <label className="text-sm font-medium text-gray-700">Логотип</label>
+            <label className="text-sm font-medium text-foreground">Логотип</label>
             <div className="flex items-center gap-4">
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="relative w-[72px] h-[72px] rounded-2xl border-2 border-dashed border-gray-200
-                           hover:border-blue-400 transition-colors duration-150 overflow-hidden
-                           flex items-center justify-center bg-gray-50 shrink-0"
+                className="relative w-[72px] h-[72px] rounded-2xl border-2 border-dashed border-border
+                           hover:border-brand/60 transition-colors duration-150 overflow-hidden
+                           flex items-center justify-center bg-muted/50 shrink-0"
               >
                 {logoPreview ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={logoPreview} alt="logo" className="w-full h-full object-cover" />
                 ) : (
-                  <Upload className="w-5 h-5 text-gray-400" />
+                  <Upload className="w-5 h-5 text-muted-foreground" />
                 )}
                 {uploading && (
-                  <div className="absolute inset-0 bg-white/80 flex items-center justify-center">
-                    <Loader2 className="w-4 h-4 animate-spin text-gray-500" />
+                  <div className="absolute inset-0 bg-card/80 flex items-center justify-center">
+                    <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
                   </div>
                 )}
               </button>
@@ -141,8 +141,8 @@ export function StepAccount({
                   type="button"
                   onClick={() => fileRef.current?.click()}
                   disabled={uploading}
-                  className="h-9 px-4 rounded-xl border border-gray-200 bg-white hover:bg-gray-50
-                             text-gray-700 text-sm font-medium transition-colors duration-150
+                  className="h-9 px-4 rounded-xl border border-border bg-card hover:bg-muted/50
+                             text-foreground text-sm font-medium transition-colors duration-150
                              disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Загрузить
@@ -154,14 +154,14 @@ export function StepAccount({
                       setLogoPreview(null);
                       onUpdate({ accountLogoUrl: null });
                     }}
-                    className="h-9 px-4 rounded-xl hover:bg-gray-100 text-gray-500 text-sm font-medium
+                    className="h-9 px-4 rounded-xl hover:bg-muted text-muted-foreground text-sm font-medium
                                transition-colors duration-150 flex items-center gap-1.5"
                   >
                     <X className="w-3.5 h-3.5" />
                     Удалить
                   </button>
                 )}
-                <p className="text-xs text-gray-400">PNG, JPG до 5 МБ</p>
+                <p className="text-xs text-muted-foreground">PNG, JPG до 5 МБ</p>
               </div>
             </div>
             <input
@@ -175,44 +175,44 @@ export function StepAccount({
 
           {/* Name */}
           <div className="space-y-1.5">
-            <label htmlFor="accountName" className="text-sm font-medium text-gray-700">
-              Название аккаунта <span className="text-gray-400 font-normal">*</span>
+            <label htmlFor="accountName" className="text-sm font-medium text-foreground">
+              Название аккаунта <span className="text-muted-foreground font-normal">*</span>
             </label>
             <input
               id="accountName"
               placeholder="Например: Ресторан «Берёзка» или Иванов Иван"
               className={[
-                "h-12 w-full rounded-xl border px-4 text-base sm:text-sm bg-white",
-                "placeholder:text-gray-400 outline-none transition-colors duration-150",
+                "h-12 w-full rounded-xl border px-4 text-base sm:text-sm bg-card",
+                "placeholder:text-muted-foreground outline-none transition-colors duration-150",
                 errors.accountName
-                  ? "border-red-300 focus:border-red-400 focus:ring-2 focus:ring-red-100"
-                  : "border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100",
+                  ? "border-destructive/50 focus:border-destructive focus:ring-2 focus:ring-destructive/20"
+                  : "border-border hover:border-foreground/20 focus:border-brand focus:ring-2 focus:ring-brand/20",
               ].join(" ")}
               {...register("accountName")}
             />
             {errors.accountName && (
-              <p className="text-xs text-red-600">{errors.accountName.message}</p>
+              <p className="text-xs text-destructive">{errors.accountName.message}</p>
             )}
-            <p className="text-xs text-gray-400">
+            <p className="text-xs text-muted-foreground">
               Название бренда или ваше имя — видно только вам и вашим сотрудникам
             </p>
           </div>
 
           {/* Legal entity (optional). Pre-fills via DaData if INN is given;
                otherwise the RPC creates a stub the owner can edit later. */}
-          <div className="space-y-3 pt-3 border-t border-gray-100">
+          <div className="space-y-3 pt-3 border-t border-border">
             <div>
-              <label className="text-sm font-medium text-gray-700">
+              <label className="text-sm font-medium text-foreground">
                 Юрлицо
               </label>
-              <p className="text-xs text-gray-400 mt-0.5">
+              <p className="text-xs text-muted-foreground mt-0.5">
                 Можно пропустить — заполните позже в разделе «Юридические лица». Если знаете
                 ИНН, нажмите «Из DaData» — реквизиты подтянутся автоматически.
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="legalInn" className="text-xs font-medium text-gray-600">
+              <label htmlFor="legalInn" className="text-xs font-medium text-muted-foreground">
                 ИНН
               </label>
               <InnInput
@@ -232,7 +232,7 @@ export function StepAccount({
 
             <div className="grid grid-cols-[1fr_120px] gap-3">
               <div className="space-y-1.5">
-                <label htmlFor="legalName" className="text-xs font-medium text-gray-600">
+                <label htmlFor="legalName" className="text-xs font-medium text-muted-foreground">
                   Полное наименование
                 </label>
                 <input
@@ -240,11 +240,11 @@ export function StepAccount({
                   value={data.legalName}
                   onChange={(e) => onUpdate({ legalName: e.target.value })}
                   placeholder='ООО "Хорошее" / ИП Иванов И.И.'
-                  className="h-10 w-full rounded-xl border border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 px-3 text-base sm:text-sm bg-white outline-none transition-colors duration-150"
+                  className="h-10 w-full rounded-xl border border-border hover:border-foreground/20 focus:border-brand focus:ring-2 focus:ring-brand/20 px-3 text-base sm:text-sm bg-card outline-none transition-colors duration-150"
                 />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor="legalForm" className="text-xs font-medium text-gray-600">
+                <label htmlFor="legalForm" className="text-xs font-medium text-muted-foreground">
                   Форма
                 </label>
                 <OptionSelect
@@ -252,7 +252,7 @@ export function StepAccount({
                   value={data.legalForm}
                   onValueChange={(v) => onUpdate({ legalForm: v as LegalForm })}
                   options={LEGAL_FORM_OPTIONS}
-                  className="h-10 w-full rounded-xl border-gray-200 hover:border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 bg-white"
+                  className="h-10 w-full rounded-xl border-border hover:border-foreground/20 focus:border-brand focus:ring-2 focus:ring-brand/20 bg-card"
                 />
               </div>
             </div>
@@ -265,8 +265,8 @@ export function StepAccount({
             <button
               type="button"
               onClick={onBack}
-              className="h-12 flex-1 rounded-xl border border-gray-200 bg-white hover:bg-gray-50
-                         text-gray-700 text-sm font-medium transition-colors duration-150"
+              className="h-12 flex-1 rounded-xl border border-border bg-card hover:bg-muted/50
+                         text-foreground text-sm font-medium transition-colors duration-150"
             >
               Назад
             </button>
@@ -274,7 +274,7 @@ export function StepAccount({
           <button
             type="submit"
             disabled={!canSubmit}
-            className={`h-12 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm
+            className={`h-12 rounded-xl bg-brand hover:bg-brand-hover text-brand-foreground text-sm
                        font-medium transition-colors duration-150 flex items-center justify-center
                        disabled:opacity-50 disabled:cursor-not-allowed ${hideBack ? "w-full" : "flex-1"}`}
           >

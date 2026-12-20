@@ -11,20 +11,81 @@ import {
 
 const Tabs = TabsPrimitive.Root
 
+/**
+ * Прокручиваемый ряд вкладок (телефон): полосы прокрутки скрыты, и обрезанная
+ * у края вкладка («Начисления и удержан…») не говорила, что ряд листается.
+ * Пока за краем есть вкладки, у ряда стоит `data-scroll-start` / `data-scroll-end`
+ * — край затухает (globals.css, «Ряд вкладок»). Выбранная вкладка, в том числе
+ * открытая по адресу, прокручивается в видимую часть ряда. Атрибуты пишутся
+ * прямо в DOM — без перерисовки React на каждый сдвиг.
+ */
+function useTabStripScroll(node: HTMLElement | null) {
+  React.useEffect(() => {
+    if (!node) return
+    const sync = () => {
+      const max = node.scrollWidth - node.clientWidth
+      node.toggleAttribute("data-scroll-start", max > 1 && node.scrollLeft > 1)
+      node.toggleAttribute("data-scroll-end", max > 1 && node.scrollLeft < max - 1)
+    }
+    const reveal = (smooth: boolean) => {
+      if (node.scrollWidth <= node.clientWidth) return
+      const active = node.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
+      if (!active) return
+      // Не scrollIntoView: он прокрутил бы и страницу, если ряд вне экрана.
+      const pad = 24
+      const box = active.getBoundingClientRect()
+      const left = box.left - node.getBoundingClientRect().left + node.scrollLeft
+      const right = left + box.width
+      let target = node.scrollLeft
+      if (left - pad < node.scrollLeft) target = left - pad
+      else if (right + pad > node.scrollLeft + node.clientWidth) target = right + pad - node.clientWidth
+      if (target !== node.scrollLeft) node.scrollTo({ left: Math.max(0, target), behavior: smooth ? "smooth" : "auto" })
+    }
+    reveal(false)
+    sync()
+    node.addEventListener("scroll", sync, { passive: true })
+    const resize = new ResizeObserver(sync)
+    resize.observe(node)
+    const changes = new MutationObserver((records) => {
+      if (records.some((r) => r.type === "childList")) sync()
+      // Только смена выбранной вкладки: data-state есть и у подсказок внутри ряда.
+      if (records.some((r) => r.type === "attributes" && (r.target as Element).getAttribute("role") === "tab")) reveal(true)
+    })
+    changes.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"] })
+    return () => {
+      node.removeEventListener("scroll", sync)
+      resize.disconnect()
+      changes.disconnect()
+    }
+  }, [node])
+}
+
 const TabsList = React.forwardRef<
   React.ElementRef<typeof TabsPrimitive.List>,
   React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>
->(({ className, ...props }, ref) => (
-  <TabsPrimitive.List
-    ref={ref}
-    className={cn(
-      // Ряд вкладок с линией снизу; активная вкладка — подчёркивание 2px цвета foreground (DS «Вкладки»).
-      "inline-flex items-center gap-0 border-b border-border w-full",
-      className
-    )}
-    {...props}
-  />
-))
+>(({ className, ...props }, ref) => {
+  const [node, setNode] = React.useState<HTMLDivElement | null>(null)
+  useTabStripScroll(node)
+  const setRef = React.useCallback(
+    (el: HTMLDivElement | null) => {
+      setNode(el)
+      if (typeof ref === "function") ref(el)
+      else if (ref) ref.current = el
+    },
+    [ref],
+  )
+  return (
+    <TabsPrimitive.List
+      ref={setRef}
+      className={cn(
+        // Ряд вкладок с линией снизу; активная вкладка — подчёркивание 2px цвета foreground (DS «Вкладки»).
+        "inline-flex items-center gap-0 border-b border-border w-full",
+        className
+      )}
+      {...props}
+    />
+  )
+})
 TabsList.displayName = TabsPrimitive.List.displayName
 
 /** Shared strip for profile/editor pages, including overflow on phones. */

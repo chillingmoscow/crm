@@ -1,6 +1,6 @@
-/* eslint-disable @next/next/no-img-element */
 "use client";
 
+import { SheerlyLogo } from "@/app/(auth)/_components/sheerly-logo";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -66,23 +66,23 @@ export function AcceptForm({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gray-50 px-6">
-      <img src="/logo-full.svg" alt="Sheerly" className="h-8 mb-10" />
+    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-muted/50 px-6">
+      <SheerlyLogo className="h-8 w-auto mb-10" />
 
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
-        <div className="flex items-center justify-center w-12 h-12 rounded-full bg-blue-50 mb-5 mx-auto">
-          <PartyPopper className="w-6 h-6 text-blue-600" />
+      <div className="w-full max-w-md bg-card rounded-2xl shadow-sm border border-border p-8">
+        <div className="flex items-center justify-center w-12 h-12 rounded-full bg-brand/10 mb-5 mx-auto">
+          <PartyPopper className="w-6 h-6 text-brand" />
         </div>
 
-        <h1 className="text-[24px] leading-[32px] font-semibold text-gray-900 text-center mb-2">
+        <h1 className="text-[24px] leading-[32px] font-semibold text-foreground text-center mb-2">
           Вас приглашают в {venueName}
         </h1>
-        <p className="text-[14px] leading-[20px] text-gray-500 text-center mb-1">
+        <p className="text-[14px] leading-[20px] text-muted-foreground text-center mb-1">
           {existingUser
             ? "Введите ваш пароль, чтобы принять приглашение"
             : "Создайте пароль, чтобы завершить регистрацию"}
         </p>
-        <p className="text-[13px] leading-[18px] text-gray-400 text-center mb-7">
+        <p className="text-[13px] leading-[18px] text-muted-foreground text-center mb-7">
           {email} · {roleName}
           {accountName ? ` · ${accountName}` : ""}
         </p>
@@ -90,26 +90,26 @@ export function AcceptForm({
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           {/* Password */}
           <div className="relative">
-            <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+            <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
             <input
               type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={existingUser ? "Ваш пароль" : "Придумайте пароль"}
               autoComplete={existingUser ? "current-password" : "new-password"}
-              className="w-full h-12 pl-10 pr-10 rounded-xl bg-gray-50 border border-gray-200 text-base sm:text-sm text-gray-900 outline-none focus:border-blue-500 focus:bg-white transition-colors"
+              className="w-full h-12 pl-10 pr-10 rounded-xl bg-muted/50 border border-border text-base sm:text-sm text-foreground outline-none focus:border-brand focus:bg-card transition-colors"
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="touch-target absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              className="touch-target absolute right-3.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-muted-foreground"
               aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </div>
           {password && !passwordOk && (
-            <p className="text-xs text-red-500 pl-1 -mt-2">
+            <p className="text-xs text-destructive pl-1 -mt-2">
               Пароль должен быть не короче {minLen} символов
             </p>
           )}
@@ -118,18 +118,18 @@ export function AcceptForm({
           {!existingUser && (
             <>
               <div className="relative">
-                <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+                <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
                 <input
                   type={showPassword ? "text" : "password"}
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
                   placeholder="Повторите пароль"
                   autoComplete="new-password"
-                  className="w-full h-12 pl-10 pr-4 rounded-xl bg-gray-50 border border-gray-200 text-base sm:text-sm text-gray-900 outline-none focus:border-blue-500 focus:bg-white transition-colors"
+                  className="w-full h-12 pl-10 pr-4 rounded-xl bg-muted/50 border border-border text-base sm:text-sm text-foreground outline-none focus:border-brand focus:bg-card transition-colors"
                 />
               </div>
               {confirm && !confirmOk && (
-                <p className="text-xs text-red-500 pl-1 -mt-2">
+                <p className="text-xs text-destructive pl-1 -mt-2">
                   Пароли не совпадают
                 </p>
               )}
@@ -139,7 +139,7 @@ export function AcceptForm({
           <button
             type="submit"
             disabled={!canSubmit}
-            className="h-12 mt-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-sm font-medium rounded-xl transition-colors flex items-center justify-center gap-2"
+            className="h-12 mt-2 bg-brand hover:bg-brand-hover disabled:bg-muted-foreground/30 disabled:cursor-not-allowed text-brand-foreground text-sm font-medium rounded-xl transition-colors flex items-center justify-center gap-2"
           >
             {isPending && <Loader2 className="w-4 h-4 animate-spin" />}
             {existingUser ? "Войти и принять приглашение" : "Создать аккаунт"}
@@ -147,11 +147,11 @@ export function AcceptForm({
         </form>
 
         {existingUser && (
-          <p className="text-[12px] leading-[18px] text-center text-gray-400 mt-5">
+          <p className="text-[12px] leading-[18px] text-center text-muted-foreground mt-5">
             Забыли пароль?{" "}
             <Link
               href={`/forgot-password?email=${encodeURIComponent(email)}`}
-              className="text-blue-600 hover:underline"
+              className="text-brand hover:underline"
             >
               Восстановить
             </Link>
@@ -160,7 +160,7 @@ export function AcceptForm({
         )}
       </div>
 
-      <p className="text-[11px] text-gray-400 mt-8">
+      <p className="text-[11px] text-muted-foreground mt-8">
         Sheerly · CRM для HoReCa
       </p>
     </div>

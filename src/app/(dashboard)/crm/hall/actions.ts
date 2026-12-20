@@ -447,6 +447,51 @@ export async function cashSplit(id: string, revision: number): Promise<ActionRes
 }
 
 /**
+ * «Поменять столами»: два резерва одного дня меняются текущими столами одной командой
+ * (`crm_reservation_swap`, миграция 524). `request` — ключ запроса: повтор после обрыва
+ * сети база узнаёт и отвечает прежним результатом.
+ */
+export async function swapReservations(
+  a: { id: string; revision: number }, b: { id: string; revision: number }, request: string,
+): Promise<ActionResult<{ a: { id: string; revision: number }; b: { id: string; revision: number } }>> {
+  return actionResult(async () => {
+    const ref = z.object({ id: z.string().uuid(), revision: z.number().int().min(1) });
+    const x = ref.parse(a), y = ref.parse(b);
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_swap", {
+      p_venue: venueId, p_a: x.id, p_a_revision: x.revision, p_b: y.id, p_b_revision: y.revision,
+      p_request: z.string().uuid("Повторите действие").parse(request),
+    });
+    if (error) throw new Error(error.message);
+    return z.object({ a: ref, b: ref }).parse(data);
+  }, "Не удалось поменять столы");
+}
+
+/**
+ * Исправление статуса в карточке резерва — шаг назад (`crm_reservation_reopen`, миграция 524):
+ * сидят → ждём, ушли → сидят, отменён / не пришли → ждём. `state` — куда возвращаем: база сверяет
+ * его с текущим статусом и откажет, если резерв тем временем изменили.
+ */
+export async function reopenReservation(
+  id: string, revision: number, state: "booked" | "seated", request: string,
+): Promise<ActionResult<{ id: string; revision: number }>> {
+  return actionResult(async () => {
+    const { supabase, venueId } = await activeVenue();
+    const { data, error } = await asLooseDb(supabase).rpc("crm_reservation_reopen", {
+      p_venue: venueId, p_id: z.string().uuid().parse(id), p_revision: z.number().int().parse(revision),
+      p_state: z.enum(["booked", "seated"]).parse(state), p_request: z.string().uuid("Повторите действие").parse(request),
+    });
+    if (error) throw new Error(error.message);
+    const out = z.object({ id: z.string(), revision: z.number() }).parse(data);
+    // Визит, неявка и отмена гостя поменялись — статус гостя сразу, как после `revert`
+    // (VISIT_ACTIONS у reservationCommand), а не со следующим полным пересчётом.
+    const now = await reservationGuest(supabase, venueId, out.id);
+    if (now?.guestId) after(() => refreshGuestMetricsQuietly(venueId, [now.guestId]));
+    return out;
+  }, "Не удалось исправить статус резерва");
+}
+
+/**
  * «Вернуть за стол»: стол закрыли, а чек на кассе открыт — те же гости снова сидят
  * (`crm_hall_cash_return`, миграция 513).
  */

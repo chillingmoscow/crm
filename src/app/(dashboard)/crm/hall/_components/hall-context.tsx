@@ -44,7 +44,7 @@ export type BookingPrefill = {
 
 /** С каким шагом открыть мини-карточку резерва (меню действий): правка, пересадка, продление, подтверждение. */
 /** `guest` — сразу полная карточка гостя (клик по имени гостя на карточке стола и в «Списке»). */
-export type ReservationIntent = "edit" | "move" | "extend" | "cancel" | "no_show" | "guest";
+export type ReservationIntent = "edit" | "move" | "swap" | "extend" | "cancel" | "no_show" | "guest";
 
 /** Подходит ли стол под условия подбора (`fitsTable`). */
 export type TableFit = ReturnType<typeof fitsTable>;

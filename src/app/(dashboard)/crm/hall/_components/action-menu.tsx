@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import { Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
+import { ArrowLeftRight, Armchair, Ban, CalendarPlus, Check, Clock, DoorOpen, Eye, MoveRight, Pencil, ReceiptText, Trash2, UserX } from "lucide-react";
 import type { TableRowMenuAction } from "@/components/shared/table";
 import {
   DropdownMenu,
@@ -54,6 +54,7 @@ export function useReservationMenu({ arrive, finish, otherGuests }: {
     if (r.state === "booked") {
       if (canManage && isToday) items.push({ label: "Пришли", icon: <Check />, onSelect: act((rr, tt) => void arrive(rr, tt)) });
       if (canManage) items.push({ label: "Изменить", icon: <Pencil />, onSelect: open("edit") });
+      if (canManage) items.push({ label: "Поменять столами", icon: <ArrowLeftRight />, onSelect: open("swap") });
       const canNoShow = isPast ? day.canCancel : canManage && isToday && now >= r.startMin;
       if (canNoShow) items.push({ label: "Не пришли", icon: <UserX />, onSelect: open("no_show"), separatorBefore: true });
       if (isPast ? day.canCancel : canManage) {
@@ -63,6 +64,7 @@ export function useReservationMenu({ arrive, finish, otherGuests }: {
       items.push(
         { label: "Изменить", icon: <Pencil />, onSelect: open("edit") },
         { label: "Пересадить", icon: <MoveRight />, onSelect: open("move") },
+        { label: "Поменять столами", icon: <ArrowLeftRight />, onSelect: open("swap") },
         { label: "Продлить", icon: <Clock />, onSelect: open("extend") },
         { label: "Закрыть стол", icon: <DoorOpen />, onSelect: act((rr, tt) => void finish(rr, tt)), separatorBefore: true },
       );

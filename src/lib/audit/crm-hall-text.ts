@@ -229,6 +229,13 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       if (d.fromCash === true) {
         return { text: `гости пересажены по кассе ${[from(before), za(tables)].filter(Boolean).join(" ")}`.trim(), lines };
       }
+      // 524: «Поменять столами» — у каждого из двух резервов своя запись, с соседом по обмену.
+      if (d.swap === true) {
+        const other = str(d, "swapGuest");
+        if (tables.length) lines.push(`Стол: ${before.join(", ") || "—"} → ${tables.join(", ")}`);
+        depLine();
+        return { text: `поменял(а) столами ${seated ? "гостей" : "резерв"}${other ? ` с резервом «${other}»` : ""}`, lines };
+      }
       const target = seated ? za(tables) : tables.length ? `на ${tablesText(tables)}` : "";
       const text = seated
         ? `пересадил(а) гостей ${[from(before), target].filter(Boolean).join(" ")}`
@@ -307,6 +314,12 @@ export function reservationPhrase(code: string, d: Details): ReservationPhrase {
       return { text: "отметил(а) неявку по резерву", lines };
     case "reverted": {
       const what = str(d, "reverted");
+      // 524: «Ещё не пришли» — «Пришли» нажали по ошибке, резерв снова ждёт.
+      if (d.notArrived === true) {
+        const arrived = str(d, "arrived");
+        if (arrived) lines.push(`Отметка прихода в ${arrived} стёрта`);
+        return { text: "отметил(а), что гости ещё не пришли: резерв снова ждёт", lines };
+      }
       if (d.otherGuests === true) {
         return { text: `отметил(а), что ${zaSat(tables) || "за столом"} другие гости: резерв снова ждёт`, lines };
       }

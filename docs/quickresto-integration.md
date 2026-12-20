@@ -256,7 +256,7 @@ Content-Type: application/json; charset=utf-8
 `…CookingInvoice`), строки выхода — `…documents.items.cooking.CookingItem`, строки
 расхода — `…documents.items.cooking.components.CookingItemComponent`. Общие query записи
 те же, что у списания: `regTime=<now>`, `businessDayOffsetInMs=32400000`, `timeZone=-180`.
-Точные тела — в `docs/superpowers/plans/cooking-qr-bodies.md`.
+Тела строит `src/lib/stock/acts/qr-body.ts`.
 
 | Операция | Путь | Метод | Особенности (проверено 2026-12-20, тестовый акт ПР799) |
 | --- | --- | --- | --- |

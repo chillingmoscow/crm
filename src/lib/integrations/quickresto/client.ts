@@ -2135,8 +2135,8 @@ export function removeDiscardInvoiceBackOffice(
 
 // ---------------------------------------------------------------------------
 // Акты приготовления (warehouse.documents.cooking) и техкарта. Тела и поведение
-// проверены на проде 2026-12-20 (тестовый акт ПР799): docs/quickresto-integration.md,
-// docs/superpowers/plans/cooking-qr-bodies.md. Тела строит src/lib/stock/acts/qr-body.ts.
+// проверены на проде 2026-12-20 (тестовый акт ПР799): docs/quickresto-integration.md.
+// Тела строит src/lib/stock/acts/qr-body.ts.
 // ---------------------------------------------------------------------------
 
 const COOKING_MODULE = "warehouse.documents.cooking";

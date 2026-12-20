@@ -800,6 +800,116 @@ begin
 end;
 $$;
 
+-- Настройки заведения для актов: склад по умолчанию, «категория каталога → склад» и причины
+-- Quick Resto (видимость в форме, обязательность фото). Только org.manage_venues этого заведения.
+-- p_category_rules: [{"groupId": uuid, "storeExternalId": number}] — тот же вид читает stock_act_store.
+-- p_reasons: [{"externalId": number, "hidden": bool, "photoRequired": bool}]; причины вне списка не меняются.
+create function public.stock_acts_settings_save(p_venue uuid, p_default_store bigint, p_category_rules jsonb, p_reasons jsonb)
+returns void language plpgsql security definer set search_path = public, pg_catalog as $$
+declare
+  u uuid := (select auth.uid());
+  acc uuid;
+  ent uuid;
+  e jsonb;
+  g uuid;
+  st bigint;
+  seen uuid[] := '{}';
+  rules jsonb := '[]'::jsonb;
+  ext bigint;
+  before_state jsonb;
+  after_state jsonb;
+begin
+  if u is null or p_venue is null then
+    raise exception 'Не авторизован';
+  end if;
+  select ven.account_id, ven.default_legal_entity_id into acc, ent from public.venues ven where ven.id = p_venue;
+  if acc is null or not public.has_venue_permission(p_venue, 'org.manage_venues') then
+    raise exception 'Нет права менять настройки заведения';
+  end if;
+  if p_category_rules is null or jsonb_typeof(p_category_rules) <> 'array' then
+    raise exception 'Правила складов заданы неверно';
+  end if;
+  if p_reasons is null or jsonb_typeof(p_reasons) <> 'array' then
+    raise exception 'Причины заданы неверно';
+  end if;
+
+  if p_default_store is not null and not exists (
+    select 1 from public.stores s
+     where s.account_id = acc and s.local_venue_id = p_venue and s.archived_at is null and s.external_id = p_default_store::text
+  ) then
+    raise exception 'Склад по умолчанию не относится к этому заведению';
+  end if;
+
+  for e in select * from jsonb_array_elements(p_category_rules) loop
+    if jsonb_typeof(e) <> 'object' or jsonb_typeof(e->'storeExternalId') <> 'number'
+       or e->>'groupId' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'Правило склада задано неверно';
+    end if;
+    g := (e->>'groupId')::uuid;
+    st := (e->>'storeExternalId')::bigint;
+    if g = any(seen) then
+      raise exception 'Для одной категории задано два склада';
+    end if;
+    seen := seen || g;
+    if not exists (select 1 from public.ingredient_groups x where x.account_id = acc and x.id = g) then
+      raise exception 'Категория не найдена в каталоге';
+    end if;
+    if not exists (
+      select 1 from public.stores s
+       where s.account_id = acc and s.local_venue_id = p_venue and s.archived_at is null and s.external_id = st::text
+    ) then
+      raise exception 'Склад категории не относится к этому заведению';
+    end if;
+    rules := rules || jsonb_build_array(jsonb_build_object('groupId', g, 'storeExternalId', st));
+  end loop;
+
+  for e in select * from jsonb_array_elements(p_reasons) loop
+    if jsonb_typeof(e) <> 'object' or jsonb_typeof(e->'externalId') <> 'number'
+       or jsonb_typeof(e->'hidden') <> 'boolean' or jsonb_typeof(e->'photoRequired') <> 'boolean' then
+      raise exception 'Причина задана неверно';
+    end if;
+    if not exists (
+      select 1 from public.stock_discard_reasons r
+       where r.venue_id = p_venue and r.account_id = acc and r.external_id = (e->>'externalId')::bigint
+    ) then
+      raise exception 'Причина не относится к этому заведению';
+    end if;
+  end loop;
+
+  select jsonb_build_object(
+           'defaultStore', (select r.default_store_external_id from public.stock_store_rules r where r.venue_id = p_venue),
+           'categoryRules', coalesce((select r.category_rules from public.stock_store_rules r where r.venue_id = p_venue), '[]'::jsonb),
+           'reasons', coalesce((select jsonb_agg(jsonb_build_object('externalId', x.external_id, 'hidden', x.hidden, 'photoRequired', x.photo_required) order by x.external_id)
+                                  from public.stock_discard_reasons x where x.venue_id = p_venue and x.account_id = acc), '[]'::jsonb))
+    into before_state;
+
+  insert into public.stock_store_rules (account_id, venue_id, default_store_external_id, category_rules)
+    values (acc, p_venue, p_default_store, rules)
+  on conflict (venue_id) do update
+    set default_store_external_id = excluded.default_store_external_id, category_rules = excluded.category_rules;
+
+  for e in select * from jsonb_array_elements(p_reasons) loop
+    ext := (e->>'externalId')::bigint;
+    update public.stock_discard_reasons r
+       set hidden = (e->>'hidden')::boolean, photo_required = (e->>'photoRequired')::boolean
+     where r.venue_id = p_venue and r.account_id = acc and r.external_id = ext;
+  end loop;
+
+  select jsonb_build_object(
+           'defaultStore', p_default_store,
+           'categoryRules', rules,
+           'reasons', coalesce((select jsonb_agg(jsonb_build_object('externalId', x.external_id, 'hidden', x.hidden, 'photoRequired', x.photo_required) order by x.external_id)
+                                  from public.stock_discard_reasons x where x.venue_id = p_venue and x.account_id = acc), '[]'::jsonb))
+    into after_state;
+
+  if before_state is distinct from after_state then
+    insert into public.audit_logs (account_id, legal_entity_id, venue_id, user_id, action_code, entity_type, entity_id, details)
+    values (acc, ent, p_venue, u, 'stock.acts.settings_saved', 'venue', p_venue,
+            jsonb_build_object('before', before_state, 'after', after_state));
+  end if;
+end;
+$$;
+
 -- 6. Права. Supabase выдаёт anon/authenticated/service_role права на новые функции явно —
 -- снимаем поимённо.
 revoke all on function private.stock_act_audit(public.stock_acts, text, uuid, jsonb) from public, anon, authenticated, service_role;
@@ -824,6 +934,7 @@ revoke all on function public.stock_act_mark_posting(uuid, integer) from public,
 revoke all on function public.stock_act_mark_posted(uuid) from public, anon;
 revoke all on function public.stock_act_mark_unposted(uuid) from public, anon;
 revoke all on function public.stock_acts_pending(uuid) from public, anon;
+revoke all on function public.stock_acts_settings_save(uuid, bigint, jsonb, jsonb) from public, anon;
 grant execute on function public.stock_act_save(uuid, uuid, integer, uuid, text, text, jsonb) to authenticated;
 grant execute on function public.stock_act_delete(uuid, integer) to authenticated;
 grant execute on function public.stock_act_reject(uuid, integer, text) to authenticated;
@@ -832,6 +943,7 @@ grant execute on function public.stock_act_mark_posting(uuid, integer) to authen
 grant execute on function public.stock_act_mark_posted(uuid) to authenticated;
 grant execute on function public.stock_act_mark_unposted(uuid) to authenticated;
 grant execute on function public.stock_acts_pending(uuid) to authenticated;
+grant execute on function public.stock_acts_settings_save(uuid, bigint, jsonb, jsonb) to authenticated;
 
 -- 7. Проверка: REVOKE/GRANT от не-владельца молча ничего не меняют.
 do $$
@@ -867,7 +979,8 @@ begin
     'public.stock_act_mark_posting(uuid,integer)',
     'public.stock_act_mark_posted(uuid)',
     'public.stock_act_mark_unposted(uuid)',
-    'public.stock_acts_pending(uuid)'
+    'public.stock_acts_pending(uuid)',
+    'public.stock_acts_settings_save(uuid,bigint,jsonb,jsonb)'
   ] loop
     if has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute') then
       raise exception 'Права на % не применились', f;

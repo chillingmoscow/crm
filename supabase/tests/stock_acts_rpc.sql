@@ -605,5 +605,105 @@ begin
   if (select version from public.stock_writeoff_documents where external_id = 900000999) <> 2 then raise exception 'FAIL 120: mirror write failed'; end if;
 end $test$;
 
+-- Настройки заведения (stock_acts_settings_save): отказ без права, чужой склад, успех, журнал.
+reset role;
+do $test$
+declare
+  a uuid := 'cccccccc-0000-0000-0000-000000000001';
+  v uuid := current_setting('test.sa_v')::uuid;
+  r_set uuid; setter uuid := gen_random_uuid(); g uuid; v2 uuid;
+begin
+  -- Склад другого заведения аккаунта (пустой local_venue_id триггер заполняет сам).
+  insert into public.venues(account_id, name) values (a, 'Другое SA QA') returning id into v2;
+  insert into public.stores(account_id, external_id, title, local_venue_id) values
+    (a, '9001', 'Основной SA QA', v), (a, '9002', 'Кальяны SA QA', v), (a, '9003', 'Чужой SA QA', v2);
+  insert into public.ingredient_groups(account_id, external_id, name) values (a, 'sa-qa-g9', 'Табак настройки SA QA') returning id into g;
+  insert into public.roles(venue_id, name, code) values (v, 'SA setter QA', 'sa_setter_qa') returning id into r_set;
+  insert into public.role_permissions(role_id, permission_id, granted)
+    select r_set, id, true from public.permissions where code = 'org.manage_venues'
+  on conflict (role_id, permission_id) do update set granted = true;
+  insert into auth.users(id, aud, role, email, raw_user_meta_data, raw_app_meta_data, created_at, updated_at)
+    values (setter, 'authenticated', 'authenticated', 'sa-' || setter || '@qa.invalid', '{}', '{}', now(), now());
+  insert into public.profiles(id, first_name, active_venue_id) values (setter, 'QA', v) on conflict (id) do update set active_venue_id = v;
+  insert into public.user_venue_roles(user_id, venue_id, role_id, status) values (setter, v, r_set, 'active');
+  perform set_config('test.sa_setter', setter::text, true);
+  perform set_config('test.sa_g9', g::text, true);
+end $test$;
+
+-- Без права: отказ.
+select set_config('request.jwt.claim.sub', current_setting('test.sa_mgr'), true), set_config('app.ctx_ready', '0', true);
+set local role authenticated;
+do $test$
+begin
+  begin
+    perform public.stock_acts_settings_save(current_setting('test.sa_v')::uuid, 9001, '[]', '[]');
+    raise exception 'FAIL 130: без права';
+  exception when others then
+    if sqlerrm not like 'Нет права менять настройки заведения%' then raise; end if;
+  end;
+end $test$;
+
+reset role;
+select set_config('request.jwt.claim.sub', current_setting('test.sa_setter'), true), set_config('app.ctx_ready', '0', true);
+set local role authenticated;
+do $test$
+declare
+  v uuid := current_setting('test.sa_v')::uuid;
+  g text := current_setting('test.sa_g9');
+  rules jsonb;
+begin
+  -- Чужой склад (без привязки к заведению): отказ.
+  begin
+    perform public.stock_acts_settings_save(v, 9003, '[]', '[]');
+    raise exception 'FAIL 131: чужой склад по умолчанию';
+  exception when others then
+    if sqlerrm not like 'Склад по умолчанию не относится%' then raise; end if;
+  end;
+  begin
+    perform public.stock_acts_settings_save(v, 9001, jsonb_build_array(jsonb_build_object('groupId', g, 'storeExternalId', 9003)), '[]');
+    raise exception 'FAIL 132: чужой склад категории';
+  exception when others then
+    if sqlerrm not like 'Склад категории не относится%' then raise; end if;
+  end;
+  -- Чужая причина и дубль категории: отказ.
+  begin
+    perform public.stock_acts_settings_save(v, 9001, '[]', '[{"externalId": 999999, "hidden": true, "photoRequired": false}]');
+    raise exception 'FAIL 133: чужая причина';
+  exception when others then
+    if sqlerrm not like 'Причина не относится%' then raise; end if;
+  end;
+  begin
+    perform public.stock_acts_settings_save(v, 9001, jsonb_build_array(
+      jsonb_build_object('groupId', g, 'storeExternalId', 9002), jsonb_build_object('groupId', g, 'storeExternalId', 9001)), '[]');
+    raise exception 'FAIL 134: дубль категории';
+  exception when others then
+    if sqlerrm not like 'Для одной категории%' then raise; end if;
+  end;
+  reset role;
+  if exists (select 1 from public.audit_logs where action_code = 'stock.acts.settings_saved' and entity_id = v) then raise exception 'FAIL 135: журнал после отказов'; end if;
+  set local role authenticated;
+
+  -- Успех: правила и флаги причин.
+  perform public.stock_acts_settings_save(v, 9001,
+    jsonb_build_array(jsonb_build_object('groupId', g, 'storeExternalId', 9002)),
+    '[{"externalId": 101, "hidden": true, "photoRequired": false}, {"externalId": 102, "hidden": false, "photoRequired": true}]');
+  select category_rules into rules from public.stock_store_rules where venue_id = v;
+  if (select default_store_external_id from public.stock_store_rules where venue_id = v) <> 9001 then raise exception 'FAIL 136: склад по умолчанию'; end if;
+  if rules -> 0 ->> 'groupId' <> g or (rules -> 0 ->> 'storeExternalId')::bigint <> 9002 then raise exception 'FAIL 137: правило %', rules; end if;
+  if not (select hidden and not photo_required from public.stock_discard_reasons where venue_id = v and external_id = 101) then raise exception 'FAIL 138: причина 101'; end if;
+  if (select hidden from public.stock_discard_reasons where venue_id = v and external_id = 102) then raise exception 'FAIL 139: причина 102'; end if;
+  -- Журнал: одна строка с до/после; повтор без изменений строк не добавляет.
+  reset role;
+  if (select count(*) from public.audit_logs where action_code = 'stock.acts.settings_saved' and entity_id = v) <> 1 then raise exception 'FAIL 140: журнал'; end if;
+  if (select details->'before'->>'defaultStore' from public.audit_logs where action_code = 'stock.acts.settings_saved' and entity_id = v) <> '1' then raise exception 'FAIL 141: before'; end if;
+  set local role authenticated;
+  perform public.stock_acts_settings_save(v, 9001,
+    jsonb_build_array(jsonb_build_object('groupId', g, 'storeExternalId', 9002)),
+    '[{"externalId": 101, "hidden": true, "photoRequired": false}]');
+  reset role;
+  if (select count(*) from public.audit_logs where action_code = 'stock.acts.settings_saved' and entity_id = v) <> 1 then raise exception 'FAIL 142: повтор'; end if;
+end $test$;
+reset role;
+
 select 'stock_acts_rpc: ok' as result;
 rollback;

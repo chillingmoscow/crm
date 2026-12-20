@@ -5376,6 +5376,10 @@ export type Database = {
         }
         Returns: Json
       }
+      stock_acts_settings_save: {
+        Args: { p_category_rules: Json; p_default_store: number | null; p_reasons: Json; p_venue: string }
+        Returns: undefined
+      }
       stock_act_delete: {
         Args: { p_act: string; p_revision: number }
         Returns: number[]

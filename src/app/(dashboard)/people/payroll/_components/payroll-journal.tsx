@@ -58,6 +58,7 @@ import { formatQuantityAmount, signedAmountClass } from "@/lib/format/amount";
 import { Money, formatRub } from "@/components/shared/money";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { unwrapAction } from "@/lib/actions/result";
+import { sortEmployees } from "@/lib/people/employee-order";
 import { PaymentOperation, usePaymentOperation } from "./payroll-payment-operation";
 import style from "./payroll-journal.module.css";
 import formStyle from "./payroll-payment-form.module.css";
@@ -466,7 +467,7 @@ export function PayrollJournal({
                   onChange={(v) => setEmployee(v || "all")}
                   options={[
                     { value: "", label: "Все сотрудники" },
-                    ...data.employees.map((e) => ({ value: e.id, label: e.name })),
+                    ...sortEmployees(data.employees).map((e) => ({ value: e.id, label: e.name })),
                   ]}
                 />
               )}

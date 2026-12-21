@@ -2053,10 +2053,11 @@ const NOMENCLATURE_MODULE_BY_CLASS: Record<string, string> = {
   [SINGLE_PRODUCT_CLASS]: SINGLE_PRODUCT_MODULE,
   [SEMIPRODUCT_CLASS]: SEMIPRODUCT_MODULE,
   [DISH_CLASS]: DISH_MODULE,
+  [MODIFIER_CLASS]: MODIFIER_MODULE,
 };
 
 /**
- * Товар номенклатуры из бэк-офиса (ингредиент, полуфабрикат, блюдо) — объект для
+ * Товар номенклатуры из бэк-офиса (ингредиент, полуфабрикат, блюдо, модификатор) — объект для
  * строки акта, когда в каталоге Sheerly его нет.
  */
 export async function readNomenclatureItemBackOffice(input: {

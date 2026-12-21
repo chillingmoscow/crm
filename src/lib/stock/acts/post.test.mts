@@ -90,6 +90,25 @@ test("недостаток остатка — в shortages «было → ста
   assert.equal(store.act.status, "posted");
 });
 
+test("нехватка по блюду — у продукта из техкарты, а не у самого блюда", async () => {
+  const syrup = { cardProduct: { id: 1231, title: "Сироп", className: "x.SingleProduct", measureUnit: { name: "л" } }, cardProductQty: 0.01, storeProductVersion: { pack: 1 } };
+  const post = async (method, storeQuantity) => {
+    const { store, port, deps } = await sentAct(
+      { lines: [line({ id: "l1", product: 1110, quantity: 2, name: "Сироп / Сахар", kind: "dish" })] },
+      { stock: { 1110: 0 }, products: { 1110: { routeWithdrawType: method } }, routeCards: { 1110: [{ ...syrup, storeQuantity }] } },
+    );
+    const r = await postStockAct(deps, store.act.id, store.act.revision);
+    return { r, port };
+  };
+  assert.deepEqual((await post("FIRST_ONESELF_THEN_BYROUTING", 0.5)).r.shortages, []);
+  assert.deepEqual((await post("BYROUTING", 0.005)).r.shortages, [{ name: "Сироп", unitName: "л", before: 0.005, after: -0.015 }]);
+  assert.deepEqual((await post("BYONESELF", 0.5)).r.shortages, [{ name: "Сироп / Сахар", before: 0, after: -2 }]);
+  // Метод не прочитался — о нехватке молчим, проведение идёт.
+  const unknown = await post(undefined, 0.5);
+  assert.deepEqual(unknown.r, { ok: true, shortages: [], notice: null });
+  assert.ok(unknown.port.calls.includes("process:11069"));
+});
+
 test("частичный сбой: проведённый документ помечен, повтор продолжает с непроведённого", async () => {
   const { store, port, deps } = await sentAct(
     {

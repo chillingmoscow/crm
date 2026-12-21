@@ -288,7 +288,7 @@ Content-Type: application/json; charset=utf-8
   целиком (с `measureUnit`, `className`), `cardProductQty` — количество брутто **в единицах
   компонента** (кг, л, шт), `grossWeightKg` = `cardProductQty × cardProductEffectiveRatio`
   (у компонента в шт — вес, бывает 0), `netWeight`/`finalWeight` после потерь `coldLoss`/`hotLoss`
-  (%), `productPrimeCost`, `storeQuantity` (текущий остаток компонента),
+  (%), `productPrimeCost`, `storeQuantity` (текущий остаток компонента, кг),
   `storeProductVersion` — версия техкарты, из неё **`pack` = выход** в единицах
   приготовляемого товара. `utilityData.aggregates` — суммы брутто/нетто/себестоимости.
   Без `ownerContextVersion` отдаётся текущая версия; список версий —
@@ -297,6 +297,17 @@ Content-Type: application/json; charset=utf-8
   `warehouse.nomenclature.routecard.version/select` с `ownerContextId` товара **не
   годится**: id там понимается как id версии и отдаёт чужие техкарты;
   `routecard_report/select` — «где используется», не состав.
+- **«Метод списания» (`routeWithdrawType`)** у блюда, полуфабриката и модификатора решает, что
+  снимет со склада и продажа, и акт списания: `BYONESELF` — сам товар, `BYROUTING` — продукты по
+  техкарте, `FIRST_ONESELF_THEN_BYROUTING` — сначала готовые, остальное по техкарте, `BYNULL` — не
+  списывать. Поле есть только в back-office карточке
+  (`warehouse.nomenclature.{dish,semiproduct,mods}/read?id=&className=`), публичный `list` его не
+  отдаёт, а в `cardProduct` строки техкарты оно ненастоящее (у всех `BYROUTING`). Проверено
+  21.12.2026: акт АС2488, блюдо «Сироп / Сахар» с третьим методом и остатком 0 списало 0,01 л
+  сиропа, остаток блюда остался 0. `BYNULL` в акте списания вживую не проверяли. Расчёт —
+  `src/lib/stock/acts/withdraw.ts`.
+- **`storeQuantity` в `routecard/select` — в килограммах**, а не в единицах компонента: делить на
+  `cardProductEffectiveRatio` (0,50986 кг сиропа = 0,56651 л).
 - **Что спишется за N единиц выхода:** `cardProductQty × N / storeProductVersion.pack`
   по каждой строке, одинаковые компоненты разных выходов — сложить; Quick Resto округляет
   до 5 знаков. Сверено: тестовый акт (0,01 л сиропа → сахар 0,7 × 0,01 / 0,9 = 0,00778 кг,

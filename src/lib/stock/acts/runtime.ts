@@ -533,7 +533,7 @@ const RECENT_SEARCH_MS = 28 * DAY_MS;
 /**
  * Клиент Quick Resto для актов одного вида (`kind`) одного аккаунта; пояс — заведения
  * акта. У приготовления корреспондента нет: `updateCustomer`/`restoreSpecial` — отказ; у
- * списания нет техкарты: `routeCard` — отказ.
+ * списания `updateCustomer` и `restoreSpecial` есть. Карточку товара и техкарту читают оба.
  */
 export function createStockActsQrPort(input: {
   connection: QuickRestoConnection;
@@ -576,6 +576,11 @@ export function createStockActsQrPort(input: {
     if (till >= border) for (const doc of await recent()) found.set(doc.id, doc);
     return [...found.values()];
   };
+
+  const routeCard: QrPort["routeCard"] = (productClassName, productId) =>
+    read((authorization) =>
+      listRouteCardBackOffice({ ...base, authorization, timeZoneOffset: tz(), productClassName, productId }),
+    );
 
   if (kind === "cooking") {
     const onlyWriteoff = async (): Promise<never> => {
@@ -621,10 +626,7 @@ export function createStockActsQrPort(input: {
         );
       },
       readProduct,
-      routeCard: (productClassName, productId) =>
-        read((authorization) =>
-          listRouteCardBackOffice({ ...base, authorization, timeZoneOffset: tz(), productClassName, productId }),
-        ),
+      routeCard,
     };
   }
 
@@ -668,9 +670,7 @@ export function createStockActsQrPort(input: {
       );
     },
     readProduct,
-    routeCard: async () => {
-      throw new Error("Только для приготовления");
-    },
+    routeCard,
   };
 }
 

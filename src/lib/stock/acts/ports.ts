@@ -39,8 +39,7 @@ export type QrDoc = QuickRestoWarehouseInvoiceWithItems & { components?: QrCooki
 /**
  * Клиент Quick Resto для одного вида актов, уже привязанный к подключению аккаунта и
  * поясу заведения. У порта приготовления `updateCustomer` и `restoreSpecial` — отказ
- * «Только для списания»: корреспондента у приготовления нет; у порта списания `routeCard` —
- * отказ «Только для приготовления».
+ * «Только для списания»: корреспондента у приготовления нет.
  */
 export type QrPort = {
   /** Следующий номер «АС…» / «ПР…» (не резервируется — см. `withAccountCreateLock`). */
@@ -71,12 +70,11 @@ export type QrPort = {
   unprocess(documentId: number): Promise<void>;
   /** `document` — свежий `read`. */
   remove(document: QrDocHeader): Promise<void>;
-  /** Объект товара номенклатуры (когда в каталоге его нет). */
+  /** Карточка товара номенклатуры: объект для строки, когда в каталоге его нет, и «Метод списания». */
   readProduct(className: string, id: number): Promise<unknown>;
   /**
-   * Строки техкарты полуфабриката или блюда как есть (пусто — техкарты нет); для расчёта
-   * расхода их разбирает `parseRouteCardRows`. Только у порта приготовления; у порта
-   * списания — отказ «Только для приготовления».
+   * Строки техкарты полуфабриката, блюда или модификатора как есть (пусто — техкарты нет); для
+   * расчёта расхода их разбирает `parseRouteCardRows`.
    */
   routeCard(productClassName: string, productId: number): Promise<unknown[]>;
 };

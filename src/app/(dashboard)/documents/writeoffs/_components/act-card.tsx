@@ -26,6 +26,7 @@ import { formatInventoryQuantity } from "@/lib/format/amount";
 import { actKindLabel, actStatusView, formatComponentQuantity } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import type { PayerPool } from "@/lib/stock/acts/ports";
+import type { WithdrawMove, WithdrawResult } from "@/lib/stock/acts/withdraw";
 import { cn } from "@/lib/utils";
 import {
   loadStockActStock,
@@ -51,6 +52,61 @@ const warningClass = "rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 
 
 type StockState = { kind: "loading" } | { kind: "error"; message: string } | StockActStock;
 type Busy = "post" | "reject" | "delete" | "unpost" | "resend" | null;
+
+/**
+ * Что строка снимет со склада: сам товар — одной строкой; блюдо, которое Quick Resto списывает
+ * по техкарте, — его продуктами. Мелкий расход продуктов — до 5 знаков, как в приготовлении.
+ */
+function LineStock({ result, unitName }: { result: WithdrawResult; unitName: string | null }) {
+  const muted = "text-[13px] text-muted-foreground";
+  if (result.kind === "none") return <p className={muted}>Со склада не списывается: так настроено в Quick Resto</p>;
+  if (result.kind === "noCard")
+    return <p className={muted}>Техкарта в Quick Resto пустая: продукты не спишутся</p>;
+  if (result.kind === "unknown") return <p className={muted}>Не удалось узнать, что спишется со склада</p>;
+
+  const tone = (m: WithdrawMove) =>
+    m.after !== null && m.after < 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground";
+  const amount = (m: WithdrawMove, value: number) =>
+    m.own ? formatInventoryQuantity(value, unitName) : formatComponentQuantity(value, m.unitName);
+  const level = (m: WithdrawMove) =>
+    m.before === null || m.after === null ? null : (
+      <>
+        {amount(m, m.before)} → станет {amount(m, m.after)}
+      </>
+    );
+
+  if (result.moves.every((m) => m.own))
+    return result.moves.map((m) => {
+      const text = level(m);
+      return (
+        text && (
+          <p key="own" className={cn("text-[13px] tabular-nums", tone(m))}>
+            На складе {text}
+          </p>
+        )
+      );
+    });
+  return (
+    <div className="pt-1.5">
+      <p className="text-xs font-medium text-muted-foreground">
+        {result.moves.some((m) => m.own) ? "Спишутся готовые, остальное — по техкарте" : "Спишется по техкарте"}
+      </p>
+      <ul className="mt-1 space-y-1.5 border-l pl-3">
+        {result.moves.map((m, i) => {
+          const text = level(m);
+          return (
+            <li key={`${m.name}:${i}`} className="text-[13px] tabular-nums">
+              <p className="break-words">
+                {m.own ? "Готовые" : m.name} — {amount(m, m.quantity)}
+              </p>
+              {text && <p className={tone(m)}>На складе {text}</p>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 /** Подпись плательщика: «Один сотрудник: Анна Петрова», «Вся команда». */
 function payerLabel(payer: { pool: PayerPool; key: string | null }, targets: WriteoffPoolTargets): string {
@@ -123,9 +179,14 @@ export function ActCard({
   const backdated = Math.abs(Date.parse(card.createdAt) - Date.parse(card.occurredAt)) > 60 * 60_000;
   const levels = new Map(stock.kind === "ready" ? stock.lines.map((l) => [l.lineId, l]) : []);
   const components = stock.kind === "ready" ? (stock.components ?? []) : [];
-  const shortages = isCooking
-    ? components.filter((c) => c.after !== null && c.after < 0)
-    : card.lines.filter((l) => (levels.get(l.id)?.after ?? 0) < 0);
+  // Один и тот же продукт может не хватить на несколько блюд — называем его один раз.
+  const shortages = [
+    ...new Set(
+      (isCooking ? components : [...levels.values()].flatMap((l) => l.moves))
+        .filter((m) => m.after !== null && m.after < 0)
+        .map((m) => m.name),
+    ),
+  ];
 
   // «Кто платит»: выбор ответственного; без выбора — подсказка по причине.
   const hint = card.payerHint.pool ? { pool: card.payerHint.pool, key: card.payerHint.key } : null;
@@ -402,7 +463,7 @@ export function ActCard({
             <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
             <span>
               {isCooking ? "На складе меньше, чем нужно по техкарте:" : "На складе меньше, чем списываем:"}{" "}
-              {shortages.map((l) => l.name).join(", ")}. Провести всё равно можно — остаток уйдёт в минус
+              {shortages.join(", ")}. Провести всё равно можно — остаток уйдёт в минус
             </span>
           </p>
         )}
@@ -411,7 +472,6 @@ export function ActCard({
           <ul className="divide-y">
             {card.lines.map((line) => {
               const level = levels.get(line.id);
-              const short = level !== undefined && level.after < 0;
               return (
                 <li key={line.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
                   <PhotoButton
@@ -431,15 +491,7 @@ export function ActCard({
                       (stock.kind === "loading" ? (
                         <Skeleton className="h-4 w-40" />
                       ) : level ? (
-                        <p
-                          className={cn(
-                            "text-[13px] tabular-nums",
-                            short ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground",
-                          )}
-                        >
-                          На складе {formatInventoryQuantity(level.before, line.unitName)} → станет{" "}
-                          {formatInventoryQuantity(level.after, line.unitName)}
-                        </p>
+                        <LineStock result={level} unitName={line.unitName} />
                       ) : null)}
                   </div>
                 </li>

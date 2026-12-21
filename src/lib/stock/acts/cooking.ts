@@ -9,6 +9,7 @@ export type RouteCardRow = {
   qty: number;
   /** `storeProductVersion.pack` (не `storeProduct.pack`). */
   pack: number;
+  /** Остаток в единицах товара. */
   storeQuantity: number | null;
   component: unknown;
 };
@@ -55,6 +56,12 @@ export function cookingComponents(rows: RouteCardRow[], output: number): Cooking
   return [...byId.values()].map((c) => ({ ...c, quantity: round5(c.quantity) }));
 }
 
+/**
+ * Остаток компонента в `routecard/select` — в килограммах, а расход — в единицах товара: у сиропа
+ * с весом литра 0,9 кг «0,50986» — это 0,56651 л (сверено с карточкой товара 21.12.2026).
+ */
+const inUnits = (kg: number | null, ratio: number | null) => (kg !== null && ratio !== null && ratio > 0 ? round5(kg / ratio) : kg);
+
 const BAD_CARD = "Техкарта в Quick Resto заполнена неверно";
 
 /** Строки `routecard/select` (уже без обёртки `{object}`) → строки техкарты. `pack` — из `storeProductVersion`. */
@@ -80,7 +87,7 @@ export function parseRouteCardRows(rows: unknown[]): RouteCardRow[] {
       unitName,
       qty,
       pack: num(rec(row.storeProductVersion)?.pack) ?? 0,
-      storeQuantity: num(row.storeQuantity),
+      storeQuantity: inUnits(num(row.storeQuantity), num(row.cardProductEffectiveRatio)),
       component: card,
     };
   });

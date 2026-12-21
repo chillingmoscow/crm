@@ -33,7 +33,8 @@ import { COOKING_ISSUE_TEXT, isPhoneUserAgent, MAX_PHOTOS, whenIssue, whenToMs, 
 import { readPendingActs, type PendingActs } from "@/lib/stock/acts/pending";
 import { getHomeContext } from "@/lib/home/context";
 import { localTimestamp } from "@/lib/sales/time";
-import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
+import { stockLevels } from "@/lib/stock/acts/stock-levels";
+import { madeProducts, withdrawals, type WithdrawResult } from "@/lib/stock/acts/withdraw";
 import {
   COOKING_PRODUCT_KINDS,
   PRODUCT_SEARCH_LIMIT,
@@ -55,7 +56,8 @@ import type { PayerPool } from "@/lib/stock/acts/ports";
 export type StockActStock =
   | {
       kind: "ready";
-      lines: StockLevel[];
+      /** Списание: что снимет со склада каждая строка — сам товар или продукты по техкарте. */
+      lines: WithdrawResult[];
       /**
        * Только у приготовления: расход по составу (`quantity`) и «на складе сейчас → станет»;
        * `before`/`after` — null, если Quick Resto не отдал остаток компонента.
@@ -512,7 +514,9 @@ export async function loadPendingStockActs(venueId: string, kind: ActKind) {
 }
 
 /**
- * Остатки позиций акта из его черновиков в Quick Resto: «на складе сейчас → станет».
+ * Что акт снимет со склада: «на складе сейчас → станет» по остаткам из его черновиков в Quick
+ * Resto. У блюда, полуфабриката и модификатора решает «Метод списания» его карточки
+ * (`withdraw.ts`): само блюдо или продукты по техкарте.
  * Только для непроведённого акта; без связи с Quick Resto — `unavailable` с причиной.
  */
 export async function loadStockActStock(actId: string) {
@@ -534,15 +538,34 @@ export async function loadStockActStock(actId: string) {
           return { kind: "unavailable", reason: "Не удалось прочитать состав в Quick Resto — попробуйте ещё раз" };
         return { kind: "ready", lines: [], components: cookingLevels(act.stores, docs, read) };
       }
-      return {
-        kind: "ready",
-        lines: stockLevels(
+      const before = new Map(
+        stockLevels(
           act.lines,
           docs.map((d, i) => ({
             storeExternalId: d.storeExternalId,
             reasonExternalId: d.reasonExternalId,
             items: read[i].invoiceItems,
           })),
+        ).map((l) => [l.lineId, l.before]),
+      );
+      const sent = act.lines.flatMap((l) =>
+        l.productExternalId === null || l.storeExternalId === null
+          ? []
+          : [{ ...l, productExternalId: l.productExternalId, storeExternalId: l.storeExternalId }],
+      );
+      return {
+        kind: "ready",
+        lines: withdrawals(
+          sent.map((l) => ({
+            id: l.id,
+            productExternalId: l.productExternalId,
+            storeExternalId: l.storeExternalId,
+            name: l.productName,
+            unitName: l.measureUnit.name,
+            quantity: l.quantity,
+            before: before.get(l.id) ?? null,
+          })),
+          await madeProducts(port, sent),
         ),
       };
     } catch (error) {

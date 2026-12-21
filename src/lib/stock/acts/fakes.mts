@@ -348,7 +348,6 @@ export function fakePort(opts = {}) {
     // одна строка), `opts.failRouteCard` — сбой.
     async routeCard(className, id) {
       calls.push(`routeCard:${id}`);
-      if (!opts.cooking) throw new Error("Только для приготовления");
       if (opts.failRouteCard) throw opts.failRouteCard;
       return structuredClone(
         opts.routeCards?.[id] ?? [

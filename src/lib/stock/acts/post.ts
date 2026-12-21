@@ -40,6 +40,7 @@ import {
 } from "./ports.ts";
 import { round5 } from "./cooking.ts";
 import { loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
+import { madeProducts, withdrawals } from "./withdraw.ts";
 
 export type { PostedInfo } from "./ports.ts";
 /** Что сделать после проведения и отмены: журнал «Списаний», пересчёт удержания. */
@@ -50,7 +51,7 @@ export type PostDeps = SendDeps & {
   sleep?: (ms: number) => Promise<void>;
 };
 
-/** Нехватка «было → станет». `unitName` — только у приготовления (единица компонента). */
+/** Нехватка «было → станет». `unitName` — у продукта из техкарты (единица компонента). */
 export type Shortage = { name: string; unitName?: string | null; before: number; after: number };
 
 export type PostResult =
@@ -60,7 +61,6 @@ export type PostResult =
 /** Ожидание `processed` / `UNPROCESSED`: до 5 с, как у инвентаризации. */
 const WAIT = { attempts: 6, delayMs: 1000 };
 
-const round = (value: number) => Math.round(value * 1e6) / 1e6;
 
 /** Короткое имя сотрудника для корреспондента Quick Resto: «Имя Фамилия» → «Фамилия И.». */
 export function employeeShortName(name: string): string {
@@ -135,20 +135,45 @@ function componentShortagesOf(doc: QrDoc): Shortage[] {
   return result;
 }
 
-/** Строки, которых на складе меньше, чем списываем (остаток до проведения). */
-function shortagesOf(doc: QrDoc, names: Map<number, string>): Shortage[] {
-  const result: Shortage[] = [];
-  for (const item of doc.invoiceItems) {
-    const before = item.storeQuantity;
-    const amount = item.actualAmount;
-    if (typeof before !== "number" || typeof amount !== "number" || before >= amount) continue;
+/**
+ * Чего на складе меньше, чем спишет документ (остаток до проведения): самих позиций, а у блюда,
+ * полуфабриката и модификатора — того, что велит «Метод списания» (`withdraw.ts`).
+ */
+async function shortagesOf(port: QrPort, act: ActSnapshot, doc: QrDoc, storeExternalId: number): Promise<Shortage[]> {
+  const byProduct = new Map(act.lines.map((l) => [l.productExternalId, l]));
+  const lines = doc.invoiceItems.flatMap((item, i) => {
     const productId = item.product && typeof item.product.id === "number" ? item.product.id : null;
-    const name =
-      (productId !== null ? names.get(productId) : undefined) ??
-      (typeof item.productName === "string" ? item.productName : `Позиция ${productId ?? item.id}`);
-    result.push({ name, before: round(before), after: round(before - amount) });
-  }
-  return result;
+    if (typeof item.actualAmount !== "number") return [];
+    const line = byProduct.get(productId);
+    return [
+      {
+        id: String(i),
+        // Строка без товара — сама по себе: ни с чем не складывается.
+        productExternalId: productId ?? -1 - i,
+        storeExternalId,
+        name:
+          line?.productName ??
+          (typeof item.productName === "string" ? item.productName : `Позиция ${productId ?? item.id}`),
+        unitName: null,
+        quantity: item.actualAmount,
+        before: typeof item.storeQuantity === "number" ? item.storeQuantity : null,
+      },
+    ];
+  });
+  const inDoc = new Set(lines.map((l) => l.productExternalId));
+  const products = await madeProducts(
+    port,
+    act.lines.filter((l) => l.productExternalId !== null && inDoc.has(l.productExternalId)),
+  );
+  const result = new Map<string, Shortage>();
+  for (const { moves } of withdrawals(lines, products))
+    for (const m of moves) {
+      if (m.before === null || m.after === null || m.after >= 0) continue;
+      const shortage = { name: m.name, before: m.before, after: m.after };
+      // Единицу самих позиций знает акт, у продукта из техкарты она своя.
+      result.set(`${m.own}:${m.name}`, m.own ? shortage : { ...shortage, unitName: m.unitName });
+    }
+  return [...result.values()];
 }
 
 async function employeeFor(deps: PostDeps, accountId: string, posting: MarkPostingResult) {
@@ -219,9 +244,6 @@ export function postStockAct(
       return { ok: false, error: text };
     };
 
-    const names = new Map<number, string>();
-    for (const line of act.lines) if (line.productExternalId !== null) names.set(line.productExternalId, line.productName);
-
     let employee: { externalId: number; shortName: string } | null;
     try {
       // У приготовления корреспондента нет (плательщика база не даёт).
@@ -241,7 +263,7 @@ export function postStockAct(
         if (current.deleted)
           throw new Error(`Акт ${label} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
         if (!current.processed) {
-          shortages.push(...(cooking ? componentShortagesOf(current) : shortagesOf(current, names)));
+          shortages.push(...(cooking ? componentShortagesOf(current) : await shortagesOf(port, act, current, doc.storeExternalId)));
           // У приготовления корреспондента нет: ни смены на сотрудника, ни возврата «Особого».
           if (!cooking && employee) {
             if (!(current.customerType === "EMPLOYEE" && operatorId(current) === employee.externalId))

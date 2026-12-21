@@ -232,9 +232,9 @@ test("черновик прежней формы: причина и фото и�
 test("финальное ревью п. 5: без склада или причин форма закрыта сразу", () => {
   const reason = { externalId: 1, title: "Бой посуды", photoRequired: false };
   const text = "Списание пока не настроено — обратитесь к управляющему";
-  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true, fromPhone: false, timezone: "UTC" }), null);
-  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false, fromPhone: false, timezone: "UTC" }), text);
-  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false, timezone: "UTC" }), text);
+  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: true, fromPhone: false, timezone: "UTC", canPost: false }), null);
+  assert.equal(setupBlocker({ reasons: [reason], storeConfigured: false, fromPhone: false, timezone: "UTC", canPost: false }), text);
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false, timezone: "UTC", canPost: false }), text);
 });
 
 // ---------------------------------------------------------------------------
@@ -251,9 +251,9 @@ const cookingForm = (lines: ActFormLine[], over: Partial<ActForm> = {}): ActForm
 });
 
 test("приготовление: без причин в заведении форма открыта, без склада — закрыта", () => {
-  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false, timezone: "UTC" }, "cooking"), null);
+  assert.equal(setupBlocker({ reasons: [], storeConfigured: true, fromPhone: false, timezone: "UTC", canPost: false }, "cooking"), null);
   assert.equal(
-    setupBlocker({ reasons: [], storeConfigured: false, fromPhone: false, timezone: "UTC" }, "cooking"),
+    setupBlocker({ reasons: [], storeConfigured: false, fromPhone: false, timezone: "UTC", canPost: false }, "cooking"),
     "Приготовление пока не настроено — обратитесь к управляющему",
   );
 });

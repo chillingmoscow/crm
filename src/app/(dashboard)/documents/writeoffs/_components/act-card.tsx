@@ -18,6 +18,7 @@ import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { PhotoButton, PhotoViewer, type ViewedPhoto } from "@/components/shared/stock-acts/product-photo";
+import { toastPosted } from "@/components/shared/stock-acts/posted-toast";
 import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
@@ -190,24 +191,7 @@ export function ActCard({
           await onChanged();
           throw e;
         }
-        // У приготовления нехватка — по компонентам, единица приходит вместе с ней (`unitName`;
-        // расход мелкий — до 5 знаков); у списания — по позициям акта, единица — из его строк.
-        const unitOf = new Map<string, string | null>(card.lines.map((l) => [l.name, l.unitName]));
-        if (r.shortages.length)
-          toast.warning("Акт проведён. На складе не хватало", {
-            description: r.shortages
-              .map(
-                (s) =>
-                  `${s.name}: станет ${
-                    s.unitName !== undefined
-                      ? formatComponentQuantity(s.after, s.unitName)
-                      : formatInventoryQuantity(s.after, unitOf.get(s.name) ?? null)
-                  }`,
-              )
-              .join("; "),
-          });
-        else toast.success("Акт проведён");
-        if (r.notice) toast.message(r.notice);
+        toastPosted(r, new Map(card.lines.map((l) => [l.name, l.unitName])));
         onClose();
         await onChanged();
       },

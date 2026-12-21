@@ -52,12 +52,14 @@ import {
 import type { StockActCard } from "@/lib/stock/acts/card";
 import {
   loadActFormOptions,
+  postStockActAction as postStockActActionRaw,
   previewCooking,
   saveStockAct as saveStockActRaw,
   uploadStockActPhoto as uploadStockActPhotoRaw,
 } from "@/app/(dashboard)/documents/writeoffs/acts-actions";
 import { ActLineEditor } from "./act-line-editor";
 import { ActPhotos } from "./act-photos";
+import { toastPosted } from "./posted-toast";
 import { PhotoViewer, type ViewedPhoto } from "./product-photo";
 import { ProductPicker } from "./product-picker";
 import { compressActPhoto } from "./compress-photo";
@@ -66,6 +68,9 @@ import { compressActPhoto } from "./compress-photo";
 // возвращается из черновика с тем же ключом запроса (повтор не создаст второй акт).
 const saveStockAct = deploySafe(saveStockActRaw);
 const uploadStockActPhoto = deploySafe(uploadStockActPhotoRaw);
+const postStockAct = deploySafe(postStockActActionRaw);
+/** Ответ не дошёл: провёлся акт или нет, покажет список. */
+const postFailed = () => ({ ok: false as const, error: "Нет ответа от сервера" });
 
 /** Черновик открытой формы на время выкатки (`useDeployDraft`); у каждого вида свой. */
 const DEPLOY_FORM: Record<ActKind, string> = { writeoff: "stock.act", cooking: "stock.act.cooking" };
@@ -139,6 +144,8 @@ export function useStockActSheet({
   const [openedAt, setOpenedAt] = useState<string | null>(null);
   const [restoredNote, setRestoredNote] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Идёт «Сохранить и провести» — крутится её кнопка. */
+  const [posting, setPosting] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(0);
@@ -364,10 +371,16 @@ export function useStockActSheet({
       </button>
     ) : null;
 
-  async function submit() {
+  /**
+   * Сохранить; `andPost` — ещё и провести (у того, кто проводит акты). Акт уже сохранён, если
+   * провести не вышло: форма закрывается, а он ждёт проведения в списке. Плательщик — сам, по
+   * причине; другого выбирают в карточке.
+   */
+  async function submit(andPost = false) {
     if (!form || busyRef.current || blocker) return;
     busyRef.current = true;
     setBusy(true);
+    setPosting(andPost);
     setError(null);
     try {
       const saved = unwrapAction(
@@ -385,11 +398,16 @@ export function useStockActSheet({
         }),
       );
       if (!form.actId) keepDraft(KEPT_FORM[kind], null);
+      // Не дошёл до Quick Resto — проводить нечего, об этом скажет обычное сообщение.
+      const posted =
+        andPost && saved.status === "pending" ? await postStockAct(saved.id, saved.revision, null).catch(postFailed) : null;
       setOpen(false);
       setForm(null);
       setBase(null);
       setRestoredNote(false);
-      if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
+      if (posted?.ok) toastPosted(posted.data, new Map(form.lines.map((l) => [l.product?.name ?? "", l.product?.unitName ?? null])));
+      else if (posted) toast.error("Акт сохранён, но не проведён", { description: `${posted.error}. Откройте акт в списке и проведите ещё раз` });
+      else if (saved.status === "pending" || saved.status === "posting" || saved.status === "posted")
         toast.success(
           saved.repeated
             ? "Этот акт уже был отправлен"
@@ -401,7 +419,9 @@ export function useStockActSheet({
         );
       else
         toast.warning("Акт сохранён, но не отправлен в Quick Resto", {
-          description: "Отправим ещё раз автоматически. Можно не оформлять заново",
+          description: andPost
+            ? "Отправим ещё раз автоматически. Провести можно будет после отправки"
+            : "Отправим ещё раз автоматически. Можно не оформлять заново",
         });
       await onSaved?.(saved);
     } catch (e) {
@@ -409,6 +429,7 @@ export function useStockActSheet({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      setPosting(false);
     }
   }
 
@@ -479,18 +500,47 @@ export function useStockActSheet({
                   Очистить
                 </Button>
               )}
-              <Button type="button" variant="outline" disabled={busy} onClick={close}>
-                {editing ? "Отмена" : "Закрыть"}
-              </Button>
-              <Button
-                type="button"
-                className="min-w-32"
-                status={busy ? "pending" : "idle"}
-                disabled={busy || !!blocker}
-                onClick={() => void submit()}
-              >
-                {editing ? "Сохранить" : "Отправить"}
-              </Button>
+              {setup?.canPost && !notConfigured ? (
+                // Кто проводит, тому акт ждать некого. Закрыть форму — крестиком: трём кнопкам
+                // на телефоне тесно.
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    status={busy && !posting ? "pending" : "idle"}
+                    disabled={busy || !!blocker}
+                    onClick={() => void submit()}
+                  >
+                    Сохранить
+                  </Button>
+                  <Button
+                    type="button"
+                    className="min-w-32"
+                    status={busy && posting ? "pending" : "idle"}
+                    disabled={busy || !!blocker}
+                    aria-label="Сохранить и провести"
+                    onClick={() => void submit(true)}
+                  >
+                    <span className="sm:hidden">Провести</span>
+                    <span className="hidden sm:inline">Сохранить и провести</span>
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button type="button" variant="outline" disabled={busy} onClick={close}>
+                    {editing ? "Отмена" : "Закрыть"}
+                  </Button>
+                  <Button
+                    type="button"
+                    className="min-w-32"
+                    status={busy ? "pending" : "idle"}
+                    disabled={busy || !!blocker}
+                    onClick={() => void submit()}
+                  >
+                    {editing ? "Сохранить" : "Отправить"}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         }
@@ -517,22 +567,6 @@ export function useStockActSheet({
             )}
             {!notConfigured && (
               <>
-                {!cooking && (
-                  <Field label="Причина" required>
-                    {(control) => (
-                      <OptionSelect
-                        {...control}
-                        value={form.reasonExternalId === null ? "" : String(form.reasonExternalId)}
-                        onValueChange={(v) =>
-                          setForm((f) => (f ? { ...f, reasonExternalId: v ? Number(v) : null } : f))
-                        }
-                        placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
-                        disabled={busy || reasonsLoading || reasonList.length === 0}
-                        options={reasonList.map((r) => ({ value: String(r.externalId), label: r.title }))}
-                      />
-                    )}
-                  </Field>
-                )}
                 <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-3">
                   <Field label="Дата">
                     {(control) => (
@@ -561,6 +595,22 @@ export function useStockActSheet({
                     )}
                   </Field>
                 </div>
+                {!cooking && (
+                  <Field label="Причина" required>
+                    {(control) => (
+                      <OptionSelect
+                        {...control}
+                        value={form.reasonExternalId === null ? "" : String(form.reasonExternalId)}
+                        onValueChange={(v) =>
+                          setForm((f) => (f ? { ...f, reasonExternalId: v ? Number(v) : null } : f))
+                        }
+                        placeholder={reasonsLoading ? "Загружаем причины…" : "Выберите причину"}
+                        disabled={busy || reasonsLoading || reasonList.length === 0}
+                        options={reasonList.map((r) => ({ value: String(r.externalId), label: r.title }))}
+                      />
+                    )}
+                  </Field>
+                )}
                 <div role="group" aria-label="Позиции" className="space-y-2">
                   <p className="text-sm font-medium leading-none">
                     {cooking ? "Что приготовили" : "Что списываем"}

@@ -91,6 +91,8 @@ export type ActFormSetup = {
   reasons: ActFormReason[];
   storeConfigured: boolean;
   fromPhone: boolean;
+  /** Человек проводит акты: в форме есть «Сохранить и провести». */
+  canPost: boolean;
   /** Пояс заведения: в нём показываем и вводим дату акта. */
   timezone: string;
 };
@@ -263,7 +265,7 @@ export function submitBlocker(
   setup: SetupRules,
   preview: CookingPreviewState | null = null,
 ): string | null {
-  // По порядку полей формы: причина, позиции, фото, комментарий.
+  // По порядку полей формы (дату проверяет `whenIssue`): причина, позиции, фото, комментарий.
   if (form.kind === "writeoff" && !setup.reasons.some((r) => r.externalId === form.reasonExternalId))
     return "Выберите причину";
   const lines = meaningfulLines(form.lines);

@@ -625,6 +625,8 @@ export type ActFormOptions = {
   reasonsAvailable: boolean;
   /** Форма открыта на телефоне: фото и комментарий списания обязательны. */
   fromPhone: boolean;
+  /** Проводит акты: сохранить и провести можно сразу из формы. */
+  canPost: boolean;
   timezone: string;
 };
 
@@ -667,6 +669,7 @@ export async function loadActFormOptions(venueId: string) {
         store.data?.default_store_external_id != null || (Array.isArray(rules) && rules.length > 0),
       reasonsAvailable: reasons.length > 0,
       fromPhone: await fromPhone(),
+      canPost: canPost(s),
       timezone: await venueTimezone(),
     };
   }, "Не удалось загрузить причины списания");

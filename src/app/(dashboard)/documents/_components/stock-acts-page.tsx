@@ -44,7 +44,7 @@ export async function StockActsPage({ kind }: { kind: ActKind }) {
     loadActFormOptions(ctx.venueId),
   ]);
   const setup = options.ok
-    ? { reasons: options.data.reasons, storeConfigured: options.data.storeConfigured, fromPhone: options.data.fromPhone, timezone: options.data.timezone }
+    ? options.data
     : undefined;
   const key = `${ctx.venueId}:${kind}`;
   if (mine) return <MyActsSection key={key} kind={kind} venueId={ctx.venueId} timezone={ctx.timezone} initial={mine} setup={setup} />;

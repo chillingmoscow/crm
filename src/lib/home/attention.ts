@@ -34,10 +34,15 @@ import {
   stockActsOldestDetail,
   stockActsTitle,
   unassignedShiftsTitle,
+  unassignedWriteoffsDetail,
+  unassignedWriteoffsTitle,
   type AttentionItem,
   type AttentionKind,
 } from "./attention-text";
 import { getHomeContext, type HomeContext } from "./context";
+import { unassignedByMonth, type UnassignedDocRow, type UnassignedMarkRow } from "./unassigned-writeoffs";
+import { ACT_SECTION, type ActKind } from "@/lib/stock/acts/form";
+import { readPendingActs } from "@/lib/stock/acts/pending";
 import { addDaysIso, relativeDayLabel } from "./today";
 
 export type { AttentionItem, AttentionKind } from "./attention-text";
@@ -46,6 +51,8 @@ export type { AttentionItem, AttentionKind } from "./attention-text";
 const UNASSIGNED_DAYS = 3;
 /** Номенклатура синхронизируется раз в три часа; дольше семи — что-то сломалось. */
 const SYNC_STALE_MS = 7 * 60 * 60 * 1000;
+/** Неразнесённые списания ищем за столько месяцев, включая текущий. */
+const UNASSIGNED_MONTHS = 3;
 
 type Source = (ctx: HomeContext) => Promise<AttentionItem | null>;
 
@@ -63,8 +70,11 @@ const ACCESS: Record<AttentionKind, (can: (code: string) => boolean) => boolean>
   candidates: (can) => can("people.manage_candidates"),
   // Те же права, что открывают «Документы → Инвентаризация».
   inventory_acts: (can) => can("inventory.view_documents") || can("inventory.fill_assigned_documents"),
-  // Акты из Sheerly ждут того, кто их проводит; очередь — на «Списаниях» (они за `inventory.view_results`).
-  stock_acts: (can) => can("stock.post_acts") && can("inventory.view_results"),
+  // Акты из Sheerly ждут того, кто их проводит.
+  stock_writeoffs: (can) => can("stock.post_acts"),
+  stock_cooking: (can) => can("stock.post_acts"),
+  // Разносит тот, у кого есть право; журнал со списком — за `inventory.view_results`.
+  writeoff_payers: (can) => can("inventory.assign_writeoff_pool") && can("inventory.view_results"),
   payout_plan: (can) => can("payroll.view"),
   // Состояние медкнижки база отдаёт с правом настройки зарплаты; кнопка — в список сотрудников.
   medical_books: (can) => can("payroll.configure") && can("people.view_staff"),
@@ -80,6 +90,20 @@ type MedicalRow = {
     | { medical_state: "missing" | "present"; valid_until: string | null }[]
     | null;
 };
+
+async function pendingActsItem(ctx: HomeContext, kind: ActKind): Promise<AttentionItem | null> {
+  const { count, oldestAt } = await readPendingActs(asLooseDb(await createClient()), ctx.venueId, kind);
+  if (!count) return null;
+  return {
+    kind: kind === "cooking" ? "stock_cooking" : "stock_writeoffs",
+    count,
+    tone: "warning",
+    title: stockActsTitle(count, kind),
+    detail: stockActsOldestDetail(oldestAt, new Date(), ctx.timezone),
+    href: `${ACT_SECTION[kind].href}?tab=pending`,
+    action: "Провести",
+  };
+}
 
 const SOURCES: Record<AttentionKind, Source> = {
   quickresto_sync: async (ctx) => {
@@ -266,23 +290,58 @@ const SOURCES: Record<AttentionKind, Source> = {
     };
   },
 
-  // Списания и приготовления, оформленные сотрудниками в Sheerly и ждущие проведения
-  // (и застрявшие в отправке в Quick Resto). Число и самый старый считает база.
-  stock_acts: async (ctx) => {
+  // Оформленные сотрудниками в Sheerly и ждущие проведения (и застрявшие в отправке в Quick
+  // Resto): списания и приготовления — разные документы, у каждого свой пункт.
+  stock_writeoffs: (ctx) => pendingActsItem(ctx, "writeoff"),
+  stock_cooking: (ctx) => pendingActsItem(ctx, "cooking"),
+
+  // Проведённые списания Quick Resto, у которых не выбрано, кто платит: пока такие есть,
+  // удержание за месяц не посчитать. Правило — то же, что у журнала (`writeoffPoolState`).
+  writeoff_payers: async (ctx) => {
     const db = asLooseDb(await createClient());
-    const { data, error } = await db.rpc("stock_acts_pending", { p_venue: ctx.venueId });
-    if (error) throw new Error(error.message);
-    const r = (data ?? {}) as { count?: number; oldestAt?: string | null };
-    const count = Number(r.count ?? 0);
-    if (!count) return null;
+    const month = ctx.businessDay.slice(0, 7);
+    let from = `${month}-01`;
+    for (let i = 1; i < UNASSIGNED_MONTHS; i++) from = `${addDaysIso(from, -1).slice(0, 7)}-01`;
+    const [docs, marks, targets, periods] = await Promise.all([
+      fetchAllRows<UnassignedDocRow>(() =>
+        db
+          .from<UnassignedDocRow[]>("stock_writeoff_documents")
+          .select("venue_id,external_id,missing_at,business_date,processed:payload->processed,kind:payload->kind,lines:payload->lines")
+          .eq("account_id", ctx.accountId)
+          .eq("venue_id", ctx.venueId)
+          .gte("business_date", from),
+      ),
+      fetchAllRows<UnassignedMarkRow>(() =>
+        db
+          .from<UnassignedMarkRow[]>("writeoff_pool_assignments")
+          .select("venue_id,external_id,pool,department_id,employee_id")
+          .eq("account_id", ctx.accountId)
+          .eq("venue_id", ctx.venueId),
+      ),
+      db.rpc("writeoff_pool_targets"),
+      db
+        .from<{ month: string; status: string }[]>("payroll_periods")
+        .select("month,status")
+        .eq("venue_id", ctx.venueId)
+        .gte("month", from),
+    ]);
+    if (targets.error) throw new Error(targets.error.message);
+    if (periods.error) throw new Error(periods.error.message);
+    const departments = (targets.data as { departments?: { id: string; archived: boolean }[] } | null)?.departments ?? [];
+    const months = unassignedByMonth(docs, marks, {
+      activeDepartments: new Set(departments.filter((d) => !d.archived).map((d) => d.id)),
+      closedMonths: new Set((periods.data ?? []).filter((p) => p.status !== "draft").map((p) => p.month.slice(0, 7))),
+    });
+    if (!months.length) return null;
+    const count = months.reduce((sum, m) => sum + m.count, 0);
     return {
-      kind: "stock_acts",
+      kind: "writeoff_payers",
       count,
       tone: "warning",
-      title: stockActsTitle(count),
-      detail: stockActsOldestDetail(r.oldestAt ?? null, new Date(), ctx.timezone),
-      href: "/documents/writeoffs?tab=pending",
-      action: "Провести",
+      title: unassignedWriteoffsTitle(count),
+      detail: unassignedWriteoffsDetail(months),
+      href: `/documents/writeoffs?month=${months[0].month}&pool=unassigned`,
+      action: "Разнести",
     };
   },
 

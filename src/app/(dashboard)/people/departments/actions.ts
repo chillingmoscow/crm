@@ -333,7 +333,7 @@ async function departmentWriteoffActs(departmentId: string): Promise<number> {
 }
 
 function writeoffActsBlock(count: number): string {
-  return `На подразделение разнесено ${countRu(count, "акт", "акта", "актов")} списания. Перенесите их на другого плательщика в «Документы» → «Списания», затем удалите подразделение.`;
+  return `На подразделение разнесено ${countRu(count, "акт", "акта", "актов")} списания. Перенесите их на другого плательщика в «Документы» → «Акты списаний», затем удалите подразделение.`;
 }
 
 /**

@@ -27,7 +27,10 @@ import { storeStockActPhoto } from "@/lib/stock/acts/photos";
 import { qrErrorText } from "@/lib/stock/acts/ports";
 import { runWithConcurrency } from "@/lib/run-with-concurrency";
 import { cookingComponents, parseRouteCardRows, round5, type RouteCardRow } from "@/lib/stock/acts/cooking";
-import { COOKING_ISSUE_TEXT, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { COOKING_ISSUE_TEXT, type ActKind, type CookingLineIssue } from "@/lib/stock/acts/form";
+import { PENDING_ACT_STATUSES } from "@/lib/stock/acts/pending";
+import { getHomeContext } from "@/lib/home/context";
+import { localTimestamp } from "@/lib/sales/time";
 import { stockLevels, type StockLevel } from "@/lib/stock/acts/stock-levels";
 import { isActProduct, isCookingProduct, productSearchFilter } from "@/lib/stock/acts/product-search";
 import {
@@ -71,9 +74,10 @@ export type ActProductOption = {
 const MY_ACTS_DAYS = 30;
 /** Проведённые за столько дней видны в очереди ответственного (там же «Отменить проведение»). */
 const POSTED_DAYS = 3;
-const QUEUE_STATUSES = ["saved", "send_failed", "send_unknown", "pending", "posting"];
 const uuid = z.string().uuid();
 const revisionSchema = z.number().int().min(1);
+/** Списание и приготовление — разные разделы: каждый читает только свои акты. */
+const kindSchema = z.enum(["writeoff", "cooking"]);
 
 async function scope(venueId?: string) {
   const [client, user, accountId, permissions] = await Promise.all([
@@ -459,16 +463,17 @@ const ACT_COLUMNS =
   "id,kind,status,revision,created_by,occurred_at,comment,payer_pool,payer_key,last_error,reject_reason";
 
 /** Очередь ответственного: акты, ждущие проведения (и застрявшие в отправке). */
-export async function loadStockActsQueue(venueId: string) {
+export async function loadStockActsQueue(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<StockActCard[]> => {
+    kindSchema.parse(kind);
     const s = await scope(venueId);
     requirePost(s);
     const r = await s.db
       .from<RawAct[]>("stock_acts")
       .select(ACT_COLUMNS)
       .eq("venue_id", s.venueId)
-      .in("status", QUEUE_STATUSES)
-      .in("kind", ["writeoff", "cooking"])
+      .in("status", [...PENDING_ACT_STATUSES])
+      .eq("kind", kind)
       .order("occurred_at", { ascending: true })
       .limit(200);
     if (r.error) throw new Error("Не удалось загрузить акты");
@@ -477,8 +482,9 @@ export async function loadStockActsQueue(venueId: string) {
 }
 
 /** Проведённые за последние дни (новые сверху): у них в карточке «Отменить проведение». */
-export async function loadPostedStockActs(venueId: string) {
+export async function loadPostedStockActs(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<StockActCard[]> => {
+    kindSchema.parse(kind);
     const s = await scope(venueId);
     requirePost(s);
     const r = await s.db
@@ -486,12 +492,37 @@ export async function loadPostedStockActs(venueId: string) {
       .select(ACT_COLUMNS)
       .eq("venue_id", s.venueId)
       .eq("status", "posted")
-      .in("kind", ["writeoff", "cooking"])
+      .eq("kind", kind)
       .gte("posted_at", new Date(Date.now() - POSTED_DAYS * 24 * 60 * 60_000).toISOString())
       .order("posted_at", { ascending: false })
       .limit(50);
     if (r.error) throw new Error("Не удалось загрузить акты");
     return loadCards(s, r.data ?? [], false);
+  }, "Не удалось загрузить акты");
+}
+
+/** Проведённые акты вида за месяц заведения (`YYYY-MM`), новые сверху. */
+export async function loadPostedStockActsMonth(venueId: string, kind: ActKind, month: string) {
+  return actionResult(async (): Promise<StockActCard[]> => {
+    kindSchema.parse(kind);
+    const [year, number] = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(month).split("-").map(Number);
+    const s = await scope(venueId);
+    requirePost(s);
+    const timezone = (await getHomeContext())?.timezone ?? "Europe/Moscow";
+    const next = number === 12 ? `${year + 1}-01` : `${year}-${String(number + 1).padStart(2, "0")}`;
+    const at = (m: string) => new Date(localTimestamp(`${m}-01`, 0, timezone)).toISOString();
+    const acts = await fetchAllRows<RawAct>(() =>
+      s.db
+        .from<RawAct[]>("stock_acts")
+        .select(ACT_COLUMNS)
+        .eq("venue_id", s.venueId)
+        .eq("status", "posted")
+        .eq("kind", kind)
+        .gte("occurred_at", at(month))
+        .lt("occurred_at", at(next))
+        .order("occurred_at", { ascending: false }),
+    );
+    return loadCards(s, acts, false);
   }, "Не удалось загрузить акты");
 }
 
@@ -583,8 +614,9 @@ function cookingLevels(
 }
 
 /** Свои акты за последние 30 дней, новые сверху. */
-export async function loadMyStockActs(venueId: string) {
+export async function loadMyStockActs(venueId: string, kind: ActKind) {
   return actionResult(async (): Promise<StockActCard[]> => {
+    kindSchema.parse(kind);
     const s = await scope(venueId);
     if (!canCreate(s) && !canPost(s)) throw new Error("Нет доступа к актам");
     const r = await s.db
@@ -592,6 +624,7 @@ export async function loadMyStockActs(venueId: string) {
       .select(ACT_COLUMNS)
       .eq("venue_id", s.venueId)
       .eq("created_by", s.user.id)
+      .eq("kind", kind)
       .gte("occurred_at", new Date(Date.now() - MY_ACTS_DAYS * 24 * 60 * 60_000).toISOString())
       .order("occurred_at", { ascending: false })
       .limit(100);

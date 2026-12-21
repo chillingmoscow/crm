@@ -15,7 +15,9 @@ export const ATTENTION_KINDS = [
   "shiftless_marks",
   "candidates",
   "inventory_acts",
-  "stock_acts",
+  "stock_writeoffs",
+  "stock_cooking",
+  "writeoff_payers",
   "payout_plan",
   "medical_books",
   "station_pins",
@@ -71,9 +73,22 @@ export function inventoryActsTitle(count: number): string {
   return `${countRu(count, "акт", "акта", "актов")} инвентаризации ${pluralRu(count, "не проведён", "не проведены", "не проведены")}`;
 }
 
-/** «Не проведено актов: 5» — акты списания и приготовления из Sheerly, ждущие проведения. */
-export function stockActsTitle(count: number): string {
-  return `Не проведено актов: ${count.toLocaleString("ru-RU")}`;
+/** «Не проведено списаний: 5» — акты одного вида из Sheerly, ждущие проведения. */
+export function stockActsTitle(count: number, kind: "writeoff" | "cooking"): string {
+  return `Не проведено ${kind === "cooking" ? "приготовлений" : "списаний"}: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** «Не разнесено списаний: 104» — проведённые акты, у которых не выбрано, кто платит. */
+export function unassignedWriteoffsTitle(count: number): string {
+  return `Не разнесено списаний: ${count.toLocaleString("ru-RU")}`;
+}
+
+/** «67 за ноябрь, 37 за декабрь. Выберите, кто платит: без этого удержание не посчитать». */
+export function unassignedWriteoffsDetail(months: readonly { month: string; count: number }[]): string {
+  const parts = months.map(
+    (m) => `${m.count.toLocaleString("ru-RU")} за ${MONTHS_GENITIVE[Number(m.month.slice(5, 7)) - 1] ?? "месяц"}`,
+  );
+  return `${parts.join(", ")}. Выберите, кто платит: без этого удержание не посчитать`;
 }
 
 /** Календарная дата `YYYY-MM-DD` момента в поясе. */

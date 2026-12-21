@@ -6,7 +6,6 @@ import { toast } from "sonner";
 
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { useDiscardGuard } from "@/components/shared/discard-changes-dialog";
-import { SegmentSwitch } from "@/components/shared/segment-switch";
 import { Button } from "@/components/ui/button";
 import { EditDrawer } from "@/components/ui/edit-drawer";
 import { Field } from "@/components/ui/field";
@@ -26,7 +25,6 @@ import {
   formHasInput,
   MAX_COMMENT,
   MAX_LINES,
-  meaningfulLines,
   PREVIEW_TIMEOUT_MS,
   PREVIEW_TIMEOUT_TEXT,
   PREVIEW_UNAVAILABLE_TEXT,
@@ -58,13 +56,18 @@ import { compressActPhoto } from "./compress-photo";
 const saveStockAct = deploySafe(saveStockActRaw);
 const uploadStockActPhoto = deploySafe(uploadStockActPhotoRaw);
 
-/** Черновик открытой формы на время выкатки (`useDeployDraft`). */
-const DEPLOY_FORM = "stock.act";
+/** Черновик открытой формы на время выкатки (`useDeployDraft`); у каждого вида свой. */
+const DEPLOY_FORM: Record<ActKind, string> = { writeoff: "stock.act", cooking: "stock.act.cooking" };
 /** Ввод новой формы, который переживает закрытие окна (не правка своего акта). */
-const KEPT_FORM = "stock.act.kept";
+const KEPT_FORM: Record<ActKind, string> = { writeoff: "stock.act.kept", cooking: "stock.act.cooking.kept" };
 /** Состав приготовления считается после паузы в вводе позиции или количества. */
 const PREVIEW_DELAY_MS = 600;
-const KIND_OPTIONS = (["writeoff", "cooking"] as const).map((value) => ({ value, label: ACT_KIND_LABEL[value] }));
+
+/** Черновик этого вида; черновик другого вида форме не подходит. */
+function draftOf(value: unknown, kind: ActKind): ActForm | null {
+  const draft = readFormDraft(value);
+  return draft?.kind === kind ? draft : null;
+}
 
 export type StockActSaved = { id: string; revision: number; status: string; repeated: boolean };
 
@@ -90,18 +93,21 @@ const sameForm = (a: ActForm | null, b: ActForm | null) =>
   JSON.stringify(a && { lines: a.lines, comment: a.comment }) === JSON.stringify(b && { lines: b.lines, comment: b.comment });
 
 /**
- * Форма акта списания или приготовления: окно на весь экран телефона, боковая панель на
- * компьютере. Вид выбирается переключателем вверху (у своего акта не меняется).
+ * Форма акта одного вида (`kind`): списания или приготовления. Это разные документы, у каждого
+ * свой раздел, поэтому переключателя вида нет. Окно на весь экран телефона, боковая панель на
+ * компьютере.
  * `openNew` — новый акт (введённое переживает закрытие окна, обновление приложения и
  * сбой сети), `openEdit` — правка своего непроведённого акта. После сохранения —
  * `onSaved`, где экран перечитывает «Мои акты» серверным действием.
  */
 export function useStockActSheet({
   venueId,
+  kind,
   initialSetup,
   onSaved,
 }: {
   venueId: string;
+  kind: ActKind;
   /** Причины и склад, уже загруженные страницей; иначе загрузятся при первом открытии. */
   initialSetup?: ActFormSetup;
   onSaved?: (saved: StockActSaved) => Promise<unknown> | void;
@@ -126,10 +132,10 @@ export function useStockActSheet({
   const { guard, dialog: discardDialog } = useDiscardGuard(dirtyEdit);
 
   // Пока окно открыто — черновик на случай выкатки; ввод нового акта — ещё и после закрытия.
-  useDeployDraft(DEPLOY_FORM, open && !!form, form);
+  useDeployDraft(DEPLOY_FORM[kind], open && !!form, form);
   useEffect(() => {
-    if (form && !form.actId) keepDraft(KEPT_FORM, formHasInput(form) ? form : null);
-  }, [form]);
+    if (form && !form.actId) keepDraft(KEPT_FORM[kind], formHasInput(form) ? form : null);
+  }, [form, kind]);
 
   const loadReasons = useCallback(() => {
     setReasons({ kind: "loading" });
@@ -212,11 +218,11 @@ export function useStockActSheet({
 
   // Окно было открыто, когда приложение обновилось: открываем снова с введённым и тем же
   // ключом запроса.
-  const [restored, dropRestored] = useRestoredDraft<unknown>(DEPLOY_FORM);
+  const [restored, dropRestored] = useRestoredDraft<unknown>(DEPLOY_FORM[kind]);
   useEffect(() => {
     if (!restored) return;
     dropRestored();
-    const draft = readFormDraft(restored);
+    const draft = draftOf(restored, kind);
     if (!draft) return;
     setForm(draft);
     setBase(draft.actId ? draft : null);
@@ -225,7 +231,7 @@ export function useStockActSheet({
     setRestoredNote(true);
     setError(null);
     setOpen(true);
-  }, [restored, dropRestored]);
+  }, [restored, dropRestored, kind]);
 
   const reset = () => {
     setError(null);
@@ -241,10 +247,10 @@ export function useStockActSheet({
     setBase(null);
     setForm((current) => {
       if (current && !current.actId) return current;
-      return readFormDraft(readKeptDraft(KEPT_FORM)) ?? emptyForm(randomUuid(), randomUuid());
+      return draftOf(readKeptDraft(KEPT_FORM[kind]), kind) ?? emptyForm(randomUuid(), randomUuid(), kind);
     });
     setOpen(true);
-  }, []);
+  }, [kind]);
 
   const openEdit = useCallback((card: StockActCard) => {
     if (busyRef.current) return;
@@ -297,7 +303,6 @@ export function useStockActSheet({
     }
   }
 
-  const kind: ActKind = form?.kind ?? "writeoff";
   const cooking = kind === "cooking";
   const reasonList = reasons.kind === "ready" ? reasons.setup.reasons : [];
   // Вид не настроен (нет склада, у списания — ещё и причин): позиции не показываем вовсе —
@@ -350,7 +355,7 @@ export function useStockActSheet({
           lines: toSaveLines(form),
         }),
       );
-      if (!form.actId) keepDraft(KEPT_FORM, null);
+      if (!form.actId) keepDraft(KEPT_FORM[kind], null);
       setOpen(false);
       setForm(null);
       setBase(null);
@@ -391,29 +396,6 @@ export function useStockActSheet({
       return;
     reset();
     setForm(emptyForm(randomUuid(), randomUuid(), form.kind));
-  }
-
-  /**
-   * Смена вида: позиции другого вида не подходят (у приготовления нет причин, другие
-   * позиции), поэтому форма начинается заново — с вопросом, если терять есть что.
-   * Комментарий остаётся. Новый ключ запроса: это уже другой акт.
-   */
-  async function changeKind(next: ActKind) {
-    if (!form || form.actId || busyRef.current || next === form.kind) return;
-    if (
-      meaningfulLines(form.lines).length > 0 &&
-      !(await confirm({
-        title: next === "cooking" ? "Перейти к приготовлению?" : "Перейти к списанию?",
-        description: "Позиции и фото уберутся из формы, комментарий останется",
-        confirmLabel: next === "cooking" ? "К приготовлению" : "К списанию",
-        tone: "destructive",
-      }))
-    )
-      return;
-    reset();
-    setForm((f) =>
-      f && !f.actId ? { ...emptyForm(randomUuid(), randomUuid(), next), comment: f.comment } : f,
-    );
   }
 
   const shownLines = form?.lines ?? [];
@@ -480,22 +462,6 @@ export function useStockActSheet({
       >
         {form && (
           <>
-            <SegmentSwitch<ActKind>
-              ariaLabel="Вид акта"
-              value={form.kind}
-              // У своего акта вид не меняется: другой вариант бледнее.
-              options={
-                editing
-                  ? KIND_OPTIONS.map((o) =>
-                      o.value === form.kind ? o : { ...o, disabled: true },
-                    )
-                  : KIND_OPTIONS
-              }
-              onChange={(next) => void changeKind(next)}
-              disabled={busy || editing}
-              className="flex w-full"
-              buttonClassName="flex-1 text-sm"
-            />
             {restoredNote && !error && (
               <p role="status" className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
                 {RESTORED_TEXT}

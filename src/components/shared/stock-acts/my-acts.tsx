@@ -14,7 +14,7 @@ import { unwrapAction } from "@/lib/actions/result";
 import { deploySafe } from "@/lib/deploy/client";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { formatInventoryQuantity } from "@/lib/format/amount";
-import { actKindLabel, actStatusView } from "@/lib/stock/acts/form";
+import { ACT_SECTION, actStatusView, type ActKind } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 import {
   deleteStockAct as deleteStockActRaw,
@@ -31,12 +31,14 @@ const retrySendStockAct = deploySafe(retrySendStockActRaw);
  * отправить ещё раз. После любого действия — `onChanged`: экран перечитывает список сам.
  */
 export function MyActs({
+  kind,
   acts,
   state,
   onRetryLoad,
   onEdit,
   onChanged,
 }: {
+  kind: ActKind;
   acts: StockActCard[];
   /** Загрузка списка: `loading` — скелетон, `error` — блок с повтором над прежним списком. */
   state: { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
@@ -104,7 +106,7 @@ export function MyActs({
           icon={ClipboardList}
           illustration="empty"
           title="Актов пока нет"
-          description="Здесь будут ваши списания и приготовления за последние 30 дней"
+          description={ACT_SECTION[kind].mineEmpty}
         />
       ) : (
         <ul className="space-y-3">
@@ -116,7 +118,7 @@ export function MyActs({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">
-                      {actKindLabel(card.kind)} · {formatDayMonthTime(card.occurredAt) ?? "—"}
+                      {formatDayMonthTime(card.occurredAt) ?? "—"}
                     </p>
                     {card.qrNumbers.length > 0 && (
                       <p className="text-[13px] text-muted-foreground">Quick Resto: {card.qrNumbers.join(", ")}</p>

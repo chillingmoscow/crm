@@ -10,7 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ProductPhoto } from "@/components/shared/stock-acts/product-picker";
 import { formatDayMonthTime } from "@/lib/format/date";
 import { countRu } from "@/lib/format/plural";
-import { actKindLabel, actStatusView } from "@/lib/stock/acts/form";
+import { actStatusView } from "@/lib/stock/acts/form";
 import type { StockActCard } from "@/lib/stock/acts/card";
 
 export type QueueState = { kind: "ready" } | { kind: "loading" } | { kind: "error"; message: string };
@@ -24,6 +24,9 @@ export function ActsQueue({
   posted,
   state,
   timezone,
+  label = "Ждут проведения",
+  emptyTitle = "Все акты проведены",
+  emptyDescription = "Новые списания сотрудников появятся здесь",
   onRetryLoad,
   onOpen,
 }: {
@@ -31,6 +34,10 @@ export function ActsQueue({
   posted: StockActCard[];
   state: QueueState;
   timezone: string;
+  /** Подпись списка для читалок и тексты пустого списка. */
+  label?: string;
+  emptyTitle?: string;
+  emptyDescription?: string;
   onRetryLoad: () => void;
   onOpen: (card: StockActCard) => void;
 }) {
@@ -59,11 +66,11 @@ export function ActsQueue({
         <EmptyState
           icon={ClipboardCheck}
           illustration="empty"
-          title="Все акты проведены"
-          description="Новые списания сотрудников появятся здесь"
+          title={emptyTitle}
+          description={emptyDescription}
         />
       ) : (
-        <ActList acts={acts} timezone={timezone} onOpen={onOpen} label="Ждут проведения" />
+        <ActList acts={acts} timezone={timezone} onOpen={onOpen} label={label} />
       )}
       {posted.length > 0 && (
         <section className="space-y-3" aria-label="Проведены за последние дни">
@@ -106,7 +113,7 @@ function ActList({
                 <DrawerAvatar name={card.author.name} src={card.author.avatarUrl} />
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="break-words text-sm font-medium">
-                    {actKindLabel(card.kind)} · {card.author.name}
+                    {card.author.name}
                   </p>
                   <p className="text-[13px] text-muted-foreground">
                     {[formatDayMonthTime(card.occurredAt, now, timezone), countRu(card.lines.length, "позиция", "позиции", "позиций")]

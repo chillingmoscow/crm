@@ -23,6 +23,7 @@ import { GuestBotHelp, IntegrationsHelp, OfficeCodesHelp, QuickRestoHelp, Telegr
 import { InventoryActsHelp } from "@/app/(dashboard)/documents/inventory/_components/inventory-acts-help";
 import { CatalogHelp } from "@/app/(dashboard)/catalog/_components/catalog-help";
 import { WriteoffsHelp } from "@/app/(dashboard)/documents/writeoffs/_components/writeoffs-help";
+import { CookingHelp } from "../documents/_components/cooking-help";
 import { AuditHelp } from "@/app/(dashboard)/org/audit/_components/audit-help";
 import { StoresHelp } from "@/app/(dashboard)/org/stores/_components/stores-help";
 import { GuestsHelp } from "@/app/(dashboard)/crm/guests/guests-help";
@@ -127,7 +128,8 @@ export const PAGE_HELP_ENTRIES: PageHelpEntry[] = [
     title: "Номенклатура",
     Content: CatalogHelp,
   },
-  { match: (p) => p === "/documents/writeoffs", title: "Списания", Content: WriteoffsHelp },
+  { match: (p) => p === "/documents/writeoffs", title: "Акты списаний", Content: WriteoffsHelp },
+  { match: (p) => p === "/documents/cooking", title: "Акты приготовлений", Content: CookingHelp },
   { match: (p) => p === "/org/audit", title: "Журнал событий", Content: AuditHelp },
   { match: (p) => p === "/finance", title: "Дашборд финансов", Content: FinanceDashboardHelp },
   { match: (p) => p === "/finance/categories", title: "Статьи", Content: CategoriesHelp },

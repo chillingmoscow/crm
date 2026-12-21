@@ -1,5 +1,5 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { Lock } from "lucide-react";
 import {
   createClient,
   getCachedActiveVenueId,
@@ -8,35 +8,26 @@ import {
 } from "@/lib/supabase/server";
 import { asLooseDb } from "@/lib/supabase/loose";
 import { dateInZone } from "@/lib/schedule/utils";
-import { Breadcrumbs } from "@/components/shared/breadcrumbs";
-import { PageFrame } from "@/components/shared/page-frame";
-import { EmptyState } from "@/components/ui/empty-state";
+import { readPendingActs } from "@/lib/stock/acts/pending";
 import { unwrapAction } from "@/lib/actions/result";
 import { loadWriteoffDeduction, loadWriteoffs } from "./actions";
+import { StockActsPage } from "../_components/stock-acts-page";
 import { WriteoffsClient } from "./writeoffs-client";
+
+export const metadata: Metadata = { title: "Акты списаний" };
+
 /** Сколько актов из Sheerly ждут проведения — для плашки и вкладки; сбой — клиент дочитает сам. */
 async function loadPendingActs(venueId: string | null) {
   if (!venueId) return null;
-  const { data, error } = await asLooseDb(await createClient()).rpc("stock_acts_pending", { p_venue: venueId });
-  if (error) return null;
-  const r = (data ?? {}) as { count?: number; oldestAt?: string | null };
-  return { venueId, count: Number(r.count ?? 0), oldestAt: r.oldestAt ?? null };
+  return { venueId, ...(await readPendingActs(asLooseDb(await createClient()), venueId, "writeoff")) };
 }
 
 export default async function WriteoffsPage() {
   if (!(await getCachedUser())) redirect("/login");
   const can = await getCachedPermissionChecker();
-  if (!can("inventory.view_results"))
-    return (
-      <PageFrame>
-        <Breadcrumbs items={[{ label: "Документы" }, { label: "Списания" }]} />
-        <EmptyState
-          icon={Lock}
-          title="Нет доступа к списаниям"
-          description="Обратитесь к владельцу аккаунта."
-        />
-      </PageFrame>
-    );
+  // Журнал Quick Resto — только с правом видеть итоги инвентаризации. Без него (сотрудник,
+  // станция) — свои акты и форма, у ответственного ещё и очередь.
+  if (!can("inventory.view_results")) return <StockActsPage kind="writeoff" />;
   // Строка удержания за текущий месяц — с сервера, одной волной со списком,
   // чтобы таблица не уезжала вниз, когда она догрузится. Месяц — по Москве:
   // если у заведения он другой, клиент сверит и запросит сам. Права

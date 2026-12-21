@@ -1,5 +1,5 @@
 /**
- * Проведение акта в Quick Resto и его отмена (списание и приготовление; порт — своего вида).
+ * Проведение акта в Quick Resto и его отмена (списание, приготовление, переработка; порт — своего вида).
  *
  * Проведение: `stock_act_mark_posting` (права, «правка дошла до Quick Resto», статус
  * «проводится», затем выбранный плательщик — той же командой) → для каждого непроведённого документа: свежий `read` (остатки до
@@ -19,6 +19,9 @@
  * нечего. Отказ повтора «проводится» пишется в `last_error`: карточка показывает причину.
  * Нехватка — по компонентам расхода (остаток на дату акта, с единицей компонента). Журнал
  * «Списаний» после проведения и отмены приготовления не обновляется: этих актов в нём нет.
+ * Переработка: корреспондента, плательщика и журнала тоже нет; перед `process` в документе
+ * должны быть и ушедшее, и результат. Проводит её обычно не человек, а сам акт
+ * (`autopost.ts`) — теми же шагами, но серверными командами.
  * Акт другого заведения (`deps.scope`) не трогается: «Акт не найден» до любых вызовов.
  *
  * Без импортов из `@/...`: node:test импортирует файл напрямую.
@@ -39,7 +42,7 @@ import {
   type QrPort,
 } from "./ports.ts";
 import { round5 } from "./cooking.ts";
-import { loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
+import { itemRole, loadScopedAct, portForAct, productClassOf, qrReason, type SendDeps } from "./send.ts";
 import { madeProducts, withdrawals } from "./withdraw.ts";
 
 export type { PostedInfo } from "./ports.ts";
@@ -176,6 +179,14 @@ async function shortagesOf(port: QrPort, act: ActSnapshot, doc: QrDoc, storeExte
   return [...result.values()];
 }
 
+/** Только ушедшее со склада «откуда»; неполный документ (без ушедшего или результата) не проводим. */
+function spentOf(doc: QrDoc, label: string): QrDoc {
+  const spent = doc.invoiceItems.filter((item) => itemRole(item) === "out");
+  if (spent.length === 0 || spent.length === doc.invoiceItems.length)
+    throw new Error(`Акт ${label} в Quick Resto неполный — отмените проведение и сохраните акт ещё раз`);
+  return { ...doc, invoiceItems: spent };
+}
+
 async function employeeFor(deps: PostDeps, accountId: string, posting: MarkPostingResult) {
   if (posting.payerPool !== "personal" || !posting.payerKey) return null;
   const employee = await deps.db.loadEmployee(accountId, posting.payerKey);
@@ -205,6 +216,7 @@ export function postStockAct(
       return { ok: false, error: errorMessage(error, "Не удалось начать проведение акта") };
     }
     const cooking = act.kind === "cooking";
+    const writeoff = act.kind === "writeoff";
     // Приготовление без состава провести нельзя: отказ до начала проведения — акт
     // остаётся в прежнем статусе (его можно поправить или удалить). Неотправленный акт
     // проверять нечем — откажет команда проведения. Устаревшую карточку и не дошедшую
@@ -246,8 +258,8 @@ export function postStockAct(
 
     let employee: { externalId: number; shortName: string } | null;
     try {
-      // У приготовления корреспондента нет (плательщика база не даёт).
-      employee = cooking ? null : await employeeFor(deps, act.accountId, posting);
+      // Корреспондент есть только у списания (плательщика другим видам база не даёт).
+      employee = !writeoff ? null : await employeeFor(deps, act.accountId, posting);
     } catch (error) {
       return fail(error);
     }
@@ -263,12 +275,13 @@ export function postStockAct(
         if (current.deleted)
           throw new Error(`Акт ${label} удалён в Quick Resto — отмените проведение, и акт отправится заново`);
         if (!current.processed) {
-          shortages.push(...(cooking ? componentShortagesOf(current) : await shortagesOf(port, act, current, doc.storeExternalId)));
-          // У приготовления корреспондента нет: ни смены на сотрудника, ни возврата «Особого».
-          if (!cooking && employee) {
+          const spent = act.kind === "processing" ? spentOf(current, label) : current;
+          shortages.push(...(cooking ? componentShortagesOf(current) : await shortagesOf(port, act, spent, doc.storeExternalId)));
+          // Корреспондент — только у списания: ни смены на сотрудника, ни возврата «Особого».
+          if (writeoff && employee) {
             if (!(current.customerType === "EMPLOYEE" && operatorId(current) === employee.externalId))
               await port.updateCustomer(current, employee);
-          } else if (!cooking && current.customerType === "EMPLOYEE") {
+          } else if (writeoff && current.customerType === "EMPLOYEE") {
             // Плательщик сменился с «Один сотрудник» (проведение отменяли): документ снова
             // «Особый» с причиной своей группы, иначе журнал покажет прежнего сотрудника.
             await port.restoreSpecial(current, qrReason(act, doc.reasonExternalId));
@@ -292,7 +305,7 @@ export function postStockAct(
 
     let notice: string | null = null;
     // Журнал «Списаний» и удержание — только у списания.
-    if (deps.followUp && !cooking) {
+    if (deps.followUp && writeoff) {
       try {
         notice = await deps.followUp.afterPosted({
           accountId: act.accountId,
@@ -370,7 +383,7 @@ export function unpostStockAct(
     } catch (error) {
       return { ok: false as const, error: errorMessage(error, "Не удалось отменить проведение") };
     }
-    // Приготовления в журнале «Списаний» нет.
+    // Приготовления и переработки в журнале «Списаний» нет.
     if (act.kind === "writeoff") await refreshJournalQuietly(deps.followUp, deps.scope, [act.occurredAt]);
     return { ok: true as const };
   });

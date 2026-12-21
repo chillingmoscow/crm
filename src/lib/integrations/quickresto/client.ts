@@ -350,7 +350,8 @@ function fetchQuickRestoData(url: string, init: RequestInit) {
     pathname === "/platform/data/warehouse.inventory.items/create" ||
     // Строки акта списания — та же очередь и та же пауза.
     pathname === "/platform/data/warehouse.documents.items.discard/create" ||
-    pathname === "/platform/data/warehouse.documents.items.cooking/create"
+    pathname === "/platform/data/warehouse.documents.items.cooking/create" ||
+    pathname === "/platform/data/warehouse.documents.items.processing.components/create"
   );
   return queueQuickRestoRequest(url, async () => {
     // The timeout belongs to the HTTP attempt, not time spent in the queue.
@@ -1562,12 +1563,16 @@ const MARKED_INVOICES = {
     moduleName: "warehouse.documents.cooking",
     className: "ru.edgex.quickresto.modules.warehouse.documents.cooking.CookingInvoice",
   },
+  processing: {
+    moduleName: "warehouse.documents.processing",
+    className: "ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice",
+  },
 } as const;
 /**
  * Свои акты по метке в `comment` среди актов с датой `from`…`to` (мс) — публичный `list`. Нужен
  * для актов задним числом: поиск back-office (`findDiscardsByMarkerBackOffice`) видит только
  * последние 30 дней. Комментарий `list` отдаёт, удалённых актов в нём нет (проверено 21.12.2026
- * на октябрьских актах списания и приготовления).
+ * на октябрьских актах списания и приготовления; у переработки — те же поля и `fromStore`).
  */
 export async function listInvoicesByMarker(input: {
   layerName: string;
@@ -2278,6 +2283,119 @@ export function removeCookingInvoiceBackOffice(
   input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
 ) {
   return removeInvoiceBackOffice(input, COOKING_MODULE, COOKING_ITEMS_MODULE);
+}
+
+// ---------------------------------------------------------------------------
+// Акты переработки (warehouse.documents.processing). Проверены на проде 2026-12-21
+// (тестовый акт АП1168): docs/quickresto-integration.md.
+// ---------------------------------------------------------------------------
+
+const PROCESSING_MODULE = "warehouse.documents.processing";
+const PROCESSING_ITEMS_MODULE = "warehouse.documents.items.processing";
+const PROCESSING_COMPONENTS_MODULE = "warehouse.documents.items.processing.components";
+const PROCESSING_INVOICE_CLASS =
+  "ru.edgex.quickresto.modules.warehouse.documents.processing.ProcessingInvoice";
+
+/** Следующий номер акта переработки («АП1168»). Не резервирует. */
+export function preinitProcessingNumberBackOffice(input: {
+  layerName: string;
+  baseUrl?: string | null;
+  authorization: string;
+}): Promise<string> {
+  return preinitNumberBackOffice(input, PROCESSING_MODULE, PROCESSING_INVOICE_CLASS);
+}
+
+/** Создать акт переработки (шапка). `body` — `processingInvoiceBody` из qr-body.ts. */
+export function createProcessingInvoiceBackOffice(
+  input: BackOfficeAuth & { body: object },
+): Promise<{ id: number; documentNumber: string }> {
+  return createInvoiceBackOffice(input, PROCESSING_MODULE, "акта переработки");
+}
+
+/**
+ * Добавить строку: и то, что ушло, и результат пишутся в модуль компонентов, различает их
+ * `className` тела (`processingItemBody`).
+ */
+export function createProcessingItemBackOffice(
+  input: BackOfficeAuth & { documentId: number; body: object },
+): Promise<{ id: number; storeQuantity: number | null; costPrice: number | null }> {
+  return createItemBackOffice(input, PROCESSING_COMPONENTS_MODULE, PROCESSING_INVOICE_CLASS, "акта переработки");
+}
+
+/** Акт переработки целиком: шапка из `read`, строки — сначала ушедшее, потом результат. */
+export async function readProcessingInvoiceBackOffice(
+  input: BackOfficeAuth & { documentId: number },
+): Promise<QuickRestoWarehouseInvoiceWithItems> {
+  const [header, components, results] = await Promise.all([
+    readHeaderBackOffice(input, PROCESSING_MODULE, PROCESSING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, PROCESSING_COMPONENTS_MODULE, PROCESSING_INVOICE_CLASS),
+    listOwnedRowsBackOffice<QuickRestoWarehouseItem>(input, PROCESSING_ITEMS_MODULE, PROCESSING_INVOICE_CLASS),
+  ]);
+  return { ...header, invoiceItems: [...components, ...results] };
+}
+
+/** Найти свои акты переработки по метке в `comment` (на потолке страниц бросает). */
+export function findProcessingByMarkerBackOffice(
+  input: BackOfficeAuth & { marker: string; since: number },
+): Promise<QuickRestoWarehouseInvoice[]> {
+  return findByMarkerBackOffice(input, PROCESSING_MODULE, "акты переработки");
+}
+
+/** Провести акт переработки: остатки обоих складов двигаются сразу. */
+export function processProcessingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
+  return runDocumentAction(PROCESSING_MODULE, input, "process");
+}
+
+/** Отменить проведение акта переработки (сразу после — `UNPROCESSED`). */
+export function unprocessProcessingInvoiceBackOffice(input: BackOfficeAuth & { documentId: number }) {
+  return runDocumentAction(PROCESSING_MODULE, input, "unprocess");
+}
+
+/** Удалить акт переработки. `document` — свежий back-office `read`. */
+export function removeProcessingInvoiceBackOffice(
+  input: BackOfficeAuth & { document: QuickRestoWarehouseInvoice },
+) {
+  return removeInvoiceBackOffice(input, PROCESSING_MODULE, PROCESSING_ITEMS_MODULE);
+}
+
+const STORE_PRODUCTS_MODULE = "warehouse.store.products";
+
+/**
+ * Остатки склада одним запросом: id товара Quick Resto → остаток в единице товара. Позиции,
+ * которых на складе никогда не было, в ответ не попадают.
+ */
+export async function listStoreStockBackOffice(
+  input: BackOfficeAuth & { storeExternalId: number },
+): Promise<Map<number, number>> {
+  const pageSize = 1000;
+  const { rows, stopped } = await scanPages<Record<string, unknown>>(
+    async (start) => {
+      const response = await callQuickRestoBackOfficeData<
+        QuickRestoBackOfficeSelectResponse<Record<string, unknown>>
+      >({
+        layerName: input.layerName,
+        baseUrl: input.baseUrl,
+        authorization: input.authorization,
+        path: `${STORE_PRODUCTS_MODULE}/select`,
+        query: {
+          start,
+          count: pageSize,
+          ownerContextId: input.storeExternalId,
+          ownerContextClassName: STORE_CLASS,
+          businessDayOffsetInMs: 32_400_000,
+          timeZone: input.timeZoneOffset,
+        },
+      });
+      return backOfficeSelectRows(response).rows;
+    },
+    { pageSize, maxPages: 20 },
+  );
+  if (stopped === "cap") throw new Error("Не удалось прочитать остатки склада Quick Resto до конца");
+  const stock = new Map<number, number>();
+  for (const row of rows)
+    if (typeof row.productId === "number" && typeof row.productQuantityMU === "number")
+      stock.set(row.productId, row.productQuantityMU);
+  return stock;
 }
 
 /**

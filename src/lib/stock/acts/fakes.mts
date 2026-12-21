@@ -63,6 +63,28 @@ export function makeCookingAct(over = {}) {
   });
 }
 
+/** Акт переработки: два табака «Стандарта» и один «Премиума» со склада 16 на склад 2. */
+export function makeProcessingAct(over = {}) {
+  const row = (id, product, quantity, groupKey, role = "out") => ({
+    ...line({ id, product, quantity, reason: null, store: role === "in" ? 2 : 16, name: `${groupKey} ${product}` }),
+    groupKey,
+    role,
+  });
+  return makeAct({
+    kind: "processing",
+    autoPost: true,
+    lines: [
+      row("o1", 2376, 0.2, "Стандарт"),
+      row("o2", 2841, 0.08, "Премиум"),
+      row("o3", 2248, 0.4, "Стандарт"),
+      row("i1", 417, 0.6, "Стандарт", "in"),
+      row("i2", 420, 0.08, "Премиум", "in"),
+    ],
+    stores: new Map([[16, "Кальяны / Сейф"], [2, "Кальяны / Зал"]]),
+    ...over,
+  });
+}
+
 /**
  * `SendDeps.portFor`, который отдаёт `port` только для ожидаемого вида акта: тест
  * заодно проверяет, что акт идёт в Quick Resto через порт своего вида.
@@ -98,6 +120,7 @@ export function fakeStore(act, employees = new Map()) {
           row = act.docs.find(
             (r) =>
               !r.deleted &&
+              (r.groupKey ?? null) === (d.groupKey ?? null) &&
               r.storeExternalId === d.storeExternalId &&
               r.reasonExternalId === d.reasonExternalId &&
               (d.qrExternalId == null || r.qrExternalId == null),
@@ -110,6 +133,7 @@ export function fakeStore(act, employees = new Map()) {
             reasonExternalId: d.reasonExternalId,
             qrExternalId: d.qrExternalId ?? null,
             qrNumber: d.qrNumber ?? null,
+            ...(d.groupKey ? { groupKey: d.groupKey } : {}),
             processed: d.processed ?? false,
             deleted: d.deleted ?? false,
           });
@@ -207,7 +231,8 @@ export function fakeCommands(store) {
 /**
  * Quick Resto в памяти. `opts` управляет сбоями. `opts.cooking` — порт актов
  * приготовления: `read` отдаёт `components` (`opts.components` — массив, null или функция
- * от документа), смена корреспондента — отказ, как у настоящего порта.
+ * от документа), смена корреспондента — отказ, как у настоящего порта. `opts.processing` —
+ * порт переработки: шапка с `fromStore`, корреспондента тоже нет.
  */
 export function fakePort(opts = {}) {
   const docs = new Map();
@@ -235,7 +260,7 @@ export function fakePort(opts = {}) {
       await tick();
       if (opts.failPreinit) throw opts.failPreinit;
       const live = [...docs.values()].filter((d) => !d.deleted).length;
-      return opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
+      return opts.processing ? `АП${1168 + live}` : opts.cooking ? `ПР${799 + live}` : `АС${2486 + live}`;
     },
     async create(body) {
       calls.push("create");
@@ -250,7 +275,7 @@ export function fakePort(opts = {}) {
         comment: body.comment,
         className: body.className,
         store: body.store,
-        ...(opts.cooking ? { fromStore: body.fromStore } : { discardReason: body.discardReason, customerType: body.customerType }),
+        ...(opts.cooking || opts.processing ? { fromStore: body.fromStore } : { discardReason: body.discardReason, customerType: body.customerType }),
         invoiceDate: body.invoiceDate,
         processed: false,
         processingState: "UNPROCESSED",
@@ -333,7 +358,7 @@ export function fakePort(opts = {}) {
       const d = get(id);
       d.processed = false;
       // Приготовление после отмены сразу UNPROCESSED (проверено на проде), списание — через CANCELLING.
-      d.processingState = opts.cooking ? "UNPROCESSED" : "CANCELLING";
+      d.processingState = opts.cooking || opts.processing ? "UNPROCESSED" : "CANCELLING";
       d.cancelReads = opts.cancelReads ?? 1;
     },
     async remove(document) {
@@ -386,7 +411,7 @@ export function fakeReconcileStore(store) {
       const closedOpen = ["rejected", "deleted"].includes(act.status) && act.docs.some((d) => !d.deleted);
       const postedWithError = act.status === "posted" && act.lastError !== null;
       return live || closedOpen || postedWithError
-        ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt }]
+        ? [{ id: act.id, status: act.status, revision: act.revision, qrSyncedRevision: act.qrSyncedRevision, updatedAt: act.updatedAt, autoPost: act.autoPost }]
         : [];
     },
     async markPostedFromQr(snapshot) {
